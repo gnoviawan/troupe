@@ -252,6 +252,15 @@ fn hero(s: &State, t: &'static Tokens, phone: bool) -> El {
     if let Some(body) = body {
         words = words.child(text(body).key("remote-access-status-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
     }
+    if matches!(state, Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. }) {
+        words = words.child(
+            text(copy("hero.shared.lifetime"))
+                .key("remote-access-status-lifetime")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
     let r = row()
         .key(anchor::STATUS)
         .role("status")

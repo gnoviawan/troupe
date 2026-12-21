@@ -174,7 +174,7 @@ fn linked_status(link_lost: bool) -> ConnectLinkStatus {
 fn status_text_says_a_lost_link_is_lost_and_how_to_relink() {
     assert_eq!(
         status_text(&linked_status(true)),
-        "Link lost: Troupe Connect (https://connect.example) no longer has this computer linked\n  Computer: Cloud VPS (host-1)\n  Workspace: /srv\n  Run `troupe-server connect` to link it again, or turn Reachable through Troupe Connect off and on in Settings -> Remote access."
+        "Link lost: Troupe Connect (https://connect.example) no longer has this computer linked\n  Computer: Cloud VPS (host-1)\n  Workspace: /srv\n  Run `troupe-server connect` to link it again, or turn Share this computer off and on in Settings -> Remote access."
     );
     assert_eq!(
         status_text(&linked_status(false)),
