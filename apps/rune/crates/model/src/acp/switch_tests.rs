@@ -54,7 +54,7 @@ fn a_history_install_stamps_its_own_edge_and_its_markers_edges() {
         ]
     });
     let mut fx = Vec::new();
-    assert!(state.install_history("s1", &payload, &mut fx).is_some());
+    assert!(state.install_history("s1", &payload, true, &mut fx).is_some());
     assert_eq!(
         edges(&state),
         vec![
