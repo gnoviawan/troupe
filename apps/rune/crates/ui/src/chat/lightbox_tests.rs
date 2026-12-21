@@ -280,3 +280,17 @@ fn the_picture_stays_in_the_accessibility_tree() {
     let tree = rt.accessibility_json();
     assert!(a11y_find(&tree, "image-lightbox-image-0").is_some(), "a screen reader reaches the picture: {tree}");
 }
+
+#[test]
+fn a_swipe_released_back_near_its_start_does_not_page() {
+    let mut rt = open(2);
+    let c = centre(&rt);
+    rt.pointer_move(c.0, c.1);
+    rt.pointer_down(c.0, c.1);
+    rt.pointer_move(c.0 - 80.0, c.1);
+    rt.frame(1.0 / 60.0);
+    rt.pointer_up(c.0 - 10.0, c.1);
+    settle(&mut rt);
+    assert_eq!(viewer(&rt).index(), 0, "the release point decides, not the last move");
+    assert_eq!(viewer(&rt).swipe, 0.0);
+}

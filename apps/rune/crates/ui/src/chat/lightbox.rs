@@ -156,10 +156,13 @@ fn drag<S>(s: &mut S, d: &mut Drag, tx: &mut rune::Tx, actions: &Actions<S>) {
                 viewer.zoom.set_pan(d.data_xy());
                 return;
             }
-            let swipe = std::mem::take(&mut viewer.swipe);
+            viewer.swipe = 0.0;
             tx.animated();
-            if swipe.abs() >= SWIPE_PAGE {
-                viewer.step(if swipe < 0.0 { 1 } else { -1 });
+            // Where the pointer lifts decides, not the last move: a release back near the start,
+            // or mostly vertical, stays on this picture.
+            let swiped = !viewer.zoom.is_zoomed() && viewer.images.len() > 1 && travel[0].abs() > travel[1].abs() && travel[0].abs() >= SWIPE_PAGE;
+            if swiped {
+                viewer.step(if travel[0] < 0.0 { 1 } else { -1 });
                 return;
             }
             if travel[0].abs() > CLICK_SLOP || travel[1].abs() > CLICK_SLOP {
