@@ -15,7 +15,7 @@ permission 1 70
 cleartext-off 1 55
 signout 1 40
 
-# shard 2: 860 s
+# shard 2: 955 s
 chat-open 2 135
 shell 2 246
 offline-chat 2 95
@@ -25,6 +25,7 @@ pair 2 76
 send 2 58
 rotate 2 42
 back 2 35
+files-git 2 95
 
 # shard 3: 852 s
 connect 3 170

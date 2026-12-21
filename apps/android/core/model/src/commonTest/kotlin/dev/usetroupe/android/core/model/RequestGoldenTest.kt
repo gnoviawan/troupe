@@ -224,6 +224,7 @@ object V1 {
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
         "set_default_project" to WsMethods.SetDefaultProject,
+        "http.invoke" to WsMethods.HttpInvoke,
     )
 
     /** Second replies to a v1 request, labelled `<request>.<case>`. */

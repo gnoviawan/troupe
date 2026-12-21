@@ -22,6 +22,8 @@
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *
+ * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts).
+ *
  * Everything is throwaway (mkdtemp state and workspace). The server never sees the host's
  * GitHub login: GH_CONFIG_DIR points at an empty directory.
  *
@@ -43,7 +45,7 @@
  *   (`src-tauri/src/web/auth/pairing.rs`).
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -51,6 +53,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
 
@@ -62,6 +65,31 @@ const PUBLIC_BASE = process.env.E2E_PUBLIC_BASE ?? `http://10.0.2.2:${PORT}`
 const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
 const TOKEN = 'android-e2e-token'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
+
+const run = promisify(execFile)
+
+/**
+ * alpha-app is a git repository with one commit, for the Files tab flow (`flows/files-git.yaml`):
+ * a Markdown README with a relative link, a docs page and a source file. The identity is local to
+ * the repository, so the runner's git config is never read or changed.
+ */
+async function seedRepo(dir: string): Promise<void> {
+  await mkdir(join(dir, 'docs'), { recursive: true })
+  await mkdir(join(dir, 'src'), { recursive: true })
+  await writeFile(
+    join(dir, 'README.md'),
+    '# Alpha app\n\nA small app the Android suite browses.\n\nRead the [guide](docs/guide.md).\n\n- one\n- two\n'
+  )
+  await writeFile(join(dir, 'docs', 'guide.md'), '# Guide\n\nStart here.\n')
+  await writeFile(join(dir, 'src', 'main.ts'), "export const greeting = 'hello'\n")
+  const git = (...args: string[]) => run('git', args, { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+  await git('init', '-q', '-b', 'main')
+  await git('config', 'user.name', 'Troupe E2E')
+  await git('config', 'user.email', 'e2e@example.invalid')
+  await git('config', 'commit.gpgsign', 'false')
+  await git('add', '-A')
+  await git('commit', '-q', '-m', 'Initial commit')
+}
 
 /** What the flows match on. Keep in sync with `flows/*.yaml`. */
 export const SEED = {
@@ -182,6 +210,7 @@ class Fixture {
     this.stateDir = await mkdtemp(join(tmpdir(), 'android-e2e-state-'))
     this.workspace = await mkdtemp(join(tmpdir(), 'android-e2e-work-'))
     for (const project of SEED.projects) await mkdir(join(this.workspace, project.dir), { recursive: true })
+    await seedRepo(join(this.workspace, SEED.projects[0].dir))
     // An existing host's registry that admits new devices without approval, as the
     // remote-access suite seeds it; a fresh install would hold each pairing for approval.
     const remote = join(this.stateDir, 'remote')
