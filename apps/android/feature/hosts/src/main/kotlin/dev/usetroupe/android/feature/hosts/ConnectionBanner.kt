@@ -6,12 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,79 +26,6 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.troupeShadow
-
-/**
- * The chat panel's connection strip (`components/chat/AgentChatPanel.tsx:960-1003`): the
- * "Resuming chat…" row under the header, and the pill over the top-right of [content].
- *
- * The pill is shown by the wiring only after the PWA's 1s grace while reconnecting, and at once for
- * `host-offline`; this composable draws what the state says. [content] is the transcript (or any
- * surface) the pill overlays, so it never pushes the transcript down the way a stacked row would.
- */
-@Composable
-fun ConnectionBanner(
-    state: ConnectionBannerUiState,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit = {},
-) {
-    Column(modifier.fillMaxSize()) {
-        if (state.resuming) ResumingChatRow()
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            content()
-            if (state.transport != null) {
-                TransportPill(
-                    state.transport,
-                    Modifier.align(Alignment.TopEnd).padding(start = 8.dp, end = 8.dp, top = 8.dp),
-                )
-            }
-        }
-    }
-}
-
-/** `AgentChatPanel.tsx:960-970`: `border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs`. */
-@Composable
-fun ResumingChatRow(modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(colors.muted.copy(alpha = 0.3f))
-            .hairlineBottom(colors.border.copy(alpha = 0.6f))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TroupeSpinner(size = 12.dp)
-        Text(HostsCopy.RESUMING_CHAT, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
-    }
-}
-
-/** `AgentChatPanel.tsx:985-1002`: an 8dp lamp and `Reconnecting…` / `Host offline` in a pill. */
-@Composable
-fun TransportPill(state: TransportState, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val shape = TroupeRadii.Full
-    Row(
-        modifier
-            .troupeShadow(TroupeTheme.shadows.sm, shape, fill = colors.background.copy(alpha = 0.8f))
-            .clip(shape)
-            .border(TroupeHairline.Regular, colors.border.copy(alpha = 0.6f), shape)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        StatusDot(
-            color = if (state == TransportState.HostOffline) colors.mutedForeground else colors.warning,
-            size = 8.dp,
-        )
-        Text(
-            text = if (state == TransportState.HostOffline) HostsCopy.TRANSPORT_HOST_OFFLINE else HostsCopy.TRANSPORT_RECONNECTING,
-            style = TroupeTheme.typography.caption,
-            color = colors.mutedForeground,
-            maxLines = 1,
-        )
-    }
-}
 
 /**
  * THIS device's view-only banner (`components/DeviceChangesBanner.tsx`): the status line, the
@@ -176,5 +100,23 @@ fun DeviceChangesBanner(
                 )
             }
         }
+    }
+}
+
+/** `AgentChatPanel.tsx:960-970`: `border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs`. */
+@Composable
+fun ResumingChatRow(modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(colors.muted.copy(alpha = 0.3f))
+            .hairlineBottom(colors.border.copy(alpha = 0.6f))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TroupeSpinner(size = 12.dp)
+        Text(HostsCopy.RESUMING_CHAT, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
     }
 }

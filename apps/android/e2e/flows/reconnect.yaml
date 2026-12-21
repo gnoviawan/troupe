@@ -1,5 +1,6 @@
-# Lane 9: kill the server for 10 s and start it again. Pass: the reconnect pill clears on
-# its own (reconnect.png) and the chat answers a new prompt.
+# Lane 9: kill the server for 20 s and start it again, with a chat open. Pass: after 10 s
+# the reconnecting strip shows above the chat with its counter (reconnect-down.png), it
+# clears on its own (reconnect.png), and the chat answers a new prompt.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -7,15 +8,15 @@ appId: ${APP_ID}
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /server/restart?downMs=10000
+      PATH_AND_QUERY: /server/restart?downMs=20000
 - extendedWaitUntil:
-    visible: "(?s).*(Reconnecting…|Host offline).*"
-    timeout: 20000
+    visible: "(?s)Reconnecting to .*"
+    timeout: 25000
 - takeScreenshot: reconnect-down
 - extendedWaitUntil:
-    notVisible: "(?s).*(Reconnecting…|Host offline).*"
+    notVisible: "(?s)Reconnecting to .*"
     timeout: 90000
-- assertNotVisible: "Reconnect"
+- assertNotVisible: "Retry now"
 - takeScreenshot: reconnect
 - runFlow:
     file: common/send.yaml

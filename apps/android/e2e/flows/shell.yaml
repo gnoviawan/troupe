@@ -2,8 +2,9 @@
 # avatar, the project chips, one chat list across projects, the one-line composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
-# - shell-home; tab-terminal, tab-files, tab-github (each stub tab says "<Tab> is coming to
-#   the phone app"); tab-chats (the Chats tab is Home again);
+# - shell-home; tab-terminal (the stub tab says "Terminal is coming to the phone app"),
+#   tab-files (the Files tab, U08), tab-github (the GitHub tab, U09); tab-chats (the Chats
+#   tab is Home again);
 # - settings-avatar (the avatar opens Settings);
 # - needs-you (a chat waiting on a permission heads Home under "Needs you" and the Chats tab
 #   counts it), needs-you-open (its row opens the chat), needs-you-answered (its turn ended,
@@ -45,20 +46,23 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "Agent prompt"
           timeout: 10000
-      # The agent pill reads "<agent>. <agent>", with the effort and mode between when the
-      # agent has them: the only label under the prompt with a ". " in it.
+      # New chat's agent chip opens the agent sheet. With more agents than its row holds, the
+      # fake agent sits in the full list behind "More agents".
       - tapOn:
-          text: "(?s).+\\. .+"
+          text: "Agent .*, change agent"
           below: "Agent prompt"
-      - tapOn: "(?s).*Provider.*"
-      # The providers list is alphabetical and the fake agent sits below the fold.
-      - tapOn: "Search providers.*"
-      - inputText: "Fake"
-      - hideKeyboard
-      - tapOn: "(?s).*Fake Longrun.*"
+      - runFlow:
+          when:
+            visible: "More agents"
+          commands:
+            - tapOn: "More agents"
+            - tapOn: "Search agents.*"
+            - inputText: "Fake"
+            - hideKeyboard
+      - tapOn: "(?s)Fake Longrun.*"
       - pressKey: back
       - extendedWaitUntil:
-          notVisible: "Select model"
+          notVisible: "Model"
           timeout: 5000
       - pressKey: back
       - extendedWaitUntil:
@@ -70,8 +74,8 @@ appId: ${APP_ID}
 - startRecording: U02-review
 - takeScreenshot: shell-home
 
-# Tabs: Terminal, Files and GitHub are stubs that name what they will show, under the active
-# project's chip. Chats is Home again.
+# Tabs: Terminal and GitHub are stubs that name what they will show, under the active
+# project's chip; Files is the Files tab (files-git covers it). Chats is Home again.
 - tapOn: "Terminal"
 - extendedWaitUntil:
     visible: "Terminal is coming to the phone app"
@@ -80,12 +84,12 @@ appId: ${APP_ID}
 - takeScreenshot: tab-terminal
 - tapOn: "Files"
 - extendedWaitUntil:
-    visible: "Files is coming to the phone app"
+    visible: "More file actions"
     timeout: 10000
 - takeScreenshot: tab-files
 - tapOn: "GitHub"
 - extendedWaitUntil:
-    visible: "GitHub is coming to the phone app"
+    visible: "More GitHub actions"
     timeout: 10000
 - takeScreenshot: tab-github
 - tapOn: "Chats.*"
@@ -172,8 +176,8 @@ appId: ${APP_ID}
 - takeScreenshot: composer-reply
 - stopRecording
 
-# Back: from a chat to Home (a second back when the first only closed the keyboard), from a
-# stub tab to Chats, and from Home out of the app, which comes back on Home.
+# Back: from a chat to Home (a second back when the first only closed the keyboard), from
+# another tab's root to Chats, and from Home out of the app, which comes back on Home.
 - back
 - runFlow:
     when:
@@ -187,7 +191,7 @@ appId: ${APP_ID}
 - takeScreenshot: back-chat
 - tapOn: "Files"
 - extendedWaitUntil:
-    visible: "Files is coming to the phone app"
+    visible: "More file actions"
     timeout: 10000
 - back
 - extendedWaitUntil:

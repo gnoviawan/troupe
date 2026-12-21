@@ -33,6 +33,7 @@ value class WsRequestType(val value: String) {
         val CancelPrompt = WsRequestType("cancel_prompt")
         val StopSubagent = WsRequestType("stop_subagent")
         val RespondPermission = WsRequestType("respond_permission")
+        val AnswerQuestion = WsRequestType("answer_question")
         val StoreRead = WsRequestType("store_read")
         val ListAcpCatalog = WsRequestType("list_acp_catalog")
         val GetAcpAgentOverlay = WsRequestType("get_acp_agent_overlay")
@@ -47,6 +48,8 @@ value class WsRequestType(val value: String) {
         val DeleteSession = WsRequestType("delete_session")
         val CloseSession = WsRequestType("close_session")
         val SetDefaultProject = WsRequestType("set_default_project")
+        val DevicesRequestChanges = WsRequestType("devices.request_changes")
+        val HttpInvoke = WsRequestType("http.invoke")
     }
 }
 
@@ -84,9 +87,12 @@ value class WsEventType(val value: String) {
         val SessionInfoUpdate = WsEventType("session_info_update")
         val LocalTitleGenerated = WsEventType("local_title_generated")
         val AgentWorking = WsEventType("agent_working")
+        val BackgroundCommands = WsEventType("background_commands")
         val AgentError = WsEventType("agent_error")
         val PermissionRequest = WsEventType("permission_request")
         val PermissionResolved = WsEventType("permission_resolved")
+        val QuestionRequest = WsEventType("question_request")
+        val QuestionCancelled = WsEventType("question_cancelled")
         val ModelsUpdate = WsEventType("models_update")
         val ModeUpdate = WsEventType("mode_update")
         val ConfigOptionsUpdate = WsEventType("config_options_update")

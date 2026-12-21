@@ -42,8 +42,8 @@ onFlowComplete:
     env:
       PATH_AND_QUERY: /server/stop
 - extendedWaitUntil:
-    visible: "Offline - showing saved chats"
-    timeout: 45000
+    visible: "Saved on this phone"
+    timeout: 60000
 - tapOn: "(?s).*Seeded chat from the fixture.*"
 # The reader opens oldest first; the review turn's reply ("[DONE after N chunks over 6-7s]")
 # is the newest cached message. Its prompt can be missing: the cache keeps only the frames

@@ -88,45 +88,68 @@ sealed interface HostPickerEvent {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Add host paths
+// Getting connected (mockup flow A: `ux-mobile-android/mockup/parts/a-onboarding.html`)
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Signed in with no computer saved (a-no-computers). Source: `Gate.NoHosts` plus the Connect
+ * account (`HostsPort.account`); [watching] is true while the fleet is polled for a new computer.
+ */
+@Immutable
+data class NoComputersUiState(
+    val login: String? = null,
+    val watching: Boolean = true,
+    /** Archived computers stay reachable: each row can be restored. */
+    val archived: List<HostRowUi> = emptyList(),
+)
+
+sealed interface NoComputersEvent {
+    data object AddComputer : NoComputersEvent
+    data object SignOut : NoComputersEvent
+    /** The avatar: Settings holds the own-server URL and Copy connection log. */
+    data object OpenSettings : NoComputersEvent
+    data class Restore(val id: String) : NoComputersEvent
+}
+
+/** The PWA's three ways to add a computer (`AddComputerSteps.tsx`, `addComputer.tab.*`). */
+enum class AddComputerTab { Screen, Server, Link }
+
+/**
+ * Add a computer (a-add-computer). Source: the Connect account (`HostsPort.account`) and the
+ * tab the user picked. The Link tab embeds the pairing entry ([PairingCodeUiState]).
+ */
 @Immutable
 data class AddHostUiState(
+    val tab: AddComputerTab = AddComputerTab.Screen,
+    /** The GitHub login, or null when not signed in (then only the Link tab applies). */
+    val login: String? = null,
+    /** False on a phone with no camera: the Scan button is left out. */
     val scanAvailable: Boolean = true,
-    /** Why scanning is unavailable (`connect-ux/spec.md` section 4 conflict copy), or null. */
-    val scanUnavailableReason: String? = null,
-    val connecting: Boolean = false,
-    val error: String? = null,
+    /** Signed in: the fleet is polled, so the Screen tab says it is watching for the computer. */
+    val watching: Boolean = true,
 )
 
 sealed interface AddHostEvent {
     data object Back : AddHostEvent
+    data class SelectTab(val tab: AddComputerTab) : AddHostEvent
     data object ScanQr : AddHostEvent
-    data object EnterPairingCode : AddHostEvent
-    data object EnterAddress : AddHostEvent
+    /** Share the download link to the computer (system share sheet). */
+    data object ShareDownload : AddHostEvent
+    /** Copy `troupe-server connect request --for <login>`. */
+    data object CopyServerCommand : AddHostEvent
 }
 
-/** Manual address entry: the PWA's add-host form (`HostSwitcher.tsx:751-787`). */
-@Immutable
-data class ManualUrlUiState(
-    val value: String = "",
-    val submitting: Boolean = false,
-    val error: String? = null,
-)
-
-sealed interface ManualUrlEvent {
-    data object Back : ManualUrlEvent
-    data class ValueChange(val value: String) : ManualUrlEvent
-    data object Submit : ManualUrlEvent
-    data object ScanInstead : ManualUrlEvent
-}
-
-/** Enter the pairing secret and, when it is not part of a link, the host address. */
+/**
+ * Pair with a code (a-pair-code), full screen and inside the Link tab. One field takes a pairing
+ * link, a bare pairing code or an address (`HostsLogic.parseAddHostInput`); a bare code also
+ * needs the computer's address, so [askAddress] shows that field. Source: the form itself;
+ * submit goes to `HostsPort.pair` / `pairWithCode` / `openAddress`.
+ */
 @Immutable
 data class PairingCodeUiState(
-    val code: String = "",
+    val value: String = "",
     val address: String = "",
+    val askAddress: Boolean = false,
     val submitting: Boolean = false,
     val error: String? = null,
     val addressError: String? = null,
@@ -134,7 +157,7 @@ data class PairingCodeUiState(
 
 sealed interface PairingCodeEvent {
     data object Back : PairingCodeEvent
-    data class CodeChange(val code: String) : PairingCodeEvent
+    data class ValueChange(val value: String) : PairingCodeEvent
     data class AddressChange(val address: String) : PairingCodeEvent
     data object Submit : PairingCodeEvent
     data object ScanInstead : PairingCodeEvent
@@ -151,7 +174,9 @@ data class ScanQrUiState(
     val cameraAvailable: Boolean = true,
     val torchAvailable: Boolean = false,
     val torchOn: Boolean = false,
-    /** The parsed link was refused (damaged, untrusted relay, expired code). */
+    /** A good code was read; pairing runs ("Connecting…"). */
+    val connecting: Boolean = false,
+    /** The parsed link was refused (damaged, untrusted relay, expired code). Clears on the next scan. */
     val error: String? = null,
 )
 
@@ -172,28 +197,24 @@ sealed interface ScanQrEvent {
 // Connect sign-in gate (`components/WebTokenGateScreen.tsx`)
 // ---------------------------------------------------------------------------------------------
 
-/** Hosted fleet client, or a direct server page (which also offers its access token). */
-enum class ConnectGateMode { Hosted, Direct }
+enum class ConnectGateStage { Idle, SigningIn, WaitingInBrowser }
 
-enum class ConnectGateStage { Idle, SigningIn, WaitingInBrowser, SubmittingToken }
-
+/** Welcome (a-welcome). Source: `SignInPort.state` (`connect/SignInCoordinator.kt`). */
 @Immutable
 data class ConnectSignInUiState(
-    val mode: ConnectGateMode = ConnectGateMode.Hosted,
-    /** Direct mode: the server's host name for "Open {name}". */
-    val serverName: String? = null,
     val stage: ConnectGateStage = ConnectGateStage.Idle,
-    val token: String = "",
     val error: String? = null,
 )
 
 sealed interface ConnectSignInEvent {
-    /** The host opens the GitHub authorize page in a browser and starts polling. */
+    /** "Continue with GitHub": the host opens the authorize page in a browser and polls. */
     data object SignIn : ConnectSignInEvent
+    /** "Reopen" while waiting. */
     data object ContinueToGithub : ConnectSignInEvent
     data object CancelSignIn : ConnectSignInEvent
-    data class TokenChange(val value: String) : ConnectSignInEvent
-    data object SubmitToken : ConnectSignInEvent
+    data object PairInstead : ConnectSignInEvent
+    /** "I run my own server": Settings, where the Connect server URL lives. */
+    data object OwnServer : ConnectSignInEvent
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -202,28 +223,68 @@ sealed interface ConnectSignInEvent {
 
 enum class DevicePendingStatus { Waiting, Rejected }
 
+/**
+ * Allow this phone on <host> (a-device-wait). Source: `LinkState.Pending` / `NeedsPairing(rejected)`
+ * of the shown host (`session/LinkState.kt`).
+ */
 @Immutable
 data class DevicePendingUiState(
     val status: DevicePendingStatus = DevicePendingStatus.Waiting,
+    val hostName: String = "",
+    /** This phone as the host's approval box names it (`Build.MODEL`). */
+    val deviceName: String = "",
+    /** Six digits, no space; the screen groups them 3 + 3. */
     val approvalCode: String? = null,
+    /** When the wait started (epoch ms): the screen counts up from it. */
+    val waitingSinceMs: Long? = null,
+    /** The "Approve another way" sheet is open. */
+    val otherWayOpen: Boolean = false,
     val cancelling: Boolean = false,
-    val clearing: Boolean = false,
     val error: String? = null,
 )
 
 sealed interface DevicePendingEvent {
     data object Cancel : DevicePendingEvent
+    /** Rejected: "Ask again". */
     data object PairAgain : DevicePendingEvent
+    data object UseAnotherComputer : DevicePendingEvent
+    data object ApproveAnotherWay : DevicePendingEvent
+    data object DismissOtherWay : DevicePendingEvent
+    /** Copy `troupe-server devices approve --code <code>`. */
+    data object CopyApproveCommand : DevicePendingEvent
 }
 
+/** Remote access is off on <host> (a-policy-off). Source: `LinkState.PolicyOff`. */
 @Immutable
 data class RemotePolicyOffUiState(
+    val hostName: String = "",
     val checking: Boolean = false,
     val error: String? = null,
 )
 
 sealed interface RemotePolicyOffEvent {
-    data object TryAgain : RemotePolicyOffEvent
+    /** Primary: the computer picker. */
+    data object UseAnotherComputer : RemotePolicyOffEvent
+    data object CheckAgain : RemotePolicyOffEvent
+}
+
+/**
+ * Connected (a-paired), where every way to connect ends. Source: the shown host's [LinkState]
+ * after an add path or a first sign-in; it follows the link until it is connected.
+ */
+sealed interface PairedUiState {
+    data class Connecting(val hostName: String) : PairedUiState
+
+    /** The host asks its owner first: the approval wait, then this screen moves on by itself. */
+    data class Waiting(val pending: DevicePendingUiState) : PairedUiState
+
+    data class Connected(val hostName: String, val viewOnly: Boolean) : PairedUiState
+}
+
+sealed interface PairedEvent {
+    data object OpenChats : PairedEvent
+    data object AddAnother : PairedEvent
+    data class Pending(val event: DevicePendingEvent) : PairedEvent
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -272,21 +333,87 @@ sealed interface OfflineHostChatsEvent {
     data object ToggleArchive : OfflineHostChatsEvent
 }
 
+/** Why the shown host is not usable, in the strip's words (a-offline). */
+sealed interface OfflineWhy {
+    /** Connect says the computer is offline: Troupe isn't running there. */
+    data class Offline(val lastSeenLabel: String?) : OfflineWhy
+
+    /** Retried for 30 s with no answer. [reason] is the last attempt's failure, if known. */
+    data class CantReach(val reason: String?) : OfflineWhy
+
+    /** The host no longer trusts this phone: the only case in the warning tone. */
+    data object NeedsPairing : OfflineWhy
+
+    /** Refused for good (host key changed, protocol mismatch …). */
+    data class Refused(val message: String) : OfflineWhy
+}
+
+/**
+ * The computer is offline or out of reach (a-offline): a strip that says why, then the chats
+ * saved on this phone (M5's list, [OfflineHostChatsUi]). Source: the shown host's `LinkState`,
+ * the reconnect clock and the Connect fleet's online flags.
+ */
 @Immutable
 data class OfflineHostUiState(
     val hostName: String,
-    val activeHostLabel: String? = null,
+    val why: OfflineWhy,
+    /** Another saved computer that is online: the strip's primary "Switch to <name>". */
+    val switchTo: HostRowUi? = null,
     val chats: OfflineHostChatsUi,
+    /** The connection log was just copied (Details). */
+    val logCopied: Boolean = false,
     val error: String? = null,
 )
 
 sealed interface OfflineHostEvent {
     data class SwitchHost(val id: String) : OfflineHostEvent
+    data object Retry : OfflineHostEvent
+    data object PairAgain : OfflineHostEvent
+    /** Details: copy the redacted connection log. */
+    data object CopyLog : OfflineHostEvent
+    /** The computer picker (no online computer to switch to directly). */
+    data object SwitchComputer : OfflineHostEvent
     data class Chats(val event: OfflineHostChatsEvent) : OfflineHostEvent
 }
 
 // ---------------------------------------------------------------------------------------------
-// Connection banners (`components/chat/AgentChatPanel.tsx:960-1003`)
+// Reconnecting (a-reconnecting)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The strip under the header while the shown host has been reconnecting for 10 to 30 s
+ * (`ReconnectEscalation`). Source: `LinkState.Reconnecting` and the reconnect clock.
+ *
+ * @param seconds how long it has been reconnecting
+ * @param staleSince the clock time the shown chats are from ("9:40")
+ */
+@Immutable
+data class ReconnectStripUi(val hostName: String, val seconds: Int, val staleSince: String)
+
+sealed interface ReconnectStripEvent {
+    data object RetryNow : ReconnectStripEvent
+    data object SwitchComputer : ReconnectStripEvent
+}
+
+/**
+ * Timings of the reconnect escalation (a-reconnecting notes): quiet for the first 10 s, the strip
+ * from 10 s, and the offline screen with the saved chats from 30 s.
+ */
+object ReconnectEscalation {
+    const val STRIP_AFTER_MS = 10_000L
+    const val OFFLINE_AFTER_MS = 30_000L
+
+    enum class Stage { Quiet, Strip, Offline }
+
+    fun stage(reconnectingForMs: Long): Stage = when {
+        reconnectingForMs >= OFFLINE_AFTER_MS -> Stage.Offline
+        reconnectingForMs >= STRIP_AFTER_MS -> Stage.Strip
+        else -> Stage.Quiet
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chat connection state (`components/chat/AgentChatPanel.tsx:960-1003`)
 // ---------------------------------------------------------------------------------------------
 
 enum class TransportState { Reconnecting, HostOffline }
@@ -310,7 +437,19 @@ data class DeviceChangesBannerUi(
     val code: String? = null,
     val hostName: String? = null,
     val refusal: ChangesRefusal? = null,
-)
+) {
+    /**
+     * "Ask to make changes" is offered: nothing is open, or the refusal may lift (every one but
+     * the two view-only switches; `device-changes-request.ts` `canAskAgain`).
+     */
+    val canAsk: Boolean
+        get() = status == ChangesRequestStatus.Available ||
+            (status == ChangesRequestStatus.Refused && refusal != ChangesRefusal.HostViewOnly && refusal != ChangesRefusal.AdminViewOnly)
+
+    /** [code] is a comparison code the owner checks; it stays out of logs. */
+    override fun toString(): String =
+        "DeviceChangesBannerUi(status=$status, code=${code?.let { "<redacted>" }}, hostName=$hostName, refusal=$refusal)"
+}
 
 sealed interface DeviceChangesEvent {
     data object Ask : DeviceChangesEvent

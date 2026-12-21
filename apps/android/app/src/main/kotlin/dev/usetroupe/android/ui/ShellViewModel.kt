@@ -123,6 +123,7 @@ class ShellViewModel(
             ui.copy(
                 title = ShellMapping.title(current),
                 subtitle = ShellMapping.subtitle(projects, current, entries),
+                agentName = ShellMapping.agentName(current, entries),
                 attentionCount = ShellMapping.attention(chats, chatId),
                 canNewChat = data != null,
                 chatOnScreen = chatId,

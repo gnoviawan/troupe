@@ -16,7 +16,7 @@ sealed interface Route {
     /** No saved host and not signed in. */
     data object SignIn : Route
 
-    /** Signed in, nothing saved yet: the host picker as the whole screen. */
+    /** Signed in, nothing saved yet: Your computers, empty. */
     data object NoHosts : Route
 
     /** A tab's first screen: Home for Chats, the project-scoped screen for the others. */
@@ -36,7 +36,8 @@ sealed interface Route {
 
     data object PairingCode : Route
 
-    data object ManualUrl : Route
+    /** The connected screen for the shown host, where every way to connect ends. */
+    data object Paired : Route
 
     data object Settings : Route
 
@@ -52,8 +53,31 @@ sealed interface Route {
     /** One changed file of [chatId] full screen; [subagentId] scopes the file list to a subagent's. */
     data class Diff(val chatId: String, val path: String, val subagentId: String? = null) : Route
 
+    /** A file of the Files tab's checkout in the viewer; [line] is where a search hit or link points. */
+    data class FileView(val path: String, val line: Int? = null) : Route
+
+    data object FileSearch : Route
+
+    /** A changed file's diff from the Changes segment; [path] is relative to the repository root. */
+    data class GitDiff(val path: String, val staged: Boolean) : Route
+
+    data object GitHistory : Route
+
+    data class Commit(val hash: String) : Route
+
+    data class CommitDiff(val hash: String, val path: String) : Route
+
+    /** A PR or an issue of the GitHub tab; [kind] is the host's word (`pr`, `issue`). */
+    data class GithubItem(val kind: String, val number: Long) : Route
+
+    /** A PR's checks and its failed job's log. */
+    data class GithubChecks(val number: Long) : Route
+
     /** A screen of the shell: the chat on screen follows it ([chatOnScreen], null for none). */
-    val inWorkspace: Boolean get() = this is TabRoot || this is Chat || this is Launcher || this == Search
+    val inWorkspace: Boolean
+        get() = this is TabRoot || this is Chat || this is Launcher || this == Search || this is FileView ||
+            this == FileSearch || this is GitDiff || this == GitHistory || this is Commit || this is CommitDiff ||
+            this is GithubItem || this is GithubChecks
 
     /** The chat this route shows or sits on: the chat screen keeps it open underneath. */
     val chatOnScreen: String?
@@ -83,10 +107,18 @@ sealed interface Route {
             AddHost -> "add-host"
             ScanQr -> "scan-qr"
             PairingCode -> "pairing-code"
-            ManualUrl -> "manual-url"
+            Paired -> "paired"
             Settings -> "settings"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
+            is FileView -> "file:${parts(route.path, route.line?.toString().orEmpty())}"
+            FileSearch -> "file-search"
+            is GitDiff -> "git-diff:${parts(route.path, route.staged.toString())}"
+            GitHistory -> "git-history"
+            is Commit -> "commit:${route.hash}"
+            is CommitDiff -> "commit-diff:${parts(route.hash, route.path)}"
+            is GithubItem -> "github-item:${parts(route.kind, route.number.toString())}"
+            is GithubChecks -> "github-checks:${route.number}"
             is TerminalSession -> "terminal:${route.terminalId}"
             TerminalSnapshots -> "terminal-snapshots"
         }
@@ -102,12 +134,22 @@ sealed interface Route {
             value == "add-host" -> AddHost
             value == "scan-qr" -> ScanQr
             value == "pairing-code" -> PairingCode
-            value == "manual-url" -> ManualUrl
+            value == "paired" -> Paired
             value == "settings" -> Settings
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
             value == "terminal-snapshots" -> TerminalSnapshots
             value.startsWith("terminal:") -> value.removePrefix("terminal:").takeIf { it.isNotEmpty() }?.let(::TerminalSession)
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
+            value.startsWith("file:") -> split(value.removePrefix("file:"), 2)?.let { (path, line) -> FileView(path, line.toIntOrNull()) }
+            value == "file-search" -> FileSearch
+            value.startsWith("git-diff:") -> split(value.removePrefix("git-diff:"), 2)?.let { (path, staged) -> GitDiff(path, staged == "true") }
+            value == "git-history" -> GitHistory
+            value.startsWith("commit:") -> value.removePrefix("commit:").takeIf { it.isNotEmpty() }?.let(::Commit)
+            value.startsWith("commit-diff:") -> split(value.removePrefix("commit-diff:"), 2)?.let { (hash, path) -> CommitDiff(hash, path) }
+            value.startsWith("github-item:") -> split(value.removePrefix("github-item:"), 2)?.let { (kind, number) ->
+                number.toLongOrNull()?.let { GithubItem(kind, it) }
+            }
+            value.startsWith("github-checks:") -> value.removePrefix("github-checks:").toLongOrNull()?.let(::GithubChecks)
             else -> null
         }
 
@@ -134,6 +176,16 @@ object BackStack {
         return listOf(root)
     }
 
+    /** The gate opens the shell on a first computer (from sign-in or Your computers): show [TabStacks.Paired]. */
+    fun firstComputer(stack: List<Route>, gate: Gate): Boolean =
+        gate == Gate.Shell && (stack.firstOrNull() == Route.SignIn || stack.firstOrNull() == Route.NoHosts)
+
+    /** A computer was added before the shell opened: the connected screen over the gate's root. */
+    fun paired(stack: List<Route>): List<Route> = stack.take(1) + Route.Paired
+
+    /** "Add another computer" from the connected screen. */
+    fun addAnother(stack: List<Route>): List<Route> = stack.take(1) + Route.AddHost
+
     fun push(stack: List<Route>, route: Route): List<Route> = if (stack.lastOrNull() == route) stack else stack + route
 
     /** Shows [chatId]: replaces a chat, its subagents and diffs, or a launcher on top, else pushes it above the root. */
@@ -147,6 +199,9 @@ object BackStack {
         if (stack.lastOrNull() is Route.Diff) stack.dropLast(1) + diff else push(stack, diff)
 
     fun pop(stack: List<Route>): List<Route> = if (stack.size > 1) stack.dropLast(1) else stack
+
+    /** Previous and Next on a diff swap the screen on top instead of stacking another. */
+    fun replaceTop(stack: List<Route>, route: Route): List<Route> = if (stack.size > 1) stack.dropLast(1) + route else push(stack, route)
 
     fun toRoot(stack: List<Route>): List<Route> = stack.take(1)
 
@@ -191,6 +246,9 @@ data class TabStacks(val current: Tab, val stacks: Map<Tab, List<Route>>) {
 
     companion object {
         val Initial: TabStacks = TabStacks(Tab.Chats, Tab.entries.associateWith { listOf(Route.TabRoot(it)) })
+
+        /** A computer was added: every tab starts over on it, and Chats shows the connected screen. */
+        val Paired: TabStacks = Initial.edit(Tab.Chats, BackStack::paired)
 
         /** `<current tab>`, then each stack's routes after a `#<tab>` marker (no route encodes with `#`). */
         fun encode(nav: TabStacks): ArrayList<String> = ArrayList<String>().apply {

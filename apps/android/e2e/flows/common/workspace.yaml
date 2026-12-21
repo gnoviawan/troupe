@@ -8,11 +8,11 @@ appId: ${APP_ID}
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*|More options|Pair a computer with a code instead|.*only reachable over plain http.*"
+    visible: "(?s).*switch computer.*|More options|Pair with a code instead|.*only reachable over plain http.*"
     timeout: 30000
 - runFlow:
     when:
-      visible: "Pair a computer with a code instead"
+      visible: "Pair with a code instead"
     file: paired.yaml
 - runFlow:
     when:

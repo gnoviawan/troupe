@@ -142,6 +142,21 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.AgentWorking
     }
 
+    /**
+     * `background_commands`: the whole list of commands [agentId] left running in the chat, as of
+     * [revision]; a lower revision from the same agent is stale. Live only
+     * (`events.rs` `BackgroundCommandsEvent`, the list flattened from `BackgroundCommandList`).
+     */
+    @Serializable
+    data class BackgroundCommandsUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val revision: Long,
+        val commands: List<BackgroundCommand> = emptyList(),
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.BackgroundCommands
+    }
+
     /** `agent_error`: non-fatal. */
     @Serializable
     data class AgentError(
@@ -184,6 +199,41 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.PermissionResolved
     }
 
+    /**
+     * `question_request` (`events.rs` `AskUserQuestionEvent`), also restored from
+     * `pendingQuestions`, which lists the payloads of the session's unanswered questions oldest
+     * first (`web/permissions/questions.rs` `pending_requests`). One question per event. The
+     * `_session/question` path leaves [allowFreeText] and [multiSelect] absent; `ask_user` sets them.
+     */
+    @Serializable
+    data class QuestionRequested(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val questionId: String,
+        val question: String,
+        val options: List<QuestionOption>,
+        val allowFreeText: Boolean? = null,
+        val multiSelect: Boolean? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.QuestionRequest
+
+        /** More than one pick is allowed: the `ask_user` flag or any option's `cardinality: "multi"` (`AskUserQuestion.tsx`). */
+        val allowsSeveral: Boolean get() = multiSelect == true || options.any { it.cardinality == QuestionOption.MULTI }
+    }
+
+    /**
+     * `question_cancelled` (`events.rs` `QuestionCancelledEvent`): the agent withdrew the question,
+     * or a parent answered it for its subagent (`acp/host_mcp/parent/ask.rs`, `subagents.rs`).
+     */
+    @Serializable
+    data class QuestionCancelled(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val questionId: String,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.QuestionCancelled
+    }
+
     /** `models_update`: replaces the model list. */
     @Serializable
     data class ModelsUpdated(
@@ -220,6 +270,24 @@ sealed interface SessionEvent {
 
     /** A covered event type whose payload does not decode; kept so the stream never fails on it. */
     data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent
+}
+
+/**
+ * One answer a `question_request` offers (`events.rs` `QuestionOption`). [value] is what
+ * `answer_question` sends back; agents mark a suggested option with a trailing "(Recommended)"
+ * in [label] (`question-panel.tsx` `parseOptionLabel`).
+ */
+@Serializable
+data class QuestionOption(
+    val value: String,
+    val label: String,
+    val description: String? = null,
+    /** `single`, `multi` or absent (single). */
+    val cardinality: String? = null,
+) {
+    companion object {
+        const val MULTI: String = "multi"
+    }
 }
 
 /** The failure behind an `error` or `timeout` terminator (`events.rs` `TurnErrorSummary`). */
@@ -316,11 +384,17 @@ object SessionEvents {
         is SessionEvent.LocalTitleGenerated ->
             TroupeJson.encodeToJsonElement(SessionEvent.LocalTitleGenerated.serializer(), event)
         is SessionEvent.AgentWorking -> TroupeJson.encodeToJsonElement(SessionEvent.AgentWorking.serializer(), event)
+        is SessionEvent.BackgroundCommandsUpdated ->
+            TroupeJson.encodeToJsonElement(SessionEvent.BackgroundCommandsUpdated.serializer(), event)
         is SessionEvent.AgentError -> TroupeJson.encodeToJsonElement(SessionEvent.AgentError.serializer(), event)
         is SessionEvent.PermissionRequested ->
             TroupeJson.encodeToJsonElement(SessionEvent.PermissionRequested.serializer(), event)
         is SessionEvent.PermissionResolved ->
             TroupeJson.encodeToJsonElement(SessionEvent.PermissionResolved.serializer(), event)
+        is SessionEvent.QuestionRequested ->
+            TroupeJson.encodeToJsonElement(SessionEvent.QuestionRequested.serializer(), event)
+        is SessionEvent.QuestionCancelled ->
+            TroupeJson.encodeToJsonElement(SessionEvent.QuestionCancelled.serializer(), event)
         is SessionEvent.ModelsUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModelsUpdated.serializer(), event)
         is SessionEvent.ModeUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModeUpdated.serializer(), event)
         is SessionEvent.ConfigOptionsUpdated ->
@@ -343,9 +417,12 @@ object SessionEvents {
         WsEventType.SessionInfoUpdate -> SessionInfoUpdatedSerializer
         WsEventType.LocalTitleGenerated -> SessionEvent.LocalTitleGenerated.serializer()
         WsEventType.AgentWorking -> SessionEvent.AgentWorking.serializer()
+        WsEventType.BackgroundCommands -> SessionEvent.BackgroundCommandsUpdated.serializer()
         WsEventType.AgentError -> SessionEvent.AgentError.serializer()
         WsEventType.PermissionRequest -> SessionEvent.PermissionRequested.serializer()
         WsEventType.PermissionResolved -> SessionEvent.PermissionResolved.serializer()
+        WsEventType.QuestionRequest -> SessionEvent.QuestionRequested.serializer()
+        WsEventType.QuestionCancelled -> SessionEvent.QuestionCancelled.serializer()
         WsEventType.ModelsUpdate -> SessionEvent.ModelsUpdated.serializer()
         WsEventType.ModeUpdate -> SessionEvent.ModeUpdated.serializer()
         WsEventType.ConfigOptionsUpdate -> SessionEvent.ConfigOptionsUpdated.serializer()

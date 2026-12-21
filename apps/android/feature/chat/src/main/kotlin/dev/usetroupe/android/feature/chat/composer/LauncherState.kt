@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /** A status banner at the top of the launcher card (`launcher/banners.tsx`). */
 @Immutable
@@ -83,12 +84,35 @@ data class LauncherWorkspace(
     val disabledReasons: Map<WorkspaceMode, String> = emptyMap(),
 )
 
+/** A recent chat's state, as a word plus a dot, or a muted spinner while it works. */
+enum class RecentStatus(val word: String) {
+    NeedsYou("Needs you"),
+    Working("Working"),
+    Failed("Failed"),
+    Done("Done"),
+}
+
+/** One of the project's latest chats, listed above the composer; a tap reopens it. */
+@Immutable
+data class LauncherRecentChat(
+    val id: String,
+    val title: String,
+    val agentName: String? = null,
+    val agentLogo: AgentLogoSpec? = null,
+    val status: RecentStatus = RecentStatus.Done,
+    /** `now`, `5m`, `6:02 PM`, `Yesterday`; null when the chat has no time. */
+    val time: String? = null,
+) {
+    /** TalkBack's one sentence for the row. */
+    val label: String get() = listOfNotNull(title, status.word, time).joinToString(", ")
+}
+
 /** Sheets the launcher opens. */
 enum class LauncherSheet { Add, Projects, Workspace }
 
 /**
- * The full-screen new chat launcher (`AgentLauncher.tsx`, phone): the hero, the composer card with
- * status banners, the toolbar with `Start agent chat`, and the worktree strip. The agent is only
+ * New chat (`c-new-chat`): the project's recent chats, the composer card with status banners and
+ * the agent and model chips, and the context row (project, workspace, branch). The agent is only
  * picked here; nothing starts until Send.
  */
 @Immutable
@@ -107,8 +131,11 @@ data class LauncherUiState(
     val projects: List<LauncherProject> = emptyList(),
     val projectId: String? = null,
     val sheet: LauncherSheet? = null,
+    /** The target's latest chats, newest first. Empty shows the hero instead. */
+    val recent: List<LauncherRecentChat> = emptyList(),
 ) {
     val heroText: String get() = if (projectName != null) "What should we do in $projectName?" else "What should we do?"
+    val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
     val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
     val canLaunch: Boolean get() = canLaunch(this)
 }
@@ -141,6 +168,9 @@ sealed interface LauncherEvent {
     data class PickProject(val projectId: String) : LauncherEvent
     data class PickWorkspace(val mode: WorkspaceMode) : LauncherEvent
     data class BannerActionTapped(val label: String) : LauncherEvent
+
+    /** A recent chat's row: open that chat in place of New chat. */
+    data class OpenRecent(val chatId: String) : LauncherEvent
     data class Picker(val event: ModelPickerEvent) : LauncherEvent
 }
 

@@ -55,6 +55,13 @@ class RouteRacerTest {
             }
         }
 
+        fun answered(route: StoredRoute, afterMs: Long, hostId: String = pin.hostId) {
+            behaviours[route.url] = {
+                delay(afterMs)
+                ProbeOutcome.Answered(hostId)
+            }
+        }
+
         fun hang(route: StoredRoute) {
             behaviours[route.url] = { awaitCancellation() }
         }
@@ -187,5 +194,21 @@ class RouteRacerTest {
         assertEquals(lan1, result.route)
         assertTrue(script.conns.single { it.url == lan1.url }.closed.not())
         assertTrue(script.conns.single { it.url == lan2.url }.closed)
+    }
+
+    @Test
+    fun withoutACredentialTheFirstRouteToAnswerAsThePinnedHostWins() = runTest {
+        val script = Script()
+        script.answered(lan1, afterMs = 10, hostId = "host-b")
+        script.answered(lan2, afterMs = 20)
+        script.hang(lan3)
+
+        val result = script.racer(this).race(pin, plan(lan1, lan2, lan3))
+
+        result as RaceResult.Won
+        assertEquals(lan2, result.route)
+        assertEquals(null, result.connection)
+        assertEquals(listOf(RouteFailure.Reason.WrongHost("host-b")), result.failures.map { it.reason })
+        assertTrue(lan3.url in script.cancelled, "the slower probe is cancelled")
     }
 }

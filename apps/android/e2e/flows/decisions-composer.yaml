@@ -1,0 +1,89 @@
+# U04: decisions and the composer. Against the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[ASK:permission]` asks for a tool permission; the decision card answers it with Allow once
+#   and the agent writes `[ANSWERED permission allow-once]`;
+# - `[ASK:question]` sends `_session/question` ("Which test suite should run?"); the question card
+#   answers "Unit tests" and the agent writes `[ANSWERED question unit]`;
+# - a message typed while that turn runs goes to the labelled queue (Stop stays beside Queue);
+# - Stop ends the turn, then the queued prompt runs and is stopped too;
+# - a long press on the newest (stopped) reply opens the message actions.
+# Pass screenshots: approval, approval-answered, question, question-answered, queue-typing,
+# queued, stopped, actions.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: U04-review
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:permission][DURATION:60] U04 approval"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 30000
+- assertVisible: "Run this command?"
+- assertVisible: "Reject"
+- assertVisible: "Waiting for you"
+- takeScreenshot: approval
+- tapOn: "Allow once"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission allow-once.*"
+    timeout: 30000
+- assertNotVisible: "Run this command?"
+- takeScreenshot: approval-answered
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:question][DURATION:90] U04 question"
+- extendedWaitUntil:
+    visible: "Which test suite should run?"
+    timeout: 30000
+- takeScreenshot: question
+- tapOn: "Unit tests"
+- tapOn: "Send answer"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED question unit.*"
+    timeout: 30000
+- assertNotVisible: "Which test suite should run?"
+- takeScreenshot: question-answered
+# The turn still runs: a typed message goes to the queue, and Stop stays next to Queue.
+- assertVisible: "Add to the queue…"
+- tapOn: "Message"
+- inputText: "U04 queued follow-up"
+- assertVisible: "Queue message"
+- assertVisible: "Cancel turn"
+- takeScreenshot: queue-typing
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "1 queued"
+    timeout: 15000
+- assertVisible: "(?s).*U04 queued follow-up.*"
+- takeScreenshot: queued
+# Stop ends the turn; the queue then sends its head, which is stopped as well.
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "1 queued"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+- takeScreenshot: stopped
+# The newest reply is the stopped one; the long press opens its actions.
+- longPressOn: "(?s).*CANCELLED after.*"
+# The sheet hides the keyboard the composer left up ("Copy" alone also matches the reply's
+# inline copy button).
+- extendedWaitUntil:
+    visible: "Select text"
+    timeout: 10000
+- assertVisible: "Share"
+- takeScreenshot: actions
+- back
+- stopRecording

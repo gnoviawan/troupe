@@ -4,14 +4,13 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,45 +30,61 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
+import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
+import dev.usetroupe.android.feature.chat.files.CommitScreen
+import dev.usetroupe.android.feature.chat.github.GithubChecksScreen
+import dev.usetroupe.android.feature.chat.github.GithubItemScreen
+import dev.usetroupe.android.feature.chat.files.FileSearchScreen
+import dev.usetroupe.android.feature.chat.files.FileViewScreen
+import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
+import dev.usetroupe.android.feature.chat.work.SubagentReadOnlyBar
+import dev.usetroupe.android.feature.chat.work.SubagentRowContent
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
-import dev.usetroupe.android.feature.hosts.ConnectSignInScreen
-import dev.usetroupe.android.feature.hosts.ConnectionBanner
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
-import dev.usetroupe.android.feature.hosts.ManualUrlScreen
+import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
+import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
+import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
+import dev.usetroupe.android.feature.hosts.ResumingChatRow
 import dev.usetroupe.android.feature.hosts.ScanQrEvent
 import dev.usetroupe.android.feature.hosts.ScanQrScreen
+import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
+import dev.usetroupe.android.feature.projects.files.FilesScreen
+import dev.usetroupe.android.feature.projects.github.GithubHomeBody
+import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
+import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.QuickComposerEvent
@@ -78,7 +92,6 @@ import dev.usetroupe.android.feature.projects.shell.SearchScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellOverlays
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
-import dev.usetroupe.android.feature.projects.shell.StubTabScreen
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.terminal.SnapshotsScreen
@@ -86,9 +99,12 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalSessionScreen
 import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
 import dev.usetroupe.android.ui.TerminalNav
 import dev.usetroupe.android.ui.TerminalViewModel
-import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
+import dev.usetroupe.android.ui.FilesNav
+import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubNav
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
@@ -100,7 +116,9 @@ import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The screen models the app shows; one of each per activity. */
@@ -111,13 +129,9 @@ class AppViewModels(
     val launcher: LauncherViewModel,
     val settings: SettingsViewModel,
     val terminal: TerminalViewModel,
+    val files: FilesViewModel,
+    val github: GithubViewModel,
 )
-
-/** Copy the app adds around the feature screens. */
-object AppCopy {
-    /** Under the sign-in screen: pairing needs no Connect account. */
-    const val PAIR_INSTEAD = "Pair a computer with a code instead"
-}
 
 /**
  * The single-activity navigation. The gate picks the root (sign in, no hosts, or the shell). The
@@ -155,9 +169,12 @@ fun TroupeApp(
     }
 
     LaunchedEffect(gate) {
+        val firstComputer = BackStack.firstComputer(outer, gate)
         BackStack.replace(outer, BackStack.forGate(outer, gate))
         // Signed out or every computer removed: the next sign-in starts on Home again.
         if (gate == Gate.SignIn || gate == Gate.NoHosts) tabs = TabStacks.Initial
+        // The first computer (from sign-in or Your computers) lands on the connected screen.
+        if (firstComputer) tabs = TabStacks.Paired
         // Cold start only: a saved stack (rotation, process death) already holds the chat.
         if (!restored && gate == Gate.Shell) {
             restored = true
@@ -172,15 +189,19 @@ fun TroupeApp(
                     HostsNav.AddHost -> edit { BackStack.push(it, Route.AddHost) }
                     HostsNav.ScanQr -> edit { BackStack.push(it, Route.ScanQr) }
                     HostsNav.PairingCode -> edit { BackStack.push(it, Route.PairingCode) }
-                    HostsNav.ManualUrl -> edit { BackStack.push(it, Route.ManualUrl) }
                     HostsNav.Settings -> edit { BackStack.push(it, Route.Settings) }
                     HostsNav.Back -> edit(BackStack::pop)
                     // A new computer: every tab starts over on it.
                     HostsNav.BackToShell -> if (inShell()) tabs = TabStacks.Initial else edit(BackStack::toRoot)
+                    // Every way to add a computer ends on the connected screen; every tab starts over on it.
+                    HostsNav.Paired -> if (inShell()) tabs = TabStacks.Paired else edit(BackStack::paired)
+                    HostsNav.AddAnother -> edit(BackStack::addAnother)
+                    HostsNav.SwitchComputer -> vms.shell.onEvent(ShellEvent.OpenComputers)
                 }
             }
         }
         launch { vms.hosts.clipboard.collect { copy(context, it) } }
+        launch { vms.hosts.share.collect { share(context, it) } }
         launch {
             vms.shell.nav.collect { nav ->
                 when (nav) {
@@ -203,7 +224,12 @@ fun TroupeApp(
                 when (nav) {
                     is ChatNav.Copy -> copy(context, nav.text)
                     is ChatNav.OpenUrl -> onOpenUrl(nav.url)
-                    ChatNav.NewChat -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(vms.shell.state.value.project?.id)) }
+                    is ChatNav.NewChat -> {
+                        val project = vms.shell.state.value.project?.id
+                        if (nav.draft != null) vms.launcher.open(project, nav.draft)
+                        tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(project)) }
+                    }
+                    is ChatNav.Share -> share(context, nav.text)
                     ChatNav.CloseChat -> tabs = tabs.edit(Tab.Chats, BackStack::toRoot)
                     is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
                     is ChatNav.OpenDiff ->
@@ -240,11 +266,54 @@ fun TroupeApp(
             }
         }
         launch {
+            vms.files.nav.collect { nav ->
+                fun push(route: Route) {
+                    tabs = tabs.copy(current = Tab.Files).edit(Tab.Files) { BackStack.push(it, route) }
+                }
+                when (nav) {
+                    is FilesNav.OpenFile -> push(Route.FileView(nav.path, nav.line))
+                    FilesNav.OpenSearch -> push(Route.FileSearch)
+                    FilesNav.OpenHistory -> push(Route.GitHistory)
+                    is FilesNav.OpenChange -> push(Route.GitDiff(nav.path, nav.staged))
+                    is FilesNav.OpenCommit -> push(Route.Commit(nav.hash))
+                    is FilesNav.OpenCommitDiff -> push(Route.CommitDiff(nav.hash, nav.path))
+                    FilesNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
+                    FilesNav.Back -> tabs = tabs.edit(Tab.Files, BackStack::pop)
+                    is FilesNav.Mention -> {
+                        vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                    is FilesNav.Copy -> copy(context, nav.text)
+                    is FilesNav.OpenUrl -> onOpenUrl(nav.url)
+                }
+            }
+        }
+        launch {
+            vms.github.nav.collect { nav ->
+                fun push(route: Route) {
+                    tabs = tabs.copy(current = Tab.GitHub).edit(Tab.GitHub) { BackStack.push(it, route) }
+                }
+                when (nav) {
+                    is GithubNav.OpenItem -> push(Route.GithubItem(nav.kind.wire, nav.number))
+                    is GithubNav.OpenChecks -> push(Route.GithubChecks(nav.number))
+                    GithubNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
+                    GithubNav.Back -> tabs = tabs.edit(Tab.GitHub, BackStack::pop)
+                    is GithubNav.Copy -> copy(context, nav.text)
+                    is GithubNav.OpenUrl -> onOpenUrl(nav.url)
+                    is GithubNav.HandOff -> {
+                        vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                }
+            }
+        }
+        launch {
             vms.launcher.nav.collect { nav ->
                 val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
                     LauncherNav.Close -> if (onLauncher) edit(BackStack::pop) else onExit()
                     is LauncherNav.Started -> openChat(nav.chatId)
+                    is LauncherNav.OpenChat -> openChat(nav.chatId)
                     // Home's composer sent it: New chat shows the banner that says why it failed.
                     LauncherNav.Failed -> if (!onLauncher) {
                         val target = vms.shell.state.value.composerTarget.projectId
@@ -303,14 +372,13 @@ fun TroupeApp(
                 NavEntry(route) {
                     when (route) {
                         Route.Loading -> BootLoadingScreen()
-                        Route.SignIn -> SignInRoute(
-                            hosts = vms.hosts,
-                            onPair = { edit { BackStack.push(it, Route.AddHost) } },
-                            onSettings = { edit { BackStack.push(it, Route.Settings) } },
-                        )
+                        Route.SignIn -> {
+                            val state by vms.hosts.signInState.collectAsStateWithLifecycle()
+                            WelcomeScreen(state, vms.hosts::onSignIn)
+                        }
                         Route.NoHosts -> {
-                            val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-                            HostPickerScreen(picker) { vms.hosts.onPicker(it) }
+                            val state by vms.hosts.noComputers.collectAsStateWithLifecycle()
+                            NoComputersScreen(state, vms.hosts::onNoComputers)
                         }
                         is Route.TabRoot -> TabRootPane(vms, route.tab, onShell, selectTab)
                         is Route.Chat -> ChatRoute(vms, onShell, onBack = pop)
@@ -321,11 +389,16 @@ fun TroupeApp(
                         }
                         Route.AddHost -> {
                             val state by vms.hosts.addHost.collectAsStateWithLifecycle()
-                            AddHostScreen(state, vms.hosts::onAddHost)
+                            val entry by vms.hosts.code.collectAsStateWithLifecycle()
+                            AddHostScreen(state, entry, vms.hosts::onAddHost, vms.hosts::onPairingCode)
                         }
-                        Route.ManualUrl -> {
-                            val state by vms.hosts.manual.collectAsStateWithLifecycle()
-                            ManualUrlScreen(state, vms.hosts::onManualUrl)
+                        Route.Paired -> {
+                            val state by vms.hosts.paired.collectAsStateWithLifecycle()
+                            // The link needs the user (pairing, policy, refusal): the shell's cover says what to do.
+                            when (val s = state) {
+                                null -> LaunchedEffect(Unit) { edit(BackStack::toRoot) }
+                                else -> PairedScreen(s, vms.hosts::onPaired)
+                            }
                         }
                         Route.PairingCode -> {
                             val state by vms.hosts.code.collectAsStateWithLifecycle()
@@ -345,9 +418,37 @@ fun TroupeApp(
                         is Route.Diff -> DiffPane(vms.chat, route) { event ->
                             when (event) {
                                 FileDiffEvent.Back -> pop()
-                                is FileDiffEvent.Open -> edit { BackStack.openDiff(it, route.copy(path = event.path)) }
+                                is FileDiffEvent.Open -> {
+                                    vms.chat.markSeen(event.path)
+                                    edit { BackStack.openDiff(it, route.copy(path = event.path)) }
+                                }
                             }
                         }
+                        is Route.FileView -> FileViewPane(vms.files, route)
+                        Route.FileSearch -> {
+                            val state by vms.files.search.collectAsStateWithLifecycle()
+                            FileSearchScreen(state, vms.files::onSearch)
+                        }
+                        Route.GitHistory -> {
+                            LaunchedEffect(Unit) { vms.files.loadHistory() }
+                            val state by vms.files.history.collectAsStateWithLifecycle()
+                            HistoryScreen(state, vms.files::onHistory)
+                        }
+                        is Route.Commit -> CommitPane(vms.files, route.hash)
+                        is Route.GitDiff -> GitDiffPane(vms.files, route) { event ->
+                            when (event) {
+                                FileDiffEvent.Back -> pop()
+                                is FileDiffEvent.Open -> edit { BackStack.replaceTop(it, route.copy(path = event.path)) }
+                            }
+                        }
+                        is Route.CommitDiff -> CommitDiffPane(vms.files, route) { event ->
+                            when (event) {
+                                FileDiffEvent.Back -> pop()
+                                is FileDiffEvent.Open -> edit { BackStack.replaceTop(it, route.copy(path = event.path)) }
+                            }
+                        }
+                        is Route.GithubItem -> GithubItemPane(vms.github, route)
+                        is Route.GithubChecks -> GithubChecksPane(vms.github, route.number)
                     }
                 }
             },
@@ -381,11 +482,21 @@ private fun ShellCover(vms: AppViewModels, covering: Boolean) {
         HostCover.None -> Unit
         is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
         is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-        is HostCover.Offline -> {
-            val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-            OfflineHostScreen(c.state, picker, vms.hosts::onPicker, vms.hosts::onOffline)
-        }
+        is HostCover.Offline -> OfflineHostScreen(c.state, vms.hosts::onOffline)
     }
+    // Switch computer on a cover: the picker over it, since the cover hides the shell's sheet.
+    val coverPicker by vms.hosts.coverPicker.collectAsStateWithLifecycle()
+    if (cover != HostCover.None && coverPicker) {
+        val picker by vms.hosts.picker.collectAsStateWithLifecycle()
+        HostPickerScreen(picker, overlay = true) { vms.hosts.onPicker(it) }
+    }
+}
+
+/** The 10 to 30 s reconnect strip (`ReconnectEscalation`): under Home's chip and a chat's top bar. */
+@Composable
+private fun LinkStrip(vms: AppViewModels) {
+    val strip by vms.hosts.strip.collectAsStateWithLifecycle()
+    ReconnectStrip(strip, vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
 }
 
 /** A tab's first screen with the tab bar: Home on Chats, the coming-soon screen on the others. */
@@ -404,7 +515,12 @@ private fun TabRootPane(
             val state by vms.terminal.list.collectAsStateWithLifecycle()
             TerminalsScreen(state, vms.terminal::onList, tabBar)
         }
-        else -> StubTabScreen(tab = tab, state = shell, onEvent = onShell, tabBar = tabBar)
+        Tab.Files -> {
+            LaunchedEffect(Unit) { vms.files.open() }
+            val files by vms.files.state.collectAsStateWithLifecycle()
+            FilesScreen(state = files, project = shell.project, onEvent = vms.files::onEvent, tabBar = tabBar)
+        }
+        Tab.GitHub -> GithubTabPane(vms.github, shell, tabBar)
     }
 }
 
@@ -455,6 +571,7 @@ private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEv
         },
         accountInitials = initials(settings.connectLogin),
         tabBar = tabBar,
+        banner = { LinkStrip(vms) },
     )
 }
 
@@ -466,10 +583,15 @@ internal fun initials(login: String?): String? =
 @Composable
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-        ChatTopBar(state = shell, onBack = onBack, onEvent = onShell)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            ChatPane(vms.chat)
+    val status by vms.chat.status.collectAsStateWithLifecycle()
+    // The transcript's actions sheet draws over the top bar too.
+    TranscriptOverlayBox {
+        Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status)
+            LinkStrip(vms)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ChatPane(vms.chat)
+            }
         }
     }
 }
@@ -487,6 +609,11 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
     )
 }
 
+/** A subagent in the Work sheet is Home's chat row (U02 `ChatRow`). */
+private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
+    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatPane(chat: ChatViewModel) {
@@ -494,53 +621,91 @@ private fun ChatPane(chat: ChatViewModel) {
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
-    // The rail fades out while the keyboard is up or the reconnect pill shows (`ChatStatusChips.tsx`).
-    val railHidden = WindowInsets.isImeVisible || banner.transport != null
-    ConnectionBanner(banner) {
-        ChatWorkScreen(
-            state = if (railHidden) work.copy(rail = work.rail.copy(hidden = true)) else work,
-            onEvent = chat::onWork,
-        ) {
-            // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-            // transcript must not pad for it again.
-            ChatTranscriptScreen(
-                state = transcript,
-                onEvent = chat::onTranscript,
-                modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
-                agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                composer = { ChatComposer(composer, chat::onComposer) },
-            )
+    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
+    // The reconnect strip above the pane says why; nothing is drawn over the transcript.
+    val stripHidden = WindowInsets.isImeVisible || banner.transport != null
+    Column(Modifier.fillMaxSize()) {
+        if (banner.resuming) ResumingChatRow()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            ChatWorkScreen(
+                state = work.copy(stripHidden = stripHidden),
+                onEvent = chat::onWork,
+                subagentRow = SubagentChatRow,
+            ) { strip ->
+                // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
+                // transcript must not pad for it again. The live strip sits right above it.
+                ChatTranscriptScreen(
+                    state = transcript,
+                    onEvent = chat::onTranscript,
+                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                    agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                    composer = {
+                        Column(Modifier.fillMaxWidth()) {
+                            strip()
+                            ChatComposer(composer, chat::onComposer)
+                        }
+                    },
+                )
+            }
         }
     }
     ComposerOverlays(composer, chat::onComposer)
 }
 
 /**
- * A subagent as a chat of its own: the main chat's work chrome and transcript composables over the
- * subagent's part of the chat, under a top bar that reads "Subagent of <parent>" and goes back to
- * the parent. No composer: only the parent agent sends to a subagent.
+ * A subagent as a chat of its own (mockup `d-subagent-detail`): the main chat's screen over the
+ * subagent's part of the chat. Only three things differ: the subtitle reads "Subagent of <parent>",
+ * its prompt reads "From <parent agent>", and the strip's Parent segment goes back. No composer:
+ * only the parent agent sends to a subagent, so a read-only bar with Stop stands in for it. Back
+ * lands on the parent's Work sheet, still open on Subagents.
  */
 @Composable
 private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () -> Unit) {
     val flow = remember(route.toolCallId) { chat.subagent(route.toolCallId) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
-    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-        BackTopBar(
-            title = state?.title ?: "Subagent",
-            subtitle = state?.let { "Subagent of ${it.parentTitle}" },
-            onBack = onBack,
-        )
-        val s = state ?: return@Column
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            ChatWorkScreen(state = s.work, onEvent = { chat.onWork(it, route.toolCallId) }) {
-                ChatTranscriptScreen(
-                    state = s.transcript,
-                    onEvent = chat::onTranscript,
-                    agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = { Spacer(Modifier.navigationBarsPadding()) },
-                )
+    var confirmStop by rememberSaveable { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            BackTopBar(
+                title = state?.title ?: "Subagent",
+                subtitle = state?.let { "Subagent of ${it.parentTitle}" },
+                onBack = onBack,
+            )
+            val s = state ?: return@Column
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                ChatWorkScreen(
+                    state = s.work,
+                    onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
+                    subagentRow = SubagentChatRow,
+                ) { strip ->
+                    ChatTranscriptScreen(
+                        state = s.transcript,
+                        onEvent = chat::onTranscript,
+                        agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
+                        composer = {
+                            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                                strip()
+                                if (s.running) {
+                                    SubagentReadOnlyBar(s.agentName, canStop = s.canStop, stopping = s.stopping, onStop = { confirmStop = true })
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
+        TroupePhoneModal(
+            visible = confirmStop,
+            onDismissRequest = { confirmStop = false },
+            title = "Stop agent?",
+            message = "Its work so far is kept.",
+            confirmLabel = "Stop",
+            destructive = true,
+            onConfirm = {
+                confirmStop = false
+                chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
+            },
+        )
     }
 }
 
@@ -551,35 +716,92 @@ private fun DiffPane(chat: ChatViewModel, route: Route.Diff, onEvent: (FileDiffE
     FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
 }
 
+/** The GitHub tab root; the setup card checks the login again every 15 s while it shows. */
+@Composable
+private fun GithubTabPane(github: GithubViewModel, shell: ShellUiState, tabBar: @Composable () -> Unit) {
+    LaunchedEffect(Unit) { github.open() }
+    val state by github.state.collectAsStateWithLifecycle()
+    val setup = state.body is GithubHomeBody.Setup
+    LaunchedEffect(setup) {
+        while (setup) {
+            delay(GITHUB_SETUP_POLL_MS)
+            github.poll()
+        }
+    }
+    GithubHomeScreen(state = state, project = shell.project, onEvent = github::onEvent, tabBar = tabBar)
+}
+
+private const val GITHUB_SETUP_POLL_MS = 15_000L
+
+@Composable
+private fun GithubItemPane(github: GithubViewModel, route: Route.GithubItem) {
+    val kind = if (route.kind == GithubItemKind.Pr.wire) GithubItemKind.Pr else GithubItemKind.Issue
+    val flow = remember(route) { github.item(kind, route.number) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    GithubItemScreen(s, { github.onItem(kind, route.number, it) })
+}
+
+@Composable
+private fun GithubChecksPane(github: GithubViewModel, number: Long) {
+    val flow = remember(number) { github.checks(number) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    GithubChecksScreen(s, { github.onChecks(number, it) })
+}
+
+/** A file of the Files tab in the viewer and editor; back while editing asks the editor first. */
+@Composable
+private fun FileViewPane(files: FilesViewModel, route: Route.FileView) {
+    val flow = remember(route) { files.file(route.path, route.line) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    FileViewScreen(s, { files.onFile(route.path, it) })
+}
+
+@Composable
+private fun CommitPane(files: FilesViewModel, hash: String) {
+    val flow = remember(hash) { files.commit(hash) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    CommitScreen(s, { files.onCommit(hash, it) })
+}
+
+@Composable
+private fun GitDiffPane(files: FilesViewModel, route: Route.GitDiff, onEvent: (FileDiffEvent) -> Unit) {
+    val flow = remember(route) { files.gitDiff(route.path, route.staged) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
+}
+
+@Composable
+private fun CommitDiffPane(files: FilesViewModel, route: Route.CommitDiff, onEvent: (FileDiffEvent) -> Unit) {
+    val flow = remember(route) { files.commitDiff(route.hash, route.path) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
+}
+
 @Composable
 private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
     LaunchedEffect(projectId) { launcher.open(projectId) }
     val state by launcher.state.collectAsStateWithLifecycle()
     NewChatLauncherScreen(state, launcher::onEvent)
-}
-
-@Composable
-private fun SignInRoute(hosts: HostsViewModel, onPair: () -> Unit, onSettings: () -> Unit) {
-    val state by hosts.signInState.collectAsStateWithLifecycle()
-    val colors = TroupeTheme.colors
-    Box(Modifier.fillMaxSize()) {
-        ConnectSignInScreen(state, hosts::onSignIn)
-        Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            for ((label, onClick) in listOf(AppCopy.PAIR_INSTEAD to onPair, SettingsCopy.ENTRY to onSettings)) {
-                Text(
-                    text = label,
-                    color = colors.mutedForeground,
-                    style = TroupeTheme.typography.body,
-                    modifier = Modifier
-                        .clickable(role = Role.Button, onClick = onClick)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -608,6 +830,11 @@ private fun ScanRoute(hosts: HostsViewModel, preview: (@Composable (Modifier, Bo
 @Composable
 private fun Blank() {
     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background))
+}
+
+private fun share(context: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 private fun copy(context: Context, text: String) {

@@ -8,12 +8,14 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -39,6 +41,7 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.hosts.Account
 import dev.usetroupe.android.hosts.FleetSnapshot
@@ -388,6 +391,24 @@ class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState
     override fun setVisibleChats(hostId: String, chatIds: List<SessionId>) {
         visible += hostId to chatIds
     }
+
+    override val deviceChanges = MutableStateFlow<Map<String, DeviceChangesBannerUi>>(emptyMap())
+    val asks = mutableListOf<String>()
+    val approvalsAcknowledged = mutableListOf<String>()
+
+    /** Puts the shown host's request to make changes in [state]. */
+    fun setDeviceChanges(state: DeviceChangesBannerUi) {
+        val id = activeHostId.value ?: return
+        deviceChanges.value = deviceChanges.value + (id to state)
+    }
+
+    override fun askToMakeChanges(hostId: String) {
+        asks += hostId
+    }
+
+    override fun acknowledgeChangesApproved(hostId: String) {
+        approvalsAcknowledged += hostId
+    }
 }
 
 class FakeWorkspace(
@@ -395,6 +416,8 @@ class FakeWorkspace(
     projects: ProjectsState = Fixtures.projects,
     chats: List<ChatSummary> = Fixtures.chats,
     entries: List<ComposerAgentEntry> = listOf(Fixtures.claude, Fixtures.codex),
+    override val files: FakeWorkspaceApi = FakeWorkspaceApi(),
+    override val github: FakeGithubApi = FakeGithubApi(),
 ) : HostWorkspace {
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
@@ -410,6 +433,9 @@ class FakeWorkspace(
     val newChats = mutableListOf<Pair<Project?, String>>()
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
+    /** `answerQuestion` calls as (question id, values); null values is a cancel. */
+    val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
+    var questionResult: QuestionResult = QuestionResult.Answered
     val read = mutableListOf<String>()
     val subagentStops = mutableListOf<Triple<String, String, String>>()
     var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
@@ -454,6 +480,11 @@ class FakeWorkspace(
 
     override fun agentFor(chatId: SessionId): AgentId? = agents[chatId.value]
 
+    /** The `list_agents` snapshot's background commands, by chat id. */
+    val background = mutableMapOf<String, HeldBackgroundCommands>()
+
+    override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = background[chatId.value]
+
     override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult {
         submitted += Triple(chatId.value, agentId, text)
         return SubmitResult.Sent(TurnId("t-${submitted.size}"))
@@ -481,6 +512,11 @@ class FakeWorkspace(
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {
         answers += requestId to optionId
         return PermissionResult.Answered
+    }
+
+    override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
+        questionAnswers += questionId to values
+        return questionResult
     }
 
     override suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult {

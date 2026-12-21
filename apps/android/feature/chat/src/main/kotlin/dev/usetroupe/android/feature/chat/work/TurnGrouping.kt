@@ -196,6 +196,7 @@ fun groupTurnActivity(items: List<TimelineItem>, activeTurn: Boolean): List<Turn
                 durationMs = durationMs,
                 attentionRequired = activityNeedsAttention(activityItems),
                 hasFinalResponse = visibleResponses.isNotEmpty(),
+                startedAt = startedAt ?: activityItems.firstNotNullOfOrNull(::itemTimestamp),
             )
         }
 

@@ -1,11 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,24 +33,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.Shader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.SweepGradientShader
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.group
@@ -84,7 +71,7 @@ import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** The phone composer card, radius 20 (`chat-layout.ts:167-168`). */
-internal val ComposerCardShape = RoundedCornerShape(20.dp)
+internal val ComposerCardShape = RoundedCornerShape(22.dp)
 
 /** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
 internal val ControlShape = RoundedCornerShape(10.dp)
@@ -381,46 +368,6 @@ internal fun Modifier.switchSemantics(checked: Boolean, label: String): Modifier
     toggleableState = ToggleableState(checked)
     stateDescription = if (checked) "On" else "Off"
 }
-
-/**
- * The busy "beam": a mono highlight that runs round the radius-20 card (`ComposerBeamShell.tsx`,
- * `BorderBeam` size md, mono). Null (no beam) when idle or under reduced motion.
- */
-@Composable
-internal fun rememberBeamAngle(active: Boolean): State<Float>? {
-    if (!active || TroupeTheme.reducedMotion) return null
-    val spin = rememberInfiniteTransition(label = "beam")
-    return spin.animateFloat(0f, 360f, infiniteRepeatable(tween(BEAM_PERIOD_MS, easing = LinearEasing)), label = "beam-angle")
-}
-
-/** Strokes the beam round the card edge, its sweep turned by [angle] degrees. */
-internal fun Modifier.borderBeam(angle: State<Float>?, ink: Color, cornerRadius: Dp = 20.dp): Modifier {
-    if (angle == null) return this
-    return this.drawWithContent {
-        drawContent()
-        val stroke = 1.5.dp.toPx()
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val turn = angle.value
-        val brush = object : ShaderBrush() {
-            override fun createShader(size: Size): Shader = SweepGradientShader(
-                center = Offset(cx, cy),
-                colors = listOf(Color.Transparent, Color.Transparent, ink.copy(alpha = 0.55f), ink.copy(alpha = 0.9f), Color.Transparent),
-                colorStops = listOf(0f, 0.70f, 0.88f, 0.94f, 1f),
-            ).apply { setLocalMatrix(android.graphics.Matrix().apply { setRotate(turn, cx, cy) }) }
-        }
-        val r = cornerRadius.toPx()
-        drawRoundRect(
-            brush = brush,
-            topLeft = Offset(stroke / 2f, stroke / 2f),
-            size = Size(size.width - stroke, size.height - stroke),
-            cornerRadius = CornerRadius(r, r),
-            style = Stroke(stroke),
-        )
-    }
-}
-
-private const val BEAM_PERIOD_MS = 4000
 
 /** The Troupe mark (`TermulMark.tsx`), drawn in [tint] at [size] (`text-secondary-foreground`). */
 @Composable

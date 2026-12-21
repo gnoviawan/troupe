@@ -12,6 +12,9 @@ import dev.usetroupe.android.core.data.domain.OfflineMessage
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.model.BackgroundCommand
+import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -204,9 +207,9 @@ class ViewModelsTest {
         backgroundScope.launch { vm.cover.collect {} }
 
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
-        advanceTimeBy(9_000)
+        advanceTimeBy(29_000)
         runCurrent()
-        assertEquals("a short drop keeps the shell", HostCover.None, vm.cover.value)
+        assertEquals("under 30 s the strip shows over the shell", HostCover.None, vm.cover.value)
 
         advanceTimeBy(1_001)
         runCurrent()
@@ -669,30 +672,34 @@ class ViewModelsTest {
     }
 
     @Test
-    fun theWorkChromeStopsASubagentOnTheHostAndMarksChangesSeen() = runTest(main.dispatcher) {
+    fun theWorkSurfaceStopsASubagentOnTheHostAndMarksAnOpenedDiffSeen() = runTest(main.dispatcher) {
         val ws = runningSubagentChat()
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         val work = vm.work.value
-        assertEquals(4, work.plan.entries.size)
-        val row = work.rail.subagents.single()
+        assertEquals(4, work.plan.size)
+        assertEquals(1, work.strip.subagents)
+        val row = work.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)
         assertTrue(row.canStop)
 
         vm.onWork(WorkEvent.StopSubagent(WorkFixtures.DISPATCH))
         runCurrent()
         assertEquals(listOf(Triple(WorkFixtures.CHAT, "agent-1", WorkFixtures.SUBAGENT_ID)), ws.subagentStops)
-        assertTrue(vm.work.value.rail.subagents.single().stopping)
+        assertTrue(vm.work.value.subagents.single().stopping)
         // The agent never confirmed: the button frees itself again.
         advanceTimeBy(ChatViewModel.STOP_CONFIRM_TIMEOUT_MS + 1)
-        assertFalse(vm.work.value.rail.subagents.single().stopping)
+        assertFalse(vm.work.value.subagents.single().stopping)
 
-        assertTrue(vm.work.value.rail.changes.hasNew)
-        vm.onWork(WorkEvent.ChangesSeen)
+        val file = vm.work.value.changes.files.first()
+        assertTrue(file.unseen)
+        vm.onWork(WorkEvent.OpenChangedFile(file.path))
         runCurrent()
-        assertFalse(vm.work.value.rail.changes.hasNew)
+        val after = vm.work.value.changes.files
+        assertFalse("an opened diff loses its blue dot", after.first { it.path == file.path }.unseen)
+        assertTrue("the others keep theirs", after.filter { it.path != file.path }.all { it.unseen })
     }
 
     @Test
@@ -702,7 +709,63 @@ class ViewModelsTest {
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
-        assertFalse(vm.work.value.rail.subagents.single().canStop)
+        assertFalse(vm.work.value.subagents.single().canStop)
+        assertFalse("a viewer cannot reply, so a failed step offers no actions", vm.work.value.canReply)
+    }
+
+    @Test
+    fun aFailedStepRetriesTheTurnOrAsksTheAgentToFixIt() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        val prompt = (WorkFixtures.transcript().items.last { it is TranscriptItem.UserMessage } as TranscriptItem.UserMessage).text
+
+        vm.onWork(WorkEvent.RetryTurn)
+        runCurrent()
+        vm.onWork(WorkEvent.AskToFix("This step failed: Ran bun run lint."))
+        runCurrent()
+        assertEquals(listOf(prompt, "This step failed: Ran bun run lint."), ws.submitted.map { it.third })
+
+        // A subagent's screen never sends for its parent.
+        vm.onWork(WorkEvent.RetryTurn, subagentId = WorkFixtures.DISPATCH)
+        runCurrent()
+        assertEquals(2, ws.submitted.size)
+    }
+
+    @Test
+    fun backgroundCommandsComeFromTheLiveAgentsNewestList() = runTest(main.dispatcher) {
+        val agent = dev.usetroupe.android.core.model.AgentId("agent-1")
+        fun command(id: String, state: BackgroundCommandState) = BackgroundCommand(id, id, "bun run $id", Fixtures.NOW - 60_000, state)
+        val snapshot = HeldBackgroundCommands(agent, 3, listOf(command("dev", BackgroundCommandState.Running)))
+        val ws = FakeWorkspace().apply {
+            live(WorkFixtures.CHAT)
+            transcript(WorkFixtures.CHAT, WorkFixtures.transcript())
+            background[WorkFixtures.CHAT] = snapshot
+        }
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
+        assertEquals(1, vm.work.value.strip.backgroundRunning)
+
+        // A newer live event from the same agent replaces the snapshot; an older one does not.
+        val live = HeldBackgroundCommands(agent, 4, listOf(command("dev", BackgroundCommandState.Ended)))
+        ws.transcriptOf(WorkFixtures.CHAT).value = WorkFixtures.transcript().copy(backgroundCommands = live)
+        runCurrent()
+        assertEquals(BackgroundCommandState.Ended, vm.work.value.background.single().command.state)
+        ws.transcriptOf(WorkFixtures.CHAT).value = WorkFixtures.transcript().copy(backgroundCommands = live.copy(revision = 2))
+        runCurrent()
+        assertEquals(BackgroundCommandState.Running, vm.work.value.background.single().command.state)
+
+        // Another agent's list is not this chat's.
+        ws.transcriptOf(WorkFixtures.CHAT).value = WorkFixtures.transcript().copy(
+            backgroundCommands = HeldBackgroundCommands(dev.usetroupe.android.core.model.AgentId("agent-2"), 9, emptyList()),
+        )
+        runCurrent()
+        assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
     }
 
     // ---- taps that used to do nothing (U01) --------------------------------------------------
@@ -716,7 +779,7 @@ class ViewModelsTest {
         backgroundScope.launch { vm.work.collect {} }
         vm.show(WorkFixtures.CHAT)
         runCurrent()
-        val row = vm.work.value.rail.changes.files.first()
+        val row = vm.work.value.changes.files.first()
         assertEquals(WorkFixtures.SETTINGS, row.path)
 
         vm.onWork(WorkEvent.OpenChangedFile(row.path))
@@ -725,7 +788,7 @@ class ViewModelsTest {
 
         val diff = vm.diff(WorkFixtures.SETTINGS, null).first()!!
         assertEquals(1, diff.edits.size)
-        assertTrue(diff.edits.single().any { it.type == DiffLineType.Added && "useThemeChoice" in it.text })
+        assertTrue(diff.edits.single().flatMap { it.lines }.any { it.type == DiffLineType.Added && "useThemeChoice" in it.text })
         assertEquals(1 to 2, diff.position to diff.total)
         assertEquals(WorkFixtures.THEME_CHOICE, diff.next)
         assertNull(diff.previous)
@@ -768,7 +831,11 @@ class ViewModelsTest {
         assertTrue(rows.any { it is TranscriptRow.Assistant && "Checked 14 colour tokens" in it.markdown })
         // The parent's own reply and plan are not the subagent's.
         assertFalse(rows.any { it is TranscriptRow.Assistant && "Dark mode" in it.markdown })
-        assertTrue(screen.work.plan.entries.isEmpty())
+        assertTrue(screen.work.plan.isEmpty())
+        // Only three things differ from the main chat: the subtitle, "From <agent>" and Parent.
+        assertEquals("Add dark mode to settings", screen.work.parent)
+        assertEquals("Claude Code", (rows.first() as TranscriptRow.User).from)
+        assertFalse("a subagent's screen cannot send", screen.work.canReply)
 
         // A changed file opened from the subagent's screen lists the subagent's files.
         vm.onWork(WorkEvent.OpenChangedFile("/x"), subagentId = WorkFixtures.DISPATCH)

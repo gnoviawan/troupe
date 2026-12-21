@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.simpleNameOf
+import dev.usetroupe.android.core.model.AgentBackgroundCommands
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
@@ -30,8 +31,14 @@ data class LiveAgent(
     val ownsSession: List<SessionId> = emptyList(),
     /** Owned chats it works in outside a prompt turn. */
     val workingSessions: List<SessionId> = emptyList(),
+    /** The commands it left running, by chat, as of the `list_agents` reply. */
+    val backgroundCommands: AgentBackgroundCommands? = null,
 ) {
     fun owns(chat: SessionId): Boolean = ownsSession.contains(chat)
+
+    /** [chat]'s background commands from the `list_agents` snapshot. */
+    fun backgroundIn(chat: SessionId): HeldBackgroundCommands? =
+        backgroundCommands?.let { HeldBackgroundCommands(id, it.revision, it.sessions[chat.value].orEmpty()) }
 }
 
 /** How a chat with no live agent is reopened (`acp-resume-policy.ts:24-30`). */
@@ -104,5 +111,6 @@ class AgentsRepository(
         capabilities = summary.capabilities,
         ownsSession = summary.ownsSession.orEmpty(),
         workingSessions = summary.workingSessions.orEmpty(),
+        backgroundCommands = summary.backgroundCommands,
     )
 }

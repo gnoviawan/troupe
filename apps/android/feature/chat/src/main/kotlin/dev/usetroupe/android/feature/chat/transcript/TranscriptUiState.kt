@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /**
  * Everything the chat transcript draws. Plain immutable data: the wiring unit maps the session
@@ -22,9 +23,35 @@ data class ChatTranscriptUiState(
     val notesEnabled: Boolean = false,
     /** The chat has a working directory: local paths in replies become editor links. */
     val filePathLinks: Boolean = true,
-    /** A user message offers Edit, which puts it back in this screen's composer. */
+    /**
+     * A user message offers Edit, which puts it back in this screen's composer. Off on a view-only
+     * link and while a turn runs.
+     */
     val editEnabled: Boolean = true,
+    /** The chat's agent: names the thinking row and marks a reply's quote in the actions sheet. */
+    val agent: TranscriptAgent? = null,
+    /** The turn waits for its first reply text or step (mockup `c-thinking`); null otherwise. */
+    val thinking: Thinking? = null,
+    /**
+     * The draft "Start a new chat with this context" opens New chat with: this chat's title and
+     * its last prompt. Null when neither is known.
+     */
+    val newChatDraft: String? = null,
+    /** The computer the chat runs on, for "This chat ended on <computer>"; null reads "your computer". */
+    val hostName: String? = null,
 )
+
+/** The agent a chat runs (`ChatSummary.agentConfigId` resolved against the agent list). */
+@Immutable
+data class TranscriptAgent(val name: String, val logo: AgentLogoSpec)
+
+/**
+ * The thinking row under the user's message. [startedAtMs] is the prompt's arrival in epoch ms
+ * (the `user_prompt` event, `crates/troupe-protocol/src/ws/payloads.rs`, folded into
+ * `TranscriptItem.UserMessage.atMs`); null when unknown, and the row shows no time.
+ */
+@Immutable
+data class Thinking(val startedAtMs: Long?)
 
 /** The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`). */
 @Immutable
@@ -37,6 +64,10 @@ sealed interface ChatPhase {
 
     data object SessionGone : ChatPhase
 }
+
+/** A failed or gone chat can't take a message, so the screen drops its composer (mockup `c-chat-error`). */
+val ChatPhase.showsComposer: Boolean
+    get() = this !is ChatPhase.RestoreFailed && this != ChatPhase.SessionGone
 
 /** Older-history paging (`OlderHistoryBanner.tsx`, `ChatMessageList.tsx:308-327`). */
 @Immutable
@@ -68,6 +99,8 @@ sealed interface TranscriptRow {
         val text: String,
         val copyText: String = text,
         val editText: String = text,
+        /** Another agent wrote it: a subagent's prompt reads "From Claude Code" (mockup `d-subagent-detail`). */
+        val from: String? = null,
     ) : TranscriptRow
 
     /**
@@ -148,7 +181,14 @@ sealed interface TranscriptEvent {
     /** An image in a reply was tapped: open the viewer at [index]. */
     data class OpenImage(val urls: List<String>, val index: Int) : TranscriptEvent
 
+    /** Hand [text] to the system share sheet. */
+    data class Share(val text: String) : TranscriptEvent
+
     data object RetryRestore : TranscriptEvent
 
+    /** Open New chat, its composer seeded with [draft] when set (the error screen's secondary). */
+    data class NewChat(val draft: String?) : TranscriptEvent
+
+    /** Leave the chat for the chat list ("Back to chats"). */
     data object CloseChat : TranscriptEvent
 }

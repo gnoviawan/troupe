@@ -60,9 +60,7 @@ class ComposerScreenshotTest {
 
     @Test fun busyWithDraft() = composer("composer_busy_queue_send", ComposerFakes.composerBusyWithDraft)
 
-    @Test fun queueCollapsed() = composer("composer_queue_collapsed", ComposerFakes.composerQueueCollapsed)
-
-    @Test fun queueExpanded() = composer("composer_queue_expanded", ComposerFakes.composerQueueExpanded)
+    @Test fun queue() = composer("composer_queue", ComposerFakes.composerQueue)
 
     @Test fun permissionSubagent() = composer("composer_permission_subagent", ComposerFakes.composerPermissionSubagent)
 

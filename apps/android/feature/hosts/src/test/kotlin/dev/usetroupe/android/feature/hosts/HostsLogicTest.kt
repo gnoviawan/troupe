@@ -28,7 +28,7 @@ class HostsLogicTest {
     @Test
     fun refusesANonHttpScheme() {
         assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput("troupe://box"))
-        assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput("box.example.com"))
+        assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput("studio"))
         assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput(""))
         assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput("https://"))
     }
@@ -174,5 +174,13 @@ class HostsLogicTest {
         )
         assertEquals("Open {name}", HostsCopy.fill(HostsCopy.GATE_DIRECT_TITLE))
         assertEquals("Open box", HostsCopy.fill(HostsCopy.GATE_DIRECT_TITLE, mapOf("name" to "box")))
+    }
+
+    @Test
+    fun a_bare_host_gets_https() {
+        assertEquals(HostsLogic.AddHostInput.Address("https://box.example.com"), HostsLogic.parseAddHostInput("box.example.com"))
+        assertEquals(HostsLogic.AddHostInput.Address("https://studio.local:8188"), HostsLogic.parseAddHostInput("studio.local:8188"))
+        assertEquals(HostsLogic.AddHostInput.Address("https://10.0.2.2:8188"), HostsLogic.parseAddHostInput("10.0.2.2:8188"))
+        assertEquals(HostsLogic.AddHostInput.Invalid, HostsLogic.parseAddHostInput("a".repeat(43)))
     }
 }

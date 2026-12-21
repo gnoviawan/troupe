@@ -45,6 +45,17 @@ class EventGoldenTest {
     }
 
     @Test
+    fun backgroundCommandsEvent() {
+        val update = event("background_commands") as SessionEvent.BackgroundCommandsUpdated
+        assertEquals(AgentId("agent-fixture"), update.agentId)
+        assertEquals(3L, update.revision)
+        assertEquals(listOf("toolu_fixture", "toolu_fixture_2"), update.commands.map { it.toolCallId })
+        assertEquals(BackgroundCommandState.Running, update.commands[0].state)
+        assertEquals(BackgroundCommandState.Ended, update.commands[1].state)
+        assertEquals(1763884860000L, update.commands[1].endedAtMs)
+    }
+
+    @Test
     fun authEvents() {
         assertEquals(SessionEvent.AuthRequired, event("auth_required"))
         val challenge = (event("authChallenge") as SessionEvent.AuthChallengeReceived).challenge
@@ -142,6 +153,35 @@ class EventGoldenTest {
         val resolved = event("permission_resolved") as SessionEvent.PermissionResolved
         assertEquals("perm-fixture", resolved.requestId)
         assertEquals("claude-code", resolved.answeredBy)
+    }
+
+    @Test
+    fun questionEvents() {
+        val asked = event("question_request") as SessionEvent.QuestionRequested
+        assertEquals(AgentId("e57cf051-ca37-42f1-ba67-7be8bfeb93c0"), asked.agentId)
+        assertEquals("q-fcb73ba4-6296-4998-b80e-4691d48d5994", asked.questionId)
+        assertEquals("Which test suite should run?", asked.question)
+        assertEquals(
+            listOf(QuestionOption("unit", "Unit tests", "Fast, no network"), QuestionOption("e2e", "End-to-end tests")),
+            asked.options,
+        )
+        assertNull("the _session/question path offers no free text", asked.allowFreeText)
+        assertEquals(false, asked.allowsSeveral)
+
+        val cancelled = event("question_cancelled") as SessionEvent.QuestionCancelled
+        assertEquals("question-fixture", cancelled.questionId)
+        assertEquals(AgentId("agent-fixture"), cancelled.agentId)
+    }
+
+    @Test
+    fun aMultiCardinalityOptionAllowsSeveralPicks() {
+        val payload = Json.parseToJsonElement(
+            """{"agentId":"a","sessionId":"s","questionId":"q","question":"Which?",
+               "options":[{"value":"x","label":"X","cardinality":"multi"},{"value":"y","label":"Y"}]}""",
+        )
+        val asked = SessionEvents.decode(WsEventType.QuestionRequest, payload) as SessionEvent.QuestionRequested
+        assertTrue(asked.allowsSeveral)
+        assertEquals(withoutNulls(payload), withoutNulls(SessionEvents.encode(asked)))
     }
 
     @Test

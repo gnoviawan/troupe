@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -13,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -20,11 +22,16 @@ import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.github.GithubApi
+import dev.usetroupe.android.core.data.github.HttpGithubApi
+import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
+import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonPrimitive
@@ -44,6 +51,12 @@ interface HostWorkspace {
     val chatsLoaded: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
+    /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
+    val files: WorkspaceApi
+
+    /** The computer's GitHub view of a checkout through its `gh` login, over the same `http.invoke`. */
+    val github: GithubApi
+
     fun selectProject(projectId: ProjectId?)
 
     /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
@@ -62,6 +75,9 @@ interface HostWorkspace {
     /** The live agent that owns [chatId], if any. */
     fun agentFor(chatId: SessionId): AgentId?
 
+    /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
+    fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
+
     fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
@@ -71,6 +87,13 @@ interface HostWorkspace {
     suspend fun stop(chatId: SessionId): StopResult
 
     suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult
+
+    /**
+     * Answers an agent question: [values] are the picked option values plus at most one typed
+     * answer; null cancels (`answer_question` without `values`). The question leaves the open
+     * transcript once the host takes the answer or no longer holds it.
+     */
+    suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult
 
     suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult
 
@@ -120,6 +143,9 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
+    private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
+    override val files: WorkspaceApi = HttpWorkspaceApi(http)
+    override val github: GithubApi = HttpGithubApi(http)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 
@@ -142,6 +168,8 @@ class DomainWorkspace(
 
     override fun agentFor(chatId: SessionId): AgentId? = domain.agents.agentFor(chatId)?.id
 
+    override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
+
     override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult =
         domain.actions.submit(chatId, agentId, text)
 
@@ -153,6 +181,9 @@ class DomainWorkspace(
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult =
         domain.actions.answerPermission(requestId, agentId, optionId)
+
+    override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult =
+        domain.actions.answerQuestion(questionId, agentId, values)
 
     override suspend fun newChat(
         project: Project?,

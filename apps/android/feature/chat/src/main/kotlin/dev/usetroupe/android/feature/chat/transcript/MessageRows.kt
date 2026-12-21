@@ -1,7 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -22,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,13 +31,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -61,29 +58,35 @@ internal class MessageCallbacks(
 
 /**
  * The user bubble (`ChatMessage.tsx:450-547`): right-aligned, at most 85% of the column, `secondary`
- * fill, 16dp radius, 16x10 padding, 15/24.4 text with the user's newlines kept, then the action row.
+ * fill, 16dp radius, 16x10 padding, 15/24.4 text with the user's newlines kept. Its action row
+ * shows only while keyboard focus is on it; long-press opens the sheet.
  */
 @Composable
 internal fun UserMessage(
     row: TranscriptRow.User,
     selecting: Boolean,
     notesEnabled: Boolean,
+    editEnabled: Boolean,
     callbacks: MessageCallbacks,
 ) {
     val colors = TroupeTheme.colors
+    val canEdit = editEnabled && row.text.isNotBlank()
     MessageFrame(
         row = row,
         selecting = selecting,
         longPressEnabled = !selecting,
         actionsLabel = "Message",
         callbacks = callbacks,
-        accessibilityActions = listOf(
-            "Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) },
-            "Edit" to { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) },
-        ),
+        accessibilityActions = buildList {
+            add("Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) })
+            if (canEdit) add("Edit" to { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) })
+        },
     ) { revealed ->
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
             Column(Modifier.fillMaxWidth(0.85f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.from?.let { author ->
+                    Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
+                }
                 SelectableText(selecting) {
                     Text(
                         row.text,
@@ -98,7 +101,7 @@ internal fun UserMessage(
                 if (!selecting) {
                     ActionRow(alignEnd = true, visible = revealed) {
                         CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = 18.dp)
-                        if (row.text.isNotBlank()) {
+                        if (canEdit) {
                             IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = 18.dp)
                         }
                         IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = 18.dp)
@@ -114,7 +117,9 @@ private val TroupeRadii16 = androidx.compose.foundation.shape.RoundedCornerShape
 
 /**
  * The assistant reply (`ChatMessage.tsx:550-658`): full width, no bubble, the markdown body, the
- * blinking caret before the first token, and the action row once the turn tail has settled.
+ * blinking caret before the first token. The action row stays under the last reply only (mockup
+ * `c-message-actions`); an earlier turn tail shows it while keyboard focus is on it. Every settled
+ * reply opens the sheet on long-press. Copy copies the plain text.
  */
 @Composable
 internal fun AssistantMessage(
@@ -125,18 +130,19 @@ internal fun AssistantMessage(
     callbacks: MessageCallbacks,
 ) {
     val hasActions = !row.streaming && row.turnTail
+    val copy = { callbacks.onEvent(TranscriptEvent.Copy(plainTextOf(row))) }
     MessageFrame(
         row = row,
         selecting = selecting,
-        longPressEnabled = hasActions && !selecting,
+        longPressEnabled = !row.streaming && !selecting,
         actionsLabel = "Reply",
         callbacks = callbacks,
         pinnedActions = row.lastReply,
-        accessibilityActions = if (!hasActions) {
+        accessibilityActions = if (row.streaming) {
             emptyList()
         } else {
             buildList {
-                add("Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.turnText)) })
+                add("Copy" to copy)
                 if (row.retryOffered) add("Retry" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
             }
         },
@@ -154,7 +160,7 @@ internal fun AssistantMessage(
             }
             if (hasActions && !selecting) {
                 ActionRow(alignEnd = false, visible = revealed) {
-                    CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.turnText)) }, size = 44.dp, glyph = 18.dp)
+                    CopyAction(onCopy = copy, size = 44.dp, glyph = 18.dp)
                     if (row.retryOffered) {
                         IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = 18.dp)
                     }
@@ -185,6 +191,8 @@ private fun MessageFrame(
     val colors = TroupeTheme.colors
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
+    // The gesture outlives a recomposition under the same key; it must open the sheet on the row as it is now.
+    val current by rememberUpdatedState(row)
     val fill = colors.primary.copy(alpha = 0.10f)
     val ring = colors.primary.copy(alpha = 0.55f)
     Box(
@@ -216,7 +224,7 @@ private fun MessageFrame(
                     Modifier.pointerInput(row.key) {
                         detectTapGestures(onLongPress = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            callbacks.openSheet(row)
+                            callbacks.openSheet(current)
                         })
                     }
                 } else {
@@ -247,29 +255,21 @@ private fun MessageFrame(
 }
 
 /**
- * `MessageActions` in `focus-reveal` mode: 44dp slots with 18dp glyphs and no gap, pulled 13dp
- * past the text edge so the glyph lines up with it. A hidden row keeps its 44dp height and leaves
- * the semantics tree (the message carries the same actions for TalkBack). An end row reverses order.
+ * `MessageActions`: 44dp slots with 18dp glyphs and no gap, pulled 13dp past the text edge so the
+ * glyph lines up with it. A hidden row takes no space (the audit's gaps under every message); the
+ * message carries the same actions for TalkBack. An end row reverses order.
  */
 @Composable
 private fun ActionRow(alignEnd: Boolean, visible: Boolean, content: @Composable () -> Unit) {
-    val reduced = TroupeTheme.reducedMotion
-    val alpha by animateFloatAsState(if (visible) 1f else 0f, animationSpec = tween(if (reduced) 0 else 150), label = "actions")
+    if (!visible) return
     Row(
         Modifier
             .height(44.dp)
-            .offset(x = if (alignEnd) 13.dp else (-13).dp)
-            .graphicsLayer { this.alpha = alpha }
-            .then(if (visible) Modifier else Modifier.clearAndSetSemantics { }),
+            .offset(x = if (alignEnd) 13.dp else (-13).dp),
         horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (visible) {
-            if (alignEnd) ReversedRow(content) else content()
-        } else {
-            // Kept for its height only; nothing in it takes a tap.
-            Box(Modifier.height(44.dp))
-        }
+        if (alignEnd) ReversedRow(content) else content()
     }
 }
 

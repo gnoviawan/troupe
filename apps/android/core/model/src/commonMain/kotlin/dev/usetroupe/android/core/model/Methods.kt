@@ -20,7 +20,7 @@ class WsMethod<P, R> internal constructor(
 ) {
     /**
      * The request frame. Pass [commandId] on ledgered mutating requests (`send_prompt`,
-     * `respond_permission`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
+     * `respond_permission`, `answer_question`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
      * `close_session`);
      * on `send_prompt` it must equal the payload's `turnId`.
      */
@@ -118,9 +118,18 @@ object WsMethods {
 
     val StopSubagent = WsMethod(WsRequestType.StopSubagent, StopSubagentPayload.serializer(), StopSubagentReply.serializer())
 
+    /** A workspace HTTP request (files, git, search) carried inside `/ws` (`ws/http_bridge.rs`). */
+    val HttpInvoke = WsMethod(WsRequestType.HttpInvoke, HttpInvokeRequest.serializer(), HttpInvokeReply.serializer())
+
     val RespondPermission = WsMethod(
         WsRequestType.RespondPermission,
         RespondPermissionPayload.serializer(),
+        Empty.serializer(),
+    )
+
+    val AnswerQuestion = WsMethod(
+        WsRequestType.AnswerQuestion,
+        AnswerQuestionPayload.serializer(),
         Empty.serializer(),
     )
 
@@ -190,5 +199,17 @@ object WsMethods {
         WsRequestType.SetDefaultProject,
         SetDefaultProjectPayload.serializer(),
         Empty.serializer(),
+    )
+
+    /**
+     * A view-only Troupe Connect device asks the owner to let it make changes
+     * (`src-tauri/src/web/ws/devices.rs` `handle_devices_request_changes`). The payload is
+     * `{}` (`payloads.rs` `DevicesRequestChangesPayload`). Not ledgered (`command_ledger/class.rs`
+     * `Replay::Never`), so it carries no command id.
+     */
+    val DevicesRequestChanges = WsMethod(
+        WsRequestType.DevicesRequestChanges,
+        Empty.serializer(),
+        DevicesRequestChangesReply.serializer(),
     )
 }

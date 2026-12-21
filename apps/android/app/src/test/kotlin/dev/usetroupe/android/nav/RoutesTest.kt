@@ -4,8 +4,10 @@ import androidx.compose.runtime.mutableStateListOf
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.ui.Gate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private val Home = Route.TabRoot(Tab.Chats)
@@ -13,9 +15,18 @@ private val Home = Route.TabRoot(Tab.Chats)
 class RoutesTest {
     private val all = listOf(
         Route.Loading, Route.SignIn, Route.NoHosts, Home, Route.TabRoot(Tab.GitHub), Route.Search, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
-        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.ManualUrl,
+        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
+        Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
+        Route.GitDiff("x|y.ts", staged = false), Route.GitHistory, Route.Commit("c0ffee"), Route.CommitDiff("c0ffee", "docs/a|b.md"),
+        Route.GithubItem("pr", 128), Route.GithubItem("issue", 131), Route.GithubChecks(128),
     )
+
+    @Test
+    fun aDiffsPreviousAndNextReplaceTheScreenOnTop() {
+        val files = listOf(Route.TabRoot(Tab.Files), Route.GitDiff("a.ts", staged = false))
+        assertEquals(listOf(Route.TabRoot(Tab.Files), Route.GitDiff("b.ts", staged = false)), BackStack.replaceTop(files, Route.GitDiff("b.ts", staged = false)))
+    }
 
     @Test
     fun everyRouteSurvivesTheSavedStateRoundTrip() {
@@ -28,6 +39,25 @@ class RoutesTest {
         val inChat = listOf(Home, Route.Chat("c1"))
         assertEquals(inChat, BackStack.forGate(inChat, Gate.Shell))
         assertEquals(listOf(Route.Loading), BackStack.forGate(emptyList(), Gate.Loading))
+    }
+
+    @Test
+    fun aFirstComputerLandsOnTheConnectedScreenHoweverItWasAdded() {
+        val viaCode = listOf(Route.SignIn, Route.PairingCode)
+        val viaGitHub = listOf(Route.NoHosts)
+        assertTrue(BackStack.firstComputer(viaCode, Gate.Shell))
+        assertTrue(BackStack.firstComputer(viaGitHub, Gate.Shell))
+        // The add flow's own "paired" step before the gate flips keeps it a first computer.
+        assertEquals(listOf(Route.SignIn, Route.Paired), BackStack.paired(viaCode))
+        assertTrue(BackStack.firstComputer(BackStack.paired(viaCode), Gate.Shell))
+        assertFalse(BackStack.firstComputer(listOf(Route.Loading), Gate.Shell))
+        assertFalse(BackStack.firstComputer(viaCode, Gate.SignIn))
+        // In the shell: Chats shows the connected screen and every other tab starts over.
+        assertEquals(Tab.Chats, TabStacks.Paired.current)
+        assertEquals(listOf(Home, Route.Paired), TabStacks.Paired.visible)
+        Tab.entries.filter { it != Tab.Chats }.forEach { assertEquals(listOf(Route.TabRoot(it)), TabStacks.Paired.stacks.getValue(it)) }
+        assertEquals(listOf(Home, Route.Paired), BackStack.paired(listOf(Home, Route.Chat("c1"), Route.AddHost, Route.ScanQr)))
+        assertEquals(listOf(Home, Route.AddHost), BackStack.addAnother(listOf(Home, Route.Paired)))
     }
 
     @Test

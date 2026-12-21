@@ -19,7 +19,6 @@ import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
-import dev.usetroupe.android.nav.AppCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
@@ -27,6 +26,8 @@ import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -35,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +73,8 @@ class AppRoutesScreenshotTest {
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging"),
             ) { "" },
+            files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
+            github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
         )
     }
@@ -127,12 +131,12 @@ class AppRoutesScreenshotTest {
     fun signInLight() = show(App(FakeHostsPort(), FakeSessions()), "01_sign_in_light", dark = false)
 
     @Test
-    fun noHosts() = show(App(FakeHostsPort(signedIn = true), FakeSessions()), "02_no_hosts_picker_dark")
+    fun noHosts() = show(App(FakeHostsPort(signedIn = true), FakeSessions()), "02_no_computers_dark")
 
     @Test
-    fun addHost() {
+    fun pairCode() {
         val app = App(FakeHostsPort(), FakeSessions())
-        show(app, "03_add_host_dark") { composeRule.onNodeWithText(AppCopy.PAIR_INSTEAD).performClick() }
+        show(app, "03_pair_code_dark") { composeRule.onNodeWithText("Pair with a code instead").performClick() }
     }
 
     @Test
@@ -215,8 +219,8 @@ class AppRoutesScreenshotTest {
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
     }
 
-    /** Taps a rail segment by its label; the rail's live region repeats the subagent label but takes no taps. */
-    private fun openRailSegment(label: String) {
+    /** Taps a live strip segment by its label: "Changes, 2 files, …", "Subagents, 1". */
+    private fun openStripSegment(label: String) {
         composeRule.onNode(hasContentDescription(label, substring = true) and hasClickAction()).performClick()
     }
 
@@ -243,12 +247,36 @@ class AppRoutesScreenshotTest {
 
     @Test
     fun chatWorkChangesSheet() = show(workChat(), "15_chat_work_changes_sheet_dark") {
-        openRailSegment("Changes: ")
+        openStripSegment("Changes, ")
     }
 
     @Test
     fun chatWorkSubagentsSheet() = show(workChat(), "16_chat_work_subagents_sheet_dark") {
-        openRailSegment("Subagents: ")
+        openStripSegment("Subagents, ")
+    }
+
+    /** A subagent opened from the Work sheet: the same chat screen, "From Claude Code", Parent. */
+    @Test
+    fun chatWorkSubagent() {
+        val app = workChat()
+        show(app, "19_chat_work_subagent_dark") {
+            openStripSegment("Subagents, ")
+            composeRule.waitForIdle()
+            app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
+        }
+    }
+
+    /** Parent goes back to the chat, the Work sheet still up on Subagents. */
+    @Test
+    fun chatWorkSubagentBack() {
+        val app = workChat()
+        show(app, "20_chat_work_subagent_back_dark") {
+            openStripSegment("Subagents, ")
+            composeRule.waitForIdle()
+            app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
+            composeRule.waitForIdle()
+            composeRule.onNode(hasContentDescription("Back to ", substring = true) and hasClickAction()).performClick()
+        }
     }
 
     @Test

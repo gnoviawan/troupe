@@ -23,6 +23,8 @@ import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
+import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -52,7 +54,7 @@ class MainActivity : ComponentActivity() {
             val dark = c.appearance.mode.collectAsStateWithLifecycle().value == AppearanceMode.Dark
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
-                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats) }
+                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
@@ -68,6 +70,8 @@ class MainActivity : ComponentActivity() {
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                         )
                     },
+                    files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
+                    github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                 )
                 LaunchedEffect(hostsVm) {

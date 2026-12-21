@@ -39,6 +39,9 @@ import kotlinx.serialization.json.longOrNull
  * - `session_info_update`'s title is tri-state; `local_title_generated` is the durable title.
  * - `permission_request` adds a card, `permission_resolved` closes it everywhere
  *   (`src-tauri/src/web/sink/tickets.rs:23-34`).
+ * - `question_request` adds a question, `question_cancelled` withdraws it, and `prompt_complete`
+ *   drops the questions of the agent whose turn ended. A question answered on another device sends
+ *   no event: the next pending list drops it ([restoreQuestions]).
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
  * Events this model does not draw (`models_update`, `mode_update`, `config_options_update`,
@@ -119,6 +122,7 @@ object TranscriptFold {
                     openTurn = if (ended == null || next.openTurn == ended) null else next.openTurn,
                     completedTurns = ended?.let { next.completedTurns + it } ?: next.completedTurns,
                     lastError = event.error?.let { TranscriptError(it.message, it.code, it.providerCode) },
+                    pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
                 )
             }
 
@@ -130,6 +134,11 @@ object TranscriptFold {
                 agentId = next.agentId ?: event.agentId,
                 agentWorking = event.working,
             )
+
+            is SessionEvent.BackgroundCommandsUpdated -> {
+                val heard = HeldBackgroundCommands(event.agentId, event.revision, event.commands)
+                next = next.copy(backgroundCommands = next.backgroundCommands?.newer(heard) ?: heard)
+            }
 
             is SessionEvent.AgentError -> {
                 items.add(
@@ -175,12 +184,57 @@ object TranscriptFold {
                 }
             }
 
+            is SessionEvent.QuestionRequested -> {
+                val card = questionCard(event, seq)
+                val known = next.pendingQuestions.indexOfFirst { it.questionId == card.questionId }
+                next = next.copy(
+                    pendingQuestions = if (known < 0) {
+                        next.pendingQuestions + card
+                    } else {
+                        next.pendingQuestions.toMutableList().also { it[known] = card }
+                    },
+                )
+            }
+
+            is SessionEvent.QuestionCancelled -> next = next.withoutQuestion(event.questionId)
+
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
 
             else -> Unit
         }
         return next.copy(items = items.toList(), lastSeq = maxOf(next.lastSeq, seq)).recompute()
     }
+
+    /**
+     * The host's pending list as of [throughSeq] (a `subscribe` reply or a snapshot) replaces the
+     * questions it covers: one raised at or before [throughSeq] that the list leaves out was
+     * answered or released, and one that arrived live after it stays (`dropUnlisted`,
+     * `stores/acp-store/pending-permission-sync.ts`).
+     */
+    fun restoreQuestions(model: TranscriptModel, listed: List<SessionEvent.QuestionRequested>, throughSeq: Long): TranscriptModel {
+        val known = model.pendingQuestions.associateBy { it.questionId }
+        val restored = listed.map { questionCard(it, known[it.questionId]?.seq ?: 0) }
+        val ids = restored.mapTo(HashSet()) { it.questionId }
+        val later = model.pendingQuestions.filter { it.seq > throughSeq && it.questionId !in ids }
+        return model.copy(pendingQuestions = restored + later).recompute()
+    }
+
+    /** This device's answer landed, or the host no longer holds the question: it leaves the model. */
+    fun settleQuestion(model: TranscriptModel, questionId: String): TranscriptModel = model.withoutQuestion(questionId).recompute()
+
+    private fun TranscriptModel.withoutQuestion(questionId: String): TranscriptModel =
+        copy(pendingQuestions = pendingQuestions.filter { it.questionId != questionId })
+
+    private fun questionCard(event: SessionEvent.QuestionRequested, seq: Long) = QuestionCard(
+        questionId = event.questionId,
+        sessionId = event.sessionId,
+        agentId = event.agentId,
+        question = event.question,
+        options = event.options,
+        allowFreeText = event.allowFreeText == true,
+        multiSelect = event.allowsSeveral,
+        seq = seq,
+    )
 
     /** Folds a batch in log order. */
     fun applyAll(model: TranscriptModel, events: Iterable<Pair<Long, SessionEvent>>): TranscriptModel {
@@ -205,6 +259,7 @@ object TranscriptFold {
             completedTurns = emptySet(),
             openTurn = null,
             agentWorking = false,
+            pendingQuestions = emptyList(),
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
@@ -564,13 +619,13 @@ object TranscriptFold {
     }
 
     /**
-     * The run state after a fold: an open turn or a working agent is running, waiting cards ask
-     * for input, and a remembered error with nothing running is a failed turn.
+     * The run state after a fold: an open turn or a working agent is running, waiting cards and
+     * questions ask for input, and a remembered error with nothing running is a failed turn.
      */
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
             openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() -> RunState.NeedsInput
+            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() -> RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }
