@@ -142,6 +142,17 @@ impl State {
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
+
+        // A reconnect requeues an unanswered role save here, not before the watch: sending it
+        // needs the fresh member row, and its conflict check needs the fresh host role.
+        if self.crew_ui.role.flush_queued_after_watch {
+            if self.crew_ui.role.queued.is_none() {
+                self.crew_ui.role.flush_queued_after_watch = false;
+            } else if !self.crew_ui.mutation_pending {
+                self.crew_ui.role.flush_queued_after_watch = false;
+                self.flush_queued_about_role();
+            }
+        }
         if self.crew.mode != model::crew::WorkspaceMode::Crew {
             return;
         }

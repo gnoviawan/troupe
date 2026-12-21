@@ -72,6 +72,8 @@ pub(crate) struct RoleEdit {
     pub drafts: BTreeMap<String, RoleDraft>,
     pub queued: Option<(String, String)>,
     pub sending: Option<(String, String)>,
+    /// A reconnect requeued a save whose reply the old link took; send it once the fresh Crew watch has members.
+    pub flush_queued_after_watch: bool,
 }
 
 impl Default for RoleEdit {
@@ -85,6 +87,7 @@ impl Default for RoleEdit {
             drafts: BTreeMap::new(),
             queued: None,
             sending: None,
+            flush_queued_after_watch: false,
         }
     }
 }
@@ -224,6 +227,7 @@ impl State {
             }
             let queued = self.crew_ui.role.queued.take();
             let sending = self.crew_ui.role.sending.take();
+            let flush_queued_after_watch = self.crew_ui.role.flush_queued_after_watch;
             let mut drafts = std::mem::take(&mut self.crew_ui.role.drafts);
             let restored = drafts.remove(id);
             let (edit, opened, locked) = match restored {
@@ -239,6 +243,7 @@ impl State {
                 drafts,
                 queued,
                 sending,
+                flush_queued_after_watch,
             };
             return true;
         }

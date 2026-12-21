@@ -431,11 +431,19 @@ impl State {
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new
         // link. Another host's members may reuse ids, so none of this crosses hosts.
-        let role = if kept {
+        let mut role = if kept {
             std::mem::take(&mut self.crew_ui.role)
         } else {
             crate::crew::about_state::RoleEdit::default()
         };
+        // The old link took every in-flight upsert's reply. Requeue an unanswered role save
+        // for the fresh Crew watch rather than letting its `sending` marker suppress retries.
+        if let Some((id, text)) = role.sending.take()
+            && role.queued.is_none()
+        {
+            role.queued = Some((id, text));
+        }
+        role.flush_queued_after_watch |= role.queued.is_some();
         let about = kept && self.crew_ui.about;
         let about_tab = if kept {
             self.crew_ui.about_tab
@@ -460,6 +468,14 @@ impl State {
             if matches!(&memory.status, crate::crew::about_state::MemoryStatus::Loading) {
                 memory.status = crate::crew::about_state::MemoryStatus::Idle;
             }
+        }
+        // Capability is a property of the new link: an older server's Unsupported answer
+        // must not survive a reconnect to a server that may have been upgraded.
+        if matches!(
+            memory.status,
+            crate::crew::about_state::MemoryStatus::Unsupported
+        ) {
+            memory.status = crate::crew::about_state::MemoryStatus::Idle;
         }
         memory.stale = kept;
         self.crew_ui = crate::crew::members::Ui {

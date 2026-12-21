@@ -161,6 +161,37 @@ fn a_reconnect_keeps_about_and_a_dirty_role_draft() {
 }
 
 #[test]
+fn a_reconnect_requeues_an_unanswered_role_save_for_the_fresh_watch() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("A draft typed before the link dropped.");
+    s.crew_about_tick(Some("crew-about-role"));
+    s.crew_about_tick(None);
+    assert_eq!(upserts(&s).len(), 1, "the blur started the first save");
+    assert!(s.crew_ui.role.sending.is_some());
+
+    let host = s.host_switcher.active_host_id.clone();
+    s.crew.host = Some(host);
+    s.begin();
+    assert!(s.crew_ui.role.sending.is_none(), "the old link's send marker cannot block a retry");
+    assert_eq!(
+        s.crew_ui.role.queued.as_ref().map(|(id, _)| id.as_str()),
+        Some("mia"),
+        "the unanswered save is queued instead"
+    );
+
+    s.crew_watched(json!({
+        "members": [
+            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"}
+        ],
+        "roles":{"mia":"Help customers. Ask before sending replies."}
+    }));
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 2, "the fresh Crew view releases the queued save");
+    assert_eq!(sent[1]["role"], json!("A draft typed before the link dropped."));
+    assert!(!s.crew_ui.role.flush_queued_after_watch);
+}
+
+#[test]
 fn a_pristine_role_never_writes() {
     let mut s = about();
     s.crew_about_tick(Some("crew-about-role"));
@@ -623,6 +654,27 @@ fn another_host_does_not_inherit_memory_or_about() {
     assert!(!s.crew_ui.about, "About is screen state of the old host's member page");
     assert_eq!(s.crew_ui.memory.member, None);
     assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Idle));
+}
+
+#[test]
+fn a_reconnect_checks_memory_support_again() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError { code: "not_implemented".into(), message: "Unknown command".into(), details: None }),
+    });
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Unsupported));
+
+    let host = s.host_switcher.active_host_id.clone();
+    s.crew.host = Some(host);
+    s.begin();
+    s.session.status = client::link::Status::Live;
+    s.crew_about_tick(None);
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        2,
+        "the new link checks whether this server knows the memory commands"
+    );
 }
 
 #[test]
