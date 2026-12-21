@@ -2086,8 +2086,8 @@ impl SessionPersistence {
     /// the tail path folds them from the full `tool-calls.jsonl`, and the
     /// fallback keeps every summary of the full payload (never trimmed to the
     /// kept message slice, unlike `switches`). They are then cut to what a
-    /// client keeps ([`crate::acp::session_payload::trim_to_client_bound`]):
-    /// every file change and subagent dispatch, and the newest other calls.
+    /// client keeps (`trim_to_client_bound`): every file change and subagent
+    /// dispatch, and the newest other calls.
     pub async fn session_payload_tail_async(
         self: &Arc<Self>,
         session_id: &str,
@@ -2108,6 +2108,7 @@ impl SessionPersistence {
         Ok(payload)
     }
 
+    /// The tail before the client bound; the legacy tail is its oracle.
     async fn session_payload_tail_whole_async(
         self: &Arc<Self>,
         session_id: &str,
