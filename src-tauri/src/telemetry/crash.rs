@@ -111,6 +111,14 @@ pub fn write(dir: &Path, record: &CrashRecord) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Deletes every crash record, so turning error reports off also drops the
+/// reports captured while they were on.
+pub fn clear(dir: &Path) {
+    for path in crash_files(dir) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 pub fn is_crash_file(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -135,7 +143,13 @@ pub struct CrashDrain {
     pub stalled: bool,
 }
 
-pub async fn drain(dir: &Path, transport: &Transport, errors_allowed: bool) -> CrashDrain {
+/// `errors_allowed` is asked again before each send, so turning error reports
+/// off stops a drain in progress.
+pub async fn drain(
+    dir: &Path,
+    transport: &Transport,
+    errors_allowed: impl Fn() -> bool,
+) -> CrashDrain {
     let mut drained = CrashDrain::default();
     let now_ms = Utc::now().timestamp_millis();
     let max_age_ms = i64::try_from(MAX_AGE.as_millis()).unwrap_or(i64::MAX);
@@ -158,12 +172,12 @@ pub async fn drain(dir: &Path, transport: &Transport, errors_allowed: bool) -> C
         let _ = std::fs::remove_file(&path);
         drained.removed += 1;
     }
-    if !errors_allowed {
-        return drained;
-    }
     for (path, record) in kept.into_iter().rev() {
         if !record.allowed_at_capture {
             continue;
+        }
+        if !errors_allowed() {
+            break;
         }
         let body = serde_json::to_vec(&json!({ "batch": [record.event] })).unwrap_or_default();
         match transport.post(&body).await {

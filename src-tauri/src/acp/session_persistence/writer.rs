@@ -158,11 +158,8 @@ pub(super) fn latch_unhealthy(
 ) {
     use crate::telemetry::catalog::{TelemetryEvent, WriterFailure};
     /// Once per reason per process: one full disk latches every open chat.
-    static REPORTED: [std::sync::atomic::AtomicBool; 3] = [
-        std::sync::atomic::AtomicBool::new(false),
-        std::sync::atomic::AtomicBool::new(false),
-        std::sync::atomic::AtomicBool::new(false),
-    ];
+    static REPORTED: [std::sync::atomic::AtomicBool; WriterFailure::VALUES.len()] =
+        [const { std::sync::atomic::AtomicBool::new(false) }; WriterFailure::VALUES.len()];
     let mut slot = unhealthy.lock();
     if slot.is_none() {
         let reason = writer_failure(error);

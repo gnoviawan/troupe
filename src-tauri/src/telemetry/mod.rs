@@ -230,6 +230,7 @@ impl Telemetry {
         let env = *self.env.lock();
         let mut state = self.state.lock();
         let usage_before = policy::allowed(Tier::Usage, &state, &env);
+        let errors_before = policy::allowed(Tier::Errors, &state, &env);
         let mut next = state.clone();
         if let Some(anonymous) = change.anonymous {
             next.anonymous = anonymous;
@@ -263,6 +264,9 @@ impl Telemetry {
         });
         if dropped_ping {
             pending.ping_queued_for = None;
+        }
+        if errors_before && !policy::allowed(Tier::Errors, &next, &env) {
+            crash::clear(&self.spool_dir());
         }
         if usage_before && !policy::allowed(Tier::Usage, &next, &env) {
             pending.queue.push(Queued::new(
@@ -311,7 +315,7 @@ impl Telemetry {
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     let keep = |name: &str| self.spooled_event_allowed(name);
                     let crashes =
-                        crash::drain(&self.spool_dir(), &transport, self.errors_allowed()).await;
+                        crash::drain(&self.spool_dir(), &transport, || self.errors_allowed()).await;
                     if crashes.stalled
                         || spool::drain(&self.spool_dir(), &transport, keep)
                             .await

@@ -95,7 +95,24 @@ fn an_error_message_loses_paths_hosts_ids_and_secrets() {
             "api_key=sk-abcdefghijklmnop1234 rejected",
             "api_key=[redacted] rejected",
         ),
-        ("token abcd1234efgh5678ijkl9012mnop3456qrst", "token <token>"),
+        (
+            "token abcd1234efgh5678ijkl9012mnop3456qrst",
+            "token <token>",
+        ),
+        (
+            "connect to devbox.corp.internal:22 failed",
+            "connect to <host>:22 failed",
+        ),
+        ("peer [fe80::1ff:fe23:4567:890a]:22", "peer <ip>:22"),
+        ("ssh alice@devbox: denied", "ssh <email>: denied"),
+        ("read `/srv/repos/acme-secret/main.rs`", "read `<path>`"),
+        ("cwd:/srv/acme-secret", "cwd:<path>"),
+        (
+            "load file:///srv/repos/acme-secret/x.js",
+            "load file://<path>",
+        ),
+        ("D:/work/acme-secret/x.rs", "<path>"),
+        ("open ~/code/acme-secret/x.rs", "open <home>"),
     ];
     for (input, expected) in cases {
         assert_eq!(message(input).as_str(), expected, "{input}");
@@ -109,6 +126,8 @@ fn source_names_and_relative_paths_survive_the_message_scrub() {
         "src-tauri/src/acp/mod.rs",
         "tokio-1.47.1/src/runtime/task/harness.rs",
         "assets/index-abc.js",
+        "index [0] out of range, panicked at src/lib.rs:12:5",
+        "std::panicking::try::do_call",
         "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound }",
     ] {
         assert_eq!(message(text).as_str(), text);

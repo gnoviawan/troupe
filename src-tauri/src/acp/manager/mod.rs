@@ -1504,11 +1504,6 @@ impl AcpManager {
                 drop(agents);
                 join_thread_bounded(join_handle).await;
                 let reason = "agent exited before it could be registered";
-                crate::telemetry::record_agent_failure(
-                    AgentKind::of_config_id(config.config_id.as_deref()),
-                    AgentFailureClass::Crashed,
-                    AgentStage::Initialize,
-                );
                 let diagnostic = stderr_ring.tail();
                 let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
                 log_agent_failure(

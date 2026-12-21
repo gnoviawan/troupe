@@ -69,7 +69,7 @@ impl ExceptionReport {
         }
         Self {
             error_type: scrub::message("panic"),
-            message: scrub::message(message),
+            message: scrub::message(without_quoted_input(message)),
             handled: false,
             frames: outermost_first(frames),
         }
@@ -82,7 +82,7 @@ impl ExceptionReport {
             .is_some_and(|source| source == "window.onerror" || source == "unhandledrejection");
         Self {
             error_type: scrub::message(error.error_type.unwrap_or("Error")),
-            message: scrub::message(error.message),
+            message: scrub::message(without_quoted_input(error.message)),
             handled: !uncaught,
             frames: outermost_first(frames),
         }
@@ -111,6 +111,17 @@ fn outermost_first(mut innermost_first: Vec<Frame>) -> Vec<Frame> {
     innermost_first.truncate(MAX_FRAMES);
     innermost_first.reverse();
     innermost_first
+}
+
+/// Rust's string-index panics end with `` of `<the string>` `` and V8's
+/// `JSON.parse` errors quote the input; both can be chat or terminal text.
+fn without_quoted_input(message: &str) -> &str {
+    let cut = message
+        .find(" of `")
+        .or_else(|| message.find('"').filter(|_| message.contains("JSON")));
+    cut.map_or(message, |index| {
+        message[..index].trim_end_matches([',', ' '])
+    })
 }
 
 /// `std::panicking::try` is left out: it is the outer `catch_unwind` of a

@@ -53,13 +53,35 @@ pub const IP: &str = "<ip>";
 pub const MAX_CHARS: usize = 512;
 
 static UNIX_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(^|[\s"'(\[=,])/[A-Za-z0-9._~@%+-][^\s"'<>:,)\]]*"#).expect("unix path pattern")
+    Regex::new(r#"(^|[\s"'(\[=,:/`])/[A-Za-z0-9._~@%+-][^\s"'<>:,)\]`]*"#)
+        .expect("unix path pattern")
 });
 
 static WINDOWS_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:\b[A-Za-z]:|\\\\[^\\\s"'<>]+)\\[^\s"'<>:,)\]]*"#)
+    Regex::new(r#"(?:\b[A-Za-z]:|\\\\[^\\\s"'<>]+)[\\/][^\s"'<>:,)\]`]*"#)
         .expect("windows path pattern")
 });
+
+static TILDE_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(^|[\s"'(\[=,:`])~[/\\][^\s"'<>:,)\]`]*"#).expect("tilde path pattern")
+});
+
+static PRIVATE_HOST_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|localdomain|internal|lan|corp|home|ts\.net)\b",
+    )
+    .expect("private host pattern")
+});
+
+static IPV6_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\[[0-9a-f.]*:[0-9a-f.]*:[0-9a-f:.]*(?:%[\w.]+)?\]|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|\bfe80::[0-9a-f:]*",
+    )
+        .expect("ipv6 pattern")
+});
+
+static USER_AT_HOST_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b[\w.+-]+@[A-Za-z][\w-]*\b").expect("user at host pattern"));
 
 static URL_HOST_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/"'<>?#]+"#).expect("url host pattern")
@@ -92,8 +114,12 @@ impl Scrubbed {
 pub fn message(text: &str) -> Scrubbed {
     let text = crate::acp::manager::stderr_ring::redact_line(text);
     let text = scrub(&text);
+    let text = USER_AT_HOST_RE.replace_all(&text, EMAIL);
     let text = URL_HOST_RE.replace_all(&text, format!("${{1}}{HOST}"));
+    let text = PRIVATE_HOST_RE.replace_all(&text, HOST);
+    let text = IPV6_RE.replace_all(&text, IP);
     let text = IPV4_RE.replace_all(&text, IP);
+    let text = TILDE_PATH_RE.replace_all(&text, format!("${{1}}{HOME_PATH}"));
     let text = WINDOWS_PATH_RE.replace_all(&text, PATH);
     let text = UNIX_PATH_RE.replace_all(&text, format!("${{1}}{PATH}"));
     let text = UUID_RE.replace_all(&text, ID);

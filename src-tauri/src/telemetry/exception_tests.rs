@@ -125,7 +125,8 @@ fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
     let report = ExceptionReport::frontend(&FrontendError {
         source: Some("window.onerror"),
         error_type: Some("TypeError"),
-        message: "Cannot read properties of undefined (reading 'x') at https://my.host.internal/api",
+        message:
+            "Cannot read properties of undefined (reading 'x') at https://my.host.internal/api",
         frames: &frames,
     });
 
@@ -180,4 +181,25 @@ fn an_error_boundary_report_is_handled_and_may_have_no_frames() {
             "mechanism": { "handled": true, "synthetic": false },
         }])
     );
+}
+
+#[test]
+fn messages_that_quote_user_input_lose_the_quote() {
+    let panic = ExceptionReport::panic(
+        "byte index 3 is out of bounds of `my secret prompt`",
+        "src/app.rs:1:1",
+        "",
+    );
+    let parse = ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: Some("SyntaxError"),
+        message: "Unexpected token 'm', \"my secret prompt\" is not valid JSON",
+        frames: &[],
+    });
+
+    assert_eq!(
+        panic.exception_list()[0]["value"],
+        "byte index 3 is out of bounds"
+    );
+    assert_eq!(parse.exception_list()[0]["value"], "Unexpected token 'm'");
 }

@@ -312,3 +312,27 @@ fn a_panic_while_the_state_lock_is_held_writes_no_crash_record() {
     let _held = telemetry.state.lock();
     assert_eq!(telemetry.crash_stamp(), None);
 }
+
+#[test]
+fn turning_error_reports_off_deletes_saved_crashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let errors = |choice| ConsentChange {
+        errors: Some(choice),
+        ..ConsentChange::default()
+    };
+    telemetry.update(&errors(Choice::Granted)).unwrap();
+    let saved = super::crash::write(
+        &dir.path().join("spool"),
+        &super::crash::CrashRecord {
+            allowed_at_capture: true,
+            captured_at_ms: Utc::now().timestamp_millis(),
+            event: serde_json::json!({ "event": "$exception" }),
+        },
+    )
+    .unwrap();
+
+    telemetry.update(&errors(Choice::Denied)).unwrap();
+
+    assert!(!saved.exists());
+}
