@@ -33,6 +33,14 @@ sealed interface SessionUpdate {
      */
     data class Reset(val snapshot: SessionSnapshot, val events: List<SessionEvent>) : SessionUpdate
 
+    /**
+     * The host's unanswered questions of the session from a `subscribe` reply, oldest first
+     * (`payloads.rs` `SessionSubscribeReply.pending_questions`). Sent after the replay the reply
+     * covers. A question answered on another device sends no event, so the list is the truth for
+     * every question raised at or before [headSeq]. A snapshot carries its own list in [Reset].
+     */
+    data class PendingQuestions(val questions: List<SessionEvent.QuestionRequested>, val headSeq: Long) : SessionUpdate
+
     /** `not_found`: the host no longer has the session; the subscription ended. */
     data object Gone : SessionUpdate
 
@@ -319,7 +327,9 @@ internal class SessionRegistry(private val host: LinkHost) {
         )
         entry.liveOnly = false
         entry.pending.value = body.pendingPermissions.orEmpty()
-        return goLive(link, entry, syncing)
+        val outcome = goLive(link, entry, syncing)
+        body.pendingQuestions?.let { entry.out.trySend(SessionUpdate.PendingQuestions(it, body.headSeq)) }
+        return outcome
     }
 
     private suspend fun snapshot(link: Link, entry: Entry, syncing: Sync.Syncing): Outcome {
