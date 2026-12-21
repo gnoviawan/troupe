@@ -9,7 +9,7 @@ use crate::acp::orchestrator::SubagentApprovals;
 
 /// The record schema this build reads and writes. A file with a higher
 /// `version` was saved by a newer host: it loads read-only.
-pub const CREW_SCHEMA_VERSION: u32 = 1;
+pub const CREW_SCHEMA_VERSION: u32 = 2;
 /// A member or group id: a lowercase slug of at most this many characters.
 pub const MAX_ID_CHARS: usize = 48;
 /// A member's or group's display name, and a member's job title.
@@ -190,6 +190,8 @@ const fn default_hop_cap() -> u8 {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrewState {
+    #[serde(default)]
+    pub rules: Vec<super::approvals::ApprovalRule>,
     pub version: u32,
     #[serde(default)]
     pub members: Vec<CrewMember>,
@@ -210,6 +212,7 @@ impl Default for CrewState {
     fn default() -> Self {
         Self {
             version: CREW_SCHEMA_VERSION,
+            rules: Vec::new(),
             members: Vec::new(),
             groups: Vec::new(),
             paused_until: None,

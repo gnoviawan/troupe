@@ -216,6 +216,7 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
     }
     let mut next = CrewState {
         version: state.version,
+        rules: state.rules,
         members,
         groups: Vec::new(),
         paused_until: state.paused_until,

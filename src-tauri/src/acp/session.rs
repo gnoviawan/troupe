@@ -596,6 +596,10 @@ impl DriverState {
             .note_call(&root, tool_call_id, kind, paths, name);
     }
 
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>) {
+        self.tool_policies.details(self.subagents.root_of(session), call)
+    }
+
     /// The host's answer to a permission request, or `None` when the session
     /// has no allowlist. A native subagent uses the allowlist of its chat.
     pub(crate) fn answer_permission(

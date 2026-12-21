@@ -1099,3 +1099,61 @@ limited to 16 KiB and a five-second read deadline.
 ---
 
 _Generated using BMAD Method `document-project` workflow_
+
+### Crew approvals (B9)
+
+These host commands use the existing `/ws` request/reply envelopes on both
+carriers. They are shared by desktop, shared-live, standalone and Rune clients.
+Read commands require View access. All four mutations require Write access and
+a valid envelope `commandId`; replay uses the command ledger.
+
+| Request | Payload | Reply payload |
+| --- | --- | --- |
+| `crew_requests` | `{}` | `{requests: ApprovalRequest[]}` |
+| `crew_request_edit` | `{requestId, text}` | `{requests: ApprovalRequest[]}` |
+| `crew_rules` | `{}` | `{rules: ApprovalRule[]}` |
+| `crew_rule_set_enabled` | `{ruleId, enabled}` | `{rules: ApprovalRule[]}` |
+| `crew_rule_delete` | `{ruleId}` | `{rules: ApprovalRule[]}` |
+| `crew_rule_from_request` | `{requestId, label?}` | `{rule: ApprovalRule}` |
+| `crew_always_asks` | `{}` | `[{id, label}]` |
+
+`watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
+initial state and each replacement delta, with the existing watch revisions.
+Changes publish only at permission lifecycle boundaries. The unscoped `crew`
+watch continues to publish the Crew view, now schema 2 with `rules` in
+`crew.json`. Version 1 records load with an empty rules list.
+
+`ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
+`memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
+`toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
+`answer`. State is `pending | answered | expired | auto_allowed`. Answer is
+`{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
+edited: boolean}`. Device identity comes from the authenticated principal and
+name from the host registry. Answers without device identity remain supported.
+The list contains pending entries first, then at most 50 resolved entries,
+newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
+replacement and prunes old resolved entries; boot expires pending responders.
+Preview contains only argument shapes and sizes (never free text values), drops
+obvious secret fields, and is bounded to 2048 UTF-8 bytes.
+
+`ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
+kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
+and `enabled`. At least one of toolName or mcpServer is required. All supplied
+match fields and the member must match. Labels contain 1–512 UTF-8 bytes.
+Rule creation from a pending request answers only `allow_once`; it never sends
+`allow_always`. Existing matching rules are re-enabled.
+
+Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
+It answers `reject_once` (or cancel), records `edited:true`, then queues a user
+follow-up through shared prompt admission on the same chat with the exact prefix
+`Use this version instead of what you drafted:\n\n`. Busy turns retain the
+follow-up until admission; a stopped agent fails with a boundary log. Unknown or
+non-pending ids and invalid fields return `VALIDATION_ERROR`.
+
+Host auto-approval checks the fixed guard before rules and member AllowAll.
+Deletes, unassigned MCP apps, recognizable payment/refund/charge tools or titles,
+more than ten recipients, and missing allow-once options always reach the user.
+The public-posting category is role guidance; its general semantics cannot be
+recognized reliably by the host. `crew_always_asks` exposes the five fixed
+categories and their settings labels. Ordinary answers continue through
+`respond_permission` and its existing first-response-wins rendezvous.

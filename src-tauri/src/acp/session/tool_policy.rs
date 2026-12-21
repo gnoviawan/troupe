@@ -111,6 +111,7 @@ pub(crate) struct ToolDecision {
 #[derive(Default)]
 pub(super) struct ToolPolicies {
     sessions: HashMap<String, SessionPolicy>,
+    seen_calls: HashMap<String, HashMap<String, SeenCall>>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -119,7 +120,6 @@ pub(super) struct ToolPolicies {
 
 struct SessionPolicy {
     allowlist: ToolAllowlist,
-    calls: HashMap<String, SeenCall>,
 }
 
 #[derive(Default)]
@@ -135,13 +135,13 @@ impl ToolPolicies {
             session_id,
             SessionPolicy {
                 allowlist,
-                calls: HashMap::new(),
             },
         );
     }
 
     pub(super) fn forget(&mut self, session_id: &str) {
         self.sessions.remove(session_id);
+        self.seen_calls.remove(session_id);
         self.auto_approved.remove(session_id);
     }
 
@@ -197,10 +197,7 @@ impl ToolPolicies {
         paths: Option<Vec<PathBuf>>,
         name: Option<&str>,
     ) {
-        let Some(policy) = self.sessions.get_mut(session_id) else {
-            return;
-        };
-        let seen = policy.calls.entry(tool_call_id.to_string()).or_default();
+        let seen = self.seen_calls.entry(session_id.to_string()).or_default().entry(tool_call_id.to_string()).or_default();
         if kind.is_some() {
             seen.kind = kind;
         }
@@ -210,6 +207,12 @@ impl ToolPolicies {
         if let Some(name) = name {
             seen.name = Some(name.to_string());
         }
+    }
+
+    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>) {
+        let seen = self.seen_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
+         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())))
     }
 
     /// `None` when the session has no allowlist. `root` is the session's
@@ -222,7 +225,7 @@ impl ToolPolicies {
         options: &[PermissionOption],
     ) -> Option<ToolDecision> {
         let policy = self.sessions.get(session_id)?;
-        let seen = policy.calls.get(tool_call.tool_call_id.0.as_ref());
+        let seen = self.seen_calls.get(session_id).and_then(|calls| calls.get(tool_call.tool_call_id.0.as_ref()));
         let kind = tool_call.fields.kind.or_else(|| seen.and_then(|s| s.kind));
         let paths: Vec<&Path> = match &tool_call.fields.locations {
             Some(locations) if !locations.is_empty() => {

@@ -793,9 +793,41 @@ pub(super) async fn drive_connection(
                     options,
                     ..
                 } = request;
-                let approved = perm_state
-                    .lock()
-                    .auto_approval(session_id.0.as_ref(), &tool_call, &options);
+                let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
+                let crew = crate::crew::installed();
+                let member_id = crew.as_ref().and_then(|store| store.member_of_chat(&session_string)).map(|id| id.to_string());
+                let (kind, tool_name) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                let mut crew_request = crate::crew::requests::ApprovalRequest {
+                    request_id: format!("perm-{}", uuid::Uuid::new_v4()),
+                    agent_id: perm_agent_id.0.clone(),
+                    session_id: session_string.clone(),
+                    member_id,
+                    created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                    tool_call_id: tool_call.tool_call_id.0.to_string(),
+                    kind: kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string)),
+                    title: tool_call.fields.title.clone().unwrap_or_default(),
+                    mcp_server: tool_name.as_deref().and_then(crate::crew::approvals::mcp_server),
+                    tool_name,
+                    options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
+                    preview: crate::crew::requests::preview(tool_call.fields.raw_input.as_ref()),
+                    state: crate::crew::requests::RequestState::Pending,
+                    answer: None,
+                };
+                // Crew policy is authoritative: a guard refusal must not fall
+                // through to a profile's broader auto-approval policy.
+                let approved = if crew_request.member_id.is_some() {
+                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, tool_call.fields.raw_input.as_ref()) {
+                        Ok(option) => option.map(|id| RequestPermissionOutcome::Selected(
+                            agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(id),
+                        )),
+                        Err(_) => {
+                            log::warn!("[crew-approvals] host policy failed closed");
+                            None
+                        }
+                    })
+                } else {
+                    perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
+                };
                 if let Some(outcome) = approved {
                     log::info!(
                         "[acp] {perm_agent_id} sub-agent session {}: tool call {} allowed once by its profile",
@@ -805,7 +837,6 @@ pub(super) async fn drive_connection(
                     let _ = responder.respond(RequestPermissionResponse::new(outcome));
                     return Ok(());
                 }
-                let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 if perm_state.lock().is_ephemeral(&session_string) {
                     let decision =
                         perm_state
@@ -851,6 +882,17 @@ pub(super) async fn drive_connection(
                         state.active_turn_id(&session_string),
                     )
                 };
+                crew_request.request_id = request_id.clone();
+                crew_request.state = crate::crew::requests::RequestState::Pending;
+                if let Some(store) = &crew {
+                    if store.requests.insert(crew_request).is_err() {
+                        log::warn!("[crew-approvals] request not delivered because persistence failed");
+                        if let Some(pending) = perm_state.lock().take_permission(&request_id) {
+                            let _ = pending.responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
+                        }
+                        return Ok(());
+                    }
+                }
                 let event = events::PermissionRequestEvent {
                     agent_id: perm_agent_id.clone(),
                     session_id: SessionId::new(session_string),

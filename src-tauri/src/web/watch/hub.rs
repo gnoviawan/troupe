@@ -120,7 +120,8 @@ impl WatchKind {
             | Self::Agents
             | Self::ChatActivity
             | Self::Ssh
-            | Self::Crew => scope.is_empty(),
+            => scope.is_empty(),
+            Self::Crew => scope.is_empty() || scope == "requests",
             Self::Fs | Self::Store | Self::Terminals | Self::BrowserScreencast => {
                 !scope.trim().is_empty() && scope.len() <= MAX_SCOPE_BYTES
             }
