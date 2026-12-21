@@ -19,6 +19,11 @@ import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.ChangesRequest
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
+import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
@@ -102,6 +107,26 @@ object ChatMapping {
         tool = decisionTool(card.kind),
         agentName = agentName,
     )
+
+    /**
+     * The view-only card from this device's request to make changes (`device-changes-request.ts`).
+     * No request state (a paired view-only device, or one the host will not take asks from) only
+     * explains; an approval lands as a writable link, so until then the card stays as it was.
+     */
+    fun viewOnly(changes: DeviceChangesBannerUi?, fallbackHost: String): ViewOnlyCard {
+        val host = changes?.hostName ?: fallbackHost
+        val request = when (changes?.status) {
+            ChangesRequestStatus.Available -> ChangesRequest.Available
+            ChangesRequestStatus.Asking -> ChangesRequest.Asking
+            ChangesRequestStatus.Requested -> ChangesRequest.Requested(changes.code)
+            ChangesRequestStatus.Refused -> ChangesRequest.Refused(
+                reason = HostsLogic.changesStatusLine(ChangesRequestStatus.Refused, changes.refusal, host),
+                canAskAgain = changes.canAsk,
+            )
+            ChangesRequestStatus.Approved, ChangesRequestStatus.None, null -> ChangesRequest.Unavailable
+        }
+        return ViewOnlyCard(hostName = host, request = request)
+    }
 
     /** ACP `ToolKind` (`WireNames.kt`) to the card's question. */
     fun decisionTool(kind: ToolKind): DecisionTool = when (kind) {

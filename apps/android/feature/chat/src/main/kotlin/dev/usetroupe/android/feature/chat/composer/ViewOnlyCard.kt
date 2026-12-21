@@ -58,7 +58,12 @@ fun viewOnlyCopy(card: ViewOnlyCard): ViewOnlyCopy {
             "Approve this phone on $host. Check that it shows the same code.",
             code = request.code?.let(::spacedCode),
         )
-        is ChangesRequest.Refused -> ViewOnlyCopy("$host said no", request.reason, action = "Ask again", actionPrimary = false)
+        is ChangesRequest.Refused -> ViewOnlyCopy(
+            "$host said no",
+            request.reason,
+            action = "Ask again".takeIf { request.canAskAgain },
+            actionPrimary = false,
+        )
     }
 }
 

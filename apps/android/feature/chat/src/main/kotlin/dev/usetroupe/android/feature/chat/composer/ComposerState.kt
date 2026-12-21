@@ -282,8 +282,9 @@ sealed interface ChangesRequest {
     @Immutable
     data class Requested(val code: String?) : ChangesRequest
 
+    /** [canAskAgain] is false when the refusal will not lift by asking (the host or an admin made it view only). */
     @Immutable
-    data class Refused(val reason: String) : ChangesRequest
+    data class Refused(val reason: String, val canAskAgain: Boolean = true) : ChangesRequest
 }
 
 /** The view-only card that replaces the composer (mockup `c-view-only`). */

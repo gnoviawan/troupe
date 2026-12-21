@@ -16,7 +16,6 @@ import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
-import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -26,8 +25,8 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
-import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.composer.answers
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -109,6 +108,8 @@ data class SubagentScreenState(
 )
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
+private data class LinkView(val link: LinkState?, val changes: DeviceChangesBannerUi?)
+
 private data class ComposerLocal(
     val draft: ComposerDraft = ComposerDraft(),
     val sheet: ComposerSheet? = null,
@@ -218,13 +219,18 @@ class ChatViewModel(
 
     private val link: Flow<LinkState?> = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
+    /** The shown host's link with this device's request to make changes on it. */
+    private val linkView: Flow<LinkView> = combine(link, sessions.deviceChanges, sessions.activeHostId) { link, changes, id ->
+        LinkView(link, id?.let { changes[it] })
+    }
+
     val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older) { p, open, olderPhase ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
         ChatMapping.transcript(i.model, open, olderPhase, projectName, quick = i.chat?.quick == true, projection = p.projection)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    val composer: StateFlow<ComposerUiState> = combine(inputs, local, link) { i, l, link -> composerOf(i, l, link) }
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView) { i, l, view -> composerOf(i, l, view) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
     /** The status word in the chat's top bar: a failed restore, else a decision waiting on the user. */
@@ -510,6 +516,7 @@ class ChatViewModel(
                 ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
             }
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
+            ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
             ComposerEvent.RetryTurn -> retryLastTurn()
             ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat)
@@ -626,7 +633,8 @@ class ChatViewModel(
     private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =
         i.chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, link: LinkState?): ComposerUiState {
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView): ComposerUiState {
+        val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
         val agentKey = entry?.configId ?: chat?.agentConfigId ?: ""
@@ -665,7 +673,7 @@ class ChatViewModel(
             notice = notice,
             sheet = l.sheet,
             agentName = agentName,
-            viewOnly = if (viewOnly) ViewOnlyCard(hostName = VIEW_ONLY_HOST, request = ChangesRequest.Unavailable) else null,
+            viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
         )
     }
 

@@ -13,12 +13,17 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.SendMode
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.composer.decisionLayout
+import dev.usetroupe.android.feature.hosts.ChangesRefusal
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
@@ -29,6 +34,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -56,8 +62,11 @@ class DecisionsComposerViewModelTest {
         transcript("c1", model.copy(items = model.items + TranscriptItem.Permission(key = "perm:${card.requestId}", seq = 99, card = card)))
     }
 
-    private fun TestScope.open(ws: FakeWorkspace, link: LinkState = LinkState.Connected(write = true)): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws, link), InMemoryLastPlaceStore(), compute = main.dispatcher)
+    private fun TestScope.open(ws: FakeWorkspace, link: LinkState = LinkState.Connected(write = true)): ChatViewModel =
+        open(FakeSessions(ws, link))
+
+    private fun TestScope.open(sessions: FakeSessions): ChatViewModel {
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         backgroundScope.launch { vm.status.collect {} }
         vm.show("c1")
@@ -196,5 +205,27 @@ class DecisionsComposerViewModelTest {
         vm.onComposer(ComposerEvent.Question(QuestionEvent.Cancel))
         runCurrent()
         assertEquals(listOf<Pair<String, List<String>?>>("q-2" to null), ws.questionAnswers)
+    }
+
+    @Test
+    fun aViewOnlyPhoneAsksOnceAndShowsTheCode() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val sessions = FakeSessions(ws, LinkState.Connected(write = false))
+        sessions.setDeviceChanges(DeviceChangesBannerUi(status = ChangesRequestStatus.Available, hostName = "Studio"))
+        val vm = open(sessions)
+        assertEquals(ViewOnlyCard("Studio", ChangesRequest.Available), vm.composer.value.viewOnly)
+
+        vm.onComposer(ComposerEvent.AskToMakeChanges)
+        runCurrent()
+        assertEquals(listOf(ws.hostId), sessions.asks)
+
+        sessions.setDeviceChanges(DeviceChangesBannerUi(status = ChangesRequestStatus.Requested, code = "482913", hostName = "Studio"))
+        runCurrent()
+        assertEquals(ChangesRequest.Requested("482913"), vm.composer.value.viewOnly?.request)
+
+        sessions.setDeviceChanges(DeviceChangesBannerUi(status = ChangesRequestStatus.Refused, hostName = "Studio", refusal = ChangesRefusal.HostViewOnly))
+        runCurrent()
+        val refused = vm.composer.value.viewOnly?.request as ChangesRequest.Refused
+        assertFalse(refused.canAskAgain)
     }
 }
