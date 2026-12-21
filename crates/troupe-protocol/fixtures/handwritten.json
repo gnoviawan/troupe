@@ -2732,5 +2732,102 @@
         "maxServers": 64
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_memory",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory",
+      "type": "crew_member_memory",
+      "payload": {
+        "memberId": "ana"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory",
+      "ok": true,
+      "payload": {
+        "notes": [
+          {
+            "id": "line-note",
+            "text": "Earlier note"
+          }
+        ],
+        "file": "MEMORY.md",
+        "truncated": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_memory_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_add",
+      "type": "crew_member_memory_add",
+      "payload": {
+        "memberId": "ana",
+        "text": "Remember this"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_add",
+      "ok": true,
+      "payload": {
+        "notes": [
+          {
+            "id": "note-1",
+            "text": "Remember this",
+            "addedAt": 1766106000
+          }
+        ],
+        "file": "MEMORY.md",
+        "truncated": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_member_memory_remove",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_remove",
+      "type": "crew_member_memory_remove",
+      "payload": {
+        "memberId": "ana",
+        "noteId": "note-1"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_member_memory_remove",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_member_memory_remove",
+      "ok": true,
+      "payload": {
+        "notes": [],
+        "file": "MEMORY.md",
+        "truncated": false
+      }
+    }
   }
 ]

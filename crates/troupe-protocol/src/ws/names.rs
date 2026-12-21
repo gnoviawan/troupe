@@ -229,6 +229,9 @@ wire_enum! {
         // of that chat carries the member's role; while the member or the
         // crew is paused, host-started turns are refused with `CREW_PAUSED`.
         CrewMemberOpenChat = "crew_member_open_chat",
+        CrewMemberMemory = "crew_member_memory",
+        CrewMemberMemoryAdd = "crew_member_memory_add",
+        CrewMemberMemoryRemove = "crew_member_memory_remove",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where

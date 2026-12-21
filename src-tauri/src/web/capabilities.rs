@@ -495,6 +495,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "subagent_settings_get"
         | "get_chat_mcp_servers"
         | "crew_list"
+        | "crew_member_memory"
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,
