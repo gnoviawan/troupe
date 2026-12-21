@@ -74,6 +74,18 @@ fn rune_allows_exactly_the_returns_the_connect_worker_allows() {
     );
     assert_eq!(all.len(), v.total, "the parts build the total");
     assert!(!v.allowed.is_empty(), "the fixture lists allowed returns");
+    // Lengths alone miss a part repeated in place of another (the replaced part's cases leave
+    // the domain) and an allowed return outside the domain (never compared).
+    let generated: BTreeSet<&(String, String, bool)> = all.iter().collect();
+    assert_eq!(
+        generated.len(),
+        all.len(),
+        "every generated combination is distinct"
+    );
+    assert!(
+        v.allowed.iter().all(|case| generated.contains(case)),
+        "every allowed return is a generated combination"
+    );
     let allowed: BTreeSet<&(String, String, bool)> = v.allowed.iter().collect();
     let differ: Vec<String> = all
         .iter()
