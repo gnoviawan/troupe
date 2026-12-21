@@ -26,6 +26,8 @@ import dev.usetroupe.android.feature.chat.work.PlanPriority
 import dev.usetroupe.android.feature.chat.work.PlanStatus
 import dev.usetroupe.android.feature.chat.work.SubagentActivity
 import dev.usetroupe.android.feature.chat.work.SubagentEndReason
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
@@ -44,7 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** W2's transcript model onto F3b's work models: rows, plan, rail, changes, and the `_meta` records. */
+/** W2's transcript model onto F3b's work models: rows, plan, strip, changes, and the `_meta` records. */
 class WorkMappingTest {
     private val settled = WorkFixtures.transcript()
 
@@ -191,41 +193,78 @@ class WorkMappingTest {
     }
 
     @Test
-    fun thePlanBarShowsTheNewestPlan() {
-        val plan = WorkMapping.plan(settled).entries
+    fun thePlanIsTheNewestOne() {
+        val plan = WorkMapping.plan(settled)
         assertEquals(4, plan.size)
         assertEquals(listOf(PlanStatus.Completed, PlanStatus.Completed, PlanStatus.Completed, PlanStatus.Pending), plan.map { it.status })
         assertEquals(PlanPriority.High, plan[0].priority)
         assertEquals("Add a test for the reload", plan[3].content)
-        assertTrue(WorkMapping.plan(settled.copy(items = settled.items.filterNot { it is TranscriptItem.Plan })).entries.isEmpty())
+        assertTrue(WorkMapping.plan(settled.copy(items = settled.items.filterNot { it is TranscriptItem.Plan })).isEmpty())
     }
 
     @Test
-    fun theRailListsTheTurnsSubagentsAndTheFilesItChanged() {
+    fun theStripCountsTheTurnsSubagentsAndTheFilesItChanged() {
         val work = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW)
-        val subagent = work.rail.subagents.single()
+        val subagent = work.subagents.single()
         assertEquals(WorkFixtures.DISPATCH, subagent.toolCallId)
         assertEquals(SubagentStatus.Done, subagent.status)
         assertEquals(48_000L, subagent.elapsedMs)
         assertFalse("a settled subagent has nothing to stop", subagent.canStop)
 
-        val changes = work.rail.changes
+        val changes = work.changes
         assertEquals(listOf(WorkFixtures.SETTINGS, WorkFixtures.THEME_CHOICE), changes.files.map { it.path })
         assertEquals(listOf("src/settings", "src/settings"), changes.files.map { it.dir })
-        assertEquals(listOf(ChangedFileStatus.Modified, ChangedFileStatus.Modified), changes.files.map { it.status })
+        // The second file was written whole: the chat created it.
+        assertEquals(listOf(ChangedFileStatus.Modified, ChangedFileStatus.Added), changes.files.map { it.status })
         assertEquals(7, changes.files[1].added)
         assertEquals(0, changes.files[1].removed)
-        // No Git source on this client: no "Open in Git", no "Discard all".
-        assertFalse(changes.gitAvailable)
-        assertFalse(changes.canDiscard)
         assertFalse(work.canOpenFiles)
-        assertTrue("unseen files carry the new mark", changes.hasNew)
+        assertTrue("files never opened carry the blue dot", changes.files.all { it.unseen })
+        assertEquals(StripStatus.Idle, work.status)
+        assertEquals(1, work.strip.subagents)
+        assertEquals(changes.files.size, work.strip.changes?.files)
 
-        val seen = WorkMapping.changesFingerprint(changes.files)
-        val after = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, seenFingerprint = seen)
-        assertFalse(after.rail.changes.hasNew)
+        val first = changes.files.first()
+        val seen = mapOf(first.path to WorkMapping.fileStamp(first))
+        val after = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, seen = seen)
+        assertEquals(listOf(false, true), after.changes.files.map { it.unseen })
+        // The file changes again: the dot comes back.
+        val stale = mapOf(first.path to WorkMapping.fileStamp(first.copy(added = first.added - 1)))
+        assertTrue(WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, seen = stale).changes.files.first().unseen)
         val quick = WorkMapping.work(settled, chat().copy(quick = true), agentLive = true, canControl = true, nowMs = Fixtures.NOW)
-        assertTrue("quick chats hide the Changes segment", quick.rail.changes.hidden)
+        assertTrue("quick chats hide the Changes segment", quick.changes.hidden)
+        assertEquals(null, quick.strip.changes)
+    }
+
+    @Test
+    fun theStripSaysWhatRunsNowAndWhatFailed() {
+        fun withRun(status: ToolCallStatus) = settled.items.map { item ->
+            if (item is TranscriptItem.ToolCall && item.toolCallId == "run-1") item.copy(status = status, atMs = Fixtures.NOW - 5_000) else item
+        }
+        val failed = settled.copy(items = withRun(ToolCallStatus.Failed))
+        assertEquals(StripStatus.Failed("bun test src/settings failed"), WorkMapping.work(failed, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).status)
+
+        val running = settled.copy(
+            items = withRun(ToolCallStatus.InProgress).filterNot { it is TranscriptItem.AssistantText && it.key == "msg:agent:m2" },
+            runState = RunState.Running,
+            completedTurns = emptySet(),
+            openTurn = TurnId("t2"),
+        )
+        assertEquals(
+            StripStatus.Working("Running bun test src/settings", Fixtures.NOW - 5_000),
+            WorkMapping.work(running, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).status,
+        )
+    }
+
+    @Test
+    fun backgroundCommandsFollowTheLiveAgent() {
+        val agent = AgentId("agent-1")
+        val snapshot = HeldBackgroundCommands(agent, 3, emptyList())
+        val live = HeldBackgroundCommands(agent, 5, emptyList())
+        assertEquals(live, WorkMapping.backgroundCommandsFor(agent, snapshot, live))
+        assertEquals(snapshot, WorkMapping.backgroundCommandsFor(agent, snapshot, live.copy(revision = 1)))
+        assertEquals(snapshot, WorkMapping.backgroundCommandsFor(agent, snapshot, HeldBackgroundCommands(AgentId("agent-2"), 9, emptyList())))
+        assertEquals(null, WorkMapping.backgroundCommandsFor(null, snapshot, live))
     }
 
     @Test
@@ -250,15 +289,16 @@ class WorkMappingTest {
         assertTrue((work.item as TurnActivityItem).active)
 
         val live = WorkMapping.work(running, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, stopping = setOf(WorkFixtures.DISPATCH))
-        val row = live.rail.subagents.single()
+        val row = live.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)
         assertEquals(120_000L, row.elapsedMs)
         assertTrue(row.canStop)
         assertTrue(row.stopping)
         val viewer = WorkMapping.work(running, chat(), agentLive = true, canControl = false, nowMs = Fixtures.NOW)
-        assertFalse("a view-only device cannot stop a subagent", viewer.rail.subagents.single().canStop)
+        assertFalse("a view-only device cannot stop a subagent", viewer.subagents.single().canStop)
         val dead = WorkMapping.work(running, chat(), agentLive = false, canControl = false, nowMs = Fixtures.NOW)
-        assertEquals("no live agent, nothing still runs", SubagentStatus.Stopped, dead.rail.subagents.single().status)
+        assertEquals("no live agent, nothing still runs", SubagentStatus.Stopped, dead.subagents.single().status)
+        assertTrue("a live turn says it works", live.status is StripStatus.Working)
         assertFalse(WorkMapping.needsClock(settled))
     }
 
@@ -373,7 +413,7 @@ class WorkMappingTest {
         assertEquals("the update's record joins the card", setOf("claudeCode", WorkMapping.SUBAGENT_META), meta.keys)
         assertEquals("Task", meta.getValue("claudeCode").jsonObject["toolName"]?.toString()?.trim('"'))
         assertEquals(WorkFixtures.SUBAGENT_ID, WorkMapping.subagentId(card.meta))
-        assertEquals(SubagentStatus.Done, WorkMapping.work(model, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).rail.subagents.single().status)
+        assertEquals(SubagentStatus.Done, WorkMapping.work(model, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).subagents.single().status)
     }
 
     @Test

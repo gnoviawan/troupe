@@ -26,9 +26,10 @@ import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
-import dev.usetroupe.android.feature.chat.work.ToolReveal
+import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
 import dev.usetroupe.android.feature.hosts.TransportState
@@ -83,12 +84,20 @@ sealed interface ChatNav {
     data class OpenDiff(val chatId: String, val path: String, val subagentId: String?) : ChatNav
 }
 
-/** The subagent screen: the main chat's transcript and work chrome over the subagent's part of the chat. */
+/**
+ * The subagent screen: the main chat's transcript and work surface over the subagent's part of the
+ * chat (mockup `d-subagent-detail`). [agentName] is the parent agent, who wrote its prompt.
+ * [canStop] offers Stop in the read-only bar that stands in for the composer.
+ */
 data class SubagentScreenState(
     val title: String,
     val parentTitle: String,
+    val agentName: String?,
     val transcript: ChatTranscriptUiState,
     val work: ChatWorkUiState,
+    val running: Boolean = false,
+    val canStop: Boolean = false,
+    val stopping: Boolean = false,
 )
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
@@ -108,13 +117,12 @@ private data class ComposerLocal(
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
 )
 
-/** The work chrome state this device owns: what the Changes sheet last showed, stops in flight, a reveal. */
+/** The work surface state this device owns: which diffs the user opened, stops in flight. */
 private data class WorkLocal(
-    /** Chat id to the changed-files fingerprint the user last looked at (`useChangesSeen`). */
-    val seen: Map<String, String> = emptyMap(),
+    /** Chat id to each opened file's path and the [WorkMapping.fileStamp] it had then. */
+    val seen: Map<String, Map<String, String>> = emptyMap(),
     /** Dispatch tool call ids whose stop was sent and not yet confirmed. */
     val stopping: Set<String> = emptySet(),
-    val reveal: ToolReveal? = null,
 )
 
 /** Everything one chat's screen is built from, per update. */
@@ -223,23 +231,24 @@ class ChatViewModel(
             }
         }
 
-    /** The plan bar, status rail and its sheets around the open chat (F3b `ChatWorkScreen`). */
+    /** The live strip and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
     val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks) { p, link, w, now ->
         val i = p.inputs
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
-        val agentLive = id != null && i.workspace?.agentFor(id) != null
-        val canControl = agentLive && (link as? LinkState.Connected)?.write == true
+        val liveAgent = id?.let { i.workspace?.agentFor(it) }
+        val canControl = liveAgent != null && (link as? LinkState.Connected)?.write == true
         WorkMapping.work(
             model = i.model,
             chat = i.chat,
-            agentLive = agentLive,
+            agentLive = liveAgent != null,
             canControl = canControl,
             nowMs = now,
-            seenFingerprint = id?.let { w.seen[it.value] },
+            seen = id?.let { w.seen[it.value] }.orEmpty(),
             stopping = w.stopping,
-            reveal = w.reveal,
+            background = WorkMapping.backgroundCommandsFor(liveAgent, id?.let { i.workspace?.backgroundCommands(it) }, i.model?.backgroundCommands),
+            agentName = agentEntry(i)?.name,
             projection = p.projection,
-        )
+        ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
     /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
@@ -259,7 +268,8 @@ class ChatViewModel(
 
     /**
      * The subagent dispatched by [dispatchId], as a chat of its own ([SubagentLens]). It has no
-     * composer: nothing on the wire sends to a subagent, only its parent agent does.
+     * composer: nothing on the wire sends to a subagent, only its parent agent does. Its prompt
+     * reads "From <parent agent>", and the strip's Parent segment goes back to the parent chat.
      */
     fun subagent(dispatchId: String): Flow<SubagentScreenState> = combine(projected, opening, link, workLocal, ticks) { p, open, link, w, now ->
         val i = p.inputs
@@ -272,21 +282,36 @@ class ChatViewModel(
             i.model != null && lens == null -> ChatMapping.Opening.Failed(SUBAGENT_GONE)
             else -> open
         }
+        val parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat"
+        val agentName = agentEntry(i)?.name
+        val canControl = agentLive && (link as? LinkState.Connected)?.write == true
         val work = WorkMapping.work(
             model = lens?.model,
             chat = i.chat,
             agentLive = agentLive,
-            canControl = agentLive && (link as? LinkState.Connected)?.write == true,
+            canControl = canControl,
             nowMs = now,
+            seen = id?.let { w.seen[it.value] }.orEmpty(),
             stopping = w.stopping,
+            agentName = agentName,
+            parent = parentTitle,
             projection = projection,
-        )
+        ).copy(canReply = false)
+        val dispatch = p.projection?.calls?.firstOrNull { it.toolCallId == dispatchId }
+        val transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
+        val status = dispatch?.let { call -> i.model?.let { WorkMapping.subagentStatusIn(it, call, agentLive) } }
         SubagentScreenState(
             title = lens?.title ?: "Subagent",
-            parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat",
-            transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
-                .copy(editEnabled = false),
-            work = work.copy(rail = work.rail.copy(changes = work.rail.changes.copy(hasNew = false))),
+            parentTitle = parentTitle,
+            agentName = agentName,
+            transcript = transcript.copy(
+                editEnabled = false,
+                rows = transcript.rows.map { row -> if (row is TranscriptRow.User) row.copy(from = agentName ?: PARENT_AGENT) else row },
+            ),
+            work = work,
+            running = status == SubagentStatus.Running,
+            canStop = canControl && status == SubagentStatus.Running && dispatch?.subagent?.canStop == true,
+            stopping = dispatchId in w.stopping,
         )
     }.flowOn(compute)
 
@@ -317,7 +342,7 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         local.value = ComposerLocal()
-        workLocal.update { it.copy(stopping = emptySet(), reveal = null) }
+        workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
         modelSource.value = null
         openJob?.cancel()
@@ -365,25 +390,38 @@ class ChatViewModel(
         }
     }
 
-    /** The work chrome's taps; [subagentId] is set on a subagent's screen. */
+    /** The work surface's taps; [subagentId] is set on a subagent's screen. */
     fun onWork(event: WorkEvent, subagentId: String? = null) {
         when (event) {
-            WorkEvent.ChangesSeen -> {
-                if (subagentId != null) return
-                val id = chatId.value ?: return
-                val print = WorkMapping.changesFingerprint(work.value.rail.changes.files)
-                workLocal.update { it.copy(seen = it.seen + (id to print)) }
-            }
-            is WorkEvent.RevealToolCall -> workLocal.update {
-                it.copy(reveal = ToolReveal(event.toolCallId, (it.reveal?.nonce ?: 0L) + 1))
-            }
             is WorkEvent.StopSubagent -> stopSubagent(event.toolCallId)
-            is WorkEvent.OpenChangedFile -> chatId.value?.let { _nav.tryEmit(ChatNav.OpenDiff(it, event.path, subagentId)) }
+            is WorkEvent.OpenChangedFile -> {
+                val id = chatId.value ?: return
+                // An edit step names the file as the agent wrote it; the diff screen keys on the resolved path.
+                val cwd = sessions.workspace.value?.chats?.value?.firstOrNull { it.id.value == id }?.cwd.orEmpty()
+                val path = WorkMapping.resolveFilePath(event.path, cwd)
+                markSeen(path)
+                _nav.tryEmit(ChatNav.OpenDiff(id, path, subagentId))
+            }
             is WorkEvent.OpenSubagent -> chatId.value?.let { _nav.tryEmit(ChatNav.OpenSubagent(it, event.toolCallId)) }
-            // This client has no editor and no Git sheet, and the domain has no Git status or discard
-            // request: those controls are hidden (`canOpenFiles`, `gitAvailable`, `canDiscard` are
-            // false), so these taps never arrive.
-            is WorkEvent.OpenFile, WorkEvent.OpenGit, is WorkEvent.DiscardAll, WorkEvent.RetryGitStatus -> Unit
+            // A subagent's screen cannot send (`canReply` is false there), so these come from the chat.
+            WorkEvent.RetryTurn -> if (subagentId == null) retryLastTurn()
+            is WorkEvent.AskToFix -> if (subagentId == null) {
+                val ws = sessions.workspace.value ?: return
+                val id = chatId.value?.let(::SessionId) ?: return
+                send(ws, id, event.text)
+            }
+            // The subagent screen pops itself; this client has no editor (`canOpenFiles` is false).
+            WorkEvent.OpenParent, is WorkEvent.OpenFile -> Unit
+        }
+    }
+
+    /** The user opened [path]'s diff: its blue dot goes until the file changes again. */
+    fun markSeen(path: String) {
+        val id = chatId.value ?: return
+        val file = work.value.changes.files.firstOrNull { it.path == path } ?: return
+        workLocal.update { local ->
+            val chat = local.seen[id].orEmpty() + (path to WorkMapping.fileStamp(file))
+            local.copy(seen = local.seen + (id to chat))
         }
     }
 
@@ -547,9 +585,13 @@ class ChatViewModel(
 
     private fun transcriptModel(): TranscriptModel? = modelSource.value?.value
 
+    /** The chat's agent as the picker lists it. */
+    private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =
+        i.chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
+
     private fun composerOf(i: ChatInputs, l: ComposerLocal, link: LinkState?): ComposerUiState {
         val chat = i.chat
-        val entry = chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
+        val entry = agentEntry(i)
         val agentKey = entry?.configId ?: chat?.agentConfigId ?: ""
         val agentName = entry?.name ?: "Agent"
         val viewOnly = link is LinkState.Connected && !link.write
@@ -593,6 +635,7 @@ class ChatViewModel(
         const val SEND_FAILED = "The message was not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
+        const val PARENT_AGENT = "the parent agent"
         const val TICK_MS = 1_000L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 

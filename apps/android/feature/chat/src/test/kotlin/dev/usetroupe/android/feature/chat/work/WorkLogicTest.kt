@@ -129,23 +129,10 @@ class WorkLogicTest {
             PlanItem("Cover login with tests", PlanStatus.InProgress, PlanPriority.Medium),
             PlanItem("Update the changelog", id = "t3"),
         )
-        assertEquals("Plan, 1 of 3 tasks, task in progress", planAccessibleLabel(plan))
-        assertEquals("Plan, 0 of 1 task", planAccessibleLabel(listOf(PlanItem("x"))))
-        assertEquals(listOf("content:Update the changelog", "id:t3"), planEntryKeys(plan[2]))
         assertEquals("id:t3", planEntryIdentity(plan[2]))
         assertFalse(isSettledPlan(plan))
         assertFalse(isSettledPlan(emptyList()))
         val done = plan.map { it.copy(status = PlanStatus.Completed) }
         assertTrue(isSettledPlan(done))
-        // A plan that just finished closes; an in-place update keeps the reader's choice.
-        assertEquals(true, planCollapseOnChange(plan, done))
-        assertNull(planCollapseOnChange(plan, plan.take(2)))
-        // A new plan (no shared entry) opens, unless it is already finished.
-        val fresh = listOf(PlanItem("Ship it", PlanStatus.Pending))
-        assertEquals(false, planCollapseOnChange(plan, fresh))
-        assertEquals(true, planCollapseOnChange(plan, fresh.map { it.copy(status = PlanStatus.Completed) }))
-        assertNull(planCollapseOnChange(emptyList(), fresh))
-        assertTrue(isNewPlanList(listOf("a"), listOf("b")))
-        assertFalse(isNewPlanList(listOf("a"), emptyList()))
     }
 }

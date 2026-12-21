@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
@@ -454,6 +455,11 @@ class FakeWorkspace(
     override fun controls(chatId: SessionId): StateFlow<SessionControls> = MutableStateFlow(SessionControls())
 
     override fun agentFor(chatId: SessionId): AgentId? = agents[chatId.value]
+
+    /** The `list_agents` snapshot's background commands, by chat id. */
+    val background = mutableMapOf<String, HeldBackgroundCommands>()
+
+    override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = background[chatId.value]
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult {
         submitted += Triple(chatId.value, agentId, text)

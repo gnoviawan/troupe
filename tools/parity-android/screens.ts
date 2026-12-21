@@ -70,8 +70,8 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'work',
     theme: 'dark',
-    title: 'Finished turn with work rows, plan bar and rail',
-    tags: [...HEADER, ...COMPOSER, 'plan-bar', 'rail', 'rail-subagents', 'rail-changes'],
+    title: 'Finished turn with one-line steps and the live strip',
+    tags: [...HEADER, ...COMPOSER],
     mockup: 'd-long-turn'
   },
   {

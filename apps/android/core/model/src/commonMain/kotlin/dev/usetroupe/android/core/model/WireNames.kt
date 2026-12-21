@@ -85,6 +85,7 @@ value class WsEventType(val value: String) {
         val SessionInfoUpdate = WsEventType("session_info_update")
         val LocalTitleGenerated = WsEventType("local_title_generated")
         val AgentWorking = WsEventType("agent_working")
+        val BackgroundCommands = WsEventType("background_commands")
         val AgentError = WsEventType("agent_error")
         val PermissionRequest = WsEventType("permission_request")
         val PermissionResolved = WsEventType("permission_resolved")

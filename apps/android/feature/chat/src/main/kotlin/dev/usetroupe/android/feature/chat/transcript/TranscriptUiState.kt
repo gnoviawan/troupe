@@ -68,6 +68,8 @@ sealed interface TranscriptRow {
         val text: String,
         val copyText: String = text,
         val editText: String = text,
+        /** Another agent wrote it: a subagent's prompt reads "From Claude Code" (mockup `d-subagent-detail`). */
+        val from: String? = null,
     ) : TranscriptRow
 
     /**

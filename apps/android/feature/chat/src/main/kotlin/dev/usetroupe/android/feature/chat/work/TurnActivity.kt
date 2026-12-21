@@ -1,17 +1,25 @@
 package dev.usetroupe.android.feature.chat.work
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -22,15 +30,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeHairline
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
 
-/** How a narration message between runs draws (`ChatMessage showHeader={false}`). */
+/** How a narration message between steps draws (`ChatMessage showHeader={false}`). */
 typealias NarrationContent = @Composable (message: WorkMessage, isLast: Boolean) -> Unit
 
 /**
@@ -45,6 +65,10 @@ val PlainNarration: NarrationContent = { message, _ ->
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
 }
+
+/** A step row's height: 36dp when it only reads, 48dp when it is a tap target. */
+private val StepRowHeight = 36.dp
+private val StepTapHeight = 48.dp
 
 /**
  * One row of the work the transcript draws: a turn's activity, a top-level tool card, or a
@@ -68,9 +92,11 @@ fun WorkRow(
 }
 
 /**
- * The borderless turn-level disclosure: "Working…" (shimmering, open) while the turn runs, then
- * "Worked for 1m 5s +12 −3", closed when the turn has a final reply or needs attention
- * (`TurnActivity.tsx`). A folded turn keeps its subagent groups pinned under the header.
+ * A turn's work (mockup `chat-working`, `d-long-turn`, `d-failed-turn`). Live, it reads
+ * "Working for 1m 12s" over one sentence per step, the running one with a spinner and a live timer.
+ * Settled, it folds to "Worked for 4m 10s" over the turn's summary once a reply follows; opened,
+ * runs of one kind fold into one row. A failed step keeps the turn open on a card that says what
+ * failed and offers Retry and "Ask <agent> to fix".
  */
 @Composable
 fun TurnActivity(
@@ -80,193 +106,405 @@ fun TurnActivity(
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
 ) {
-    val colors = TroupeTheme.colors
-    val env = LocalWorkEnvironment.current
-    var open by rememberSaveable(item.key) {
-        mutableStateOf(item.active || (!item.attentionRequired && !item.hasFinalResponse))
-    }
+    val lines = remember(item.items, item.active) { stepLines(item.items, item.active) }
+    val failures = lines.count { it is FailedLine }
+    var open by rememberSaveable(item.key) { mutableStateOf(item.active || failures > 0 || !item.hasFinalResponse) }
     var wasActive by remember(item.key) { mutableStateOf(item.active) }
-    LaunchedEffect(item.active, item.attentionRequired, item.hasFinalResponse) {
-        if (item.active) {
+    LaunchedEffect(item.active, failures, item.hasFinalResponse) {
+        if (item.active || failures > 0) {
             open = true
-        } else if (wasActive && (item.hasFinalResponse || item.attentionRequired)) {
+        } else if (wasActive && item.hasFinalResponse) {
             open = false
         }
         wasActive = item.active
     }
-    val layout = remember(item.items) { layoutTurnSteps(item.items) }
     var stepLimit by rememberSaveable(item.items.firstOrNull()?.key ?: "") { mutableIntStateOf(TURN_STEP_WINDOW) }
-
-    // A Background row in the status sheet shows a card of this turn: open it and widen the window.
-    val reveal = env.reveal
-    LaunchedEffect(reveal?.nonce) {
-        if (reveal != null && item.items.any { it is TimelineItem.Tool && it.tool.toolCallId == reveal.toolCallId }) {
-            open = true
-            stepLimit = maxOf(stepLimit, item.items.size)
-        }
-    }
-
+    val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
+    val summary = remember(calls) { summarizeToolActivity(calls) }
     val collapse = rememberCollapseState(open)
-    val attention = item.attentionRequired && !item.active
-    val ink = if (attention) colors.destructive else colors.mutedForeground
-    val label = turnActivityLabel(item.active, item.durationMs, statusLine)
-    val summary = layout.summary
 
-    Column(modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        CompositionLocalProvider(LocalContentColor provides ink) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = ChatRowMinHeight)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                    ) { open = !open }
-                    .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DisclosureChevron(open)
-                ThinkingLabel(
-                    text = label,
-                    shimmer = item.active,
-                    style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium),
-                    settledColor = ink,
-                )
-                if (summary != null) DiffStat(summary.added, summary.removed)
-                if (attention) {
-                    Text("· needs attention", style = TroupeTheme.typography.row, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        val pinned = layout.pinnedGroups
+    Column(modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        TurnHeader(item, open, failures, summary, statusLine, onToggle = { open = !open })
+        val pinned = lines.filterIsInstance<SubagentLine>()
         if (!open && collapse.isFolded && pinned.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 2.dp)) {
                 for (group in pinned) key(group.key) { SubagentGroup(group.calls, parentTurn) }
             }
         }
         ChatCollapse(collapse) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 4.dp)) {
-                TurnSteps(
-                    items = item.items,
-                    layout = layout,
-                    stepLimit = stepLimit,
-                    onShowEarlier = { stepLimit += TURN_STEP_PAGE },
-                    active = item.active,
-                    parentTurn = parentTurn,
-                    narration = narration,
-                )
+            Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
+                val hidden = (lines.size - stepLimit).coerceAtLeast(0)
+                if (hidden > 0) {
+                    Text(
+                        text = showEarlierLabel(hidden),
+                        style = TroupeTheme.typography.row,
+                        color = TroupeTheme.colors.mutedForeground,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = StepTapHeight)
+                            .clickable(role = Role.Button) { stepLimit += TURN_STEP_PAGE }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+                lines.drop(hidden).forEachIndexed { index, line ->
+                    val last = item.active && index == lines.size - hidden - 1
+                    key(line.key) { StepRow(line, last, parentTurn, narration) }
+                }
             }
         }
     }
 }
 
 /**
- * A turn's steps in order: work runs, subagent groups, bare thoughts and the narration between
- * them, behind a "Show N earlier steps" row past the window (`TurnSteps.tsx:152-268`).
+ * "Working for 1m 12s", "Worked for 1m 40s · 1 step failed", or folded "Worked for 4m 10s" over the
+ * turn's summary, with the turn's `+a −b` (or "no changes") in a lane on the right.
  */
 @Composable
-fun TurnSteps(
-    items: List<TimelineItem>,
-    layout: TurnStepLayout,
-    stepLimit: Int,
-    onShowEarlier: () -> Unit,
-    active: Boolean,
-    parentTurn: ParentTurn,
-    narration: NarrationContent = PlainNarration,
+private fun TurnHeader(
+    item: TurnActivityItem,
+    open: Boolean,
+    failures: Int,
+    summary: ToolActivitySummary?,
+    statusLine: String?,
+    onToggle: () -> Unit,
 ) {
-    val hidden = remember(items, layout, stepLimit) { hiddenSteps(items, layout, stepLimit) }
-    val lastKey = items.lastOrNull()?.key
-    if (hidden.count > 0) {
-        Text(
-            text = showEarlierLabel(hidden.count),
-            style = TroupeTheme.typography.row,
-            color = TroupeTheme.colors.mutedForeground,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ChatRowMinHeight)
-                .clickable(role = Role.Button, onClick = onShowEarlier)
-                .padding(vertical = 10.dp),
-        )
-    }
-    items.forEachIndexed { index, item ->
-        if (item.key in hidden.keys) return@forEachIndexed
-        val group = layout.subagentGroups[item.key]
-        if (group != null) {
-            if (group.key == item.key) key(item.key) { SubagentGroup(group.calls, parentTurn) }
-            return@forEachIndexed
-        }
-        val run = layout.workRuns[item.key]
-        if (run != null) {
-            if (run.firstKey == item.key) {
-                key(item.key) { WorkRunGroup(run, isLiveTail = active && run.lastKey == lastKey) }
-            }
-            return@forEachIndexed
-        }
-        when (item) {
-            is TimelineItem.ThoughtGroup -> key(item.key) {
-                ThoughtGroup(item.messages, isLiveTail = active && index == items.size - 1)
-            }
-            is TimelineItem.Message -> key(item.key) { narration(item.message, active && index == items.size - 1) }
-            else -> Unit
-        }
-    }
-}
-
-/**
- * One nested disclosure rolling up a run of thoughts and tool calls: "Thought 2 times, ran 3
- * commands +12 −3". Starts closed even live or failed; a failed run reads red; only a reveal opens
- * it (`WorkRunGroup.tsx`).
- */
-@Composable
-fun WorkRunGroup(run: WorkRun, isLiveTail: Boolean, modifier: Modifier = Modifier, initiallyOpen: Boolean = false) {
     val colors = TroupeTheme.colors
     val env = LocalWorkEnvironment.current
-    var open by rememberSaveable(run.firstKey) { mutableStateOf(initiallyOpen) }
-    val reveal = env.reveal
-    LaunchedEffect(reveal?.nonce) {
-        if (reveal != null && run.items.any { it is TimelineItem.Tool && it.tool.toolCallId == reveal.toolCallId }) open = true
-    }
-    val ink = if (run.failed) colors.destructive else colors.mutedForeground
-    Column(modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalContentColor provides ink) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = ChatRowMinHeight)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                    ) { open = !open }
-                    .semantics { stateDescription = if (open) "Expanded" else "Collapsed" },
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DisclosureChevron(open)
+    val label = turnHeaderLabel(item.active, item.startedAt, item.durationMs, env.nowMs, statusLine)
+    val folded = !open && !item.active
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = StepTapHeight)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onToggle)
+            .semantics(mergeDescendants = true) { stateDescription = if (open) "Expanded" else "Collapsed" },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground, icon = TroupeIcons.ChevronRight)
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ThinkingLabel(
-                    text = run.summary.label,
-                    shimmer = isLiveTail,
-                    style = TroupeTheme.typography.numeric,
-                    settledColor = ink,
+                    text = label,
+                    shimmer = item.active,
+                    style = TroupeTheme.typography.row.copy(fontWeight = if (folded) FontWeight.Medium else FontWeight.Normal),
+                    settledColor = if (folded) colors.foreground else colors.mutedForeground,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                DiffStat(run.summary.added, run.summary.removed)
+                if (failures > 0 && !item.active) {
+                    Text("·", style = TroupeTheme.typography.row, color = colors.mutedForeground)
+                    Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
+                    Text(failedStepsLabel(failures), style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium), color = colors.destructive, maxLines = 1)
+                }
+            }
+            if (folded && summary != null) {
+                Text(summary.label, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (summary != null && (summary.added > 0 || summary.removed > 0)) {
+            DiffStat(summary.added, summary.removed)
+        } else if (!item.active) {
+            Text("no changes", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun StepRow(line: StepLine, isLiveTail: Boolean, parentTurn: ParentTurn, narration: NarrationContent) {
+    when (line) {
+        is CallLine -> CallStepRow(line)
+        is FoldLine -> FoldStepRow(line)
+        is ThoughtLine -> ThoughtStepRow(line, isLiveTail)
+        is NarrationLine -> narration(line.message, isLiveTail)
+        is SubagentLine -> SubagentGroup(line.calls, parentTurn)
+        is FailedLine -> FailedStepCard(line, parentTurn)
+    }
+}
+
+/** The sentence: the verb, then the object in medium weight or mono, then an edit's `+a −b`. */
+@Composable
+private fun sentenceText(sentence: StepSentence, diff: LineStat?): AnnotatedString {
+    val colors = TroupeTheme.colors
+    val code = TroupeTheme.typography.code
+    return buildAnnotatedString {
+        if (sentence.verb.isNotEmpty()) append(sentence.verb)
+        if (sentence.target.isNotEmpty()) {
+            if (sentence.verb.isNotEmpty()) append(' ')
+            val style = if (sentence.code) {
+                SpanStyle(fontFamily = code.fontFamily, color = colors.foreground)
+            } else {
+                SpanStyle(fontWeight = FontWeight.Medium, color = colors.foreground)
+            }
+            withStyle(style) { append(sentence.target) }
+        }
+        if (diff != null && (diff.added > 0 || diff.removed > 0)) {
+            append(' ')
+            withStyle(SpanStyle(color = colors.success)) { append("+${diff.added}") }
+            if (diff.removed > 0) withStyle(SpanStyle(color = colors.destructive)) { append(" −${diff.removed}") }
+        }
+    }
+}
+
+/**
+ * One step: its icon (a spinner while it runs), its sentence, then its time, or a chevron when the
+ * row opens a diff. A failed step in a live turn reads destructive.
+ */
+@Composable
+private fun CallStepRow(line: CallLine, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val env = LocalWorkEnvironment.current
+    val path = line.diffPath
+    val opens = path != null
+    val text = sentenceText(line.sentence, line.diff)
+    val time = when {
+        line.running -> line.call.timestamp?.let { formatStepDuration(env.nowMs - it) }
+        else -> line.durationMs?.let(::formatStepDuration)
+    }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = if (opens) StepTapHeight else StepRowHeight)
+            .then(
+                if (path != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Open diff") { env.onEvent(WorkEvent.OpenChangedFile(path)) }
+                } else {
+                    Modifier
+                },
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = listOfNotNull(
+                    line.sentence.text,
+                    line.diff?.let { "${it.added} added, ${it.removed} removed" },
+                    "failed".takeIf { line.failed },
+                    time,
+                ).joinToString(", ")
+            },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            if (line.running) {
+                CometSpinner(size = 14.dp)
+            } else {
+                Icon(
+                    line.icon.vector(),
+                    contentDescription = null,
+                    tint = if (line.failed) colors.destructive else colors.mutedForeground,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Text(
+            text = text,
+            style = TroupeTheme.typography.row,
+            color = if (line.failed) colors.destructive else if (line.running) colors.foreground else colors.secondaryForeground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (time != null && !opens) {
+            Text(time, style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1)
+        }
+        if (opens) Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+    }
+}
+
+/**
+ * A fold of one kind: "Read 44 files" over its folders, the span it took and a chevron. Opened,
+ * edits list one row per file (each opens the diff), other folds list their steps.
+ */
+@Composable
+private fun FoldStepRow(line: FoldLine) {
+    val colors = TroupeTheme.colors
+    val env = LocalWorkEnvironment.current
+    var open by rememberSaveable(line.key) { mutableStateOf(false) }
+    val time = line.durationMs?.let(::formatStepDuration)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = StepTapHeight)
+                .clickable(role = Role.Button) { open = !open }
+                .semantics(mergeDescendants = true) {
+                    contentDescription = listOfNotNull(line.label, line.subtitle, time).joinToString(", ")
+                    stateDescription = if (open) "Expanded" else "Collapsed"
+                }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                Icon(line.icon.vector(), contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    sentenceText(StepSentence(line.label, ""), line.diff),
+                    style = TroupeTheme.typography.row,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                line.subtitle?.let {
+                    Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (time != null) Text(time, style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1)
+            DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground)
+        }
         ChatCollapse(open) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp)) {
-                run.items.forEachIndexed { index, member ->
-                    key(member.key) {
-                        when (member) {
-                            is TimelineItem.ThoughtGroup ->
-                                ThoughtGroup(member.messages, isLiveTail = isLiveTail && index == run.items.size - 1)
-                            is TimelineItem.Tool -> ToolCallCard(member.tool)
-                            else -> Unit
+            if (line.files) {
+                val shape = RoundedCornerShape(14.dp)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 28.dp, top = 4.dp, bottom = 8.dp)
+                        .troupeShadow(TroupeTheme.shadows.control, shape, fill = colors.card)
+                        .clip(shape),
+                ) {
+                    line.members.forEachIndexed { index, member ->
+                        if (index > 0) Box(Modifier.fillMaxWidth().padding(start = 14.dp).height(TroupeHairline.Thin).background(colors.border))
+                        val path = member.diffPath ?: return@forEachIndexed
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = StepTapHeight)
+                                .clickable(role = Role.Button, onClickLabel = "Open diff") { env.onEvent(WorkEvent.OpenChangedFile(path)) }
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = listOfNotNull(path, member.diff?.let { "${it.added} added, ${it.removed} removed" }).joinToString(", ")
+                                }
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(member.sentence.target, style = TroupeTheme.typography.row, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            member.diff?.let { DiffStat(it.added, it.removed, alwaysShowAdded = true) }
+                            Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
+            } else {
+                Column(Modifier.fillMaxWidth().padding(start = 28.dp)) {
+                    line.members.forEach { member -> key(member.key) { CallStepRow(member) } }
+                }
+            }
+        }
+    }
+}
+
+/** "Thought for 8s ›" ("Thinking…" while it streams); opened, the thought's text. */
+@Composable
+private fun ThoughtStepRow(line: ThoughtLine, isLiveTail: Boolean) {
+    val colors = TroupeTheme.colors
+    var open by rememberSaveable(line.key) { mutableStateOf(false) }
+    val streaming = isLiveTail && line.messages.any { it.streaming }
+    val label = when {
+        streaming -> "Thinking…"
+        line.durationMs != null -> "Thought for ${formatStepDuration(line.durationMs)}"
+        else -> "Thought"
+    }
+    val text = remember(line.messages) { thoughtText(line.messages) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = StepTapHeight)
+                .clickable(role = Role.Button, enabled = text.isNotBlank()) { open = !open }
+                .semantics(mergeDescendants = true) { stateDescription = if (open) "Expanded" else "Collapsed" },
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                Icon(TroupeIcons.Brain, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+            }
+            ThinkingLabel(text = label, shimmer = streaming, settledColor = colors.secondaryForeground, modifier = Modifier.weight(1f))
+            if (text.isNotBlank()) DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground)
+        }
+        ChatCollapse(open) {
+            Text(
+                thoughtAnnotated(text),
+                style = TroupeTheme.typography.row,
+                color = colors.mutedForeground,
+                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, bottom = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * A failed step (mockup `d-failed-turn`): "Failed" and the step, the last lines of its output,
+ * "Show full output", then Retry and the one primary button, "Ask <agent> to fix". Only the latest
+ * turn offers the two actions: an earlier turn's prompt is not the one to retry.
+ */
+@Composable
+private fun FailedStepCard(line: FailedLine, parentTurn: ParentTurn) {
+    val colors = TroupeTheme.colors
+    val env = LocalWorkEnvironment.current
+    var full by rememberSaveable(line.key) { mutableStateOf(false) }
+    val step = line.line
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .troupeShadow(TroupeTheme.shadows.control, shape, fill = colors.card)
+            .border(TroupeHairline.Thin, colors.destructive.copy(alpha = 0.35f), shape)
+            .clip(shape)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+                contentDescription = listOfNotNull("Failed", step.sentence.text, step.durationMs?.let(::formatStepDuration)).joinToString(", ")
+            },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
+            Text("Failed", style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium), color = colors.destructive, maxLines = 1)
+            Text(sentenceText(step.sentence, null), style = TroupeTheme.typography.row, color = colors.secondaryForeground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            step.durationMs?.let { Text(formatStepDuration(it), style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1) }
+        }
+        val shown = if (full) line.output.trimEnd() else line.tail.joinToString("\n")
+        if (shown.isNotBlank()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = if (full) 320.dp else 160.dp)
+                    .background(colors.muted, RoundedCornerShape(12.dp))
+                    .verticalScroll(rememberScrollState(), enabled = full)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(shown, style = TroupeTheme.typography.code, color = colors.secondaryForeground, softWrap = false)
+            }
+        }
+        if (line.output.lines().count { it.isNotBlank() } > line.tail.size) {
+            Row(
+                Modifier
+                    .heightIn(min = StepTapHeight)
+                    .clip(TroupeRadii.LgShape)
+                    .clickable(role = Role.Button) { full = !full }
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(TroupeIcons.AlignLeft, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
+                Text(if (full) "Show less" else "Show full output", style = TroupeTheme.typography.row, color = colors.foreground)
+            }
+        }
+        if (parentTurn != ParentTurn.Superseded && env.canReply) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TroupeButton(
+                    text = "Retry",
+                    onClick = { env.onEvent(WorkEvent.RetryTurn) },
+                    variant = TroupeButtonVariant.Secondary,
+                    leadingIcon = TroupeIcons.RotateCcw,
+                )
+                TroupeButton(
+                    text = "Ask ${env.agentName ?: "the agent"} to fix",
+                    onClick = { env.onEvent(WorkEvent.AskToFix(askToFixText(line))) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

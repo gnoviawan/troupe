@@ -214,7 +214,7 @@ fun describeToolCall(call: WorkToolCall): ToolCallSummary {
     }
 }
 
-private enum class ActivityCategory(val one: String, val many: (Int) -> String) {
+internal enum class ActivityCategory(val one: String, val many: (Int) -> String) {
     Command("ran 1 command", { "ran $it commands" }),
     FileRead("read 1 file", { "read $it files" }),
     FileCreated("created 1 file", { "created $it files" }),
@@ -231,13 +231,13 @@ private enum class ActivityCategory(val one: String, val many: (Int) -> String) 
 }
 
 /** Create-only edit: some diff, and every diff created its file (`isFileCreation`, `:432-437`). */
-private fun isFileCreation(call: WorkToolCall): Boolean {
+fun isFileCreation(call: WorkToolCall): Boolean {
     val diffs = call.content.filterIsInstance<ToolCallContent.Diff>()
     return diffs.isNotEmpty() && diffs.all { it.oldText == null }
 }
 
 /** First match wins; subagent checks lead (`ACTIVITY_CATEGORY_RULES`, `:443-459`). */
-private fun activityCategory(call: WorkToolCall): ActivityCategory = when {
+internal fun activityCategory(call: WorkToolCall): ActivityCategory = when {
     call.subagentControl -> ActivityCategory.AgentControl
     call.subagent?.background == true -> ActivityCategory.BackgroundAgent
     call.subagent != null -> ActivityCategory.Agent

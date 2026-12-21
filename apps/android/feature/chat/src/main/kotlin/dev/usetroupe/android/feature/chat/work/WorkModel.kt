@@ -172,6 +172,8 @@ data class TurnActivityItem(
     val durationMs: Long?,
     val attentionRequired: Boolean,
     val hasFinalResponse: Boolean,
+    /** The prompt's arrival in epoch ms: a live turn counts up from it. */
+    val startedAt: Long? = null,
 ) : TurnTimelineItem
 
 /** Where a turn stands (`ParentTurn`): running, the latest ended turn, or followed by a newer one. */

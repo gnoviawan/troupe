@@ -2,10 +2,10 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
-import dev.usetroupe.android.feature.chat.work.DiffLine
+import dev.usetroupe.android.feature.chat.work.DiffHunk
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.WorkToolCall
-import dev.usetroupe.android.feature.chat.work.diffLines
+import dev.usetroupe.android.feature.chat.work.diffHunks
 import dev.usetroupe.android.feature.chat.work.toolCallPath
 
 /**
@@ -18,14 +18,14 @@ object DiffMapping {
         val files = WorkMapping.changedFiles(calls, cwd)
         val index = files.indexOfFirst { it.path == path }
         if (index < 0) return null
-        val edits = ArrayList<List<DiffLine>>()
+        val edits = ArrayList<List<DiffHunk>>()
         var missing = 0
         for (call in calls) {
             if (call.kind?.value != "edit" || call.status == ToolCallStatus.Failed) continue
             val diffs = call.content.filterIsInstance<ToolCallContent.Diff>()
                 .filter { WorkMapping.resolveFilePath(it.path, cwd) == path }
             when {
-                diffs.isNotEmpty() -> diffs.forEach { edits += diffLines(it.oldText, it.newText) }
+                diffs.isNotEmpty() -> diffs.forEach { edits += diffHunks(it.oldText, it.newText) }
                 toolCallPath(call)?.trim()?.let { WorkMapping.resolveFilePath(it, cwd) } == path -> missing++
             }
         }

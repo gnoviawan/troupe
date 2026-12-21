@@ -37,9 +37,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeButton
-import dev.usetroupe.android.core.design.TroupeButtonSize
-import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -170,24 +167,6 @@ fun SubagentRow(
             modifier = Modifier.widthIn(min = 40.dp),
         )
         Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-    }
-}
-
-/**
- * The phone-only Stop square beside a running row in the Subagents sheet: a 44dp outline button,
- * radius 12, a 10dp filled square (`SubagentRowStop.tsx:34-44`).
- */
-@Composable
-internal fun SubagentRowStop(title: String, stopping: Boolean, onStop: () -> Unit) {
-    val colors = TroupeTheme.colors
-    TroupeButton(
-        onClick = onStop,
-        variant = TroupeButtonVariant.Secondary,
-        size = TroupeButtonSize.Icon,
-        enabled = !stopping,
-        modifier = Modifier.semantics { contentDescription = "Stop $title" },
-    ) {
-        Icon(TroupeIcons.Stop, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(10.dp))
     }
 }
 

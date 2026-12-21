@@ -32,6 +32,7 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.Dispatchers
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -211,8 +212,8 @@ class AppRoutesScreenshotTest {
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
     }
 
-    /** Taps a rail segment by its label; the rail's live region repeats the subagent label but takes no taps. */
-    private fun openRailSegment(label: String) {
+    /** Taps a live strip segment by its label: "Changes, 2 files, …", "Subagents, 1". */
+    private fun openStripSegment(label: String) {
         composeRule.onNode(hasContentDescription(label, substring = true) and hasClickAction()).performClick()
     }
 
@@ -239,12 +240,36 @@ class AppRoutesScreenshotTest {
 
     @Test
     fun chatWorkChangesSheet() = show(workChat(), "15_chat_work_changes_sheet_dark") {
-        openRailSegment("Changes: ")
+        openStripSegment("Changes, ")
     }
 
     @Test
     fun chatWorkSubagentsSheet() = show(workChat(), "16_chat_work_subagents_sheet_dark") {
-        openRailSegment("Subagents: ")
+        openStripSegment("Subagents, ")
+    }
+
+    /** A subagent opened from the Work sheet: the same chat screen, "From Claude Code", Parent. */
+    @Test
+    fun chatWorkSubagent() {
+        val app = workChat()
+        show(app, "19_chat_work_subagent_dark") {
+            openStripSegment("Subagents, ")
+            composeRule.waitForIdle()
+            app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
+        }
+    }
+
+    /** Parent goes back to the chat, the Work sheet still up on Subagents. */
+    @Test
+    fun chatWorkSubagentBack() {
+        val app = workChat()
+        show(app, "20_chat_work_subagent_back_dark") {
+            openStripSegment("Subagents, ")
+            composeRule.waitForIdle()
+            app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
+            composeRule.waitForIdle()
+            composeRule.onNode(hasContentDescription("Back to ", substring = true) and hasClickAction()).performClick()
+        }
     }
 
     @Test

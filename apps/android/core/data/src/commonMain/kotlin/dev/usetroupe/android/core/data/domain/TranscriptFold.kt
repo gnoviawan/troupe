@@ -131,6 +131,11 @@ object TranscriptFold {
                 agentWorking = event.working,
             )
 
+            is SessionEvent.BackgroundCommandsUpdated -> {
+                val heard = HeldBackgroundCommands(event.agentId, event.revision, event.commands)
+                next = next.copy(backgroundCommands = next.backgroundCommands?.newer(heard) ?: heard)
+            }
+
             is SessionEvent.AgentError -> {
                 items.add(
                     TranscriptItem.Error(
