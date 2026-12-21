@@ -248,9 +248,6 @@ sealed interface ShellSheet {
     /** The switch-computer sheet from the computer chip. */
     data object Computers : ShellSheet
 
-    /** Manage computers: the hosts feature's picker, with rename, remove and the connection log. */
-    data object ManageComputers : ShellSheet
-
     /** A chat's actions, from a long press on its row or the chat's ⋮. */
     data class ChatActions(
         val chatId: String,

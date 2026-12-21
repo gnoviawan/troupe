@@ -19,7 +19,13 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
+import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.model.HttpInvokeReply
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -564,4 +570,25 @@ class FakeWorkspace(
         defaults += projectId.value
         return defaultResult
     }
+
+    val projectRenames = mutableListOf<Pair<String, String>>()
+    var projectRenameResult: RenameProjectResult = RenameProjectResult.Renamed
+
+    override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult {
+        projectRenames += projectId.value to name
+        return projectRenameResult
+    }
+
+    /** `http.invoke` bodies the bug report routes answer, in order; none left reads as no answer. */
+    val bugReplies = ArrayDeque<String>()
+    val bugRoutes = mutableListOf<String>()
+
+    override val bugReports = BugReportApi(
+        WorkspaceHttp { request ->
+            bugRoutes += request.path
+            bugReplies.removeFirstOrNull()?.let { body ->
+                WsResult.Ok(HttpInvokeReply(200, emptyMap(), kotlin.io.encoding.Base64.encode(body.encodeToByteArray())))
+            } ?: WsResult.Failed(RequestFailure.Closed)
+        },
+    )
 }

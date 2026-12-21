@@ -8,5 +8,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
-- assertNotVisible: "Preferences"
+- assertNotVisible: "Sign out"
 - takeScreenshot: back

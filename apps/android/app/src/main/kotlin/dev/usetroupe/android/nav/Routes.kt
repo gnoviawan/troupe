@@ -41,6 +41,9 @@ sealed interface Route {
 
     data object Settings : Route
 
+    /** Settings › Computers (mockup `b-computers`). */
+    data object Computers : Route
+
     /** A subagent of [chatId], drawn as a chat of its own; [toolCallId] is its dispatch card. */
     data class Subagent(val chatId: String, val toolCallId: String) : Route
 
@@ -96,6 +99,7 @@ sealed interface Route {
             PairingCode -> "pairing-code"
             Paired -> "paired"
             Settings -> "settings"
+            Computers -> "computers"
             is Subagent -> "subagent:${parts(route.chatId, route.toolCallId)}"
             is Diff -> "diff:${parts(route.chatId, route.path, route.subagentId.orEmpty())}"
             is FileView -> "file:${parts(route.path, route.line?.toString().orEmpty())}"
@@ -119,6 +123,7 @@ sealed interface Route {
             value == "pairing-code" -> PairingCode
             value == "paired" -> Paired
             value == "settings" -> Settings
+            value == "computers" -> Computers
             value.startsWith("subagent:") -> split(value.removePrefix("subagent:"), 2)?.let { (chat, call) -> Subagent(chat, call) }
             value.startsWith("diff:") -> split(value.removePrefix("diff:"), 3)?.let { (chat, path, sub) -> Diff(chat, path, sub.ifEmpty { null }) }
             value.startsWith("file:") -> split(value.removePrefix("file:"), 2)?.let { (path, line) -> FileView(path, line.toIntOrNull()) }

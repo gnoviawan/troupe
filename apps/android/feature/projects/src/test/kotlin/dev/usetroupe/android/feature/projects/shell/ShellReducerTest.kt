@@ -40,7 +40,7 @@ class ShellReducerTest {
     fun theComputerChipOpensTheSwitchSheetAndManageReplacesIt() {
         val sheet = state().reduce(ShellEvent.OpenComputers)
         assertEquals(ShellSheet.Computers, sheet.sheet)
-        assertEquals(ShellSheet.ManageComputers, sheet.reduce(ShellEvent.OpenManageComputers).sheet)
+        assertNull(sheet.reduce(ShellEvent.OpenManageComputers).sheet)
         assertNull(sheet.reduce(ShellEvent.SelectHost("h2")).sheet)
         assertNull(sheet.reduce(ShellEvent.AddHost).sheet)
     }

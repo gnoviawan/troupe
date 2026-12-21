@@ -25,16 +25,12 @@ onFlowComplete:
     element: "Copy connection log"
     direction: DOWN
 - scrollUntilVisible:
-    element: "Change theme"
+    element: "Light"
     direction: UP
-- tapOn: "Change theme"
-- tapOn: "Troupe Light"
+- tapOn: "Light"
 - waitForAnimationToEnd
-- back
+- tapOn: "Dark"
 - waitForAnimationToEnd
-- tapOn: "Change theme"
-- tapOn: "Troupe"
-- back
 - back
 - waitForAnimationToEnd
 - runScript:

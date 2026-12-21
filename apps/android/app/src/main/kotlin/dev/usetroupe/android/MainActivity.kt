@@ -3,6 +3,7 @@ package dev.usetroupe.android
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -27,7 +28,9 @@ import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -64,7 +67,14 @@ class MainActivity : ComponentActivity() {
                             settings = c.settings,
                             hosts = c.hosts,
                             appearance = c.appearance,
-                            about = AboutThisPhone(c.deviceName, BuildConfig.VERSION_NAME),
+                            about = AboutThisPhone(
+                                deviceName = c.deviceName,
+                                version = BuildConfig.VERSION_NAME,
+                                build = BuildConfig.VERSION_CODE.toString(),
+                                os = "Android ${Build.VERSION.RELEASE}",
+                            ),
+                            computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
+                            workspace = c.sessions.workspace,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                         )
                     },

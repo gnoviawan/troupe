@@ -18,10 +18,12 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
@@ -116,6 +118,12 @@ interface HostWorkspace {
 
     /** `set_default_project`: where a device with no pick of its own starts. */
     suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult
+
+    /** `update_project` with a new name, for every device. */
+    suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult
+
+    /** The computer's bug report routes, over the same `http.invoke` as [files]. */
+    val bugReports: BugReportApi
 }
 
 /** What `stop_subagent` answered. */
@@ -138,7 +146,9 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
-    override val files: WorkspaceApi = HttpWorkspaceApi(WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) })
+    private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
+    override val files: WorkspaceApi = HttpWorkspaceApi(http)
+    override val bugReports: BugReportApi = BugReportApi(http)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 
@@ -218,6 +228,9 @@ class DomainWorkspace(
     override suspend fun closeChat(chatId: SessionId): CloseResult = domain.actions.close(chatId)
 
     override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult = domain.projects.setDefault(projectId)
+
+    override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult =
+        domain.projects.rename(projectId, name)
 
     fun close() = domain.close()
 }

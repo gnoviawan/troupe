@@ -64,6 +64,7 @@ import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.hosts.ComputersScreen
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
@@ -199,6 +200,7 @@ fun TroupeApp(
                     ShellNav.ReloadChat -> vms.chat.reload()
                     ShellNav.AddHost -> edit { BackStack.push(it, Route.AddHost) }
                     ShellNav.OpenSettings -> edit { BackStack.push(it, Route.Settings) }
+                    ShellNav.OpenComputers -> edit { BackStack.push(it, Route.Computers) }
                     ShellNav.OpenSearch -> tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Search) }
                     is ShellNav.Copy -> copy(context, nav.text)
                 }
@@ -228,6 +230,8 @@ fun TroupeApp(
                     SettingsNav.Back -> edit(BackStack::pop)
                     // The gate moves to sign in; from the sign-in screen it already is there.
                     SettingsNav.SignedOut -> edit(BackStack::toRoot)
+                    SettingsNav.Computers -> edit { BackStack.push(it, Route.Computers) }
+                    is SettingsNav.OpenUrl -> onOpenUrl(nav.url)
                 }
             }
         }
@@ -357,6 +361,10 @@ fun TroupeApp(
                             val state by vms.settings.state.collectAsStateWithLifecycle()
                             SettingsScreen(state, vms.settings::onEvent)
                         }
+                        Route.Computers -> {
+                            val state by vms.hosts.picker.collectAsStateWithLifecycle()
+                            ComputersScreen(state, onBack = pop) { vms.hosts.onPicker(it) }
+                        }
                         is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
                         is Route.Diff -> DiffPane(vms.chat, route) { event ->
                             when (event) {
@@ -397,16 +405,7 @@ fun TroupeApp(
         if (gate == Gate.Shell) {
             ShellCover(vms, covering = top?.inWorkspace == true)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
-            ShellOverlays(
-                state = shell,
-                onEvent = onShell,
-                manageComputers = {
-                    val picker by vms.hosts.picker.collectAsStateWithLifecycle()
-                    HostPickerScreen(picker, overlay = true) { event ->
-                        if (vms.hosts.onPicker(event)) vms.shell.closeManageComputers()
-                    }
-                },
-            )
+            ShellOverlays(state = shell, onEvent = onShell)
         }
     }
 }

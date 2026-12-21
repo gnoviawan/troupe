@@ -97,7 +97,8 @@ object ShellReducer {
             ShellEvent.ProjectsBack -> if (projects == null) state else state.copy(sheet = ShellSheet.Projects())
             is ShellEvent.SetProjectDefault -> state
             ShellEvent.OpenComputers -> state.copy(sheet = ShellSheet.Computers)
-            ShellEvent.OpenManageComputers -> state.copy(sheet = ShellSheet.ManageComputers)
+            // The app opens Settings › Computers; the switch sheet closes under it.
+            ShellEvent.OpenManageComputers -> state.copy(sheet = null)
             is ShellEvent.SelectHost, ShellEvent.AddHost, ShellEvent.OpenSettings -> state.copy(sheet = null)
             ShellEvent.OpenSearch -> state.copy(sheet = null, search = "")
             is ShellEvent.SetSearch -> state.copy(search = event.query)

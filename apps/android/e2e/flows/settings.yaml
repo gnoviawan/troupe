@@ -1,23 +1,29 @@
-# M5 lane 2: open Settings from the avatar on Home. Pass: every item is on the page
-# (settings.png).
+# Lane 2: open Settings from the avatar on Home. Pass: every group of b-settings is on the page
+# (settings.png, settings-bottom.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
-- assertVisible: "Appearance"
-- assertVisible: "Theme"
-- assertVisible: "Change theme"
-- assertVisible: "Connections"
-- assertVisible: "Allow plain LAN connections"
 - assertVisible: "Account"
 - assertVisible: "Sign out"
+- assertVisible: "Computers"
+- assertVisible: "Appearance"
+- assertVisible: "System"
+- assertVisible: "Dark"
+- assertVisible: "Light"
 - takeScreenshot: settings
 - scrollUntilVisible:
-    element: "Name"
+    element: "A chat needs you"
     direction: DOWN
-- assertVisible: "This phone"
+- assertVisible: "Notifications"
 - scrollUntilVisible:
-    element: "(?s)Troupe for Android .*"
+    element: "Allow plain LAN connections"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "(?s)Version .*"
+    direction: DOWN
+- scrollUntilVisible:
+    element: "Report a bug"
     direction: DOWN
 - scrollUntilVisible:
     element: "Copy connection log"
