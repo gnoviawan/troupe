@@ -373,6 +373,8 @@ impl State {
             badges: pill.badges,
             not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
+            can_refresh_models: false,
+            models_refreshing: false,
             highlight: panel.highlight,
             empty_chat: false,
             turn_busy: false,
@@ -460,7 +462,8 @@ impl State {
                     self.subagents_prepare(agent, true);
                 }
             }
-            SelectorAct::OpenSetup(_)
+            SelectorAct::RefreshModels
+            | SelectorAct::OpenSetup(_)
             | SelectorAct::SetupBack
             | SelectorAct::SetupStart
             | SelectorAct::SetupRetry

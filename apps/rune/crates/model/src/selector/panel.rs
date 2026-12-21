@@ -132,7 +132,6 @@ pub fn setup_phase(
 #[serde(rename_all = "camelCase")]
 pub struct ModelHit {
     pub config_id: String,
-    pub catalog: Option<ModelCatalog>,
     pub model: CatalogModel,
 }
 
@@ -441,13 +440,12 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             if let Some(catalog) = (inp.known_catalog)(&tab.config_id) {
                 for model in catalog
                     .options
-                    .iter()
+                    .into_iter()
                     .filter(|m| model_matches(m, &inp.ui.query))
                 {
                     others.push(ModelHit {
                         config_id: tab.config_id.clone(),
-                        catalog: Some(catalog.clone()),
-                        model: model.clone(),
+                        model,
                     });
                 }
             }

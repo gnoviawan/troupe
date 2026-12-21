@@ -225,6 +225,152 @@ fn raw_agents(s: &crate::State) -> Vec<Value> {
     s.session.composer.agents.iter().map(|a| a.raw.clone()).collect()
 }
 
+fn seed_cached_catalog(s: &mut crate::State, updated_at: f64) {
+    seed_cached_catalog_for(s, "agent-1", Some(updated_at));
+}
+
+fn seed_cached_catalog_at(s: &mut crate::State, updated_at: Option<f64>) {
+    seed_cached_catalog_for(s, "agent-1", updated_at);
+}
+
+fn seed_cached_catalog_for(s: &mut crate::State, config_id: &str, updated_at: Option<f64>) {
+    let mut cached = json!({
+        "models": {
+            "currentModelId": "old",
+            "availableModels": [{ "modelId": "old", "name": "Old model" }]
+        },
+        "configOptions": [],
+    });
+    if let Some(updated_at) = updated_at {
+        cached["updatedAt"] = json!(updated_at);
+    }
+    s.session.chat.acp.agent_options_cache.insert(config_id.to_owned(), cached);
+}
+
+fn prepare_key(config_id: &str) -> String {
+    model::acp::State::prepare_key(config_id, "/w/alpha")
+}
+
+#[test]
+fn a_stale_cached_catalog_stays_visible_while_it_refreshes() {
+    let (mut s, host) = with_catalog();
+    seed_cached_catalog(&mut s, 1.0);
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+
+    let key = prepare_key("agent-1");
+    assert!(
+        s.session.chat.acp.preparing_chat_keys.contains_key(&key),
+        "the stale provider is silently read again"
+    );
+    let ctx = s.selector_ctx(&host);
+    let projection = s.selector_projection(&host, &ctx, false);
+    match projection.view {
+        model::selector::PanelView::Effective { catalog: Some(catalog), .. } => {
+            assert_eq!(catalog.options.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(), ["old"]);
+        }
+        other => panic!("the cached rows stay on screen: {other:?}"),
+    }
+    assert!(
+        s.session.composer.selector.catalog_refreshes.contains(&key),
+        "the automatic check runs once per warm key"
+    );
+}
+
+#[test]
+fn a_cached_catalog_without_a_timestamp_is_stale() {
+    let (mut s, host) = with_catalog();
+    seed_cached_catalog_at(&mut s, None);
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    assert!(
+        s.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
+        "a catalog saved before timestamps counts as stale"
+    );
+}
+
+#[test]
+fn a_fresh_cached_catalog_is_not_read_again() {
+    let (mut s, host) = with_catalog();
+    seed_cached_catalog(&mut s, crate::ids::now_ms());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    assert!(
+        !s.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
+        "a catalog newer than five minutes is enough"
+    );
+}
+
+#[test]
+fn the_refresh_button_forces_the_viewed_provider_to_read_its_models_again() {
+    let (mut s, host) = with_catalog();
+    seed_cached_catalog(&mut s, crate::ids::now_ms());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    assert!(!s.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")));
+
+    s.selector_act(&host, SelectorAct::RefreshModels, &mut tx);
+    assert!(
+        s.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
+        "manual refresh starts a fresh warm prepare"
+    );
+    let ctx = s.selector_ctx(&host);
+    let projection = s.selector_projection(&host, &ctx, false);
+    assert!(
+        s.selector_refresh_target(&ctx, &projection).as_deref() == Some("agent-1"),
+        "the launcher's viewed provider is refreshable"
+    );
+}
+
+#[test]
+fn a_manual_refresh_toasts_a_non_spawn_failure_once() {
+    let (mut s, host) = with_catalog();
+    seed_cached_catalog(&mut s, crate::ids::now_ms());
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.selector_act(&host, SelectorAct::RefreshModels, &mut tx);
+
+    let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("the refresh starts the agent");
+    s.apply(Output::Reply { call: spawn.0, result: Ok(Some(json!({ "agentId": "agent-a", "capabilities": {} }))) });
+    s.flush_chat();
+    let create = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("the refresh opens its warm session");
+    let error = WsError { code: "provider_quota_exceeded".into(), message: "quota exceeded".into(), details: None };
+    s.apply(Output::Reply { call: create.0, result: Err(error) });
+    s.flush_chat();
+
+    let key = prepare_key("agent-1");
+    assert!(!s.session.chat.acp.preparing_chat_keys.contains_key(&key), "the failed refresh settled");
+    assert!(s.session.composer.selector.manual_catalog_refreshes.is_empty(), "the manual watch is done");
+    let titles: Vec<&str> = s.toasts.visible().iter().map(|toast| toast.title.as_str()).collect();
+    assert_eq!(titles.len(), 1, "the refresh failure is heard once: {titles:?}");
+    assert!(!titles[0].is_empty());
+}
+
+#[test]
+fn a_live_chats_own_catalog_is_not_refreshed() {
+    let (mut rt, host) = live_chat_panel();
+    rt.state
+        .session
+        .chat
+        .acp
+        .config_to_live_agent
+        .insert("agent-1\0/w/alpha".into(), json!("agent-a"));
+    let ctx = rt.state.selector_ctx(&host);
+    let current = ctx.current.clone().expect("the live chat has an agent");
+    seed_cached_catalog_for(&mut rt.state, &current, None);
+    let mut tx = rune::Tx::default();
+    rt.state.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    rt.state.selector_act(&host, SelectorAct::Open(true), &mut tx);
+
+    assert!(
+        !rt.state.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key(&current)),
+        "the running session owns its advertised list"
+    );
+    let ctx = rt.state.selector_ctx(&host);
+    let projection = rt.state.selector_projection(&host, &ctx, false);
+    assert_eq!(rt.state.selector_refresh_target(&ctx, &projection), None);
+}
+
 #[test]
 fn setup_saves_the_agent_list_over_its_revision_and_rolls_back_when_refused() {
     let (mut s, host) = with_catalog();
@@ -742,12 +888,31 @@ fn a_saved_model_list_is_listed_without_starting_the_agent() {
     s.open_new_chat(None, None, "test");
     let saved = json!({ "models": { "currentModelId": "opus", "availableModels": [
         { "modelId": "opus", "name": "Opus" }
-    ]}, "updatedAt": 1 });
+    ]}, "updatedAt": crate::ids::now_ms() });
     open_with_saved(&mut s, &host, Some(saved));
-    assert!(store_calls_of(&s, WsRequestType::SpawnAgent).is_empty(), "a saved list needs no agent");
+    assert!(store_calls_of(&s, WsRequestType::SpawnAgent).is_empty(), "a fresh saved list needs no agent");
     match launcher_view(&s, &host) {
         model::selector::PanelView::Effective { catalog: Some(catalog), .. } => assert_eq!(catalog.options[0].name, "Opus"),
         other => panic!("the saved list is listed: {other:?}"),
+    }
+}
+
+#[test]
+fn a_stale_saved_model_list_stays_visible_while_it_refreshes() {
+    let (mut s, host) = with_catalog();
+    s.open_new_chat(None, None, "test");
+    let saved = json!({ "models": { "currentModelId": "opus", "availableModels": [
+        { "modelId": "opus", "name": "Opus" }
+    ]}, "updatedAt": 1 });
+    open_with_saved(&mut s, &host, Some(saved));
+
+    assert!(
+        s.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
+        "the stale saved list is read again"
+    );
+    match launcher_view(&s, &host) {
+        model::selector::PanelView::Effective { catalog: Some(catalog), .. } => assert_eq!(catalog.options[0].name, "Opus"),
+        other => panic!("the saved list stays on screen: {other:?}"),
     }
 }
 
@@ -904,8 +1069,12 @@ fn effort_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
         { "modelId": "sonnet", "name": "Sonnet" }, { "modelId": "opus", "name": "Opus" }
     ]});
     let session = s.session.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
-    session.rest.insert("configOptions".into(), options);
-    session.rest.insert("models".into(), models);
+    session.rest.insert("configOptions".into(), options.clone());
+    session.rest.insert("models".into(), models.clone());
+    s.session.chat.acp.agent_options_cache.insert(
+        "agent-1".into(),
+        json!({ "configOptions": options, "models": models, "updatedAt": crate::ids::now_ms() }),
+    );
     s.session.chat.acp.prepared_sessions.insert(model::acp::State::prepare_key("agent-1", &cwd), "warm-a".into());
     let mut tx = rune::Tx::default();
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
@@ -1377,6 +1546,41 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
     assert_eq!(picks["configValues"]["effort"], "low");
     assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
     assert!(!crate::tests::present(&rt, &format!("{}-model-sonnet-flyout-sheet", host.key())), "no touch flyout");
+}
+
+#[test]
+fn the_closed_phone_sheet_is_not_an_open_selector_host() {
+    let (rt, host) = effort_panel();
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{}-agent", host.key()));
+    assert!(rt.state.open_selector_hosts().contains(&host), "the open sheet re-checks its provider");
+
+    let mut s = rt.state;
+    s.close_model_sheet();
+    assert!(!s.open_selector_hosts().contains(&host), "the closed sheet no longer re-checks");
+}
+
+#[test]
+fn the_phone_sheets_refresh_button_starts_a_fresh_read() {
+    let (rt, host) = effort_panel();
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{}-agent", host.key()));
+
+    let refresh = format!("{}-provider-refresh", host.key());
+    assert_eq!(element(&rt, &refresh).label.as_deref(), Some("Refresh Agent models"));
+    crate::tests::tap(&mut rt, &refresh);
+    assert!(
+        rt.state.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
+        "the phone refresh runs the same warm re-read"
+    );
 }
 
 #[test]

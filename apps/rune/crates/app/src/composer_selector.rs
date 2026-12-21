@@ -7,7 +7,7 @@
 //! device) with one write in flight; a newer toggle while it runs goes out after it. Saved model
 //! lists (`agents/model-catalog/<config>`) are read on demand, and a failed read is asked again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
 use model::selector::{
@@ -67,7 +67,14 @@ pub struct SelectorUi {
     pub(crate) optimistic: BTreeMap<(String, String), (Value, client::CallId)>,
     /// Option values each agent refused (`useRejectedOptionValues`).
     pub(crate) rejected: crate::composer_selector_rejected::RejectedValues,
+    /// Catalog refresh keys already checked automatically in this app run (`autoRefreshRequested`).
+    pub(crate) catalog_refreshes: BTreeSet<String>,
+    /// Warm keys whose catalog refresh the user asked for; a non-spawn failure toasts when it settles.
+    pub(crate) manual_catalog_refreshes: BTreeSet<String>,
 }
+
+/// `MODEL_CATALOG_STALE_MS`: a cached provider list is re-read after five minutes.
+const MODEL_CATALOG_STALE_MS: f64 = 5.0 * 60_000.0;
 
 /// How long a failed favorites read waits before it is asked again.
 const FAVORITES_RETRY_S: f64 = 3.0;
@@ -122,6 +129,7 @@ impl State {
             self.read_catalog(&id);
         }
         self.selector_load_models(host);
+        self.selector_refresh_stale(host);
         self.load_rejected(host);
     }
 
@@ -129,7 +137,7 @@ impl State {
     /// other agent a chat's tab shows.
     fn selector_list_target(&self, host: &Host) -> Option<String> {
         match host {
-            Host::Launcher(_) => self.selector_ctx(host).current,
+            Host::Launcher(_) => self.shown_agent_id(host),
             Host::Chat(_) => self
                 .draft(host)
                 .and_then(|d| d.selector.view.clone())
@@ -221,12 +229,23 @@ impl State {
 
     /// The open panels, for a reply that may unblock their lists.
     pub(crate) fn open_selector_hosts(&self) -> Vec<Host> {
-        self.session.composer
+        let mut hosts: Vec<Host> = self
+            .session
+            .composer
             .drafts
             .iter()
             .filter(|(_, d)| d.agent_open)
             .map(|(h, _)| h.clone())
-            .collect()
+            .collect();
+        // The phone sheet reads the same panel without setting `agent_open`; its host
+        // outlives the overlay, so a read settling after close must not re-check.
+        if self.overlays.is_open(crate::model_sheet::MODEL_SHEET)
+            && let Some(sheet) = &self.session.composer.sheet_host
+            && !hosts.contains(sheet)
+        {
+            hosts.push(sheet.clone());
+        }
+        hosts
     }
 
     /// One press, key or edit in a composer's selector.
@@ -250,6 +269,7 @@ impl State {
                 draft.selector.set_query(query);
                 // Clearing a search can bring back a loading view nothing started yet.
                 self.selector_load_models(host);
+                self.selector_refresh_stale(host);
                 self.selector_announce(host, tx);
             }
             SelectorAct::SearchKey(key) => {
@@ -338,6 +358,7 @@ impl State {
                 }
                 self.selector_load_models(host);
             }
+            SelectorAct::RefreshModels => self.selector_refresh_models(host),
             SelectorAct::Wait => {
                 self.draft_mut(host).selector.confirm = None;
                 self.selector_close(host, tx);
@@ -502,6 +523,133 @@ impl State {
         search_rows(self.selector_projection(host, &ctx, false))
     }
 
+    /// The provider whose cached catalog the open panel may re-read (`useCatalogRefresh`).
+    /// A live chat's own current agent is excluded: its running session owns the advertised list.
+    pub(crate) fn selector_refresh_target(
+        &self,
+        ctx: &SelectorCtx,
+        projection: &PanelProjection,
+    ) -> Option<String> {
+        if projection.searching || projection.showing_more {
+            return None;
+        }
+        let view_id = projection.view_id.as_deref()?;
+        let is_other = !sel::same_config(Some(view_id), ctx.effective())
+            && !sel::same_config(Some(view_id), ctx.current.as_deref());
+        if !is_other && !ctx.is_draft {
+            return None;
+        }
+        let tab = projection.view_tab.as_ref()?;
+        let ready = tab
+            .entry
+            .as_ref()
+            .map(|entry| entry.status == sel::AgentStatus::Ready)
+            .unwrap_or_else(|| tab.config.is_some());
+        ready.then(|| tab.config_id.clone())
+    }
+
+    /// `useCatalogRefresh`'s automatic stale-while-revalidate check: the saved list stays on
+    /// screen while one silent fresh prepare replaces it. Each key is checked at most once.
+    fn selector_refresh_stale(&mut self, host: &Host) {
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx, false);
+        let Some(target) = self.selector_refresh_target(&ctx, &projection) else {
+            return;
+        };
+        if sel::known_catalog(
+            &self.session.chat.acp,
+            &self.session.composer.selector.catalogs,
+            &ctx.cwd,
+            &target,
+        )
+        .is_none()
+        {
+            return;
+        }
+        if ctx.cwd.is_empty() {
+            return;
+        }
+        let key = model::acp::State::prepare_key(&target, &ctx.cwd);
+        if self.session.composer.selector.catalog_refreshes.contains(&key) {
+            return;
+        }
+        let status = self.session.chat.acp.prepare_status(&target, &ctx.cwd);
+        if status.preparing || status.error.is_some() {
+            return;
+        }
+        let updated_at = self
+            .session
+            .chat
+            .acp
+            .agent_options_cache
+            .get(&target)
+            .and_then(|entry| entry.get("updatedAt"))
+            .and_then(serde_json::Value::as_f64)
+            .or_else(|| {
+                self.session
+                    .composer
+                    .selector
+                    .catalogs
+                    .by_config
+                    .get(&target)
+                    .and_then(|raw| raw.as_ref())
+                    .and_then(|raw| raw.get("updatedAt"))
+                    .and_then(serde_json::Value::as_f64)
+            });
+        let stale = updated_at.is_none_or(|at| crate::ids::now_ms() - at > MODEL_CATALOG_STALE_MS);
+        if !stale {
+            return;
+        }
+        log::info!("[composer] refreshing a stale model catalog in the background");
+        self.session.composer.selector.catalog_refreshes.insert(key);
+        self.selector_setup_prepare(host, &target, true);
+    }
+
+    /// The refresh control's press: cancel the prepared probe and start it again.
+    fn selector_refresh_models(&mut self, host: &Host) {
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx, false);
+        let Some(target) = self.selector_refresh_target(&ctx, &projection) else {
+            return;
+        };
+        if ctx.cwd.is_empty() {
+            return;
+        }
+        log::info!("[composer] refreshing a provider's model catalog");
+        self.selector_refresh_prepare(host, &target);
+    }
+
+    /// Manual catalog refresh failures the warm pool does not toast itself (`spawn` already
+    /// does when the prepare is not silent). Runs after every ACP step, like React's effect.
+    pub(crate) fn settle_manual_catalog_refreshes(&mut self) {
+        let keys: Vec<String> = self
+            .session
+            .composer
+            .selector
+            .manual_catalog_refreshes
+            .iter()
+            .filter(|key| !self.session.chat.acp.preparing_chat_keys.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in keys {
+            self.session.composer.selector.manual_catalog_refreshes.remove(&key);
+            let Some(error) = self.session.chat.acp.prepare_chat_errors.get(&key) else {
+                continue;
+            };
+            if error.get("category").and_then(Value::as_str) == Some("spawn") {
+                continue;
+            }
+            let detail = error
+                .get("detail")
+                .and_then(Value::as_str)
+                .filter(|detail| !detail.is_empty())
+                .or_else(|| error.get("label").and_then(Value::as_str))
+                .unwrap_or("Could not refresh the models.")
+                .to_owned();
+            self.toast_error(&detail, "");
+        }
+    }
+
     /// `openAgent`: the launcher selects that agent; a chat only shows its models. An agent not
     /// set up opens its setup.
     fn selector_open_agent(&mut self, host: &Host, config_id: &str, tx: &mut Tx) {
@@ -524,6 +672,7 @@ impl State {
             self.select_launcher_agent(host, &tab.config_id, tx);
             self.read_catalog(&tab.config_id);
             self.selector_load_models(host);
+            self.selector_refresh_stale(host);
             return;
         }
         let current = ctx.current.clone();
@@ -533,6 +682,7 @@ impl State {
         draft.selector_search = fresh_search();
         self.read_catalog(&tab.config_id);
         self.selector_load_models(host);
+        self.selector_refresh_stale(host);
     }
 
     /// The launcher's agent for its next chat (`rememberLastSelectedAgent`).
@@ -1115,7 +1265,10 @@ impl State {
                     }
                 }
                 for host in self.open_selector_hosts() {
-                    self.selector_load_models(&host);
+                    if self.selector_list_target(&host).as_deref() == Some(config_id.as_str()) {
+                        self.selector_load_models(&host);
+                        self.selector_refresh_stale(&host);
+                    }
                 }
             }
         }
