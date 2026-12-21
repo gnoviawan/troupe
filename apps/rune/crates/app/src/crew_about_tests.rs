@@ -214,7 +214,7 @@ fn the_memory_read_settles_into_the_note_list() {
     match &s.crew_ui.memory.status {
         MemoryStatus::Ready(view) => {
             assert_eq!(view.notes.len(), 2);
-            assert_eq!(view.notes[0].added_at, Some(10.0));
+            assert_eq!(view.notes[0].added_at, Some(10_000.0));
         }
         other => panic!("the memory is ready, got {other:?}"),
     }

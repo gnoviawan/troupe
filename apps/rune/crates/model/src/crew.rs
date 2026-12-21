@@ -632,7 +632,10 @@ pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
                     .and_then(Value::as_str)
                     .ok_or_else(|| "A memory note has no text.".to_owned())?
                     .to_owned(),
-                added_at: note.get("addedAt").and_then(Value::as_f64),
+                added_at: note
+                    .get("addedAt")
+                    .and_then(Value::as_f64)
+                    .map(|seconds| seconds * 1000.0),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

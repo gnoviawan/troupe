@@ -425,7 +425,7 @@ fn memory_responses_parse_notes_and_the_collapsed_count() {
     }))
     .unwrap();
     assert_eq!(view.notes.len(), 6);
-    assert_eq!(view.notes[0].added_at, Some(10.0));
+    assert_eq!(view.notes[0].added_at, Some(10_000.0));
     assert!(view.truncated);
     let (shown, hidden) = visible_memory_notes(&view.notes, false);
     assert_eq!(shown.len(), 5);
