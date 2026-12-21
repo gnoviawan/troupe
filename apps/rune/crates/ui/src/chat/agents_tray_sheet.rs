@@ -10,7 +10,7 @@ use rune::{El, Tx, col, row, text};
 use theme::Tokens;
 
 use super::agents_tray::{StopAsk, Tray, TrayRow};
-use super::agents_tray_parts::{Ground, Mark, avatar, glyph, mark_kind, status_mark, stop_button, PHONE_STOP};
+use super::agents_tray_parts::{Ground, Mark, avatar, glyph, mark_kind, status_mark, stop_button, PHONE_STOP, ROW_HOVER, ROW_PRESS};
 use super::background::{self, Command};
 use super::subagents::{Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, usage_parts, waiting as is_waiting, workspace_chip};
 use super::Lenses;
@@ -93,7 +93,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     let mark = status_mark(t, &format!("agents-sheet-{id}-mark"), mark_kind(r.status, waiting), Ground::Muted, spec.still);
     let well = avatar(t, true, glyph(t, state, spec.session, tool, lenses, 18.0), Some(mark));
     let words = super::agents_tray_parts::words().child(text(name.clone()).font(sans(15.0, 500.0, 22.5)).color(c.foreground).single_line().truncate().min_w(0.0)).child(line);
-    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().child(well).child(words);
+    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (session, open_id, before) = (spec.session.to_owned(), id.clone(), actions.row.clone());
     let siblings: Vec<String> = spec.tray.rows.iter().map(|r| tool_id(r.tool)).collect();
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| {
@@ -123,7 +123,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let words = super::agents_tray_parts::words()
         .child(text(name.clone()).font(sans(15.0, 500.0, 22.5)).color(title_ink).single_line().truncate().min_w(0.0))
         .child(text(line.join(" ")).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().child(well).child(words);
+    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
     card_row(t, format!("agents-sheet-command-{id}"), name, last, open, None)

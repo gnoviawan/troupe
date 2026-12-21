@@ -173,6 +173,15 @@ pub struct StopLook {
     pub radius: f32,
 }
 
+/// The wash a tray row or its header shows under the pointer, in `foreground` (`hover:bg-foreground/[0.04]`).
+pub const ROW_HOVER: f32 = 0.04;
+/// What a press adds over [`ROW_HOVER`] (the December 2026 UI audit, S1: hover and press are two steps).
+pub const ROW_PRESS: f32 = 0.04;
+/// The wash a Stop button shows under the pointer, in `foreground` (`hover:bg-foreground/[0.06]`).
+pub const STOP_HOVER: f32 = 0.06;
+/// What a press adds over [`STOP_HOVER`].
+pub const STOP_PRESS: f32 = 0.06;
+
 /// The desktop tray's Stop: a 28-point ring that is its own target.
 pub const DESKTOP_STOP: StopLook = StopLook { size: 28.0, target: 28.0, radius: 8.0 };
 /// The phone sheet's Stop: a 36-point ring in a 44-point target.
@@ -201,7 +210,7 @@ pub fn stop_button(t: &Tokens, key: String, label: String, stopping: bool, look:
     let button = row().key(key).role("button").label(label).size(size + 2.0 * pad, size + 2.0 * pad).center().radius(radius).child(visual);
     // The hit area overhangs the ring and takes no room in the row.
     let button = if pad > 0.0 { button.ml(-pad).mr(-pad) } else { button };
-    if stopping { button.opacity(0.6).disabled(true) } else { button.hover(c.foreground.alpha(0.06)).focusable(true) }
+    if stopping { button.opacity(0.6).disabled(true) } else { button.hover(c.foreground.alpha(STOP_HOVER)).press(c.foreground.alpha(STOP_PRESS)).focusable(true) }
 }
 
 /// A column that holds a row's words: a title over a detail.

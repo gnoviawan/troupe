@@ -23,7 +23,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::agents_tray::{Tray, TrayRow};
-use super::agents_tray_parts::{Ground, Stack, avatar, avatar_stack, glyph, mark_kind, spinner, status_mark, stop_button, DESKTOP_STOP};
+use super::agents_tray_parts::{Ground, Stack, avatar, avatar_stack, glyph, mark_kind, spinner, status_mark, stop_button, DESKTOP_STOP, ROW_HOVER, ROW_PRESS};
 use super::background::{self, Command};
 use super::subagents::{
     Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, waiting as is_waiting, workspace_chip,
@@ -140,8 +140,10 @@ fn stop_slot() -> El {
 #[allow(clippy::too_many_arguments)]
 fn tray_row(t: &Tokens, key: String, label: String, selected: bool, open: El, stop: Option<El>) -> El {
     let c = &t.colors;
-    let mut outer = row().key(format!("{key}-item")).w_full().min_w(0.0).items_center().pr(4.0).radius(8.0).child(open.key(key).role("button").label(label));
-    outer = if selected { outer.fill(c.foreground.alpha(0.10)) } else { outer.hover(c.foreground.alpha(0.04)) };
+    // The wash under the pointer is the whole row's; a press lands on the open part, which is the button.
+    let open = open.key(key.clone()).role("button").label(label).press(c.foreground.alpha(ROW_PRESS));
+    let mut outer = row().key(format!("{key}-item")).w_full().min_w(0.0).items_center().pr(4.0).radius(8.0).child(open);
+    outer = if selected { outer.fill(c.foreground.alpha(0.10)) } else { outer.hover(c.foreground.alpha(ROW_HOVER)) };
     outer.child(stop.unwrap_or_else(stop_slot))
 }
 
@@ -332,6 +334,9 @@ fn strip<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Len
         .pr(4.0)
         .gap(8.0)
         .items_center()
+        // The header answers the pointer as a row does: a wash under it, a deeper one while pressed.
+        .hover(c.foreground.alpha(ROW_HOVER))
+        .press(c.foreground.alpha(ROW_PRESS))
         .focusable(true)
         .child(stack);
     if !spec.phone {

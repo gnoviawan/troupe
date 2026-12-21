@@ -264,3 +264,52 @@ fn the_avatar_flies_from_its_tray_row_to_the_header_icon_and_back() {
     assert_eq!((landed[2], landed[3]), (32.0, 32.0));
     assert!((landed[1] - row[1]).abs() < 1.0, "back in its row: {landed:?} {row:?}");
 }
+
+/// The December 2026 UI audit on the tray and the detail, on the real root (`pointer_look`): the
+/// tray's header and row, the detail's Back, Stop and Back to chat show the hand under the
+/// pointer, wash under it, and wash deeper while pressed.
+#[test]
+fn the_tray_and_the_detail_buttons_show_the_hand_and_wash_for_hover_and_press() {
+    let mut rt = two_subagents();
+    let centre = |rt: &Runtime<State>, key: &str| {
+        let e = live(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0)
+    };
+    let look = |rt: &mut Runtime<State>, key: &str, shows: &str, down: bool| {
+        rt.pointer_move(1.0, 1.0);
+        settle(rt);
+        let (x, y) = centre(rt, key);
+        rt.pointer_move(x, y);
+        if down {
+            rt.pointer_down(x, y);
+        }
+        settle(rt);
+        let seen = (rt.cursor(), live(rt, shows).and_then(|e| e.effective_fill));
+        // Let go away from the control: a press that ends elsewhere does nothing.
+        rt.pointer_move(1.0, 1.0);
+        if down {
+            rt.pointer_up(1.0, 1.0);
+        }
+        settle(rt);
+        seen
+    };
+    // A tray row's hover wash is the whole row's (`hovered`); a press lands on its open part (`key`).
+    let washes = |rt: &mut Runtime<State>, key: &str, hovered: &str| {
+        let rest = live(rt, hovered).and_then(|e| e.effective_fill);
+        let (cursor, hover) = look(rt, key, hovered, false);
+        let (_, held) = look(rt, key, key, false);
+        let (_, pressed) = look(rt, key, key, true);
+        assert_eq!(cursor, rune::Cursor::Pointer, "{key} shows the hand");
+        assert!(hover.is_some_and(|h| Some(h) != rest), "{key} washes under the pointer: {rest:?} -> {hover:?}");
+        assert!(pressed.is_some_and(|p| Some(p) != held), "{key} washes deeper while pressed: {held:?} -> {pressed:?}");
+    };
+    tap(&mut rt, "agents-tray-chat-1-toggle");
+    settle(&mut rt);
+    washes(&mut rt, "agents-tray-chat-1-toggle", "agents-tray-chat-1-toggle");
+    washes(&mut rt, &format!("subagent-row-{FIRST}"), &format!("subagent-row-{FIRST}-item"));
+    open_first(&mut rt);
+    settle(&mut rt);
+    for key in [BACK, "subagent-stop-chat-1", "subagent-back-to-chat-chat-1"] {
+        washes(&mut rt, key, key);
+    }
+}

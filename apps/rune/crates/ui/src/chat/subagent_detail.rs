@@ -15,6 +15,7 @@ use theme::icons as i;
 
 use super::subagent_panel::{PanelSpec, format_tokens, missing_task, nav_keys, outcome, prompt_turn, steps};
 use super::agents_tray;
+use super::agents_tray_parts::{STOP_HOVER, STOP_PRESS};
 use super::subagents::{
     Status, can_stop, child_calls, duration_ms, record, record_num, record_str, reports_back, status, subagent_id, title, tool_id, type_chip, waiting,
 };
@@ -153,7 +154,7 @@ fn stop_button<S: 'static>(t: &Tokens, session: &str, subagent: String, stopping
         return button.opacity(0.6).disabled(true);
     }
     let session = session.to_owned();
-    button = button.hover(c.foreground.alpha(0.06)).focusable(true);
+    button = button.hover(c.foreground.alpha(STOP_HOVER)).press(c.foreground.alpha(STOP_PRESS)).focusable(true);
     button.on_press(move |s: &mut S| (lenses.stop_subagent)(s, session.clone(), subagent.clone()))
 }
 
@@ -170,7 +171,8 @@ fn back_button<S: 'static>(t: &Tokens, session: &str, on_back: impl Fn(&mut S, &
         .radius(8.0)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(STOP_HOVER))
+        .press(c.foreground.alpha(STOP_PRESS))
         .child(icon(&i::ARROW_LEFT, 16.0).color(c.muted_foreground).group_color(c.foreground).a11y_hidden())
         .on_press(on_back)
 }
@@ -200,7 +202,8 @@ fn footer<S: 'static>(t: &Tokens, session: &str, words: String, on_close: impl F
                 .radius(8.0)
                 .fill(c.muted)
                 .box_shadow(super::agents_tray_parts::ring(0.5, c.popover_edge))
-                .hover(c.foreground.alpha(0.06))
+                .hover(c.foreground.alpha(STOP_HOVER))
+                .press(c.foreground.alpha(STOP_PRESS))
                 .focusable(true)
                 .child(text("Back to chat").font(sans(13.0, 500.0, 19.5)).color(c.foreground).single_line())
                 .on_press(on_close),

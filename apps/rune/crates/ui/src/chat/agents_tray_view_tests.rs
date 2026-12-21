@@ -142,7 +142,11 @@ fn draw(s: &S, phone: bool) -> El {
     root.children(layer)
 }
 
-fn view_fn(s: &S, _cx: &mut Cx<S>) -> El {
+fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
+    // The root's pointer look (`pointer_look` in the app): a hand over every pressable, the
+    // arrow over a disabled one.
+    cx.press_cursor(rune::Cursor::Pointer);
+    cx.disabled_cursor(rune::Cursor::Default);
     draw(s, false)
 }
 
@@ -151,6 +155,10 @@ fn phone_view_fn(s: &S, _cx: &mut Cx<S>) -> El {
 }
 
 fn running_chat(open: bool) -> Runtime<S> {
+    running_chat_stopping(open, false)
+}
+
+fn running_chat_stopping(open: bool, stopping: bool) -> Runtime<S> {
     // The artboards' tray: three agents working, one done, one failed.
     let tools = vec![
         dispatch("a", 2.0, json!({})),
@@ -159,7 +167,10 @@ fn running_chat(open: bool) -> Runtime<S> {
         settled("d", 5.0, "completed"),
         settled("f", 6.0, "failed"),
     ];
-    let s = S { acp: acp_with(tools, json!([]), true), open, ..S::default() };
+    let mut s = S { acp: acp_with(tools, json!([]), true), open, ..S::default() };
+    if stopping {
+        s.reader.set_stopping("sub-a", true);
+    }
     let mut rt = Runtime::new(s, view_fn, (816.0, 700.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
@@ -464,4 +475,58 @@ fn the_tray_appears_with_a_4_point_rise_and_fades_in_and_reduced_motion_shows_it
     rt.frame(1.0 / 120.0);
     let whole = find(&rt, "agents-tray-c1").expect("the tray appears at once");
     assert_eq!(whole.opacity, 1.0, "reduced motion: no fade, no travel");
+}
+
+/// The fill an element shows with the pointer over `over` (or held down on it).
+fn washed(rt: &mut Runtime<S>, over: &str, shows: &str, down: bool) -> Option<rune::Color> {
+    let e = find(rt, over).unwrap_or_else(|| panic!("no {over}"));
+    let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+    rt.pointer_move(x, y);
+    if down {
+        rt.pointer_down(x, y);
+    }
+    settle(rt);
+    let fill = find(rt, shows).and_then(|e| e.effective_fill);
+    // Released away from the control: a press that ends elsewhere does nothing.
+    rt.pointer_move(0.0, 0.0);
+    if down {
+        rt.pointer_up(0.0, 0.0);
+    }
+    settle(rt);
+    fill
+}
+
+/// The December 2026 UI audit (S1) on the tray: the header, a row and Stop wash under the
+/// pointer and wash deeper while pressed. A row's hover wash is the whole row's (its Stop slot
+/// too); the press lands on its open part.
+#[test]
+fn the_header_a_row_and_stop_answer_the_pointer_and_a_press() {
+    let mut rt = running_chat(true);
+    for (control, hovered) in [("agents-tray-c1-toggle", "agents-tray-c1-toggle"), ("subagent-row-a", "subagent-row-a-item"), ("agents-tray-stop-a", "agents-tray-stop-a")] {
+        let rest = find(&rt, hovered).and_then(|e| e.effective_fill);
+        let hover = washed(&mut rt, control, hovered, false);
+        let pressed = washed(&mut rt, control, control, true);
+        assert!(hover.is_some_and(|h| Some(h) != rest), "{control} washes under the pointer: {rest:?} -> {hover:?}");
+        // Pressed it shows the hover wash and the press over it, so it is not what hover alone paints.
+        let hover_only = washed(&mut rt, control, control, false);
+        assert!(pressed.is_some_and(|p| Some(p) != hover_only), "{control} washes deeper while pressed: {hover_only:?} -> {pressed:?}");
+    }
+}
+
+#[test]
+fn the_header_rows_and_stop_show_the_hand_and_a_stopping_one_the_arrow() {
+    let cursor_over = |rt: &mut Runtime<S>, key: &str| {
+        rt.pointer_move(0.0, 0.0);
+        settle(rt);
+        let e = find(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
+        settle(rt);
+        rt.cursor()
+    };
+    let mut rt = running_chat(true);
+    for key in ["agents-tray-c1-toggle", "subagent-row-a", "agents-tray-stop-a"] {
+        assert_eq!(cursor_over(&mut rt, key), rune::Cursor::Pointer, "{key} is a control");
+    }
+    let mut rt = running_chat_stopping(true, true);
+    assert_eq!(cursor_over(&mut rt, "agents-tray-stop-a"), rune::Cursor::Default, "a stop already on its way is disabled");
 }
