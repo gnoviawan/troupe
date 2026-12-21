@@ -73,6 +73,13 @@ class FilesMappingTest {
     }
 
     @Test
+    fun theCommitBodyDropsTheLedgerTrailer() {
+        assertEquals("", FilesMapping.commitBody("Edit README\n\nTermul-Command-Id: ef15"))
+        assertEquals("Why it changed.", FilesMapping.commitBody("Edit README\n\nWhy it changed.\n\nTermul-Command-Id: ef15"))
+        assertEquals("", FilesMapping.commitBody("Edit README"))
+    }
+
+    @Test
     fun shortAgoReadsTheCommitDate() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
         assertEquals("2h", FilesMapping.shortAgo("2026-12-20T10:00:00+00:00", now))

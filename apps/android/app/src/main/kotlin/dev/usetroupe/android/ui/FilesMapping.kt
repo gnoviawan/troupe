@@ -278,6 +278,14 @@ object FilesMapping {
         return labels to head
     }
 
+    /**
+     * A commit message's body without the host's ledger trailer: a ledgered `/git/commit` stamps
+     * `Termul-Command-Id: <id>` (`src-tauri/src/trackers/git_tracker/commit_stamp.rs`), which is
+     * bookkeeping, not prose.
+     */
+    fun commitBody(message: String): String =
+        message.substringAfter('\n', "").lines().filterNot { it.startsWith("Termul-Command-Id:") }.joinToString("\n").trim()
+
     fun commitStatus(letter: String): ChangedFileStatus = when (letter) {
         "A", "C" -> ChangedFileStatus.Added
         "D" -> ChangedFileStatus.Deleted

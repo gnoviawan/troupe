@@ -1135,7 +1135,7 @@ class FilesViewModel(
         val log = m.history.commits?.firstOrNull { it.hash == doc.hash }
         val message = detail?.message.orEmpty()
         val subject = log?.subject ?: message.substringBefore('\n')
-        val body = message.substringAfter('\n', "").trim()
+        val body = FilesMapping.commitBody(message)
         val files = detail?.files.orEmpty().map { f ->
             CommitFileUi(f.path, f.oldPath, FilesMapping.name(f.path), FilesMapping.parent(f.path), FilesMapping.commitStatus(f.status), f.added, f.removed)
         }
