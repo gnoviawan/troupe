@@ -105,6 +105,12 @@ sealed interface ModelListState {
     /** The agent offers no model choice. */
     data object NoChoice : ModelListState
 
+    /**
+     * New chat, before Send: the host lists an agent's models only for a running session
+     * (`models_update`, protocol.md §3.3), so the chat starts on the agent's default.
+     */
+    data object UntilStart : ModelListState
+
     @Immutable
     data class Loaded(
         val models: List<ModelChoice>,
@@ -127,16 +133,23 @@ sealed interface ModelSheetRoute {
     data class Option(val optionId: String) : ModelSheetRoute {
         override val key = "option:$optionId"
     }
+
+    /** Asks before a risky mode ([value] of [optionId], `bypassPermissions`) is applied. */
+    @Immutable
+    data class ConfirmBypass(val optionId: String, val value: String) : ModelSheetRoute {
+        override val key = "confirm:$optionId=$value"
+    }
 }
 
 /**
- * The agent and model picker: the pill in the toolbar and its sheet
- * (`MobileModelPill`, `MobileModelSheet`).
+ * The agent and model picker: the model chip in the toolbar and its sheet (`c-agent-picker`).
  */
 @Immutable
 data class ModelPickerState(
     val agentId: String,
     val agentName: String,
+    /** The chip's logo; null falls back to [agentId]'s row in [agents]. */
+    val agentLogo: AgentLogoSpec? = null,
     /** The pill label: the model name, `Loading model…`, `→ {armed}` or an error. */
     val label: String,
     val effortLabel: String? = null,
@@ -158,6 +171,7 @@ data class ModelPickerState(
 ) {
     val viewingAgent: AgentChoice? get() = agents.firstOrNull { it.id == viewingAgentId }
     val viewingName: String get() = viewingAgent?.name ?: agentName
+    val logo: AgentLogoSpec? get() = agentLogo ?: agents.firstOrNull { it.id == agentId }?.logo
 }
 
 /** One queued prompt (`QueuedPrompt`). */
