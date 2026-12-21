@@ -1,12 +1,11 @@
 //! MEMORY.md notes: bounded reads, lossless edits, and Crew invalidation.
+use std::collections::HashSet;
 use std::io;
-use std::sync::Arc;
 
-use notify::Watcher;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::home::{read_capped, CrewHomes, RoleText, MEMORY_FILE};
+use super::home::{read_capped_tail, CrewHomes, RoleText, MEMORY_FILE};
 use super::{CrewError, CrewStore, MemberId};
 use crate::acp::atomic_file;
 
@@ -48,19 +47,66 @@ fn note(line: &str) -> MemoryNote {
     })
 }
 
+/// The text of one physical line from a `split_inclusive('\n')` segment,
+/// with the same ending rule as `str::lines()`: `\n` or `\r\n`, never a
+/// lone `\r`.
+fn line_text(segment: &str) -> &str {
+    if let Some(line) = segment.strip_suffix('\n') {
+        line.strip_suffix('\r').unwrap_or(line)
+    } else {
+        segment
+    }
+}
+
+/// The nonblank lines' notes, keyed by their physical line index, with ids
+/// normalized in one pass so every id in the view is unique. A repeated
+/// marker or text-derived id takes the first free `<id>#<n>` suffix.
+fn note_lines(text: &str) -> Vec<(usize, MemoryNote)> {
+    let mut notes: Vec<_> = text
+        .split_inclusive('\n')
+        .enumerate()
+        .filter_map(|(index, segment)| {
+            let line = line_text(segment);
+            (!line.trim().is_empty()).then(|| (index, note(line)))
+        })
+        .collect();
+    let mut used = HashSet::new();
+    for (_, note) in &mut notes {
+        if used.insert(note.id.clone()) {
+            continue;
+        }
+        let base = note.id.clone();
+        let mut occurrence = 2_u32;
+        loop {
+            let candidate = format!("{base}#{occurrence}");
+            if used.insert(candidate.clone()) {
+                note.id = candidate;
+                break;
+            }
+            occurrence += 1;
+        }
+    }
+    notes
+}
+
 fn view(contents: &RoleText) -> MemoryView {
     MemoryView {
-        notes: contents.text.lines().filter(|line| !line.trim().is_empty()).map(note).collect(),
+        notes: note_lines(&contents.text)
+            .into_iter()
+            .map(|(_, note)| note)
+            .collect(),
         file: MEMORY_FILE,
         truncated: contents.truncated,
     }
 }
 
 impl CrewHomes {
-    /// No link following; the home and bounded file read use the role checks.
+    /// No link following; the home and bounded file read use the role
+    /// checks. An oversized file reads as its newest end, so recently
+    /// appended notes still reach the view and the turn block.
     pub fn read_memory(&self, id: &MemberId) -> io::Result<RoleText> {
         let path = self.removable_home(id)?.join(MEMORY_FILE);
-        match read_capped(&path) {
+        match read_capped_tail(&path, MAX_MEMORY_BYTES) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(RoleText::default()),
             result => result,
         }
@@ -91,11 +137,14 @@ impl CrewStore {
         MemberId::parse(id)
     }
 
-    /// Read afresh on tab open and after a Crew watch invalidation.
+    /// Read afresh on tab open. Agent file edits do not notify clients.
     pub fn member_memory(&self, id: &str) -> Result<MemoryView, CrewError> {
         let _writer = self.writer.lock();
         let id = self.memory_member(id, false)?;
-        self.homes().read_memory(&id).map(|text| view(&text)).map_err(memory_error)
+        self.homes()
+            .read_memory(&id)
+            .map(|text| view(&text))
+            .map_err(memory_error)
     }
 
     /// Append one note or remove the matching line, preserving every other byte.
@@ -104,64 +153,68 @@ impl CrewStore {
         let id = self.memory_member(id, true)?;
         let contents = self.homes().read_memory(&id).map_err(memory_error)?;
         if contents.truncated {
-            return Err(CrewError::Invalid("MEMORY.md exceeds 64 KiB; edit the file before changing notes".into()));
+            return Err(CrewError::Invalid(
+                "MEMORY.md exceeds 64 KiB; edit the file before changing notes".into(),
+            ));
         }
         let text = match change {
             MemoryChange::Add(text) => {
-                if text.contains(['\n', '\r']) {
-                    return Err(CrewError::Invalid("a memory note must be a single line".into()));
-                }
                 let text = text.trim();
+                if text
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+                {
+                    return Err(CrewError::Invalid(
+                        "a memory note must be single-line text without control characters".into(),
+                    ));
+                }
                 if !(1..=500).contains(&text.chars().count()) {
-                    return Err(CrewError::Invalid("a memory note must be 1..=500 characters".into()));
+                    return Err(CrewError::Invalid(
+                        "a memory note must be 1..=500 characters".into(),
+                    ));
                 }
                 let mut next = contents.text;
-                if !next.is_empty() && !next.ends_with('\n') { next.push('\n'); }
-                next.push_str(&format!("- {text} <!-- crew-note:{} added:{} -->\n", uuid::Uuid::new_v4(), super::store::now_ms() / 1000));
+                if !next.is_empty() && !next.ends_with('\n') {
+                    next.push('\n');
+                }
+                next.push_str(&format!(
+                    "- {text} <!-- crew-note:{} added:{} -->\n",
+                    uuid::Uuid::new_v4(),
+                    super::store::now_ms() / 1000
+                ));
                 next
             }
             MemoryChange::Remove(id) => {
-                let mut found = false;
-                let next: String = contents.text.split_inclusive('\n').filter(|line| {
-                    if !found && note(line.trim_end_matches(['\r', '\n'])).id == id {
-                        found = true;
-                        false
-                    } else { true }
-                }).collect();
-                if !found { return Err(CrewError::Invalid("unknown memory note id".into())); }
-                next
+                let entries = note_lines(&contents.text);
+                let mut matching = entries.iter().filter(|(_, note)| note.id == id);
+                let Some((remove_index, _)) = matching.next() else {
+                    return Err(CrewError::Invalid("unknown memory note id".into()));
+                };
+                if matching.next().is_some() {
+                    return Err(CrewError::Invalid("ambiguous memory note id".into()));
+                }
+                let remove_index = *remove_index;
+                contents
+                    .text
+                    .split_inclusive('\n')
+                    .enumerate()
+                    .filter_map(|(index, line)| (index != remove_index).then_some(line))
+                    .collect()
             }
         };
+        if text.len() > MAX_MEMORY_BYTES {
+            return Err(CrewError::TooLarge {
+                what: "MEMORY.md (bytes)".into(),
+                limit: MAX_MEMORY_BYTES,
+            });
+        }
         self.homes().write_memory(&id, &text).map_err(memory_error)?;
         log::info!("[crew] memory changed for {id}");
         self.announce();
-        Ok(view(&RoleText { text, truncated: false }))
-    }
-
-    /// Agent edits invalidate the existing Crew watch without broadcasting notes.
-    pub fn watch_memory(self: &Arc<Self>) {
-        let weak = Arc::downgrade(self);
-        let result = (|| -> notify::Result<notify::RecommendedWatcher> {
-            std::fs::create_dir_all(self.homes().root())?;
-            let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                match event {
-                    Ok(event) if !matches!(event.kind, notify::EventKind::Access(_)) && event.paths.iter().any(|path| path.file_name().is_some_and(|name| name == MEMORY_FILE)) => {
-                        if let Some(store) = weak.upgrade() {
-                            let _writer = store.writer.lock();
-                            store.announce();
-                        }
-                    }
-                    Err(_) => log::warn!("[crew] memory watch failed"),
-                    _ => {}
-                }
-            })?;
-            watcher.watch(self.homes().root(), notify::RecursiveMode::Recursive)?;
-            Ok(watcher)
-        })();
-        match result {
-            Ok(watcher) => *self.memory_watch.lock() = Some(watcher),
-            Err(_) => log::warn!("[crew] memory watch unavailable; clients read on tab open"),
-        }
+        Ok(view(&RoleText {
+            text,
+            truncated: false,
+        }))
     }
 }
 

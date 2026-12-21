@@ -57,7 +57,6 @@ pub fn install(data_dir: &Path, relay: Arc<WsRelaySink>) -> Arc<CrewStore> {
     }
     let store = Arc::new(CrewStore::open(data_dir));
     attach_watch(&store, relay);
-    store.watch_memory();
     if INSTALLED.set(Arc::clone(&store)).is_err() {
         log::warn!("[crew] a store was already installed");
     }

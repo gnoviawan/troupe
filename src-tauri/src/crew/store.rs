@@ -65,7 +65,6 @@ pub struct CrewStore {
     last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
     listeners: Mutex<Vec<Listener>>,
-    pub(super) memory_watch: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -116,7 +115,6 @@ impl CrewStore {
         );
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
         Self {
-            memory_watch: Mutex::new(None),
             committed_view,
             path,
             homes,
