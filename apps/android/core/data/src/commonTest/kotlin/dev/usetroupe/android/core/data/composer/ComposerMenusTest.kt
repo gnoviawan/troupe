@@ -25,7 +25,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `an at sign inside a word, or a caret past the word, opens nothing`() {
+    fun `an at sign inside a word or a caret past the word opens nothing`() {
         assertNull(findMentionTrigger("me@example.com", 6))
         assertNull(findMentionTrigger("fix @login now", 11))
         assertNull(findMentionTrigger("fix it", 3))
@@ -63,7 +63,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `the filter matches name or description, ignoring case`() {
+    fun `the filter matches name or description ignoring case`() {
         assertEquals(listOf("compact"), slashItems(commands, skills, "COMP").map { it.name })
         assertEquals(listOf("init"), slashItems(commands, skills, "agents.md").map { it.name })
         assertEquals(listOf("bmad-build"), slashItems(commands, skills, "story").map { it.name })
@@ -76,7 +76,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `file hits become mentions joined to the root, files only, ignored last`() {
+    fun `file hits become mentions joined to the root with files only and ignored last`() {
         val hits = listOf(
             FileNameHit("node_modules/x/login.ts", isDirectory = false, ignored = true),
             FileNameHit("src", isDirectory = true, ignored = false),

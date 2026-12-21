@@ -55,7 +55,7 @@ class PromptComposerTest {
     }
 
     @Test
-    fun `a mention reads (display) on the wire, adds one resource_link and keeps the typed text for display`() {
+    fun `a mention reads as its display in parentheses on the wire with one resource_link and keeps the typed text for display`() {
         val prompt = composePrompt(PromptDraft("look at @src/login.ts, and @src/login.ts again", mentions = listOf(login, login)))!!
         assertEquals(
             listOf(

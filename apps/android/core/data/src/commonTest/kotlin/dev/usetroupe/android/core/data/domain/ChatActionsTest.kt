@@ -143,7 +143,7 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
-    fun `a queued prompt keeps its attachments, hides Edit and sends them when the turn ends`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a queued prompt keeps its attachments and hides Edit and sends them when the turn ends`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val gate = PromptGate()
         link.promptReply = { gate.await() }
