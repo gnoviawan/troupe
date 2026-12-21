@@ -212,7 +212,7 @@
         "src/renderer/components/CommandPalette.tsx": "0d824a4bdea0c2bd7551d231a99f5fe57d135fcb",
         "src/renderer/components/CommandPaletteChats.tsx": "b9540dcbd37b5ce74f5b848f9304a3a4bb9605b9",
         "src/renderer/components/CommandPaletteQuickChats.tsx": "b4042eb74883fe407379a5e2e85491789092de01",
-        "src/renderer/components/shell/chat-cards.ts": "8b689bf01b05b6b7bd6e8014f78d4cd402137532"
+        "src/renderer/components/shell/chat-cards.ts": "ed06f4a1aeb10580de0fb63e3f0d5310b4472e6b"
       },
       "vectors": [
         "recent_keeps_five_newest_first",
@@ -440,10 +440,11 @@
     "sidebar-layout": {
       "sources": {
         "src/renderer/lib/sidebar-layout/filter.ts": "91be2bff936d68970661a7ae55e9528b97a9d718",
-        "src/renderer/lib/sidebar-layout/ops.ts": "de9a8e4c3250edb76da660feb9e4c2893414533b",
+        "src/renderer/lib/sidebar-layout/ops.ts": "37b2cf0ae71cf9cdcdb7b2354bf530adb54757aa",
         "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
-        "src/renderer/lib/sidebar-layout/parse.ts": "37ca94b70063acc487760992cbdb22ad2b392f73",
-        "src/renderer/lib/sidebar-layout/view.ts": "f5229afd7c4aebc7e8a79df2b80d30fa860981bb"
+        "src/renderer/lib/sidebar-layout/parse.ts": "1760b5947988f46525a93d3b0972c2c0f6200381",
+        "src/renderer/lib/sidebar-layout/view.ts": "f5229afd7c4aebc7e8a79df2b80d30fa860981bb",
+        "src/renderer/lib/sidebar-layout/view-options.ts": "6b8528f2d080fa3a522fe9f15418950b4da871f2"
       },
       "vectors": [
         "order_keys",
@@ -456,6 +457,7 @@
         "rail_filter",
         "chat_drops_between_tied_rows",
         "parse_prune_and_import",
+        "view_options",
         "reserved_and_odd_ids"
       ]
     }

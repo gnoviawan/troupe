@@ -70,11 +70,22 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         .key("browse")
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
     let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.session.project_ui.color = colour.to_owned());
+    let mut rows = vec![];
+    if let Some(project) = s.settings_project() {
+        rows.push(responsive(
+            t,
+            phone,
+            "project-icon-row",
+            "Icon",
+            "PNG, JPG, WebP, SVG or ICO, up to 1 MB. Shown on every device.",
+            icon_field(s, t, project, phone),
+        ));
+    }
     vec![described(
         t,
         "project",
         "Project",
-        "Name, folder on disk, and sidebar color.",
+        "Name, folder on disk, and how the sidebar marks it.",
         vec![],
         vec![card(
             t,
@@ -83,9 +94,59 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 responsive(t, phone, "project-name-row", "Name", "", name),
                 responsive(t, phone, "project-root-row", "Root directory", "Changing it only affects new terminals.", row().key("root").gap(8.0).grow(1.0).items_center().child(root).child(browse)),
                 responsive(t, phone, "project-color-row", "Color", "Marks this project in the sidebar.", colours),
-            ],
+            ]
+            .into_iter()
+            .chain(rows)
+            .collect(),
         )],
     )]
+}
+
+/// `ProjectIconField`: the 40 px preview (the Rail's tile, with the draft name and colour),
+/// Upload image… (Change… once a custom icon is set), Reset to default, and the inline error.
+/// The icon applies at once on every device, not through the footer Save.
+fn icon_field(s: &State, t: &'static Tokens, project: &model::projects::Project, phone: bool) -> El {
+    let ui = &s.session.project_ui;
+    let custom = crate::project_custom_icons::is_custom(project);
+    let height = if phone { 44.0 } else { 32.0 };
+    let preview = crate::project_icons::tile(s, t, crate::project_icons::data_uri(project), &ui.name.text, &ui.color, 40.0).key("project-icon-preview");
+    let upload = Button::new(if custom { "Change…" } else { "Upload image…" })
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .disabled(ui.icon_busy)
+        .build(t)
+        .key("project-icon-upload")
+        .h(height)
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.project_icon_upload(tx));
+    // The buttons wrap rather than run past the card when the row is narrow.
+    let mut buttons = row().key("project-icon-actions").flex_wrap().min_w(0.0).gap(8.0).items_center().child(preview).child(upload);
+    if custom {
+        buttons = buttons.child(
+            Button::new("Reset to default")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .disabled(ui.icon_busy)
+                .build(t)
+                .key("project-icon-reset")
+                .h(height)
+                .on_press(|s: &mut State| s.project_icon_reset()),
+        );
+    }
+    // At least the 240 px of the fields above, growing to fit Reset to default.
+    let mut field = col().key("project-icon-field").gap(6.0).child(buttons);
+    // On the phone the field takes the card's width (the buttons row stretches to it, so it can
+    // wrap); on the desktop it sizes to its content.
+    field = if phone { field.grow(1.0).min_w(0.0).items_stretch() } else { field.min_w(240.0).items_start() };
+    if let Some(error) = &ui.icon_error {
+        field = field.child(
+            text(error.clone())
+                .key("project-icon-error")
+                .font(TEXT_XS)
+                .color(t.colors.destructive)
+                .role("alert"),
+        );
+    }
+    field
 }
 
 fn shell(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {

@@ -67,9 +67,20 @@ impl Placement {
     }
 }
 
+/// The key suffix of a context menu's press point: a 0×0 element at the press (`at_point`,
+/// `Menu::at`).
+const POINT: &str = "-point";
+
 /// Anchors `surface` to the element keyed `anchor`. Above or below, a surface longer than the
 /// room left is cut to fit (a long list scrolls); beside, it only flips.
+///
+/// A surface at a press point goes as Radix's `ContextMenu` does (`side="right"`,
+/// `align="start"`): right of the point, its top on it, flipped left when it does not fit, and
+/// shifted up to stay inside the window. Below the point, a menu taller than the room under it
+/// and over it ran past the window's bottom edge, its last items out of reach (QA 2026-12-20,
+/// a chat row's menu).
 pub(crate) fn anchor(surface: El, anchor: &str, placement: Placement, gap: f32) -> El {
+    let placement = if anchor.ends_with(POINT) && placement == Placement::BottomStart { Placement::RightStart } else { placement };
     let (side, align) = placement.split();
     let e = if matches!(side, Side::Top | Side::Bottom) {
         surface.anchored_fit(anchor, side, align, gap)
@@ -82,7 +93,7 @@ pub(crate) fn anchor(surface: El, anchor: &str, placement: Placement, gap: f32) 
 /// Mounts `surface` at a window point (a context menu's press), below and after it, flipped and
 /// kept inside the window like any anchored surface. The point is keyed `{key}-point`.
 pub fn at_point(key: &str, p: rune::PointerPress, surface: El, layer: &mut Vec<El>) {
-    let point = format!("{key}-point");
+    let point = format!("{key}{POINT}");
     layer.push(rune::el().key(point.clone()).absolute(p.x, p.y).size(0.0, 0.0));
     layer.push(anchor(surface, &point, Placement::BottomStart, 0.0));
 }

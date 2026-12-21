@@ -142,6 +142,16 @@ pub enum Op {
     SetFocusMode {
         on: bool,
     },
+    /// Set the view options it names; the rest keep their value. A value at its default drops
+    /// its field (and an empty `view`).
+    SetView {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_sort: Option<super::view_options::ProjectSort>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_sort: Option<super::view_options::ChatSort>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        show: Option<super::view_options::Show>,
+    },
 }
 
 /// The key for a row placed under `after` and above `before` among `siblings`
@@ -490,6 +500,10 @@ pub fn apply(layout: &mut Layout, op: &Op) {
                 // An entry that held only a fold holds nothing now.
                 layout.projects.retain(|_, entry| entry.key.is_some());
             }
+        }
+        Op::SetView { project_sort, chat_sort, show } => {
+            let changes = super::view_options::View { project_sort: *project_sort, chat_sort: *chat_sort, show: *show };
+            layout.view = super::view_options::next_view(layout.view.as_ref(), &changes);
         }
     }
 }

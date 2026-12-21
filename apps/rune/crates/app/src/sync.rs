@@ -68,6 +68,8 @@ pub(crate) enum Pending {
     /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
     RereadPrefs,
     ReadShared(Shared),
+    /// A project's shared custom-icon key (`project_custom_icons`).
+    CustomIcon(crate::project_custom_icons::Call),
     /// This device's recent palette commands.
     ReadRecentCommands,
     /// This device's diff layout (`git/diff-view-mode`).
@@ -429,6 +431,7 @@ impl State {
         self.session.composer.agents_asked = false;
         self.session.sync.auth_methods_reading = false;
         self.session.sync.auth_methods_gave_up = false;
+        self.custom_icons_link_reset();
         self.selector_reconnected();
         self.codex_auth_reconnected();
         // Agent-level facts (spawn, disconnect, browser and sign-in prompts)
@@ -495,6 +498,9 @@ impl State {
         }
         if scope == crate::sidebar_sync::KEY {
             return self.sidebar_watched(state);
+        }
+        if scope.starts_with(crate::project_custom_icons::PREFIX) {
+            return self.custom_icon_watched(scope, state);
         }
         let shared = Shared::PinnedCommands;
         if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
@@ -1251,6 +1257,7 @@ impl State {
             Pending::McpInstallAnswer(effect) => self.mcp_install_answered(*effect, result),
             Pending::McpSave(effect, action) => self.mcp_saved(*effect, action, result),
             Pending::Subagents(call) => self.subagents_answered(call, result),
+            Pending::CustomIcon(call) => self.custom_icon_answered(call, result),
             Pending::Agents(call) => self.agents_answered(call, result),
             Pending::Accounts(call) => self.accounts_answered(call, result),
             Pending::CodexAuth => self.codex_auth_listed(result),

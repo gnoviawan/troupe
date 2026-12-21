@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use model::chats::Chat;
 use model::sidebar_layout::ops::ChatBlock;
-use model::sidebar_layout::{self, Layout, Op};
+use model::sidebar_layout::{self, Layout, Op, view_options};
 
 use crate::State;
 
@@ -20,6 +20,9 @@ pub(crate) struct Arrange {
     pub placed: bool,
     pub can_move_up: bool,
     pub can_move_down: bool,
+    /// The chat sort is Created or Name, so an unpinned row has no manual order: Move up, Move
+    /// down, Reset position and drops between rows are off (`sortLocked`).
+    pub sort_locked: bool,
     /// The folder holding the chat.
     pub folder_id: Option<String>,
     /// The project's folders in order, `(id, name)`: "Move to folder" offers them.
@@ -72,7 +75,7 @@ pub(crate) fn list_rows<'a>(
         folders,
         recent,
         ..
-    } = sidebar_layout::layout_chats(layout, project_id, &rows);
+    } = sorted_layout(layout, project_id, &rows, chats.iter().copied());
     let take = |ids: &[String]| -> Vec<ListRow<'a>> {
         ids.iter()
             .filter_map(|id| chats.iter().find(|c| layout_chat_id(layout, c) == id))
@@ -119,6 +122,26 @@ pub(crate) fn layout_chat_id<'c>(layout: &Layout, chat: &'c Chat) -> &'c str {
         .unwrap_or(&chat.session_id)
 }
 
+/// `sortedChatLayout`: the project's chat layout in the chat sort's order. Recent activity is the
+/// layout's own (manual places over activity); Created and Name sort the unpinned lists, and
+/// Pinned stays on top as it is.
+fn sorted_layout<'c>(
+    layout: &Layout,
+    project_id: &str,
+    rows: &[sidebar_layout::Chat],
+    chats: impl Iterator<Item = &'c Chat>,
+) -> sidebar_layout::ChatLayout {
+    let arranged = sidebar_layout::layout_chats(layout, project_id, rows);
+    let sort = view_options::rail_view(Some(layout)).chat_sort;
+    if sort == view_options::ChatSort::Activity {
+        return arranged;
+    }
+    let sortables: Vec<view_options::SortableChat> = chats
+        .map(|c| view_options::SortableChat { id: layout_chat_id(layout, c).to_owned(), title: c.label().to_owned(), created_at: c.created_at })
+        .collect();
+    view_options::sort_chat_layout(arranged, sort, &sortables)
+}
+
 fn layout_chats(layout: &Layout, chats: &[Cow<'_, Chat>]) -> Vec<sidebar_layout::Chat> {
     chats
         .iter()
@@ -140,7 +163,9 @@ pub(crate) fn archived_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layo
 /// `orderChatCards`: `chats` in the order the layout gives them (as they are without one).
 pub(crate) fn order_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layout>, project_id: &str) -> Vec<Cow<'a, Chat>> {
     let Some(layout) = layout else { return chats };
-    let order = sidebar_layout::ordered_chat_ids(layout, project_id, &layout_chats(layout, &chats));
+    let sidebar_layout::ChatLayout { pinned, folders, recent, .. } =
+        sorted_layout(layout, project_id, &layout_chats(layout, &chats), chats.iter().map(|c| &**c));
+    let order: Vec<String> = pinned.into_iter().chain(folders.into_iter().flat_map(|f| f.chat_ids)).chain(recent).collect();
     let mut rest: Vec<Option<Cow<'a, Chat>>> = chats.into_iter().map(Some).collect();
     order
         .iter()
@@ -148,6 +173,11 @@ pub(crate) fn order_chats<'a>(chats: Vec<Cow<'a, Chat>>, layout: Option<&Layout>
             rest.iter_mut().find(|c| c.as_ref().is_some_and(|c| layout_chat_id(layout, c) == id)).and_then(Option::take)
         })
         .collect()
+}
+
+/// Under the Created or Name chat sort an unpinned chat has no manual order; Pinned keeps its own.
+fn sort_locked(layout: &Layout, entry: Option<&sidebar_layout::ChatEntry>) -> bool {
+    view_options::rail_view(Some(layout)).chat_sort != view_options::ChatSort::Activity && entry.is_none_or(|e| e.pin_key.is_none())
 }
 
 /// Which half of a chat row a dragged chat is over (`ChatDropEdge`): it lands above or below.
@@ -239,12 +269,14 @@ impl State {
             .find_map(|rows| Some((rows.iter().position(|c| *c == id)?, rows.len())));
         let in_folder = entry.and_then(|e| e.folder_id.as_ref()).is_some_and(|f| layout.folders.contains_key(f));
         let folders = arrangement.folders;
+        let sort_locked = sort_locked(&layout, entry);
         Some(Arrange {
+            sort_locked,
             pinned: entry.is_some_and(|e| e.pin_key.is_some()),
             archived: entry.is_some_and(|e| e.archived_at.is_some()),
             placed: entry.is_some_and(|e| if in_folder { e.folder_key.is_some() } else { e.order_key.is_some() }),
-            can_move_up: place.is_some_and(|(at, _)| at > 0),
-            can_move_down: place.is_some_and(|(at, len)| at + 1 < len),
+            can_move_up: !sort_locked && place.is_some_and(|(at, _)| at > 0),
+            can_move_down: !sort_locked && place.is_some_and(|(at, len)| at + 1 < len),
             folder_id: folders.iter().find(|f| f.chat_ids.iter().any(|c| *c == id)).map(|f| f.id.clone()),
             folders: folders.into_iter().map(|f| (f.id, f.folder.name)).collect(),
         })
@@ -260,6 +292,10 @@ impl State {
 
     pub(crate) fn move_chat(&mut self, project_id: &str, chat_id: &str, step: i64) {
         let Some((layout, chats, id)) = self.arrange_chats(project_id, chat_id) else { return };
+        if sort_locked(&layout, layout.chats.get(&id)) {
+            log::info!("[rail] move chat ignored: chats sort by {:?}", view_options::rail_view(Some(&layout)).chat_sort);
+            return;
+        }
         if let Some(ops) = sidebar_layout::plan_chat_move(&layout, project_id, &chats, &id, step) {
             log::info!("[rail] move chat {}", if step < 0 { "up" } else { "down" });
             for op in ops {
@@ -273,7 +309,10 @@ impl State {
         // Both rows go by the id their entries are kept under, as the drop's ops do.
         let Some((layout, chats, target)) = self.arrange_chats(project_id, target) else { return false };
         let Some((_, _, dragged)) = self.arrange_chats(project_id, dragged) else { return false };
-        layout.chats.get(&target).is_none_or(|e| e.archived_at.is_none()) && dragged != target && chats.iter().any(|c| c.id == dragged)
+        !sort_locked(&layout, layout.chats.get(&target))
+            && layout.chats.get(&target).is_none_or(|e| e.archived_at.is_none())
+            && dragged != target
+            && chats.iter().any(|c| c.id == dragged)
     }
 
     /// Archive (`true`) or unarchive (`false`) a chat (`archive`).
@@ -318,6 +357,9 @@ impl State {
     pub(crate) fn drop_chat(&mut self, project_id: &str, dragged: &str, target: &str, edge: DropEdge) -> bool {
         let Some((layout, chats, target)) = self.arrange_chats(project_id, target) else { return false };
         let Some((_, _, dragged)) = self.arrange_chats(project_id, dragged) else { return false };
+        if sort_locked(&layout, layout.chats.get(&target)) {
+            return false;
+        }
         let Some(ops) = plan_chat_drop(&layout, project_id, &chats, &dragged, &target, edge) else { return false };
         log::info!("[rail] drop chat {}", if edge == DropEdge::Before { "before" } else { "after" });
         for op in ops {
@@ -415,7 +457,10 @@ impl State {
     }
 
     pub(crate) fn reset_chat_position(&mut self, project_id: &str, chat_id: &str) {
-        let Some((_, _, id)) = self.arrange_chats(project_id, chat_id) else { return };
+        let Some((layout, _, id)) = self.arrange_chats(project_id, chat_id) else { return };
+        if sort_locked(&layout, layout.chats.get(&id)) {
+            return;
+        }
         log::info!("[rail] reset chat position");
         self.sidebar_apply(Op::ResetChatPosition { id });
     }

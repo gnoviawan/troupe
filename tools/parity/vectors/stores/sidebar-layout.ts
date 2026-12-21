@@ -3,13 +3,16 @@ import {
   arrangementFromGroups,
   chatDropBounds,
   chatMoveBlocks,
+  compareNames,
   emptySidebarLayout,
+  holdOrder,
   impliedKey,
   isProjectExpanded,
   keyBetween,
   layoutSidebarChats,
   layoutSidebarProjects,
   matchRailFilter,
+  matchRailShow,
   normalizeRailFilter,
   orderedChatIds,
   parseSidebarLayout,
@@ -18,13 +21,21 @@ import {
   planChatPlace,
   projectArrangement,
   pruneSidebarLayout,
+  railView,
   type SidebarChat,
+  type SortableChat,
+  type SortableProject,
   sidebarLayoutFromProjectPrefs,
+  sortChatLayout,
+  sortProjectIds,
   spreadKeys
 } from '../../../../src/renderer/lib/sidebar-layout'
 import type {
+  SidebarChatSort,
   SidebarLayoutRecord,
-  SidebarOp
+  SidebarOp,
+  SidebarProjectSort,
+  SidebarShow
 } from '../../../../src/shared/types/sidebar-layout.types'
 import type { Scenario, StoreRecorder, VectorEvent } from '../record'
 
@@ -64,6 +75,28 @@ const rows = (...ids: string[]) => ids.map((id) => chats.find((chat) => chat.id 
 const topBounds = chatDropBounds(emptySidebarLayout(), rowsWithout('c4'), 0)
 /** A chat newer than every other: it rises above chats with no manual place. */
 const newer: SidebarChat = { id: 'c6', lastActivityAt: 1_700_000_006_000 }
+/** Chats with the titles and creation times the chat sorts read. */
+const titled: (SidebarChat & SortableChat)[] = [
+  { id: 'c1', lastActivityAt: 1_700_000_005_000, title: 'chat 10', createdAt: 300 },
+  { id: 'c2', lastActivityAt: 1_700_000_004_000, title: 'Chat 2', createdAt: 500 },
+  { id: 'c3', lastActivityAt: 1_700_000_003_000, title: 'alpha', createdAt: 100 },
+  { id: 'c4', lastActivityAt: 1_700_000_002_000, title: 'Beta', createdAt: 500 },
+  { id: 'c5', lastActivityAt: 1_700_000_001_000, title: 'chat 2', createdAt: 200 }
+]
+/** Project names the name sort must order alike on both clients (ASCII). */
+const named: SortableProject[] = [
+  { id: 'p1', name: 'project 10', lastActivityAt: 30 },
+  { id: 'p2', name: 'Project 9', lastActivityAt: 0 },
+  { id: 'p3', name: 'api', lastActivityAt: 30 },
+  { id: 'p4', name: 'API', lastActivityAt: 50 },
+  { id: 'p5', name: 'my_app', lastActivityAt: 10 },
+  { id: 'p6', name: 'my app', lastActivityAt: 20 },
+  { id: 'p7', name: 'Zeta', lastActivityAt: 40 },
+  { id: 'p8', name: 'v01', lastActivityAt: 0 },
+  { id: 'p9', name: 'v1', lastActivityAt: 0 },
+  { id: 'p10', name: 'web-2', lastActivityAt: 0 },
+  { id: 'p11', name: 'web', lastActivityAt: 0 }
+]
 
 export const sidebarLayoutScenarios: Scenario[] = [
   {
@@ -523,6 +556,66 @@ export const sidebarLayoutScenarios: Scenario[] = [
     ]
   },
   {
+    name: 'view_options',
+    steps: [
+      q('railView'),
+      op({ op: 'setView', projectSort: 'name' }),
+      op({ op: 'setView', chatSort: 'created', show: 'running' }),
+      q('railView'),
+      // The default drops its field; an op that changes nothing leaves the record as it was.
+      op({ op: 'setView', projectSort: 'manual' }),
+      op({ op: 'setView', show: 'running' }),
+      q('railView'),
+      // Reset to defaults: no `view` left.
+      op({ op: 'setView', projectSort: 'manual', chatSort: 'activity', show: 'all' }),
+      q('railView'),
+      // Another build's value reads as the default; the other fields keep theirs.
+      ev('parse', {
+        version: 1,
+        view: { projectSort: 'activity', chatSort: 'later', show: 'unread', extra: 1 }
+      }),
+      q('railView'),
+      ev('parse', { version: 1, view: { projectSort: 'manual', show: 3 } }),
+      ev('parse', { version: 1, view: 'name' }),
+      q('compareNames', 'chat 2', 'chat 10'),
+      q('compareNames', 'Alpha', 'alpha'),
+      q('compareNames', 'v01', 'v1'),
+      q('compareNames', 'web', 'web-2'),
+      q('compareNames', 'my app', 'my_app'),
+      q('compareNames', 'a1b', 'a01c'),
+      q('compareNames', '', 'a'),
+      q('sortProjectIds', named, 'manual'),
+      q('sortProjectIds', named, 'activity'),
+      q('sortProjectIds', named, 'name'),
+      // Pinned and Archived keep their order; folders and the rest sort.
+      ev('applyPlan', 'pin', 'p', titled, 'c4', true),
+      op({ op: 'addFolder', id: 'f', projectId: 'p', name: 'F', after: null, before: null }),
+      op({ op: 'fileChat', id: 'c1', folderId: 'f' }),
+      op({ op: 'fileChat', id: 'c5', folderId: 'f' }),
+      ev('applyPlan', 'move', 'p', titled, 'c3', -1),
+      q('sortChatLayout', 'p', titled, 'activity'),
+      q('sortChatLayout', 'p', titled, 'created'),
+      q('sortChatLayout', 'p', titled, 'name'),
+      q('holdOrder', ['a', 'b', 'c'], ['c', 'a', 'b']),
+      q('holdOrder', ['a', 'b', 'c'], ['n', 'c', 'm', 'b']),
+      q('holdOrder', [], ['x', 'y']),
+      q(
+        'matchShow',
+        'needs-you',
+        [
+          { id: 'a', state: 'needs-you' },
+          { id: 'b', state: 'running' },
+          { id: 'c', state: 'done' },
+          { id: 'd', state: 'idle' }
+        ],
+        'd'
+      ),
+      q('matchShow', 'running', [{ id: 'a', state: 'idle' }], null),
+      q('matchShow', 'unread', [{ id: 'a', state: 'done' }], null),
+      q('matchShow', 'all', [{ id: 'a', state: 'done' }], null)
+    ]
+  },
+  {
     name: 'reserved_and_odd_ids',
     steps: [
       // A display name may be `__proto__`; only ids are reserved.
@@ -572,7 +665,8 @@ export const sidebarLayoutRecorder: StoreRecorder = {
     'src/renderer/lib/sidebar-layout/ops.ts',
     'src/renderer/lib/sidebar-layout/order-key.ts',
     'src/renderer/lib/sidebar-layout/parse.ts',
-    'src/renderer/lib/sidebar-layout/view.ts'
+    'src/renderer/lib/sidebar-layout/view.ts',
+    'src/renderer/lib/sidebar-layout/view-options.ts'
   ],
   reset() {
     layout.current = emptySidebarLayout()
@@ -685,6 +779,28 @@ export const sidebarLayoutRecorder: StoreRecorder = {
         return arrangementFromGroups(
           args[0] as Parameters<typeof arrangementFromGroups>[0],
           args[1] as string[]
+        )
+      case 'railView':
+        return railView(layout.current)
+      case 'compareNames':
+        return compareNames(args[0] as string, args[1] as string)
+      case 'sortProjectIds':
+        return sortProjectIds(args[0] as SortableProject[], args[1] as SidebarProjectSort)
+      case 'sortChatLayout': {
+        const list = args[1] as (SidebarChat & SortableChat)[]
+        return sortChatLayout(
+          layoutSidebarChats(layout.current, args[0] as string, list),
+          args[2] as SidebarChatSort,
+          list
+        )
+      }
+      case 'holdOrder':
+        return holdOrder(args[0] as string[], args[1] as string[])
+      case 'matchShow':
+        return matchRailShow(
+          args[0] as SidebarShow,
+          args[1] as Parameters<typeof matchRailShow>[1],
+          args[2] as string | null
         )
       case 'dropBounds':
         return chatDropBounds(layout.current, args[0] as SidebarChat[], args[1] as number)

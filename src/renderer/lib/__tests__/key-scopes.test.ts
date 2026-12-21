@@ -45,7 +45,8 @@ const DECLARED_SCOPES: Record<keyof typeof PersistenceKeys, KeyScope> = {
   activeProject: 'device',
   workspace: 'device',
   shellLayout: 'device',
-  sidebarLayout: 'sharedCas'
+  sidebarLayout: 'sharedCas',
+  projectCustomIcon: 'sharedLww'
 }
 
 /** The logical key an entry stands for; parametrized entries get sample ids. */
@@ -87,15 +88,30 @@ describe('PersistenceKeys', () => {
   it('keeps every shared row of KEY_SCOPES backed by a PersistenceKeys entry', () => {
     const declared = new Set(entries.map(([, entry]) => resolve(entry)))
     for (const key of [...KEY_SCOPES.sharedLww, ...KEY_SCOPES.sharedCas]) {
-      expect(declared.has(key), key).toBe(true)
+      // A family row is backed by an entry under its prefix.
+      const backed = key.endsWith('/*')
+        ? [...declared].some((k) => k.startsWith(key.slice(0, -1)))
+        : declared.has(key)
+      expect(backed, key).toBe(true)
     }
   })
 })
 
 describe('scopeOf', () => {
   it('classifies every shared-lww key', () => {
-    for (const key of KEY_SCOPES.sharedLww) expect(scopeOf(key), key).toBe('sharedLww')
-    expect([...KEY_SCOPES.sharedLww]).toHaveLength(9)
+    for (const key of KEY_SCOPES.sharedLww) {
+      expect(scopeOf(key.replace(/\*$/, 'p1')), key).toBe('sharedLww')
+    }
+    expect([...KEY_SCOPES.sharedLww]).toHaveLength(10)
+  })
+
+  it('classifies every key of a family row, and not the bare prefix', () => {
+    expect(scopeOf(PersistenceKeys.projectCustomIcon('p1'))).toBe('sharedLww')
+    expect(scopedKey(PersistenceKeys.projectCustomIcon('p1'), 'dev-1')).toBe(
+      'shared/lww/project-icons/p1'
+    )
+    expect(scopeOf('project-icons/')).toBe('device')
+    expect(scopeOf('project-icons')).toBe('device')
   })
 
   it('classifies ssh/profiles and sidebar/layout as shared-cas', () => {

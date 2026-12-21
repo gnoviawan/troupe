@@ -347,10 +347,6 @@ async fn start_claimed_prompt(
         }) as PromptAcceptHook
     });
 
-    // Issue #1727: the claim serializes prompts of this session, so an unset
-    // title here means this prompt is the one that derives it.
-    let was_untitled = !ephemeral && relay.index_title_unset(&session_id.0);
-
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
         .await
@@ -367,9 +363,10 @@ async fn start_claimed_prompt(
             );
         }
         // Also after a failed flush: the writer may have applied the prompt
-        // before the failure (e.g. only the index write failed), and the
-        // check below publishes only when this prompt's derived title is set.
-        relay.notify_prompt_title(&session_id.0, was_untitled);
+        // before the failure (e.g. only the index write failed). Every chat
+        // list refetches the index: its activity time moved (and the first
+        // prompt titled it).
+        relay.notify_prompt_recorded(&session_id.0);
     }
     Ok(RunningPrompt { started, claim })
 }

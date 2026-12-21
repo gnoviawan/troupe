@@ -478,6 +478,10 @@ fn stash_menu(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El>, in_
         let ops = Menu::new(sub.clone())
             .width(176.0)
             .open(s.overlays.is_open(&sub))
+            .on_close({
+                let sub = sub.clone();
+                move |s: &mut State| s.close(&sub)
+            })
             .item(op("Apply", "ClipboardPaste", StashOp::Apply))
             .item(op("Pop", "ArchiveRestore", StashOp::Pop))
             .separator()

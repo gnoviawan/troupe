@@ -6830,6 +6830,7 @@ dependencies = [
  "troupe-editor",
  "troupe-fuzzy",
  "troupe-term",
+ "unicode-segmentation",
  "wasm-bindgen",
  "web-sys",
  "wgpu",
