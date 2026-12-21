@@ -13,7 +13,7 @@ use theme::icons as i;
 use super::view::{AgentChoice, Hooks, Place, Spec};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::overlay::{Menu, MenuItem, Placement};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 pub type OnSwitch<S> = Rc<dyn Fn(&mut S, SwitchAct, &mut Tx)>;
 
@@ -82,9 +82,9 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
             .my(-4.0)
             .pl(4.0)
             .pr(6.0)
-            .radius(10.0)
+            .radius(8.0)
             .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 14.0))
-            .child(text(label.to_owned()).font(sans(15.0, 400.0, 24.0)).color(ink).single_line().truncate().min_w(0.0));
+            .child(text(label.to_owned()).font(TEXT_TOUCH).color(ink).single_line().truncate().min_w(0.0));
         if phone_sheet(spec) {
             let switch = hooks.switch.clone();
             return chip.on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
@@ -96,7 +96,7 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
     }
     chip = chip
         .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 12.0))
-        .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate().min_w(0.0));
+        .child(text(label.to_owned()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0));
     if !armed {
         chip = chip.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground));
     }

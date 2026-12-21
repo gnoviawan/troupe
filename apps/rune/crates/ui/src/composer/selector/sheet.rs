@@ -26,7 +26,7 @@ use theme::icons as i;
 use super::setup::{busy_block, install_state, sign_in_actions, status_actions};
 use super::{SelectorAct, SelectorHooks, SelectorSpec, SetupView};
 use crate::composer::controls::{Risk, chip_label, mode_kind};
-use crate::type_::sans;
+use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TITLE_LG};
 use crate::{Button, ButtonSize, ButtonVariant, Spinner, Switch, SwitchSize, skeleton};
 
 /// Past this many models the root shows its search field even for one agent.
@@ -179,7 +179,7 @@ impl Row {
         let c = &t.colors;
         let mut lines = col().grow(1.0).min_w(0.0).child(self.title);
         if let Some(sub) = self.subtitle.filter(|s| !s.is_empty()) {
-            lines = lines.child(text(sub).font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground).wrap());
+            lines = lines.child(text(sub).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
         }
         let mut main = row()
             .key(self.key)
@@ -208,7 +208,13 @@ impl Row {
         if let Some(press) = press {
             main = main.role("button").disabled(self.disabled);
             if !self.disabled {
-                main = main.hover(c.foreground.alpha(0.04)).on_press(press);
+                // A sheet row: the popover's 6 % hover, 10 % under a press, the focus ring.
+                main = main
+                    .hover(c.foreground.alpha(0.06))
+                    .press(c.foreground.alpha(0.1))
+                    .focusable(true)
+                    .focus_ring(2.0, -2.0, c.focus_ring)
+                    .on_press(press);
             }
         }
         if self.disabled {
@@ -223,12 +229,12 @@ impl Row {
 }
 
 fn title_text(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(15.0, 400.0, 20.0)).color(t.colors.foreground).single_line().truncate()
+    text(words.to_owned()).font(TEXT_TOUCH).color(t.colors.foreground).single_line().truncate()
 }
 
 fn value_text(t: &Tokens, words: impl Into<String>, ink: rune::Color) -> El {
     let _ = t;
-    text(words.into()).font(sans(15.0, 400.0, 20.0)).color(ink).single_line()
+    text(words.into()).font(TEXT_TOUCH).color(ink).single_line()
 }
 
 /// `SheetGroup`: a rounded muted card with an optional label above it, rows split by a hairline
@@ -247,14 +253,14 @@ fn group(t: &Tokens, label: Option<String>, rows: Vec<El>) -> El {
         Some(label) => col()
             .w_full()
             .gap(6.0)
-            .child(row().px(14.0).child(text(label).font(sans(13.0, 500.0, 18.0)).color(c.muted_foreground).role("heading")))
+            .child(row().px(14.0).child(text(label).font(TEXT_TOUCH_MEDIUM).color(c.muted_foreground).role("heading")))
             .child(card),
         None => card,
     }
 }
 
 fn hint(t: &Tokens, words: String) -> El {
-    row().w_full().px(12.0).child(text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap())
+    row().w_full().px(12.0).child(text(words).font(TEXT_TOUCH).color(t.colors.muted_foreground).wrap())
 }
 
 fn message(t: &Tokens, title: &str, detail: Option<&str>) -> El {
@@ -266,9 +272,9 @@ fn message(t: &Tokens, title: &str, detail: Option<&str>) -> El {
         .gap(4.0)
         .px(16.0)
         .py(20.0)
-        .child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).wrap());
+        .child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).wrap());
     if let Some(d) = detail.filter(|d| !d.is_empty()) {
-        e = e.child(text(d.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).wrap());
+        e = e.child(text(d.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
     }
     e
 }
@@ -284,7 +290,7 @@ fn search_field<S: 'static>(
     on_change: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let c = &t.colors;
-    let input = text_input(edit, sans(16.0, 400.0, 20.0))
+    let input = text_input(edit, TEXT_BASE)
         .key(key.to_owned())
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
@@ -298,7 +304,7 @@ fn search_field<S: 'static>(
         .px(12.0)
         .gap(8.0)
         .items_center()
-        .radius(10.0)
+        .radius(8.0)
         .fill(c.muted)
         .child(icon(&i::SEARCH, 16.0).color(c.muted_foreground).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).child(input))
@@ -338,7 +344,7 @@ fn root_view<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &Sheet
     if let Some(view_tab) = &p.view_tab {
         let title = col()
             .min_w(0.0)
-            .child(text("Provider").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text("Provider").font(TEXT_TOUCH).color(c.muted_foreground))
             .child(title_text(t, &view_tab.name));
         let mut r = Row::new(t, format!("{KEY}-provider"), format!("Provider, {}", view_tab.name));
         r.title = title;
@@ -494,7 +500,7 @@ fn list_loading(t: &Tokens, title: &str) -> El {
         .gap(8.0)
         .items_end()
         .child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false))
-        .child(text(title.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground));
+        .child(text(title.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground));
     let rows = (0..4)
         .map(|n| {
             let (a, b) = if n % 2 == 1 { (80.0, 160.0) } else { (112.0, 192.0) };
@@ -533,26 +539,16 @@ fn list_failed<S: 'static>(
         .pb(16.0)
         .radius(12.0)
         .fill(c.muted)
-        .child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).wrap());
+        .child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).wrap());
     if let Some(d) = detail.filter(|d| !d.is_empty()) {
-        card = card.child(text(d.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).wrap());
+        card = card.child(text(d.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
     }
     if !actions.is_empty() {
         let mut bar = row().mt(12.0).gap(8.0).items_center().justify_center();
         for (key, label, raised, act) in actions {
-            let mut b = row()
-                .key(format!("{KEY}-failed-{key}"))
-                .role("button")
-                .label(label.clone())
-                .disabled(disabled)
-                .h(44.0)
-                .px(16.0)
-                .items_center()
-                .radius(10.0)
-                .child(text(label).font(sans(15.0, 500.0, 20.0)).color(if raised { c.foreground } else { c.muted_foreground }));
-            if raised {
-                b = crate::paint::shadows(b.fill(c.popover), &t.shadows.shadow_control);
-            }
+            // The raised action is the outlined button, the other a ghost (`Button` touch size).
+            let variant = if raised { ButtonVariant::Outline } else { ButtonVariant::Ghost };
+            let mut b = Button::new(label).variant(variant).size(ButtonSize::Touch).disabled(disabled).build(t).key(format!("{KEY}-failed-{key}"));
             if !disabled {
                 b = b.on_press(send(hooks, act));
             }
@@ -723,7 +719,7 @@ fn options_card<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &Sh
             ChoiceSection::Toggle { id, option_id, label, checked } => {
                 let toggle = SheetAct::Selector(SelectorAct::ToggleOption { option_id, checked: !checked });
                 let mut r = Row::new(t, format!("{KEY}-option-{id}"), label.clone());
-                r.value = Some(Switch::new(checked).size(SwitchSize::Ios).disabled(disabled).label(label).build(t));
+                r.value = Some(Switch::new(checked).size(SwitchSize::Ios).disabled(disabled).decorative().build(t));
                 r.disabled = disabled;
                 r.build(t, Some(send(hooks, toggle)), None).checked(checked)
             }
@@ -834,7 +830,7 @@ fn usage_card<S: 'static>(t: &'static Tokens, card: &UsageCard, hooks: &SheetHoo
         let mut title = col().min_w(0.0).child(title_text(t, "Context")).child(bar);
         let failed = card.compact.is_some_and(|k| k.phase == CompactPhase::Failed);
         if failed {
-            title = title.child(text("Compact didn't finish").key(format!("{KEY}-compact-failed")).font(sans(13.0, 400.0, 18.0)).color(c.destructive).mt(4.0));
+            title = title.child(text("Compact didn't finish").key(format!("{KEY}-compact-failed")).font(TEXT_TOUCH).color(c.destructive).mt(4.0));
         }
         let mut r = Row::new(t, format!("{KEY}-usage-context"), format!("Context, {percent}%"));
         r.title = title;
@@ -848,24 +844,20 @@ fn usage_card<S: 'static>(t: &'static Tokens, card: &UsageCard, hooks: &SheetHoo
 /// The Context row's Compact button: "Compacting…" while the request is pending; off while a
 /// turn runs or the chat is not connected.
 fn compact_button<S: 'static>(t: &'static Tokens, compact: CompactView, hooks: &SheetHooks<S>) -> El {
-    let c = &t.colors;
     let pending = compact.phase == CompactPhase::Pending;
     let off = pending || compact.blocked;
     let label = if pending { "Compacting…" } else { "Compact" };
-    let mut b = row()
-        .key(format!("{KEY}-compact"))
-        .role("button")
-        .label(label)
+    // `Button` secondary at the touch size: the 44 px phone floor with its own press.
+    let mut b = Button::new(label)
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Touch)
         .disabled(off)
+        .build(t)
+        .key(format!("{KEY}-compact"))
         .my(8.0)
-        .mr(12.0)
-        .px(12.0)
-        .py(8.0)
-        .radius(999.0)
-        .fill(c.foreground.alpha(0.08))
-        .child(text(label).font(sans(14.0, 500.0, 20.0)).color(if off { c.disabled_foreground } else { c.foreground }).single_line());
+        .mr(12.0);
     if !off {
-        b = b.hover(c.foreground.alpha(0.14)).on_press(send(hooks, SheetAct::Compact));
+        b = b.on_press(send(hooks, SheetAct::Compact));
     }
     b
 }
@@ -885,9 +877,9 @@ fn setup_screen<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, setup: &Se
             .pt(12.0)
             .pb(8.0)
             .child(row().size(56.0, 56.0).mb(8.0).center().radius(16.0).fill(c.foreground.alpha(0.08)).child((spec.glyph)(&setup.tab, 32.0)))
-            .child(text(title).font(sans(18.0, 600.0, 26.0)).color(c.foreground).role("heading"));
+            .child(text(title).font(TITLE_LG).color(c.foreground).role("heading"));
         if let Some(d) = detail.filter(|d| !d.is_empty()) {
-            h = h.child(text(d).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
+            h = h.child(text(d).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
         }
         h
     };
@@ -898,7 +890,7 @@ fn setup_screen<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, setup: &Se
         }
         b
     };
-    let note = |words: String| row().w_full().justify_center().child(text(words).font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground).wrap());
+    let note = |words: String| row().w_full().justify_center().child(text(words).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
     let (hero_el, actions) = match &setup.phase {
         SetupPhase::Confirm => {
             let mut a = col().w_full().gap(8.0).child(button(format!("Set up {name}"), "start", !disabled && setup.command.is_some(), Some(SelectorAct::SetupStart)));

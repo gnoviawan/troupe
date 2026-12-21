@@ -37,7 +37,7 @@ Scope: the session status pills move from a row above the composer to a vertical
 - Deleted files stay static rows: `openChangedFile` reads the file from disk, so a deleted file has nothing to open.
 - Not built, no data for it: "from <old name>" for renames, "Binary", a conflict mark, a failed mark for Background (no exit code), and the muted count while Git status reloads (no refetch flag).
 - Popover open time: every Radix popover in the app opens in 150ms, not the 250ms that `index.css` and `motion.md` describe. Tailwind's `animate-in` utility sets `animation-duration` and wins over the layered `[data-radix-popper-content-wrapper] > *` rule. This is app-wide and is not changed here.
-- Design canvas: `design-system/src/previews/status-rail.tsx` shows the rail in a chat frame and the segment states.
+- Design canvas: the canvas now shows only foundations and `components/ui` primitives, so the status rail has no preview there. The last one, `design-system/src/previews/status-rail.tsx`, is in git history.
 
 ## What exists today
 

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::ConfirmVariant;
 use ui::settings::{card, described, notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -170,9 +170,9 @@ fn preapprovals(
                 .min_w(0.0)
                 .gap(4.0)
                 .flex_wrap()
-                .child(text(p.action.label()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
-                .child(text("on").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-                .child(text(p.origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap());
+                .child(text(p.action.label()).font(TEXT_XS).color(c.foreground))
+                .child(text("on").font(TEXT_XS).color(c.muted_foreground))
+                .child(text(p.origin.clone()).font(MONO_XS).color(c.foreground).wrap());
             Entry {
                 key: format!("{}|{}", p.action.as_str(), p.origin),
                 words,
@@ -289,7 +289,7 @@ pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
     if let Some(error) = scope.error(SWITCH) {
         signin.push(pv::failure(t, "browser-switch-error", error));
     }
-    signin.push(text("Changes on this page save as you make them.").key("footnote").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground));
+    signin.push(text("Changes on this page save as you make them.").key("footnote").font(TEXT_XS).color(t.colors.muted_foreground));
     out.push(described(t, "browser-signin", "Sign-in", "", vec![], signin));
     let c = &t.colors;
     let allow = policy
@@ -297,7 +297,7 @@ pub fn project_page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
         .iter()
         .map(|origin| Entry {
             key: origin.clone(),
-            words: text(origin.clone()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate(),
+            words: text(origin.clone()).font(MONO_XS).color(c.foreground).single_line().truncate(),
             remove_label: format!("Remove {origin}"),
             remove: json!({ "op": "remove_origin", "origin": origin }),
         })

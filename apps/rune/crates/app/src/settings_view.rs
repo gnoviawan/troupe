@@ -8,7 +8,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::pages::{self, APP_PAGES, Owner, PROJECT_PAGES, Page};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::project_settings::{LEAVE, PROJECT};
@@ -357,7 +357,7 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
         .child(icon(glyph(glyph_name), 14.0).color(ink).a11y_hidden())
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -366,7 +366,7 @@ fn rail_item(t: &Tokens, key: String, label: &str, glyph_name: &str, active: boo
     if active {
         r = r.fill(c.foreground.alpha(0.1));
     } else {
-        r = r.hover(c.foreground.alpha(0.04));
+        r = r.hover(c.row_hover).press(c.foreground.alpha(0.06));
     }
     r
 }
@@ -427,7 +427,7 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                         .px(8.0)
                         .pt(16.0)
                         .pb(4.0)
-                        .child(text(group).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(text(group).font(TEXT_XS).color(c.muted_foreground)),
                 );
             }
             last_group = page.group;
@@ -455,8 +455,8 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(w.title()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
-                .child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate()),
+                .child(text(w.title()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate())
+                .child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate()),
         );
     }
     col()
@@ -515,7 +515,7 @@ fn computer_picker(s: &State, t: &'static Tokens, compact: bool) -> Option<El> {
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text("Computer").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(text("Computer").font(TEXT_XS).color(c.muted_foreground)),
         )
         .children(rows);
     Some(list)
@@ -552,9 +552,9 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
-    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).truncate());
+    let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(TEXT_SM_SEMIBOLD).color(c.foreground).truncate());
     if let Some(subtitle) = subtitle(s, w) {
-        title = title.child(text(subtitle).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        title = title.child(text(subtitle).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     col()
         .key("settings-phone-bar")

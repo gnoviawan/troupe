@@ -22,7 +22,7 @@ use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::{Dialog, ToastKind};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -736,12 +736,12 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Screenshots").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text("Screenshots").font(TEXT_XS).color(c.muted_foreground))
                 .child(add),
         )
         .child(
             text("Screenshots stay on this device — nothing is uploaded. Copy each image and paste it into the GitHub issue.")
-                .font(sans(11.0, 400.0, 14.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full(),
@@ -757,7 +757,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
                 .items_center()
                 .child(
                     text(name.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.foreground)
                         .grow(1.0),
                 )
@@ -796,7 +796,7 @@ fn screenshots(s: &State, t: &'static Tokens, busy: bool) -> El {
 
 fn caption(t: &Tokens, words: &str) -> El {
     text(words.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
 }
 
@@ -841,7 +841,7 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
@@ -864,7 +864,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let b = &s.bug;
     let busy = b.submitting || b.drafting;
     let input = |edit: &TextEdit, name: &str, placeholder: &str| {
-        text_input(edit, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
+        text_input(edit, if phone || ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
             .label(name.to_owned())
             .placeholder(placeholder.to_owned(), c.muted_foreground)
             .color(c.foreground)
@@ -914,11 +914,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         .items_center()
         .justify_between()
         .fill(c.secondary.alpha(0.3))
-        .hover(c.secondary.alpha(0.6))
+        .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+        .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
         .border(1.0, c.border)
         .child(
             text("Preview — the exact markdown sent to GitHub")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(icon(glyph(chevron), 14.0).color(c.muted_foreground))
@@ -947,7 +948,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         if b.collect == Collect::Unavailable {
             body = body.child(
                 text("Host diagnostics could not be collected — environment fields show as \"unavailable\". The report still works.")
-                    .font(sans(11.0, 400.0, 14.0))
+                    .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
                     .w_full(),
@@ -967,7 +968,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .border(1.0, c.border)
                 .child(
                     text(preview)
-                        .font(mono(11.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
@@ -980,7 +981,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(problem) = b.field_error {
         body = body.child(
             text(problem)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive),
         );
     }

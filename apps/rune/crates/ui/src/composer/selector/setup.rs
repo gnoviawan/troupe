@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::rows::{agent_glyph, list_message, tab_icon_data};
 use crate::agent_icon::AgentIcons;
 use super::{SelectorAct, SelectorHooks, SetupView, SignInView};
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
 pub(super) fn busy_block<S: 'static>(
@@ -63,7 +63,7 @@ pub(super) fn busy_block<S: 'static>(
                 .child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false))
                 .child(
                     text(status)
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .grow(1.0)
@@ -138,14 +138,14 @@ pub(super) fn status_actions<S: 'static>(
     if compact {
         let mut msg = col().w_full().gap(2.0).px(8.0).pt(6.0).child(
             text(title)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
         if let Some(d) = detail.filter(|s| !s.is_empty()) {
             msg = msg.child(
                 text(d.to_owned())
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .wrap(),
             );
@@ -264,7 +264,7 @@ pub(super) fn sign_in_actions<S: 'static>(
         let on = hooks.act.clone();
         let cid = sign.config_id.clone();
         let mid = method.id.clone();
-        let input = text_input(sign.api_key_edit, sans(12.0, 400.0, 16.0))
+        let input = text_input(sign.api_key_edit, TEXT_XS)
             .key(format!("{key}-apikey-{}", method.id))
             .label("API key")
             .placeholder("API key", c.muted_foreground)
@@ -309,7 +309,7 @@ pub(super) fn sign_in_actions<S: 'static>(
         let on = hooks.act.clone();
         let cid = sign.config_id.clone();
         let mid = gw.id.clone();
-        let url_input = text_input(sign.gateway_url_edit, sans(12.0, 400.0, 16.0))
+        let url_input = text_input(sign.gateway_url_edit, TEXT_XS)
             .key(format!("{key}-gw-url"))
             .label("Gateway base URL")
             .placeholder("Gateway base URL", c.muted_foreground)
@@ -322,7 +322,7 @@ pub(super) fn sign_in_actions<S: 'static>(
             .fill(c.input)
             .border(0.5, c.border)
             .on_edit_menu(rune::edit_access(move |s: &mut S| url_access(s)));
-        let key_input = text_input(sign.gateway_key_edit, sans(12.0, 400.0, 16.0))
+        let key_input = text_input(sign.gateway_key_edit, TEXT_XS)
             .key(format!("{key}-gw-key"))
             .label("Gateway API key")
             .placeholder("API key (optional)", c.muted_foreground)
@@ -373,7 +373,7 @@ pub(super) fn sign_in_actions<S: 'static>(
         let cid = sign.config_id.clone();
         if sign.factory_open {
             let edit_access = hooks.factory_key_edit.clone();
-            let input = text_input(sign.factory_key_edit, sans(12.0, 400.0, 16.0))
+            let input = text_input(sign.factory_key_edit, TEXT_XS)
                 .key(format!("{key}-factory-key"))
                 .label("Factory API key")
                 .placeholder("Factory API key", c.muted_foreground)
@@ -412,7 +412,7 @@ pub(super) fn sign_in_actions<S: 'static>(
                     .key(format!("{key}-factory-form"))
                     .w_full()
                     .gap(6.0)
-                    .child(text("Factory API key").font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+                    .child(text("Factory API key").font(TEXT_XS).color(c.foreground))
                     .child(input)
                     .child(row().gap(8.0).child(save).child(cancel)),
             );
@@ -469,7 +469,7 @@ pub(super) fn sign_in_actions<S: 'static>(
 fn note(t: &Tokens, copy: String) -> El {
     row().w_full().px(12.0).justify_center().child(
         text(copy)
-            .font(sans(11.0, 400.0, 15.0))
+            .font(TEXT_XS)
             .color(t.colors.muted_foreground)
             .wrap(),
     )
@@ -501,7 +501,7 @@ pub(super) fn setup_view<S: 'static>(
         .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(
             text("Back to agents")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .on_press(move |s: &mut S, tx: &mut Tx| on_back(s, SelectorAct::SetupBack, tx));
@@ -525,13 +525,13 @@ pub(super) fn setup_view<S: 'static>(
             )
             .child(
                 text(title)
-                    .font(sans(14.0, 500.0, 18.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(c.foreground),
             );
         if let Some(d) = detail.filter(|s| !s.is_empty()) {
             h = h.child(
                 text(d)
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .wrap(),
             );

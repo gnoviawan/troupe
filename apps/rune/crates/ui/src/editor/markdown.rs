@@ -11,7 +11,8 @@ use troupe_editor::{Command, Selection};
 
 use super::{Editors, HtmlMode};
 use super::view::{Get, Lens, Lines, PreviewHost, line_row};
-use crate::type_::sans;
+use crate::base::diff_stat_counts::tabular;
+use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, sans};
 use model::editor::markdown::{self as md, Block, Kind};
 
 /// The document column's widest measure and its side padding.
@@ -239,10 +240,10 @@ fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, sh
     let mut crumbs = row().gap(6.0).items_center().min_w(0.0);
     if let Some(folder) = parts.pop() {
         crumbs = crumbs
-            .child(text(folder.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7)))
+            .child(text(folder.to_owned()).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)))
             .child(rune::icon(&theme::icons::CHEVRON_RIGHT, 12.0).color(c.muted_foreground.alpha(0.7)));
     }
-    crumbs = crumbs.child(text(name).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+    crumbs = crumbs.child(text(name).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
     if let Some(stats) = stats {
         crumbs = crumbs
             .child(el().key(format!("editor-doc-stats-dot-{path}")).w(3.0).h(3.0).radius(1.5).fill(c.muted_foreground.alpha(0.4)).a11y_hidden())
@@ -250,7 +251,7 @@ fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, sh
                 text(stats)
                     .key(format!("editor-doc-stats-{path}"))
                     // `tabular-nums`: React's stats label sets `'tnum' 1`.
-                    .font(sans(12.0, 400.0, 16.0).features("'cv02' 1, 'cv11' 1, 'ss01' 1, 'ss03' 1, 'tnum' 1"))
+                    .font(tabular(TEXT_XS))
                     .color(c.muted_foreground.alpha(0.7)),
             );
     }
@@ -308,15 +309,20 @@ fn save_button<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, shell:
             "No unsaved changes".to_owned()
         })
         .child(rune::icon(&theme::icons::SAVE, 12.0).color(ink).a11y_hidden())
-        .child(text("Save").font(sans(15.0, 400.0, 20.0)).color(ink));
+        .child(text("Save").font(TEXT_TOUCH).color(ink));
     if enabled {
+        // The ghost button's wash (`secondary` is the card's own fill in dark themes), and a
+        // press on top, since a finger has no hover. Not `ui::Button`: its touch label is 14/500,
+        // where this phone label keeps the touch ramp (TEXT_TOUCH).
         button = button
-            .hover(c.secondary)
+            .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
+            .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .on_press(move |s: &mut S| lens(s).save(&saved));
     } else {
-        button = button.opacity(0.6).focusable(false);
+        // The ghost's disabled opacity.
+        button = button.opacity(0.5).focusable(false);
     }
     button
 }
@@ -561,7 +567,7 @@ fn icon_switch<S: 'static>(t: &'static Tokens, path: &str, items: &[Segment], ac
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .child(rune::icon(glyph, 12.0).color(ink).a11y_hidden())
-            .child(text((*name).to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink));
+            .child(text((*name).to_owned()).font(TEXT_XS_MEDIUM).color(ink));
         let pick = on_pick.clone();
         seg = seg.on_press(move |s: &mut S| pick(s, i));
         if on {

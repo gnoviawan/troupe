@@ -7,7 +7,7 @@ use theme::icons as i;
 
 use super::view::field;
 use super::{Editors, Field, FindBar};
-use crate::type_::mono;
+use crate::type_::{MONO_XS, TEXT_XS_MEDIUM};
 
 type Lens<S> = fn(&mut S) -> &mut Editors;
 
@@ -19,7 +19,7 @@ fn panel(t: &Tokens, key: String) -> El {
         .gap(4.0)
         .px(6.0)
         .py(6.0)
-        .radius(10.0)
+        .radius(12.0)
         .fill(c.popover)
         .border(1.0, c.border)
 }
@@ -34,8 +34,11 @@ fn button<S: 'static>(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: 
         .h(24.0)
         .center()
         .radius(6.0)
-        .child(rune::icon(glyph, 14.0).color(if on { c.foreground } else { c.muted_foreground }))
+        .child(rune::icon(glyph, 14.0).color(if on { c.foreground } else { c.muted_foreground }).group_color(c.foreground))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| f(s, tx));
+    // The bar is a popover surface: its washes (`MENU_HIGHLIGHT`, a press one step on), the
+    // glyph lighting to `foreground`, and the shared 2 px focus ring.
+    b = popover_press(t, b).hover_group();
     if on {
         b = b.fill(c.foreground.alpha(0.1));
     }
@@ -44,7 +47,7 @@ fn button<S: 'static>(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: 
 
 fn text_button<S: 'static>(t: &Tokens, label: &str, key: String, f: impl Fn(&mut S) + 'static) -> El {
     let c = &t.colors;
-    row()
+    let b = row()
         .key(key)
         .role("button")
         .label(label.to_owned())
@@ -52,8 +55,18 @@ fn text_button<S: 'static>(t: &Tokens, label: &str, key: String, f: impl Fn(&mut
         .px(8.0)
         .center()
         .radius(6.0)
-        .child(text(label.to_owned()).font(crate::type_::sans(12.0, 500.0, 16.0)).color(c.foreground))
-        .on_press(move |s: &mut S| f(s))
+        .child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
+        .on_press(move |s: &mut S| f(s));
+    popover_press(t, b)
+}
+
+/// A find-bar control's answer to the pointer and the keyboard, on the bar's popover fill.
+fn popover_press(t: &Tokens, b: El) -> El {
+    let c = &t.colors;
+    b.hover(c.foreground.alpha(crate::overlay::menu::MENU_HIGHLIGHT))
+        .press(c.foreground.alpha(0.04))
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
 }
 
 /// "n of m", "1000+", "No results", or nothing before a query.
@@ -100,7 +113,7 @@ pub fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, doc: &mode
             }
         }))
         .child(field(t, lens, path, &bar.query, Field::Query, "Find", 180.0))
-        .child(text(count(bar, doc)).font(mono(11.0, 400.0, 16.0)).color(c.muted_foreground).min_w(64.0).px(4.0))
+        .child(text(count(bar, doc)).font(MONO_XS).color(c.muted_foreground).min_w(64.0).px(4.0))
         .child(button(t, &i::CASE_SENSITIVE, "Match case", p("case"), bar.case_sensitive, toggle(|b| &mut b.case_sensitive)))
         .child(button(t, &i::WHOLE_WORD, "Match whole word", p("word"), bar.whole_word, toggle(|b| &mut b.whole_word)))
         .child(button(t, &i::REGEX, "Use regular expression", p("regex"), bar.regex, toggle(|b| &mut b.regex)))

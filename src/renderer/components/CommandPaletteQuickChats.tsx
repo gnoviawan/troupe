@@ -56,7 +56,7 @@ export function CommandPaletteQuickChats({
               onDone()
               openNoProjectHistoryChat(entry.id, 'quick', 'palette.quick-chats')
             }}
-            className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 data-[selected='true']:bg-foreground/[0.06] data-[selected=true]:text-foreground"
+            className="cursor-pointer gap-2.5 px-2.5 py-2"
           >
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-foreground/[0.03] text-muted-foreground">
               <ChatEntryIcon

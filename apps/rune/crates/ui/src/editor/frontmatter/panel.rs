@@ -9,7 +9,7 @@ use super::super::view::Lens;
 use super::super::Editors;
 use super::{Edit, Entry, File, Value, field_key, parse};
 use crate::base::{Button, ButtonSize, ButtonVariant};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_SEMIBOLD};
 
 fn icon_for(key: &str) -> &'static rune::Icon {
     match key {
@@ -43,7 +43,7 @@ pub fn panel<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, p
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .role("region")
         .label("Properties")
-        .child(text("Properties").font(sans(11.0, 600.0, 16.0)).color(c.muted_foreground))
+        .child(text("Properties").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground))
         .child(list);
     if file.is_some_and(|f| f.adding) {
         body = body.child(add_form(t, lens, path, file));
@@ -71,7 +71,7 @@ fn row_for<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pat
         .gap(8.0)
         .items_center()
         .child(icon(icon_for(&key), 14.0).color(c.muted_foreground))
-        .child(text(key.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).w(96.0));
+        .child(text(key.clone()).font(TEXT_XS).color(c.muted_foreground).w(96.0));
     row_el = row_el.child(value_el(editors, t, lens, path, entry));
     let remove = path.to_owned();
     let label = format!("Remove {key}");
@@ -88,7 +88,7 @@ fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
     let c = &t.colors;
     match &entry.value {
         Value::Nested { display, .. } => text(display.clone())
-            .font(mono(12.0, 400.0, 16.0))
+            .font(MONO_XS)
             .color(c.muted_foreground)
             .key(format!("fm-nested-{path}-{}", entry.key))
             .role("group")
@@ -108,7 +108,7 @@ fn scalar_field<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>
         return el().grow(1.0);
     };
     let (path_e, key_e) = (path.to_owned(), key.to_owned());
-    text_input(edit, sans(13.0, 400.0, 20.0))
+    text_input(edit, if crate::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
         .single_line()
         .align_y(rune::Align::Center)
         .key(field_key(path, key))
@@ -143,7 +143,7 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
         .min_w(0.0)
         .gap(6.0);
     if items.is_empty() {
-        wrap = wrap.child(text("[]").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        wrap = wrap.child(text("[]").font(TEXT_XS).color(c.muted_foreground));
     }
     for (index, item) in items.iter().enumerate() {
         let (path_i, key_i) = (path.to_owned(), key.to_owned());
@@ -158,7 +158,7 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
                 .px(6.0)
                 .h(24.0)
                 .child(icon(&i::LIST, 12.0).color(c.muted_foreground))
-                .child(text(shown).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+                .child(text(shown).font(TEXT_XS).color(c.foreground))
                 .child(
                     Button::icon_only(&i::X, label, ButtonSize::IconXs)
                         .variant(ButtonVariant::Ghost)
@@ -187,7 +187,7 @@ fn add_form<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, file: Opt
             .gap(8.0)
             .items_center()
             .child(
-                text_input(&file.key, sans(13.0, 400.0, 20.0))
+                text_input(&file.key, if crate::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
                     .single_line()
                     .align_y(rune::Align::Center)
                     .key(format!("fm-new-key-{path}"))
@@ -220,7 +220,7 @@ fn add_form<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, file: Opt
             ),
     );
     if let Some(error) = &file.error {
-        form = form.child(text(error.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).key(format!("fm-error-{path}")));
+        form = form.child(text(error.clone()).font(TEXT_XS).color(c.destructive).key(format!("fm-error-{path}")));
     }
     form
 }

@@ -7,7 +7,7 @@ use model::new_project as np;
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Modal;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -22,7 +22,7 @@ fn glyph(name: &str) -> &'static rune::Icon {
 /// `text-base` on touch).
 fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: bool) -> El {
     let c = &t.colors;
-    let font = if phone { sans(16.0, 400.0, 24.0) } else { sans(14.0, 400.0, 20.0) };
+    let font = if phone { TEXT_BASE } else { TEXT_SM };
     let e = text_input(edit, font)
         .single_line()
         .align_y(rune::Align::Center)
@@ -41,7 +41,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, label: &str, phone: boo
 
 /// A field's caption (`block text-xs font-medium text-muted-foreground mb-1`).
 fn caption(t: &Tokens, label: &str) -> El {
-    text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground).mb(4.0)
+    text(label.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground).mb(4.0)
 }
 
 /// The footer's Cancel and confirm: in a row at the end, or stacked full width on a phone.
@@ -70,18 +70,11 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
     let r = &s.rail;
     let ui = &s.new_project;
     let can_create = !r.project_path.text.trim().is_empty() && !r.project_name.text.trim().is_empty();
-    let browse = row()
+    let browse = Button::new("Browse")
+        .variant(ButtonVariant::Outline)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+        .build(t)
         .key("browse")
-        .role("button")
-        .label("Browse")
-        .h(if phone { 44.0 } else { 34.0 })
-        .px(12.0)
-        .items_center()
-        .radius(4.0)
-        .fill(c.secondary)
-        .border(1.0, c.border)
-        .focusable(true)
-        .child(text("Browse").font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0)).color(c.foreground))
         .on_press(|s: &mut State, tx: &mut Tx| s.browse_folder(PickFor::NewProject, tx));
     let path = row()
         .key("root-row")
@@ -103,7 +96,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .on_submit(|s: &mut State, _tx: &mut Tx| s.create_project());
     let existing = s.session.projects.store.projects.iter().map(|p| p.name.as_str());
     let warning = np::name_warning(&r.project_name.text, existing).map(|w| {
-        text(w).key("name-warning").role("status").font(sans(12.0, 400.0, 16.5)).color(c.warning).wrap().w_full().mt(4.0)
+        text(w).key("name-warning").role("status").font(TEXT_XS).color(c.warning).wrap().w_full().mt(4.0)
     });
     let chevron = if ui.advanced { "ChevronDown" } else { "ChevronRight" };
     let advanced = row()
@@ -116,7 +109,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         .min_h(if phone { 44.0 } else { 16.0 })
         .items_center()
         .child(icon(glyph(chevron), if ui.advanced { 12.0 } else { 14.0 }).color(c.muted_foreground))
-        .child(text("Advanced options").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+        .child(text("Advanced options").font(TEXT_XS_MEDIUM).color(c.muted_foreground))
         .on_press(|s: &mut State| s.new_project.advanced = !s.new_project.advanced);
     let mut pops = Vec::new();
     let mut modal = Modal::new(NEW_PROJECT, "Create new project")
@@ -132,7 +125,7 @@ fn new_project(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer:
         let note = text(
             "On the web client, this project is saved on the server. It persists across server restarts when the server is configured with a projects registry file; on a memory-only server it is lost when the server restarts.",
         )
-        .font(sans(12.0, 400.0, 19.5))
+        .font(TEXT_XS_RELAXED)
         .color(c.muted_foreground)
         .wrap()
         .w_full()
@@ -159,12 +152,12 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
     let template = &templates[chosen];
     let full = |e: El| if phone { e.w_full().h(44.0) } else { e.w_full() };
     let select = full(crate::settings_pages::select(s, t, phone, pops, ("new-project-template", "Project template"), &labels, Some(chosen), |s, i| s.pick_template(i)));
-    let small = |label: String| text(label).font(sans(12.0, 400.0, 16.5)).color(c.muted_foreground).wrap().w_full();
+    let small = |label: String| text(label).font(TEXT_XS).color(c.muted_foreground).wrap().w_full();
     let mut template_block = col().key("template").w_full().child(caption(t, "Project template")).child(select).child(small(template.description.clone()).key("template-description").mt(4.0));
     if let Some(vars) = template.env_vars.as_ref().filter(|v| !v.is_empty()) {
         let chips = vars.iter().map(|v| {
             text(format!("{}={}", v.key, v.value))
-                .font(mono(12.0, 400.0, 16.0))
+                .font(MONO_XS)
                 .color(c.secondary_foreground)
                 .px(8.0)
                 .py(2.0)
@@ -181,7 +174,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
                 .radius(4.0)
                 .fill(c.secondary.alpha(0.4))
                 .border(1.0, c.border.alpha(0.6))
-                .child(text("Included Environment Variables:").font(sans(12.0, 600.0, 16.0)).color(c.muted_foreground).mb(6.0))
+                .child(text("Included Environment Variables:").font(TEXT_XS_SEMIBOLD).color(c.muted_foreground).mb(6.0))
                 .child(row().gap(6.0).flex_wrap().children(chips)),
         );
     }
@@ -225,7 +218,7 @@ fn advanced_options(s: &State, t: &'static Tokens, phone: bool, pops: &mut Vec<E
                 .child(toggle)
                 .child(
                     text("Initialize Git repository in this directory")
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                        .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                         .color(c.muted_foreground)
                         .on_press(move |s: &mut State| s.new_project.init_git = !on),
                 ),
@@ -248,26 +241,21 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
     let p = &s.new_project.picker;
     let up = p.up();
     let can_up = up.is_some() && !p.loading;
-    let text_px = if phone { 15.0 } else { 12.0 };
-    let up_button = row()
-        .key("picker-up")
-        .role("button")
-        .label("Go up one directory")
+    let (body_font, path_font) = if phone { (TEXT_TOUCH, mono(15.0, 400.0, 24.0)) } else { (TEXT_XS, MONO_XS) };
+    let up_button = Button::new("Up")
+        .variant(ButtonVariant::Outline)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .icon(glyph("ArrowUp"))
+        .glyph(12.0)
         .disabled(!can_up)
-        .focusable(can_up)
-        .gap(4.0)
-        .px(if phone { 12.0 } else { 8.0 })
-        .h(if phone { 44.0 } else { 24.0 })
-        .items_center()
-        .radius(4.0)
-        .border(1.0, c.border)
-        .child(icon(glyph("ArrowUp"), 12.0).color(if can_up { c.foreground } else { c.muted_foreground.alpha(0.5) }))
-        .child(text("Up").font(sans(text_px, 400.0, 16.0)).color(if can_up { c.foreground } else { c.muted_foreground.alpha(0.5) }));
+        .build(t)
+        .key("picker-up")
+        .label("Go up one directory");
     let up_button = if can_up { up_button.on_press(|s: &mut State| s.folder_picker_up()) } else { up_button };
     let shown = if p.current.is_empty() { "(no path)".to_owned() } else { p.current.clone() };
     let path_box = text(shown)
         .key("picker-path")
-        .font(mono(text_px, 400.0, 16.0))
+        .font(path_font)
         .color(c.muted_foreground)
         .truncate()
         .grow(1.0)
@@ -279,7 +267,7 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
         .border(1.0, c.border);
     let bar = row().key("picker-bar").w_full().gap(8.0).items_center().child(up_button).child(path_box);
     let note = |key: &str, words: String| {
-        row().key(key.to_owned()).w_full().py(32.0).gap(8.0).justify_center().items_center().child(text(words).font(sans(text_px, 400.0, 16.0)).color(c.muted_foreground).wrap())
+        row().key(key.to_owned()).w_full().py(32.0).gap(8.0).justify_center().items_center().child(text(words).font(body_font).color(c.muted_foreground).wrap())
     };
     let listing = if p.loading {
         row()
@@ -290,7 +278,7 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
             .justify_center()
             .items_center()
             .child(ui::Spinner::new().size(16.0).decorative().build(c.muted_foreground, false))
-            .child(text("Listing directory...").font(sans(text_px, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text("Listing directory...").font(body_font).color(c.muted_foreground))
     } else if p.entries.is_empty() {
         note("picker-empty", p.error.clone().unwrap_or_else(|| "No subdirectories in this folder".into()))
     } else {
@@ -309,7 +297,7 @@ fn picker(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut
                 .radius(4.0)
                 .hover(c.secondary.alpha(if ignored { 0.5 } else { 1.0 }))
                 .child(icon(glyph("Folder"), 14.0).color(if ignored { c.muted_foreground.alpha(0.4) } else { c.primary.alpha(0.7) }))
-                .child(text(e.name.clone()).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(if ignored { c.muted_foreground.alpha(0.6) } else { c.foreground }).truncate().grow(1.0).min_w(0.0))
+                .child(text(e.name.clone()).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(if ignored { c.muted_foreground.alpha(0.6) } else { c.foreground }).truncate().grow(1.0).min_w(0.0))
                 .child(icon(glyph("ChevronRight"), 12.0).color(c.muted_foreground.alpha(0.5)))
                 .on_press(move |s: &mut State| s.folder_picker_into(i))
         });

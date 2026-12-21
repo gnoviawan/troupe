@@ -8,7 +8,7 @@ use model::automations::{NodeKind, Port};
 use rune::{Color, El, Icon, col, el, icon, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 
 /// A card's size on the canvas (`ports.ts` `CARD`), and the slots agent and MCP tool cards
 /// hang below it.
@@ -81,7 +81,7 @@ pub fn state_pill(t: &Tokens, state: State) -> El {
         .radius(10.0)
         .items_center()
         .fill(fill)
-        .child(text(state.label()).font(sans(11.0, 500.0, 20.0)).color(ink))
+        .child(text(state.label()).font(TEXT_XS_MEDIUM).color(ink))
 }
 
 /// A step status glyph (`StepGlyph`).
@@ -132,7 +132,7 @@ pub fn card(t: &Tokens, face: Face) -> El {
     };
     let mut title = row().w_full().gap(4.0).items_center().child(
         text(face.title)
-            .font(sans(14.0, 500.0, 20.0))
+            .font(TEXT_SM_MEDIUM)
             .color(c.foreground)
             .truncate()
             .grow(1.0)
@@ -146,7 +146,7 @@ pub fn card(t: &Tokens, face: Face) -> El {
                 .child(icon(glyph("AlertCircle"), 12.0).color(c.destructive))
                 .child(
                     text(face.issues.to_string())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.destructive),
                 ),
         );
@@ -184,7 +184,7 @@ pub fn card(t: &Tokens, face: Face) -> El {
         .child(
             col().grow(1.0).min_w(0.0).child(title).child(
                 text(face.subtitle)
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(if face.problem {
                         c.destructive
                     } else {
@@ -213,13 +213,13 @@ pub fn card(t: &Tokens, face: Face) -> El {
             .fill(c.card)
             .child(
                 text(words)
-                    .font(sans(12.0, 500.0, 20.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             );
         if lp.failed > 0 {
             pill = pill.child(
                 text(format!(" · {} failed", lp.failed))
-                    .font(sans(12.0, 500.0, 20.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.destructive),
             );
         }
@@ -243,14 +243,14 @@ pub fn card(t: &Tokens, face: Face) -> El {
                         .fill(c.card)
                         .child(
                             text(value)
-                                .font(sans(12.0, 600.0, 18.0))
+                                .font(TEXT_XS_SEMIBOLD)
                                 .color(c.foreground)
                                 .truncate(),
                         ),
                 )
                 .child(
                     text(label)
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         );

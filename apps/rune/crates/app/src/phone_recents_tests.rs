@@ -822,7 +822,7 @@ fn folded_open_on_older() -> State {
 fn a_folded_row_open_on_its_older_session_offers_close_chat() {
     let mut rt = runtime_with(folded_open_on_older(), PHONE);
     open_drawer(&mut rt);
-    tap(&mut rt, "actions");
+    crate::tests::tap_settled(&mut rt, "actions");
     assert!(present(&rt, "recents-close"), "the tab on c0 is this row's chat");
     tap(&mut rt, "recents-close");
     assert!(super::open_chat_tabs(&rt.state).is_empty(), "the tab on c0 closed");

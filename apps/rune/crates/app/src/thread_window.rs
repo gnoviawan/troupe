@@ -8,7 +8,7 @@ use model::thread_window::{self, ScreenArea};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::{Route, State};
 
@@ -77,6 +77,7 @@ pub fn popout_button(t: &Tokens, session_id: &str, title: &str) -> Option<El> {
             .center()
             .radius(4.0)
             .hover(c.row_hover)
+            .press(c.foreground.alpha(0.06))
             .child(icon(glyph("PopOut"), 12.0).color(c.muted_foreground))
             .on_press(move |s: &mut State| s.pop_out_chat(&id)),
     )
@@ -284,19 +285,19 @@ fn title_bar(t: &Tokens, project: &str, title: &str) -> El {
         .child(
             text(project.to_owned())
                 .key("thread-window-project")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line(),
         )
         .child(
             text("/")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(
             text(title.to_owned())
                 .key("thread-window-title")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground)
                 .single_line()
                 .grow(1.0)
@@ -323,12 +324,12 @@ fn message(
         .gap(12.0)
         .child(
             text(title.to_owned())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.foreground),
         )
         .child(
             text(detail.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     if let Some(label) = action {

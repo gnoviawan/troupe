@@ -8,7 +8,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
@@ -74,27 +74,28 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
     let target_url = s(ticket, "targetUrl").unwrap_or_default();
     let bytes = ticket.get("targetUrlBytes").and_then(Value::as_u64).unwrap_or(target_url.len() as u64);
     let address = if bytes as usize > target_url.chars().count() { format!("{target_url} ({bytes} bytes)") } else { target_url.to_owned() };
-    let small = sans(MICRO, 400.0, 19.5);
-    let strong = sans(MICRO, 500.0, 19.5);
+    // The facts are short label/value lines on the 12/16 ramp; quoted prose stays relaxed.
+    let small = TEXT_XS;
+    let strong = TEXT_XS_MEDIUM;
     let term = |label: &str| text(label.to_owned()).font(small).color(c.muted_foreground).w(64.0);
     let mut facts = col().w_full().mt(8.0).gap(2.0);
     let fact = |label: &str, value: El| row().w_full().gap(8.0).items_start().child(term(label)).child(value.min_w(0.0).grow(1.0));
     let target = if file {
         col()
             .child(text(s(ticket, "fileName").unwrap_or(origin).to_owned()).font(strong).color(c.foreground).wrap_anywhere())
-            .child(text(origin.to_owned()).font(mono(MICRO, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere())
+            .child(text(origin.to_owned()).font(MONO_XS).color(c.muted_foreground).wrap_anywhere())
     } else {
         col().child(text(origin.to_owned()).font(strong).color(c.foreground).single_line().truncate())
     };
     facts = facts
         .child(fact(if file { "File" } else { "Site" }, target))
-        .child(fact("Address", text(address).font(mono(MICRO, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere()));
+        .child(fact("Address", text(address).font(MONO_XS).color(c.muted_foreground).wrap_anywhere()));
     if let Some(f) = ticket.get("file") {
         let line = format!("{} ({} bytes)", s(f, "name").unwrap_or_default(), f.get("bytes").and_then(Value::as_u64).unwrap_or(0));
         facts = facts.child(fact("File", text(line).font(strong).color(c.foreground).wrap()));
     }
     if let Some(said) = s(ticket, "element") {
-        facts = facts.child(fact("Agent says", text(format!("\u{201c}{said}\u{201d}")).font(small).color(c.muted_foreground).wrap()));
+        facts = facts.child(fact("Agent says", text(format!("\u{201c}{said}\u{201d}")).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()));
     }
     let profile = if s(ticket, "profile") == Some("ephemeral") {
         "Ephemeral profile, discarded when the session ends"
@@ -111,10 +112,10 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(title(action, file)).font(sans(12.0, 600.0, 20.0)).color(c.foreground))
+                .child(text(title(action, file)).font(TEXT_XS_SEMIBOLD).color(c.foreground))
                 .child(
                     text(format!("{} You'll watch it work in a visible tab.", summary(agent, action, origin, file)))
-                        .font(sans(12.0, 400.0, 19.5))
+                        .font(TEXT_XS_RELAXED)
                         .color(c.muted_foreground)
                         .wrap()
                         .mt(2.0),
@@ -134,7 +135,7 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
         } else {
             b.variant(ButtonVariant::Outline)
         };
-        let button = b.disabled(!armed).build(t).key(format!("browser-consent-{option}")).radius(8.0).px(12.0);
+        let button = b.disabled(!armed).build(t).key(format!("browser-consent-{option}"));
         if !armed {
             // Takes the press and does nothing, as a disabled button does, so it never falls
             // through to what is under the card.

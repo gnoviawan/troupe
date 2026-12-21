@@ -514,7 +514,7 @@ export function CommandPalette({
         key={keyPrefix ? `${keyPrefix}:${cmd.id}` : cmd.id}
         value={keyPrefix ? `${keyPrefix}:${getSearchableValue(cmd)}` : getSearchableValue(cmd)}
         onSelect={() => executeCommand(cmd)}
-        className="group flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 pointer-coarse:min-h-11 active:bg-foreground/10 data-[selected='true']:bg-foreground/[0.06] data-[selected=true]:text-foreground"
+        className="group cursor-pointer justify-between gap-3 px-2.5 py-2 pointer-coarse:min-h-11 active:bg-foreground/10"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <span
@@ -537,7 +537,7 @@ export function CommandPalette({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {cmd.shortcut && <Kbd className="px-1.5 py-0.5 font-mono">{cmd.shortcut}</Kbd>}
+          {cmd.shortcut && <Kbd keys={cmd.shortcut} />}
           <button
             type="button"
             aria-label={isPinned ? `Unpin ${cmd.label}` : `Pin ${cmd.label}`}
@@ -687,9 +687,9 @@ export function CommandPalette({
                   shell. Desktop keeps them byte-identical. */}
               {!isMobile && (
                 <div className="flex h-9 items-center justify-end gap-3.5 border-t border-border px-3.5">
-                  <PaletteHint keys="↑↓" label="Move" />
-                  <PaletteHint keys="↵" label="Run" />
-                  <PaletteHint keys="Esc" label="Close" />
+                  <PaletteHint keys={['up', 'down']} label="Move" />
+                  <PaletteHint keys="enter" label="Run" />
+                  <PaletteHint keys="esc" label="Close" />
                 </div>
               )}
             </Command>
@@ -701,10 +701,16 @@ export function CommandPalette({
 }
 
 /** Footer key hint: a hairline Kbd and a short muted label. */
-function PaletteHint({ keys, label }: { keys: string; label: string }): React.JSX.Element {
+function PaletteHint({
+  keys,
+  label
+}: {
+  keys: string | readonly string[]
+  label: string
+}): React.JSX.Element {
   return (
     <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
-      <Kbd className="px-1.5">{keys}</Kbd>
+      <Kbd keys={keys} />
       {label}
     </span>
   )

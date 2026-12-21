@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::Dialog;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, mono};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -336,7 +336,7 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(url.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
+        .child(text(url.to_owned()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
     if open {
         row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
@@ -374,7 +374,7 @@ fn browser_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Value,
     let flags = s.agent_auth_browser_flags(agent_id, prompt);
     let mut body = col().key("browser-body").w_full().gap(16.0).items_stretch().child(link_row(t, url, "Copy", "Sign-in URL copied", true));
     if !flags.agent_opened {
-        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(sans(12.0, 400.0, 17.0)).color(c.muted_foreground).wrap()));
+        body = body.child(col().key("redirect-field").gap(8.0).items_stretch().child(text("Paste the redirect address").font(TEXT_XS_MEDIUM).color(c.foreground)).child(input).child(text("After signing in, your browser fails to load a localhost address — copy it from the address bar and paste it here. Only localhost/127.0.0.1 addresses are accepted.").font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()));
     }
     let id = agent_id.to_owned();
     let id_complete = agent_id.to_owned();
@@ -405,7 +405,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     if let Some((text_before, code)) = split_code(message) {
         let copy_code = code.clone();
         body = body
-            .child(text(text_before).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap())
+            .child(text(text_before).font(TEXT_SM).color(c.foreground).wrap())
             .child(
                 row()
                     .key("code-row")
@@ -418,7 +418,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
                     })),
             );
     } else {
-        body = body.child(text(message.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap());
+        body = body.child(text(message.to_owned()).font(TEXT_SM).color(c.foreground).wrap());
     }
     body = body.child(link_row(t, url, "Copy link", "Link copied", false));
     let id_open = agent_id.to_owned();

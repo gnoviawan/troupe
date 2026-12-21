@@ -12,7 +12,7 @@ use model::shortcuts::{
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::sync::Shared;
@@ -358,14 +358,14 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                         .child(icon(keyboard, 15.0).color(c.foreground).a11y_hidden())
                         .child(
                             text("Shortcut menu")
-                                .font(sans(14.0, 600.0, 20.0))
+                                .font(TEXT_SM_SEMIBOLD)
                                 .color(c.foreground)
                                 .role("heading"),
                         ),
                 )
                 .child(
                     text("View and edit common workspace shortcuts.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .mt(4.0),
                 ),
@@ -433,19 +433,19 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
         cell = if unbound {
             cell.child(
                 text("Not set")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
         } else if recording && conflict.is_none() {
             cell.child(
                 text("Press keys…")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
         } else {
             cell.child(
                 text(shown)
-                    .font(mono(11.0, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(if customized { c.primary } else { c.foreground }),
             )
         };
@@ -460,13 +460,13 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .min_w(0.0)
                 .child(
                     text(sc.label.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.secondary_foreground)
                         .truncate(),
                 )
                 .child(
                     text(sc.description.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .truncate(),
                 ),
@@ -474,13 +474,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
         if customized {
             let reset_id = (*id).to_owned();
             line = line.child(
-                row()
+                ui::Button::icon_only(reset, format!("Reset {} shortcut to default", sc.label), ui::ButtonSize::IconXs)
+                    .variant(ui::ButtonVariant::Ghost)
+                    .rest_ink(c.muted_foreground)
+                    .glyph(13.0)
+                    .build(t)
                     .key(format!("reset-{id}"))
-                    .role("button")
-                    .label(format!("Reset {} shortcut to default", sc.label))
-                    .padding(4.0)
-                    .radius(4.0)
-                    .child(icon(reset, 13.0).color(c.muted_foreground))
                     .on_press(move |s: &mut State| s.reset_shortcut(&reset_id)),
             );
         }
@@ -499,7 +498,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                     .gap(4.0)
                     .child(
                         text(format!("Conflicts with \"{holder}\"."))
-                            .font(sans(11.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive),
                     )
                     .child(
@@ -507,7 +506,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                             "Use anyway",
                             vec![rune::Span::new(0, 10).underline(c.destructive)],
                         )
-                        .font(sans(11.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.destructive)
                         .role("button")
                         .label("Use anyway")

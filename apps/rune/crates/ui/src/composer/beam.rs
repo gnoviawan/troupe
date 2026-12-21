@@ -49,8 +49,9 @@ pub fn beam(t: &Tokens, key: &str, radius: f32, surface: Color) -> El {
     let sweep = icon(fan(), SIDE / MAGNIFY)
         .key(format!("{key}-beam-sweep"))
         .color(t.colors.foreground)
-        .scale(MAGNIFY)
-        .looping(LoopSpec::rotation(LAP));
+        .scale(MAGNIFY);
+    // Reduced motion: the light holds still at the start of its lap (`motion.md`).
+    let sweep = if crate::motion::reduced_motion() { sweep } else { sweep.looping(LoopSpec::rotation(LAP)) };
     let cover = el()
         .key(format!("{key}-beam-cover"))
         .pin(

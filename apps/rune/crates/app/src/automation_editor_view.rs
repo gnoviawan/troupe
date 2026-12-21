@@ -10,7 +10,7 @@ use theme::Tokens;
 use troupe_flow::canvas::{Canvas, FlowEvent, FlowState, Selection};
 use ui::automations::{glyph, state_pill};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -89,7 +89,7 @@ pub fn editor(
                 .min_w(0.0)
                 .child(
                     text(a.name.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate(),
                 )
@@ -286,7 +286,7 @@ fn conflict_banner(
                 "Updated by {} while you edited",
                 by.unwrap_or("someone else")
             ))
-            .font(sans(14.0, 500.0, 20.0))
+            .font(TEXT_SM_MEDIUM)
             .color(c.warning),
         )
         .child(

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOP_ROW};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, mono, sans};
 
 use crate::explorer_host;
 use crate::{Edge, Route, State};
@@ -160,6 +160,11 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.session.workspace, cx)));
     s.rail.drag.still.set(cx.is_reduced_motion());
     ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
+    // `pointer: coarse` from the pointer itself, not the width: a narrow window can still have a
+    // mouse, and a wide tablet a finger (`Cx::touch_controls` reads the web's `(pointer: coarse)`
+    // and the native primary pointer).
+    ui::pointer::sync_coarse(cx.touch_controls());
+    ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
     let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
@@ -659,7 +664,7 @@ fn not_found(t: &'static Tokens, path: &str) -> El {
         )
         .child(
             text(path.to_owned())
-                .font(mono(14.0, 400.0, 20.0))
+                .font(MONO_SM)
                 .color(t.colors.muted_foreground)
                 .mb(24.0),
         )
@@ -677,7 +682,7 @@ fn not_found(t: &'static Tokens, path: &str) -> El {
 fn main_body(s: &State, t: &'static Tokens) -> El {
     let note = |line: String| {
         text(line)
-            .font(sans(13.0, 400.0, 20.0))
+            .font(TEXT_SM)
             .color(t.colors.muted_foreground)
     };
     if let Some(project) = s.active_project() {

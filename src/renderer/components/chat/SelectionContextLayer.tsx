@@ -406,7 +406,7 @@ function SelectionAction({
     >
       {icon}
       {density !== 'icons' && <span>{label}</span>}
-      {density === 'full' && <Kbd className="px-1 py-px">{shortcut}</Kbd>}
+      {density === 'full' && <Kbd keys={shortcut} />}
     </button>
   )
 }

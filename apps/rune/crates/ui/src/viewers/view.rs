@@ -8,7 +8,7 @@ use theme::icons as i;
 use super::pdf::{MAX_SCALE, MIN_SCALE, PdfDoc};
 use super::video::{Player, format_duration};
 use super::{Content, Load, Viewer, Viewers, Zoom};
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 use crate::{IconActionButton, IconActionSize};
 
 type Get<S> = fn(&S) -> &Viewers;
@@ -27,7 +27,7 @@ pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, p
     let c = &t.colors;
     let body = col().key(format!("viewer-{path}")).w_full().grow(1.0).min_h(0.0).fill(c.background);
     Some(match &viewer.load {
-        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))),
+        Load::Loading => body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(TEXT_XS).color(c.muted_foreground))),
         Load::Unavailable(why) => body.child(crate::editor::unavailable::<S>(t, path, why, reveal)),
         Load::Ready { size, content: Content::Image(image) } => body.child(image_view(t, lens, path, viewer, image, *size)),
         Load::Ready { content: Content::Pdf(doc), .. } => body.child(pdf_view(get, lens, t, path, viewer, doc)),
@@ -63,7 +63,7 @@ fn footer(t: &Tokens, facts: &[Option<String>], controls: Vec<El>) -> El {
         .gap(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .fill(c.background)
-        .child(text(facts.join(" · ")).key("viewer-facts").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(0.0))
+        .child(text(facts.join(" · ")).key("viewer-facts").font(TEXT_XS).color(c.muted_foreground).min_w(0.0))
         .child(row().gap(4.0).items_center().children(controls))
 }
 
@@ -139,7 +139,7 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
             text(doc.label.get().to_string())
                 .live_text(&doc.label)
                 .key("pdf-page-count")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(
@@ -147,7 +147,7 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
                 .gap(4.0)
                 .items_center()
                 .child(icon_button::<S>(t, &i::ZOOM_OUT, "Zoom out", scale <= MIN_SCALE + 0.001, move |s| lens(s).zoom_by(&out, -1, scale)))
-                .child(text(format!("{}%", (scale * 100.0).round())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(40.0))
+                .child(text(format!("{}%", (scale * 100.0).round())).font(TEXT_XS).color(c.muted_foreground).min_w(40.0))
                 .child(icon_button::<S>(t, &i::ZOOM_IN, "Zoom in", scale >= MAX_SCALE - 0.001, move |s| lens(s).zoom_by(&inn, 1, scale)))
                 .child(el().w(1.0).h(16.0).mx(2.0).fill(c.border))
                 .child(icon_button::<S>(t, &i::ARROW_RIGHT_LEFT, "Fit width", false, move |s| lens(s).set_zoom(&fitted, Zoom::Fit)).checked(viewer.zoom == Zoom::Fit)),

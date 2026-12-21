@@ -9,8 +9,8 @@ use rune::{Color, El, Key, KeyEvent, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ModalSurface, Placement, at_anchor};
 use ui::paint::shadows;
-use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use ui::{Button, ButtonSize, ButtonVariant, IconActionButton, IconActionSize};
 
 use crate::State;
 use crate::host_switcher::{DisplayHost, HostTag, KEY, REMOVE_CONFIRM};
@@ -56,7 +56,7 @@ pub fn row_trigger(s: &State, t: &'static Tokens, anchor_key: &'static str) -> E
                 .child(icon(host_icon(local), 16.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text(active_label)
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .single_line()
                         .truncate()
@@ -102,7 +102,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     .border(1.0, c.destructive.alpha(0.3))
                     .child(
                         text(err.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive)
                             .wrap(),
                     ),
@@ -130,13 +130,13 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .gap(8.0)
         .child(
             text(copy("picker.title"))
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground)
                 .role("heading"),
         )
         .child(
             text(active_label)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -186,7 +186,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
                 .child(
                     text("Archived (local only)")
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.muted_foreground)
                         .px(6.0),
                 )
@@ -219,7 +219,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .border(1.0, c.destructive.alpha(0.3))
                 .child(
                     text(err.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.destructive)
                         .wrap(),
                 ),
@@ -273,7 +273,7 @@ fn host_row(
     let select_id = host.id.clone();
     let mut name_row = row().w_full().items_center().gap(6.0).child(
         text(host.display_name.clone())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(c.foreground)
             .single_line()
             .truncate()
@@ -301,7 +301,7 @@ fn host_row(
         .children(crate::settings_remote_access_view::lamp(t, host.status.lamp()))
         .child(
             text(status_text)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -374,28 +374,17 @@ fn host_row(
     item
 }
 
+/// A row action: the dense icon action with a hover wash; Remove inks red under the pointer.
 fn row_icon_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, danger: bool) -> El {
-    let c = &t.colors;
-    let hover_bg = if danger { c.destructive.alpha(0.1) } else { c.foreground.alpha(0.06) };
-    let hover_ink = if danger { c.destructive } else { c.foreground };
-    row()
-        .role("button")
-        .label(label.to_owned())
-        .size(24.0, 24.0)
-        .center()
-        .radius(6.0)
-        .hover(hover_bg)
-        .hover_group()
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(icon(glyph, 12.0).color(c.muted_foreground).group_color(hover_ink).a11y_hidden())
+    let button = IconActionButton::new(glyph, label).size(IconActionSize::Sm).wash();
+    if danger { button.destructive() } else { button }.build(t)
 }
 
 /// A saved computer's name as a field with Cancel and Save, in place of its row: Enter saves,
 /// Escape cancels (React `HostRenameForm`).
 pub(crate) fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
     let c = &t.colors;
-    let input = text_input(&s.host_switcher.rename_input, sans(12.0, 400.0, 16.0))
+    let input = text_input(&s.host_switcher.rename_input, TEXT_XS)
         .single_line()
         .key("host-rename-input")
         .label("Host name")
@@ -434,7 +423,7 @@ pub(crate) fn rename_row(s: &State, t: &Tokens, current_name: &str) -> El {
         form = form.child(
             text(err.clone())
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .wrap(),
         );
@@ -481,7 +470,7 @@ fn footer(t: &Tokens, phone: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("Plus"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(copy("addComputer.title")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text(copy("addComputer.title")).font(TEXT_XS_MEDIUM).color(c.foreground))
         .on_press(|s: &mut State| s.host_switcher_add_computer(crate::add_computer::Tab::Screen));
 
     let section = col()
@@ -506,7 +495,7 @@ fn footer(t: &Tokens, phone: bool) -> El {
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .child(icon(glyph("Settings"), 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(copy("popover.settings")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+            .child(text(copy("popover.settings")).font(TEXT_XS_MEDIUM).color(c.foreground))
             .on_press(|s: &mut State| {
                 s.close(KEY);
                 s.open_settings(Some(crate::settings_remote_access::PAGE));

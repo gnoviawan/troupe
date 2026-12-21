@@ -11,7 +11,7 @@ use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 use ui::{Button, ButtonVariant};
 
 use crate::State;
@@ -86,7 +86,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .item({
             let id = id.clone();
             MenuItem::new("No group (root)")
-                .checked(current.is_none())
+                .picked(current.is_none())
                 .on_select(move |s: &mut State| {
                     s.group_step(ProjectEvent::MoveProjectToGroup(id.clone(), None, None));
                     s.close(PROJECT_MENU);
@@ -96,7 +96,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let (id, gid) = (id.clone(), group.id.clone());
         moves = moves.item(
             MenuItem::new(group.name.clone())
-                .checked(current.as_deref() == Some(&group.id))
+                .picked(current.as_deref() == Some(&group.id))
                 .on_select(move |s: &mut State| {
                     s.group_step(ProjectEvent::MoveProjectToGroup(
                         id.clone(),
@@ -159,7 +159,7 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             let label = if shell.display_name.is_empty() { shell.name.clone() } else { shell.display_name.clone() };
             detected = detected.item(
                 MenuItem::new(label)
-                    .checked(current_shell.as_deref() == Some(shell.path.as_str()))
+                    .picked(current_shell.as_deref() == Some(shell.path.as_str()))
                     .on_select(move |s: &mut State| {
                         s.close(PROJECT_MENU);
                         s.projects_step(ProjectEvent::UpdateProject(
@@ -456,7 +456,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             menu = menu.custom(
                 text("Switch to Recent activity to reorder")
                     .key("rail-chat-sort-hint")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(t.colors.muted_foreground)
                     .px(8.0)
                     .pb(6.0),
@@ -583,7 +583,7 @@ fn move_to_folder(
         let none = chat_id.to_owned();
         moves = moves.item(
             MenuItem::new("No folder")
-                .checked(arrange.folder_id.is_none())
+                .picked(arrange.folder_id.is_none())
                 .on_select(move |s: &mut State| {
                     s.close(CHAT_MENU);
                     s.file_chat(&none, None);
@@ -593,7 +593,7 @@ fn move_to_folder(
             let (chat, folder_id) = (chat_id.to_owned(), folder.clone());
             moves = moves.item(
                 MenuItem::new(name.clone())
-                    .checked(arrange.folder_id.as_deref() == Some(folder))
+                    .picked(arrange.folder_id.as_deref() == Some(folder))
                     .on_select(move |s: &mut State| {
                         s.close(CHAT_MENU);
                         s.file_chat(&chat, Some(&folder_id));
@@ -755,7 +755,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .child(
             text("Select Color")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .mb(8.0),
         )

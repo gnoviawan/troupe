@@ -15,7 +15,7 @@ use theme::icons as i;
 
 use super::Lenses;
 use crate::paint::shadows;
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD, TITLE};
 use crate::{Button, ButtonSize, ButtonVariant, kbd};
 
 /// One option of a permission request (`PermissionOption`).
@@ -109,10 +109,8 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         } else {
             b.variant(ButtonVariant::Outline).fill(c.secondary.alpha(0.3))
         };
-        let b = b.build(t).key(format!("permission-option-{}", choice.id)).radius(8.0);
-        // `size="touch"` keeps the 44-point floor with `px-3`.
-        let b = if phone { b.px(12.0) } else { b };
-        b
+        b.build(t)
+            .key(format!("permission-option-{}", choice.id))
             .on_press(answer(Some(choice.id.clone())))
     };
     let ordered = choices
@@ -148,7 +146,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .gap(4.0)
         .items_center()
         .flex_wrap()
-        .child(text(lead).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().min_w(0.0))
+        .child(text(lead).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap().min_w(0.0))
         .child(
             row()
                 .min_w(0.0)
@@ -157,20 +155,20 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 .radius(4.0)
                 .border(1.0, c.border.alpha(0.5))
                 .fill(c.muted.alpha(0.6))
-                .child(text(title).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0)),
+                .child(text(title).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0)),
         )
-        .child(text(end).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground));
-    let mut heading = row().min_w(0.0).gap(6.0).items_center().child(text("Approval needed").font(sans(12.0, 600.0, 20.0)).color(c.foreground));
+        .child(text(end).font(TEXT_XS_RELAXED).color(c.muted_foreground));
+    let mut heading = row().min_w(0.0).gap(6.0).items_center().child(text("Approval needed").font(TEXT_XS_SEMIBOLD).color(c.foreground));
     if let Some(a) = asking {
         // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
-        heading = heading.child(text("·").font(sans(12.0, 400.0, 20.0)).color(c.muted_foreground).a11y_hidden()).child(
+        heading = heading.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden()).child(
             row()
                 .key("permission-asking")
                 .min_w(0.0)
                 .gap(4.0)
                 .items_center()
                 .child(a.glyph)
-                .child(text(a.child.title.clone()).font(sans(12.0, 400.0, 20.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+                .child(text(a.child.title.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
         );
     }
     let head = row()
@@ -202,14 +200,14 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .w_full()
         .px(if phone { 14.0 } else { 16.0 })
         .py(12.0)
-        .radius(15.0)
+        .radius(16.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.warning.alpha(0.2))
         .fill(c.warning.alpha(0.035))
         .child(head);
     if choices.is_empty() {
         card = card.child(
             text("The agent provided no choices. Cancel the request to keep this action blocked.")
-                .font(sans(12.0, 400.0, 19.5))
+                .font(TEXT_XS_RELAXED)
                 .color(c.muted_foreground)
                 .wrap()
                 .ml(32.0)
@@ -220,7 +218,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     if has_reject {
         card = card.child(
             text("Choose an option to resume the agent. This request stays here until you respond.")
-                .font(sans(MICRO, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground.alpha(if phone { 1.0 } else { 0.7 }))
                 .wrap()
                 .mt(8.0),
@@ -367,10 +365,10 @@ pub(super) fn row_key(t: &Tokens, n: usize, active: bool) -> El {
         .min_w(20.0)
         .px(4.0)
         .center()
-        .radius(5.0)
+        .radius(4.0)
         .border(1.0, border)
         .fill(fill)
-        .child(text(n.to_string()).font(mono(MICRO, 500.0, 16.0)).color(ink))
+        .child(text(n.to_string()).font(MONO_XS_MEDIUM).color(ink))
         .a11y_hidden()
 }
 
@@ -452,7 +450,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .gap(8.0)
             .items_center()
             .child(icon(&i::HELP_CIRCLE, 14.0).color(c.muted_foreground))
-            .child(text("Agent question").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+            .child(text("Agent question").font(TEXT_XS_MEDIUM).color(c.muted_foreground));
         let card = col()
             .key(format!("question-{qid}"))
             .role("dialog")
@@ -482,7 +480,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                 .gap(8.0)
                 .items_center()
                 .child(icon(&i::HELP_CIRCLE, 14.0).color(c.muted_foreground))
-                .child(text("Agent question").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)),
+                .child(text("Agent question").font(TEXT_XS_MEDIUM).color(c.muted_foreground)),
         )
         .child(el().grow(1.0))
         .child(el().w(1.0).h(14.0).mx(4.0).fill(c.border))
@@ -494,9 +492,9 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         .px(20.0)
         .pt(14.0)
         .pb(6.0)
-        .child(text(heading.clone()).font(sans(16.0, 600.0, 22.0)).color(c.foreground).wrap());
+        .child(text(heading.clone()).font(TITLE).color(c.foreground).wrap());
     if multi {
-        prompt = prompt.child(text("Select all that apply.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        prompt = prompt.child(text("Select all that apply.").font(TEXT_XS).color(c.muted_foreground));
     }
     let rows = options.iter().enumerate().map(|(n, o)| {
         let on = selected.contains(o.value.as_str());
@@ -505,7 +503,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
             .min_h(20.0)
             .gap(8.0)
             .items_center()
-            .child(text(label.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground));
+            .child(text(label.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground));
         if recommended {
             title = title.child(
                 row()
@@ -516,17 +514,17 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                     .radius(9999.0)
                     .fill(c.primary.alpha(0.12))
                     .child(icon(&i::SPARKLES, 10.0).color(c.primary))
-                    .child(text("Recommended").font(sans(MICRO, 500.0, 16.0)).color(c.primary)),
+                    .child(text("Recommended").font(TEXT_XS_MEDIUM).color(c.primary)),
             );
         }
         let mut body = col().grow(1.0).min_w(0.0).child(title);
         if let Some(d) = &o.description {
-            body = body.child(text(d.clone()).font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground).wrap().mt(2.0));
+            body = body.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).wrap().mt(2.0));
         }
         let mark = row()
             .size(16.0, 16.0)
             .center()
-            .radius(if multi { 5.0 } else { 8.0 })
+            .radius(if multi { 4.0 } else { 8.0 })
             .border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.15) });
         let mark = if on {
             mark.fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground))
@@ -561,7 +559,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         let (qid, sent) = (qid.clone(), qid.clone());
         let last_option = options.len().checked_sub(1).map(option_key);
         let empty = rune::TextEdit::new("");
-        let field = rune::text_input(other.unwrap_or(&empty), sans(14.0, 400.0, 20.0))
+        let field = rune::text_input(other.unwrap_or(&empty), TEXT_SM)
             .key(other_key(&qid))
             .label("Your own answer")
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
@@ -605,7 +603,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
     };
     let body = if options.is_empty() && !free {
         col().w_full().child(
-            text("The agent provided no options.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).px(20.0).pb(12.0),
+            text("The agent provided no options.").font(TEXT_XS).color(c.muted_foreground).px(20.0).pb(12.0),
         )
     } else {
         // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
@@ -625,13 +623,12 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         let submit = {
             let qid = qid.clone();
             Button::new("Submit")
-                .size(ButtonSize::Sm)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
                 .disabled(!can_submit)
                 .build(t)
                 .key(format!("question-submit-{qid}"))
-                .radius(8.0)
-                .h(if phone { 44.0 } else { 32.0 })
-                .pr(if phone { 14.0 } else { 6.0 })
+                // The Enter hint sits close to the trailing edge.
+                .pr(if phone { 16.0 } else { 6.0 })
                 .child(if phone {
                     // A keyboard hint: touch has no Enter key to press here.
                     el()
@@ -639,9 +636,9 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                     row()
                         .size(20.0, 20.0)
                         .center()
-                        .radius(5.0)
+                        .radius(4.0)
                         .fill(c.primary_foreground.alpha(0.15))
-                        .child(text("↵").font(sans(MICRO, 400.0, 16.0)).color(c.primary_foreground))
+                        .child(text("↵").font(TEXT_XS).color(c.primary_foreground))
                         .a11y_hidden()
                 })
                 .on_press(move |s: &mut S| {
@@ -656,16 +653,16 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         // `pickCount`: the digit after the last option focuses Other.
         let count = options.len() + usize::from(free);
         let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
-        let hints = [("↑↓".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
+        let hints = [("up+down".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
             row()
                 .gap(6.0)
                 .items_center()
                 .child(kbd(t, k))
-                .child(text(w).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7)))
+                .child(text(w).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)))
         });
         let mut right = row().gap(6.0).items_center();
         if multi && !picked.is_empty() {
-            right = right.child(text(format!("{} selected", picked.len())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7)).mr(4.0));
+            right = right.child(text(format!("{} selected", picked.len())).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)).mr(4.0));
         }
         let mut footer = row()
             .w_full()
@@ -707,21 +704,17 @@ pub fn resume_key(question_id: &str) -> String {
 
 /// A header window button (minimise, `×`): ghost, 44 points on a phone (`pointer-coarse:size-11`).
 pub(super) fn window_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: String, phone: bool) -> El {
-    let b = Button::icon_only(glyph, label, ButtonSize::IconXs).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key);
-    if phone { b.size(44.0, 44.0) } else { b }
+    // On a phone the 44 pt square itself (`pointer-coarse:size-11`), not a 24 px drawing in a box.
+    Button::icon_only(glyph, label, if phone { ButtonSize::Touch } else { ButtonSize::IconXs }).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key)
 }
 
 /// `Resume` with its chevron, on the minimised bar.
 pub(super) fn resume_button(t: &Tokens, key: String, phone: bool) -> El {
     Button::new("Resume")
         .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .build(t)
         .key(key)
-        .h(if phone { 44.0 } else { 32.0 })
-        .radius(8.0)
-        .pl(12.0)
-        .pr(10.0)
         .child(icon(&i::CHEVRON_UP, 14.0).color(t.colors.muted_foreground).a11y_hidden())
 }
 
@@ -739,7 +732,7 @@ pub(super) fn minimized_bar(t: &Tokens, title: El, progress: Option<El>, heading
         .items_center()
         .child(title)
         .children(progress)
-        .child(text(heading.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground).single_line().truncate().grow(1.0).min_w(0.0))
-        .children(count.map(|n| text(n).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7))))
+        .child(text(heading.to_owned()).font(TEXT_XS).color(c.secondary_foreground).single_line().truncate().grow(1.0).min_w(0.0))
+        .children(count.map(|n| text(n).font(MONO_XS).color(c.muted_foreground.alpha(0.7))))
         .child(resume)
 }

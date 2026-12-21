@@ -10,7 +10,7 @@ use theme::Tokens;
 use super::Editors;
 use super::outline_progress::{BAR_H, BAR_W};
 use super::view::Lens;
-use crate::type_::sans;
+use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM};
 
 pub(super) const MIN_WIDTH: f32 = 180.0;
 pub(super) const MAX_WIDTH: f32 = 360.0;
@@ -125,7 +125,7 @@ fn depth_button<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8, op
         .on_press(move |s: &mut S| lens(s).toggle_toc_menu(&p))
         .child(
             text(label)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(if open { c.foreground } else { c.muted_foreground }),
         )
         .child(
@@ -157,7 +157,6 @@ fn heading_row<S: 'static>(
     } else {
         c.muted_foreground
     };
-    let weight = if item.depth == 1 { 500.0 } else { 400.0 };
     let jump_path = path.to_owned();
     let toggle_path = path.to_owned();
     let toggle_key = key.clone();
@@ -218,7 +217,7 @@ fn heading_row<S: 'static>(
         .child(disclosure)
         .child(
             text(item.heading.text)
-                .font(sans(12.0, weight, 16.0))
+                .font(if item.depth == 1 { TEXT_XS_MEDIUM } else { TEXT_XS })
                 .color(ink)
                 .single_line()
                 .truncate()
@@ -234,7 +233,7 @@ fn heading_row<S: 'static>(
     if item.collapsed && item.hidden > 0 {
         e = e.child(
             text(item.hidden.to_string())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground.alpha(0.6)),
         );
     }
@@ -284,18 +283,18 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                     .border(1.0, c.border)
                     .child(
                         text("H")
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.muted_foreground),
                     ),
             )
             .child(
                 text("No headings yet")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             )
             .child(
                 text("Start a line with # and it shows up here.")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .align(rune::Align::Center),
             )
@@ -320,12 +319,12 @@ fn empty(t: &Tokens, hidden: usize, depth: u8) -> El {
                 } else {
                     format!("{hidden} headings are hidden")
                 })
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground),
             )
             .child(
                 text(format!("They are H{} and deeper.", depth + 1))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
     }
@@ -385,7 +384,7 @@ pub(super) fn panel<S: 'static>(
         .pr(8.0)
         .child(
             text("On this page")
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.foreground)
                 .role("heading"),
         )
@@ -466,7 +465,7 @@ pub(super) fn panel<S: 'static>(
                 .child(
                     text(progress.label.get().to_string())
                         .live_text(&progress.label)
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         )
@@ -488,7 +487,7 @@ pub(super) fn panel<S: 'static>(
                 .child(icon(&theme::icons::ARROW_UP, 12.0).color(c.muted_foreground).a11y_hidden())
                 .child(
                     text("Top")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         );

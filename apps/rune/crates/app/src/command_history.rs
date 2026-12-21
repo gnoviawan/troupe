@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Select};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 
 use crate::State;
 use crate::sync::Pending;
@@ -217,8 +217,8 @@ fn kbd(t: &Tokens, key: &str, what: &str) -> El {
     row()
         .items_center()
         .gap(4.0)
-        .child(text(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).px(4.0).radius(4.0).fill(c.secondary))
-        .child(text(what.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(ui::base::kbd(t, key))
+        .child(text(what.to_owned()).font(TEXT_XS).color(c.muted_foreground))
 }
 
 /// The open modal and its confirm, pushed onto `layer`.
@@ -256,10 +256,10 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .gap(8.0)
                 .items_center()
                 .child(icon(glyph("History"), 18.0).color(c.muted_foreground).a11y_hidden())
-                .child(text("Command History").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading")),
+                .child(text("Command History").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading")),
         )
         .child(filter);
-    let field = text_input(&h.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&h.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("command-history-search")
@@ -301,7 +301,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             .child(icon(glyph("History"), 32.0).color(c.muted_foreground.alpha(0.5)).a11y_hidden())
             .child(
                 text(if empty { "No command history yet" } else { "No matching commands" })
-                    .font(sans(14.0, 400.0, 20.0))
+                    .font(TEXT_SM)
                     .color(c.muted_foreground),
             )
     } else {
@@ -316,8 +316,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                 .w_full()
                 .px(16.0)
                 .py(12.0)
-                .hover(c.foreground.alpha(0.03))
-                .child(text(e.command.clone()).font(mono(14.0, 400.0, 20.0)).color(c.foreground).w_full())
+                .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
+                .child(text(e.command.clone()).font(MONO_SM).color(c.foreground).w_full())
                 .child(
                     row()
                         .mt(4.0)
@@ -325,12 +326,12 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
                         .items_center()
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Terminal"), 12.0).color(c.muted_foreground)).child(
-                                text(e.terminal_name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(e.terminal_name.clone()).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         )
                         .child(
                             row().gap(4.0).items_center().child(icon(glyph("Clock"), 12.0).color(c.muted_foreground)).child(
-                                text(ago(e.timestamp, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                                text(ago(e.timestamp, now)).font(TEXT_XS).color(c.muted_foreground),
                             ),
                         ),
                 )
@@ -344,22 +345,17 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false })
     };
     let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
-    let mut clear = row()
-        .key("command-history-clear-button")
-        .role("button")
-        .label(if h.clearing { "Clearing..." } else { "Clear History" })
-        .px(8.0)
-        .py(4.0)
-        .gap(4.0)
-        .items_center()
-        .radius(4.0)
-        .child(icon(glyph("Trash2"), 12.0).color(c.destructive))
-        .child(text(if h.clearing { "Clearing..." } else { "Clear History" }).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
-    clear = if can_clear {
-        clear.hover(c.secondary.alpha(0.5)).on_press(|s: &mut State| s.overlays.open(CONFIRM))
-    } else {
-        clear.opacity(0.5).disabled(true)
-    };
+    let mut clear = ui::base::Button::new(if h.clearing { "Clearing..." } else { "Clear History" })
+        .variant(ui::base::ButtonVariant::Ghost)
+        .size(if ui::pointer::coarse() { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Xs })
+        .icon(glyph("Trash2"))
+        .ink(c.destructive)
+        .disabled(!can_clear)
+        .build(t)
+        .key("command-history-clear-button");
+    if can_clear {
+        clear = clear.on_press(|s: &mut State| s.overlays.open(CONFIRM));
+    }
     let mut footer = row()
         .key("command-history-footer")
         .w_full()

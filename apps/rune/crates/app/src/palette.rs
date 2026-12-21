@@ -11,7 +11,7 @@ use model::shortcuts::format_key_for_display;
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::keys::Dispatch;
@@ -346,9 +346,9 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
     if matches!(heading, Heading::Chats | Heading::QuickChats | Heading::OtherComputers) {
         return chat_item(s, t, r, index, lit);
     }
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate());
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     let left = row()
         .min_w(0.0)
@@ -375,6 +375,7 @@ fn item(s: &State, t: &'static Tokens, heading: Heading, r: &Row, index: usize, 
             .center()
             .radius(6.0)
             .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(0.1))
             .opacity(if show_pin { 1.0 } else { 0.0 })
             .child(icon(pin_icon, 13.0).color(if pinned || lit { c.foreground } else { c.muted_foreground }))
             .on_press(move |s: &mut State| s.toggle_pinned(&pin_id)),
@@ -434,9 +435,9 @@ fn chat_item(s: &State, t: &'static Tokens, r: &Row, index: usize, lit: bool) ->
             }
         }
     };
-    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(sans(12.0, 500.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().min_w(0.0).shrink().child(text(r.label.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate());
     if let Some(d) = &r.description {
-        words = words.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).truncate());
     }
     let run_id = r.id.clone();
     let mut e = row()
@@ -471,7 +472,7 @@ fn hint(t: &Tokens, keys: &str, label: &str) -> El {
         .gap(6.0)
         .items_center()
         .child(ui::kbd(t, keys))
-        .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+        .child(text(label.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
@@ -488,7 +489,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     } else {
         "Search commands, projects, settings…"
     };
-    let field = text_input(&s.palette.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&s.palette.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("palette-input")
@@ -516,21 +517,19 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     if phone {
         let x = theme::icons::named("X").expect("bundled icon");
         band.push(
-            row()
+            ui::Button::icon_only(x, "Close command palette", ui::ButtonSize::IconLg)
+                .variant(ui::ButtonVariant::Ghost)
+                .rest_ink(c.muted_foreground)
+                .glyph(20.0)
+                .build(t)
                 .key("palette-close")
-                .role("button")
-                .label("Close command palette")
-                .size(44.0, 44.0)
-                .center()
-                .radius(8.0)
-                .child(icon(x, 20.0).color(c.muted_foreground))
                 .on_press(|s: &mut State| s.close(KEY)),
         );
     }
     let band = ui::base::panel_styles::focus_band(t, "palette-band", 49.0, 12.0, band);
     let mut list = col().key("palette-list").role("listbox").label("Commands").w_full().px(4.0).py(4.0).items_stretch();
     if shown.is_empty() {
-        list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(sans(14.0, 400.0, 20.0)).color(c.foreground)));
+        list = list.child(row().key("empty").w_full().py(24.0).center().child(text("No commands found.").font(TEXT_SM).color(c.foreground)));
     }
     let mut heading = None;
     let mut group = col();
@@ -545,7 +544,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .role("group")
                 .label(h.label())
                 .items_stretch()
-                .child(row().px(10.0).pt(8.0).pb(4.0).child(text(h.label()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)));
+                .child(row().px(10.0).pt(8.0).pb(4.0).child(text(h.label()).font(TEXT_XS_MEDIUM).color(c.muted_foreground)));
         }
         group = group.child(item(s, t, *h, r, i, i == lit));
     }
@@ -574,9 +573,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
                 .items_center()
                 .justify_end()
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-                .child(hint(t, "↑↓", "Move"))
-                .child(hint(t, "↵", "Run"))
-                .child(hint(t, "Esc", "Close")),
+                .child(hint(t, "up+down", "Move"))
+                .child(hint(t, "enter", "Run"))
+                .child(hint(t, "esc", "Close")),
         );
     }
     let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));

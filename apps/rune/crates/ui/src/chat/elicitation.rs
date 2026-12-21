@@ -15,7 +15,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::Lenses;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_XS, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD};
 use super::elicitation_questions::{question_shape, stepper};
 use crate::overlay::Select;
 use crate::{Button, ButtonSize, ButtonVariant, Input};
@@ -274,14 +274,14 @@ fn option_row<S: 'static>(t: &Tokens, o: OptionRow, press: impl Fn(&mut S) + 'st
         Some(d) => {
             let body = format!("{label} \u{2014} {d}");
             text(body)
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .spans(vec![rune::Span::new(0, label.len()).color(c.foreground)])
                 .wrap_anywhere()
                 .min_w(0.0)
                 .grow(1.0)
         }
-        None => text(label.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap_anywhere().min_w(0.0).grow(1.0),
+        None => text(label.clone()).font(TEXT_SM).color(c.foreground).wrap_anywhere().min_w(0.0).grow(1.0),
     };
     row()
         .key(key)
@@ -327,8 +327,8 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text("Request from the agent").font(sans(12.0, 600.0, 20.0)).color(c.foreground))
-                .child(text(message.clone()).font(sans(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap()),
+                .child(text("Request from the agent").font(TEXT_XS_SEMIBOLD).color(c.foreground))
+                .child(text(message.clone()).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()),
         );
     let mut body = col().w_full().mt(12.0).gap(12.0);
     if mode == "url"
@@ -348,9 +348,9 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     if mode == "form" {
         for f in &fields {
             let caption = {
-                let mut cap = col().w_full().child(text(f.label().to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+                let mut cap = col().w_full().child(text(f.label().to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap());
                 if let Some(d) = &f.description {
-                    cap = cap.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground.alpha(0.8)).wrap());
+                    cap = cap.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground.alpha(0.8)).wrap());
                 }
                 cap
             };
@@ -428,7 +428,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
             };
             let mut block = col().w_full().gap(4.0).child(caption).child(control);
             if let Some((_, why)) = form.error.as_ref().filter(|(e, _)| phone && e == &f.name) {
-                block = block.child(text(why.clone()).key(format!("elicitation-error-{}", f.name)).font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert"));
+                block = block.child(text(why.clone()).key(format!("elicitation-error-{}", f.name)).font(TEXT_XS).color(c.destructive).role("alert"));
             }
             body = body.child(block);
         }

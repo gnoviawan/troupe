@@ -9,7 +9,7 @@ use model::sidebar_layout::filter::{self, FilterChat, FilterFolder, FilterHit, F
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, text, text_input};
 use theme::Tokens;
 use ui::overlay::FieldMenu as _;
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::rail_live::RailIndex;
@@ -67,7 +67,7 @@ pub(crate) fn hits(ix: &RailIndex) -> Option<BTreeMap<String, FilterHit>> {
 /// `RailFilterField`: the field, and "No matches" when the query keeps nothing.
 pub(crate) fn field(t: &Tokens, edit: &TextEdit, matches: Option<usize>) -> El {
     let c = &t.colors;
-    let input = text_input(edit, sans(12.0, 400.0, 16.0))
+    let input = text_input(edit, TEXT_XS)
         .single_line()
         .align_y(rune::Align::Center)
         .key(FILTER_FIELD)
@@ -100,7 +100,7 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, matches: Option<usize>) -> El {
             text("No matches")
                 .key("rail-filter-empty")
                 .role("status")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .px(8.0)
                 .pt(4.0),
