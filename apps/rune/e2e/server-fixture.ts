@@ -166,7 +166,7 @@ class Fixture {
     )
     await this.start()
     await this.seedAgent()
-    await this.seedOnboardingDone()
+    await this.seedAppSettings()
   }
 
   private async start(): Promise<void> {
@@ -224,11 +224,14 @@ class Fixture {
   }
 
   /**
-   * Onboarding already done, so the app opens straight into the workspace: the
-   * first-run gate shows whenever a fresh host has no projects and no
-   * `onboardingCompletedAt`, and the Crew drive is not a test of the wizard.
+   * App settings for a quiet drive. Onboarding is done, so the app opens
+   * straight into the workspace: the first-run gate shows whenever a fresh host
+   * has no projects and no `onboardingCompletedAt`. Automatic update checks are
+   * off, because a newer published build raises an update toast over the
+   * bottom-right of the window, and a positional click on a control under it
+   * (the hire form's "Retry as ana-2") lands on the toast instead.
    */
-  private async seedOnboardingDone(): Promise<void> {
+  private async seedAppSettings(): Promise<void> {
     const ws = await Ws.open()
     try {
       const key = 'shared/lww/settings/app'
@@ -237,11 +240,11 @@ class Fixture {
         key,
         value: {
           _version: 1,
-          data: { onboardingCompletedAt: '2026-01-01T00:00:00Z' }
+          data: { onboardingCompletedAt: '2026-01-01T00:00:00Z', autoUpdateEnabled: false }
         },
         baseRevision: current.revision ?? 0
       })
-      console.log('[fixture] onboarding marked complete')
+      console.log('[fixture] onboarding marked complete; automatic update checks off')
     } finally {
       ws.close()
     }
