@@ -105,12 +105,14 @@ jobs:
           cp src-tauri/target/debug/troupe-server server-bin/troupe-server
           chmod +x server-bin/troupe-server
 
+      # The restore step's key: hashing src-tauri/** again here would include
+      # the target/ files the build just wrote, and the next restore would miss.
       - name: Save compiled troupe-server
         if: steps.compiled.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: src-tauri/target/debug/troupe-server
-          key: linux-rune-crew-server-${{ hashFiles('src-tauri/**', 'crates/troupe-protocol/**') }}
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
 
       - name: Upload troupe-server
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -232,6 +234,13 @@ jobs:
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: rune-crew-e2e-artifacts
-          path: ${{ runner.temp }}/rune-crew-e2e-artifacts
+          # Not app-data/: it holds the run's throwaway device key.
+          path: |
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/*.png
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/*.md
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/*.log
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/failure-*
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/app-logs/
+            ${{ runner.temp }}/rune-crew-e2e-artifacts/server/server.log
           retention-days: 14
           if-no-files-found: warn

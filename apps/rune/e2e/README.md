@@ -19,6 +19,9 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - `drive.log` with the driver commands and replies (large `tree` replies are omitted);
 - `app-stdout.log` and `app-logs/` with the Rune process logs;
 - `fixture.log` and `server/server.log` with the isolated server logs.
+- `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails.
+
+The app's data dir is not uploaded: it holds the run's throwaway device key.
 
 ## Running it manually
 

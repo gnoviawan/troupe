@@ -68,6 +68,7 @@ function findElement(elements, match) {
     if (match.keyPrefix && !el.key?.startsWith(match.keyPrefix)) return false
     if (match.keySuffix && !el.key?.endsWith(match.keySuffix)) return false
     if (match.role && el.role !== match.role) return false
+    if (match.focused !== undefined && el.focused !== match.focused) return false
     if (
       match.text !== undefined &&
       visible(el.text) !== match.text &&
@@ -256,18 +257,18 @@ async function openHire() {
   }
 }
 
-async function typeIntoKey(key, text, attempts = 3) {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    await clickKey(key)
-    // A slow frame can show the first attempt late, so a retry replaces the
-    // field's text instead of appending to it.
-    if (attempt > 0) await keyPress('a', ['ctrl'])
-    await type(text)
-    if (await appears({ key, contains: text }, 3_000)) return
-    log(`typeIntoKey ${key}: attempt ${attempt + 1} did not land`)
-    await sleep(200)
+// Types once into a focused field and requires exactly `value` there, so a
+// dropped or doubled keystroke fails the step instead of being retyped away.
+async function typeInto(key, value) {
+  await clickKey(key)
+  await poll(`${key} to take focus`, { key, focused: true }, 10_000)
+  await type(value)
+  try {
+    await poll(`${key} to hold ${JSON.stringify(value)}`, { key, text: value }, 10_000)
+  } catch (error) {
+    const field = findElement(await tree(), { key })
+    throw new Error(`${error.message}; it holds ${JSON.stringify(visible(field?.text))}`)
   }
-  throw new Error(`the ${key} field did not accept ${JSON.stringify(text)}`)
 }
 
 async function clickElement(el) {
@@ -279,7 +280,7 @@ async function clickElement(el) {
 }
 
 async function fillHireForm() {
-  await typeIntoKey('crew-hire-name', 'Ana')
+  await typeInto('crew-hire-name', 'Ana')
   // The job card is how the page is meant to be filled: one press writes the
   // title and the role template (and the face). Title and role inputs accept
   // free text too, but they sit behind "More options" and the role carries a
@@ -318,24 +319,8 @@ async function waitForComposerReady() {
   return key.replace(/-field$/, '')
 }
 
-async function fillComposer(base, text) {
-  const field = `${base}-field`
-  const deadline = Date.now() + 20_000
-  let first = true
-  for (;;) {
-    await clickKey(field)
-    if (!first) await keyPress('a', ['ctrl'])
-    await type(text)
-    if (await appears({ key: field, contains: text }, 1_000)) return
-    first = false
-    if (Date.now() >= deadline)
-      throw new Error(`the composer did not accept ${JSON.stringify(text)}`)
-    await sleep(300)
-  }
-}
-
 async function sendComposer(base, text) {
-  await fillComposer(base, text)
+  await typeInto(`${base}-field`, text)
   await clickKey(`${base}-send`)
 }
 
