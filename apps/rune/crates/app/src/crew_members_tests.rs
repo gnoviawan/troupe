@@ -48,6 +48,72 @@ fn toast_titles(s: &State) -> Vec<String> {
 }
 
 #[test]
+fn reselecting_the_same_agent_keeps_a_custom_model() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    rt.update(|s, _| {
+        s.crew_ui.editor.as_mut().unwrap().model = rune::TextEdit::new("custom-model");
+    });
+    tap(&mut rt, "crew-runs-on");
+    tap(&mut rt, "crew-runs-on-menu-item0");
+    assert_eq!(
+        rt.state.crew_ui.editor.as_ref().unwrap().model.text,
+        "custom-model",
+        "the unchanged agent keeps the typed model"
+    );
+    rt.state
+        .crew_ui
+        .editor
+        .as_mut()
+        .unwrap()
+        .pick_agent("other-agent");
+    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().model.text, "");
+}
+
+#[test]
+fn a_role_at_the_host_byte_limit_saves() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("mia"));
+    let role = "r".repeat(model::crew::MAX_ROLE_BYTES);
+    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new(&role);
+    s.save_crew_member(false);
+    assert_eq!(last_upsert(&s)["role"], json!(role));
+}
+
+#[test]
+fn over_limit_role_input_clips_at_a_whole_character() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("mia"));
+    let mut role = "r".repeat(model::crew::MAX_ROLE_BYTES - 1);
+    role.push('é');
+    role.push_str("more");
+    let e = s.crew_ui.editor.as_mut().unwrap();
+    e.role = rune::TextEdit::new(role);
+    e.clip_role();
+    assert_eq!(e.role.text.len(), model::crew::MAX_ROLE_BYTES - 1);
+    assert!(e.role.text.chars().all(|c| c == 'r'));
+}
+
+#[test]
+fn the_role_byte_counter_is_visible_in_the_editor() {
+    let mut s = State::default();
+    crate::crew::members_scene(&mut s);
+    s.edit_crew_member(Some("mia"));
+    let expected = model::crew::role_bytes_counter(&s.crew_ui.editor.as_ref().unwrap().role.text);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crew-hire-role-counter"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(expected.as_str())),
+        "missing counter {expected:?}"
+    );
+}
+
+#[test]
 fn editing_only_the_title_sends_no_role() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);

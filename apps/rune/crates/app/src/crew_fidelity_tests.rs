@@ -253,7 +253,7 @@ fn the_paused_banner_names_the_deadline_and_resumes() {
 fn the_hire_form_has_one_runs_on_control_and_tucks_title_away() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
-    // Tall enough that the face pickers leave the disclosure in view without scrolling.
+    // Tall enough that the hire form leaves the disclosure in view without scrolling.
     let mut rt = runtime_with(s, (1440.0, 1200.0));
     assert!(present(&rt, "crew-hire-bar"));
     assert!(present(&rt, "crew-hire-job-bar"));

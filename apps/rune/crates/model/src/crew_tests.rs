@@ -331,6 +331,27 @@ fn needs_you_counts_only_the_chats_asked_about() {
 }
 
 #[test]
+fn role_input_clips_at_the_host_byte_cap_without_splitting_a_character() {
+    let exact = "r".repeat(MAX_ROLE_BYTES);
+    assert_eq!(clip_role_bytes(&exact), exact);
+    let over = format!("{exact}x");
+    assert_eq!(clip_role_bytes(&over).len(), MAX_ROLE_BYTES);
+
+    let mut straddled = "r".repeat(MAX_ROLE_BYTES - 1);
+    straddled.push('é');
+    straddled.push_str("more");
+    let clipped = clip_role_bytes(&straddled);
+    assert_eq!(clipped.len(), MAX_ROLE_BYTES - 1);
+    assert!(clipped.chars().all(|c| c == 'r'));
+}
+
+#[test]
+fn the_role_counter_counts_utf8_bytes() {
+    assert_eq!(role_bytes_counter(""), format!("0 / {MAX_ROLE_BYTES} bytes"));
+    assert_eq!(role_bytes_counter("é"), format!("2 / {MAX_ROLE_BYTES} bytes"));
+}
+
+#[test]
 fn the_today_heading_agrees_with_its_count() {
     assert_eq!(needs_you_title(1), "1 thing needs you");
     assert_eq!(needs_you_title(3), "3 things need you");

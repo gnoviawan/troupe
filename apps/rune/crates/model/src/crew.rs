@@ -19,6 +19,29 @@ pub const KEY: &str = "crew/workspace";
 /// Shown when the host gives no Crew view.
 pub const UNAVAILABLE: &str = "Crew isn't available on this host";
 
+/// ROLE.md as one upsert may write it, mirroring the host's `MAX_ROLE_BYTES`.
+/// The cap is in UTF-8 bytes, not characters.
+pub const MAX_ROLE_BYTES: usize = 64 * 1024;
+
+/// The longest whole-character prefix of `text` the host accepts as ROLE.md.
+#[must_use]
+pub fn clip_role_bytes(text: &str) -> &str {
+    if text.len() <= MAX_ROLE_BYTES {
+        return text;
+    }
+    let mut end = MAX_ROLE_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The role field's visible byte counter.
+#[must_use]
+pub fn role_bytes_counter(text: &str) -> String {
+    format!("{} / {MAX_ROLE_BYTES} bytes", text.len())
+}
+
 /// Which workspace the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

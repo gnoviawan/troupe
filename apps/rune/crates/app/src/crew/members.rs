@@ -73,6 +73,29 @@ pub struct Editor {
     pub saving: bool,
 }
 
+impl Editor {
+    /// Pick the agent the member runs on. Reselecting the agent already there keeps a custom
+    /// model; only a real agent change returns the model to the new agent's default.
+    pub(crate) fn pick_agent(&mut self, agent: &str) {
+        if self.agent == agent {
+            return;
+        }
+        self.agent = agent.to_owned();
+        self.model = TextEdit::new("");
+    }
+
+    /// Clip ROLE.md input to the host's byte cap, keeping whole characters and the undo run.
+    pub(crate) fn clip_role(&mut self) {
+        let clipped = {
+            let clipped = model::crew::clip_role_bytes(&self.role.text);
+            (clipped.len() != self.role.text.len()).then(|| clipped.to_owned())
+        };
+        if let Some(clipped) = clipped {
+            self.role.amend_text(clipped);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Call {
     Open(String, u64),
@@ -171,6 +194,7 @@ impl State {
             return;
         }
         self.read_agents();
+        super::editor::close_editor(self);
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
         let agent = member
             .and_then(|m| m.rest.get("brain"))
@@ -230,16 +254,13 @@ impl State {
         if e.saving {
             return;
         }
+        e.clip_role();
         // An edit sends `role` only when the user changed it, so a title-only edit never
-        // overwrites a newer ROLE.md, and a truncated one is never replaced by its start.
+        // overwrites a newer ROLE.md. A sheet that opened on a truncated role is locked, so
+        // the host's partial text is never sent back as if it were the whole file. When the
+        // file becomes truncated after the sheet opened, the editor still holds the whole role
+        // the user is editing; at or under the byte cap it can save.
         let role_changed = !e.role_locked && e.role.text != e.role_opened;
-        let truncated =
-            e.id.as_ref()
-                .is_some_and(|id| self.crew.truncated_roles.contains(id));
-        if truncated && role_changed {
-            e.error = Some(ROLE_TOO_LONG.into());
-            return;
-        }
         if e.id
             .as_ref()
             .is_some_and(|id| !self.crew.members.iter().any(|m| &m.id == id))
@@ -417,7 +438,7 @@ impl State {
                 }
                 match call {
                     Call::Save { id, editor: true } => {
-                        self.crew_ui.editor = None;
+                        super::editor::close_editor(self);
                         self.open_crew_member(&id);
                     }
                     Call::LetGo(_) => {

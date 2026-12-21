@@ -438,7 +438,13 @@ fn member_badge(
         );
     }
     let chat = member.chat_id.as_deref()?;
-    let waiting = model::crew::needs_you(&s.rail.live.activity, |id| id == chat);
+    let waiting = usize::from(
+        s.rail
+            .live
+            .activity
+            .get(chat)
+            .is_some_and(|record| model::chat_activity::chat_needs_you(Some(record), None)),
+    );
     if waiting > 0 {
         return Some(count_pill(
             t,
