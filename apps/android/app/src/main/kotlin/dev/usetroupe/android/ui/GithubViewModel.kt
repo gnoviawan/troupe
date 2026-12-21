@@ -5,22 +5,15 @@ import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.GithubAssignee
 import dev.usetroupe.android.core.data.github.GithubAuth
-import dev.usetroupe.android.core.data.github.GithubCheckLog
 import dev.usetroupe.android.core.data.github.GithubCheckStatus
-import dev.usetroupe.android.core.data.github.GithubChecks
 import dev.usetroupe.android.core.data.github.GithubCloseReason
 import dev.usetroupe.android.core.data.github.GithubCodes
-import dev.usetroupe.android.core.data.github.GithubContext
 import dev.usetroupe.android.core.data.github.GithubItemDetail
 import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.core.data.github.GithubItemState
-import dev.usetroupe.android.core.data.github.GithubList
-import dev.usetroupe.android.core.data.github.GithubListFilter
 import dev.usetroupe.android.core.data.github.GithubMergeAction
-import dev.usetroupe.android.core.data.github.GithubMergeMethod
 import dev.usetroupe.android.core.data.github.GithubPrompts
 import dev.usetroupe.android.core.data.github.GithubRepo
-import dev.usetroupe.android.core.data.github.GithubRepoMeta
 import dev.usetroupe.android.core.data.github.GithubStateAction
 import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -68,77 +61,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-/** Where the GitHub tab sends the app. */
-sealed interface GithubNav {
-    data class OpenItem(val kind: GithubItemKind, val number: Long) : GithubNav
-
-    data class OpenChecks(val number: Long) : GithubNav
-
-    data object OpenProjects : GithubNav
-
-    data object Back : GithubNav
-
-    data class Copy(val text: String) : GithubNav
-
-    data class OpenUrl(val url: String) : GithubNav
-
-    /** A new chat in the project with [draft] as its editable first message. */
-    data class HandOff(val projectId: String, val draft: String) : GithubNav
-}
-
-internal data class ListDoc(val list: GithubList? = null, val error: WorkspaceResult.Failed? = null, val loading: Boolean = false)
-
-internal data class ItemKey(val kind: GithubItemKind, val number: Long)
-
-internal data class ItemDoc(
-    val detail: GithubItemDetail? = null,
-    val error: String? = null,
-    val loading: Boolean = false,
-    val mergeSheet: Boolean = false,
-    val merging: Boolean = false,
-    val composer: GithubComposerUi? = null,
-    val handOffs: Boolean = false,
-    val stateBusy: Boolean = false,
-    val toast: GithubToastUi? = null,
-    /** What Undo sends: the opposite of the last close. */
-    val undo: GithubStateAction? = null,
-)
-
-internal data class LogDoc(val log: GithubCheckLog? = null, val error: String? = null)
-
-internal data class ChecksDoc(
-    val checks: GithubChecks? = null,
-    val error: String? = null,
-    val loading: Boolean = false,
-    val logs: Map<Long, LogDoc> = emptyMap(),
-    val othersExpanded: Boolean = false,
-    val copied: String? = null,
-)
-
-/** Everything the GitHub tab holds for one checkout. A new checkout starts a new model. */
-internal data class GithubModel(
-    val checkout: Checkout? = null,
-    val context: GithubContext? = null,
-    val contextError: WorkspaceResult.Failed? = null,
-    val checking: Boolean = false,
-    val segment: GithubSegment = GithubSegment.Pulls,
-    val chips: GithubChips = GithubChips(),
-    val searchOpen: Boolean = false,
-    val lists: Map<GithubListFilter, ListDoc> = emptyMap(),
-    val refreshing: Boolean = false,
-    val sheet: GithubFilterKind? = null,
-    val meta: GithubRepoMeta? = null,
-    val metaError: String? = null,
-    val copiedCommand: Boolean = false,
-    val items: Map<ItemKey, ItemDoc> = emptyMap(),
-    val checks: Map<Long, ChecksDoc> = emptyMap(),
-    val method: GithubMergeMethod = GithubMergeMethod.Squash,
-    val refusedWrites: Boolean = false,
-) {
-    val repoReady: Boolean
-        get() = context != null && context.auth is GithubAuth.Connected && context.repo is GithubRepo.Resolved
-}
 
 /**
  * The GitHub tab (mockups `g-*`): the active project's repository through the computer's `gh`

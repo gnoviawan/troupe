@@ -11,67 +11,47 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,14 +74,9 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.hairlineTop
-import dev.usetroupe.android.core.design.keycap
-import dev.usetroupe.android.core.design.sheet.SheetGroup
-import dev.usetroupe.android.core.design.sheet.SheetRow
-import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.files.GitSectionLabel
 import dev.usetroupe.android.feature.chat.files.GitText
-import dev.usetroupe.android.feature.chat.files.cardSegment
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.pressFill
@@ -289,170 +264,6 @@ private fun LazyListScope.conversation(body: String, comments: List<GithubCommen
     items(comments, key = { "c:${it.id}" }) { CommentRow(it) }
 }
 
-/** `.g-hd`: the solid pill and byline, the title, the refs, then labels and assignees. */
-@Composable
-private fun ItemHeader(header: GithubHeaderUi, refs: Pair<String, String>?) {
-    val colors = TroupeTheme.colors
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            StatePill(header.pill)
-            Text(
-                text = header.byline,
-                style = GitText.meta,
-                color = colors.mutedForeground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Text(
-            text = header.title,
-            style = GithubItemText.title,
-            color = colors.foreground,
-            modifier = Modifier.padding(top = 10.dp, bottom = 8.dp).semantics { heading() },
-        )
-        if (refs != null) RefsRow(head = refs.first, base = refs.second)
-        if (header.labels.isNotEmpty() || header.assignees.isNotEmpty()) {
-            LabelsAndAssignees(labels = header.labels, assignees = header.assignees)
-        } else {
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
-
-/** The one solid status pill, as on github.com (docs/design/status.md "GitHub items"). */
-@Composable
-private fun StatePill(pill: GithubPillUi) {
-    val colors = TroupeTheme.colors
-    val look = pill.glyph.look(colors)
-    Row(
-        Modifier
-            .heightIn(min = 28.dp)
-            .background(look.fill, RoundedCornerShape(14.dp))
-            .padding(start = 10.dp, end = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(look.icon, contentDescription = null, tint = look.onFill, modifier = Modifier.size(15.dp))
-        Text(text = pill.label, style = GithubItemText.pill, color = look.onFill, maxLines = 1)
-    }
-}
-
-/** `.g-br`: `fix-login → main` in mono refs. */
-@Composable
-private fun RefsRow(head: String, base: String) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier.semantics(mergeDescendants = true) { contentDescription = "Merges $head into $base" },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Ref(head, Modifier.weight(1f, fill = false))
-        Icon(TroupeIcons.ArrowRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-        Ref(base, Modifier.weight(1f, fill = false))
-    }
-}
-
-@Composable
-private fun Ref(name: String, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Box(
-        modifier
-            .heightIn(min = 24.dp)
-            .background(colors.muted, RoundedCornerShape(7.dp))
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(text = name, style = GithubItemText.ref, color = colors.secondaryForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** `.g-meta`: the tag glyph and label badges, then the people glyph and assignee initials. No chevron: nothing edits them here. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LabelsAndAssignees(labels: List<String>, assignees: List<String>) {
-    val colors = TroupeTheme.colors
-    val words = buildList {
-        if (labels.isNotEmpty()) add("Labels: ${labels.joinToString(", ")}")
-        if (assignees.isNotEmpty()) add("Assignees: ${assignees.joinToString(", ")}")
-    }.joinToString(". ")
-    FlowRow(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .padding(vertical = 11.dp)
-            .clearAndSetSemantics { contentDescription = words },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (labels.isNotEmpty()) {
-            MetaGlyph(TroupeIcons.Tag)
-            labels.forEach { LabelBadge(it) }
-        }
-        if (assignees.isNotEmpty()) {
-            if (labels.isNotEmpty()) Spacer(Modifier.width(2.dp))
-            MetaGlyph(TroupeIcons.User)
-            assignees.forEach { Initials(it, size = 22.dp) }
-        }
-    }
-    Spacer(Modifier.height(4.dp))
-}
-
-@Composable
-private fun MetaGlyph(icon: ImageVector) {
-    Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(15.dp))
-    }
-}
-
-/** `.g-lbl`: a neutral label badge. */
-@Composable
-private fun LabelBadge(text: String) {
-    val colors = TroupeTheme.colors
-    val shape = RoundedCornerShape(7.dp)
-    Box(
-        Modifier
-            .heightIn(min = 22.dp)
-            .background(colors.secondary, shape)
-            .border(TroupeHairline.Thin, colors.popoverEdge, shape)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text = text, style = GitText.pill, color = colors.secondaryForeground, maxLines = 1)
-    }
-}
-
-/** Initials in a circle: 22dp for assignees, 28dp beside a comment. */
-@Composable
-private fun Initials(text: String, size: Dp) {
-    val colors = TroupeTheme.colors
-    Box(
-        Modifier
-            .size(size)
-            .background(colors.secondary, TroupeRadii.Full)
-            .border(TroupeHairline.Thin, colors.popoverEdge, TroupeRadii.Full),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = if (size > 24.dp) GithubItemText.avatar else GithubItemText.avatarSmall,
-            color = colors.secondaryForeground,
-            maxLines = 1,
-        )
-    }
-}
-
-/** One `.list` card holding [content]'s rows. */
-@Composable
-private fun CardRows(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier
-            .padding(horizontal = 12.dp)
-            .fillMaxWidth()
-            .cardSegment(),
-        content = content,
-    )
-}
 
 /** `4 files changed  +13 −1`: no chevron, since no route lists a PR's files. */
 @Composable
@@ -770,192 +581,6 @@ private fun ResultToast(toast: GithubToastUi, onEvent: (GithubItemEvent) -> Unit
 /** The PWA's `Toaster` duration. */
 private const val TOAST_MS = 4_000L
 
-/** ⋯: Open on GitHub, Copy link, and for an open issue Close as not planned. */
-@Composable
-private fun ItemMenuSheet(state: GithubItemUiState, readOnly: Boolean, onDismiss: () -> Unit, onEvent: (GithubItemEvent) -> Unit) {
-    val openIssue = (state.body as? GithubItemBody.Issue)?.issue?.header?.pill?.glyph == GithubGlyph.IssueOpen
-    TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = state.title, bodySpacing = 10.dp) {
-        SheetGroup {
-            SheetRow(
-                title = "Open on GitHub",
-                icon = TroupeIcons.ExternalLink,
-                onClick = {
-                    onDismiss()
-                    onEvent(GithubItemEvent.OpenOnGithub)
-                },
-            )
-            SheetRow(
-                title = "Copy link",
-                icon = TroupeIcons.Link2,
-                onClick = {
-                    onDismiss()
-                    onEvent(GithubItemEvent.CopyLink)
-                },
-            )
-        }
-        if (openIssue) {
-            SheetGroup {
-                SheetRow(
-                    title = "Close as not planned",
-                    icon = TroupeIcons.CircleMinus,
-                    enabled = !readOnly,
-                    onClick = {
-                        onDismiss()
-                        onEvent(GithubItemEvent.CloseNotPlanned)
-                    },
-                )
-            }
-        }
-    }
-}
-
-/** The bot icon's sheet: each hand-off with what it does, in words, since hints never show on touch. */
-@Composable
-private fun HandOffSheet(handOffs: List<GithubHandOff>, onEvent: (GithubItemEvent) -> Unit) {
-    TroupeMobileSheet(
-        visible = true,
-        onDismissRequest = { onEvent(GithubItemEvent.HandOffSheet(false)) },
-        title = "Hand to an agent",
-        bodySpacing = 10.dp,
-    ) {
-        SheetGroup {
-            handOffs.forEach { handOff ->
-                key(handOff) {
-                    SheetRow(
-                        title = handOff.title,
-                        subtitle = handOff.hint,
-                        icon = TroupeIcons.Bot,
-                        onClick = { onEvent(GithubItemEvent.HandOff(handOff)) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** The cog's sheet (`g-merge`): the method rows, the picked one on the keycap, and the button that repeats it. */
-@Composable
-private fun MergeSheet(sheet: GithubMergeSheetUi, readOnly: Boolean, onEvent: (GithubItemEvent) -> Unit) {
-    TroupeMobileSheet(
-        visible = true,
-        onDismissRequest = { onEvent(GithubItemEvent.MergeSheet(false)) },
-        title = sheet.title,
-        bodySpacing = 2.dp,
-    ) {
-        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            sheet.options.forEach { option ->
-                key(option.method) {
-                    MethodRow(option = option, enabled = !sheet.busy, onClick = { onEvent(GithubItemEvent.PickMethod(option.method)) })
-                }
-            }
-        }
-        BusyButton(
-            label = sheet.button,
-            icon = TroupeIcons.GitMerge,
-            busy = sheet.busy,
-            enabled = sheet.enabled && !sheet.busy && !readOnly,
-            variant = TroupeButtonVariant.Primary,
-            onClick = { onEvent(GithubItemEvent.Merge) },
-            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-        )
-    }
-}
-
-/** `.g-mo`: the method and what it does to the branch. Picked wears the keycap, never a tick. */
-@Composable
-private fun MethodRow(option: GithubMergeOptionUi, enabled: Boolean, onClick: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val shape = RoundedCornerShape(13.dp)
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (option.selected) {
-                    Modifier.keycap(shape).border(TroupeHairline.Thin, colors.popoverEdge, shape)
-                } else {
-                    Modifier.background(pressFill(interaction), shape)
-                },
-            )
-            .selectable(
-                selected = option.selected,
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .heightIn(min = 58.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(text = option.title, style = GitText.rowTitle, color = colors.foreground)
-        Text(text = option.detail, style = GitText.meta, color = colors.mutedForeground)
-    }
-}
-
-/** The comment composer: a multi-line field, the error in words, and Send. */
-@Composable
-private fun ComposerSheet(composer: GithubComposerUi, readOnly: Boolean, onEvent: (GithubItemEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    val shape = RoundedCornerShape(12.dp)
-    val style = GithubItemText.field.copy(color = colors.foreground)
-    val focus = remember { FocusRequester() }
-    TroupeMobileSheet(
-        visible = true,
-        onDismissRequest = { onEvent(GithubItemEvent.Composer(false)) },
-        title = "Comment",
-        modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
-        bodySpacing = 10.dp,
-    ) {
-        BasicTextField(
-            value = composer.draft,
-            onValueChange = { onEvent(GithubItemEvent.Draft(it)) },
-            enabled = !composer.sending && !readOnly,
-            textStyle = style,
-            cursorBrush = SolidColor(colors.foreground),
-            minLines = 3,
-            maxLines = 10,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focus)
-                .semantics { contentDescription = "Comment" },
-            decorationBox = { inner ->
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(colors.controlFill, shape)
-                        .border(TroupeHairline.Regular, colors.popoverEdge, shape)
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                ) {
-                    if (composer.draft.isEmpty()) {
-                        Text(text = "Leave a comment", style = style, color = colors.mutedForeground)
-                    }
-                    inner()
-                }
-            },
-        )
-        LaunchedEffect(Unit) { focus.requestFocus() }
-        composer.error?.let { error ->
-            Text(
-                text = error,
-                style = GitText.meta,
-                color = colors.destructive,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Assertive },
-            )
-        }
-        BusyButton(
-            label = if (composer.sending) "Sending…" else "Send",
-            icon = TroupeIcons.ArrowUp,
-            busy = composer.sending,
-            enabled = composer.draft.isNotBlank() && !composer.sending && !readOnly,
-            variant = TroupeButtonVariant.Primary,
-            onClick = { onEvent(GithubItemEvent.SendComment) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
 
 /** A check's result as a glyph: passed a success check, failed a destructive cross, running a muted spinner. */
 @Composable
@@ -1005,9 +630,9 @@ internal fun GithubFailed(message: String, onRetry: () -> Unit) {
 }
 
 /** An item state's glyph, ink and solid pill colours (docs/design/status.md "GitHub items"). */
-private data class GlyphLook(val icon: ImageVector, val fill: Color, val onFill: Color)
+internal data class GlyphLook(val icon: ImageVector, val fill: Color, val onFill: Color)
 
-private fun GithubGlyph.look(colors: TroupeColors): GlyphLook = when (this) {
+internal fun GithubGlyph.look(colors: TroupeColors): GlyphLook = when (this) {
     GithubGlyph.PrOpen -> GlyphLook(TroupeIcons.GitPullRequest, colors.successFill, colors.successForeground)
     GithubGlyph.IssueOpen -> GlyphLook(TroupeIcons.CircleDot, colors.successFill, colors.successForeground)
     GithubGlyph.PrMerged -> GlyphLook(TroupeIcons.GitMerge, colors.doneFill, colors.doneForeground)
