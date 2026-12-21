@@ -469,14 +469,6 @@ impl State {
                 memory.status = crate::crew::about_state::MemoryStatus::Idle;
             }
         }
-        // Capability is a property of the new link: an older server's Unsupported answer
-        // must not survive a reconnect to a server that may have been upgraded.
-        if matches!(
-            memory.status,
-            crate::crew::about_state::MemoryStatus::Unsupported
-        ) {
-            memory.status = crate::crew::about_state::MemoryStatus::Idle;
-        }
         memory.stale = kept;
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,

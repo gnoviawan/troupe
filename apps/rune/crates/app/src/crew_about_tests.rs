@@ -657,27 +657,6 @@ fn another_host_does_not_inherit_memory_or_about() {
 }
 
 #[test]
-fn a_reconnect_checks_memory_support_again() {
-    let (mut s, call) = memory_reading();
-    s.apply(Output::Reply {
-        call,
-        result: Err(WsError { code: "not_implemented".into(), message: "Unknown command".into(), details: None }),
-    });
-    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Unsupported));
-
-    let host = s.host_switcher.active_host_id.clone();
-    s.crew.host = Some(host);
-    s.begin();
-    s.session.status = client::link::Status::Live;
-    s.crew_about_tick(None);
-    assert_eq!(
-        raw_calls(&s, "crew_member_memory").len(),
-        2,
-        "the new link checks whether this server knows the memory commands"
-    );
-}
-
-#[test]
 fn truncated_memory_refuses_writes_before_the_wire() {
     let (mut s, call) = memory_reading();
     let mut full = memory_payload();
