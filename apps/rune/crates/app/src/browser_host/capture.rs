@@ -73,7 +73,9 @@ pub(crate) fn crop_source_rect(
 /// encode failure returns `None` so the caller never copies the full viewport
 /// in place of the requested area.
 pub(crate) fn crop_png_bytes(bytes: &[u8], rect: CaptureRect, zoom_factor: f64) -> Option<Vec<u8>> {
-    let image = rune::image::png_rgba8(bytes).ok()?;
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
     let (sx, sy, sw, sh) = crop_source_rect(image.width(), image.height(), rect, zoom_factor);
     let cropped = image::imageops::crop_imm(&image, sx, sy, sw, sh).to_image();
     let mut out = Vec::new();
