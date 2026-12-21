@@ -24,8 +24,8 @@ test('runeKey maps a matrix stroke to the live driver key command', () => {
 
 test('the gallery profile has one surface per registry entry, apart from the matrix', () => {
   const ids = GALLERY_SURFACES.map((s) => s.id)
-  expect(ids.length).toBe(63)
-  expect(new Set(ids).size).toBe(63)
+  expect(ids.length).toBe(56)
+  expect(new Set(ids).size).toBe(56)
   expect(ids.slice(0, 2)).toEqual(['color.surface', 'color.text'])
   expect(GALLERY_SURFACES.every((s) => s.profile === 'gallery')).toBe(true)
   expect(SURFACES.filter((s) => s.profile === 'gallery')).toEqual([])

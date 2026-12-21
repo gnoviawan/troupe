@@ -10,7 +10,7 @@ use model::ssh::sftp::Entry;
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Modal;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -28,7 +28,7 @@ fn fingerprint(t: &Tokens, value: &str, key: String) -> El {
         .radius(8.0)
         .border(1.0, c.border)
         .fill(c.background)
-        .child(text(value.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).selectable(true).grow(1.0).min_w(0.0))
+        .child(text(value.to_owned()).font(MONO_XS).color(c.foreground).selectable(true).grow(1.0).min_w(0.0))
 }
 
 /// The host-key question. A changed key shows the key known_hosts recorded before and the new
@@ -55,19 +55,19 @@ pub fn host_key_question(t: &'static Tokens, tab: &str, prompt: &HostKeyPrompt) 
                         .min_w(0.0)
                         .grow(1.0)
                         .gap(6.0)
-                        .child(text(prompt.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading"))
-                        .child(text(prompt.body()).font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground))
-                        .children(changed.then(|| text("Continue only if you know why the key changed.").font(sans(13.0, 400.0, 20.0)).color(c.foreground))),
+                        .child(text(prompt.title()).font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading"))
+                        .child(text(prompt.body()).font(TEXT_SM).color(c.muted_foreground))
+                        .children(changed.then(|| text("Continue only if you know why the key changed.").font(TEXT_SM).color(c.foreground))),
                 ),
         );
     if changed {
         let previous = if prompt.previous_fingerprints.is_empty() { vec!["(not readable from known_hosts)".to_owned()] } else { prompt.previous_fingerprints.clone() };
-        body = body.child(text(format!("Previous {} key fingerprint", prompt.key_type)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        body = body.child(text(format!("Previous {} key fingerprint", prompt.key_type)).font(TEXT_XS).color(c.muted_foreground));
         for (index, old) in previous.iter().enumerate() {
             body = body.child(fingerprint(t, old, format!("ssh-host-key-old-{index}")));
         }
     }
-    body.child(text(prompt.fingerprint_label()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+    body.child(text(prompt.fingerprint_label()).font(TEXT_XS).color(c.muted_foreground))
         .child(fingerprint(t, &prompt.fingerprint, "ssh-host-key-new".into()))
         .child({
             let mut cancel = Button::new("Cancel")
@@ -113,7 +113,7 @@ pub fn explorer(s: &State, t: &'static Tokens, conn: &str, host: &str) -> El {
         .gap(2.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(text(format!("Files on {host}")).font(sans(12.0, 500.0, 18.0)).color(c.foreground).grow(1.0).single_line().truncate().min_w(0.0))
+        .child(text(format!("Files on {host}")).font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0).single_line().truncate().min_w(0.0))
         .child(tool("ArrowUp", "Up one folder", "sftp-up").on_press(move |s: &mut State| s.sftp_up(&up)))
         .child(tool("RefreshCw", "Refresh", "sftp-refresh").on_press(move |s: &mut State| s.sftp_refresh(&refresh)))
         .child(tool("FolderPlus", "New folder", "sftp-new-folder").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Folder, &folder, None)))
@@ -122,11 +122,11 @@ pub fn explorer(s: &State, t: &'static Tokens, conn: &str, host: &str) -> El {
     let breadcrumb = sftp_breadcrumb(t, conn, &state.cwd);
     let mut rows = col().key("sftp-entries").w_full().role("list").label("Remote files");
     if let Some(error) = &state.error {
-        rows = rows.child(text(error.clone()).font(sans(12.0, 400.0, 18.0)).color(c.destructive).padding(12.0).role("alert"));
+        rows = rows.child(text(error.clone()).font(TEXT_XS).color(c.destructive).padding(12.0).role("alert"));
     } else if state.loading && state.entries.is_empty() {
-        rows = rows.child(text("Loading…").font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground).padding(12.0));
+        rows = rows.child(text("Loading…").font(TEXT_XS).color(c.muted_foreground).padding(12.0));
     } else if state.entries.is_empty() {
-        rows = rows.child(text("This folder is empty").font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground).padding(12.0));
+        rows = rows.child(text("This folder is empty").font(TEXT_XS).color(c.muted_foreground).padding(12.0));
     }
     for entry in &state.entries {
         rows = rows.child(entry_row(t, conn, entry));
@@ -174,12 +174,13 @@ fn entry_row(t: &'static Tokens, conn: &str, entry: &Entry) -> El {
         .gap(8.0)
         .items_center()
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .child(icon(glyph(if entry.is_dir() { "Folder" } else { "FileText" }), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(entry.name.clone()).font(sans(12.0, 400.0, 18.0)).color(c.foreground).grow(1.0).min_w(0.0).single_line().truncate())
+        .child(text(entry.name.clone()).font(TEXT_XS).color(c.foreground).grow(1.0).min_w(0.0).single_line().truncate())
         .on_press(move |s: &mut State| s.sftp_activate(&open.0, &open.1));
     if !entry.is_dir() {
         line = line
-            .child(text(size_label(entry.size)).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text(size_label(entry.size)).font(TEXT_XS).color(c.muted_foreground))
             .child(act("Download", "Download", "download").on_press(move |s: &mut State, tx: &mut Tx| s.sftp_pick_download(&down.0, &down.1, tx)));
     }
     line.child(act("Edit", "Rename", "rename").on_press(move |s: &mut State| s.sftp_ask_name(NameKind::Rename, &rename.0, Some(rename.1.clone()))))
@@ -207,7 +208,7 @@ fn tray(s: &State, t: &'static Tokens, conn: &str) -> Option<El> {
             row()
                 .w_full()
                 .items_center()
-                .child(text("Transfers").font(sans(12.0, 600.0, 18.0)).color(c.foreground).grow(1.0))
+                .child(text("Transfers").font(TEXT_XS_SEMIBOLD).color(c.foreground).grow(1.0))
                 .children(finished.then(|| {
                     Button::new("Clear").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key("sftp-tray-clear").on_press(move |s: &mut State| s.ssh.model.clear_completed_transfers(Some(&clear)))
                 })),
@@ -233,8 +234,8 @@ fn tray(s: &State, t: &'static Tokens, conn: &str) -> Option<El> {
                         .gap(6.0)
                         .items_center()
                         .child(icon(glyph(arrow), 12.0).color(c.muted_foreground))
-                        .child(text(name).font(sans(12.0, 400.0, 18.0)).color(c.foreground).grow(1.0).min_w(0.0).single_line().truncate())
-                        .child(text(status).font(sans(11.0, 400.0, 16.0)).color(ink).single_line()),
+                        .child(text(name).font(TEXT_XS).color(c.foreground).grow(1.0).min_w(0.0).single_line().truncate())
+                        .child(text(status).font(TEXT_XS).color(ink).single_line()),
                 )
                 .child(row().w_full().h(3.0).radius(2.0).fill(c.secondary).child(el().h_full().w_frac(fraction.clamp(0.0, 1.0)).radius(2.0).fill(ink))),
         );
@@ -256,7 +257,7 @@ fn sftp_breadcrumb(t: &'static Tokens, conn: &str, cwd: &str) -> El {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border);
     if cwd.is_empty() {
-        return bar.child(text("…").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).px(4.0));
+        return bar.child(text("…").font(MONO_XS).color(c.muted_foreground).px(4.0));
     }
     let segments = path_segments(cwd);
     let last = segments.len().saturating_sub(1);
@@ -268,7 +269,7 @@ fn sftp_breadcrumb(t: &'static Tokens, conn: &str, cwd: &str) -> El {
             bar = bar.child(
                 text(label)
                     .key(format!("sftp-crumb-current-{target}"))
-                    .font(mono(12.0, 500.0, 16.0))
+                    .font(MONO_XS_MEDIUM)
                     .color(c.foreground)
                     .px(4.0)
                     .single_line(),
@@ -285,7 +286,8 @@ fn sftp_breadcrumb(t: &'static Tokens, conn: &str, cwd: &str) -> El {
                     .py(2.0)
                     .radius(4.0)
                     .hover(c.row_hover)
-                    .child(text(label).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line())
+                    .press(c.foreground.alpha(0.06))
+                    .child(text(label).font(MONO_XS).color(c.muted_foreground).single_line())
                     .on_press(move |s: &mut State| s.sftp_list(&nav_conn, &target)),
             );
         }
@@ -325,7 +327,7 @@ fn name_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         NameKind::File => ("New file", "Create"),
         NameKind::Rename => ("Rename", "Rename"),
     };
-    let input = text_input(&s.ssh.name, sans(14.0, 400.0, 20.0))
+    let input = text_input(&s.ssh.name, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("sftp-name")
@@ -394,7 +396,7 @@ fn file_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(file.path.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0).min_w(0.0).single_line().truncate())
+        .child(text(file.path.clone()).font(MONO_XS).color(c.muted_foreground).grow(1.0).min_w(0.0).single_line().truncate())
         .child(Button::new("Close").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("sftp-file-close").on_press(|s: &mut State| s.sftp_close_file()))
         .child(
             Button::new(save_label)
@@ -413,7 +415,7 @@ fn unsaved_file_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(file) = s.ssh.model.editing_file.as_ref().filter(|_| s.overlays.is_open(UNSAVED_FILE)) else { return };
     let c = &t.colors;
     let body = text(format!("“{}” has unsaved changes.", file.name))
-        .font(sans(13.0, 400.0, 20.0))
+        .font(TEXT_SM)
         .color(c.muted_foreground);
     let keep = Button::new("Keep editing")
         .variant(ButtonVariant::Outline)

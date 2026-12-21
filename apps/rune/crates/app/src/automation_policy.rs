@@ -6,7 +6,7 @@ use model::automations::format::{self, State as AState, format_date_time};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use ui::automations::glyph;
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize};
 
 use crate::State;
@@ -160,7 +160,7 @@ pub(crate) fn policy_card(t: &Tokens, detail: &Detail, approving: bool) -> El {
                 .child(icon(glyph("ShieldCheck"), 16.0).color(c.muted_foreground))
                 .child(
                     text("Run policy")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .grow(1.0),
                 )

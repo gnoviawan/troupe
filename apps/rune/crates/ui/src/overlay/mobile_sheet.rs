@@ -1,6 +1,7 @@
 //! The phone bottom sheet (`components/ui/mobile-sheet.tsx`): a `bg-popover` sheet up to 85 %
-//! of the window, a 36 × 5 grab handle that closes it, a 44 px header with Back above the root
-//! view, and stacked sub-views. Each sub-view is one more key on [`Overlays`](super::Overlays)
+//! of the window, a 36 × 5 grab handle that closes it (inside a 68 × 44 press area a finger and
+//! the keyboard reach), a 44 px header with Back above the root view, and stacked sub-views. It
+//! slides up by its own height on `--ease-drawer` (`OverlayMotion::Sheet`). Each sub-view is one more key on [`Overlays`](super::Overlays)
 //! above the sheet's own, so Escape, Back and system back pop one level at a time.
 //!
 //! Dragging the handle or the header moves the sheet with the finger (a fifth of it upward, past
@@ -8,12 +9,26 @@
 //! downward flick, closes it; otherwise it springs back. The sheet's travel lives in the app's
 //! state as a [`SheetDrag`].
 
-use rune::{Drag, El, Phase, Tx, col, icon, row, text};
+use rune::{Drag, Edge, El, Phase, Tx, col, icon, row, text};
 use theme::Tokens;
 
-use super::{Close, scrim};
+use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::paint::shadows;
 use crate::type_::sans;
+
+thread_local! {
+    static SAFE_BOTTOM: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// The window's bottom safe-area inset, set by the app at the top of each build (`cx.safe_area()[2]`)
+/// so every sheet clears the home indicator without its caller holding a `Cx`.
+pub fn sync_safe_area_bottom(inset: f32) {
+    SAFE_BOTTOM.with(|c| c.set(inset.max(0.0)));
+}
+
+fn synced_safe_bottom() -> f32 {
+    SAFE_BOTTOM.with(std::cell::Cell::get)
+}
 
 /// Pointer travel before a press becomes a drag, so a tap on Back or the handle stays a tap.
 pub const DRAG_SLOP: f32 = 4.0;
@@ -23,6 +38,15 @@ pub const DISMISS_VELOCITY: f32 = 110.0;
 pub const STALE_VELOCITY: f64 = 0.1;
 /// An upward pull past the top follows a fifth of the finger.
 pub const RUBBER_BAND: f32 = 0.2;
+/// The grab handle's pill and the press area around it.
+pub const HANDLE: (f32, f32) = (36.0, 5.0);
+pub const HANDLE_HIT: (f32, f32) = (68.0, crate::pointer::TOUCH_TARGET);
+/// The rounded band around the pill that draws the handle's pressed wash and focus ring.
+pub const HANDLE_WASH: (f32, f32) = (52.0, 20.0);
+/// The handle row at the sheet's top, the pill centred in it.
+const HANDLE_ROW_H: f32 = 28.0;
+/// The body's bottom padding above the home indicator's safe area.
+const BODY_PAD_BOTTOM: f32 = 12.0;
 
 /// Where a drag on the sheet is: its offset from home and the finger's last speed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -96,6 +120,8 @@ pub struct MobileSheet {
     fixed_height: Option<f32>,
     /// The body does not scroll: its child fills the sheet's height and scrolls itself.
     fill_body: bool,
+    /// The window's bottom safe-area inset (`env(safe-area-inset-bottom)`).
+    safe_bottom: f32,
     close: Option<Close>,
     back: Option<Box<dyn Fn(El) -> El>>,
     on_drag: Option<Box<dyn FnOnce(El, f32) -> El>>,
@@ -112,6 +138,7 @@ impl MobileSheet {
             drag: SheetDrag::default(),
             fixed_height: None,
             fill_body: false,
+            safe_bottom: synced_safe_bottom(),
             close: None,
             back: None,
             on_drag: None,
@@ -140,6 +167,13 @@ impl MobileSheet {
     /// the scrolling (the Git panel's file list) and keeps its footer at the sheet's bottom.
     pub fn fill(mut self) -> Self {
         self.fill_body = true;
+        self
+    }
+    /// The window's bottom safe-area inset (`cx.safe_area()[2]`), overriding the value synced by
+    /// [`sync_safe_area_bottom`]: the body's bottom padding is
+    /// at least this, so its last row clears the home indicator.
+    pub fn safe_area_bottom(mut self, inset: f32) -> Self {
+        self.safe_bottom = inset.max(0.0);
         self
     }
     /// The drag in progress, from the app's state.
@@ -178,29 +212,57 @@ impl MobileSheet {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
         let max_h = self.fixed_height.unwrap_or(window.1 * 0.85);
-        let handle = close.press(
-            row()
-                .key("handle")
-                .role("button")
-                .label("Close")
-                .w(36.0)
-                .h(5.0)
-                .radius(crate::paint::PILL)
-                .fill(c.muted),
+        // The pill is 36 × 5, centred in the 28 pt handle row. The button around it is 68 × 44,
+        // focusable, from the sheet's top edge down (never over the scrim above it), keeping the
+        // row's 28 pt footprint. Its focus ring and pressed wash draw on the 52 × 20 rounded
+        // band around the pill, not on the invisible box. Rune paints a press wash only on the
+        // element that takes the press, so the band takes presses on itself too.
+        let pill = crate::paint::shadows(
+            row().key("handle-pill").w(HANDLE.0).h(HANDLE.1).radius(crate::paint::PILL).fill(c.muted).a11y_hidden(),
+            &t.shadows.shadow_control,
         );
-        let handle = crate::paint::shadows(handle, &t.shadows.shadow_control);
+        let band = row()
+            .key("handle-wash")
+            .w(HANDLE_WASH.0)
+            .h(HANDLE_WASH.1)
+            .radius(HANDLE_WASH.1 / 2.0)
+            .center()
+            .a11y_hidden()
+            .focus_ring_for("handle", 2.0, 0.0, c.focus_ring)
+            .press(c.foreground.alpha(0.1))
+            .child(pill);
+        let band = close.press(band).focusable(false);
+        let handle = row()
+            .key("handle")
+            .role("button")
+            .label("Close")
+            .w(HANDLE_HIT.0)
+            .h(HANDLE_HIT.1)
+            .mb(HANDLE_ROW_H - HANDLE_HIT.1)
+            .pt((HANDLE_ROW_H - HANDLE_WASH.1) / 2.0)
+            .justify_center()
+            .focusable(true)
+            .no_focus_ring()
+            .child(band);
+        let handle = close.press(handle);
         let mut back = row().key("back-slot").w(44.0).h(44.0);
         if self.depth > 0 {
             let arrow = theme::icons::named("ArrowLeft").expect("bundled icon");
-            let button = row()
+            let mut button = row()
                 .key("back")
                 .role("button")
                 .label("Back")
                 .size(44.0, 44.0)
                 .radius(crate::paint::PILL)
                 .center()
-                .hover(c.foreground.alpha(0.06))
-                .child(icon(arrow, 18.0).color(c.foreground));
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
+                .press(c.foreground.alpha(0.1))
+                .child(icon(arrow, 18.0).color(c.foreground).a11y_hidden());
+            // A finger leaves no hover behind; only a mouse gets the wash.
+            if !crate::pointer::coarse() {
+                button = button.hover(c.foreground.alpha(0.06));
+            }
             back = match &self.back {
                 Some(f) => f(button),
                 None => button,
@@ -209,7 +271,7 @@ impl MobileSheet {
         let header = col()
             .key("grab")
             .w_full()
-            .child(row().key("handle-row").w_full().h(28.0).center().child(handle))
+            .child(row().key("handle-row").w_full().h(HANDLE_ROW_H).items_start().justify_center().child(handle))
             .child(
                 row()
                     .key("header")
@@ -235,10 +297,11 @@ impl MobileSheet {
             .items_stretch();
         // A filling body is not a scroll viewport: its child (a panel with its own list) takes
         // the sheet's remaining height, so its footer sits at the sheet's bottom.
+        let pad_bottom = BODY_PAD_BOTTOM.max(self.safe_bottom);
         let body = if self.fill_body {
-            body.grow(1.0).pb(12.0)
+            body.grow(1.0).pb(pad_bottom)
         } else {
-            body.px(12.0).pt(4.0).pb(12.0).gap(8.0).scroll(rune::ScrollSpec { stick_bottom: false })
+            body.px(12.0).pt(4.0).pb(pad_bottom).gap(8.0).scroll(rune::ScrollSpec { stick_bottom: false })
         };
         let body = body.children(self.body);
         let mut sheet = col()
@@ -256,10 +319,11 @@ impl MobileSheet {
         if let Some(h) = self.fixed_height {
             sheet = sheet.h(h);
         }
-        // The sheet's lift is the theme's 2xl elevation, as the bottom sheet's `shadow-2xl`.
-        let sheet = close.surface(shadows(sheet, &t.shadows.elevation_2xl));
+        // The sheet's lift is the overlay elevation (`elevation-lg`), as every modal surface's.
+        let slide = OverlayMotion::Sheet { edge: Edge::Bottom };
+        let sheet = close.surface(animate(shadows(sheet, &t.shadows.elevation_lg), slide, t));
         let fade = 1.0 - (self.drag.y / max_h.max(1.0)).clamp(0.0, 1.0);
-        layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));
         layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(sheet));
     }
 }

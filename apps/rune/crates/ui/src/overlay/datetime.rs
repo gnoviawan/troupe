@@ -1,6 +1,7 @@
 //! A date and time field (`input type="datetime-local"` in `fields.tsx`).
 //! The closed control shows the en-US value Chromium paints (`MM/DD/YYYY, h:MM AM`)
-//! and a calendar icon. Opening it shows a month grid and the time.
+//! and a calendar icon. Opening it shows a month grid and the time. The arrow keys move between
+//! days (Left and Right a day, Up and Down a week); each day reads as "December 12, 2026".
 
 use std::rc::Rc;
 
@@ -8,8 +9,11 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 
 use super::floating::{Placement, anchor};
-use super::{Close, popover_surface};
-use crate::type_::sans;
+use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
+use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
+
+/// The closed field's narrowest: room for `12/31/2026, 12:59 PM` and the calendar icon.
+pub const FIELD_MIN_W: f32 = 208.0;
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -92,6 +96,11 @@ fn weekday(year: i64, month: u8, day: u8) -> u8 {
     sum.rem_euclid(7) as u8
 }
 
+/// What a day cell reads as: `December 12, 2026`.
+pub fn day_label(year: i64, month: u8, day: u8) -> String {
+    format!("{} {day}, {year}", MONTHS[month as usize - 1])
+}
+
 fn clamp_day(year: i64, month: u8, day: u8) -> u8 {
     day.min(month_length(year, month))
 }
@@ -172,7 +181,7 @@ impl DateTimeField {
     pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) -> El {
         let c = &t.colors;
         let height = if self.touch { 44.0 } else { 36.0 };
-        let font = if self.touch { 15.0 } else { 14.0 };
+        let font = if self.touch { TEXT_TOUCH } else { TEXT_SM };
         let calendar = theme::icons::named("Calendar").expect("bundled icon");
         let mut trigger = row()
             .key(self.key.clone())
@@ -180,8 +189,10 @@ impl DateTimeField {
             .label(self.label.clone())
             .expanded(self.open)
             .w_full()
+            .min_w(FIELD_MIN_W)
             .h(height)
             .px(12.0)
+            .gap(8.0)
             .items_center()
             .justify_between()
             .radius(8.0)
@@ -190,10 +201,11 @@ impl DateTimeField {
             .focusable(true)
             .child(
                 text(field_text(self.value))
-                    .font(sans(font, 400.0, 20.0))
+                    .font(font)
                     .color(c.foreground)
                     .truncate()
-                    .shrink(),
+                    .shrink()
+                    .min_w(0.0),
             )
             .child(icon(calendar, 16.0).color(c.muted_foreground).a11y_hidden());
         if let Some(toggle) = self.toggle.take() {
@@ -205,10 +217,11 @@ impl DateTimeField {
             return trigger;
         };
         let panel_key = format!("{}-panel", self.key);
-        let panel = close.surface(popover_surface(
+        let grow = OverlayMotion::Popper { anchor: placement_anchor(Placement::BottomStart) };
+        let panel = close.surface(animate(
+            popover_surface(t, self.panel(t, &change).key(panel_key), super::floating::SURFACE_RADIUS),
+            grow,
             t,
-            self.panel(t, &change).key(panel_key),
-            8.0,
         ));
         layer.push(anchor(panel, &self.key, Placement::BottomStart, 4.0));
         trigger
@@ -257,7 +270,7 @@ impl DateTimeField {
             ))
             .child(
                 text(title)
-                    .font(sans(13.0, 500.0, 18.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
             .child(self.step(
@@ -278,7 +291,7 @@ impl DateTimeField {
         row().w_full().children(WEEKDAYS.iter().map(|name| {
             row().w(36.0).h(24.0).center().child(
                 text((*name).to_owned())
-                    .font(sans(11.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(t.colors.muted_foreground),
             )
         }))
@@ -287,7 +300,9 @@ impl DateTimeField {
     fn days(&self, t: &Tokens, change: &Change) -> El {
         let value = self.value;
         let cells = month_cells(value.year, value.month);
-        let mut grid = col().w_full().gap(2.0);
+        // The arrows move by where the days sit: Left and Right to the next day, Up and Down to
+        // the same weekday a week away.
+        let mut grid = col().key(format!("{}-days", self.key)).role("group").label(format!("{} {}", MONTHS[value.month as usize - 1], value.year)).directional_focus().w_full().gap(2.0);
         for week in 0..6 {
             let mut line = row().w_full().gap(2.0);
             for column in 0..7 {
@@ -308,22 +323,22 @@ impl DateTimeField {
         let mut cell = row()
             .key(format!("{}-day-{day}", self.key))
             .role("button")
-            .label(format!("{day}"))
+            .label(day_label(self.value.year, self.value.month, day))
             .w(36.0)
             .h(32.0)
             .center()
             .radius(6.0)
-            .child(
-                text(format!("{day}"))
-                    .font(sans(12.0, 400.0, 16.0))
-                    .color(if picked {
-                        c.primary_foreground
-                    } else {
-                        c.foreground
-                    }),
-            );
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(0.1))
+            // A day is a toggle button: the picked one reads as pressed (`aria-pressed`), the
+            // state a `button` can carry (`aria-selected` is not valid on one).
+            .checked(picked)
+            .child(text(format!("{day}")).font(TEXT_XS).color(c.foreground).a11y_hidden());
         if picked {
-            cell = cell.fill(c.primary);
+            // The picked day is the 10 % fill, as a picked menu row; it takes focus first.
+            cell = cell.fill(c.foreground.alpha(0.1)).autofocus();
         }
         let next = Minute { day, ..self.value };
         change(cell, next)
@@ -366,19 +381,19 @@ impl DateTimeField {
             .child(self.step(t, change, "Earlier hour", prev_hour, "ChevronLeft"))
             .child(
                 text(format!("{hour}"))
-                    .font(sans(13.0, 500.0, 18.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
             .child(self.step(t, change, "Later hour", next_hour, "ChevronRight"))
             .child(
                 text(":".to_owned())
-                    .font(sans(13.0, 500.0, 18.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(t.colors.muted_foreground),
             )
             .child(self.step(t, change, "Earlier minute", prev_minute, "ChevronLeft"))
             .child(
                 text(format!("{:02}", value.minute))
-                    .font(sans(13.0, 500.0, 18.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
             .child(self.step(t, change, "Later minute", next_minute, "ChevronRight"))
@@ -394,9 +409,13 @@ impl DateTimeField {
             .center()
             .radius(6.0)
             .border(1.0, t.colors.border)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, t.colors.focus_ring)
+            .hover(t.colors.foreground.alpha(0.06))
+            .press(t.colors.foreground.alpha(0.1))
             .child(
                 text(name.to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(t.colors.foreground),
             );
         change(button, next)
@@ -414,6 +433,10 @@ impl DateTimeField {
             .h(28.0)
             .center()
             .radius(6.0)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(0.1))
             .child(icon_el);
         change(button, next)
     }

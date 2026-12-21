@@ -7,9 +7,10 @@ use model::rail_peek::Target;
 use rune::{El, PointerPress, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::rail::Paint;
+use crate::rail_arrange::ListRow;
 use crate::rail_forms::rename_field;
 use crate::rail_live::RailIndex;
 use crate::State;
@@ -17,10 +18,15 @@ use crate::State;
 use super::chat_row::chat_list;
 use super::{FOLD_CLOSE, FOLD_LIFT, FOLD_OPEN, glyph, renaming};
 
+/// The rail row's gap between the name box and its trailing actions (`gap-2`).
+const ROW_GAP: f32 = 8.0;
+
 /// A group row (`RailGroupRow`): the folder in the group's colour (or the chevron when open),
 /// the name, and a press that folds it. `forced`: the filter holds it open, so a press folds
-/// nothing (and saves no fold to find once the filter clears).
-pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool, forced: bool) -> El {
+/// nothing (and saves no fold to find once the filter clears). `collapsed`: the collapsed rail's
+/// `RailGroupIconRow`, the 30 px square on the icon column with the icon alone and the name as
+/// its accessible name; it has no rename field (React's has none).
+pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bool, forced: bool, collapsed: bool) -> El {
     let c = &t.colors;
     let lead = if folded {
         let ink = group
@@ -38,33 +44,40 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .role("button")
         .label(group.name.clone())
         .expanded(!folded)
-        .w_full()
-        .h(32.0)
-        .px(12.0)
-        .gap(8.0)
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(row().w(16.0).h(16.0).center().a11y_hidden().child(lead));
-    if let Some(r) = renaming(s, &Paint::Group(group.id.clone())) {
+    let e = if collapsed {
+        // `RAIL_COLLAPSED_ROW_CLASS`: the 30 px square 13 px into the 56 px rail.
+        e.w(30.0).h(30.0).ml(13.0).center()
+    } else {
+        e.w_full().h(32.0).px(12.0).gap(8.0)
+    };
+    if let Some(r) = renaming(s, &Paint::Group(group.id.clone())).filter(|_| !collapsed) {
         return e.child(rename_field(t, &r.edit));
     }
     let menu_id = id.clone();
     let row_key = format!("rail-group-{}", group.id);
     s.rail.rows.drew(row_key.clone());
-    e.child(
-        text(group.name.clone())
-            .font(sans(12.0, 500.0, 16.0))
-            .color(c.foreground)
-            .single_line()
-            .truncate()
-            .min_w(0.0)
-            .grow(1.0),
-    )
-    .on_key({
+    let e = if collapsed {
+        e
+    } else {
+        e.child(
+            text(group.name.clone())
+                .font(TEXT_XS_MEDIUM)
+                .color(c.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0)
+                .grow(1.0),
+        )
+    };
+    e.on_key({
         let id = id.clone();
         move |s: &mut State, key: &rune::KeyEvent, tx: &mut Tx| {
             // Up and Down move between the rows, Left and Right fold and unfold the group
@@ -101,6 +114,24 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
 }
 
 /// A project row and, expanded, its chats under it unless the user folded them.
+/// A list row's key: its chat's id, or its folder's.
+fn row_key(row: &ListRow<'_>) -> String {
+    match row {
+        ListRow::Chat(chat) => chat.session_id.clone(),
+        ListRow::Folder { id, .. } => format!("folder:{id}"),
+    }
+}
+
+/// `rows` in the order `list` drew them last while the order is held.
+fn held_rows<'a>(s: &State, list: &str, rows: Vec<ListRow<'a>>) -> Vec<ListRow<'a>> {
+    let order = s.held_order(list, rows.iter().map(row_key).collect());
+    let mut rest: Vec<Option<ListRow<'a>>> = rows.into_iter().map(Some).collect();
+    order
+        .iter()
+        .filter_map(|key| rest.iter_mut().find(|r| r.as_ref().is_some_and(|r| row_key(r) == *key)).and_then(Option::take))
+        .collect()
+}
+
 pub(super) fn project_rows(
     ix: &RailIndex,
     t: &'static Tokens,
@@ -143,6 +174,8 @@ pub(super) fn project_rows(
         kept_folders.as_deref(),
         super::renaming_chat(s),
     );
+    // While the pointer is on the rail, activity does not move rows under it (the order hold).
+    let rows = held_rows(s, &format!("chats:{}:{collapsed}", project.id), rows);
     // The expanded rail's Archived shelf (none on the collapsed rail, as React's, nor while the
     // filter narrows the list).
     let archived_rows = if collapsed || narrowed.is_some() { Vec::new() } else { ix.project_archived(project) };
@@ -167,15 +200,16 @@ pub(super) fn project_rows(
             // The pointer's hover is drawn (`hover_group`), as React's `group-hover` is CSS;
             // keyboard focus and an open menu show the row's controls from state.
             let shown = s.rail.focused_project.as_deref() == Some(project.id.as_str()) || menu_open_on(s, &project.id);
-            // The project icon stays; the fold chevron sits at the row's end (`fold_toggle`).
-            let lead = icon;
             // While the filter holds the list open, the chevron shows it open and folds nothing.
             let forced = narrowed.is_some();
-            let fold = (!collapsed && has_rows).then_some((!hidden, chats.len(), forced));
+            // A foldable row's icon is its fold toggle: hovered or focused, it turns into the
+            // chevron (`fold_lead`). The collapsed rail keeps the plain icon.
+            let lead = if !collapsed && has_rows { fold_lead(t, project, icon, !hidden, forced, still) } else { icon };
+            let folded_count = (!collapsed && has_rows && hidden).then_some(chats.len());
             let status = crate::rail_live_view::row_status(ix, project, &rows, hidden);
             let marks = crate::rail_live_view::status_marks(t, project, &status);
             let row_label = crate::rail_live_view::project_label(project, is_active, status.crashed);
-            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, fold));
+            let trailing = (!collapsed).then(|| row_actions(s, t, project, is_active, shown, marks, folded_count));
             let pick = s.layout.record.worktree_pick_by_project.get(&project.id).map(String::as_str);
             let worktree = model::worktrees::active_worktree(project, pick).map(model::worktrees::worktree_label);
             let switch = project.id.clone();
@@ -192,12 +226,13 @@ pub(super) fn project_rows(
                 collapsed,
                 trailing,
                 worktree,
+                (!collapsed).then_some(shown),
                 move |s: &mut State| s.open_worktree_switcher(&switch),
             )
             .key(key)
             .label(row_label)
             .hover_group()
-            // React's row is `group` + `focus-within`: its chevron and row actions show while
+            // React's row is `group` + `focus-within`: its row actions show while
             // the row or one of them has keyboard focus, not only under the pointer.
             .on_focus_within_change(move |s: &mut State, within: bool, _tx: &mut Tx| {
                 if within {
@@ -218,7 +253,7 @@ pub(super) fn project_rows(
             }
             let key_id = project.id.clone();
             let expanded = !hidden;
-            // Left and Right fold what the chevron folds, and not while the filter holds it open.
+            // Left and Right fold what the icon toggle folds, and not while the filter holds it open.
             let folds = has_rows && !forced;
             let row_key = format!("project-item-{}", project.id);
             s.rail.rows.drew(row_key.clone());
@@ -280,7 +315,7 @@ pub(crate) fn fold_motion(still: bool) -> Option<(f32, f32)> {
 
 /// `RailChatCollapse`: the list fades in lifting 4 px over [`FOLD_OPEN`] and out over
 /// [`FOLD_CLOSE`], its slot closing as it goes; no motion under Reduce Motion.
-fn fold_transition(still: bool) -> Transition {
+pub(super) fn fold_transition(still: bool) -> Transition {
     match fold_motion(still) {
         None => Transition::none(),
         Some((open, close)) => Transition::offset(0.0, -FOLD_LIFT)
@@ -298,70 +333,141 @@ fn menu_open_on(s: &State, project: &str) -> bool {
         && (s.overlays.is_open(crate::rail::PROJECT_MENU) || s.overlays.is_open(crate::rail::COLOUR))
 }
 
-/// The fold chevron at the end of a project row with chats, always visible: right when
-/// folded, turned down when open; a folded list shows its chat count before it. `forced`: the
-/// filter holds the list open, so the chevron is disabled.
-fn fold_toggle(t: &'static Tokens, project: &Project, open: bool, count: usize, forced: bool) -> El {
+/// The muted count of chats a folded list holds, at the row's end where React keeps it: it is
+/// information, not a control (the fold is the icon, [`fold_lead`]).
+fn fold_count(t: &'static Tokens, project: &Project, count: usize) -> El {
+    text(count.to_string())
+        .key(format!("project-chats-count-{}", project.id))
+        .font(TEXT_XS)
+        .color(t.colors.muted_foreground)
+        .single_line()
+}
+
+/// How far the icon toggle's hit area reaches past the 16 px icon on each side: 24 x 24 in
+/// all, inside the row's 12 px inset and 8 px gap, so it meets no other control.
+const LEAD_HIT: f32 = 4.0;
+
+/// The icon crossfade's seconds (`duration-150 ease-out`).
+const LEAD_FADE: f32 = 0.15;
+
+/// A foldable project's icon (`ProjectItem`'s icon toggle): a button over the 16 px icon
+/// column that folds or unfolds the project's chats. At rest it is the project icon; the
+/// pointer on it, or keyboard focus, crossfades the icon for the chevron (right when folded,
+/// down when open), as the section headers show theirs, in the same box so nothing moves.
+/// `forced`: the filter holds the list open, so the chevron shows it open and folds nothing.
+fn fold_lead(t: &'static Tokens, project: &Project, lead: El, open: bool, forced: bool, still: bool) -> El {
     let c = &t.colors;
+    let fade = if still {
+        rune::Anim::INSTANT
+    } else {
+        rune::Anim::new(rune::Curve::tween(LEAD_FADE, rune::Easing::cubic(0.0, 0.0, 0.58, 1.0)))
+    };
+    let icon_face = row()
+        .key(format!("project-icon-face-{}", project.id))
+        .absolute(LEAD_HIT, LEAD_HIT)
+        .size(16.0, 16.0)
+        .center()
+        .a11y_hidden()
+        .group_opacity(1.0, 0.0)
+        .group_motion(fade, fade)
+        .child(lead);
+    // One glyph turned, as React's `rotate-90`, so a fold under the pointer turns it.
+    let chevron = icon(glyph("ChevronRight"), 12.0)
+        .key(format!("project-chats-chevron-{}", project.id))
+        .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+        .color(c.muted_foreground)
+        .a11y_hidden();
+    let chevron = if forced { chevron } else { chevron.group_color(c.foreground) };
+    let chevron_face = row()
+        .key(format!("project-chats-chevron-face-{}", project.id))
+        .absolute(LEAD_HIT, LEAD_HIT)
+        .size(16.0, 16.0)
+        .center()
+        .radius(4.0)
+        // The focused toggle's ring hugs the 16 px box, as React's on its 16 px button.
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .a11y_hidden()
+        .group_opacity(0.0, 1.0)
+        .group_motion(fade, fade)
+        .child(chevron);
     let id = project.id.clone();
-    let chevron = row()
+    let toggle = row()
         .key(format!("project-chats-toggle-{}", project.id))
         .role("button")
         .label(format!("{} chats in {}", if open { "Hide" } else { "Show" }, project.name))
         .expanded(open)
+        .size(16.0 + 2.0 * LEAD_HIT, 16.0 + 2.0 * LEAD_HIT)
+        .mx(-LEAD_HIT)
+        .my(-LEAD_HIT)
+        .focusable(true)
+        .hover_group()
+        .child(icon_face)
+        .child(chevron_face)
+        .disabled(forced);
+    if forced { toggle } else { toggle.on_press(move |s: &mut State| s.toggle_project_chats(&id)) }
+}
+
+/// How far a row action's hit area reaches past its 20 px face: 2 points to each side, which
+/// meets the next action across their 4 px gap without overlapping it, and 4 above and below,
+/// 28 points in all inside the 30 px row. Negative margins keep the layout at 20 px.
+const HIT_X: f32 = 2.0;
+const HIT_Y: f32 = 4.0;
+
+/// A row action's button: a 24 x 28 hit area around its 20 px face (`ROW_ACTION_CLASS` and
+/// its `after:` hit area), which lights while the pointer is anywhere in it. The glyph turns
+/// from muted to foreground ink on hover (`hover:text-foreground`).
+fn action_hit(t: &'static Tokens, glyph: El) -> El {
+    let c = &t.colors;
+    let glyph = glyph.group_color(c.foreground);
+    let face = row()
         .size(20.0, 20.0)
         .center()
         .radius(4.0)
-        .hover(c.row_hover)
-        .focusable(true)
+        .group_fill(c.row_hover)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(
-            icon(glyph("ChevronRight"), 12.0)
-                .color(c.muted_foreground)
-                .key(format!("project-chats-chevron-{}", project.id))
-                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
-                .a11y_hidden(),
-        )
-        .disabled(forced);
-    let chevron = if forced { chevron } else { chevron.on_press(move |s: &mut State| s.toggle_project_chats(&id)) };
-    let mut out = row().gap(4.0).items_center().shrink();
-    if !open && count > 0 {
-        out = out.child(
-            text(count.to_string())
-                .key(format!("project-chats-count-{}", project.id))
-                .font(sans(11.0, 400.0, 14.0))
-                .color(c.muted_foreground)
-                .single_line(),
-        );
-    }
-    out.child(chevron)
+        .child(glyph.a11y_hidden());
+    let hit = row()
+        .role("button")
+        .size(20.0 + 2.0 * HIT_X, 20.0 + 2.0 * HIT_Y)
+        .mx(-HIT_X)
+        .my(-HIT_Y)
+        .shrink()
+        .center()
+        .focusable(true)
+        .hover_group()
+        .child(face);
+    hit
 }
 
 /// A 20 px icon action at the end of a project row.
 /// It shows at `rest` and fully while the row's hover group is lit.
-fn row_action(t: &'static Tokens, key: String, glyph_name: &str, label: String, rest: f32) -> El {
-    let c = &t.colors;
-    row()
+/// `on_press` goes on the button, not the wrapper: the button takes the press (it is the
+/// hit target), so a handler on the wrapper never ran.
+fn row_action(
+    t: &'static Tokens,
+    key: String,
+    glyph_name: &str,
+    label: String,
+    rest: f32,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    // The wrapper follows the row's hover; the button inside is a hover group of its own.
+    let slot = format!("{key}-slot");
+    let button = action_hit(t, icon(glyph(glyph_name), 12.0).color(t.colors.muted_foreground))
         .key(key)
-        .role("button")
         .label(label.clone())
         .help(label)
-        .size(20.0, 20.0)
-        .shrink()
-        .center()
-        .radius(4.0)
-        .hover(c.row_hover)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .group_opacity(rest, 1.0)
-        .child(icon(glyph(glyph_name), 12.0).color(c.muted_foreground).a11y_hidden())
+        .on_press(on_press);
+    row().key(slot).shrink().group_opacity(rest, 1.0).child(button)
 }
 
 /// A project row's trailing actions (`ProjectItem`): "More actions" and "Project settings"
 /// while hovered, the status marks (always shown), then the new-chat `+`, which the open
-/// project keeps at rest. As in React, the hover actions sit over the name's end (`absolute
-/// inset-y-0 right-0` on the name box) on a wash the name fades into, so nothing reflows and
-/// the pointer's hover needs no commit: they hang from a zero-size anchor at the marks' left.
+/// project keeps at rest (the others keep its room, so nothing moves on hover). As in React,
+/// the hover actions sit over the name box's end (`absolute inset-y-0 right-0`) with no
+/// backdrop: the name fades out before them (`shell::project_row`), so nothing reflows, a
+/// translucent rail shows no patch, and the pointer's hover needs no commit. They hang from a
+/// zero-size anchor at the marks' left, the row's 8 px gap after the name box.
 fn row_actions(
     s: &State,
     t: &'static Tokens,
@@ -369,7 +475,7 @@ fn row_actions(
     is_active: bool,
     shown: bool,
     marks: Option<El>,
-    fold: Option<(bool, usize, bool)>,
+    folded_count: Option<usize>,
 ) -> El {
     let (more_id, settings_id, chat_in) = (project.id.clone(), project.id.clone(), project.id.clone());
     let more_key = if menu_open_on(s, &project.id) {
@@ -378,23 +484,25 @@ fn row_actions(
         format!("project-more-{}", project.id)
     };
     let rest = if shown { 1.0 } else { 0.0 };
-    let wash = t.colors.rail_row_hover_solid;
     let hover_actions = row()
         .key(format!("project-row-actions-{}", project.id))
         .gap(4.0)
         .items_center()
-        .pin(None, Some(0.0), Some(0.0), None)
-        .pl(16.0)
-        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, wash.alpha(0.0)), (0.25, wash), (1.0, wash)])
+        .pin(None, Some(0.0), Some(ROW_GAP), None)
         .group_opacity(rest, 1.0)
         .child(
-            row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), 1.0)
-                .on_press(move |s: &mut State| s.open_project_dropdown(&more_id)),
+            row_action(t, more_key, "MoreHorizontal", format!("More actions for {}", project.name), 1.0, move |s: &mut State| {
+                s.open_project_dropdown(&more_id)
+            }),
         )
-        .child(
-            row_action(t, format!("project-settings-{}", project.id), "Settings", format!("Settings for {}", project.name), 1.0)
-                .on_press(move |s: &mut State| s.open_project_settings(Some(&settings_id), None)),
-        );
+        .child(row_action(
+            t,
+            format!("project-settings-{}", project.id),
+            "Settings",
+            format!("Settings for {}", project.name),
+            1.0,
+            move |s: &mut State| s.open_project_settings(Some(&settings_id), None),
+        ));
     let mut actions = row().gap(4.0).items_center().shrink().child(el().absolute(0.0, 0.0).size(0.0, 20.0).child(hover_actions));
     if let Some(marks) = marks {
         actions = actions.child(marks);
@@ -406,11 +514,12 @@ fn row_actions(
             "Plus",
             format!("New chat in {}", project.name),
             if is_active || shown { 1.0 } else { 0.0 },
-        )
-        .on_press(move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row")),
+            move |s: &mut State| s.open_new_chat(Some(&chat_in), None, "project-row"),
+        ),
     );
-    match fold {
-        Some((open, count, forced)) => actions.child(fold_toggle(t, project, open, count, forced)),
+    // A folded list keeps its count at the row's end; the fold itself is the icon.
+    match folded_count.filter(|n| *n > 0) {
+        Some(count) => actions.child(fold_count(t, project, count)),
         None => actions,
     }
 }

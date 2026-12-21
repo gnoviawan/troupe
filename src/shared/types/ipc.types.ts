@@ -354,8 +354,12 @@ export interface ProjectIcon {
   dataUri: string
   /** Sniffed MIME type (`image/png`, `image/svg+xml`, `image/x-icon`, …). */
   mime: string
-  /** Where the icon came from: a well-known file in the repo, or the forge. */
-  source: 'file' | 'remote'
+  /**
+   * Where the icon came from: a well-known file in the repo, the forge, or an
+   * image the user uploaded in Project settings (`custom`, never re-resolved;
+   * shared between devices under `PersistenceKeys.projectCustomIcon`).
+   */
+  source: 'file' | 'remote' | 'custom'
   /**
    * Renderer-side epoch ms when the icon was resolved. Stamped by
    * `use-project-icon` (never sent by the backend) so the hook can skip

@@ -55,7 +55,7 @@ pub struct CrewStore {
     /// Why the record must never be written (a newer schema, an unreadable
     /// file, a backup that failed). It still loads for reading.
     read_only: Option<String>,
-    writer: Mutex<()>,
+    pub(super) writer: Mutex<()>,
     state: Mutex<CrewState>,
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
@@ -210,7 +210,7 @@ impl CrewStore {
 
     /// Send the current view to every listener and answer it. Call with
     /// the writer lock held, so listeners see the writes in order.
-    fn announce(&self) -> CrewView {
+    pub(super) fn announce(&self) -> CrewView {
         self.refresh_view();
         let view = self.view();
         for listener in self.listeners.lock().iter() {

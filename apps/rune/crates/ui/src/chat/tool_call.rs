@@ -14,7 +14,7 @@ use theme::icons as i;
 
 use super::background::Command;
 use super::diff;
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS_RELAXED, TEXT_XS};
 use crate::{IconActionButton, IconActionSize};
 
 type Object = model::acp::types::Object;
@@ -360,7 +360,7 @@ pub(crate) fn nesting_exceeds(json: &[u8], max: usize) -> bool {
 /// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points.
 fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
-    let mut body = text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap();
+    let mut body = text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
         let highlights = crate::markdown::recut(words, rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), words).to_vec());
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
@@ -398,7 +398,7 @@ pub fn image_source(block: &Value) -> Option<String> {
 }
 
 fn plain_text(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground.alpha(0.9)).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
 /// Where a result's pictures come from and what a press on one does.
@@ -453,7 +453,7 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 label.push_str(&format!(" \u{b7} exit {code}"));
             }
             let mut out = col().w_full().gap(4.0).child(
-                row().w_full().px(8.0).py(4.0).radius(4.0).border(1.0, c.border.alpha(0.4)).child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                row().w_full().px(8.0).py(4.0).radius(4.0).border(1.0, c.border.alpha(0.4)).child(text(label).font(TEXT_XS).color(c.muted_foreground)),
             );
             if !terminal.0.is_empty() {
                 out = out.child(result_block(t, terminal.0, None));
@@ -543,7 +543,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
 
     let summary = describe(tool);
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let in_background = shown.background.filter(|b| b.running);
     // A command left running is a filled card of its own (Wonder S15), not a row.
     if let Some(bg) = in_background {
@@ -584,7 +584,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     };
     // `title={label}` on the truncating span: the whole label on hover.
     line = line.child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(hover).child(words));
-    let meta = sans(MICRO, 400.0, 18.0);
+    let meta = TEXT_XS;
     if in_background.is_none() {
         if let Some((a, r)) = summary.diff_stat {
             line = line.child(diff::stat(t, a, r, false, meta));
@@ -690,7 +690,7 @@ fn reveal_ring(t: &Tokens, key: &str, nonce: u64) -> El {
 /// "Dismissed", on the result's left rule.
 fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
     let c = &t.colors;
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let line = if dismissed {
         text(words.to_owned()).font(font).color(c.muted_foreground).wrap()
     } else {

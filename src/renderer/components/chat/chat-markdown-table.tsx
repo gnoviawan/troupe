@@ -68,7 +68,7 @@ function TableFullscreen({
             {/* Clear the notch, the home indicator and the landscape side
                 insets: this view covers the whole screen. */}
             <div className="flex items-center justify-end p-4 pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))]">
-              <IconActionGroup className="gap-1">
+              <IconActionGroup>
                 {showCopy ? (
                   <TableCopyDropdown>
                     <Copy />
@@ -127,7 +127,7 @@ function ChatMarkdownTableComponent({
           className="flex justify-end border-b border-border/40 px-1 py-0.5 pointer-coarse:px-2.5 pointer-coarse:py-2.5"
           data-streamdown="table-toolbar"
         >
-          <IconActionGroup className="gap-0.5 pointer-coarse:gap-5" dense>
+          <IconActionGroup dense>
             {showCopy ? (
               <TableCopyDropdown>
                 <Copy />

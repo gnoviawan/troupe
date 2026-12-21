@@ -7,7 +7,7 @@ use theme::Tokens;
 use ui::git::checkbox;
 use ui::overlay::ConfirmDialog;
 use ui::settings::{Tone, switch_row_with, toned_notice};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::push::{
@@ -129,10 +129,10 @@ fn hide_content_row(
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(LABEL_HIDE_CONTENT).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text(LABEL_HIDE_CONTENT).font(TEXT_XS_MEDIUM).color(c.foreground))
         .child(
             text(description)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -155,6 +155,7 @@ fn hide_content_row(
         r = r
             .focusable(true)
             .hover(c.foreground.alpha(0.03))
+            .press(c.foreground.alpha(0.06))
             .on_press(move |s: &mut State| s.push_set_hide_content(next_value));
     }
     r

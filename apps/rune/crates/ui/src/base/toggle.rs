@@ -4,7 +4,10 @@
 use rune::{El, Icon, icon, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::TEXT_SM_MEDIUM;
+
+/// The wash a press lays over a toggle, in `foreground`; a toggle does not scale.
+pub const PRESS_WASH: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToggleVariant {
@@ -107,7 +110,7 @@ impl Toggle {
             .radius(6.0)
             .focusable(!self.disabled)
             .disabled(self.disabled)
-            .focus_ring(2.0, 2.0, c.focus_ring);
+            .focus_ring(2.0, 0.0, c.focus_ring);
         if outline {
             e = e.border(1.0, c.input);
         }
@@ -115,13 +118,17 @@ impl Toggle {
             e = e.fill(c.accent);
         }
         if !self.disabled {
-            e = e.hover(if outline { c.accent } else { c.muted });
+            // An on toggle keeps its `accent` under the pointer; a press washes either state.
+            if !self.pressed {
+                e = e.hover(if outline { c.accent } else { c.muted });
+            }
+            e = e.press(c.foreground.alpha(PRESS_WASH));
         }
         if self.disabled {
             e = e.opacity(0.5);
         }
         e.child(match self.face {
-            Face::Text(s) => text(s).font(sans(14.0, 500.0, 20.0)).color(ink),
+            Face::Text(s) => text(s).font(TEXT_SM_MEDIUM).color(ink),
             Face::Icon(i) => icon(i, 24.0).color(ink),
         })
     }

@@ -11,7 +11,7 @@ use model::settings::mcp_install::{Control, Field, initial_values, missing, spli
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -273,10 +273,9 @@ impl State {
 }
 
 fn card_button(t: &Tokens, key: String, label: &str, outline: bool, disabled: bool, phone: bool, press: impl Fn(&mut State) + 'static) -> El {
-    let b = Button::new(label).size(ButtonSize::Sm).disabled(disabled);
+    let b = Button::new(label).size(if phone { ButtonSize::Touch } else { ButtonSize::Sm }).disabled(disabled);
     let b = if outline { b.variant(ButtonVariant::Outline) } else { b };
-    let b = b.build(t).key(key).on_press(press);
-    if phone { b.h(44.0) } else { b }
+    b.build(t).key(key).on_press(press)
 }
 
 /// The install card for `install`, docked where the chat's composer was; choice menus go to
@@ -293,7 +292,8 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
     let saving = install.get("saving").and_then(Value::as_bool).unwrap_or(false);
     let consent = install.get("consent").filter(|v| v.is_object());
     let result = install.get("result").filter(|v| v.is_object());
-    let size = |px: f32| if phone { px + 3.0 } else { px };
+    // The phone floor: 12 and 14 px text read at 15/24 (`docs/design/typography.md`).
+    let body_font = if phone { TEXT_TOUCH } else { TEXT_XS };
 
     let heading = col()
         .key("mcp-install-heading")
@@ -301,10 +301,10 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
         .gap(2.0)
         .child(
             text(if !title.is_empty() && title != name { title.clone() } else { "Install MCP server".to_owned() })
-                .font(sans(size(12.0), 400.0, size(16.0)))
+                .font(body_font)
                 .color(c.muted_foreground),
         )
-        .child(text(name.clone()).font(sans(size(14.0), 500.0, size(20.0))).color(c.foreground).role("heading"));
+        .child(text(name.clone()).font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground).role("heading"));
     let mut body = col().key("mcp-install-body").w_full().gap(12.0).px(16.0).py(16.0).items_stretch().child(heading);
     if let Some(consent) = consent {
         body = body.child(review(t, consent, install.get("launchDigest").and_then(Value::as_str).unwrap_or_default()));
@@ -314,7 +314,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
         body = body.child(install_form(s, t, &FormKey::Card(request.clone()), &fields, &answers, &form.errors, saving, menus));
     }
     if let Some(error) = install.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
-        body = body.child(text(error.to_owned()).font(sans(size(12.0), 400.0, size(16.0))).color(c.destructive).wrap().key("mcp-install-error"));
+        body = body.child(text(error.to_owned()).font(body_font).color(c.destructive).wrap().key("mcp-install-error"));
     }
     if let Some(result) = result {
         let outcome = result.get("outcome").and_then(Value::as_str).unwrap_or_default();
@@ -326,14 +326,14 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
         let mut steps = col().key("mcp-install-steps").w_full().gap(4.0);
         for step in result.get("nextSteps").and_then(Value::as_array).into_iter().flatten() {
             let message = step.get("message").and_then(Value::as_str).unwrap_or_default().to_owned();
-            steps = steps.child(text(message).font(sans(size(12.0), 400.0, size(16.0))).color(c.muted_foreground).wrap());
+            steps = steps.child(text(message).font(body_font).color(c.muted_foreground).wrap());
         }
         body = body.child(
             col()
                 .key("mcp-install-result")
                 .w_full()
                 .gap(8.0)
-                .child(text(said).font(sans(size(14.0), 400.0, size(20.0))).color(c.foreground).wrap())
+                .child(text(said).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap())
                 .child(steps),
         );
     }
@@ -358,7 +358,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
                 let signed_in = s.mcp_flag(&acp.mcp_oauth_connected, server)
                     && acp.mcp_probe_status.get(server).and_then(Value::as_str) != Some("authRequired");
                 if signed_in {
-                    footer = footer.child(text("Signed in").font(sans(size(12.0), 500.0, size(16.0))).color(c.muted_foreground));
+                    footer = footer.child(text("Signed in").font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.muted_foreground));
                 } else {
                     let id = request.clone();
                     footer = footer.child(card_button(t, format!("mcp-install-sign-in-{request}"), if connecting { "Signing in…" } else { "Sign in" }, false, connecting, phone, move |s: &mut State| s.mcp_card_sign_in(&id)));

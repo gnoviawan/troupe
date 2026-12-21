@@ -1,13 +1,13 @@
 {
+  "role": "window",
   "children": [
     {
-      "name": "Ctrl+K",
-      "role": "label"
+      "role": "group",
+      "name": "Control K"
     },
     {
       "role": "status",
       "states": ["live-polite"]
     }
-  ],
-  "role": "window"
+  ]
 }

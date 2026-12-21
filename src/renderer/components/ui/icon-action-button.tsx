@@ -12,9 +12,10 @@ interface IconActionButtonProps {
   /**
    * Layout size. `default` keeps the 44×44 WCAG touch slot (footer/user
    * controls). `sm` keeps the 24px visual slot for dense streamdown chrome
-   * (code-block actions, table toolbar, tool-call rows) but pads the hit
-   * area out to ~44px with an invisible pseudo-element (issue #859 —
-   * sub-44px touch targets on mobile); the glyph size is unchanged.
+   * (code-block actions, table toolbar, tool-call rows); on a touch screen an
+   * invisible pseudo-element pads the hit area out to ~44px (issue #859 —
+   * sub-44px touch targets on mobile). With a mouse it stays at the slot, so
+   * buttons 2px apart never take each other's clicks.
    */
   size?: 'default' | 'sm'
 }
@@ -47,10 +48,11 @@ export function IconActionButton({
           onClick={onClick}
           className={cn(
             size === 'sm'
-              ? // 24px visual slot + invisible ~44px hit area (issue #859):
+              ? // 24px visual slot + invisible ~44px touch hit area (issue #859):
                 // the ::after pseudo-element extends the tap target without
-                // growing the dense chrome layout.
-                "relative inline-flex size-6 shrink-0 items-center justify-center p-0 after:absolute after:-inset-2.5 after:content-['']"
+                // growing the dense chrome layout. Touch only: the dense group
+                // spaces buttons 20px apart there, so the areas just meet.
+                "relative inline-flex size-6 shrink-0 items-center justify-center p-0 after:absolute after:content-[''] pointer-coarse:after:-inset-2.5"
               : 'relative inline-flex size-11 shrink-0 items-center justify-center',
             'cursor-pointer text-muted-foreground transition-colors duration-150',
             'hover:text-foreground disabled:cursor-not-allowed disabled:text-disabled-foreground',
@@ -84,6 +86,8 @@ interface IconActionGroupProps {
  * Streamdown code-action pill chrome — border, sidebar wash, backdrop blur.
  * Use around MessageActions so footer/user controls match code-block actions.
  * Pass `dense` for the compact variant that pairs with `size="sm"` buttons.
+ * Gaps: 4px between the 44px slots; dense 2px with a mouse and 20px on touch,
+ * so the `sm` buttons' 44px touch areas meet without overlapping.
  */
 export function IconActionGroup({
   children,
@@ -93,9 +97,9 @@ export function IconActionGroup({
   return (
     <div
       className={cn(
-        'pointer-events-auto flex shrink-0 items-center gap-2 rounded-md border border-sidebar',
+        'pointer-events-auto flex shrink-0 items-center rounded-md border border-sidebar',
         'bg-sidebar/80 supports-[backdrop-filter]:bg-sidebar/70 supports-[backdrop-filter]:backdrop-blur',
-        dense ? 'px-1 py-0.5' : 'px-1.5 py-1',
+        dense ? 'gap-0.5 px-1 py-0.5 pointer-coarse:gap-5' : 'gap-1 px-1.5 py-1',
         className
       )}
     >

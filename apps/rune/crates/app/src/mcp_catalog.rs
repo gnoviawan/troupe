@@ -10,7 +10,7 @@ use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::settings::{Heading, Layout, StatusTone, card, filter, letter_tile, section, notice, status_word, switch_row, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -352,9 +352,9 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
     let name = r.display_name().to_owned();
     let installed = s.session.chat.acp.mcp_servers.iter().any(|server| server.get("catalog").and_then(|k| k.get("name")).and_then(Value::as_str) == Some(r.name.as_str()));
     let reason = (!installed).then(|| r.reason.as_ref().map(rules::reason_text)).flatten();
-    let mut title = row().key("title").min_w(0.0).grow(1.0).gap(6.0).items_center().child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+    let mut title = row().key("title").min_w(0.0).grow(1.0).gap(6.0).items_center().child(text(name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
     if r.status == "deprecated" {
-        title = title.child(text("Deprecated").font(sans(10.0, 500.0, 20.0)).color(c.warning).px(6.0).radius(10.0).fill(c.warning.alpha(0.1)));
+        title = title.child(text("Deprecated").font(TEXT_XS_MEDIUM).color(c.warning).px(6.0).py(2.0).radius(10.0).fill(c.warning.alpha(0.1)));
     }
     let action = if installed {
         rune::icon(glyph("Check"), 14.0).color(c.success).key("added").label("Added")
@@ -371,7 +371,7 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
     let head = row().key("head").w_full().gap(10.0).items_center().child(letter_tile(t, &name, 32.0)).child(title).child(action);
     let mut body = col().key(format!("catalog-{}", r.name)).role("group").label(name.clone()).gap(10.0).padding(14.0).radius(8.0).fill(c.card).border(1.0, c.border).items_stretch().child(head);
     if !r.description.is_empty() {
-        body = body.child(text(r.description.clone()).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground).wrap().max_lines(2).min_h(32.0));
+        body = body.child(text(r.description.clone()).font(TEXT_XS).color(c.secondary_foreground).wrap().max_lines(2).min_h(32.0));
     }
     let (word, word_tone) = if installed { ("Installed", StatusTone::Success) } else { (rules::state_label(&r.state), tone(rules::state_tone(&r.state))) };
     let mut facts = col()
@@ -379,10 +379,10 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
         .min_w(0.0)
         .grow(1.0)
         .gap(4.0)
-        .child(text(r.name.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate())
-        .child(row().key("state").gap(8.0).items_center().child(status_word(t, "state-word", word_tone, word, false)).child(text(r.version.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)));
+        .child(text(r.name.clone()).font(MONO_XS).color(c.muted_foreground).single_line().truncate())
+        .child(row().key("state").gap(8.0).items_center().child(status_word(t, "state-word", word_tone, word, false)).child(text(r.version.clone()).font(TEXT_XS).color(c.muted_foreground)));
     if let Some(reason) = reason {
-        facts = facts.child(text(reason).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        facts = facts.child(text(reason).font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let mut foot = row().key("foot").w_full().gap(8.0).items_end().child(facts);
     if let Some(url) = r.repository_url.clone() {
@@ -398,7 +398,7 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, block: Option<Block>) ->
 /// The source card: where the catalog comes from, its sync state, and the sync switch.
 fn source_card(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
-    let line = |words: String| text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap();
+    let line = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground).wrap();
     match &s.mcp_ui.catalog.status {
         CatalogStatus::Loading => card(t, "catalog-source", vec![row().key("loading").px(16.0).py(12.0).child(line("Loading…".into()))]),
         CatalogStatus::Unavailable => line("Troupe couldn't check where the catalog comes from.".into()).key("catalog-source"),
@@ -411,7 +411,7 @@ fn source_card(s: &State, t: &'static Tokens) -> El {
                 .focusable(true)
                 .gap(4.0)
                 .items_center()
-                .child(text("official MCP Registry").font(sans(12.0, 500.0, 16.0)).color(c.primary))
+                .child(text("official MCP Registry").font(TEXT_XS_MEDIUM).color(c.primary))
                 .child(rune::icon(glyph("ExternalLink"), 12.0).color(c.primary).a11y_hidden())
                 .on_press(move |_: &mut State, tx: &mut Tx| {
                     if let Err(e) = tx.open_url(registry) {
@@ -424,7 +424,7 @@ fn source_card(s: &State, t: &'static Tokens) -> El {
                 .px(16.0)
                 .py(12.0)
                 .gap(4.0)
-                .child(row().key("from").gap(4.0).items_center().child(text("From the").font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(link))
+                .child(row().key("from").gap(4.0).items_center().child(text("From the").font(TEXT_XS_MEDIUM).color(c.foreground)).child(link))
                 .child(line(rules::updated_text(updated, &crate::mcp_catalog::local_time(updated.unwrap_or_default()))));
             if let Some(sample) = rules::sample_text(catalog) {
                 words = words.child(line(sample));
@@ -485,7 +485,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
     )
     .w_full();
     let mut content = vec![search];
-    let note = |key: &str, words: String| row().key(key.to_owned()).w_full().px(16.0).py(12.0).gap(8.0).items_center().radius(8.0).fill(c.card).border(1.0, c.border).child(text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+    let note = |key: &str, words: String| row().key(key.to_owned()).w_full().px(16.0).py(12.0).gap(8.0).items_center().radius(8.0).fill(c.card).border(1.0, c.border).child(text(words).font(TEXT_XS).color(c.muted_foreground).wrap());
     match &catalog.search {
         Search::TooManyTerms => content.push(toned_notice(t, "too-many", ui::settings::Tone::Warning, &format!("Search with {} words or fewer.", rules::MAX_QUERY_TERMS))),
         Search::Failed => content.push(
@@ -497,7 +497,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
             None => content.push(note("catalog-loading", "Loading the catalog…".into())),
             Some(results) if results.updated_at.is_none() => content.push(toned_notice(t, "no-catalog", ui::settings::Tone::Warning, "No catalog is loaded yet, so there is nothing to browse.")),
             Some(results) if results.rows.is_empty() => content.push(
-                col().key("no-match").w_full().px(16.0).py(32.0).gap(12.0).items_center().radius(8.0).fill(c.card).border(1.0, c.border).child(text(format!("No servers match \"{}\".", results.query)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)).child(
+                col().key("no-match").w_full().px(16.0).py(32.0).gap(12.0).items_center().radius(8.0).fill(c.card).border(1.0, c.border).child(text(format!("No servers match \"{}\".", results.query)).font(TEXT_XS).color(c.muted_foreground)).child(
                     Button::new("Clear search").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("clear-search").on_press(|s: &mut State| s.mcp_ui.catalog.query = TextEdit::new("")),
                 ),
             ),
@@ -530,7 +530,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
                     let can_more = catalog.search.more_cursor().is_some();
                     let mut paging = row().key("paging").w_full().gap(12.0).items_center();
                     if can_more && more == More::Loading {
-                        paging = paging.child(text("Loading more…").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+                        paging = paging.child(text("Loading more…").font(TEXT_XS).color(c.muted_foreground));
                     } else if can_more {
                         paging = paging.child(
                             Button::new(if more == More::Failed { "Try again" } else { "Load more" })
@@ -545,9 +545,9 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
                     if !can_more {
                         words.push_str(" Search to narrow the list.");
                     }
-                    paging = paging.child(text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+                    paging = paging.child(text(words).font(TEXT_XS).color(c.muted_foreground));
                     if more == More::Failed {
-                        paging = paging.child(text("Couldn't load more servers.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+                        paging = paging.child(text("Couldn't load more servers.").font(TEXT_XS).color(c.muted_foreground));
                     }
                     content.push(paging);
                 }

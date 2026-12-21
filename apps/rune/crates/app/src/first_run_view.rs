@@ -8,7 +8,7 @@ use model::setup::{self, AuthGate, Submit};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Select;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -65,24 +65,24 @@ fn splash(t: &Tokens) -> El {
         .h_full()
         .fill(t.colors.background)
         .center()
-        .child(text("Loading...").font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+        .child(text("Loading...").font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
 fn label(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(14.0, 500.0, 20.0)).color(t.colors.foreground)
+    text(words.to_owned()).font(TEXT_SM_MEDIUM).color(t.colors.foreground)
 }
 
 fn hint(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().w_full()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap().w_full()
 }
 
 fn error(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().w_full()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.destructive).role("alert").wrap().w_full()
 }
 
 fn field(t: &Tokens, edit: &rune::TextEdit, name: &str, mono_font: bool) -> El {
     let c = &t.colors;
-    let font = if mono_font { mono(14.0, 400.0, 20.0) } else { sans(14.0, 400.0, 20.0) };
+    let font = if mono_font { MONO_SM } else { TEXT_SM };
     text_input(edit, font)
         .single_line()
         .align_y(rune::Align::Center)
@@ -115,7 +115,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                         .on_press(|s: &mut State| s.load_wizard()),
                 )
         } else {
-            col().py(32.0).child(text("Loading server settings").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground))
+            col().py(32.0).child(text("Loading server settings").font(TEXT_SM).color(c.muted_foreground))
         };
         return page(t, "setup-wizard").justify_center().child(body);
     };
@@ -165,10 +165,10 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .gap(6.0)
                 .items_center()
-                .child(text("Set up Troupe").font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+                .child(text("Set up Troupe").font(TITLE_LG).color(c.foreground).role("heading"))
                 .child(
                     text("A few questions and you're in — the defaults work for most people.")
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(c.muted_foreground),
                 ),
         );
@@ -187,7 +187,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
                     text(format!(
                         "A saved server configuration couldn't be used ({problem}). Answer the questions below and Troupe will write a fresh one."
                     ))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
                     .grow(1.0)
@@ -274,7 +274,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         form = form.child(advanced);
     }
     if let Some(problem) = &w.form_error {
-        form = form.child(text(problem.clone()).font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert"));
+        form = form.child(text(problem.clone()).font(TEXT_SM).color(c.destructive).role("alert"));
     }
     form = form.child(
         Button::new(if w.submitting { "Saving…" } else { "Start Troupe" })
@@ -302,20 +302,20 @@ fn restarting(s: &State, t: &Tokens) -> El {
             col()
                 .gap(6.0)
                 .items_center()
-                .child(text("Restarting Troupe").font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+                .child(text("Restarting Troupe").font(TITLE_LG).color(c.foreground).role("heading"))
                 .child(
                     text("The server is coming back on its new address. You'll be taken there automatically — this usually takes a few seconds.")
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
                 ),
         )
-        .child(text(origin).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text(origin).font(MONO_XS).color(c.muted_foreground));
     if w.slow {
         body = body.child(
             text("This is taking longer than usual. You can open the new address yourself — this page keeps trying too.")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full(),
@@ -327,7 +327,7 @@ fn restarting(s: &State, t: &Tokens) -> El {
 fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let f = &s.first_run;
-    let input = text_input(&f.token, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
+    let input = text_input(&f.token, if phone { TEXT_BASE } else { TEXT_SM })
         .single_line()
         .align_y(rune::Align::Center)
         .secure()
@@ -364,7 +364,7 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(connect_card);
     // One line for either failure, as the React screen's single `error` state.
     let problem = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error());
-    let problem = problem.map(|p| text(p).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
+    let problem = problem.map(|p| text(p).key("token-error").font(TEXT_SM).color(c.destructive).role("alert").wrap().w_full());
     // Troupe Connect's web app has no server of its own: it only signs in (React `hosted`).
     if s.first_run_is_hosted() {
         return col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form.children(problem));
@@ -379,17 +379,17 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .gap(12.0)
                 .items_center()
                 .child(rule())
-                .child(text("or").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text("or").font(TEXT_XS).color(c.muted_foreground))
                 .child(rule()),
         )
         .child(
             col()
                 .gap(6.0)
                 .items_center()
-                .child(text("Server access token required").font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+                .child(text("Server access token required").font(TITLE_LG).color(c.foreground).role("heading"))
                 .child(
                     text("This Troupe server requires a token. Paste the token from your bootstrap link or server console.")
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full(),
@@ -402,10 +402,10 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         Button::new(if f.submitting { "Verifying…" } else { "Continue" })
             .variant(ButtonVariant::Secondary)
             .disabled(f.submitting)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
             .build(t)
             .key("token-continue")
             .w_full()
-            .h(if phone { 44.0 } else { 36.0 })
             .on_press(|s: &mut State| s.submit_token()),
     );
     col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form)
@@ -427,10 +427,10 @@ pub(crate) fn refused_key_notice(s: &State, t: &'static Tokens, phone: bool) -> 
     if let Some(id) = host_id.filter(|_| in_fleet) {
         notice = notice.child(
             Button::new(model::remote_access::copy("devices.legacy.pairAgain"))
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
                 .build(t)
                 .key("token-pair-again")
                 .w_full()
-                .h(if phone { 44.0 } else { 36.0 })
                 .on_press(move |s: &mut State| s.pair_again_host(&id)),
         );
     }
@@ -461,22 +461,22 @@ fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) ->
                 .gap(4.0)
                 .child(
                     text("Sign in to Troupe Connect")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground),
                 )
                 .child(
                     text("Open your linked computers and GitHub repositories without pasting a server token.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 ),
         )
         .child(
             sign_in
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
                 .build(t)
                 .key("token-connect-signin")
                 .w_full()
-                .h(if phone { 44.0 } else { 36.0 })
                 .on_press(|s: &mut State| s.first_run_sign_in()),
         )
         .children(status)
@@ -495,7 +495,7 @@ pub(crate) fn signing_in_status(s: &State, t: &'static Tokens) -> El {
         .flex_wrap()
         .child(
             text(model::remote_access::copy("account.signingIn"))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .grow(1.0)
@@ -529,7 +529,7 @@ fn step_dots(t: &Tokens, index: usize) -> El {
         .gap(12.0)
         .items_center()
         .child(dots)
-        .child(text(format!("Step {} of {}", index + 1, setup::STEPS.len())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(text(format!("Step {} of {}", index + 1, setup::STEPS.len())).font(TEXT_XS).color(c.muted_foreground))
 }
 
 fn title(t: &Tokens, words: &str) -> El {
@@ -568,14 +568,14 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
             .items_center()
             .child(
                 text(format!("{}", i + 1))
-                    .font(sans(10.0, 400.0, 14.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .size(20.0, 20.0)
                     .radius(10.0)
                     .fill(c.muted)
                     .center(),
             )
-            .child(text((*item).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground));
+            .child(text((*item).to_owned()).font(TEXT_XS).color(c.foreground));
         if i > 0 {
             line = line.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
         }
@@ -593,7 +593,7 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
             .radius(6.0)
             .center()
             .fill(fill)
-            .child(text(label).font(sans(12.0, 500.0, 16.0)).color(if on { c.foreground } else { c.muted_foreground }))
+            .child(text(label).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }))
             .on_press(move |s: &mut State| s.set_setting("appearanceMode", serde_json::json!(mode)))
     };
     let track = row()
@@ -622,7 +622,7 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
                         .child(title(t, "Welcome to Troupe"))
                         .child(
                             text("Run Claude Code, Codex and other coding agents side by side, in your own projects. Setup takes about a minute.")
-                                .font(sans(14.0, 400.0, 20.0))
+                                .font(TEXT_SM)
                                 .color(c.muted_foreground)
                                 .wrap()
                                 .w_full(),
@@ -637,7 +637,7 @@ fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .gap(12.0)
                 .items_center()
                 .justify_between()
-                .child(row().gap(12.0).items_center().child(text("Appearance").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)).child(track))
+                .child(row().gap(12.0).items_center().child(text("Appearance").font(TEXT_XS).color(c.muted_foreground)).child(track))
                 .child(touch(
                     Button::new("Get started").size(ButtonSize::Sm).build(t).key("onboarding-start").on_press(|s: &mut State| s.onboarding_step(1)),
                     phone,
@@ -657,7 +657,7 @@ pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: b
                 .w_full()
                 .gap(6.0)
                 .child(title(t, heading))
-                .child(text(body.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap().w_full()),
+                .child(text(body.to_owned()).font(TEXT_SM).color(t.colors.muted_foreground).wrap().w_full()),
         )
         .child(content)
         .child(row().w_full().flex_wrap().gap(8.0).pt(8.0).items_center().justify_between().child(footer))
@@ -705,8 +705,8 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(row().size(32.0, 32.0).radius(8.0).fill(c.muted).center().child(icon(glyph(name), 16.0).color(c.foreground.alpha(0.8))))
             .child(
                 col()
-                    .child(text(title.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                    .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                    .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
+                    .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground)),
             )
     };
     // A project created from this step is the pick (`PickedProject`); Continue lands in it.
@@ -727,8 +727,8 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
                 col()
                     .grow(1.0)
                     .min_w(0.0)
-                    .child(text(project.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                    .child(text(project.path.clone().unwrap_or_default()).font(mono(11.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate()),
+                    .child(text(project.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground))
+                    .child(text(project.path.clone().unwrap_or_default()).font(MONO_XS).color(c.muted_foreground).single_line().truncate()),
             )
             .child(
                 Button::new("Change")

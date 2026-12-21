@@ -16,8 +16,7 @@ use theme::icons as i;
 use super::Ctx;
 use super::timeline::message_text;
 use crate::markdown;
-use crate::paint::{PILL, shadows};
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The collapsed box's `max-h-[200px]`.
 pub const BOX_MAX_H: f32 = 200.0;
@@ -137,10 +136,10 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .gap(6.0)
         .items_center()
         .child(icon(&i::BRAIN, 13.0).color(ink).a11y_hidden())
-        .child(thinking_status(t, status, streaming, sans(12.0, 500.0, 16.0), ink));
+        .child(thinking_status(t, status, streaming, TEXT_XS_MEDIUM, ink));
     let count = (lines > 0).then(|| format!(" · {lines} line{}", if lines == 1 { "" } else { "s" }));
     if let Some(count) = &count {
-        marker = marker.child(text(count.clone()).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink).single_line());
+        marker = marker.child(text(count.clone()).font(crate::base::diff_stat_counts::tabular(TEXT_XS)).color(ink).single_line());
     }
     let label = format!("{status}{}", count.unwrap_or_default());
     let lenses = ctx.lenses;
@@ -211,7 +210,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
                 .self_start()
                 .focusable(true)
                 .child(icon(glyph, 12.0).color(ink).a11y_hidden())
-                .child(text(word).font(sans(12.0, 400.0, 16.0)).color(ink))
+                .child(text(word).font(TEXT_XS).color(ink))
                 .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_thought_expanded(&flipped)),
         );
     }
@@ -222,19 +221,18 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
 /// "Jump to latest thinking": a round arrow over the box's bottom right.
 fn jump_button<S: 'static>(t: &Tokens, key: &str, target: String) -> El {
     let c = &t.colors;
-    let button = row()
-        .key(format!("{key}-jump"))
-        .role("button")
-        .label("Jump to latest thinking")
-        .size(44.0, 44.0)
-        .center()
-        .radius(PILL)
-        .border(1.0, c.border)
+    // `rounded-full border border-border bg-background text-muted-foreground hover:text-foreground`.
+    crate::Button::icon_only(&i::ARROW_DOWN, "Jump to latest thinking", crate::ButtonSize::IconLg)
+        .variant(crate::ButtonVariant::Outline)
+        .round()
         .fill(c.background)
-        .focusable(true)
-        .child(icon(&i::ARROW_DOWN, 13.0).color(c.muted_foreground).a11y_hidden())
-        .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
-    shadows(button, &t.shadows.shadow_control).pin(None, None, Some(6.0), Some(6.0))
+        .rest_ink(c.muted_foreground)
+        .glyph(13.0)
+        .build(t)
+        .border(1.0, c.border)
+        .key(format!("{key}-jump"))
+        .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
+        .pin(None, None, Some(6.0), Some(6.0))
 }
 
 #[cfg(test)]

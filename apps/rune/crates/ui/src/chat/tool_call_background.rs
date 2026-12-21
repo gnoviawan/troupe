@@ -12,7 +12,7 @@ use theme::icons as i;
 
 use super::background::Command;
 use super::tool_call::{Actions, Shown, readable_output};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, TEXT_XS, mono, sans};
 
 type Object = model::acp::types::Object;
 
@@ -81,16 +81,16 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, bg: &Comma
         .items_center()
         .child(crate::Spinner::new().size(14.0).decorative().build(c.primary, false).key(format!("{key}-spinner")))
         .child(text("Running in background").font(sans(13.0, 400.0, 19.5)).color(c.foreground).single_line())
-        .child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(what.clone()).child(text(what).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)));
+        .child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(what.clone()).child(text(what).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0)));
     // A command with no start stamp has no elapsed time to show (the clock skips it too).
     if bg.started_ms > 0.0 {
         let elapsed = super::background::elapsed(bg.ended_ms.unwrap_or(shown.now) - bg.started_ms);
-        head = head.child(text(elapsed).key(format!("{key}-elapsed")).font(sans(12.0, 400.0, 16.0).features(TABULAR)).color(c.muted_foreground).single_line());
+        head = head.child(text(elapsed).key(format!("{key}-elapsed")).font(TEXT_XS.features(TABULAR)).color(c.muted_foreground).single_line());
     }
     if has_detail {
         let turned = if shown.open { std::f32::consts::PI } else { 0.0 };
         head = head
-            .child(icon(&i::CHEVRON_DOWN, 14.0).color(c.muted_foreground).icon_rotation(turned).motion(rune::Spring::new(super::turn::FOLD_SECS, 0.0)).a11y_hidden())
+            .child(icon(&i::CHEVRON_DOWN, 14.0).color(c.muted_foreground).icon_rotation(turned).motion(rune::Spring::new(super::turn::fold_secs(), 0.0)).a11y_hidden())
             .focusable(true)
             // The header answers the pointer like a tray row: a wash under it, a deeper one pressed.
             .hover(c.foreground.alpha(super::agents_tray_parts::ROW_HOVER))

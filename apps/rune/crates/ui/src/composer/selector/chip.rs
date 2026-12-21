@@ -10,7 +10,7 @@ use super::panel::selector_panel;
 use super::rows::{agent_glyph, agent_glyph_or_bot, tab_icon_data};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 
 /// The composer's agent/model trigger pill, its `SelectorPanelV2` popover (or phone sheet
 /// opener), and the cancel button when a mid-chat switch is armed. `compact` (the composer at
@@ -48,14 +48,14 @@ pub fn selector_chip<S: 'static>(
             .gap(6.0)
             .items_center()
             .min_w(0.0)
-            .radius(10.0)
+            .radius(8.0)
             .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
             .child(
                 // The phone text floor: `text-sm` reads 15/24 on a touch phone.
                 text(spec.pill_label.clone())
-                    .font(sans(15.0, 400.0, 24.0))
+                    .font(TEXT_TOUCH)
                     .color(ink)
                     .single_line()
                     .truncate()
@@ -66,7 +66,7 @@ pub fn selector_chip<S: 'static>(
         {
             pill = pill.child(
                 text(effort.clone())
-                    .font(sans(15.0, 400.0, 24.0))
+                    .font(TEXT_TOUCH)
                     .color(c.muted_foreground)
                     .single_line(),
             );
@@ -96,7 +96,7 @@ pub fn selector_chip<S: 'static>(
             .child(chip_glyph(13.0))
             .child(
                 text(spec.pill_label.clone())
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(ink)
                     .single_line()
                     .truncate()
@@ -108,7 +108,7 @@ pub fn selector_chip<S: 'static>(
         {
             pill = pill.child(
                 text(effort.clone())
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .single_line(),
             );
@@ -184,7 +184,7 @@ pub(super) fn search_bar<S: 'static>(
     let on_key = hooks.act.clone();
     let input = text_input(
         spec.search_edit,
-        sans(if spec.touch { 16.0 } else { 12.0 }, 400.0, 16.0),
+        if spec.touch { TEXT_BASE } else { TEXT_XS },
     )
     .key(format!("{}-selector-search", spec.key))
     .label("Search models and agents")
@@ -225,7 +225,7 @@ pub(super) fn search_bar<S: 'static>(
     if let PanelView::Search { count, .. } = &spec.projection.view {
         bar = bar.child(
             text(count.to_string())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     }

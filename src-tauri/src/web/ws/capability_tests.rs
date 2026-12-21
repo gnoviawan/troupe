@@ -44,6 +44,8 @@ const MUTATIONS: &[&str] = &[
     "acp_deliver_auth_redirect",
     "record_agent_switch",
     "crew_member_upsert",
+    "crew_member_memory_add",
+    "crew_member_memory_remove",
     "crew_member_let_go",
     "crew_member_open_chat",
 ];

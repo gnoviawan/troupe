@@ -10,7 +10,7 @@ use theme::icons as i;
 
 use super::tray_motion;
 pub use super::timeline::ParentTurn;
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 
 /// A stop the agent never confirms frees the button again after this long
 /// (`STOP_CONFIRM_TIMEOUT_MS`).
@@ -170,7 +170,7 @@ fn status_label_word(t: &Tokens, status: Status, waiting: bool, word: bool) -> E
         return out;
     }
     let word = if waiting { "Needs input" } else { status.word() };
-    out.child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone(t, status, waiting)))
+    out.child(text(word).font(TEXT_XS).color(tone(t, status, waiting)))
 }
 
 /// The agent's glyph in a 32-point (28 small) circle with the status mark.
@@ -260,7 +260,7 @@ pub fn duration_ms(tool: &model::acp::types::Object, status: Status, now: f64) -
 /// `SubagentElapsed`: `42s`, `3m 05s`, `1h 02m` in the muted tabular tone.
 pub(super) fn elapsed_text(t: &Tokens, ms: Option<f64>) -> Option<El> {
     let label = super::background::elapsed(ms?);
-    Some(text(label).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).single_line().min_w(30.0))
+    Some(text(label).font(TEXT_XS).color(t.colors.muted_foreground).single_line().min_w(30.0))
 }
 
 /// `subagentType`: the role the agent names, else its stated purpose (`role ?? description`);

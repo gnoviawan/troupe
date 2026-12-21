@@ -13,7 +13,7 @@ use rune::{El, TextEdit, Tx, col, el, icon, row, text};
 use serde_json::json;
 use theme::Tokens;
 use ui::settings::{Tone, card, toned_notice, toned_notice_with};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -43,12 +43,12 @@ pub(crate) fn link(t: &'static Tokens, label: &str, key: impl Into<String>) -> E
         .key(key.into())
         .role("button")
         .label(label.to_owned())
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(c.foreground)
         .spans(vec![rune::Span::new(0, label.len()).underline(c.foreground)])
         .single_line()
         .focusable(true)
-        .focus_ring(2.0, 2.0, c.focus_ring)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .press_on_return()
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn continue_to_github(s: &State, t: &'static Tokens, key: &str) -> Op
 
 /// A muted 12 px line.
 pub(crate) fn muted(t: &Tokens, words: impl Into<String>) -> El {
-    text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.into()).font(TEXT_XS).color(t.colors.muted_foreground).wrap()
 }
 
 /// [`muted`] with each `backtick` span drawn as inline code, a command to run (React
@@ -122,7 +122,7 @@ pub(crate) fn row_with(
     if let Some(lead) = lead {
         title = title.child(lead);
     }
-    title = title.child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+    title = title.child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground));
     let words = col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(title).children(lines);
     let mut r = row()
         .key(key)
@@ -170,7 +170,7 @@ fn share_switch(s: &State, t: &'static Tokens) -> El {
         .py(4.0)
         .gap(8.0)
         .items_center()
-        .child(text(words).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
+        .child(text(words).font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
         .child(toggle);
     if s.remote_access_pulsing(anchor::REACHABLE) {
         r = r.radius(8.0).border(1.0, c.foreground.alpha(0.12)).fill(c.foreground.alpha(0.02));
@@ -247,16 +247,16 @@ fn hero(s: &State, t: &'static Tokens, phone: bool) -> El {
     if let Some(lamp) = lamp(t, state.lamp()) {
         head = head.child(lamp);
     }
-    head = head.child(text(title).key("remote-access-status-title").font(sans(14.0, 500.0, 20.0)).color(c.foreground).wrap());
+    head = head.child(text(title).key("remote-access-status-title").font(TEXT_SM_MEDIUM).color(c.foreground).wrap());
     let mut words = col().grow(1.0).min_w(0.0).gap(4.0).child(head);
     if let Some(body) = body {
-        words = words.child(text(body).key("remote-access-status-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        words = words.child(text(body).key("remote-access-status-body").font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     if matches!(state, Card::Online | Card::OnlineViewOnly | Card::OnlineChanges | Card::OnlineWebOnly { .. }) {
         words = words.child(
             text(copy("hero.shared.lifetime"))
                 .key("remote-access-status-lifetime")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -364,7 +364,7 @@ pub(crate) fn tag(t: &Tokens, key: impl Into<String>, words: &str) -> El {
         .py(1.0)
         .radius(4.0)
         .fill(c.foreground.alpha(0.08))
-        .child(text(words.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
+        .child(text(words.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
 }
 
 /// The 32 px rounded tile a device or computer row leads with.
@@ -493,7 +493,7 @@ pub(crate) fn url_line(
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(url.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0))
+        .child(text(url.to_owned()).font(MONO_XS).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0))
         .child(
             Button::new(label)
                 .variant(ButtonVariant::Secondary)

@@ -19,7 +19,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
 use ui::overlay::{Dialog, FieldMenu as _};
 use ui::settings::{Tone, toned_notice, toned_notice_with};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -45,7 +45,7 @@ fn focus_on_mount(e: El, key: &'static str) -> El {
 
 /// A 14 px muted paragraph.
 fn body_text(t: &Tokens, words: impl Into<String>) -> El {
-    text(words.into()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap().w_full()
+    text(words.into()).font(TEXT_SM).color(t.colors.muted_foreground).wrap().w_full()
 }
 
 /// [`body_text`] for a copy line, each filled value in the foreground ink, `{code}` in mono.
@@ -73,7 +73,7 @@ fn filled(t: &Tokens, key: &str, vars: &[(&str, &str)]) -> El {
 }
 
 fn error_line(t: &Tokens, key: &str, words: impl Into<String>) -> El {
-    text(words.into()).key(key.to_owned()).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap().w_full()
+    text(words.into()).key(key.to_owned()).role("alert").font(TEXT_XS).color(t.colors.destructive).wrap().w_full()
 }
 
 /// A muted spinner and one line ("Finish signing in…", "Waiting for your phone…").
@@ -91,7 +91,7 @@ fn waiting(t: &Tokens, key: &str, words: impl Into<String>, action: Option<El>) 
         .radius(8.0)
         .border(1.0, c.border)
         .child(Spinner::new().size(12.0).decorative().build(c.muted_foreground, false))
-        .child(text(words.into()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(words.into()).font(TEXT_SM).color(c.foreground).wrap().grow(1.0).min_w(0.0))
         .children(action)
 }
 
@@ -120,7 +120,7 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
         .items_center()
         .gap(12.0)
         .child(bars)
-        .child(text(fill("setup.stepLine", &[("n", &n.to_string())])).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text(fill("setup.stepLine", &[("n", &n.to_string())])).font(TEXT_XS).color(c.muted_foreground));
     let body = match (ui.step, state) {
         (Step::SignIn, _) => sign_in_step(s, t, phone, &name),
         (Step::Open, PhoneState::Waiting) => phone_step(s, t, phone, &name),
@@ -150,12 +150,12 @@ fn inline_link(t: &Tokens, words: &str, key: &str) -> El {
     text(words.to_owned())
         .key(key.to_owned())
         .role("button")
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(c.foreground)
         .spans(vec![rune::Span::new(0, words.len()).underline(c.foreground)])
         .single_line()
         .focusable(true)
-        .focus_ring(2.0, 2.0, c.focus_ring)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .press_on_return()
 }
 
@@ -208,7 +208,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                     .gap(8.0)
                     .items_center()
                     .child(icon(glyph("Monitor"), 14.0).color(c.muted_foreground).a11y_hidden())
-                    .child(text(host.display_name.clone()).font(sans(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
+                    .child(text(host.display_name.clone()).font(TEXT_SM).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0))
                     .child(
                         touch(
                             Button::new(copy("setup.signIn.disconnect")).variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t),
@@ -271,7 +271,7 @@ fn sign_in_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
             col()
                 .w_full()
                 .gap(6.0)
-                .child(text(copy("setup.signIn.name")).font(sans(14.0, 500.0, 20.0)).color(c.foreground).a11y_hidden())
+                .child(text(copy("setup.signIn.name")).font(TEXT_SM_MEDIUM).color(c.foreground).a11y_hidden())
                 .child(field),
         )
         .child(
@@ -314,7 +314,7 @@ fn own_server_form(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(4.0)
-                .child(text(copy("advanced.serverUrl")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(text(copy("advanced.serverUrl")).font(TEXT_XS_MEDIUM).color(c.foreground))
                 .child(field),
         )
         .child(
@@ -351,7 +351,7 @@ fn phone_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
                         .center()
                         .fill(c.foreground.alpha(0.08))
                         .a11y_hidden()
-                        .child(text((i + 1).to_string()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(text((i + 1).to_string()).font(TEXT_XS).color(c.muted_foreground)),
                 )
                 .child(col().grow(1.0).min_w(0.0).child(filled(t, key, &vars)))
         });
@@ -444,8 +444,8 @@ fn choice(s: &State, t: &'static Tokens, device_id: &str, access: DeviceAccess, 
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(label.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-                .child(text(blocked.unwrap_or(line).to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(text(label.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground))
+                .child(text(blocked.unwrap_or(line).to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap()),
         );
     if chosen {
         card = card.fill(c.foreground.alpha(0.03));
@@ -476,7 +476,7 @@ fn approve_step(s: &State, t: &'static Tokens, phone: bool, device: &DevicePubli
         let edit_id = id.clone();
         let change_id = id.clone();
         body = body.child(focus_on_mount(
-            text_input(edit, ui::type_::mono(14.0, 400.0, 20.0))
+            text_input(edit, ui::type_::MONO_SM)
                 .single_line()
                 .align_y(rune::Align::Center)
                 .key("remote-access-setup-manual-code")
@@ -583,12 +583,12 @@ pub(crate) fn first_run_phone_card(s: &State, t: &'static Tokens) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text(copy("firstRun.phone.title")).font(sans(16.0, 600.0, 24.0)).color(c.foreground).role("heading"))
+                        .child(text(copy("firstRun.phone.title")).font(TITLE).color(c.foreground).role("heading"))
                         .child(body_text(t, copy("firstRun.phone.body"))),
                 ),
         );
     if let Some(problem) = &w.form_error {
-        card = card.child(text(problem.clone()).role("alert").font(sans(14.0, 400.0, 20.0)).color(c.destructive).wrap().w_full());
+        card = card.child(text(problem.clone()).role("alert").font(TEXT_SM).color(c.destructive).wrap().w_full());
     }
     let mut set_up = Button::new(copy("firstRun.phone.setUp")).disabled(busy);
     if busy {

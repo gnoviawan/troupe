@@ -34,6 +34,24 @@ pub fn labelled(t: &Tokens, label: &str, children: Vec<El>) -> El {
         )
 }
 
+/// `Row center`: the label centred on one specimen taller than a control.
+pub fn labelled_center(t: &Tokens, label: &str, children: Vec<El>) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .gap(16.0)
+        .child(text(label.to_owned()).font(MONO_XS).color(t.colors.muted_foreground).w(96.0))
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .flex_wrap()
+                .items_center()
+                .gap(12.0)
+                .children(children),
+        )
+}
+
 /// `Caption`: 12 px muted text on a 1.625 line.
 pub fn caption(t: &Tokens, s: &str) -> El {
     text(s.to_owned())

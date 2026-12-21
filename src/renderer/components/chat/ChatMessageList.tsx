@@ -41,7 +41,7 @@ import {
 } from './chat-timeline'
 import { OlderHistoryBanner, type OlderHistoryPhase } from './OlderHistoryBanner'
 import { useOlderHistoryPhase } from './older-history-phase'
-import { opencodeStatusLine } from './opencode-status'
+import { useOpencodeStatusLine } from './opencode-status'
 import { RowReveal } from './RowReveal'
 import { SelectionContextLayer } from './SelectionContextLayer'
 import { ThoughtGroup } from './ThoughtGroup'
@@ -479,7 +479,8 @@ export function ChatMessageList({
   filePathContext
 }: ChatMessageListProps): React.JSX.Element {
   const opencodeNotice = useAcpStore((s) => s.sessions[sessionId]?.opencodeNotice)
-  const statusLine = opencodeStatusLine(opencodeNotice)
+  // Ticks once a second only while an OpenCode retry counts down.
+  const statusLine = useOpencodeStatusLine(opencodeNotice)
   // The mobile shell announces turn events through its own live region, so the
   // log stops re-announcing rows as the virtualiser mounts them.
   const live = !useMobileWebShell()

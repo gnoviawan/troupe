@@ -13,7 +13,7 @@ use theme::Tokens;
 use ui::mobile::{self, TOUCH};
 use ui::overlay::ModalSurface;
 use ui::overlay::{MobileSheet, SheetDrag};
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_BASE_MEDIUM, TEXT_SM, TEXT_XS_SEMIBOLD};
 
 use crate::phone_terminals::Section;
 use crate::{DRAWER, State, rail};
@@ -236,7 +236,7 @@ fn attention_pill(t: &'static Tokens, attention: usize) -> Option<El> {
         )
         .child(
             text(phone_shell::attention_pill_text(attention))
-                .font(sans(12.0, 600.0, 16.0))
+                .font(TEXT_XS_SEMIBOLD)
                 .color(c.warning)
                 .a11y_hidden(),
         );
@@ -440,7 +440,9 @@ fn drawer_swipe(s: &mut State, d: &mut Drag, tx: &mut Tx) {
             log::info!("[phone] drawer swipe closed it");
             s.close(DRAWER);
         }
-        DrawerSwipeRelease::Settle => tx.animated(),
+        // Reduce Motion snaps the drawer back without the spring.
+        DrawerSwipeRelease::Settle if !ui::motion::reduced_motion() => tx.animated(),
+        DrawerSwipeRelease::Settle => {}
         DrawerSwipeRelease::None => {}
     }
 }
@@ -496,7 +498,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .min_w(0.0)
                 .child(
                     text(name)
-                        .font(sans(16.0, 500.0, 24.0))
+                        .font(TEXT_BASE_MEDIUM)
                         .color(c.foreground)
                         .single_line()
                         .truncate(),
@@ -504,7 +506,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
                 .children(detail.map(|d| {
                     text(d)
                         .key("drawer-project-detail")
-                        .font(sans(16.0, 400.0, 24.0))
+                        .font(TEXT_BASE)
                         .color(c.muted_foreground)
                         .single_line()
                         .truncate()
@@ -549,7 +551,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
     if attention > 0 {
         chats_tab = chats_tab.child(
             text(phone_shell::attention_pill_text(attention))
-                .font(sans(10.0, 600.0, 12.0))
+                .font(TEXT_XS_SEMIBOLD)
                 .color(c.primary_foreground)
                 .px(4.0)
                 .radius(8.0)
@@ -589,7 +591,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(
-            text_input(&s.phone.query, sans(16.0, 400.0, 24.0))
+            text_input(&s.phone.query, TEXT_BASE)
                 .key("phone-chat-search")
                 .single_line()
                 .align_y(rune::Align::Center)
@@ -651,7 +653,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         };
         list = list.child(
             text(words)
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full()
@@ -698,7 +700,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
             )
             .child(
                 text("Import chats")
-                    .font(sans(16.0, 500.0, 24.0))
+                    .font(TEXT_BASE_MEDIUM)
                     .color(c.foreground),
             );
         let button = if admitted {
@@ -736,7 +738,7 @@ fn drawer(s: &State, t: &'static Tokens) -> El {
         )
         .child(
             text(pill_label)
-                .font(sans(16.0, 500.0, 24.0))
+                .font(TEXT_BASE_MEDIUM)
                 .color(c.primary_foreground),
         );
     // The pill draws at 36 px; its press area is the 44 px touch floor (React's `::after`
@@ -995,7 +997,7 @@ fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
                 .child(reload.disabled(true))
                 .child(
                     rune::text(reason)
-                        .font(ui::type_::sans(13.0, 400.0, 18.0))
+                        .font(ui::type_::TEXT_TOUCH)
                         .color(t.colors.muted_foreground)
                         .wrap()
                         .px(36.0)
@@ -1067,7 +1069,7 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
     if s.session.projects.store.projects.is_empty() {
         rows.push(
             text("No projects available. Add one to get started.")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full()
@@ -1095,11 +1097,11 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
             .px(12.0)
             .gap(10.0)
             .items_center()
-            .radius(10.0)
+            .radius(8.0)
             .child(crate::project_icons::view(s, t, project, 16.0))
             .child(
                 text(project.name.clone())
-                    .font(sans(16.0, 400.0, 24.0))
+                    .font(TEXT_BASE)
                     .color(ink)
                     .grow(1.0)
                     .truncate(),
@@ -1113,14 +1115,14 @@ fn projects_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut
                 )
                 .child(
                     text("Default")
-                        .font(sans(16.0, 400.0, 24.0))
+                        .font(TEXT_BASE)
                         .color(c.muted_foreground),
                 );
         }
         if current {
             line = line.fill(c.muted).child(
                 text("Current")
-                    .font(sans(16.0, 400.0, 24.0))
+                    .font(TEXT_BASE)
                     .color(c.muted_foreground),
             );
         }

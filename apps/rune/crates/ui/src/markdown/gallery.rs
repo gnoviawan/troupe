@@ -10,7 +10,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use rune::{El, SurfaceFit, el, row, text};
 
 use super::{Hooks, Live};
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 
 /// One tile: the destination and alt as written, after reference resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,7 +316,7 @@ fn alt_tile(t: &theme::Tokens, key: &str, alt: &str, title: Option<&str>) -> El 
             .py(2.0)
             .child(
                 text(label.to_owned())
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(t.colors.muted_foreground)
                     .truncate(),
             ),

@@ -387,6 +387,10 @@ mod project_accounts;
 #[cfg(test)]
 mod project_accounts_tests;
 mod project_busy;
+mod project_custom_icons;
+mod project_icon_upload;
+#[cfg(target_arch = "wasm32")]
+mod project_icon_upload_web;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
@@ -407,9 +411,11 @@ mod rail_menus;
 mod rail_peek;
 mod rail_peek_view;
 mod rail_project_drag;
+mod rail_sections;
 mod rail_read;
 mod rail_stamp;
 mod rail_view;
+mod rail_view_options;
 mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
@@ -1152,6 +1158,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();
+    state.custom_icons_tick();
+    changed |= state.project_icon_inbox_tick();
     state.project_icons_tick();
     state.mcp_icons_tick();
     state.read_agents();
@@ -1277,6 +1285,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= drag_changed;
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
     changed |= peek_changed;
+    let (hold_changed, next_hold) = state.rail_hold_tick(now);
+    changed |= hold_changed;
     state.rail_read_marker();
     state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
@@ -1287,6 +1297,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_live,
         next_drag_lift,
         next_peek,
+        next_hold,
         next_read,
         next_html_preview,
         next_worktrees,

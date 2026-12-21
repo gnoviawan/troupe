@@ -14,8 +14,8 @@ import net from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { WS_PROTOCOL_VERSION } from '../../src/shared/types/generated/protocol.ts'
 import { scopedKey } from '../../src/shared/types/persistence.types.ts'
-import { WS_PROTOCOL_VERSION } from '../../src/shared/types/web-protocol.types.ts'
 import { descendants, readCmdline } from './sampling/proc-sampler.ts'
 
 export const TOOLKIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)))

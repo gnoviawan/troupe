@@ -13,12 +13,13 @@
 //! turns wait while the member or the crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
 //! of a member who was let go ([`reopen`]). The member's MCP server list is
-//! stored, not enforced.
+//! resolved on launch and saved on its chat for host reopens.
 
 pub mod chat;
 pub mod home;
 mod load;
 pub mod model;
+pub mod memory;
 pub mod reopen;
 pub mod store;
 pub mod turns;

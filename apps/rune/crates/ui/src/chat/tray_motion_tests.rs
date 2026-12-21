@@ -20,11 +20,11 @@ fn is_instant(anim: Anim) -> bool {
 
 #[test]
 fn the_tokens_equal_index_css() {
-    assert_eq!(EASE_OUT, [0.23, 1.0, 0.32, 1.0], "--ease-out");
-    assert_eq!(EASE_SMOOTH_OUT, [0.22, 1.0, 0.36, 1.0], "--ease-smooth-out");
-    assert_eq!(EASE_IN_OUT, [0.77, 0.0, 0.175, 1.0], "--ease-in-out");
-    assert_eq!([DURATION_QUICK, DURATION_FAST, DURATION_MEDIUM, DURATION_SLOW], [0.15, 0.25, 0.35, 0.4]);
-    assert_eq!([DISTANCE_MICRO, DISTANCE_BASE, DISTANCE_MEDIUM], [4.0, 8.0, 12.0]);
+    assert_eq!(ease_out(), [0.23, 1.0, 0.32, 1.0], "--ease-out");
+    assert_eq!(ease_smooth_out(), [0.22, 1.0, 0.36, 1.0], "--ease-smooth-out");
+    assert_eq!(ease_in_out(), [0.77, 0.0, 0.175, 1.0], "--ease-in-out");
+    assert_eq!([duration_quick(), duration_fast(), duration_medium(), duration_slow()], [150.0, 250.0, 350.0, 400.0]);
+    assert_eq!([distance_micro(), distance_base(), distance_medium()], [4.0, 8.0, 12.0]);
 }
 
 #[test]

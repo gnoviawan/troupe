@@ -16,7 +16,7 @@ use super::subagents::{
 };
 use super::{Ctx, Lenses};
 use crate::markdown::{self, Hooks};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, sans};
 use crate::{Button, ButtonSize, ButtonVariant, IconActionButton};
 
 /// What the open panel shows: the dispatch, its place among its siblings, and whether a stop
@@ -114,7 +114,7 @@ fn messages(tool: &Object) -> Vec<Message<'_>> {
 }
 
 fn small(t: &Tokens, words: impl Into<String>) -> El {
-    text(words.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.into()).font(TEXT_XS).color(t.colors.muted_foreground).wrap()
 }
 
 /// S13's `Steps Unavailable Note`: a missing-data line as a bordered card with an info glyph.
@@ -130,7 +130,7 @@ fn note(t: &Tokens, words: impl Into<String>) -> El {
         .radius(12.0)
         .box_shadow(super::agents_tray_parts::ring(0.5, c.border))
         .child(icon(&i::INFO, 16.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(words.into()).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(words.into()).font(TEXT_SM).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
 }
 
 /// The task a subagent never shared: the same note as a missing step list.
@@ -155,11 +155,11 @@ fn error_card(t: &Tokens, words: &str) -> El {
         .radius(12.0)
         .fill(c.destructive.alpha(0.12))
         .child(icon(&i::X, 16.0).color(c.destructive).mt(4.0).a11y_hidden())
-        .child(text(words.to_owned()).font(sans(15.0, 400.0, 24.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(words.to_owned()).font(TEXT_TOUCH).color(c.foreground).wrap().grow(1.0).min_w(0.0))
 }
 
 pub(super) fn section(t: &Tokens, title: &str, body: Vec<El>) -> El {
-    col().w_full().min_w(0.0).gap(8.0).child(text(title).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)).children(body)
+    col().w_full().min_w(0.0).gap(8.0).child(text(title).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground)).children(body)
 }
 
 /// Whether message `n` of `count` is still being written: the run is live and it is the last
@@ -174,7 +174,7 @@ pub(super) fn streams(running: bool, n: usize, last_agent: Option<usize>, count:
 const PROMPT_PAD_X: f32 = 28.0;
 pub(super) const PROMPT_MAX_W: f32 = 560.0;
 /// `Task Prompt Text`: 15 on a 1.6 line.
-const PROMPT_TEXT: rune::TextStyle = sans(15.0, 400.0, 24.0);
+const PROMPT_TEXT: rune::TextStyle = TEXT_TOUCH;
 
 /// Whether `prompt` takes more than three lines (`line-clamp-3` overflows). Once the panel has
 /// laid out, its wrapped lines are counted at the bubble's width; before, a long or
@@ -225,7 +225,7 @@ pub(super) fn prompt_turn<S: 'static>(t: &'static Tokens, session: &str, key: St
     }
     let mut turn = col().key(key).w_full().items_end().min_w(0.0).gap(4.0);
     if let Some(sender) = sender {
-        turn = turn.child(text(sender.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).px(4.0));
+        turn = turn.child(text(sender.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).px(4.0));
     }
     turn.child(bubble)
 }
@@ -241,7 +241,7 @@ fn workspace(t: &Tokens, ws: &Value) -> El {
             .gap(8.0)
             .items_center()
             .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(words.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .child(text(words.to_owned()).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0))
     };
     let mut rows: Vec<El> = Vec::new();
     rows.extend(field("path").map(|p| line(&i::FOLDER, p)));
@@ -256,7 +256,7 @@ fn workspace(t: &Tokens, ws: &Value) -> El {
 /// `DiffSummary`: the settled worktree run's diff stat in its tones, and its branch.
 fn diff_summary(t: &Tokens, stat: &str, branch: Option<&str>) -> El {
     let c = &t.colors;
-    let note = sans(12.0, 400.0, 16.0);
+    let note = TEXT_XS;
     let files = |words: &str| {
         row().gap(6.0).items_center().child(icon(&i::FILE_DIFF, 14.0).color(c.muted_foreground).a11y_hidden()).child(text(words.to_owned()).font(note).color(c.foreground))
     };
@@ -278,7 +278,7 @@ fn diff_summary(t: &Tokens, stat: &str, branch: Option<&str>) -> El {
                 .gap(6.0)
                 .items_center()
                 .child(icon(&i::GIT_BRANCH, 14.0).color(c.muted_foreground).a11y_hidden())
-                .child(text(branch.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0)),
+                .child(text(branch.to_owned()).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0)),
         );
     }
     out
@@ -361,7 +361,7 @@ pub(super) fn outcome<S: 'static>(ctx: &Ctx<S>, tool: &Object, st: Status, agent
     let output = background(tool)
         .then(|| record_str(tool, &["outputFile"]))
         .flatten()
-        .map(|f| text(format!("Output file: {f}")).font(mono(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+        .map(|f| text(format!("Output file: {f}")).font(MONO_XS).color(t.colors.muted_foreground).wrap());
     if st == Status::Running {
         let live = record(tool).and_then(|r| r.pointer("/caps/transcript")).and_then(Value::as_str) == Some("live");
         let mut out: Vec<El> = Vec::new();
@@ -486,7 +486,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .pt(4.0)
         .items_center()
         .child(IconActionButton::new(&i::ARROW_LEFT, "Back").build(t).key(format!("subagent-back-{}", p.session)).on_press(back))
-        .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
+        .child(text(place).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
     if p.phone && p.total > 1 {
         top = top
             .child(IconActionButton::new(&i::CHEVRON_LEFT, "Previous subagent").disabled(p.prev.is_none()).build(t).key(format!("subagent-prev-{}", p.session)).on_press(step(p.prev.clone())))
@@ -495,7 +495,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
     let top = top.child(IconActionButton::new(&i::X, "Close").build(t).key(format!("subagent-close-{}", p.session)).on_press(close()));
     let mut actions = row().gap(8.0).flex_wrap().items_center().child(status_label(t, st, wait));
     if let Some(time) = elapsed_text(t, duration_ms(p.tool, st, now_ms())) {
-        actions = actions.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden()).child(time);
+        actions = actions.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden()).child(time);
     }
     if can_stop(p.tool, st)
         && let Some(sub) = subagent_id(p.tool).filter(|id| !id.is_empty())
@@ -514,9 +514,9 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         );
     }
     let mut named = col().grow(1.0).min_w(0.0).gap(6.0);
-    let mut heading = col().w_full().min_w(0.0).child(text(title(p.tool)).font(sans(14.0, 600.0, 20.0)).color(c.foreground).wrap().max_lines(2));
+    let mut heading = col().w_full().min_w(0.0).child(text(title(p.tool)).font(TEXT_SM_SEMIBOLD).color(c.foreground).wrap().max_lines(2));
     if let Some(line) = meta(p.tool, children) {
-        heading = heading.child(text(line).key(format!("subagent-meta-{id}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        heading = heading.child(text(line).key(format!("subagent-meta-{id}")).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     named = named.child(heading).child(actions);
     let head = row()
@@ -568,7 +568,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
         .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground))
-        .child(text(super::subagent_detail::footer_words(p.tool, st)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(super::subagent_detail::footer_words(p.tool, st)).font(TEXT_XS).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
         .child(Button::new("Back to chat").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).build(t).key(format!("subagent-back-to-chat-{}", p.session)).on_press(close()));
     let (session, prev, next, total) = (p.session.to_owned(), p.prev, p.next, p.total);
     let inner = col()

@@ -3,7 +3,7 @@
 use model::chats::Chat;
 use rune::{El, PointerPress, Tx, icon, row, text};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::rail::Paint;
 use crate::rail_arrange::ListRow;
@@ -95,16 +95,17 @@ fn show_more(t: &'static Tokens, key: &str, hidden: usize, all: bool, nested: bo
         .expanded(all)
         .w_full()
         .h(30.0)
-        .pl(if nested { 34.0 } else { 56.0 })
+        .pl(if nested { 13.0 } else { 36.0 })
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
             text(words)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .group_color(c.foreground)
                 .single_line(),
@@ -176,6 +177,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .center()
         .radius(4.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         // Reachable by Tab like React's `<button>`; the row keeps its actions shown while it
         // or they have focus (`on_focus_within_change`). Only the glyph hides: Tab skips a
         // control whose own opacity is 0, as React's `opacity-0` button is not skipped.
@@ -235,10 +237,11 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
         .label(pinned_label(crate::rail_live_view::chat_label(chat, &facts), chat.label(), pinned))
         .w_full()
         .h(30.0)
-        .pl(34.0)
+        // Flush with the project rows (no indent): the 14 px icon centred on their 16 px icon
+        // column (x 12 in the list), the title on their title's x 36.
+        .pl(13.0)
         .pr(12.0)
-        // The 14 px icon box and an 8 px gap keep the title on x 56.
-        .gap(8.0)
+        .gap(9.0)
         .items_center()
         .radius(8.0)
         .hover(if open { keycap_fill } else { c.row_hover })
@@ -252,7 +255,7 @@ fn chat_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, peek: b
             // ending in "…", so two similar titles stay readable.
             text(chat.label().to_owned())
                 .key("rail-chat-title")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.secondary_foreground)
                 .single_line()
                 .truncate_fade_width(2.0)
@@ -378,12 +381,13 @@ fn folder_row(
         .expanded(!collapsed)
         .w_full()
         .h(30.0)
-        .pl(34.0)
+        .pl(14.0)
         .pr(12.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -404,7 +408,7 @@ fn folder_row(
         )
         .child(
             text(name.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .group_color(c.foreground)
                 .single_line()
@@ -422,7 +426,7 @@ fn folder_row(
     }
     let count = text(count.to_string())
         .key("rail-chat-folder-count")
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(c.muted_foreground)
         .single_line()
         .a11y_hidden();
@@ -445,6 +449,7 @@ fn folder_row(
         .center()
         .radius(4.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(icon(glyph("MoreHorizontal"), 14.0).color(c.muted_foreground))
@@ -530,11 +535,12 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
         .expanded(open)
         .w_full()
         .h(30.0)
-        .pl(34.0)
+        .pl(14.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -544,7 +550,7 @@ pub(crate) fn archived_shelf(ix: &RailIndex, t: &'static Tokens, project_id: &st
                 .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
                 .a11y_hidden(),
         )
-        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).group_color(c.foreground).single_line())
+        .child(text(words).font(TEXT_XS).color(c.muted_foreground).group_color(c.foreground).single_line())
         .on_press(move |s: &mut State| s.toggle_archived_shelf(&id));
     let mut shelf = rune::col().key(format!("rail-archived-{project_id}")).w_full().gap(1.0).child(toggle);
     if open {

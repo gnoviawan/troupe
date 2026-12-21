@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, classify};
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
 
 fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
@@ -253,7 +253,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     if steered {
         // Sent into the running turn (`user_steer`), not as a new turn.
         content = content.child(
-            text(STEERED_LABEL).key(format!("steered-{id}")).font(sans(12.0, 400.0, 16.0)).color(ctx.t.colors.muted_foreground).px(4.0),
+            text(STEERED_LABEL).key(format!("steered-{id}")).font(TEXT_XS).color(ctx.t.colors.muted_foreground).px(4.0),
         );
     }
     if let Some(media) = media(ctx, id, blocks) {
@@ -317,7 +317,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .active
         .then(|| (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|session| session.opencode_notice.as_ref()))
         .flatten()
-        .and_then(model::acp::types::OpencodeNotice::status_line);
+        .and_then(|notice| notice.status_line(super::subagents::now_ms()));
     let label = match status_line {
         Some(line) => line,
         None if a.active => "Working…".to_owned(),
@@ -333,14 +333,14 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .gap(6.0)
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
-        .child(super::thought::thinking_status(t, &label, a.active, sans(12.0, 500.0, 16.0), ink));
+        .child(super::thought::thinking_status(t, &label, a.active, TEXT_XS_MEDIUM, ink));
     let tools = ctx.tools(s);
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0).filter(|(_, a, r)| a + r > 0) {
-        header = header.child(super::diff::stat(t, added, removed, false, sans(crate::type_::MICRO, 400.0, 18.0)));
+        header = header.child(super::diff::stat(t, added, removed, false, TEXT_XS));
     }
     if a.attention && !a.active {
-        header = header.child(text("· needs attention").font(sans(12.0, 400.0, 16.0)).color(ink));
+        header = header.child(text("· needs attention").font(TEXT_XS).color(ink));
     }
     let (reader_mut, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
     let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
@@ -490,7 +490,7 @@ fn show_earlier<S: 'static>(ctx: &Ctx<S>, key: &str, hidden: usize) -> El {
         .items_center()
         .focusable(true)
         .hover_group()
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).group_color(c.foreground).single_line())
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).group_color(c.foreground).single_line())
         .on_press(move |s: &mut S| reader(s).show_earlier(&turn_key))
 }
 
@@ -509,7 +509,7 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
     let key = format!("run-{}", calls.first().map_or("", |t| tool_id(t)));
     let open = (ctx.lenses.reader)(s).is_tool_open(&key);
     let ink = if failed { c.destructive } else { c.muted_foreground };
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let mut trigger = row()
         .key(format!("{key}-toggle"))
         .role("button")
@@ -522,7 +522,7 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
         .child(turn::chevron(open, 13.0, ink).key(format!("{key}-chevron")))
         .child(if live { crate::shimmer_text(t, label, font, false).min_w(0.0) } else { text(label).font(font).color(ink).single_line().truncate().min_w(0.0) });
     if added > 0 || removed > 0 {
-        trigger = trigger.child(super::diff::stat(t, added, removed, false, sans(crate::type_::MICRO, 400.0, 18.0)));
+        trigger = trigger.child(super::diff::stat(t, added, removed, false, TEXT_XS));
     }
     let (reader, toggled) = (ctx.lenses.reader_mut, key.clone());
     let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| {

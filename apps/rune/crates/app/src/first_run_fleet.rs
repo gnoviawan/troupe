@@ -11,7 +11,7 @@ use rune::{El, ScrollSpec, TextStyle, col, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem, Placement};
 use ui::settings::{Tone, toned_notice};
-use ui::type_::sans;
+use ui::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -54,7 +54,7 @@ pub(crate) fn sm(phone: bool, weight: f32) -> TextStyle {
 
 /// 12 px row text; 15/24 on a phone.
 pub(crate) fn xs(phone: bool) -> TextStyle {
-    if phone { sans(15.0, 400.0, 24.0) } else { sans(12.0, 400.0, 16.0) }
+    if phone { TEXT_TOUCH } else { TEXT_XS }
 }
 
 fn menu_key(host_id: &str) -> String {
@@ -269,14 +269,14 @@ fn host_row(s: &State, t: &'static Tokens, phone: bool, host: &FleetHostRecord, 
         out = out.child(touch(open, phone));
     }
     let key = menu_key(&id);
-    let side = if phone { 44.0 } else { 28.0 };
+    // `size-7` (44 on a phone) through `side`: a size set after `build` lands on the icon-xs
+    // hit box, not the button.
     let trigger = Button::icon_only(glyph("MoreHorizontal"), fill("home.menu.more", &[("name", &host.display_name)]), ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
         .disabled(s.troupe_connect.removing_hosts.contains(&id))
+        .side(if phone { 44.0 } else { 28.0 })
         .build(t)
         .key(format!("token-fleet-more-{id}"))
-        .w(side)
-        .h(side)
         .on_press({
             let key = key.clone();
             move |s: &mut State| s.overlays.open(key.clone())
@@ -320,19 +320,18 @@ fn add_section(s: &State, t: &'static Tokens, phone: bool) -> El {
         return Button::new(copy("addComputer.title"))
             .icon(glyph("Plus"))
             .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Touch)
             .build(t)
             .key("home-add-computer")
             .w_full()
-            .h(44.0)
             .on_press(|s: &mut State| s.home_set_add(true));
     }
     let side = if phone { 44.0 } else { 32.0 };
     let close = Button::icon_only(glyph("X"), copy("addComputer.close"), ButtonSize::IconSm)
         .variant(ButtonVariant::Ghost)
+        .side(side)
         .build(t)
         .key("home-add-computer-close")
-        .w(side)
-        .h(side)
         .on_press(|s: &mut State| s.home_set_add(false));
     col()
         .key("home-add-computer-section")
@@ -402,7 +401,7 @@ fn footer(s: &State, t: &'static Tokens, phone: bool, plan_line: Option<String>)
                         .grow(1.0)
                         .min_w(0.0)
                         .gap(4.0)
-                        .child(text(copy("advanced.serverUrl")).font(if phone { sans(15.0, 500.0, 24.0) } else { sans(12.0, 500.0, 12.0) }).color(c.foreground))
+                        .child(text(copy("advanced.serverUrl")).font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground))
                         .child(field),
                 )
                 .child(touch(save, phone)),
@@ -443,7 +442,7 @@ pub(crate) fn home(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         col()
             .w_full()
             .gap(6.0)
-            .child(text(copy("home.title")).font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+            .child(text(copy("home.title")).font(TITLE_LG).color(c.foreground).role("heading"))
             .child(text(copy("home.body")).font(sm(phone, 400.0)).color(c.muted_foreground).wrap()),
     );
     // Back here because the opened computer refused this device's key: why, and Pair again.

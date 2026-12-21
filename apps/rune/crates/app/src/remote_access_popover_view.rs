@@ -8,7 +8,7 @@ use rune::{Align, El, Side, col, el, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
 use ui::paint::shadows;
-use ui::type_::{mono, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
 
 use crate::State;
@@ -47,9 +47,10 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .help(label)
         .child(dot(t, lamp))
-        .child(text(copy("remote.button")).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().a11y_hidden())
+        .child(text(copy("remote.button")).font(TEXT_XS).color(ink).single_line().a11y_hidden())
         .on_press(|s: &mut State| s.toggle_remote_popover());
     if asking > 0 {
         button = button.child(
@@ -67,7 +68,7 @@ pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
 }
 
 fn heading(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).role("heading").font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)
+    text(words.to_owned()).role("heading").font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground)
 }
 
 fn header(t: &Tokens, m: &PopoverModel) -> El {
@@ -81,10 +82,10 @@ fn header(t: &Tokens, m: &PopoverModel) -> El {
         .items_center()
         .justify_between()
         .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-        .child(text(copy("popover.title")).key("remote-popover-title").role("heading").font(sans(14.0, 600.0, 20.0)).color(c.foreground));
+        .child(text(copy("popover.title")).key("remote-popover-title").role("heading").font(TEXT_SM_SEMIBOLD).color(c.foreground));
     if let Some(account) = &m.account {
         bar = bar.child(
-            text(account.clone()).key("remote-popover-account").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+            text(account.clone()).key("remote-popover-account").font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
         );
     }
     bar
@@ -96,13 +97,13 @@ fn request_line(t: &Tokens, r: &JoinRequest) -> El {
     let line = copy("request.line");
     let (before, rest) = line.split_once("{device}").unwrap_or((line, ""));
     let (middle, after) = rest.split_once("{code}").unwrap_or((rest, ""));
-    let plain = |words: &str| text(words.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground);
+    let plain = |words: &str| text(words.to_owned()).font(TEXT_SM).color(c.foreground);
     row()
         .w_full()
         .items_center()
         .flex_wrap()
         .children((!before.is_empty()).then(|| plain(before)))
-        .child(text(r.name.clone()).font(sans(14.0, 600.0, 20.0)).color(c.foreground))
+        .child(text(r.name.clone()).font(TEXT_SM_SEMIBOLD).color(c.foreground))
         .child(plain(middle))
         .child(
             text(format_approval_code(&r.code))
@@ -149,7 +150,7 @@ fn request_card(s: &State, t: &'static Tokens, m: &PopoverModel, r: &JoinRequest
             text((*message).to_owned())
                 .key(format!("remote-request-error-{}", r.device_id))
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .wrap(),
         );
@@ -168,14 +169,14 @@ fn share_section(s: &State, t: &'static Tokens, m: &PopoverModel) -> El {
         text(m.line.title.clone())
             .key("remote-share-status")
             .role("status")
-            .font(sans(14.0, 600.0, 20.0))
+            .font(TEXT_SM_SEMIBOLD)
             .color(c.foreground)
             .wrap()
             .min_w(0.0),
     );
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title);
     if let Some(body) = &m.line.body {
-        words = words.child(text(body.clone()).key("remote-share-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        words = words.child(text(body.clone()).key("remote-share-body").font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let mut status = row().w_full().gap(12.0).items_center().justify_between().child(words);
     if let Some(on) = m.share_switch {

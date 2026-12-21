@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::composer::view::tool_icon;
 use ui::composer::wire::TOOLS;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::State;
 use crate::composer::Host;
@@ -50,15 +50,16 @@ fn well_text(t: &Tokens, c: &str) -> El {
         .w(18.0)
         .h(18.0)
         .center()
-        .child(text(c.to_owned()).font(sans(16.0, 400.0, 24.0)).color(t.colors.muted_foreground))
+        .child(text(c.to_owned()).font(TEXT_BASE).color(t.colors.muted_foreground))
 }
 
-/// `SheetRow`: the well, a 15-point title over a 14-point subtitle, and a chevron for a sub-view.
+/// `SheetRow`: the well, a 15-point title over a 15-point muted subtitle (the phone floor), and a
+/// chevron for a sub-view.
 pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
     let c = &t.colors;
-    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(sans(15.0, 400.0, 20.0)).color(c.foreground).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).truncate());
     if !subtitle.is_empty() {
-        words = words.child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(c.muted_foreground).truncate());
+        words = words.child(text(subtitle.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).truncate());
     }
     let mut e = row()
         .key(key.to_owned())
@@ -71,7 +72,8 @@ pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: 
         .pr(10.0)
         .gap(12.0)
         .items_center()
-        .hover(c.foreground.alpha(0.04))
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(0.1))
         .child(well)
         .child(words);
     if chevron {
@@ -107,7 +109,7 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
         .radius(12.0)
         .fill(c.muted)
         .child(well(t, glyph))
-        .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground))
+        .child(text(label).font(TEXT_TOUCH).color(c.foreground))
         .focusable(enabled)
         .on_press(move |s: &mut State, tx: &mut Tx| {
             // A disabled tile (`canPick` / `canPickImages` false) does nothing.
@@ -120,7 +122,7 @@ fn tile(t: &Tokens, glyph: &'static rune::Icon, label: &'static str, kind: PickK
                 s.composer_pick_files(&host, kind, tx, false);
             }
         });
-    let tile = if enabled { tile } else { tile.opacity(0.5) };
+    let tile = if enabled { tile.press(c.foreground.alpha(0.1)) } else { tile.opacity(0.5) };
     ui::paint::shadows(tile, &t.shadows.shadow_control)
 }
 

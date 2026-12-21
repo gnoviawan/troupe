@@ -110,7 +110,7 @@ fn the_context_ring_shows_once_the_conversation_uses_the_window() {
 /// `RollingText`: the card's "N% used" and "N left" are rolling labels, so a new usage report
 /// changes the label the card shows and the digits roll to it instead of swapping.
 #[test]
-fn the_context_card_rolls_its_percent_and_tokens_left() {
+fn the_context_card_shows_its_percent_and_tokens_left() {
     let mut rt = chat_with_options();
     let usage = |used: f64| json!({ "_onUsageUpdate": { "agentId": "agent-1", "sessionId": "chat-1", "used": used, "size": 200000.0 } });
     rt.update_if(|s, _| {
@@ -122,7 +122,7 @@ fn the_context_card_rolls_its_percent_and_tokens_left() {
     rt.frame(0.2);
     tap(&mut rt, "composer-chat-chat-1-context");
     let label = |rt: &rune::Runtime<State>, key: &str| {
-        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting && e.role == "text").and_then(|e| e.label)
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.text)
     };
     assert_eq!(label(&rt, "composer-chat-chat-1-context-percent").as_deref(), Some("33% used"));
     assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("134K left"));
@@ -135,10 +135,10 @@ fn the_context_card_rolls_its_percent_and_tokens_left() {
     assert_eq!(label(&rt, "composer-chat-chat-1-context-left").as_deref(), Some("130K left"));
 }
 
-/// `motion-reduce:transition-none`: under reduced motion the card's digits land at once, where
-/// they otherwise roll on a spring and are still moving a frame after the report.
+/// `motion.md`: a value changing in a figure does not animate, so the card's digits land on the
+/// frame of the report, with or without reduced motion.
 #[test]
-fn the_context_card_digits_land_at_once_under_reduced_motion() {
+fn the_context_card_digits_land_at_once() {
     // The reels of the percent label: where each is drawn against where it is headed.
     fn in_flight(reduced: bool) -> bool {
         let mut rt = chat_with_options();
@@ -161,12 +161,12 @@ fn the_context_card_digits_land_at_once_under_reduced_motion() {
         let moving = rt
             .elements()
             .into_iter()
-            .filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("composer-chat-chat-1-context-percent.") && k.ends_with(".t")))
-            .any(|e| e.moving);
+            .filter(|e| !e.exiting && e.key.as_deref() == Some("composer-chat-chat-1-context-percent"))
+            .any(|e| e.moving || e.text.as_deref() != Some("55% used"));
         moving
     }
-    assert!(in_flight(false), "the digits roll by default");
-    assert!(!in_flight(true), "reduced motion shows the new value at once");
+    assert!(!in_flight(false), "the new value shows at once");
+    assert!(!in_flight(true), "and the same under reduced motion");
 }
 
 /// `ContextUsageIndicator`: a meaningful reported cost adds "Reported cost" to the card, and the

@@ -20,38 +20,63 @@
 
 use rune::{Anim, Beat, Curve, Easing, Sequence, Spring, SpringPair, Transition};
 
-/// `--ease-out` (`EASE_OUT` in `lib/motion.ts`).
-pub const EASE_OUT: [f32; 4] = [0.23, 1.0, 0.32, 1.0];
-/// `--ease-smooth-out`, the curve of `CHEVRON_TRANSITION` and `rowReveal`.
-pub const EASE_SMOOTH_OUT: [f32; 4] = super::turn::EASE;
-/// `--ease-in-out`.
-pub const EASE_IN_OUT: [f32; 4] = [0.77, 0.0, 0.175, 1.0];
+fn tokens() -> &'static theme::Tokens {
+    theme::tokens(theme::DEFAULT_FAMILY, false)
+}
 
-/// `--duration-quick`, in seconds.
-pub const DURATION_QUICK: f32 = 0.15;
+/// `--ease-out` (`EASE_OUT` in `lib/motion.ts`), read from the theme.
+pub fn ease_out() -> [f32; 4] {
+    tokens().easings.ease_out
+}
+/// `--ease-smooth-out`, the curve of `CHEVRON_TRANSITION` and `rowReveal`.
+pub fn ease_smooth_out() -> [f32; 4] {
+    tokens().easings.ease_smooth_out
+}
+/// `--ease-in-out`.
+pub fn ease_in_out() -> [f32; 4] {
+    tokens().easings.ease_in_out
+}
+
+/// `--duration-quick`, in milliseconds.
+pub fn duration_quick() -> f32 {
+    tokens().numbers.duration_quick
+}
 /// `--duration-fast`.
-pub const DURATION_FAST: f32 = 0.25;
+pub fn duration_fast() -> f32 {
+    tokens().numbers.duration_fast
+}
 /// `--duration-medium`.
-pub const DURATION_MEDIUM: f32 = 0.35;
+pub fn duration_medium() -> f32 {
+    tokens().numbers.duration_medium
+}
 /// `--duration-slow`.
-pub const DURATION_SLOW: f32 = 0.4;
+pub fn duration_slow() -> f32 {
+    tokens().numbers.duration_slow
+}
 
 /// `--distance-micro`, in points.
-pub const DISTANCE_MICRO: f32 = 4.0;
+pub fn distance_micro() -> f32 {
+    tokens().numbers.distance_micro
+}
 /// `--distance-base`.
-pub const DISTANCE_BASE: f32 = 8.0;
+pub fn distance_base() -> f32 {
+    tokens().numbers.distance_base
+}
 /// `--distance-medium`.
-pub const DISTANCE_MEDIUM: f32 = 12.0;
+pub fn distance_medium() -> f32 {
+    tokens().numbers.distance_medium
+}
 
 /// `detailEnter`'s wait: the detail starts 60 ms after the chat starts leaving.
 pub const DETAIL_ENTER_DELAY: f32 = 0.06;
 /// `revealRing`: the hold between the fade in and the fade out.
 pub const REVEAL_RING_HOLD: f32 = 1.2;
-/// `revealRing`'s fade in.
-pub const REVEAL_RING_IN: f32 = 0.15;
+/// `revealRing`'s fade in, in milliseconds (`--duration-quick`'s length).
+pub const REVEAL_RING_IN_MS: f32 = 150.0;
 
-fn tween(secs: f32, [x1, y1, x2, y2]: [f32; 4]) -> Anim {
-    Anim::new(Curve::tween(secs, Easing::cubic(x1, y1, x2, y2)))
+/// A tween of `ms` milliseconds on a cubic-bezier token.
+fn tween(ms: f32, ease: [f32; 4]) -> Anim {
+    Anim::new(crate::motion::tween(ms, ease))
 }
 
 /// `Anim::INSTANT` when `still`, else `anim`.
@@ -147,13 +172,13 @@ impl Preset {
 /// The header stays put and the composer below never moves.
 #[must_use]
 pub fn tray_rows_open(still: bool) -> Anim {
-    unless_still(still, tween(DURATION_FAST, EASE_SMOOTH_OUT))
+    unless_still(still, tween(duration_fast(), ease_smooth_out()))
 }
 
 /// `trayRowsClose`: 1fr to 0fr over `--duration-quick`, no stagger.
 #[must_use]
 pub fn tray_rows_close(still: bool) -> Anim {
-    unless_still(still, tween(DURATION_QUICK, EASE_SMOOTH_OUT))
+    unless_still(still, tween(duration_quick(), ease_smooth_out()))
 }
 
 /// `trayAppear`: when the first subagent or command starts, the tray grows 0fr to 1fr, fades in
@@ -165,8 +190,8 @@ pub fn tray_appear(still: bool) -> Preset {
         return Preset::STILL;
     }
     Preset {
-        enter: Leg { opacity: 0.0, x: 0.0, y: DISTANCE_MICRO, height: true, anim: tween(DURATION_FAST, EASE_OUT) },
-        exit: Leg { opacity: 0.0, x: 0.0, y: 0.0, height: true, anim: tween(DURATION_QUICK, EASE_OUT) },
+        enter: Leg { opacity: 0.0, x: 0.0, y: distance_micro(), height: true, anim: tween(duration_fast(), ease_out()) },
+        exit: Leg { opacity: 0.0, x: 0.0, y: 0.0, height: true, anim: tween(duration_quick(), ease_out()) },
     }
 }
 
@@ -177,10 +202,10 @@ pub fn count_roll(still: bool) -> Preset {
     if still {
         return Preset::STILL;
     }
-    let anim = tween(DURATION_QUICK, EASE_IN_OUT);
+    let anim = tween(duration_quick(), ease_in_out());
     Preset {
-        enter: Leg { opacity: 0.0, x: 0.0, y: DISTANCE_MICRO, height: false, anim },
-        exit: Leg { opacity: 0.0, x: 0.0, y: -DISTANCE_MICRO, height: false, anim },
+        enter: Leg { opacity: 0.0, x: 0.0, y: distance_micro(), height: false, anim },
+        exit: Leg { opacity: 0.0, x: 0.0, y: -distance_micro(), height: false, anim },
     }
 }
 
@@ -192,7 +217,7 @@ pub fn detail_line(still: bool) -> Preset {
     if still {
         return Preset::STILL;
     }
-    let leg = Leg { opacity: 0.0, x: 0.0, y: 0.0, height: false, anim: tween(DURATION_QUICK, EASE_IN_OUT) };
+    let leg = Leg { opacity: 0.0, x: 0.0, y: 0.0, height: false, anim: tween(duration_quick(), ease_in_out()) };
     Preset { enter: leg, exit: leg }
 }
 
@@ -226,7 +251,7 @@ pub const SETTLED_OPACITY: f32 = 0.6;
 /// ends, over `--duration-medium` on `--ease-in-out`. Runs once.
 #[must_use]
 pub fn settled_dim(settled: bool, still: bool) -> Dim {
-    Dim { opacity: if settled { SETTLED_OPACITY } else { 1.0 }, anim: unless_still(still, tween(DURATION_MEDIUM, EASE_IN_OUT)) }
+    Dim { opacity: if settled { SETTLED_OPACITY } else { 1.0 }, anim: unless_still(still, tween(duration_medium(), ease_in_out())) }
 }
 
 /// `detailExit`: the chat column leaving as a subagent's detail opens: opacity to 0 and 8 px
@@ -236,7 +261,7 @@ pub fn detail_exit(still: bool) -> Leg {
     if still {
         return Leg { opacity: 0.0, ..Leg::STILL };
     }
-    Leg { opacity: 0.0, x: -DISTANCE_BASE, y: 0.0, height: false, anim: tween(DURATION_QUICK, EASE_OUT) }
+    Leg { opacity: 0.0, x: -distance_base(), y: 0.0, height: false, anim: tween(duration_quick(), ease_out()) }
 }
 
 /// `detailEnter`: the detail coming in from 12 px right, fading in over `--duration-fast` on
@@ -246,9 +271,9 @@ pub fn detail_enter(still: bool) -> Leg {
     if still {
         return Leg::STILL;
     }
-    let mut anim = tween(DURATION_FAST, EASE_OUT);
+    let mut anim = tween(duration_fast(), ease_out());
     anim.delay = DETAIL_ENTER_DELAY;
-    Leg { opacity: 0.0, x: DISTANCE_MEDIUM, y: 0.0, height: false, anim }
+    Leg { opacity: 0.0, x: distance_medium(), y: 0.0, height: false, anim }
 }
 
 /// The detail leaving on Back (`detailEnter`'s mirror): opacity to 0 and 12 px right over
@@ -258,7 +283,7 @@ pub fn detail_return(still: bool) -> Leg {
     if still {
         return Leg { opacity: 0.0, ..Leg::STILL };
     }
-    Leg { opacity: 0.0, x: DISTANCE_MEDIUM, y: 0.0, height: false, anim: tween(DURATION_QUICK, EASE_OUT) }
+    Leg { opacity: 0.0, x: distance_medium(), y: 0.0, height: false, anim: tween(duration_quick(), ease_out()) }
 }
 
 /// The chat column coming back on Back (`detailExit`'s mirror): from 8 px left and clear to rest
@@ -268,9 +293,9 @@ pub fn chat_return(still: bool) -> Leg {
     if still {
         return Leg::STILL;
     }
-    let mut anim = tween(DURATION_FAST, EASE_OUT);
+    let mut anim = tween(duration_fast(), ease_out());
     anim.delay = DETAIL_ENTER_DELAY;
-    Leg { opacity: 0.0, x: -DISTANCE_BASE, y: 0.0, height: false, anim }
+    Leg { opacity: 0.0, x: -distance_base(), y: 0.0, height: false, anim }
 }
 
 /// The chat column's presence while a subagent's detail replaces it: it leaves as
@@ -332,8 +357,8 @@ pub fn sibling_switch(dir: Dir, still: bool) -> Preset {
     if still {
         return Preset::STILL;
     }
-    let anim = tween(DURATION_FAST, EASE_OUT);
-    let dy = dir.sign() * DISTANCE_BASE;
+    let anim = tween(duration_fast(), ease_out());
+    let dy = dir.sign() * distance_base();
     Preset {
         enter: Leg { opacity: 0.0, x: 0.0, y: dy, height: false, anim },
         exit: Leg { opacity: 0.0, x: 0.0, y: -dy, height: false, anim },
@@ -392,7 +417,7 @@ pub fn reveal_ring(still: bool) -> Ring {
     if still {
         return Ring { fade_in: Anim::INSTANT, hold: hold_anim(), fade_out: Anim::INSTANT };
     }
-    Ring { fade_in: tween(REVEAL_RING_IN, EASE_OUT), hold: hold_anim(), fade_out: tween(DURATION_SLOW, EASE_OUT) }
+    Ring { fade_in: tween(REVEAL_RING_IN_MS, ease_out()), hold: hold_anim(), fade_out: tween(duration_slow(), ease_out()) }
 }
 
 #[cfg(test)]

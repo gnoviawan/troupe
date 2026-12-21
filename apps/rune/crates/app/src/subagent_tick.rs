@@ -1,4 +1,4 @@
-//! Running subagents' elapsed timers in the chats on screen. Each poll compares what the drawn
+//! Running subagents' elapsed timers, and OpenCode retry countdowns, in the chats on screen. Each poll compares what the drawn
 //! chats' timers show with the last poll and reports a change when one turned over, so the
 //! view rebuilds; it wakes again at the next turnover. No running subagent on screen, no wake.
 //! "On screen" is what the last view build drew (`ChatUi::drawn`), not a second guess at it.
@@ -37,6 +37,14 @@ impl State {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            // An OpenCode retry counting down on the chat's "Working…" line ticks the same
+            // way: its shown seconds join the compared list (#2951).
+            let notice = self.session.chat.acp.sessions.get(&session_id).and_then(|s| s.opencode_notice.as_ref());
+            if let Some(tick) = notice.and_then(|n| n.next_tick_ms(wall)) {
+                let left = notice.and_then(|n| n.retry_at).map_or(0.0, |at| ((at - wall) / 1000.0).ceil());
+                shown.push(left as u64);
+                next_ms = Some(next_ms.map_or(tick, |ms: f64| ms.min(tick)));
+            }
         }
         let due = [self.session.chat.reader.stop_due(wall), self.session.chat.reader.detail_throttle_due(wall), self.session.chat.reader.ring_due(wall)];
         for due in due.into_iter().flatten() {

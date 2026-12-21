@@ -20,7 +20,7 @@ use agent_client_protocol::schema::v1::SessionConfigOption;
 
 use super::model::{CrewError, CrewMember, MemberId};
 use super::store::CrewStore;
-use crate::acp::chat_turn::{live_owner, open_host_chat, OpenChatError, OpenedChat};
+use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::manager::SessionCreationContext;
@@ -98,6 +98,7 @@ pub async fn open_member_chat(
     let hire = member.created_at;
     if let Some(chat) = member.chat_id.as_deref() {
         if resumable(acp, chat).await {
+            save_member_apps(acp, &member, chat).await;
             return Ok(chat.to_string());
         }
         log::info!("[crew] the home chat of {id} is gone; opening a new one");
@@ -114,7 +115,7 @@ pub async fn open_member_chat(
             CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
         })?;
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
-    let OpenedChat { agent_id, created } = open_host_chat(
+    let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,
         SpawnScope {
@@ -122,7 +123,7 @@ pub async fn open_member_chat(
             chat: LaunchChat::None,
         },
         cwd,
-        crate::acp::thread_control::host_mcp_servers(UNASSIGNED_PROJECT_ID),
+        |agent| acp.mcp_servers_for_ids(&member.mcp_servers, Some(agent)),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
@@ -136,6 +137,7 @@ pub async fn open_member_chat(
         OpenChatError::Session(error) => OpenMemberChatError::ChatDidNotOpen(error),
     })?;
     let chat = created.session_id;
+    save_member_apps(acp, &member, &chat.0).await;
     apply_brain(
         acp,
         &agent_id,
@@ -154,11 +156,28 @@ pub async fn open_member_chat(
         store.remove_unowned_empty_home(&id);
         return Err(error.into());
     }
+    let current = store.state().member(member_id).cloned();
+    if let Some(current) = current {
+        save_member_apps(acp, &current, &chat.0).await;
+    }
     log::info!(
         "[crew] opened home chat {} of {id} on agent {agent_id}",
         redact_session_id(&chat.0)
     );
     Ok(chat.0)
+}
+
+/// Save ids only, including missing/disabled entries for a later reopen.
+/// History may be unavailable or gone; keep the successful open/upsert and
+/// retry from the member record on the next host reopen.
+pub async fn save_member_apps(
+    acp: &AcpManager,
+    member: &CrewMember,
+    chat: &str,
+) {
+    if acp.set_chat_mcp_server_ids(chat, Some(member.mcp_servers.clone())).await.is_err() {
+        log::warn!("[crew] could not save the member chat apps; retrying on host reopen");
+    }
 }
 
 /// Stop the agent of a chat no member took and delete the chat.

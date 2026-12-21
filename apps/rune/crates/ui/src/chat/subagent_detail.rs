@@ -22,10 +22,10 @@ use super::subagents::{
 use super::tray_motion::{self, Dir};
 use super::{Ctx, COLUMN_MAX_W, Lenses};
 use crate::markdown::Hooks;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS, sans};
 
 /// The steps' and the result's prose: 15 on a 1.6 line (`Step Text`, `Result Text`).
-pub const PROSE_TEXT: rune::TextStyle = sans(15.0, 400.0, 24.0);
+pub const PROSE_TEXT: rune::TextStyle = TEXT_TOUCH;
 
 /// What the open detail shows beyond the panel's own spec.
 pub struct DetailSpec<'a> {
@@ -190,7 +190,7 @@ fn footer<S: 'static>(t: &Tokens, session: &str, words: String, on_close: impl F
         .radius(16.0)
         .fill(c.popover)
         .child(icon(&MESSAGE_SQUARE_OFF, 16.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(words).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(words).font(TEXT_SM).color(c.muted_foreground).wrap().grow(1.0).min_w(0.0))
         .child(
             row()
                 .key(format!("subagent-back-to-chat-{session}"))
@@ -274,7 +274,7 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
             .child(title_el),
     );
     if p.total > 1 {
-        top = top.child(text(format!("{} of {} · \u{2191}\u{2193}", p.index + 1, p.total)).key("subagent-position").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        top = top.child(text(format!("{} of {} · \u{2191}\u{2193}", p.index + 1, p.total)).key("subagent-position").font(TEXT_XS).color(c.muted_foreground).single_line());
     }
     if can_stop(p.tool, st)
         && let Some(sub) = subagent_id(p.tool).filter(|id| !id.is_empty())

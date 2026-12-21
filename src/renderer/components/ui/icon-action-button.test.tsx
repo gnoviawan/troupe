@@ -67,9 +67,11 @@ describe('IconActionButton', () => {
     const button = screen.getByRole('button', { name: 'Copy' })
     expect(button).toHaveClass('size-6')
     expect(button).not.toHaveClass('size-11')
-    // Invisible ::after extends the tap target to 24px + 2×10px = 44px
-    // without growing the dense-chrome layout.
-    expect(button).toHaveClass('after:-inset-2.5')
+    // On touch, an invisible ::after extends the tap target to 24px + 2×10px =
+    // 44px without growing the dense-chrome layout. With a mouse it stays at
+    // the slot so neighbours 2px apart keep their own clicks.
+    expect(button).toHaveClass('pointer-coarse:after:-inset-2.5')
+    expect(button).not.toHaveClass('after:-inset-2.5')
     expect(button).toHaveClass("after:content-['']")
   })
 
@@ -96,6 +98,22 @@ describe('IconActionGroup', () => {
     )
     expect(container.firstElementChild).toHaveClass('rounded-md')
     expect(container.firstElementChild).toHaveClass('border-sidebar')
+  })
+
+  it('spaces 44px slots 4px apart, and dense sm buttons 2px (20px on touch)', () => {
+    const { container: wide } = render(
+      <IconActionGroup>
+        <span>child</span>
+      </IconActionGroup>
+    )
+    expect(wide.firstElementChild).toHaveClass('gap-1')
+    const { container: dense } = render(
+      <IconActionGroup dense>
+        <span>child</span>
+      </IconActionGroup>
+    )
+    // 20px on touch: two 44px touch areas around 24px slots just meet.
+    expect(dense.firstElementChild).toHaveClass('gap-0.5', 'pointer-coarse:gap-5')
   })
 
   it('applies dense (px-1 py-0.5) padding when dense is true', () => {

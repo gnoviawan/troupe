@@ -3,10 +3,11 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "@webgpu/types"]
   },
   "include": ["src/**/*", "../src/renderer/**/*", "../src/shared/**/*"],
   "exclude": [
+    "src/registry/coverage.test.ts",
     "../src/renderer/**/*.test.ts",
     "../src/renderer/**/*.test.tsx",
     "../src/renderer/**/__tests__/**/*",

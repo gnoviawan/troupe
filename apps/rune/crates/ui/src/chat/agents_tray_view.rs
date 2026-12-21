@@ -29,7 +29,7 @@ use super::subagents::{
     Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, waiting as is_waiting, workspace_chip,
 };
 use super::{Lenses, tray_motion, turn};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, sans};
 
 /// The strip's height, and the gap under it (the slot it holds in the composer stack is both).
 pub const STRIP_H: f32 = 32.0;
@@ -126,7 +126,7 @@ fn detail_line(t: &Tokens, key: &str, word: Option<(&'static str, rune::Color)>,
 fn elapsed_cell(t: &Tokens, key: String, ms: Option<f64>) -> El {
     let cell = row().w(56.0).justify_end();
     match ms {
-        Some(ms) => cell.child(text(background::elapsed(ms)).key(key).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).single_line()),
+        Some(ms) => cell.child(text(background::elapsed(ms)).key(key).font(TEXT_XS).color(t.colors.muted_foreground).single_line()),
         None => cell,
     }
 }
@@ -158,7 +158,7 @@ fn chip(t: &Tokens, label: String) -> El {
         .radius(6.0)
         .fill(c.muted)
         .child(icon(&i::GIT_BRANCH, 12.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 /// `SubagentRow` in the tray.
@@ -180,7 +180,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         other => other,
     };
     let word = status_word(t, r.status, waiting, stopping);
-    let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+    let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
     words = words.children(detail_line(t, &format!("subagent-{id}"), word, text_line.as_deref(), spec.still));
     let mark = status_mark(t, &format!("subagent-{id}-mark"), mark_kind(r.status, waiting), Ground::Popover, spec.still);
     // The avatar flies to the detail's header icon and back (`layoutId`, on `CHAT_SPRING_SOFT`):
@@ -221,9 +221,9 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let mark = command.running.then(|| status_mark(t, &format!("command-{id}-mark"), super::agents_tray_parts::Mark::Running, Ground::Popover, spec.still));
     let well = avatar(t, false, icon(&i::TERMINAL_SQUARE, 16.0).color(ink), mark);
     let title_ink = if command.running { c.foreground } else { c.muted_foreground };
-    let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(title_ink).single_line().truncate().min_w(0.0));
+    let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(TEXT_SM_MEDIUM).color(title_ink).single_line().truncate().min_w(0.0));
     if let Some(line) = &command.command {
-        words = words.child(text(line.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        words = words.child(text(line.clone()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     let end = command.ended_ms.unwrap_or(spec.now_ms);
     let elapsed = Some(end - command.started_ms);
@@ -238,7 +238,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
         .focusable(true)
         .child(well)
         .child(words)
-        .child(text(if command.running { "Running" } else { "Ended" }).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line())
+        .child(text(if command.running { "Running" } else { "Ended" }).font(TEXT_XS).color(c.muted_foreground).single_line())
         .child(elapsed_cell(t, format!("command-elapsed-{id}"), elapsed));
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
@@ -247,7 +247,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
 
 /// A section's label (`SECTION_LABEL`).
 fn section_label(t: &Tokens, label: &str) -> El {
-    text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground).px(8.0).pt(8.0).pb(4.0)
+    text(label.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground).px(8.0).pt(8.0).pb(4.0)
 }
 
 /// The expanded rows: Subagents, then Background with its note.
@@ -277,11 +277,11 @@ fn rows<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Lens
         if both || running > 0 {
             let mut head = row().w_full().px(8.0).pt(8.0).pb(4.0).gap(8.0).items_center();
             if both {
-                head = head.child(text("Background").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+                head = head.child(text("Background").font(TEXT_XS_MEDIUM).color(c.muted_foreground));
             }
             if running > 0 {
                 let note = format!("{}The agent gets each result when the command ends.", if both { "· " } else { "" });
-                head = head.child(text(note).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(0.0));
+                head = head.child(text(note).font(TEXT_XS).color(c.muted_foreground).min_w(0.0));
             }
             section = section.child(head);
         }
@@ -318,7 +318,7 @@ fn strip<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Len
     let ink = if settled { c.muted_foreground } else { c.foreground };
     let words = text(summary.clone())
         .key(format!("{}-summary-{summary}", spec.key))
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(ink)
         .single_line()
         .truncate()
@@ -356,7 +356,7 @@ fn strip<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Len
     }
     strip = strip.child(words).child(el().grow(1.0).min_w(0.0));
     if expanded && !spec.narrow {
-        strip = strip.child(text("Click a row to open it").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        strip = strip.child(text("Click a row to open it").font(TEXT_XS).color(c.muted_foreground).single_line());
     }
     let toggle = row().size(24.0, 24.0).center().radius(6.0).child(chevron(expanded, c.muted_foreground, spec.still));
     strip = strip.child(toggle);

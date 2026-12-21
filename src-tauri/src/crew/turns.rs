@@ -129,10 +129,45 @@ impl std::fmt::Display for PausedTurn {
 
 impl std::error::Error for PausedTurn {}
 
+/// Escape every Troupe tag opener in text the member or agent controls,
+/// whatever its case, so it cannot close or imitate the hidden envelopes.
+fn escape_troupe_tags(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    let mut escaped = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &lower[at..];
+        let next = match (rest.find("<troupe-"), rest.find("</troupe-")) {
+            (Some(open), Some(close)) => open.min(close),
+            (Some(open), None) => open,
+            (None, Some(close)) => close,
+            (None, None) => break,
+        };
+        escaped.push_str(&text[at..at + next]);
+        escaped.push_str("&lt;");
+        at += next + 1;
+    }
+    escaped.push_str(&text[at..]);
+    escaped
+}
+
+/// The newest end of `text` under `cap` bytes, cut only at a character
+/// boundary, and whether anything was dropped.
+fn tail_within_cap(text: &str, cap: usize) -> (&str, bool) {
+    if text.len() <= cap {
+        return (text, false);
+    }
+    let mut start = text.len() - cap;
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    (&text[start..], true)
+}
+
 /// The hidden block that carries `role` on a turn of `member`'s chat.
 #[must_use]
 pub fn role_envelope(member: &MemberId, role: &str) -> String {
-    let safe = role.replace("</troupe-role>", "<\\/troupe-role>");
+    let safe = escape_troupe_tags(role);
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it on this turn. The user does not see this \
@@ -148,8 +183,8 @@ impl CrewStore {
     }
 
     /// Admit a turn on `chat`. `Ok(None)`: the chat is no member's, or the
-    /// member's ROLE.md is blank, so the turn goes as sent. `Ok(Some)`: the
-    /// role block the turn carries, read fresh from ROLE.md on a blocking
+    /// chat is not a member's, so the turn goes as sent. `Ok(Some)`: the
+    /// role and memory blocks the turn carries, read fresh from ROLE.md on a blocking
     /// thread. `Err`: a host turn while the member or the crew is paused.
     pub async fn admit_turn(
         self: &Arc<Self>,
@@ -220,7 +255,15 @@ impl CrewStore {
     /// Blocking.
     #[must_use]
     pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
+        if self.homes().removable_home(&admitted.member).is_err() {
+            log::warn!("[crew] refused turn context for an unsafe member home");
+            return None;
+        }
         let role = self.homes().read_role(&admitted.member);
+        let memory = self.homes().read_memory(&admitted.member).unwrap_or_else(|_| {
+            log::warn!("[crew] memory could not be read for an admitted turn");
+            super::home::RoleText::default()
+        });
         let still_on_hire = self
             .chat_index()
             .member_hire(&admitted.chat)
@@ -232,10 +275,29 @@ impl CrewStore {
             );
             return None;
         }
-        if role.text.trim().is_empty() {
-            return None;
+        let mut blocks = Vec::new();
+        if !role.text.trim().is_empty() {
+            blocks.push(role_envelope(&admitted.member, &role.text));
         }
-        Some(role_envelope(&admitted.member, &role.text))
+        // Even an empty memory carries the instructions for saving its first note.
+        {
+            let escaped = escape_troupe_tags(&memory.text);
+            let (safe, escaped_truncated) =
+                tail_within_cap(&escaped, super::memory::MAX_MEMORY_BYTES);
+            let warning = if memory.truncated || escaped_truncated {
+                "Memory is truncated: only the newest notes that fit are shown. MEMORY.md is too \
+                 large to send in full; ask the user to prune it before relying on older notes.\n"
+            } else {
+                ""
+            };
+            blocks.push(format!(
+                "<troupe-memory>\nThese are notes you saved earlier in MEMORY.md in your home folder. \
+                 To remember something new, append one line there as: \
+                 - <text> <!-- crew-note:<unique-id> added:<unix secs> -->. \
+                 Notes save immediately; never store secrets.\n{warning}{safe}\n</troupe-memory>"
+            ));
+        }
+        Some(blocks.join("\n"))
     }
 }
 

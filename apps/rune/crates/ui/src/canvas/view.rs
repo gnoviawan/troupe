@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::flow::Canvases;
 use super::session::{Choice, Phase, Remount, Session, UnloadReason};
 use crate::overlay::ConfirmDialog;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 type Get<S> = fn(&S) -> &Canvases;
@@ -42,7 +42,7 @@ fn notice(t: &Tokens, key: &str, words: &str) -> El {
         .center()
         .padding(16.0)
         .fill(t.colors.background)
-        .child(text(words).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+        .child(text(words).font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
 /// The tab's pane. `slot` draws the editor area for the mount it is given.
@@ -67,13 +67,13 @@ pub fn panel<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
         .fill(c.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(icon(&i::CANVAS, 12.0).color(c.primary).a11y_hidden())
-        .child(text(name).font(sans(12.0, 500.0, 16.0)).color(c.foreground).min_w(0.0));
+        .child(text(name).font(TEXT_XS_MEDIUM).color(c.foreground).min_w(0.0));
     if session.dirty {
         header = header.child(el().key("canvas-dirty").size(8.0, 8.0).radius(4.0).fill(c.primary_fill).label("Unsaved changes"));
     }
-    header = header.child(text(status_label(&session.phase, session.closing)).key("canvas-status").font(sans(11.0, 400.0, 14.0)).color(c.muted_foreground));
+    header = header.child(text(status_label(&session.phase, session.closing)).key("canvas-status").font(TEXT_XS).color(c.muted_foreground));
     if session.save_error.is_some() {
-        header = header.child(text("Save failed").key("canvas-save-error").font(sans(11.0, 400.0, 14.0)).color(c.destructive));
+        header = header.child(text("Save failed").key("canvas-save-error").font(TEXT_XS).color(c.destructive));
     }
     let ready = matches!(session.phase, Phase::Ready { .. });
     let save_project = project_id.to_owned();
@@ -112,7 +112,7 @@ fn body<S: 'static>(t: &'static Tokens, lens: Lens<S>, session: &Session, projec
             .gap(12.0)
             .padding(16.0)
             .fill(t.colors.background)
-            .child(text(words).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+            .child(text(words).font(TEXT_SM).color(t.colors.muted_foreground))
             .child(Button::new(label).variant(ButtonVariant::Secondary).size(ButtonSize::Sm).build(t).on_press(move |s: &mut S| lens(s).open(&project, &path, true, 0.0)))
     };
     match &session.phase {
@@ -136,7 +136,7 @@ fn strip(t: &Tokens, key: &str, glyph: &'static rune::Icon, ink: rune::Color, wo
         .fill(t.colors.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .child(icon(glyph, 14.0).color(ink).a11y_hidden())
-        .child(text(words).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground).grow(1.0).min_w(0.0))
+        .child(text(words).font(TEXT_XS).color(t.colors.foreground).grow(1.0).min_w(0.0))
 }
 
 /// `CanvasConflictBar`: a deleted document can only be kept (recreated).

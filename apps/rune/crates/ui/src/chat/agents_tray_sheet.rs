@@ -15,7 +15,7 @@ use super::background::{self, Command};
 use super::subagents::{Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, usage_parts, waiting as is_waiting, workspace_chip};
 use super::Lenses;
 use crate::overlay::dialog::{ConfirmDialog, ConfirmVariant};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, sans};
 
 /// The sheet's overlay key.
 pub const KEY: &str = "agents-sheet";
@@ -122,7 +122,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let line: Vec<String> = command.command.iter().map(|line| format!("{line} ·")).chain(elapsed).collect();
     let words = super::agents_tray_parts::words()
         .child(text(name.clone()).font(sans(15.0, 500.0, 22.5)).color(title_ink).single_line().truncate().min_w(0.0))
-        .child(text(line.join(" ")).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        .child(text(line.join(" ")).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));

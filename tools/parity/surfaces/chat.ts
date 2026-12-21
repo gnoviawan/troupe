@@ -4,6 +4,7 @@ import {
   HOLD_REPLY,
   MATRIX_PROMPTS,
   QUESTION,
+  RETRY_LINE,
   STEER_REPLY
 } from '../agent/matrix-agent'
 import type { Action, Surface } from '../types'
@@ -223,6 +224,14 @@ export const CHAT: Surface[] = [
         see('Media samples', 'demo.mp4')
       )
     ]
+  },
+  {
+    // #2951: OpenCode's retry line with the provider's error, in place of "Working…".
+    id: 'chat.opencode-retry',
+    area: 'chat',
+    title: 'Running turn waiting on an OpenCode retry',
+    source: { journey: 'starter' },
+    steps: [DASHBOARD, step('b-retrying', ask(MATRIX_PROMPTS.retry, 5000), see(RETRY_LINE))]
   },
   {
     // #2541: a running turn with two sub-agents, captured twice mid-run. The second frame is

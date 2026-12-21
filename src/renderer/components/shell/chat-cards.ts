@@ -116,6 +116,7 @@ export function buildChatCards({
           chainIds: members.length > 1 ? members : undefined,
           startedByLabel: startedByLabelOf(e),
           lastActivityAt: e.lastActivityAt,
+          createdAt: e.createdAt,
           cwd: e.cwd,
           canOpen: true
         },

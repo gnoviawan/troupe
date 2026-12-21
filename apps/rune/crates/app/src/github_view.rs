@@ -12,7 +12,8 @@ use rune::{El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::git::glyph;
 use ui::overlay::{Menu, MenuItem, Placement, Popover};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use ui::overlay::menu::{MENU_HIGHLIGHT, MENU_PICKED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -36,7 +37,7 @@ const MODES: [(LabelMode, &str); 3] = [(LabelMode::Any, "Match any"), (LabelMode
 pub const LABEL_SWATCHES: [&str; 8] = ["b60205", "d93f0b", "fbca04", "0e8a16", "006b75", "1d76db", "0052cc", "5319e7"];
 
 fn note(t: &Tokens, line: &str) -> El {
-    text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().w_full()
+    text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap().w_full()
 }
 
 fn skeleton_list(t: &Tokens) -> El {
@@ -57,9 +58,9 @@ fn panel_message(t: &Tokens, key: &str, title: &str, detail: Option<&str>, retry
         .gap(8.0)
         .px(16.0)
         .py(24.0)
-        .child(text(title.to_owned()).font(sans(14.0, 500.0, 20.0)).color(t.colors.destructive));
+        .child(text(title.to_owned()).font(TEXT_SM_MEDIUM).color(t.colors.destructive));
     if let Some(detail) = detail {
-        message = message.child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+        message = message.child(text(detail.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
     message.child(Button::new("Retry").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key(format!("{key}-retry")).on_press(retry))
 }
@@ -74,7 +75,7 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
         .build(t)
         .key("github-status-retry")
         .on_press(|s: &mut State| s.github_retry_context());
-    let title = |line: String| text(line).font(sans(14.0, 500.0, 20.0)).color(c.foreground).wrap();
+    let title = |line: String| text(line).font(TEXT_SM_MEDIUM).color(c.foreground).wrap();
     let mut view = col()
         .key("github-status")
         .w_full()
@@ -97,7 +98,7 @@ fn status_view(t: &Tokens, blocker: &Blocker, retrying: bool, touch: bool) -> El
             .child(note(t, "Troupe uses your GitHub CLI login and never stores a token. Sign in opens a terminal that runs:"))
             .child(
                 el().px(8.0).py(4.0).radius(6.0).fill(c.muted).child(
-                    text(login_command.clone()).font(ui::type_::mono(11.0, 400.0, 16.0)).color(c.foreground).wrap(),
+                    text(login_command.clone()).font(ui::type_::MONO_XS).color(c.foreground).wrap(),
                 ),
             )
             .child(
@@ -149,12 +150,12 @@ fn auth_warning(t: &Tokens, auth: &AuthStatus) -> Option<El> {
                 .w_full()
                 .gap(6.0)
                 .child(icon(glyph("AlertTriangle"), 14.0).color(c.warning))
-                .child(text(line.trim().to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text(line.trim().to_owned()).font(TEXT_XS).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     for command in fix_commands {
         warning = warning.child(
             el().w_full().px(8.0).py(4.0).radius(6.0).fill(c.background.alpha(0.6)).child(
-                text(command.clone()).font(ui::type_::mono(11.0, 400.0, 16.0)).color(c.foreground).wrap(),
+                text(command.clone()).font(ui::type_::MONO_XS).color(c.foreground).wrap(),
             ),
         );
     }
@@ -213,7 +214,7 @@ pub fn panel(s: &State, t: &'static Tokens, touch: bool, layer: &mut Vec<El>) ->
                 .radius(8.0)
                 .fill(c.warning.alpha(0.1))
                 .child(icon(glyph("AlertTriangle"), 12.0).color(c.warning))
-                .child(text(line).font(sans(11.0, 400.0, 14.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text(line).font(TEXT_XS).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
     let Some(data) = list_data else {
@@ -262,7 +263,7 @@ fn repo_select(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter, or
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.03))
-        .child(text(current).font(sans(if touch { 14.0 } else { 12.0 }, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+        .child(text(current).font(if touch { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground).single_line().truncate().min_w(0.0))
         .child(icon(glyph("ChevronDown"), 12.0).color(c.muted_foreground))
         .on_press(|s: &mut State| s.overlays.open(REPO_SELECT));
     let pick = |slot: RepoSlot| {
@@ -420,7 +421,7 @@ fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) 
         LabelMode::Exclude => Some("Without"),
     };
     if let Some(prefix) = prefix {
-        group = group.child(text(prefix).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground));
+        group = group.child(text(prefix).font(TEXT_XS).color(t.colors.muted_foreground));
     }
     for name in &filter.labels {
         let color = colors.iter().find(|l| &l.name == name).map(|l| l.color.clone()).unwrap_or_default();
@@ -437,13 +438,11 @@ fn active_labels(s: &State, t: &'static Tokens, cwd: &str, filter: &ListFilter) 
     }
     let at = cwd.to_owned();
     group.child(
-        row()
+        Button::new("Clear all")
+            .variant(ButtonVariant::Link)
+            .size(ButtonSize::Xs)
+            .build(t)
             .key("github-clear-labels")
-            .role("button")
-            .label("Clear all")
-            .px(4.0)
-            .radius(6.0)
-            .child(text("Clear all").font(sans(12.0, 500.0, 16.0)).color(t.colors.primary))
             .on_press(move |s: &mut State| {
                 s.github_set_filter(&at, FilterPatch { labels: Some(Vec::new()), label_mode: Some(LabelMode::Any), ..FilterPatch::default() })
             }),
@@ -550,17 +549,17 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
     let mut body = col().key("github-picker-body").w_full().gap(6.0);
     let mut head = row().w_full().px(12.0).pt(10.0).justify_between().items_center();
     if !touch {
-        head = head.child(text(picker_title(&picker.of)).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        head = head.child(text(picker_title(&picker.of)).font(TEXT_XS_MEDIUM).color(c.foreground));
     }
     if matches!(picker.of, PickerFor::LabelFilter(_)) {
         let empty = picker.selected.is_empty();
         head = head.child(
-            row()
+            Button::new("Clear")
+                .variant(ButtonVariant::Link)
+                .size(ButtonSize::Xs)
+                .ink(if empty { c.muted_foreground } else { c.primary })
+                .build(t)
                 .key("github-picker-clear")
-                .role("button")
-                .label("Clear")
-                .px(6.0)
-                .child(text("Clear").font(sans(12.0, 500.0, 16.0)).color(if empty { c.muted_foreground } else { c.primary }))
                 .on_press(|s: &mut State| {
                     if let Some(p) = s.session.github.picker.as_mut() {
                         p.selected.clear();
@@ -592,7 +591,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         "loading" => body = body.child(skeleton_list(t)),
         "error" => {
             let error = meta.and_then(|m| m.error.clone()).map_or(".".into(), |e| format!(": {e}"));
-            body = body.child(text(format!("Couldn't load from GitHub{error}")).font(sans(12.0, 400.0, 16.0)).color(c.destructive).px(12.0).role("alert"));
+            body = body.child(text(format!("Couldn't load from GitHub{error}")).font(TEXT_XS).color(c.destructive).px(12.0).role("alert"));
         }
         _ => {}
     }
@@ -612,7 +611,8 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                 .gap(8.0)
                 .items_center()
                 .radius(8.0)
-                .hover(c.accent)
+                .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+                .press(c.foreground.alpha(MENU_PICKED))
                 .child(
                     row()
                         .w(16.0)
@@ -627,9 +627,9 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
             if let Some(leading) = leading {
                 r = r.child(leading.clone());
             }
-            r = r.child(text(value.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
+            r = r.child(text(value.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
             if let Some(d) = description {
-                r = r.child(text(d.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().max_w(130.0));
+                r = r.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().max_w(130.0));
             }
             list = list.child(r.on_press(move |s: &mut State| s.github_toggle_pick(&pick)));
         }
@@ -647,9 +647,10 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
                     .gap(8.0)
                     .items_center()
                     .radius(8.0)
-                    .hover(c.accent)
+                    .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+                    .press(c.foreground.alpha(MENU_PICKED))
                     .child(icon(glyph("Plus"), 14.0).color(c.foreground))
-                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate());
+                    .child(text(format!("Create label \u{201c}{name}\u{201d}")).font(TEXT_XS).color(c.foreground).single_line().truncate());
             list = list.child(if refused {
                 create_row.disabled(true).opacity(0.5).help(ui::READ_ONLY_SERVER_REASON)
             } else {
@@ -694,7 +695,7 @@ fn picker_body(s: &State, t: &'static Tokens, touch: bool) -> El {
         .on_press(|s: &mut State| s.github_close_picker());
     let mut foot = row().w_full().px(8.0).py(8.0).gap(8.0).items_center().border_sides([0.5, 0.0, 0.0, 0.0], c.border);
     if !matches!(picker.of, PickerFor::LabelFilter(_)) && !touch {
-        foot = foot.child(text("Applied on GitHub when you tap Done").font(sans(11.0, 400.0, 14.0)).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
+        foot = foot.child(text("Applied on GitHub when you tap Done").font(TEXT_XS).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
     } else {
         foot = foot.child(el().grow(1.0));
     }
@@ -707,7 +708,7 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
     let Some(picker) = &s.session.github.picker else { return el() };
     let Some((name, color, description)) = &picker.create else { return el() };
     let field_h = if touch { 44.0 } else { 32.0 };
-    let caption = |line: &str| text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground);
+    let caption = |line: &str| text(line.to_owned()).font(TEXT_XS).color(c.muted_foreground);
     let mut swatches = row().gap(8.0).flex_wrap();
     for swatch in LABEL_SWATCHES {
         let ink = ui::github::label_colors(swatch, c.popover).map_or(c.muted_foreground, |(ink, _, _)| ink);
@@ -755,7 +756,7 @@ fn create_form(s: &State, t: &'static Tokens, touch: bool) -> El {
     let create = gated_if(refused, t, create);
     let mut form = col().key("github-create-form").w_full().gap(12.0).padding(if touch { 0.0 } else { 12.0 });
     if !touch {
-        form = form.child(text("New label").font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        form = form.child(text("New label").font(TEXT_XS_MEDIUM).color(c.foreground));
     }
     form.child(col().w_full().gap(4.0).child(caption("Name")).child(
         ui::base::panel_styles::panel_field(t, name, "Name", touch).key("github-create-name").w_full().h(field_h).on_edit_menu(create_name),

@@ -15,7 +15,7 @@ use serde_json::Value;
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceApproval, DevicePublic, WsError};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -151,7 +151,7 @@ pub(crate) fn forget_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
             text(err_msg)
                 .key("device-forget-dialog-error")
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.destructive)
                 .wrap(),
         );
@@ -185,7 +185,7 @@ fn removed_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64
     let title = row()
         .gap(8.0)
         .items_center()
-        .child(text(device.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate())
+        .child(text(device.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate())
         .child(tag(t, format!("removed-device-tag-{id}"), word));
     let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title).child(muted(t, device_meta(s, device, now_ms)));
     if let Some((_, message)) = s
@@ -195,7 +195,7 @@ fn removed_row(s: &State, t: &'static Tokens, device: &DevicePublic, now_ms: u64
         .as_ref()
         .filter(|(err_id, _)| *err_id == id && s.device_trust.forget_target.is_none())
     {
-        words = words.child(text(*message).role("alert").font(sans(12.0, 400.0, 16.0)).color(c.destructive).wrap());
+        words = words.child(text(*message).role("alert").font(TEXT_XS).color(c.destructive).wrap());
     }
     let mut actions = row().gap(6.0).items_center();
     if can_restore(device) {

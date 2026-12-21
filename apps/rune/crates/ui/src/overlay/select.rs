@@ -1,16 +1,21 @@
 //! `Select` (`components/ui/select.tsx`): a 40 px field-styled trigger (`combobox`), 32 px in
 //! settings (`SettingsSelect`'s `h-8`) and 44 px on a phone, that opens a `listbox` under it on
-//! the menu surface, as wide as the trigger, its picked option ticked in the 32 px lane. Up and
-//! Down move, Return picks, Escape closes; the listbox opens on the picked option.
+//! the menu surface, as wide as the trigger and at most 384 px tall (it scrolls past that), its
+//! picked option on the `foreground/10` fill, no tick. Up and Down move, Return picks, Escape
+//! closes; the listbox opens on the picked option and grows in from the trigger.
 
 use std::rc::Rc;
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 
 use super::floating::{Placement, anchor};
-use super::{Close, popover_surface};
-use crate::type_::sans;
+use super::menu::{MENU_HIGHLIGHT, MENU_PICKED};
+use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
+use crate::type_::{LABEL_SECTION, TEXT_SM, TEXT_TOUCH, TEXT_XS, sans};
+
+/// The tallest the listbox grows before it scrolls (`max-h-96`).
+pub const LISTBOX_MAX_H: f32 = 384.0;
 
 type Pick = Rc<dyn Fn(El, usize) -> El>;
 
@@ -144,7 +149,11 @@ impl Select {
             .expanded(self.open);
         let trigger = if self.touch { trigger.w_full() } else { trigger.w(self.width) };
         let trigger = if self.wrap_options { trigger.min_w(0.0).gap(8.0) } else { trigger };
-        let font = if self.touch { 15.0 } else { self.text_size.unwrap_or(14.0) };
+        let font = match (self.touch, self.text_size) {
+            (true, _) => TEXT_TOUCH,
+            (false, None) => TEXT_SM,
+            (false, Some(size)) => sans(size, 400.0, 20.0),
+        };
         let mut trigger = trigger
             .h(if self.touch { 44.0 } else { self.height.unwrap_or(40.0) })
             .pl(13.0)
@@ -156,7 +165,7 @@ impl Select {
             .border(1.0, c.border.alpha(0.6))
             .focusable(!self.disabled)
             .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(text(value).key("value").font(sans(font, 400.0, 20.0)).color(ink).truncate().shrink())
+            .child(text(value).key("value").font(font).color(ink).truncate().shrink())
             .child(icon(chevron, 16.0).color(c.foreground).opacity(0.5).a11y_hidden());
         if self.disabled {
             trigger = trigger.disabled(true).opacity(0.5);
@@ -168,14 +177,16 @@ impl Select {
             }
         }
         let (Some(close), true) = (self.close, self.open && !self.disabled) else { return trigger };
-        let tick = theme::icons::named("Check").expect("bundled icon");
         let mut list = col()
             .key(format!("{}-listbox", self.key))
             .role("listbox")
             .label(self.label)
             .focus_group()
             .padding(5.0)
-            .items_stretch();
+            .items_stretch()
+            .max_h(LISTBOX_MAX_H)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false });
         list = if self.wrap_options {
             // Match the trigger's laid-out width (Radix's `--radix-select-trigger-width`),
             // clamped inside the overlay viewport's 8 px window margins.
@@ -185,62 +196,47 @@ impl Select {
             if let Some(avail) = avail_w {
                 list_w = list_w.min(avail);
             }
-            list.w(list_w).min_w(0.0).max_h(384.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false })
+            list.w(list_w).min_w(0.0)
         } else {
             list.min_w(self.width + 2.0)
         };
         if let Some(g) = self.group {
-            let mut group_text = text(g).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground);
+            let mut group_text = text(g).font(LABEL_SECTION).color(c.muted_foreground);
             if self.wrap_options {
                 group_text = group_text.wrap_anywhere().grow(1.0).min_w(0.0);
             }
-            list = list.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 32.0]).key("group").child(group_text));
+            list = list.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0]).key("group").child(group_text));
         }
         for (i, option) in self.options.into_iter().enumerate() {
             let picked = self.value == Some(i);
-            let opt_font = if self.touch { sans(15.0, 400.0, 20.0) } else { sans(12.0, 400.0, 16.0) };
+            let opt_font = if self.touch { TEXT_TOUCH } else { TEXT_XS };
             let mut row_el = row()
                 .key(format!("option{i}"))
                 .role("option")
                 .label(option.clone())
                 .min_h(if self.touch { 44.0 } else { 32.0 })
                 .pr(8.0)
-                .pl(32.0)
+                .pl(8.0)
                 .radius(8.0)
-                .focus_highlight(c.foreground.alpha(0.06))
+                .focus_highlight(c.foreground.alpha(MENU_HIGHLIGHT))
                 .focusable(true)
                 .focus_selected(picked);
+            if picked {
+                row_el = row_el.fill(c.foreground.alpha(MENU_PICKED));
+            }
             row_el = if self.wrap_options {
                 let pad_y = if self.touch { 12.0 } else { 8.0 };
-                let indicator_top = if self.touch { 15.0 } else { 9.0 };
                 row_el
                     .w_full()
                     .pt(pad_y)
                     .pb(pad_y)
                     .items_start()
-                    .child(
-                        el().key("indicator")
-                            .absolute(8.0, indicator_top)
-                            .size(14.0, 14.0)
-                            .center()
-                            .a11y_hidden()
-                            .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
-                    )
                     .child(text(option).font(opt_font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0))
             } else {
                 row_el
                     .pt(6.0)
                     .pb(6.0)
                     .items_center()
-                    .child(
-                        el().key("indicator")
-                            .absolute(8.0, 0.0)
-                            .h_full()
-                            .w(14.0)
-                            .center()
-                            .a11y_hidden()
-                            .child(icon(tick, 14.0).color(c.foreground).opacity(if picked { 1.0 } else { 0.0 })),
-                    )
                     .child(text(option).font(opt_font).color(c.foreground).truncate().shrink())
             };
             if let Some(pick) = &self.pick {
@@ -248,7 +244,8 @@ impl Select {
             }
             list = list.child(row_el);
         }
-        let list = close.surface(popover_surface(t, list, 12.0)).focus_return(&trigger_key);
+        let grow = OverlayMotion::Popper { anchor: placement_anchor(Placement::BottomStart) };
+        let list = close.surface(animate(popover_surface(t, list, 12.0), grow, t)).focus_return(&trigger_key);
         layer.push(anchor(list, &trigger_key, Placement::BottomStart, 4.0));
         trigger
     }
