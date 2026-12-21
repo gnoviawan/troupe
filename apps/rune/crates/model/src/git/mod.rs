@@ -663,3 +663,5 @@ mod tests;
 mod tracked_tests;
 #[cfg(test)]
 mod write_block_tests;
+#[cfg(test)]
+mod write_block_props_tests;

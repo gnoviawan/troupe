@@ -72,7 +72,7 @@ fn each_runtime_lists_only_the_rows_it_draws() {
     let labels = |web| app(web).into_iter().map(|e| e.label).collect::<Vec<_>>();
     let desktop = labels(false);
     let web = labels(true);
-    for only_desktop in ["Check for updates", "Release channel", "Open links in", "Check for updates automatically"] {
+    for only_desktop in ["Check for updates", "Release channel", "Open links in", "Check for updates automatically", "Same Wi-Fi"] {
         assert!(desktop.contains(&only_desktop) && !web.contains(&only_desktop), "{only_desktop}");
     }
     for only_web in ["Server", "Who can connect", "Server version"] {
@@ -86,9 +86,10 @@ fn each_runtime_lists_only_the_rows_it_draws() {
         "Remote access status",
         "Troupe Connect account",
         "Computer name",
-        "Reachable through Troupe Connect",
+        "Share this computer",
         "Let my devices make changes",
         "Devices",
+        "Ask before a new device joins",
         "Add a device",
         "Your computers",
         "End-to-end encrypted only",
@@ -122,7 +123,9 @@ fn rows_inside_a_closed_disclosure_name_it() {
     assert_eq!(reveal("Troupe Connect server"), Some("remote-access-advanced"));
     // How devices connect moved into Remote access > Advanced (build contract 2026-12-18).
     assert_eq!(reveal("Web address"), Some("remote-access-advanced"));
+    assert_eq!(reveal("Same Wi-Fi"), Some("remote-access-advanced"));
     assert_eq!(reveal("Let my devices make changes"), Some("remote-access-advanced"));
+    assert_eq!(reveal("Ask before a new device joins"), None);
 }
 
 #[test]

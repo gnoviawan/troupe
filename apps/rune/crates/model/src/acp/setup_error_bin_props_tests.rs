@@ -21,7 +21,7 @@ const STDERR_TAIL_MARKER: &str = "\nagent stderr:\n";
 /// `npxDamagedCacheBin`, rebuilt from React's regexes with JavaScript's `\s` spelled out.
 /// In `SH_NOT_FOUND_PATTERN` (`/m`), `(?:^|[\s/])` needs `^` only at the start, because
 /// every line terminator is in `\s`.
-fn react_bin(message: &str) -> Option<String> {
+pub(super) fn react_bin(message: &str) -> Option<String> {
     let cmd = Regex::new(&format!(
         r"(?i)'([^'{JS_SPACE}\\/]+)' is not recognized as an internal or external command"
     ))

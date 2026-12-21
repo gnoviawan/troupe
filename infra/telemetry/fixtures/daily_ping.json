@@ -1,0 +1,17 @@
+{
+  "batch": [
+    {
+      "event": "daily_ping",
+      "distinct_id": "0b7c6a52-3f1e-4c8a-9d2b-5e4f3a2b1c0d",
+      "uuid": "6f1d2c3b-4a59-4e87-b6a5-0c1d2e3f4a5b",
+      "timestamp": "2026-12-20T09:30:00.000Z",
+      "properties": {
+        "version": "0.7.3",
+        "os": "linux",
+        "arch": "x86_64",
+        "channel": "nightly",
+        "surface": "server"
+      }
+    }
+  ]
+}

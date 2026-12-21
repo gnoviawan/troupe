@@ -57,6 +57,9 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     label: C['thisComputer.reachable'],
     description: 'Let your signed-in devices open this computer.',
     keywords: [
+      'share this computer',
+      'reachable',
+      'reachable through troupe connect',
       'troupe connect',
       'include this computer',
       'link computer',
@@ -98,6 +101,22 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
       'access'
     ],
     anchorId: A.devices
+  },
+  {
+    categoryId: REMOTE_ACCESS_PAGE_ID,
+    label: C['devices.ask'],
+    description: C['devices.ask.description'],
+    keywords: [
+      'require approval for new devices',
+      'approval',
+      'device approval',
+      'approve new devices',
+      'new device',
+      'join',
+      'security',
+      'trust'
+    ],
+    anchorId: A.deviceApproval
   },
   {
     categoryId: REMOTE_ACCESS_PAGE_ID,

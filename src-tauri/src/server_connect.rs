@@ -221,7 +221,7 @@ pub(crate) async fn wait_for_pending_approval(
 pub(crate) fn status_text(st: &ConnectLinkStatus) -> String {
     if st.linked && st.link_lost {
         format!(
-            "Link lost: Troupe Connect ({}) no longer has this computer linked\n  Computer: {} ({})\n  Workspace: {}\n  Run `troupe-server connect` to link it again, or turn Reachable through Troupe Connect off and on in Settings -> Remote access.",
+            "Link lost: Troupe Connect ({}) no longer has this computer linked\n  Computer: {} ({})\n  Workspace: {}\n  Run `troupe-server connect` to link it again, or turn Share this computer off and on in Settings -> Remote access.",
             st.connect_url, st.display_name, st.host_id, st.workspace_root
         )
     } else if st.linked {
