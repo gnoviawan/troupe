@@ -1747,7 +1747,16 @@ impl AcpManager {
         let outcome = async {
             // Inject OAuth Bearer tokens into HTTP/SSE MCP server configs so
             // authenticated servers (e.g., Mobbin) work in agent sessions.
+            // #2950: cold-start boundary timing for MCP preparation.
+            let mcp_started = std::time::Instant::now();
+            // Count before OAuth injection: the injected list carries bearer
+            // tokens, so even its length must not reach the log.
+            let server_count = combined_mcp_servers.len();
             let combined_mcp_servers = inject_oauth_tokens(combined_mcp_servers).await;
+            log::info!(
+                "[acp] {agent_id} session/new mcp prepared in {}ms servers={server_count}",
+                mcp_started.elapsed().as_millis(),
+            );
 
             gate_mcp_servers(&caps, &combined_mcp_servers)?;
             let tx = self.command_tx(agent_id)?;
