@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -75,6 +76,13 @@ interface HostWorkspace {
     suspend fun stop(chatId: SessionId): StopResult
 
     suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult
+
+    /**
+     * Answers an agent question: [values] are the picked option values plus at most one typed
+     * answer; null cancels (`answer_question` without `values`). The question leaves the open
+     * transcript once the host takes the answer or no longer holds it.
+     */
+    suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult
 
     suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult
 
@@ -159,6 +167,9 @@ class DomainWorkspace(
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult =
         domain.actions.answerPermission(requestId, agentId, optionId)
+
+    override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult =
+        domain.actions.answerQuestion(questionId, agentId, values)
 
     override suspend fun newChat(
         project: Project?,

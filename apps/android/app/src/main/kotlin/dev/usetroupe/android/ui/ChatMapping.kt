@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptModel
@@ -16,6 +17,7 @@ import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.ModelChoice
@@ -25,6 +27,8 @@ import dev.usetroupe.android.feature.chat.composer.OptionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
+import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
+import dev.usetroupe.android.feature.chat.composer.QuestionStep
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -92,6 +96,23 @@ object ChatMapping {
         requestId = card.requestId,
         toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
+    )
+
+    /**
+     * An agent question as the composer's question panel draws it: one step, since a
+     * `question_request` carries one question (`AskUserQuestion.tsx` renders it as a one-step
+     * stepper). The panel reads a "(Recommended)" label suffix itself.
+     */
+    fun question(card: QuestionCard): AgentQuestion = AgentQuestion(
+        requestId = card.questionId,
+        steps = listOf(
+            QuestionStep(
+                heading = card.question,
+                options = card.options.map { UiQuestionOption(it.value, it.label, it.description) },
+                multiSelect = card.multiSelect,
+                allowFreeText = card.allowFreeText,
+            ),
+        ),
     )
 
     /** The failed-turn band: the turn's own error, else a refused send. */
