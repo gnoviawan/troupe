@@ -116,6 +116,26 @@ async function poll(description, match, timeoutMs = 15_000) {
   }
 }
 
+async function pollAny(description, matches, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  let lastCount = 0
+  for (;;) {
+    try {
+      const elements = await tree()
+      lastCount = elements.length
+      for (const match of matches) {
+        const found = findElement(elements, match)
+        if (found) return found
+      }
+    } catch (error) {
+      log(`pollAny ${description}: tree not ready: ${error.message}`)
+    }
+    if (Date.now() >= deadline)
+      throw new Error(`timed out waiting for ${description} (${lastCount} elements in last tree)`)
+    await sleep(150)
+  }
+}
+
 async function pollGone(description, match, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -437,6 +457,17 @@ async function run() {
     const abilities = await snap('about-abilities')
     await clickKey('crew-about-tab-memory-and-files')
     await poll('the Memory tab folder card', { key: 'crew-memory-folder-card' }, 10_000)
+    // Wait for the host round trip before shooting: either the memory list or
+    // this fixture's newer-server fallback, never the transient loading card.
+    await pollAny(
+      'the Memory tab result',
+      [
+        { key: 'crew-memory-card' },
+        { key: 'crew-memory-unsupported' },
+        { key: 'crew-memory-error' }
+      ],
+      10_000
+    )
     const memory = await snap('about-memory')
     // The fixture's host pre-dates the memory commands, so the list falls back
     // to its newer-server state; the pause steps return to the Job tab.

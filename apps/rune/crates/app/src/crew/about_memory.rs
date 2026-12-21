@@ -12,7 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
 
-use crate::crew::about_state::MemoryStatus;
+use crate::crew::about_state::{MEMORY_UNSUPPORTED, MemoryStatus};
 use super::{folder_actions_offered, folder_label, member_file_path, member_home_path, section_meta};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
@@ -46,7 +46,7 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
             t,
             "crew-memory-unsupported",
             "Brain",
-            "Memory needs a newer Troupe server",
+            MEMORY_UNSUPPORTED,
             "Update the server this client connects to, then try again.",
             None,
         ),

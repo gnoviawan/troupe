@@ -45,9 +45,10 @@ fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value)> {
         .collect()
 }
 
-/// Settle the last CrewMemberUpsert the state sent.
+/// Settle the last CrewMemberUpsert the state sent with the view the host would answer:
+/// the upserted member replacing its row, and a sent role replacing that member's ROLE.md.
 fn settle_last_upsert(s: &mut State) {
-    let call = s
+    let (call, payload) = s
         .session
         .sync
         .sent
@@ -57,12 +58,39 @@ fn settle_last_upsert(s: &mut State) {
             Command::Call {
                 call,
                 kind: WsRequestType::CrewMemberUpsert,
+                payload,
                 ..
-            } => Some(*call),
+            } => Some((*call, payload.clone())),
             _ => None,
         })
         .expect("an upsert is in flight");
-    s.apply(Output::Reply { call, result: Ok(None) });
+    let member = payload.get("member").cloned().expect("an upsert carries its member");
+    let id = member["id"].as_str().expect("a member id").to_owned();
+    let mut members: Vec<Value> = s
+        .crew
+        .members
+        .iter()
+        .map(|m| serde_json::to_value(m).expect("crew member serializes"))
+        .collect();
+    if let Some(row) = members.iter_mut().find(|row| row["id"].as_str() == Some(id.as_str())) {
+        *row = member;
+    } else {
+        members.push(member);
+    }
+    let mut roles = serde_json::to_value(&s.crew.roles).expect("roles serialize");
+    if let Some(role) = payload.get("role").and_then(Value::as_str) {
+        roles[id.as_str()] = json!(role);
+    }
+    let view = json!({
+        "members": members,
+        "groups": s.crew.groups.clone(),
+        "roles": roles,
+        "truncatedRoles": s.crew.truncated_roles.clone(),
+        "pausedUntil": s.crew.paused_until,
+        "readOnly": s.crew.read_only,
+        "readOnlyReason": s.crew.read_only_reason.clone(),
+    });
+    s.apply(Output::Reply { call, result: Ok(Some(view)) });
 }
 
 #[test]
