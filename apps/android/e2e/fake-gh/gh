@@ -1,0 +1,574 @@
+#!/usr/bin/env bun
+/**
+ * A scripted `gh` for the Android E2E server (`../server-fixture.ts`). It answers the calls the
+ * host's GitHub service makes (`src-tauri/src/github/`) from the state file `FAKE_GH_STATE`
+ * (`./scenario.ts`), and appends every call to `FAKE_GH_LOG` when that is set.
+ *
+ * Argv it answers (anything else exits 1 naming the args, logged with "unknown": true):
+ *   --version
+ *   auth status [--json hosts]
+ *   repo view <host/owner/name> --json parent
+ *   api graphql -f query=<q> [-f name=<text>] [-F name=<int>]...   reads, dispatched on the query
+ *   api graphql --input -                                         {query, variables} on stdin
+ *   api [--allow-escape-sequences] repos/<owner>/<name>/actions/jobs/<id>/logs
+ *   api rate_limit
+ *   pr checks <n> --repo <repo> --json <fields>
+ *   pr merge <n> --repo <repo> (--merge|--squash|--rebase) [--match-head-commit <sha>]
+ *   pr merge <n> --repo <repo> --auto (--merge|--squash|--rebase) | --disable-auto
+ *   label create --repo=<repo> --color=<hex> [--description=<text>] -- <name>
+ *
+ * In mode `signed_out` every call but `auth status` and `--version` fails as gh does without a login.
+ */
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  type Check,
+  type Comment,
+  type Item,
+  type ReviewThread,
+  type State,
+  type TimelineEvent,
+  type When,
+  itemUrl,
+  jobUrl
+} from './scenario.ts'
+
+type Answer = { code: number; stdout?: string; stderr?: string }
+type Ctx = { state: State; now: number; save: () => void }
+type Vars = Record<string, unknown>
+
+const ok = (stdout: string): Answer => ({ code: 0, stdout })
+const fail = (stderr: string, code = 1, stdout?: string): Answer => ({ code, stderr, stdout })
+
+const NOT_LOGGED_IN = 'You are not logged into any GitHub hosts. To log in, run: gh auth login'
+const NO_AUTH =
+  'To get started with GitHub CLI, please run:  gh auth login\n' +
+  'Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'
+
+/** A GraphQL error as gh reports it: exit 1, the message on stderr, `{data, errors}` on stdout. */
+class GraphqlError extends Error {
+  constructor(
+    message: string,
+    readonly path: string
+  ) {
+    super(message)
+  }
+  answer(): Answer {
+    const body = { data: null, errors: [{ type: 'NOT_FOUND', path: this.path.split('.'), message: this.message }] }
+    return fail(`GraphQL: ${this.message} (${this.path})`, 1, JSON.stringify(body))
+  }
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+const msOf = (when: When, now: number) => ('at' in when ? when.at : now - when.ago * 1000)
+const at = (when: When, now: number) => iso(msOf(when, now))
+
+function qualifiedRepo(state: State): string {
+  return `${state.host}/${state.owner}/${state.name}`
+}
+
+function namesRepo(state: State, repo: string | undefined): boolean {
+  return repo === qualifiedRepo(state) || repo === `${state.owner}/${state.name}`
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+function findItem(state: State, number: number): Item {
+  const item = state.items.find((it) => it.number === number)
+  if (!item) throw new GraphqlError(`Could not resolve to an issue or pull request with the number of ${number}.`, 'repository.issueOrPullRequest')
+  return item
+}
+
+function findPull(state: State, number: number): Item & { pr: NonNullable<Item['pr']> } {
+  const item = state.items.find((it) => it.number === number)
+  if (!item?.pr) throw new GraphqlError(`Could not resolve to a PullRequest with the number of ${number}.`, 'repository.pullRequest')
+  return item as Item & { pr: NonNullable<Item['pr']> }
+}
+
+function nextSerial(state: State): number {
+  state.serial += 1
+  return state.serial
+}
+
+// ---------------------------------------------------------------------------------------------
+// GraphQL nodes, shaped as the queries in src-tauri/src/github/{items,detail,edit,comment}.rs ask.
+// Every read gets the full node; the host's parsers ignore fields their query did not ask for.
+
+const user = (state: State, login: string) => ({ id: state.users.find((u) => u.login === login)?.id ?? `U_e2e_${login}`, login })
+
+function label(state: State, name: string) {
+  const found = state.labels.find((l) => l.name === name)
+  return { id: found?.id ?? `LA_e2e_${name}`, name, color: found?.color ?? 'ededed' }
+}
+
+function commentNode(state: State, item: Item, comment: Comment, now: number, anchor = 'issuecomment-') {
+  return {
+    id: comment.id,
+    body: comment.body,
+    createdAt: at(comment.when, now),
+    url: `${itemUrl(state, item)}#${anchor}${comment.databaseId}`,
+    author: { login: comment.author, __typename: 'User' }
+  }
+}
+
+function eventNode(state: State, event: TimelineEvent, now: number) {
+  return {
+    __typename: event.type,
+    id: event.id,
+    createdAt: at(event.when, now),
+    actor: { login: event.actor },
+    label: event.label ? { name: event.label, color: label(state, event.label).color } : null,
+    assignee: event.assignee ? { login: event.assignee } : null
+  }
+}
+
+const NO_MORE_PAGES = { hasNextPage: false, endCursor: null }
+
+function rollup(checks: Check[]): string | null {
+  if (checks.length === 0) return null
+  if (checks.some((c) => c.bucket === 'fail')) return 'FAILURE'
+  if (checks.some((c) => c.bucket === 'pending')) return 'PENDING'
+  return 'SUCCESS'
+}
+
+function threadNode(state: State, item: Item, thread: ReviewThread, now: number) {
+  return {
+    id: thread.id,
+    isResolved: thread.resolved,
+    isOutdated: thread.outdated,
+    path: thread.path,
+    line: thread.line,
+    comments: { pageInfo: NO_MORE_PAGES, nodes: thread.comments.map((c) => commentNode(state, item, c, now, 'discussion_r')) }
+  }
+}
+
+function itemNode(state: State, item: Item, now: number) {
+  const common = {
+    __typename: item.pr ? 'PullRequest' : 'Issue',
+    id: item.id,
+    number: item.number,
+    title: item.title,
+    state: item.state,
+    url: itemUrl(state, item),
+    updatedAt: at(item.updated, now),
+    createdAt: at(item.created, now),
+    body: item.body,
+    author: { login: item.author },
+    labels: { nodes: item.labels.map((name) => label(state, name)) },
+    assignees: { nodes: item.assignees.map((login) => user(state, login)) },
+    comments: {
+      totalCount: item.comments.length,
+      pageInfo: NO_MORE_PAGES,
+      nodes: item.comments.map((c) => commentNode(state, item, c, now))
+    },
+    timelineItems: { nodes: item.events.map((e) => eventNode(state, e, now)) }
+  }
+  const pr = item.pr
+  if (!pr) return { ...common, stateReason: item.stateReason }
+  const checkState = rollup(pr.checks)
+  return {
+    ...common,
+    isDraft: pr.draft,
+    merged: item.state === 'MERGED',
+    commits: { nodes: [{ commit: { statusCheckRollup: checkState ? { state: checkState } : null } }] },
+    headRefName: pr.head,
+    headRefOid: pr.headSha,
+    baseRefName: pr.base,
+    isCrossRepository: false,
+    maintainerCanModify: false,
+    mergeable: pr.mergeable,
+    mergeStateStatus: pr.mergeStateStatus,
+    autoMergeRequest: pr.autoMerge ? { enabledAt: at(item.updated, now) } : null,
+    additions: pr.additions,
+    deletions: pr.deletions,
+    changedFiles: pr.changedFiles,
+    reviewThreads: { pageInfo: NO_MORE_PAGES, nodes: pr.threads.map((t) => threadNode(state, item, t, now)) }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Search: the query `items::search_query` builds, e.g.
+// `repo:troupe-e2e/alpha-app sort:updated-desc is:pr is:open review-requested:@me login`.
+
+const isOpen = (item: Item) => item.state === 'OPEN'
+
+function qualifier(state: State, key: string, values: string[]): ((item: Item) => boolean) | null {
+  const value = values[0] ?? ''
+  const me = (login: string) => (login === '@me' ? state.viewer : login)
+  switch (key) {
+    case 'repo':
+      return () => value === `${state.owner}/${state.name}`
+    case 'is':
+      return (
+        {
+          issue: (i: Item) => !i.pr,
+          pr: (i: Item) => !!i.pr,
+          open: isOpen,
+          closed: (i: Item) => !isOpen(i),
+          merged: (i: Item) => i.state === 'MERGED'
+        } as Record<string, (i: Item) => boolean>
+      )[value] ?? null
+    case 'draft':
+      return (i) => !!i.pr && isOpen(i) && i.pr.draft === (value === 'true')
+    case 'label':
+      return (i) => values.some((name) => i.labels.includes(name))
+    case 'assignee':
+      return (i) => i.assignees.includes(me(value))
+    case 'no':
+      return value === 'assignee' ? (i) => i.assignees.length === 0 : null
+    case 'review-requested':
+      return (i) => !!i.pr?.reviewRequested.includes(me(value))
+    default:
+      return null
+  }
+}
+
+const SORTS: Record<string, (item: Item, now: number) => number> = {
+  updated: (i, now) => msOf(i.updated, now),
+  created: (i, now) => msOf(i.created, now),
+  comments: (i) => i.comments.length
+}
+
+function search(state: State, q: string, now: number): Item[] | null {
+  const tests: ((item: Item) => boolean)[] = []
+  let sort = SORTS.updated
+  for (const term of q.match(/-?[\w-]+:(?:"[^"]*"(?:,"[^"]*")*|\S+)|\S+/g) ?? []) {
+    const parts = term.match(/^(-?)([\w-]+):(.+)$/)
+    if (!parts) {
+      const word = term.toLowerCase()
+      tests.push((i) => `${i.title}\n${i.body}`.toLowerCase().includes(word))
+      continue
+    }
+    const [, negated, key, raw] = parts
+    if (key === 'sort') {
+      sort = SORTS[raw.replace(/-desc$/, '')] ?? sort
+      continue
+    }
+    const values = raw.split(/,(?=")/).map((v) => v.replace(/^"|"$/g, ''))
+    const test = qualifier(state, key, values)
+    if (!test) return null
+    tests.push(negated ? (i) => !test(i) : test)
+  }
+  return state.items.filter((i) => tests.every((t) => t(i))).sort((a, b) => sort(b, now) - sort(a, now))
+}
+
+// ---------------------------------------------------------------------------------------------
+// GraphQL reads and writes.
+
+function repository(state: State, query: string, vars: Vars, now: number) {
+  if (vars.owner !== state.owner || vars.name !== state.name) {
+    throw new GraphqlError(`Could not resolve to a Repository with the name '${vars.owner}/${vars.name}'.`, 'repository')
+  }
+  const repo: Record<string, unknown> = {
+    labels: { nodes: state.labels.map((l) => ({ id: l.id, name: l.name, color: l.color, description: l.description })) },
+    assignableUsers: { nodes: state.users }
+  }
+  if (vars.number !== undefined) {
+    const number = Number(vars.number)
+    if (query.includes('issueOrPullRequest(')) repo.issueOrPullRequest = itemNode(state, findItem(state, number), now)
+    if (query.includes('pullRequest(number')) repo.pullRequest = itemNode(state, findPull(state, number), now)
+  }
+  return repo
+}
+
+function findThread(state: State, id: unknown): { item: Item; thread: ReviewThread } | null {
+  for (const item of state.items) {
+    const thread = item.pr?.threads.find((t) => t.id === id)
+    if (thread) return { item, thread }
+  }
+  return null
+}
+
+function read(query: string, vars: Vars, { state, now }: Ctx): Answer | null {
+  const data: Record<string, unknown> = {}
+  if (query.includes('rateLimit')) data.rateLimit = { limit: 5000, remaining: 4990, resetAt: iso(now + 3600_000) }
+  if (/\bviewer\s*\{/.test(query)) data.viewer = user(state, state.viewer)
+  if (query.includes('search(')) {
+    const found = search(state, String(vars.q ?? ''), now)
+    if (!found) return null
+    data.search = { nodes: found.map((i) => itemNode(state, i, now)) }
+  }
+  if (query.includes('repository(')) data.repository = repository(state, query, vars, now)
+  if (query.includes('node(id: $id)')) {
+    const found = findThread(state, vars.id)
+    data.node = found
+      ? { pullRequest: { number: found.item.number, repository: { name: state.name, owner: { login: state.owner } } } }
+      : null
+  }
+  return Object.keys(data).some((k) => k !== 'rateLimit') ? ok(JSON.stringify({ data })) : null
+}
+
+function itemById(state: State, id: unknown, field: string): Item {
+  const item = state.items.find((i) => i.id === id)
+  if (!item) throw new GraphqlError(`Could not resolve to a node with the global id of '${id}'`, field)
+  return item
+}
+
+function addEvent(state: State, item: Item, type: TimelineEvent['type'], now: number, extra: Partial<TimelineEvent> = {}) {
+  item.events.push({ id: `EV_e2e${nextSerial(state)}`, type, actor: state.viewer, when: { at: now }, ...extra })
+  item.updated = { at: now }
+}
+
+function newComment(state: State, body: string, now: number, prefix: string): Comment {
+  const databaseId = 2600000000 + nextSerial(state)
+  return { id: `${prefix}${databaseId}`, databaseId, author: state.viewer, body, when: { at: now } }
+}
+
+function setState(item: Item, field: string, want: { pr: boolean; from: Item['state'] }) {
+  if (!!item.pr !== want.pr) throw new GraphqlError(`${item.id} is not ${want.pr ? 'a pull request' : 'an issue'}`, field)
+  if (item.state !== want.from) throw new GraphqlError(`${item.pr ? 'Pull request' : 'Issue'} #${item.number} is not ${want.from.toLowerCase()}`, field)
+}
+
+const MUTATIONS: Record<string, (vars: Vars, ctx: Ctx, field: string) => unknown> = {
+  addComment(vars, { state, now }, field) {
+    const item = itemById(state, vars.subjectId, field)
+    const comment = newComment(state, String(vars.body), now, 'IC_e2e')
+    item.comments.push(comment)
+    item.updated = { at: now }
+    return { commentEdge: { node: commentNode(state, item, comment, now) } }
+  },
+  addPullRequestReviewThreadReply(vars, { state, now }, field) {
+    const found = findThread(state, vars.threadId)
+    if (!found) throw new GraphqlError(`Could not resolve to a node with the global id of '${vars.threadId}'`, field)
+    const comment = newComment(state, String(vars.body), now, 'PRRC_e2e')
+    found.thread.comments.push(comment)
+    found.item.updated = { at: now }
+    return { comment: commentNode(state, found.item, comment, now, 'discussion_r') }
+  },
+  closeIssue(vars, { state, now }, field) {
+    const item = itemById(state, vars.id, field)
+    setState(item, field, { pr: false, from: 'OPEN' })
+    item.state = 'CLOSED'
+    item.stateReason = vars.reason === 'NOT_PLANNED' ? 'NOT_PLANNED' : 'COMPLETED'
+    addEvent(state, item, 'ClosedEvent', now)
+    return { clientMutationId: null }
+  },
+  reopenIssue(vars, { state, now }, field) {
+    const item = itemById(state, vars.id, field)
+    setState(item, field, { pr: false, from: 'CLOSED' })
+    item.state = 'OPEN'
+    item.stateReason = 'REOPENED'
+    addEvent(state, item, 'ReopenedEvent', now)
+    return { clientMutationId: null }
+  },
+  closePullRequest(vars, { state, now }, field) {
+    const item = itemById(state, vars.id, field)
+    setState(item, field, { pr: true, from: 'OPEN' })
+    item.state = 'CLOSED'
+    addEvent(state, item, 'ClosedEvent', now)
+    return { clientMutationId: null }
+  },
+  reopenPullRequest(vars, { state, now }, field) {
+    const item = itemById(state, vars.id, field)
+    setState(item, field, { pr: true, from: 'CLOSED' })
+    item.state = 'OPEN'
+    addEvent(state, item, 'ReopenedEvent', now)
+    return { clientMutationId: null }
+  },
+  addLabelsToLabelable: (vars, ctx, field) => editList(vars.id, vars.addLabels, ctx, field, 'labels', 'add'),
+  removeLabelsFromLabelable: (vars, ctx, field) => editList(vars.id, vars.removeLabels, ctx, field, 'labels', 'remove'),
+  addAssigneesToAssignable: (vars, ctx, field) => editList(vars.id, vars.addAssignees, ctx, field, 'assignees', 'add'),
+  removeAssigneesFromAssignable: (vars, ctx, field) => editList(vars.id, vars.removeAssignees, ctx, field, 'assignees', 'remove')
+}
+
+function editList(id: unknown, ids: unknown, { state, now }: Ctx, field: string, list: 'labels' | 'assignees', op: 'add' | 'remove') {
+  const item = itemById(state, id, field)
+  const known: { id: string; name: string }[] =
+    list === 'labels' ? state.labels : state.users.map((u) => ({ id: u.id, name: u.login }))
+  for (const wanted of (ids as string[]) ?? []) {
+    const name = known.find((k) => k.id === wanted)?.name
+    if (!name) throw new GraphqlError(`Could not resolve to a node with the global id of '${wanted}'`, field)
+    const has = item[list].includes(name)
+    if (op === 'add' && !has) item[list].push(name)
+    if (op === 'remove' && has) item[list] = item[list].filter((n) => n !== name)
+    const type = list === 'labels' ? (op === 'add' ? 'LabeledEvent' : 'UnlabeledEvent') : op === 'add' ? 'AssignedEvent' : 'UnassignedEvent'
+    addEvent(state, item, type, now, list === 'labels' ? { label: name } : { assignee: name })
+  }
+  return { clientMutationId: null }
+}
+
+function mutate(query: string, vars: Vars, ctx: Ctx): Answer | null {
+  const calls = [...query.matchAll(/(?:(\w+)\s*:\s*)?\b(\w+)\s*\(input:/g)]
+  if (calls.length === 0 || calls.some(([, , field]) => !MUTATIONS[field])) return null
+  const data: Record<string, unknown> = {}
+  for (const [, alias, field] of calls) data[alias ?? field] = MUTATIONS[field](vars, ctx, field)
+  ctx.save()
+  return ok(JSON.stringify({ data }))
+}
+
+function graphql(args: string[], ctx: Ctx, stdin: () => string): Answer | null {
+  let query = ''
+  let vars: Vars = {}
+  if (args[0] === '--input' && args[1] === '-' && args.length === 2) {
+    const request = JSON.parse(stdin()) as { query: string; variables?: Vars }
+    query = request.query
+    vars = request.variables ?? {}
+  } else {
+    for (let i = 0; i < args.length; i += 2) {
+      const [kind, pair] = [args[i], args[i + 1] ?? '']
+      const eq = pair.indexOf('=')
+      if ((kind !== '-f' && kind !== '-F') || eq < 0) return null
+      const [name, value] = [pair.slice(0, eq), pair.slice(eq + 1)]
+      if (name === 'query') query = value
+      else vars[name] = kind === '-F' && /^\d+$/.test(value) ? Number(value) : value
+    }
+  }
+  return query.trimStart().startsWith('mutation') ? mutate(query, vars, ctx) : read(query, vars, ctx)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The other subcommands.
+
+function authStatus(args: string[], { state }: Ctx): Answer | null {
+  const signedOut = state.mode === 'signed_out'
+  if (args.length === 2 && args[0] === '--json' && args[1] === 'hosts') {
+    if (signedOut) return { code: 0, stdout: '{"hosts":{}}\n', stderr: NOT_LOGGED_IN }
+    const account = { state: 'success', active: true, host: state.host, login: state.viewer, tokenSource: 'keyring', scopes: 'gist, read:org, repo, workflow', gitProtocol: 'https' }
+    return ok(`${JSON.stringify({ hosts: { [state.host]: [account] } })}\n`)
+  }
+  if (args.length > 0) return null
+  if (signedOut) return fail(NOT_LOGGED_IN)
+  return ok(
+    `${state.host}\n  ✓ Logged in to ${state.host} account ${state.viewer} (keyring)\n  - Active account: true\n` +
+      "  - Git operations protocol: https\n  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n"
+  )
+}
+
+function repoView(args: string[], { state }: Ctx): Answer | null {
+  if (args.length !== 3 || args[1] !== '--json' || args[2] !== 'parent') return null
+  if (!namesRepo(state, args[0])) return new GraphqlError(`Could not resolve to a Repository with the name '${args[0]}'.`, 'repository').answer()
+  return ok('{"parent":null}\n')
+}
+
+function restApi(args: string[], { state }: Ctx): Answer | null {
+  const rest = args[0] === '--allow-escape-sequences' ? args.slice(1) : args
+  if (rest.length === 1 && rest[0] === 'rate_limit') {
+    const reset = Math.floor(Date.now() / 1000) + 3600
+    const budget = { limit: 5000, used: 10, remaining: 4990, reset }
+    return ok(JSON.stringify({ resources: { core: budget, graphql: budget, search: { ...budget, limit: 30, remaining: 30 } } }))
+  }
+  const log = rest.length === 1 ? rest[0].match(/^repos\/([^/]+)\/([^/]+)\/actions\/jobs\/(\d+)\/logs$/) : null
+  if (!log) return null
+  const check =
+    log[1] === state.owner && log[2] === state.name
+      ? state.items.flatMap((i) => i.pr?.checks ?? []).find((c) => c.jobId === Number(log[3]))
+      : undefined
+  return check ? ok(`${check.log.join('\n')}\n`) : fail('gh: Not Found (HTTP 404)')
+}
+
+function prChecks(args: string[], { state }: Ctx): Answer | null {
+  const number = Number(args[0])
+  if (!Number.isInteger(number) || !namesRepo(state, flag(args, '--repo')) || !flag(args, '--json')) return null
+  const pr = findPull(state, number).pr
+  if (pr.checks.length === 0) return fail(`no checks reported on the '${pr.head}' branch`)
+  const rows = pr.checks.map((c) => ({ name: c.name, state: c.state, bucket: c.bucket, link: jobUrl(state, c), workflow: c.workflow }))
+  return ok(`${JSON.stringify(rows)}\n`)
+}
+
+const MERGE_METHODS: Record<string, string> = { '--merge': 'merge', '--squash': 'squash', '--rebase': 'rebase' }
+
+function prMerge(args: string[], ctx: Ctx): Answer | null {
+  const { state, now } = ctx
+  const number = Number(args[0])
+  if (!Number.isInteger(number) || !namesRepo(state, flag(args, '--repo'))) return null
+  const item = findPull(state, number)
+  const ref = `${state.owner}/${state.name}#${number}`
+  const method = Object.keys(MERGE_METHODS).find((m) => args.includes(m))
+  if (args.includes('--disable-auto')) {
+    item.pr.autoMerge = false
+    ctx.save()
+    return ok(`✓ Auto-merge disabled for pull request ${ref}\n`)
+  }
+  if (!method) return null
+  if (args.includes('--auto')) {
+    item.pr.autoMerge = true
+    item.updated = { at: now }
+    ctx.save()
+    return ok(`✓ Pull request ${ref} will be automatically merged via ${MERGE_METHODS[method]} when all requirements are met\n`)
+  }
+  if (item.state !== 'OPEN' || item.pr.draft) return fail(`X Pull request ${ref} is not mergeable: it is ${item.pr.draft ? 'a draft' : item.state.toLowerCase()}.`)
+  const head = flag(args, '--match-head-commit')
+  if (head !== undefined && head !== item.pr.headSha) {
+    return fail(`X Pull request ${ref} is not mergeable: the head branch was modified. Review and try the merge again.`)
+  }
+  item.state = 'MERGED'
+  item.pr.autoMerge = false
+  addEvent(state, item, 'MergedEvent', now)
+  ctx.save()
+  return ok(`✓ ${{ merge: 'Merged', squash: 'Squashed and merged', rebase: 'Rebased and merged' }[MERGE_METHODS[method]]} pull request ${ref} (${item.title})\n`)
+}
+
+function labelCreate(args: string[], ctx: Ctx): Answer | null {
+  const { state } = ctx
+  const value = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+  const dash = args.indexOf('--')
+  const name = dash >= 0 ? args[dash + 1] : undefined
+  if (!name || !namesRepo(state, value('repo')) || !value('color')) return null
+  if (state.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
+    return fail(`label with name "${name}" already exists; use \`--force\` to update its color and description`)
+  }
+  state.labels.push({ id: `LA_e2e${nextSerial(state)}`, name, color: value('color') ?? '', description: value('description') ?? '' })
+  ctx.save()
+  return ok(`✓ Label "${name}" created in ${state.owner}/${state.name}\n`)
+}
+
+type Handler = (args: string[], ctx: Ctx, stdin: () => string) => Answer | null
+
+/** Longest prefix first: `api graphql` and `api rate_limit` before the REST `api`. */
+const COMMANDS: [string[], Handler][] = [
+  [['--version'], (args) => (args.length === 0 ? ok('gh version 2.98.0 (troupe-e2e fake)\n') : null)],
+  [['auth', 'status'], authStatus],
+  [['repo', 'view'], repoView],
+  [['api', 'graphql'], graphql],
+  [['api'], restApi],
+  [['pr', 'checks'], prChecks],
+  [['pr', 'merge'], prMerge],
+  [['label', 'create'], labelCreate]
+]
+
+const WORKS_SIGNED_OUT = new Set(['--version', 'auth'])
+
+function answer(argv: string[], ctx: Ctx, stdin: () => string): Answer | null {
+  const match = COMMANDS.find(([prefix]) => prefix.every((word, i) => argv[i] === word))
+  if (!match) return null
+  if (ctx.state.mode === 'signed_out' && !WORKS_SIGNED_OUT.has(argv[0])) return fail(NO_AUTH, 4)
+  try {
+    return match[1](argv.slice(match[0].length), ctx, stdin)
+  } catch (error) {
+    if (error instanceof GraphqlError) return error.answer()
+    throw error
+  }
+}
+
+function main(): number {
+  const argv = process.argv.slice(2)
+  const statePath = process.env.FAKE_GH_STATE
+  const logPath = process.env.FAKE_GH_LOG
+  if (!statePath) {
+    writeFileSync(2, 'fake gh: FAKE_GH_STATE is not set\n')
+    return 1
+  }
+  const state = JSON.parse(readFileSync(statePath, 'utf8')) as State
+  const ctx: Ctx = {
+    state,
+    now: Date.now(),
+    save: () => {
+      const temp = `${statePath}.${process.pid}`
+      writeFileSync(temp, JSON.stringify(state, null, 1))
+      renameSync(temp, statePath)
+    }
+  }
+  const reply = answer(argv, ctx, () => readFileSync(0, 'utf8')) ?? fail(`fake gh: no scripted answer for: gh ${argv.map((a) => JSON.stringify(a)).join(' ')}`)
+  const unknown = reply.stderr?.startsWith('fake gh: no scripted answer') ?? false
+  if (logPath) {
+    const args = argv.map((a) => (a.length > 120 ? `${a.slice(0, 117)}...` : a))
+    appendFileSync(logPath, `${JSON.stringify({ at: iso(ctx.now), mode: state.mode, args, code: reply.code, ...(unknown ? { unknown } : {}) })}\n`)
+  }
+  if (reply.stdout) writeFileSync(1, reply.stdout)
+  if (reply.stderr) writeFileSync(2, `${reply.stderr}\n`)
+  return reply.code
+}
+
+process.exit(main())

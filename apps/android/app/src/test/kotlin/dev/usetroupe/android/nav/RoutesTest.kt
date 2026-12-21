@@ -19,6 +19,7 @@ class RoutesTest {
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
         Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
         Route.GitDiff("x|y.ts", staged = false), Route.GitHistory, Route.Commit("c0ffee"), Route.CommitDiff("c0ffee", "docs/a|b.md"),
+        Route.GithubItem("pr", 128), Route.GithubItem("issue", 131), Route.GithubChecks(128),
     )
 
     @Test
