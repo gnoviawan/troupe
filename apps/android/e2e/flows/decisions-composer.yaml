@@ -83,7 +83,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Select text"
     timeout: 10000
-- assertVisible: "Copy as Markdown"
+- assertVisible: "Share"
 - takeScreenshot: actions
 - back
 - stopRecording
