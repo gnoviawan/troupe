@@ -98,6 +98,7 @@ pub async fn open_member_chat(
     let hire = member.created_at;
     if let Some(chat) = member.chat_id.as_deref() {
         if resumable(acp, chat).await {
+            save_member_apps(acp, &member, chat).await?;
             return Ok(chat.to_string());
         }
         log::info!("[crew] the home chat of {id} is gone; opening a new one");
@@ -122,7 +123,7 @@ pub async fn open_member_chat(
             chat: LaunchChat::None,
         },
         cwd,
-        crate::acp::thread_control::host_mcp_servers(UNASSIGNED_PROJECT_ID),
+        acp.mcp_servers_for_ids(&member.mcp_servers, None),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
@@ -136,6 +137,10 @@ pub async fn open_member_chat(
         OpenChatError::Session(error) => OpenMemberChatError::ChatDidNotOpen(error),
     })?;
     let chat = created.session_id;
+    if let Err(error) = save_member_apps(acp, &member, &chat.0).await {
+        discard(acp, &agent_id, &chat).await;
+        return Err(error);
+    }
     apply_brain(
         acp,
         &agent_id,
@@ -154,11 +159,27 @@ pub async fn open_member_chat(
         store.remove_unowned_empty_home(&id);
         return Err(error.into());
     }
+    let current = store.state().member(member_id).cloned();
+    if let Some(current) = current {
+        save_member_apps(acp, &current, &chat.0).await?;
+    }
     log::info!(
         "[crew] opened home chat {} of {id} on agent {agent_id}",
         redact_session_id(&chat.0)
     );
     Ok(chat.0)
+}
+
+/// Save ids only, including missing/disabled entries for a later reopen.
+pub async fn save_member_apps(
+    acp: &AcpManager,
+    member: &CrewMember,
+    chat: &str,
+) -> Result<(), OpenMemberChatError> {
+    acp.set_chat_mcp_server_ids(chat, Some(member.mcp_servers.clone()))
+        .await
+        .map_err(|_| OpenMemberChatError::Crew(CrewError::Io("could not save the member chat apps".into())))?;
+    Ok(())
 }
 
 /// Stop the agent of a chat no member took and delete the chat.

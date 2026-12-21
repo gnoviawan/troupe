@@ -12,11 +12,12 @@ fn code(reply: &WsReply) -> String {
         .unwrap_or_default()
 }
 
-#[test]
-fn a_malformed_payload_is_a_validation_error() {
+#[tokio::test]
+async fn a_malformed_payload_is_a_validation_error() {
+    let acp = AcpManager::new(vec![]);
     let cases = [
-        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } })),
-        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 })),
+        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp).await,
+        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp).await,
         handle_crew_member_let_go("c3".into(), &json!({ "id": "ana" })),
         handle_crew_group_upsert("c4".into(), &json!({})),
         handle_crew_group_delete("c5".into(), &json!({ "groupId": 7 })),

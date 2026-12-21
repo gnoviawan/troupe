@@ -69,15 +69,24 @@ pub(super) struct MemberUpsertPayload {
 }
 
 /// `crew_member_upsert` `{ member, role? }` → the view.
-pub(super) fn handle_crew_member_upsert(id: String, payload: &Value) -> WsReply {
+pub(super) async fn handle_crew_member_upsert(id: String, payload: &Value, acp: &AcpManager) -> WsReply {
     let parsed: MemberUpsertPayload =
         match parse(&id, payload, "crew_member_upsert", "member, role?") {
             Ok(parsed) => parsed,
             Err(reply) => return *reply,
         };
-    with_store(id, "crew_member_upsert", |store| {
-        store.upsert_member(parsed.member, parsed.role)
-    })
+    let Some(store) = crate::crew::installed() else { return no_crew(id); };
+    let member_id = parsed.member.id.clone();
+    let result = store.upsert_member(parsed.member, parsed.role);
+    let member = store.state().member(&member_id).cloned();
+    if let Some(member) = member {
+        if let Some(chat) = member.chat_id.as_deref() {
+            if let Err(error) = crate::crew::chat::save_member_apps(acp, &member, chat).await {
+                return WsReply::err_with_code(id, error.code(), error.to_string());
+            }
+        }
+    }
+    view_reply(id, result, "crew_member_upsert")
 }
 
 #[derive(Debug, Deserialize)]
@@ -180,6 +189,38 @@ pub(super) async fn handle_crew_member_open_chat(
         ),
         Err(error) => {
             info!("[crew] crew_member_open_chat refused: {error}");
+            WsReply::err_with_code(id, error.code(), error.to_string())
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MemoryPayload {
+    member_id: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    note_id: Option<String>,
+}
+
+pub(super) fn handle_crew_member_memory(id: String, request: &str, payload: &Value) -> WsReply {
+    let parsed: MemoryPayload = match parse(&id, payload, request, "memberId, text? or noteId?") {
+        Ok(parsed) => parsed,
+        Err(reply) => return *reply,
+    };
+    let Some(store) = crate::crew::installed() else { return no_crew(id); };
+    use crate::crew::memory::MemoryChange;
+    let result = match (request, parsed.text.as_deref(), parsed.note_id.as_deref()) {
+        ("crew_member_memory", None, None) => store.member_memory(&parsed.member_id),
+        ("crew_member_memory_add", Some(text), None) => store.change_memory(&parsed.member_id, MemoryChange::Add(text)),
+        ("crew_member_memory_remove", None, Some(note)) => store.change_memory(&parsed.member_id, MemoryChange::Remove(note)),
+        _ => Err(CrewError::Invalid("expected memberId and the command's text or noteId".into())),
+    };
+    match result {
+        Ok(view) => WsReply::ok(id, Some(json!(view))),
+        Err(error) => {
+            info!("[crew] memory request refused ({})", error.code());
             WsReply::err_with_code(id, error.code(), error.to_string())
         }
     }

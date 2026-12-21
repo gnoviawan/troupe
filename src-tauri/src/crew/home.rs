@@ -291,7 +291,7 @@ fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
     Ok(real)
 }
 
-fn read_capped(path: &Path) -> io::Result<RoleText> {
+pub(super) fn read_capped(path: &Path) -> io::Result<RoleText> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
@@ -325,8 +325,13 @@ fn open_regular(path: &Path) -> io::Result<std::fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    if !file.metadata()?.is_file() || file.metadata()?.file_type().is_symlink() {
         return Err(io::Error::other("not a regular file"));
     }
     Ok(file)

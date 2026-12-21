@@ -221,6 +221,7 @@ impl CrewStore {
     #[must_use]
     pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
         let role = self.homes().read_role(&admitted.member);
+        let memory = self.homes().read_memory(&admitted.member).unwrap_or_default();
         let still_on_hire = self
             .chat_index()
             .member_hire(&admitted.chat)
@@ -232,10 +233,20 @@ impl CrewStore {
             );
             return None;
         }
-        if role.text.trim().is_empty() {
-            return None;
+        let mut blocks = Vec::new();
+        if !role.text.trim().is_empty() {
+            blocks.push(role_envelope(&admitted.member, &role.text));
         }
-        Some(role_envelope(&admitted.member, &role.text))
+        if !memory.text.trim().is_empty() {
+            let safe = memory.text.replace("</troupe-memory>", "<\\/troupe-memory>");
+            blocks.push(format!(
+                "<troupe-memory>\nThese are notes you saved earlier in MEMORY.md in your home folder. \
+                 To remember something new, append one line there as: \
+                 - <text> <!-- crew-note:<unique-id> added:<unix secs> -->. \
+                 Notes save immediately; never store secrets.\n{safe}\n</troupe-memory>"
+            ));
+        }
+        (!blocks.is_empty()).then(|| blocks.join("\n"))
     }
 }
 
