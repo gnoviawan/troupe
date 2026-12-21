@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 61, tested 20, todo 780.
+Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo 779.
 
 ## Rows
 
@@ -622,8 +622,8 @@ Progress on rows that aren't skipped: no property 2, partial 61, tested 20, todo
 | `b4db26651` | 2026-10-04 | #885 | server | in scope | todo |  |  | fix(server): resolve --state-dir before HOME/XDG defaults (#885) |
 | `23f65a528` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): post-merge union repair for session persistence tests + fold parity with #842 markers |
 | `4c39b7c22` | 2026-10-04 |  | server,web | in scope | partial | shared claims stay at 8 or fewer, the primary always verifies, and the newest 7 shared stay live (tested). The fs-watcher filter: P1.4 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(server,web): CodeRabbit fixes for shared-claim cap and fs-watcher filters (#851, #856) |
-| `22ef32b97` | 2026-10-04 | #851 | server | in scope | todo |  |  | fix(server): clippy cleanups in shared-claim verification (#851) |
-| `853edc8f9` | 2026-10-04 |  | web | in scope | partial | a shared claim is only issued for the terminal's own project (tested). Terminal restart UX and the web reaper: P1.4/P1.5 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs` | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
+| `22ef32b97` | 2026-10-04 | #851 | server | in scope | no property | lint-only: it rewrites the claim digest fold `a = a \| b` as `a \|= b` (the same operation on `subtle::Choice`) and adds a lint attribute to `holder_count`, so no property can fail without it. The registry it touches is covered by the model tests listed with 853edc8f9 |  | fix(server): clippy cleanups in shared-claim verification (#851) |
+| `853edc8f9` | 2026-10-04 |  | web | in scope | partial | a shared claim is only issued for the terminal's own project, and the whole claim registry (share, verify, rotate, revoke, remove, generation-checked writes across terminals and project bindings) follows a model (tested). Terminal restart UX and the web reaper: P1.4/P1.5 | `shared_claims_stay_bounded_and_the_primary_always_verifies` in `src-tauri/src/pty/claims/props_tests.rs`; `the_registry_follows_its_model`, `a_credential_never_opens_another_terminal` in `src-tauri/src/pty/claims/model_props_tests.rs` | fix(web): terminal restart UX, multi-device PTY attach + web reaper, explorer FS watcher (#850 #851 #856) |
 | `72ac25a74` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): derive open turn on resumeLiveSession; clear accepted turns on agent crash (#838, #846) |
 | `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
