@@ -78,6 +78,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.github.GithubGlyph
+import dev.usetroupe.android.core.design.INTER_NUMERIC_FEATURES
 import dev.usetroupe.android.core.design.PaperMonoFamily
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeColors
@@ -582,14 +583,14 @@ private fun RowEnd(row: GithubRowUi) {
     ) {
         if (row.dim) {
             Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
-            return@Row
+        } else {
+            if (row.assignees.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { row.assignees.take(2).forEach { Initials(it) } }
+                Spacer(Modifier.width(6.dp))
+            }
+            Icon(TroupeIcons.MessageSquare, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
+            Text(text = row.comments.toString(), style = GithubText.metaNumeric, color = colors.mutedForeground, maxLines = 1)
         }
-        if (row.assignees.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) { row.assignees.take(2).forEach { Initials(it) } }
-            Spacer(Modifier.width(6.dp))
-        }
-        Icon(TroupeIcons.MessageSquare, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
-        Text(text = row.comments.toString(), style = GithubText.metaNumeric, color = colors.mutedForeground, maxLines = 1)
     }
 }
 
@@ -893,7 +894,7 @@ internal object GithubText {
     val repo: TextStyle = ShellText.chip
     val segmentCount: TextStyle = ShellText.chipCount.copy(fontWeight = FontWeight.Medium)
     val titleDim: TextStyle = ShellText.rowTitle.copy(fontWeight = FontWeight.Normal)
-    val metaNumeric: TextStyle = ShellText.meta.copy(fontFeatureSettings = base.numeric.fontFeatureSettings)
+    val metaNumeric: TextStyle = ShellText.meta.copy(fontFeatureSettings = INTER_NUMERIC_FEATURES)
     val initials: TextStyle = base.row.copy(fontSize = 9.5.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold)
     val label: TextStyle = ShellText.pill
     val cardTitle: TextStyle = base.row.copy(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)

@@ -6,7 +6,7 @@
 # Rebalance from the results.tsv of a green run (the logs artifacts):
 #   python3 -I apps/android/e2e/shards.py balance results.tsv... > apps/android/e2e/shards.txt
 
-# shard 1: 864 s
+# shard 1: 1044 s
 chat-actions 1 379
 dead-ui 1 153
 restored 1 86
@@ -14,6 +14,7 @@ duration 1 81
 permission 1 70
 cleartext-off 1 55
 signout 1 40
+github 1 180
 
 # shard 2: 955 s
 chat-open 2 135
@@ -27,7 +28,7 @@ rotate 2 42
 back 2 35
 files-git 2 95
 
-# shard 3: 852 s
+# shard 3: 1027 s
 connect 3 170
 review 3 136
 resume 3 132
@@ -37,3 +38,4 @@ reconnect 3 83
 stop 3 75
 theme 3 54
 host-select 3 27
+work-surface 3 175

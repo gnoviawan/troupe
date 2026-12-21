@@ -199,15 +199,16 @@ class GithubViewModelTest {
         assertEquals("fix-login", body.headRef)
         assertEquals("3 passed, 1 running", body.checks?.summary)
         assertEquals(CheckTone.Running, body.checks?.tone)
-        assertEquals("e2e (chromium) is still running. Merge now, or let it merge itself when checks pass.", body.mergeReason)
+        assertEquals("e2e (chromium) is still running. Turn on auto-merge to merge when checks pass.", body.mergeReason)
         assertEquals("Squash and merge", body.merge?.label)
-        assertTrue(body.merge!!.enabled)
+        assertFalse(body.merge!!.enabled)
+        assertTrue(body.merge!!.autoMergeEnabled)
         assertEquals(1, body.comments.size)
     }
 
     @Test
     fun theMergeSheetPicksAMethodAndMerges() = runTest(main.dispatcher) {
-        val h = harness()
+        val h = harness(gh = FakeGithubApi().apply { mergeState = "CLEAN" })
         val pr = watch(h.vm.item(GithubItemKind.Pr, 128))
         h.vm.onItem(GithubItemKind.Pr, 128, GithubItemEvent.MergeSheet(true))
         val sheet = checkNotNull(pr().mergeSheet)
@@ -215,6 +216,7 @@ class GithubViewModelTest {
         assertTrue(sheet.options.single { it.method == GithubMergeMethod.Squash }.selected)
         h.vm.onItem(GithubItemKind.Pr, 128, GithubItemEvent.PickMethod(GithubMergeMethod.Rebase))
         assertEquals("Rebase and merge", pr().mergeSheet?.button)
+        assertTrue(pr().mergeSheet!!.enabled)
         h.vm.onItem(GithubItemKind.Pr, 128, GithubItemEvent.Merge)
         assertEquals(GithubMergeAction.Merge(GithubMergeMethod.Rebase), h.gh.merges.single())
         assertNull(pr().mergeSheet)

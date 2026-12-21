@@ -310,8 +310,8 @@ internal object GithubMapping {
         else -> CheckTone.Passed
     }
 
-    /** `mergeStateStatus` values GitHub merges at once; UNSTABLE merges with non-required checks not passing. */
-    private val MERGEABLE_NOW = setOf("CLEAN", "HAS_HOOKS", "UNSTABLE")
+    /** `mergeStateStatus` values the host merges at once (`src-tauri/src/github/service.rs:744`). */
+    private val MERGEABLE_NOW = setOf("CLEAN", "HAS_HOOKS")
 
     fun canMerge(pr: GithubPull): Boolean = pr.mergeStateStatus.uppercase() in MERGEABLE_NOW
 
@@ -324,8 +324,8 @@ internal object GithubMapping {
         return when (val status = pr.mergeStateStatus.uppercase()) {
             "CLEAN", "HAS_HOOKS" -> null
             "UNSTABLE" -> when {
-                failed.isNotEmpty() -> "${names(failed)} failed. Merge anyway, or fix it first."
-                running.isNotEmpty() -> "${names(running)} ${if (running.size == 1) "is" else "are"} still running. Merge now, or let it merge itself when checks pass."
+                failed.isNotEmpty() -> "${names(failed)} failed. Fix it before merging."
+                running.isNotEmpty() -> "${names(running)} ${if (running.size == 1) "is" else "are"} still running. Turn on auto-merge to merge when checks pass."
                 else -> "Some checks are not passing."
             }
             "BLOCKED" -> "Merging is blocked by required reviews or checks."

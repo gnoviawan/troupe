@@ -27,7 +27,10 @@ async function control(path: string): Promise<Record<string, unknown>> {
   return (await response.json()) as Record<string, unknown>
 }
 
-async function github(route: string, body: Record<string, unknown>): Promise<{ text: string; reply: Reply }> {
+async function github(
+  route: string,
+  body: Record<string, unknown>
+): Promise<{ text: string; reply: Reply }> {
   const response = await fetch(`http://127.0.0.1:${PORT}/github/${route}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
@@ -40,10 +43,18 @@ async function github(route: string, body: Record<string, unknown>): Promise<{ t
 
 /** A Kotlin raw string holding [text] verbatim. Function replacers: a string one would read `$'` as a pattern. */
 function kotlinRaw(text: string): string {
-  return `"""${text.replaceAll('$', () => "${'$'}").replaceAll('"""', () => `""\${'"'}`)}"""`
+  return `"""${text.replaceAll('$', () => `\${'$'}`).replaceAll('"""', () => `""\${'"'}`)}"""`
 }
 
-const prs = { repo: 'origin', kind: 'pr', search: '', labels: [], labelMode: 'any', assignee: { kind: 'anyone' }, sort: 'updated' }
+const prs = {
+  repo: 'origin',
+  kind: 'pr',
+  search: '',
+  labels: [],
+  labelMode: 'any',
+  assignee: { kind: 'anyone' },
+  sort: 'updated'
+}
 const issues = { ...prs, kind: 'issue' }
 
 async function main(): Promise<void> {
@@ -57,21 +68,78 @@ async function main(): Promise<void> {
   const steps: Step[] = [
     ['CONTEXT_CONNECTED', 'context', { cwd: alpha }],
     ['CONTEXT_NOT_GITHUB', 'context', { cwd: beta }],
-    ['ITEMS_OPEN_PRS', 'items', { cwd: alpha, filter: { ...prs, state: 'open', reviewRequested: false }, refresh: true }],
-    ['ITEMS_REVIEW_REQUESTED_PRS', 'items', { cwd: alpha, filter: { ...prs, state: 'open', reviewRequested: true }, refresh: true }],
-    ['ITEMS_MERGED_PRS', 'items', { cwd: alpha, filter: { ...prs, state: 'merged', reviewRequested: false }, refresh: true }],
-    ['ITEMS_OPEN_ISSUES', 'items', { cwd: alpha, filter: { ...issues, state: 'open', reviewRequested: false }, refresh: true }],
-    ['ITEMS_CLOSED_ISSUES', 'items', { cwd: alpha, filter: { ...issues, state: 'closed', reviewRequested: false }, refresh: true }],
+    [
+      'ITEMS_OPEN_PRS',
+      'items',
+      { cwd: alpha, filter: { ...prs, state: 'open', reviewRequested: false }, refresh: true }
+    ],
+    [
+      'ITEMS_REVIEW_REQUESTED_PRS',
+      'items',
+      { cwd: alpha, filter: { ...prs, state: 'open', reviewRequested: true }, refresh: true }
+    ],
+    [
+      'ITEMS_MERGED_PRS',
+      'items',
+      { cwd: alpha, filter: { ...prs, state: 'merged', reviewRequested: false }, refresh: true }
+    ],
+    [
+      'ITEMS_OPEN_ISSUES',
+      'items',
+      { cwd: alpha, filter: { ...issues, state: 'open', reviewRequested: false }, refresh: true }
+    ],
+    [
+      'ITEMS_CLOSED_ISSUES',
+      'items',
+      { cwd: alpha, filter: { ...issues, state: 'closed', reviewRequested: false }, refresh: true }
+    ],
     ['ITEM_PR_128', 'item', { cwd: alpha, repo: 'origin', kind: 'pr', number: 128, refresh: true }],
-    ['ITEM_ISSUE_131', 'item', { cwd: alpha, repo: 'origin', kind: 'issue', number: 131, refresh: true }],
+    [
+      'ITEM_ISSUE_131',
+      'item',
+      { cwd: alpha, repo: 'origin', kind: 'issue', number: 131, refresh: true }
+    ],
     ['CHECKS_128', 'checks', { cwd: alpha, repo: 'origin', number: 128, refresh: true }],
     ['CHECK_LOG_FAILED', 'check-log', { cwd: alpha, repo: 'origin', jobId: failedJob }],
     ['REPO_META', 'repo-meta', { cwd: alpha, repo: 'origin', refresh: true }],
-    ['ITEM_NOT_FOUND', 'item', { cwd: alpha, repo: 'origin', kind: 'issue', number: 999, refresh: true }],
-    ['MERGE_REFUSED', 'merge', { cwd: alpha, repo: 'origin', number: 128, action: { kind: 'merge', method: 'squash' } }],
-    ['MERGE', 'merge', { cwd: alpha, repo: 'origin', number: 125, action: { kind: 'merge', method: 'squash' } }],
-    ['COMMENT', 'comment', { cwd: alpha, repo: 'origin', kind: 'issue', number: 131, target: { kind: 'conversation' }, body: 'Fixed by #128.' }],
-    ['ITEM_STATE', 'item-state', { cwd: alpha, repo: 'origin', kind: 'issue', number: 131, action: { kind: 'close', reason: 'completed' } }],
+    [
+      'ITEM_NOT_FOUND',
+      'item',
+      { cwd: alpha, repo: 'origin', kind: 'issue', number: 999, refresh: true }
+    ],
+    [
+      'MERGE_REFUSED',
+      'merge',
+      { cwd: alpha, repo: 'origin', number: 128, action: { kind: 'merge', method: 'squash' } }
+    ],
+    [
+      'MERGE',
+      'merge',
+      { cwd: alpha, repo: 'origin', number: 125, action: { kind: 'merge', method: 'squash' } }
+    ],
+    [
+      'COMMENT',
+      'comment',
+      {
+        cwd: alpha,
+        repo: 'origin',
+        kind: 'issue',
+        number: 131,
+        target: { kind: 'conversation' },
+        body: 'Fixed by #128.'
+      }
+    ],
+    [
+      'ITEM_STATE',
+      'item-state',
+      {
+        cwd: alpha,
+        repo: 'origin',
+        kind: 'issue',
+        number: 131,
+        action: { kind: 'close', reason: 'completed' }
+      }
+    ],
     ['CONTEXT_SIGNED_OUT', 'context', { cwd: alpha }, '/github/mode?mode=signed_out']
   ]
 
@@ -79,7 +147,9 @@ async function main(): Promise<void> {
   for (const [name, route, body, before] of steps) {
     if (before) await control(before)
     const { text, reply } = await github(route, body)
-    console.log(`${name.padEnd(28)} /github/${route.padEnd(10)} ${reply.success ? 'ok' : `${reply.code}: ${reply.error}`}`)
+    console.log(
+      `${name.padEnd(28)} /github/${route.padEnd(10)} ${reply.success ? 'ok' : `${reply.code}: ${reply.error}`}`
+    )
     constants.push(`    const val ${name} = ${kotlinRaw(text)}`)
   }
   await control('/github/reset')
@@ -90,7 +160,7 @@ async function main(): Promise<void> {
       '// Generated by apps/android/e2e/fake-gh/record.ts from the E2E server fixture. Do not edit; rerun it.',
       'package dev.usetroupe.android.core.data.github',
       '',
-      '/** The host\'s `/github/*` reply bodies (`IpcBody` JSON) for the fixture\'s seeded GitHub data. */',
+      "/** The host's `/github/*` reply bodies (`IpcBody` JSON) for the fixture's seeded GitHub data. */",
       'internal object GithubRecorded {',
       constants.join('\n\n'),
       '}',

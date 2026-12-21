@@ -31,14 +31,15 @@ class GithubMappingTest {
         assertEquals("Merging is blocked by required reviews or checks.", GithubMapping.mergeReason(GithubItemState.Open, pr("BLOCKED"), null))
         assertEquals("Draft pull requests cannot be merged.", GithubMapping.mergeReason(GithubItemState.Draft, pr("CLEAN"), null))
         assertEquals(
-            "2 checks are still running. Merge now, or let it merge itself when checks pass.",
+            "2 checks are still running. Turn on auto-merge to merge when checks pass.",
             GithubMapping.mergeReason(GithubItemState.Open, pr("UNSTABLE"), checks("a" to GithubCheckStatus.Pending, "b" to GithubCheckStatus.Pending)),
         )
         assertEquals(
-            "e2e failed. Merge anyway, or fix it first.",
+            "e2e failed. Fix it before merging.",
             GithubMapping.mergeReason(GithubItemState.Open, pr("UNSTABLE"), checks("e2e" to GithubCheckStatus.Failure)),
         )
-        assertTrue(GithubMapping.canMerge(pr("UNSTABLE")))
+        assertTrue(GithubMapping.canMerge(pr("CLEAN")))
+        assertFalse(GithubMapping.canMerge(pr("UNSTABLE")))
         assertFalse(GithubMapping.canMerge(pr("BEHIND")))
     }
 

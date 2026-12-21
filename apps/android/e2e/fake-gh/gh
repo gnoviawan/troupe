@@ -24,12 +24,12 @@ import {
   type Check,
   type Comment,
   type Item,
+  itemUrl,
+  jobUrl,
   type ReviewThread,
   type State,
   type TimelineEvent,
-  type When,
-  itemUrl,
-  jobUrl
+  type When
 } from './scenario.ts'
 
 type Answer = { code: number; stdout?: string; stderr?: string }
@@ -53,7 +53,10 @@ class GraphqlError extends Error {
     super(message)
   }
   answer(): Answer {
-    const body = { data: null, errors: [{ type: 'NOT_FOUND', path: this.path.split('.'), message: this.message }] }
+    const body = {
+      data: null,
+      errors: [{ type: 'NOT_FOUND', path: this.path.split('.'), message: this.message }]
+    }
     return fail(`GraphQL: ${this.message} (${this.path})`, 1, JSON.stringify(body))
   }
 }
@@ -77,13 +80,21 @@ function flag(args: string[], name: string): string | undefined {
 
 function findItem(state: State, number: number): Item {
   const item = state.items.find((it) => it.number === number)
-  if (!item) throw new GraphqlError(`Could not resolve to an issue or pull request with the number of ${number}.`, 'repository.issueOrPullRequest')
+  if (!item)
+    throw new GraphqlError(
+      `Could not resolve to an issue or pull request with the number of ${number}.`,
+      'repository.issueOrPullRequest'
+    )
   return item
 }
 
 function findPull(state: State, number: number): Item & { pr: NonNullable<Item['pr']> } {
   const item = state.items.find((it) => it.number === number)
-  if (!item?.pr) throw new GraphqlError(`Could not resolve to a PullRequest with the number of ${number}.`, 'repository.pullRequest')
+  if (!item?.pr)
+    throw new GraphqlError(
+      `Could not resolve to a PullRequest with the number of ${number}.`,
+      'repository.pullRequest'
+    )
   return item as Item & { pr: NonNullable<Item['pr']> }
 }
 
@@ -96,14 +107,23 @@ function nextSerial(state: State): number {
 // GraphQL nodes, shaped as the queries in src-tauri/src/github/{items,detail,edit,comment}.rs ask.
 // Every read gets the full node; the host's parsers ignore fields their query did not ask for.
 
-const user = (state: State, login: string) => ({ id: state.users.find((u) => u.login === login)?.id ?? `U_e2e_${login}`, login })
+const user = (state: State, login: string) => ({
+  id: state.users.find((u) => u.login === login)?.id ?? `U_e2e_${login}`,
+  login
+})
 
 function label(state: State, name: string) {
   const found = state.labels.find((l) => l.name === name)
   return { id: found?.id ?? `LA_e2e_${name}`, name, color: found?.color ?? 'ededed' }
 }
 
-function commentNode(state: State, item: Item, comment: Comment, now: number, anchor = 'issuecomment-') {
+function commentNode(
+  state: State,
+  item: Item,
+  comment: Comment,
+  now: number,
+  anchor = 'issuecomment-'
+) {
   return {
     id: comment.id,
     body: comment.body,
@@ -140,7 +160,10 @@ function threadNode(state: State, item: Item, thread: ReviewThread, now: number)
     isOutdated: thread.outdated,
     path: thread.path,
     line: thread.line,
-    comments: { pageInfo: NO_MORE_PAGES, nodes: thread.comments.map((c) => commentNode(state, item, c, now, 'discussion_r')) }
+    comments: {
+      pageInfo: NO_MORE_PAGES,
+      nodes: thread.comments.map((c) => commentNode(state, item, c, now, 'discussion_r'))
+    }
   }
 }
 
@@ -172,7 +195,9 @@ function itemNode(state: State, item: Item, now: number) {
     ...common,
     isDraft: pr.draft,
     merged: item.state === 'MERGED',
-    commits: { nodes: [{ commit: { statusCheckRollup: checkState ? { state: checkState } : null } }] },
+    commits: {
+      nodes: [{ commit: { statusCheckRollup: checkState ? { state: checkState } : null } }]
+    },
     headRefName: pr.head,
     headRefOid: pr.headSha,
     baseRefName: pr.base,
@@ -184,7 +209,10 @@ function itemNode(state: State, item: Item, now: number) {
     additions: pr.additions,
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
-    reviewThreads: { pageInfo: NO_MORE_PAGES, nodes: pr.threads.map((t) => threadNode(state, item, t, now)) }
+    reviewThreads: {
+      pageInfo: NO_MORE_PAGES,
+      nodes: pr.threads.map((t) => threadNode(state, item, t, now))
+    }
   }
 }
 
@@ -202,14 +230,16 @@ function qualifier(state: State, key: string, values: string[]): ((item: Item) =
       return () => value === `${state.owner}/${state.name}`
     case 'is':
       return (
-        {
-          issue: (i: Item) => !i.pr,
-          pr: (i: Item) => !!i.pr,
-          open: isOpen,
-          closed: (i: Item) => !isOpen(i),
-          merged: (i: Item) => i.state === 'MERGED'
-        } as Record<string, (i: Item) => boolean>
-      )[value] ?? null
+        (
+          {
+            issue: (i: Item) => !i.pr,
+            pr: (i: Item) => !!i.pr,
+            open: isOpen,
+            closed: (i: Item) => !isOpen(i),
+            merged: (i: Item) => i.state === 'MERGED'
+          } as Record<string, (i: Item) => boolean>
+        )[value] ?? null
+      )
     case 'draft':
       return (i) => !!i.pr && isOpen(i) && i.pr.draft === (value === 'true')
     case 'label':
@@ -251,7 +281,9 @@ function search(state: State, q: string, now: number): Item[] | null {
     if (!test) return null
     tests.push(negated ? (i) => !test(i) : test)
   }
-  return state.items.filter((i) => tests.every((t) => t(i))).sort((a, b) => sort(b, now) - sort(a, now))
+  return state.items
+    .filter((i) => tests.every((t) => t(i)))
+    .sort((a, b) => sort(b, now) - sort(a, now))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -259,16 +291,28 @@ function search(state: State, q: string, now: number): Item[] | null {
 
 function repository(state: State, query: string, vars: Vars, now: number) {
   if (vars.owner !== state.owner || vars.name !== state.name) {
-    throw new GraphqlError(`Could not resolve to a Repository with the name '${vars.owner}/${vars.name}'.`, 'repository')
+    throw new GraphqlError(
+      `Could not resolve to a Repository with the name '${vars.owner}/${vars.name}'.`,
+      'repository'
+    )
   }
   const repo: Record<string, unknown> = {
-    labels: { nodes: state.labels.map((l) => ({ id: l.id, name: l.name, color: l.color, description: l.description })) },
+    labels: {
+      nodes: state.labels.map((l) => ({
+        id: l.id,
+        name: l.name,
+        color: l.color,
+        description: l.description
+      }))
+    },
     assignableUsers: { nodes: state.users }
   }
   if (vars.number !== undefined) {
     const number = Number(vars.number)
-    if (query.includes('issueOrPullRequest(')) repo.issueOrPullRequest = itemNode(state, findItem(state, number), now)
-    if (query.includes('pullRequest(number')) repo.pullRequest = itemNode(state, findPull(state, number), now)
+    if (query.includes('issueOrPullRequest('))
+      repo.issueOrPullRequest = itemNode(state, findItem(state, number), now)
+    if (query.includes('pullRequest(number'))
+      repo.pullRequest = itemNode(state, findPull(state, number), now)
   }
   return repo
 }
@@ -283,7 +327,8 @@ function findThread(state: State, id: unknown): { item: Item; thread: ReviewThre
 
 function read(query: string, vars: Vars, { state, now }: Ctx): Answer | null {
   const data: Record<string, unknown> = {}
-  if (query.includes('rateLimit')) data.rateLimit = { limit: 5000, remaining: 4990, resetAt: iso(now + 3600_000) }
+  if (query.includes('rateLimit'))
+    data.rateLimit = { limit: 5000, remaining: 4990, resetAt: iso(now + 3600_000) }
   if (/\bviewer\s*\{/.test(query)) data.viewer = user(state, state.viewer)
   if (query.includes('search(')) {
     const found = search(state, String(vars.q ?? ''), now)
@@ -294,7 +339,12 @@ function read(query: string, vars: Vars, { state, now }: Ctx): Answer | null {
   if (query.includes('node(id: $id)')) {
     const found = findThread(state, vars.id)
     data.node = found
-      ? { pullRequest: { number: found.item.number, repository: { name: state.name, owner: { login: state.owner } } } }
+      ? {
+          pullRequest: {
+            number: found.item.number,
+            repository: { name: state.name, owner: { login: state.owner } }
+          }
+        }
       : null
   }
   return Object.keys(data).some((k) => k !== 'rateLimit') ? ok(JSON.stringify({ data })) : null
@@ -302,12 +352,25 @@ function read(query: string, vars: Vars, { state, now }: Ctx): Answer | null {
 
 function itemById(state: State, id: unknown, field: string): Item {
   const item = state.items.find((i) => i.id === id)
-  if (!item) throw new GraphqlError(`Could not resolve to a node with the global id of '${id}'`, field)
+  if (!item)
+    throw new GraphqlError(`Could not resolve to a node with the global id of '${id}'`, field)
   return item
 }
 
-function addEvent(state: State, item: Item, type: TimelineEvent['type'], now: number, extra: Partial<TimelineEvent> = {}) {
-  item.events.push({ id: `EV_e2e${nextSerial(state)}`, type, actor: state.viewer, when: { at: now }, ...extra })
+function addEvent(
+  state: State,
+  item: Item,
+  type: TimelineEvent['type'],
+  now: number,
+  extra: Partial<TimelineEvent> = {}
+) {
+  item.events.push({
+    id: `EV_e2e${nextSerial(state)}`,
+    type,
+    actor: state.viewer,
+    when: { at: now },
+    ...extra
+  })
   item.updated = { at: now }
 }
 
@@ -317,8 +380,13 @@ function newComment(state: State, body: string, now: number, prefix: string): Co
 }
 
 function setState(item: Item, field: string, want: { pr: boolean; from: Item['state'] }) {
-  if (!!item.pr !== want.pr) throw new GraphqlError(`${item.id} is not ${want.pr ? 'a pull request' : 'an issue'}`, field)
-  if (item.state !== want.from) throw new GraphqlError(`${item.pr ? 'Pull request' : 'Issue'} #${item.number} is not ${want.from.toLowerCase()}`, field)
+  if (!!item.pr !== want.pr)
+    throw new GraphqlError(`${item.id} is not ${want.pr ? 'a pull request' : 'an issue'}`, field)
+  if (item.state !== want.from)
+    throw new GraphqlError(
+      `${item.pr ? 'Pull request' : 'Issue'} #${item.number} is not ${want.from.toLowerCase()}`,
+      field
+    )
 }
 
 const MUTATIONS: Record<string, (vars: Vars, ctx: Ctx, field: string) => unknown> = {
@@ -331,7 +399,11 @@ const MUTATIONS: Record<string, (vars: Vars, ctx: Ctx, field: string) => unknown
   },
   addPullRequestReviewThreadReply(vars, { state, now }, field) {
     const found = findThread(state, vars.threadId)
-    if (!found) throw new GraphqlError(`Could not resolve to a node with the global id of '${vars.threadId}'`, field)
+    if (!found)
+      throw new GraphqlError(
+        `Could not resolve to a node with the global id of '${vars.threadId}'`,
+        field
+      )
     const comment = newComment(state, String(vars.body), now, 'PRRC_e2e')
     found.thread.comments.push(comment)
     found.item.updated = { at: now }
@@ -367,23 +439,42 @@ const MUTATIONS: Record<string, (vars: Vars, ctx: Ctx, field: string) => unknown
     addEvent(state, item, 'ReopenedEvent', now)
     return { clientMutationId: null }
   },
-  addLabelsToLabelable: (vars, ctx, field) => editList(vars.id, vars.addLabels, ctx, field, 'labels', 'add'),
-  removeLabelsFromLabelable: (vars, ctx, field) => editList(vars.id, vars.removeLabels, ctx, field, 'labels', 'remove'),
-  addAssigneesToAssignable: (vars, ctx, field) => editList(vars.id, vars.addAssignees, ctx, field, 'assignees', 'add'),
-  removeAssigneesFromAssignable: (vars, ctx, field) => editList(vars.id, vars.removeAssignees, ctx, field, 'assignees', 'remove')
+  addLabelsToLabelable: (vars, ctx, field) =>
+    editList(vars.id, vars.addLabels, ctx, field, 'labels', 'add'),
+  removeLabelsFromLabelable: (vars, ctx, field) =>
+    editList(vars.id, vars.removeLabels, ctx, field, 'labels', 'remove'),
+  addAssigneesToAssignable: (vars, ctx, field) =>
+    editList(vars.id, vars.addAssignees, ctx, field, 'assignees', 'add'),
+  removeAssigneesFromAssignable: (vars, ctx, field) =>
+    editList(vars.id, vars.removeAssignees, ctx, field, 'assignees', 'remove')
 }
 
-function editList(id: unknown, ids: unknown, { state, now }: Ctx, field: string, list: 'labels' | 'assignees', op: 'add' | 'remove') {
+function editList(
+  id: unknown,
+  ids: unknown,
+  { state, now }: Ctx,
+  field: string,
+  list: 'labels' | 'assignees',
+  op: 'add' | 'remove'
+) {
   const item = itemById(state, id, field)
   const known: { id: string; name: string }[] =
     list === 'labels' ? state.labels : state.users.map((u) => ({ id: u.id, name: u.login }))
   for (const wanted of (ids as string[]) ?? []) {
     const name = known.find((k) => k.id === wanted)?.name
-    if (!name) throw new GraphqlError(`Could not resolve to a node with the global id of '${wanted}'`, field)
+    if (!name)
+      throw new GraphqlError(`Could not resolve to a node with the global id of '${wanted}'`, field)
     const has = item[list].includes(name)
     if (op === 'add' && !has) item[list].push(name)
     if (op === 'remove' && has) item[list] = item[list].filter((n) => n !== name)
-    const type = list === 'labels' ? (op === 'add' ? 'LabeledEvent' : 'UnlabeledEvent') : op === 'add' ? 'AssignedEvent' : 'UnassignedEvent'
+    const type =
+      list === 'labels'
+        ? op === 'add'
+          ? 'LabeledEvent'
+          : 'UnlabeledEvent'
+        : op === 'add'
+          ? 'AssignedEvent'
+          : 'UnassignedEvent'
     addEvent(state, item, type, now, list === 'labels' ? { label: name } : { assignee: name })
   }
   return { clientMutationId: null }
@@ -415,7 +506,9 @@ function graphql(args: string[], ctx: Ctx, stdin: () => string): Answer | null {
       else vars[name] = kind === '-F' && /^\d+$/.test(value) ? Number(value) : value
     }
   }
-  return query.trimStart().startsWith('mutation') ? mutate(query, vars, ctx) : read(query, vars, ctx)
+  return query.trimStart().startsWith('mutation')
+    ? mutate(query, vars, ctx)
+    : read(query, vars, ctx)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -425,7 +518,15 @@ function authStatus(args: string[], { state }: Ctx): Answer | null {
   const signedOut = state.mode === 'signed_out'
   if (args.length === 2 && args[0] === '--json' && args[1] === 'hosts') {
     if (signedOut) return { code: 0, stdout: '{"hosts":{}}\n', stderr: NOT_LOGGED_IN }
-    const account = { state: 'success', active: true, host: state.host, login: state.viewer, tokenSource: 'keyring', scopes: 'gist, read:org, repo, workflow', gitProtocol: 'https' }
+    const account = {
+      state: 'success',
+      active: true,
+      host: state.host,
+      login: state.viewer,
+      tokenSource: 'keyring',
+      scopes: 'gist, read:org, repo, workflow',
+      gitProtocol: 'https'
+    }
     return ok(`${JSON.stringify({ hosts: { [state.host]: [account] } })}\n`)
   }
   if (args.length > 0) return null
@@ -438,7 +539,11 @@ function authStatus(args: string[], { state }: Ctx): Answer | null {
 
 function repoView(args: string[], { state }: Ctx): Answer | null {
   if (args.length !== 3 || args[1] !== '--json' || args[2] !== 'parent') return null
-  if (!namesRepo(state, args[0])) return new GraphqlError(`Could not resolve to a Repository with the name '${args[0]}'.`, 'repository').answer()
+  if (!namesRepo(state, args[0]))
+    return new GraphqlError(
+      `Could not resolve to a Repository with the name '${args[0]}'.`,
+      'repository'
+    ).answer()
   return ok('{"parent":null}\n')
 }
 
@@ -447,9 +552,20 @@ function restApi(args: string[], { state }: Ctx): Answer | null {
   if (rest.length === 1 && rest[0] === 'rate_limit') {
     const reset = Math.floor(Date.now() / 1000) + 3600
     const budget = { limit: 5000, used: 10, remaining: 4990, reset }
-    return ok(JSON.stringify({ resources: { core: budget, graphql: budget, search: { ...budget, limit: 30, remaining: 30 } } }))
+    return ok(
+      JSON.stringify({
+        resources: {
+          core: budget,
+          graphql: budget,
+          search: { ...budget, limit: 30, remaining: 30 }
+        }
+      })
+    )
   }
-  const log = rest.length === 1 ? rest[0].match(/^repos\/([^/]+)\/([^/]+)\/actions\/jobs\/(\d+)\/logs$/) : null
+  const log =
+    rest.length === 1
+      ? rest[0].match(/^repos\/([^/]+)\/([^/]+)\/actions\/jobs\/(\d+)\/logs$/)
+      : null
   if (!log) return null
   const check =
     log[1] === state.owner && log[2] === state.name
@@ -460,14 +576,25 @@ function restApi(args: string[], { state }: Ctx): Answer | null {
 
 function prChecks(args: string[], { state }: Ctx): Answer | null {
   const number = Number(args[0])
-  if (!Number.isInteger(number) || !namesRepo(state, flag(args, '--repo')) || !flag(args, '--json')) return null
+  if (!Number.isInteger(number) || !namesRepo(state, flag(args, '--repo')) || !flag(args, '--json'))
+    return null
   const pr = findPull(state, number).pr
   if (pr.checks.length === 0) return fail(`no checks reported on the '${pr.head}' branch`)
-  const rows = pr.checks.map((c) => ({ name: c.name, state: c.state, bucket: c.bucket, link: jobUrl(state, c), workflow: c.workflow }))
+  const rows = pr.checks.map((c) => ({
+    name: c.name,
+    state: c.state,
+    bucket: c.bucket,
+    link: jobUrl(state, c),
+    workflow: c.workflow
+  }))
   return ok(`${JSON.stringify(rows)}\n`)
 }
 
-const MERGE_METHODS: Record<string, string> = { '--merge': 'merge', '--squash': 'squash', '--rebase': 'rebase' }
+const MERGE_METHODS: Record<string, string> = {
+  '--merge': 'merge',
+  '--squash': 'squash',
+  '--rebase': 'rebase'
+}
 
 function prMerge(args: string[], ctx: Ctx): Answer | null {
   const { state, now } = ctx
@@ -486,30 +613,47 @@ function prMerge(args: string[], ctx: Ctx): Answer | null {
     item.pr.autoMerge = true
     item.updated = { at: now }
     ctx.save()
-    return ok(`✓ Pull request ${ref} will be automatically merged via ${MERGE_METHODS[method]} when all requirements are met\n`)
+    return ok(
+      `✓ Pull request ${ref} will be automatically merged via ${MERGE_METHODS[method]} when all requirements are met\n`
+    )
   }
-  if (item.state !== 'OPEN' || item.pr.draft) return fail(`X Pull request ${ref} is not mergeable: it is ${item.pr.draft ? 'a draft' : item.state.toLowerCase()}.`)
+  if (item.state !== 'OPEN' || item.pr.draft)
+    return fail(
+      `X Pull request ${ref} is not mergeable: it is ${item.pr.draft ? 'a draft' : item.state.toLowerCase()}.`
+    )
   const head = flag(args, '--match-head-commit')
   if (head !== undefined && head !== item.pr.headSha) {
-    return fail(`X Pull request ${ref} is not mergeable: the head branch was modified. Review and try the merge again.`)
+    return fail(
+      `X Pull request ${ref} is not mergeable: the head branch was modified. Review and try the merge again.`
+    )
   }
   item.state = 'MERGED'
   item.pr.autoMerge = false
   addEvent(state, item, 'MergedEvent', now)
   ctx.save()
-  return ok(`✓ ${{ merge: 'Merged', squash: 'Squashed and merged', rebase: 'Rebased and merged' }[MERGE_METHODS[method]]} pull request ${ref} (${item.title})\n`)
+  return ok(
+    `✓ ${{ merge: 'Merged', squash: 'Squashed and merged', rebase: 'Rebased and merged' }[MERGE_METHODS[method]]} pull request ${ref} (${item.title})\n`
+  )
 }
 
 function labelCreate(args: string[], ctx: Ctx): Answer | null {
   const { state } = ctx
-  const value = (name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
+  const value = (name: string) =>
+    args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
   const dash = args.indexOf('--')
   const name = dash >= 0 ? args[dash + 1] : undefined
   if (!name || !namesRepo(state, value('repo')) || !value('color')) return null
   if (state.labels.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-    return fail(`label with name "${name}" already exists; use \`--force\` to update its color and description`)
+    return fail(
+      `label with name "${name}" already exists; use \`--force\` to update its color and description`
+    )
   }
-  state.labels.push({ id: `LA_e2e${nextSerial(state)}`, name, color: value('color') ?? '', description: value('description') ?? '' })
+  state.labels.push({
+    id: `LA_e2e${nextSerial(state)}`,
+    name,
+    color: value('color') ?? '',
+    description: value('description') ?? ''
+  })
   ctx.save()
   return ok(`✓ Label "${name}" created in ${state.owner}/${state.name}\n`)
 }
@@ -518,7 +662,10 @@ type Handler = (args: string[], ctx: Ctx, stdin: () => string) => Answer | null
 
 /** Longest prefix first: `api graphql` and `api rate_limit` before the REST `api`. */
 const COMMANDS: [string[], Handler][] = [
-  [['--version'], (args) => (args.length === 0 ? ok('gh version 2.98.0 (troupe-e2e fake)\n') : null)],
+  [
+    ['--version'],
+    (args) => (args.length === 0 ? ok('gh version 2.98.0 (troupe-e2e fake)\n') : null)
+  ],
   [['auth', 'status'], authStatus],
   [['repo', 'view'], repoView],
   [['api', 'graphql'], graphql],
@@ -560,11 +707,16 @@ function main(): number {
       renameSync(temp, statePath)
     }
   }
-  const reply = answer(argv, ctx, () => readFileSync(0, 'utf8')) ?? fail(`fake gh: no scripted answer for: gh ${argv.map((a) => JSON.stringify(a)).join(' ')}`)
+  const reply =
+    answer(argv, ctx, () => readFileSync(0, 'utf8')) ??
+    fail(`fake gh: no scripted answer for: gh ${argv.map((a) => JSON.stringify(a)).join(' ')}`)
   const unknown = reply.stderr?.startsWith('fake gh: no scripted answer') ?? false
   if (logPath) {
     const args = argv.map((a) => (a.length > 120 ? `${a.slice(0, 117)}...` : a))
-    appendFileSync(logPath, `${JSON.stringify({ at: iso(ctx.now), mode: state.mode, args, code: reply.code, ...(unknown ? { unknown } : {}) })}\n`)
+    appendFileSync(
+      logPath,
+      `${JSON.stringify({ at: iso(ctx.now), mode: state.mode, args, code: reply.code, ...(unknown ? { unknown } : {}) })}\n`
+    )
   }
   if (reply.stdout) writeFileSync(1, reply.stdout)
   if (reply.stderr) writeFileSync(2, `${reply.stderr}\n`)
