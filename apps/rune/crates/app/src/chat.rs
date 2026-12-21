@@ -331,7 +331,6 @@ impl State {
         acp.sessions.insert(session_id.clone(), session);
         acp.messages.insert(session_id.clone(), messages);
         acp.tool_calls.insert(session_id.clone(), tools);
-        let log_epoch = crate::history_host::log_epoch(&payload);
         let watermark = match serde_json::from_value::<HistoryPayload>(payload) {
             Ok(history) => {
                 self.acp_step(Event::NoteHistoryWatermark(session_id.clone(), history));
@@ -344,7 +343,7 @@ impl State {
         };
         self.note_plan(&session_id);
         self.session.chat.loaded.insert(session_id.clone());
-        let cursor = Cursor { log_epoch, last_seq: watermark as u64, head_seq: watermark as u64 };
+        let cursor = Cursor { last_seq: watermark as u64, head_seq: watermark as u64, ..Cursor::default() };
         self.send(Command::Subscribe { session_id, cursor });
     }
 

@@ -558,21 +558,42 @@ fn a_switched_chat_follows_live_only_from_its_whole_history() {
     assert!(!rt.state.session.chat.loaded.contains("chat-1"));
 }
 
-#[test]
-fn an_opened_chat_follows_its_log_under_the_history_epoch() {
+/// Opens `chat-1` from a tail answered with `metadata` and `messages`, and returns the
+/// cursors its follow subscribed with.
+fn follow_cursors(metadata: Value, messages: Value) -> (Runtime<State>, Vec<(Option<String>, u64)>) {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {
         s.session.chat.loaded.remove("chat-1");
         s.open_chat("chat-1");
     });
-    let tail = json!({
-        "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "logEpoch": "epoch-1" },
-        "messages": [{ "id": "m1", "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": 7 }]
-    });
+    let before = rt.state.session.sync.sent.len();
+    let tail = json!({ "metadata": metadata, "messages": messages });
     answer(&mut rt, read_of(&rt.state, "chat-1").expect("the tail read"), &Ok(Some(tail)));
-    let cursors: Vec<_> = rt.state.session.sync.sent.iter().filter_map(|c| match c {
-        Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
-        _ => None,
-    }).collect();
+    let cursors = rt.state.session.sync.sent[before..]
+        .iter()
+        .filter_map(|c| match c {
+            Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
+            _ => None,
+        })
+        .collect();
+    (rt, cursors)
+}
+
+fn row(id: &str, role: &str, seq: u64) -> Value {
+    json!({ "id": id, "role": role, "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": seq })
+}
+
+#[test]
+fn an_opened_chat_follows_its_log_under_the_history_epoch() {
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "logEpoch": "epoch-1", "turnActive": false });
+    let (_, cursors) = follow_cursors(metadata, json!([row("m1", "user", 6), row("m2", "agent", 7)]));
     assert_eq!(cursors, [(Some("epoch-1".to_owned()), 7)], "a cursor the client can check, so no snapshot recovery");
+}
+
+#[test]
+fn a_chat_opened_mid_turn_follows_from_before_its_prompt() {
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let (rt, cursors) = follow_cursors(metadata, json!([row("m1", "user", 5), row("m2", "agent", 9)]));
+    assert_eq!(cursors, [(Some("epoch-1".to_owned()), 4)], "the log replays the running turn's tool calls in full");
+    assert_eq!(rt.state.session.chat.acp.book.live_turn_replay_floors.get("chat-1"), Some(&4.0), "and the model lets them through");
 }

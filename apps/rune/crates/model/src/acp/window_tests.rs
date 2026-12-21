@@ -250,7 +250,6 @@ fn a_tail_opens_the_chat_without_the_whole_payload() {
     assert_eq!((ids[0], ids[HISTORY_TAIL_MESSAGES - 1]), ("m0", "m49"));
 }
 
-/// A full tail whose window opens on a prompt with nothing to show, then the reply to it.
 /// A full tail whose window opens on the reply to a prompt before it, and later holds a
 /// hidden turn (an empty prompt). Its tool calls span the whole session.
 fn cut_tail() -> Value {
@@ -277,14 +276,11 @@ fn a_full_tail_keeps_a_turn_its_window_cut_into() {
     assert!(shows_reply(&state), "a window that starts mid-turn is not read as a hidden turn");
     let shown: Vec<&str> = state.messages["s1"].iter().map(|m| m.id.as_str()).filter(|id| id.contains("hidden")).collect();
     assert_eq!(shown, Vec::<&str>::new(), "a hidden turn inside the window stays hidden");
-    let calls: Vec<&str> = state.tool_calls["s1"].iter().filter_map(|c| c.get("toolCallId").and_then(Value::as_str)).collect();
-    assert_eq!(calls, ["earlier"], "only the hidden turn's cards go");
+    assert_eq!(call_ids(&state), ["earlier"], "only the hidden turn's cards go");
 }
 
-#[test]
-fn a_tail_that_opens_on_a_hidden_turn_keeps_the_cards_before_it() {
-    let mut state = State::default();
-    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+/// A full tail whose window opens on a hidden turn, with a card from before the window.
+fn hidden_open_tail() -> Value {
     let mut page = payload(HISTORY_TAIL_MESSAGES);
     for (index, message) in page["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
         message["seq"] = json!(100 + index);
@@ -294,9 +290,19 @@ fn a_tail_that_opens_on_a_hidden_turn_keeps_the_cards_before_it() {
         { "toolCallId": "earlier", "kind": "edit", "status": "completed", "title": "Edit", "seq": 5 },
         { "toolCallId": "hidden", "kind": "read", "status": "completed", "title": "Read", "seq": 100 }
     ]);
-    read(&mut state, tail, Ok(Some(page)));
-    let calls: Vec<&str> = state.tool_calls["s1"].iter().filter_map(|c| c.get("toolCallId").and_then(Value::as_str)).collect();
-    assert_eq!(calls, ["earlier"]);
+    page
+}
+
+fn call_ids(state: &State) -> Vec<&str> {
+    state.tool_calls["s1"].iter().filter_map(|c| c.get("toolCallId").and_then(Value::as_str)).collect()
+}
+
+#[test]
+fn a_tail_that_opens_on_a_hidden_turn_keeps_the_cards_before_it() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    read(&mut state, tail, Ok(Some(hidden_open_tail())));
+    assert_eq!(call_ids(&state), ["earlier"]);
 }
 
 #[test]
@@ -305,14 +311,14 @@ fn a_failed_load_puts_back_the_tail_as_it_was_installed() {
     state.agents.insert("agent-1".into(), json!({ "capabilities": { "loadSession": true } }));
     state.agent_status.insert("agent-1".into(), json!("connected"));
     let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
-    let load = read(&mut state, tail, Ok(Some(cut_tail())))
+    let load = read(&mut state, tail, Ok(Some(hidden_open_tail())))
         .into_iter()
         .find(|effect| matches!(effect, Effect::LoadSession { .. }))
         .expect("the open loads the session on its agent");
     let mut ids = Counter(0);
     let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: true };
     step(&mut state, Event::AgentCommandFailed(load, "boom".into(), None), &mut env);
-    assert!(shows_reply(&state), "the restore projects the tail the way the open did");
+    assert_eq!(call_ids(&state), ["earlier"], "the restore projects the tail the way the open did");
 }
 
 #[test]

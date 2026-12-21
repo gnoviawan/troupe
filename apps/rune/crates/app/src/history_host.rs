@@ -6,7 +6,7 @@
 
 use client::cursor::Cursor;
 use client::ws::Command;
-use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
+use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead, live_turn_floor};
 use model::acp::{Effect, Event};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -119,8 +119,8 @@ impl State {
             }
         }
         let opened = match &effect {
-            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(_) | PayloadRead::HistoryTail(_) } => {
-                Some(session_id.clone())
+            Effect::ReadSessionPayload { session_id, read: PayloadRead::History(open) | PayloadRead::HistoryTail(open) } => {
+                Some((session_id.clone(), *open))
             }
             _ => None,
         };
@@ -132,7 +132,9 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
-        let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
+        let installed = outcome.as_ref().ok().and_then(Option::as_ref);
+        let epoch = installed.and_then(log_epoch);
+        let floor = installed.and_then(live_turn_floor);
         // Pages and full tails carry only a slice of the session (never a full snapshot);
         // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
         // A tail shorter than its limit is the whole conversation.
@@ -153,29 +155,37 @@ impl State {
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
-        if let Some(session_id) = opened.filter(|id| found && !self.reading_whole_history(id)) {
-            self.follow_history(&session_id, epoch);
+        if let Some((session_id, _)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {
+            self.follow_history(&session_id, epoch, floor);
         }
     }
 
-    fn reading_whole_history(&self, session_id: &str) -> bool {
+    fn reading_whole_history(&self, open: u64) -> bool {
         self.session.sync.pending.values().any(|pending| {
             matches!(pending, Pending::Payload(effect) if matches!(
                 &**effect,
-                Effect::ReadSessionPayload { session_id: id, read: PayloadRead::History(_) } if id == session_id
+                Effect::ReadSessionPayload { read: PayloadRead::History(id), .. } if *id == open
             ))
         })
     }
 
-    /// Follows the chat's log from the end of the history it installed. Without the
-    /// payload's log epoch the client cannot check that cursor, so it recovers a snapshot:
-    /// the whole durable log, folded again over the installed history.
-    fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
+    /// Follows the chat's log from the end of the history it installed, or from just
+    /// before a turn that may still run. Without the payload's log epoch the client
+    /// cannot check that cursor, so it recovers a snapshot: the whole durable log,
+    /// folded again over the installed history.
+    fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>, floor: Option<f64>) {
         self.session.chat.requested.insert(session_id.to_owned());
         if !self.session.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
-        let seq = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
+        let watermark = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
+        let seq = match floor.filter(|floor| *floor < watermark) {
+            Some(floor) => {
+                self.acp_step(Event::NoteLiveTurnReplayFloor(session_id.to_owned(), floor));
+                floor
+            }
+            None => watermark,
+        } as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
@@ -183,7 +193,7 @@ impl State {
 }
 
 /// The log incarnation a history payload's seqs belong to.
-pub(crate) fn log_epoch(payload: &Value) -> Option<String> {
+fn log_epoch(payload: &Value) -> Option<String> {
     payload.pointer("/metadata/logEpoch").and_then(Value::as_str).map(str::to_owned)
 }
 
