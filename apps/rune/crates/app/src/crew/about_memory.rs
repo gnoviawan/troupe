@@ -86,7 +86,7 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
 
 fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::MemoryView, phone: bool) -> El {
     let pending = s.crew_ui.memory.pending.is_some();
-    let now_ms = s.now * 1000.0;
+    let now_ms = crate::ids::now_ms();
     let (shown, hidden) = crew::visible_memory_notes(&view.notes, s.crew_ui.memory.show_all);
     let mut rows: Vec<El> = Vec::new();
     if view.notes.is_empty() {
