@@ -3,13 +3,26 @@
 //! live in the state dir, and none of them resolves relative to the working directory.
 //!
 //! Every combination of `XDG_STATE_HOME` and `HOME` (unset, empty, absolute, relative) is
-//! tried, under the config tests' env lock. The combinations with a relative value that
-//! `service_account_state_dir` still accepts are #3296 and are checked by an ignored test.
+//! tried. Each runs in a child process of this test binary with its own environment, so this
+//! process's environment never changes and tests that read it without a lock are not raced.
+//! The combinations with a relative value that `service_account_state_dir` still accepts are
+//! #3296 and are checked by an ignored test.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use super::tests::lock_env;
 use super::{default_projects_file, default_sessions_dir, ServerConfig};
+
+/// Set in a child process: [`probe`] prints the three defaults instead of returning.
+const PROBE_ENV: &str = "TERMUL_PATHS_PROPS_PROBE";
+const PROBE_MARK: &str = "paths-probe:";
+/// Path overrides that would bypass the defaults, under both env prefixes.
+const OVERRIDES: [&str; 4] = [
+    "TROUPE_SESSIONS_DIR",
+    "TERMUL_SESSIONS_DIR",
+    "TROUPE_PROJECTS_FILE",
+    "TERMUL_PROJECTS_FILE",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Value {
@@ -21,38 +34,85 @@ enum Value {
 
 const VALUES: [Value; 4] = [Value::Unset, Value::Empty, Value::Absolute, Value::Relative];
 
-fn set(key: &str, value: Value, absolute: &Path) {
-    match value {
-        Value::Unset => std::env::remove_var(key),
-        Value::Empty => std::env::set_var(key, ""),
-        Value::Absolute => std::env::set_var(key, absolute),
-        Value::Relative => std::env::set_var(key, format!("relative/{}", key.to_ascii_lowercase())),
-    }
-}
+type Defaults = (PathBuf, Option<PathBuf>, Option<PathBuf>);
 
-/// The state dir, sessions dir and projects file for one combination.
-fn resolve(
-    cfg: &ServerConfig,
-    xdg: Value,
-    home: Value,
-    root: &Path,
-) -> (PathBuf, Option<PathBuf>, Option<PathBuf>) {
-    set("XDG_STATE_HOME", xdg, &root.join("xdg"));
-    set("HOME", home, &root.join("home"));
-    (
+/// Not a check: run in a child process by [`resolve`], it prints the state dir, sessions dir
+/// and projects file it resolves. Without [`PROBE_ENV`] it does nothing.
+#[test]
+fn probe() {
+    if std::env::var_os(PROBE_ENV).is_none() {
+        return;
+    }
+    // Any parsed config, then without `--state-dir`: only the env-based branches remain.
+    let mut cfg = ServerConfig::from_args(["--state-dir".to_owned(), "/unused".to_owned()])
+        .expect("a config");
+    cfg.state_dir = None;
+    let defaults: Defaults = (
         cfg.service_account_state_dir(),
         default_sessions_dir(),
         default_projects_file(),
-    )
+    );
+    println!(
+        "{PROBE_MARK}{}",
+        serde_json::to_string(&defaults).expect("json")
+    );
+}
+
+/// An absolute directory to point variables at, also when `TMPDIR` is relative.
+fn fixture_root() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    std::env::current_dir()
+        .expect("the working directory")
+        .join(tmp)
+        .join(format!("termul-paths-props-{}", std::process::id()))
+}
+
+/// The defaults a child process resolves with this `XDG_STATE_HOME` and `HOME`.
+fn resolve(xdg: Value, home: Value, root: &Path) -> Defaults {
+    let name = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let mut child = Command::new(std::env::current_exe().expect("this test binary"));
+    child
+        .args([
+            &format!("{name}::probe"),
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PROBE_ENV, "1");
+    for key in OVERRIDES {
+        child.env_remove(key);
+    }
+    for (key, value, absolute) in [
+        ("XDG_STATE_HOME", xdg, root.join("xdg")),
+        ("HOME", home, root.join("home")),
+    ] {
+        match value {
+            Value::Unset => child.env_remove(key),
+            Value::Empty => child.env(key, ""),
+            Value::Absolute => child.env(key, absolute),
+            Value::Relative => child.env(key, format!("relative/{}", key.to_ascii_lowercase())),
+        };
+    }
+    let output = child.output().expect("the probe runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout
+        .lines()
+        // libtest may print the probe's line after "test … probe ... " on the same line.
+        .find_map(|line| line.split_once(PROBE_MARK).map(|(_, json)| json.trim()))
+        .unwrap_or_else(|| {
+            panic!(
+                "no probe output for {xdg:?}, {home:?}: {stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    serde_json::from_str(line).expect("the probe's defaults")
 }
 
 /// The shared rule: the state dir is never relative (when the OS temp dir is not), and the
 /// sessions dir and projects file are both inside it, or both absent.
-fn agree(
-    state: &Path,
-    sessions: &Option<PathBuf>,
-    projects: &Option<PathBuf>,
-) -> Result<(), String> {
+fn agree((state, sessions, projects): &Defaults) -> Result<(), String> {
     if std::env::temp_dir().is_absolute() && !state.is_absolute() {
         return Err(format!("the state dir {} is relative", state.display()));
     }
@@ -78,19 +138,10 @@ fn agree(
 }
 
 fn check(combinations: impl Iterator<Item = (Value, Value)>) {
-    let _env = lock_env();
-    let root = std::env::temp_dir().join(format!("termul-paths-props-{}", std::process::id()));
-    // Any parsed config, then without `--state-dir`: only the env-based branches remain.
-    let mut cfg = ServerConfig::from_args([
-        "--state-dir".to_owned(),
-        root.to_string_lossy().into_owned(),
-    ])
-    .expect("a config");
-    cfg.state_dir = None;
+    let root = fixture_root();
     let failures: Vec<String> = combinations
         .filter_map(|(xdg, home)| {
-            let (state, sessions, projects) = resolve(&cfg, xdg, home, &root);
-            agree(&state, &sessions, &projects)
+            agree(&resolve(xdg, home, &root))
                 .err()
                 .map(|why| format!("XDG_STATE_HOME {xdg:?}, HOME {home:?}: {why}"))
         })
@@ -114,22 +165,19 @@ fn the_default_paths_share_one_root() {
 /// back to an absolute `HOME` (#839), and a relative `HOME` by the sessions default.
 #[test]
 fn relative_state_values_are_ignored_where_839_fixed_them() {
-    let _env = lock_env();
-    let root = std::env::temp_dir().join(format!("termul-paths-props-rel-{}", std::process::id()));
-    set("XDG_STATE_HOME", Value::Relative, &root);
-    set("HOME", Value::Absolute, &root.join("home"));
+    let root = fixture_root();
     let base = root
         .join("home")
         .join(".local")
         .join("state")
         .join("termul");
-    assert_eq!(default_sessions_dir(), Some(base.join("sessions")));
-    assert_eq!(default_projects_file(), Some(base.join("projects.json")));
+    let (_, sessions, projects) = resolve(Value::Relative, Value::Absolute, &root);
+    assert_eq!(sessions, Some(base.join("sessions")));
+    assert_eq!(projects, Some(base.join("projects.json")));
     // A relative `HOME` never places the sessions dir either (the projects file still takes
     // it: #3296).
-    set("XDG_STATE_HOME", Value::Unset, &root);
-    set("HOME", Value::Relative, &root);
-    assert_eq!(default_sessions_dir(), None);
+    let (_, sessions, _) = resolve(Value::Unset, Value::Relative, &root);
+    assert_eq!(sessions, None);
 }
 
 /// Every combination, relative values included.

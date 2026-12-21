@@ -741,7 +741,7 @@ const STATE_HOME_ENV_KEYS: &[&str] = &["HOME", "XDG_STATE_HOME", "LOCALAPPDATA"]
 
 /// Holds `ENV_LOCK` and restores every var in [`TERMUL_ENV_KEYS`] and
 /// [`STATE_HOME_ENV_KEYS`] on drop, also when the test panics.
-pub(super) struct EnvGuard {
+struct EnvGuard {
     saved: Vec<(String, Option<std::ffi::OsString>)>,
     // Declared last: it is released only after `drop` restored the env.
     _lock: std::sync::MutexGuard<'static, ()>,
@@ -754,7 +754,7 @@ impl Drop for EnvGuard {
 }
 
 /// Take `ENV_LOCK` and clear [`TERMUL_ENV_KEYS`] for the rest of the test.
-pub(super) fn lock_env() -> EnvGuard {
+fn lock_env() -> EnvGuard {
     // The guard restores the env while a failing test unwinds, so a
     // poisoned lock does not mean a dirty env: keep going instead of
     // failing every later test with "ENV_LOCK poisoned".
