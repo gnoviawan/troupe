@@ -42,6 +42,12 @@ data class HostRowUi(
     val isActive: Boolean = false,
     val needsPairing: Boolean = false,
     val statusDetail: String? = null,
+    /** The Computers card's Route line: `Relay`, `Same Wi-Fi`, with ` (last time)` while offline. */
+    val routeDetail: String? = null,
+    /** The Computers card's Last seen line, long form: `Now`, `2 minutes ago`. */
+    val lastSeenDetail: String? = null,
+    /** When this phone paired with it: `Dec 2`. */
+    val pairedLabel: String? = null,
 )
 
 // ---------------------------------------------------------------------------------------------

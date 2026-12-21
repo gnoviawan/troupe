@@ -65,6 +65,23 @@ sealed interface ContentBlock {
     }
 }
 
+/**
+ * ACP `AvailableCommand` (`src/v1/client.rs`): one slash command the agent offers, from
+ * `commands_update` and the restored `MaterializedSessionPayload.commands`. ACP requires
+ * [description]; the default covers an agent that leaves it out. [input] is ACP's untagged
+ * `AvailableCommandInput` (today only `{hint}`), kept raw.
+ */
+@Serializable
+data class AvailableCommand(
+    val name: String,
+    val description: String = "",
+    val input: JsonElement? = null,
+    @SerialName("_meta") val meta: JsonElement? = null,
+) {
+    /** What the command expects after its name (`UnstructuredCommandInput.hint`), when the agent says. */
+    val hint: String? get() = (input as? JsonObject)?.string("hint")?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 internal object ContentBlockSerializer :
     JsonTreeSerializer<ContentBlock>("dev.usetroupe.android.core.model.ContentBlock") {
     override fun fromJson(element: JsonElement, json: Json): ContentBlock {

@@ -3,8 +3,10 @@ package dev.usetroupe.android.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -33,11 +35,16 @@ class SettingsScreenTest {
     private val events = mutableListOf<SettingsEvent>()
 
     private val signedIn = SettingsUiState(
-        theme = ThemeChoice.Troupe,
         signedIn = true,
         connectLogin = "octo",
-        deviceName = "Pixel 9",
-        version = "0.1.0-staging",
+        computers = listOf(
+            SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true),
+            SettingsComputer("b", "Laptop", ComputerStatus.Offline),
+        ),
+        project = SettingsProject("p", "troupe-web", "/home/gn/work/troupe-web"),
+        theme = ThemeChoice.System,
+        version = "0.1.0",
+        build = "1042",
     )
 
     private fun show(state: SettingsUiState = signedIn, dark: Boolean = true) {
@@ -48,9 +55,73 @@ class SettingsScreenTest {
         }
     }
 
+    private fun shot(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+
     @Test
-    fun theCleartextSwitchStartsOffAndTogglesOn() {
-        var state by mutableStateOf(SettingsUiState())
+    fun everyGroupIsOnThePageInTheMockupOrder() {
+        show()
+        shot("b-settings_dark")
+        listOf(
+            "Account",
+            "octo",
+            SettingsCopy.SIGNED_IN,
+            "Computers",
+            "Studio",
+            "Laptop",
+            "Project",
+            "troupe-web",
+            "Appearance",
+            "System",
+            "Notifications",
+            SettingsCopy.NOTIFY_NEEDS_YOU,
+            SettingsCopy.NOTIFICATIONS_OFF,
+            "Advanced",
+            SettingsCopy.ALLOW_CLEARTEXT,
+            "About",
+            "Version 0.1.0",
+            "Build 1042",
+            SettingsCopy.REPORT_BUG,
+            SettingsCopy.LOGS,
+            SettingsCopy.COPY_CONNECTION_LOG,
+        ).forEach { composeRule.onNodeWithText(it).performScrollTo() }
+        shot("b-settings_bottom_dark")
+    }
+
+    @Test
+    fun theLightThemeDrawsTheSamePage() {
+        show(dark = false)
+        shot("b-settings_light")
+    }
+
+    @Test
+    fun aPairedOnlyPhoneSaysItIsNotSignedIn() {
+        show(signedIn.copy(signedIn = false, connectLogin = null, computers = emptyList(), project = null))
+        composeRule.onNodeWithText(SettingsCopy.NOT_SIGNED_IN).assertExists()
+        composeRule.onNodeWithText(SettingsCopy.NO_COMPUTERS).assertExists()
+        shot("b-settings_paired_only_dark")
+    }
+
+    @Test
+    fun theThemeIsAThreeWaySegment() {
+        show()
+        composeRule.onNodeWithText("System").assertIsSelected()
+        composeRule.onNodeWithText("Light").performClick()
+        composeRule.onNodeWithText("Dark").performClick()
+
+        assertEquals(listOf(SettingsEvent.SetTheme(ThemeChoice.Light), SettingsEvent.SetTheme(ThemeChoice.Dark)), events)
+    }
+
+    @Test
+    fun notificationsStayOffAndDisabledUntilPushExists() {
+        show()
+        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performScrollTo().assertIsOff().assertIsNotEnabled()
+        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performClick()
+        assertEquals(emptyList<SettingsEvent>(), events)
+    }
+
+    @Test
+    fun theCleartextSwitchToggles() {
+        var state by mutableStateOf(signedIn)
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 SettingsScreen(state) { event ->
@@ -59,68 +130,27 @@ class SettingsScreenTest {
                 }
             }
         }
-        val row = composeRule.onNodeWithText(SettingsCopy.ALLOW_CLEARTEXT, substring = true)
+        val row = composeRule.onNodeWithText(SettingsCopy.ALLOW_CLEARTEXT, substring = true).performScrollTo()
         row.assertIsOff()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_cleartext_off_dark.png")
-
         row.performClick()
-
         row.assertIsOn()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.AllowCleartextDirect(true)), events)
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_cleartext_on_dark.png")
     }
 
     @Test
-    fun everyItemIsListedInTheWebOrder() {
+    fun aComputerRowOpensComputers() {
         show()
-        listOf(
-            "Preferences",
-            "Appearance",
-            "Theme",
-            "Troupe",
-            "Change theme",
-            "Connections",
-            "Allow plain LAN connections",
-            "Account",
-            "@octo",
-            "Sign out",
-            "This phone",
-            "Pixel 9",
-            "Version",
-            "Troupe for Android 0.1.0-staging",
-            "Logs and bug reports",
-            "Connection log",
-        ).forEach { composeRule.onNodeWithText(it).performScrollTo() }
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_dark.png")
-    }
-
-    @Test
-    fun aPairedOnlyPhoneSaysItIsNotSignedIn() {
-        show(signedIn.copy(signedIn = false, connectLogin = null), dark = false)
-        composeRule.onNodeWithText(SettingsCopy.NOT_SIGNED_IN).performScrollTo()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_light.png")
-    }
-
-    @Test
-    fun theThemePickerAppliesTroupeLight() {
-        show()
-        composeRule.onNodeWithText(SettingsCopy.CHANGE_THEME).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(SettingsCopy.THEME_PICKER_TITLE).assertExists()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_theme_picker.png")
-
-        composeRule.onNodeWithText("Troupe Light").performClick()
-
-        assertEquals(listOf<SettingsEvent>(SettingsEvent.SetTheme(ThemeChoice.TroupeLight)), events)
+        composeRule.onNodeWithText("Laptop").performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenComputers), events)
     }
 
     @Test
     fun signOutAsksFirst() {
         show()
-        composeRule.onNodeWithText(SettingsCopy.SIGN_OUT).performScrollTo().performClick()
+        composeRule.onNodeWithText(SettingsCopy.SIGN_OUT).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText(SettingsCopy.SIGN_OUT_CONFIRM_TITLE).assertExists()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/settings_sign_out_confirm.png")
+        shot("b-settings_sign_out_confirm_dark")
         assertEquals(emptyList<SettingsEvent>(), events)
 
         composeRule.onAllNodesWithText(SettingsCopy.SIGN_OUT).onLast().performClick()
@@ -129,12 +159,49 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun copyAndBackAreEvents() {
-        show(signedIn.copy(logCopied = true))
-        composeRule.onNodeWithText(SettingsCopy.COPIED).assertExists()
-        composeRule.onNodeWithContentDescription(SettingsCopy.COPY_CONNECTION_LOG).performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performScrollTo().performClick()
+    fun projectRenameEditsInPlace() {
+        show(signedIn.copy(projectRename = ProjectRename("troupe-web2", error = "project not found")))
+        composeRule.onNodeWithText("project not found").performScrollTo()
+        shot("b-settings_project_rename_dark")
+        composeRule.onNodeWithText(SettingsCopy.SAVE).performClick()
+        composeRule.onNodeWithText(SettingsCopy.CANCEL).performClick()
+        assertEquals(listOf(SettingsEvent.SaveProjectRename, SettingsEvent.CancelProjectRename), events)
+    }
 
-        assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.Back), events)
+    @Test
+    fun copyReportAndBackAreEvents() {
+        show(signedIn.copy(logCopied = true))
+        composeRule.onNodeWithText(SettingsCopy.COPIED).performScrollTo()
+        composeRule.onNodeWithText(SettingsCopy.COPY_CONNECTION_LOG).performClick()
+        composeRule.onNodeWithText(SettingsCopy.REPORT_BUG).performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performClick()
+
+        assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.OpenBugReport, SettingsEvent.Back), events)
+    }
+
+    @Test
+    fun theReportSheetWritesThenSends() {
+        show(signedIn.copy(bugReport = BugReportUi(title = "Chat froze", description = "After a long turn")))
+        composeRule.waitForIdle()
+        shot("b-settings_report_bug_dark")
+        composeRule.onNodeWithText(SettingsCopy.BUG_SEND).performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.SubmitBugReport), events)
+    }
+
+    @Test
+    fun aFiledReportOffersTheIssue() {
+        show(signedIn.copy(bugReport = BugReportUi(title = "Chat froze", stage = BugReportStage.Filed("https://github.com/o/r/issues/1"))))
+        composeRule.waitForIdle()
+        shot("b-settings_report_bug_filed_dark")
+        composeRule.onNodeWithText(SettingsCopy.BUG_OPEN_ISSUE).performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenFiledIssue), events)
+    }
+
+    @Test
+    fun aReportTheComputerCouldNotFileSaysItWasCopied() {
+        show(signedIn.copy(bugReport = BugReportUi(title = "x", stage = BugReportStage.CopiedInstead("gh is not signed in"))))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(SettingsCopy.BUG_COPIED).assertExists()
+        shot("b-settings_report_bug_copied_dark")
     }
 }

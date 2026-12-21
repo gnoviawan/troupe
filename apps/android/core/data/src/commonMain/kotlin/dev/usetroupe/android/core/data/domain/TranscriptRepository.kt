@@ -199,9 +199,10 @@ class TranscriptRepository(
                 agentId = current.agentId ?: history.agentId,
                 logEpoch = current.logEpoch ?: history.logEpoch,
                 hasOlder = current.hasOlder && history.hasOlder,
+                commands = current.commands ?: history.commands,
             )
         } else {
-            history.copy(agentId = agentId ?: history.agentId, fromCache = false)
+            history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands)
         }
         entry.state.value = merged
         rememberChat(chatId, page.metadata, merged)

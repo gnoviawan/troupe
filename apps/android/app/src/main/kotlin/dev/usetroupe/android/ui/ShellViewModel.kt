@@ -53,6 +53,9 @@ sealed interface ShellNav {
 
     data object OpenSettings : ShellNav
 
+    /** Settings › Computers, from "Manage computers" in the switch sheet. */
+    data object OpenComputers : ShellNav
+
     data object OpenSearch : ShellNav
 
     data class Copy(val text: String) : ShellNav
@@ -202,6 +205,8 @@ class ShellViewModel(
             ShellEvent.ConfirmDeleteChat -> before.confirm?.chatId?.let(::delete)
             is ShellEvent.SetProjectDefault -> setDefault(event.projectId, before)
             is ShellEvent.SelectChat -> _nav.tryEmit(ShellNav.OpenChat(event.chatId))
+            // The Computers page replaced the old picker overlay: the switch sheet closes and the page opens.
+            ShellEvent.OpenManageComputers -> _nav.tryEmit(ShellNav.OpenComputers)
             is ShellEvent.SetFilter -> (event.filter as? ChatFilter.Project)?.let { picked ->
                 workspace?.selectProject(ProjectId(picked.id))
                 viewModelScope.launch {
@@ -309,12 +314,6 @@ class ShellViewModel(
 
     private fun toast(message: String, error: Boolean) {
         presentation.value = presentation.value.copy(toast = ShellToast(++toastSeq, message, error))
-    }
-
-    /** Manage computers closed itself (a dismiss, a pick or Add a computer). */
-    fun closeManageComputers() {
-        if (presentation.value.sheet != ShellSheet.ManageComputers) return
-        presentation.value = presentation.value.copy(sheet = null)
     }
 
     companion object {

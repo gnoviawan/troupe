@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.ChunkRole
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
@@ -12,7 +13,9 @@ import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.TurnId
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -44,9 +47,11 @@ import kotlinx.serialization.json.longOrNull
  *   no event: the next pending list drops it ([restoreQuestions]).
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
+ * - `commands_update` replaces the slash-command list the composer's `/` menu offers.
+ *
  * Events this model does not draw (`models_update`, `mode_update`, `config_options_update`,
- * `session_created`, `usage_update`, `agent_switch`, `commands_update`, unknown and malformed
- * payloads) are ignored here; [PickerRepository] owns the first three.
+ * `session_created`, `usage_update`, `agent_switch`, unknown and malformed payloads) are
+ * ignored here; [PickerRepository] owns the first three.
  */
 object TranscriptFold {
     /**
@@ -139,6 +144,8 @@ object TranscriptFold {
                 val heard = HeldBackgroundCommands(event.agentId, event.revision, event.commands)
                 next = next.copy(backgroundCommands = next.backgroundCommands?.newer(heard) ?: heard)
             }
+
+            is SessionEvent.CommandsUpdated -> next = next.copy(commands = event.availableCommands)
 
             is SessionEvent.AgentError -> {
                 items.add(
@@ -372,7 +379,18 @@ object TranscriptFold {
             logEpoch = meta.logEpoch,
             hasOlder = payload.exhausted != true,
             fromCache = false,
+            commands = payload.restoredCommands(),
         ).recompute()
+    }
+
+    /**
+     * The restored slash commands: `commands` is the newest `commands_update` record's raw
+     * `availableCommands` (`session_payload.rs` `CommandList`). A list that does not parse reads
+     * as unknown rather than failing the whole page.
+     */
+    private fun MaterializedSessionPayload.restoredCommands(): List<AvailableCommand>? {
+        val raw = commands ?: return null
+        return runCatching { TroupeJson.decodeFromJsonElement(ListSerializer(AvailableCommand.serializer()), raw) }.getOrNull()
     }
 
     /** The title the host uses for a chat nobody named (`session_payload.rs`). */

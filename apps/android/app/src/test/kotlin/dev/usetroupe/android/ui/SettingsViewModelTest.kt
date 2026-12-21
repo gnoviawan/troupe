@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
@@ -7,14 +8,23 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.settings.BugReportStage
+import dev.usetroupe.android.feature.settings.ComputerStatus
+import dev.usetroupe.android.feature.settings.SettingsComputer
+import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsEvent
+import dev.usetroupe.android.feature.settings.SettingsProject
 import dev.usetroupe.android.feature.settings.ThemeChoice
+import dev.usetroupe.android.session.HostWorkspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -24,25 +34,65 @@ class SettingsViewModelTest {
     @get:Rule
     val main = MainDispatcherRule()
 
-    private val about = AboutThisPhone(deviceName = "Pixel 9", version = "0.1.0-staging")
+    private val about = AboutThisPhone(deviceName = "Pixel 9", version = "0.1.0-staging", build = "1042", os = "Android 15")
+
+    private fun vm(
+        hosts: FakeHostsPort = FakeHostsPort(),
+        appearance: InMemoryAppearanceSettings = InMemoryAppearanceSettings(),
+        settings: InMemoryConnectionSettings = InMemoryConnectionSettings(),
+        workspace: HostWorkspace? = null,
+        computers: List<SettingsComputer> = emptyList(),
+        report: () -> String = { "" },
+    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), report)
 
     @Test
-    fun theStateCarriesTheThemeTheAccountThePhoneAndTheBuild() = runTest(main.dispatcher) {
-        val vm = SettingsViewModel(InMemoryConnectionSettings(), FakeHostsPort(signedIn = true), InMemoryAppearanceSettings(), about) { "" }
+    fun theStateCarriesTheAccountTheComputersTheProjectAndTheBuild() = runTest(main.dispatcher) {
+        val studio = SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true)
+        val vm = vm(hosts = FakeHostsPort(signedIn = true), workspace = FakeWorkspace(), computers = listOf(studio))
+        backgroundScope.launch { vm.state.collect {} }
         runCurrent()
 
         val state = vm.state.value
-        assertEquals(ThemeChoice.Troupe, state.theme)
+        assertEquals(ThemeChoice.Dark, state.theme)
         assertTrue(state.signedIn)
         assertEquals("octo", state.connectLogin)
-        assertEquals("Pixel 9", state.deviceName)
+        assertEquals(listOf(studio), state.computers)
+        assertEquals(SettingsProject("p-web", "troupe-web", "/src/troupe-web"), state.project)
         assertEquals("0.1.0-staging", state.version)
+        assertEquals("1042", state.build)
+    }
+
+    @Test
+    fun theThemeIsStoredForEachOfItsThreeChoices() = runTest(main.dispatcher) {
+        val appearance = InMemoryAppearanceSettings()
+        val vm = vm(appearance = appearance)
+
+        for ((choice, mode) in listOf(
+            ThemeChoice.Light to AppearanceMode.Light,
+            ThemeChoice.System to AppearanceMode.System,
+            ThemeChoice.Dark to AppearanceMode.Dark,
+        )) {
+            vm.onEvent(SettingsEvent.SetTheme(choice))
+            runCurrent()
+            assertEquals(mode, appearance.mode.value)
+            assertEquals(choice, vm.state.value.theme)
+        }
+    }
+
+    @Test
+    fun systemFollowsThePhoneAndTheStoredWordsReadBack() {
+        assertTrue(AppearanceMode.System.isDark(systemDark = true))
+        assertFalse(AppearanceMode.System.isDark(systemDark = false))
+        assertTrue(AppearanceMode.Dark.isDark(systemDark = false))
+        assertFalse(AppearanceMode.Light.isDark(systemDark = true))
+        assertEquals(AppearanceMode.System, AppearanceMode.of("system"))
+        assertEquals(AppearanceMode.Dark, AppearanceMode.of(null))
     }
 
     @Test
     fun thePlainLanSwitchIsStoredAndShown() = runTest(main.dispatcher) {
         val settings = InMemoryConnectionSettings()
-        val vm = SettingsViewModel(settings, FakeHostsPort(), InMemoryAppearanceSettings(), about) { "" }
+        val vm = vm(settings = settings)
         runCurrent()
         assertFalse(vm.state.value.allowCleartextDirect)
 
@@ -54,22 +104,10 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun pickingTroupeLightStoresLightAndRedraws() = runTest(main.dispatcher) {
-        val appearance = InMemoryAppearanceSettings()
-        val vm = SettingsViewModel(InMemoryConnectionSettings(), FakeHostsPort(), appearance, about) { "" }
-
-        vm.onEvent(SettingsEvent.SetTheme(ThemeChoice.TroupeLight))
-        runCurrent()
-
-        assertEquals(AppearanceMode.Light, appearance.mode.value)
-        assertEquals(ThemeChoice.TroupeLight, vm.state.value.theme)
-    }
-
-    @Test
     fun copyingTheConnectionLogPutsTheRedactedReportOnTheClipboard() = runTest(main.dispatcher) {
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
         val sessions = FakeSessions(FakeWorkspace())
-        val vm = SettingsViewModel(InMemoryConnectionSettings(), hosts, InMemoryAppearanceSettings(), about) {
+        val vm = vm(hosts = hosts) {
             ConnectionReport.build(hosts, sessions) { listOf("relay upgrade with Authorization: Bearer tcs_live0123456789") }
         }
         val copied = mutableListOf<String>()
@@ -91,7 +129,7 @@ class SettingsViewModelTest {
             saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop", archived = true)),
             signedIn = true,
         )
-        val vm = SettingsViewModel(InMemoryConnectionSettings(), hosts, InMemoryAppearanceSettings(), about) { "" }
+        val vm = vm(hosts = hosts)
         val nav = mutableListOf<SettingsNav>()
         backgroundScope.launch { vm.nav.collect { nav += it } }
         runCurrent()
@@ -101,7 +139,100 @@ class SettingsViewModelTest {
 
         assertFalse(hosts.account.value.signedIn)
         assertEquals(emptyList<Any>(), hosts.hosts.value)
-        assertEquals(listOf(SettingsNav.SignedOut), nav)
+        assertEquals(listOf<SettingsNav>(SettingsNav.SignedOut), nav)
         assertFalse(vm.state.value.signingOut)
+    }
+
+    @Test
+    fun aComputerRowOpensTheComputersPage() = runTest(main.dispatcher) {
+        val vm = vm()
+        val nav = mutableListOf<SettingsNav>()
+        backgroundScope.launch { vm.nav.collect { nav += it } }
+        runCurrent()
+
+        vm.onEvent(SettingsEvent.OpenComputers)
+        runCurrent()
+
+        assertEquals(listOf<SettingsNav>(SettingsNav.Computers), nav)
+    }
+
+    @Test
+    fun theProjectIsRenamedOnTheComputerAndARefusalStaysInTheField() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = vm(workspace = ws)
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+
+        vm.onEvent(SettingsEvent.StartProjectRename)
+        assertEquals("troupe-web", vm.state.value.projectRename?.value)
+        vm.onEvent(SettingsEvent.ProjectNameChange("  "))
+        vm.onEvent(SettingsEvent.SaveProjectRename)
+        assertEquals(SettingsCopy.PROJECT_NAME_EMPTY, vm.state.value.projectRename?.error)
+
+        ws.projectRenameResult = RenameProjectResult.Failed("project not found")
+        vm.onEvent(SettingsEvent.ProjectNameChange("web"))
+        vm.onEvent(SettingsEvent.SaveProjectRename)
+        runCurrent()
+        assertEquals("project not found", vm.state.value.projectRename?.error)
+
+        ws.projectRenameResult = RenameProjectResult.Renamed
+        vm.onEvent(SettingsEvent.SaveProjectRename)
+        runCurrent()
+        assertNull(vm.state.value.projectRename)
+        assertEquals(listOf("p-web" to "web", "p-web" to "web"), ws.projectRenames)
+    }
+
+    @Test
+    fun aReportTheComputerFilesShowsItsIssue() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            bugReplies += """{"success":true,"data":{"appVersion":"0.7.0","os":"linux","arch":"x64","channel":"stable","runId":"r","collectedAt":"t","logAvailable":false,"logTruncated":false,"logTail":""}}"""
+            bugReplies += """{"success":true,"data":{"kind":"submitted","issueUrl":"https://github.com/o/r/issues/7"}}"""
+        }
+        val vm = vm(workspace = ws)
+        val nav = mutableListOf<SettingsNav>()
+        backgroundScope.launch { vm.nav.collect { nav += it } }
+        runCurrent()
+
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        assertEquals(SettingsCopy.BUG_TITLE_EMPTY, vm.state.value.bugReport?.error)
+
+        vm.onEvent(SettingsEvent.BugTitleChange("Chat froze"))
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        runCurrent()
+
+        assertEquals(listOf("/log/diagnostics", "/log/report-bug"), ws.bugRoutes)
+        assertEquals(BugReportStage.Filed("https://github.com/o/r/issues/7"), vm.state.value.bugReport?.stage)
+        vm.onEvent(SettingsEvent.OpenFiledIssue)
+        runCurrent()
+        assertEquals(listOf<SettingsNav>(SettingsNav.OpenUrl("https://github.com/o/r/issues/7")), nav)
+    }
+
+    @Test
+    fun aReportTheComputerCannotFileIsCopiedAndTheIssuePageOpens() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = vm(workspace = ws) { "Troupe connection log\nState: connected" }
+        val nav = mutableListOf<SettingsNav>()
+        val copied = mutableListOf<String>()
+        backgroundScope.launch { vm.nav.collect { nav += it } }
+        backgroundScope.launch { vm.clipboard.collect { copied += it } }
+        runCurrent()
+
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        vm.onEvent(SettingsEvent.BugTitleChange("Chat froze"))
+        vm.onEvent(SettingsEvent.BugDescriptionChange("After a long turn"))
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        runCurrent()
+
+        assertEquals(BugReportStage.CopiedInstead(null), vm.state.value.bugReport?.stage)
+        val body = copied.single()
+        assertTrue(body.startsWith("## Chat froze\n\nAfter a long turn"))
+        assertTrue("- **Troupe for Android:** 0.1.0-staging (1042) (Android 15)" in body)
+        assertTrue("State: connected" in body)
+        val url = (nav.single() as SettingsNav.OpenUrl).url
+        assertTrue(url.startsWith("https://github.com/gnoviawan/troupe/issues/new?title=Chat%20froze&body="))
+
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        assertNull(vm.state.value.bugReport)
     }
 }

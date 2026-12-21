@@ -1,5 +1,6 @@
 package dev.usetroupe.android.fakes
 
+import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.CommitFileDiff
 import dev.usetroupe.android.core.data.workspace.FileNameHit
 import dev.usetroupe.android.core.data.workspace.FileNameResults
@@ -126,6 +127,11 @@ class FakeWorkspaceApi(
     override suspend fun findFiles(root: String, query: String) = WorkspaceResult.Ok(
         FileNameResults(disk.keys.filter { it.contains(query, ignoreCase = true) }.sorted().map { FileNameHit(it, false, false) }, false),
     )
+
+    /** The skills `/skills` lists; every query reads the same list. */
+    var skillList: List<AgentSkill> = emptyList()
+
+    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> = WorkspaceResult.Ok(skillList)
 
     override suspend fun searchText(root: String, query: String) = WorkspaceResult.Ok(
         TextResults(

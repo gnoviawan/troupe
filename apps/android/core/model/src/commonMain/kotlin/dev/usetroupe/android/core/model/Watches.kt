@@ -49,6 +49,14 @@ data class ProjectSummary(
 data class SetDefaultProjectPayload(val projectId: ProjectId)
 
 /**
+ * `update_project` request (`src-tauri/src/web/ws/projects.rs:251-260` `UpdateProjectPayload`):
+ * every field but [projectId] is optional and left out when null. The host answers `{}` and every
+ * device sees the change in the `projects` watch. This app sends a new [name] only.
+ */
+@Serializable
+data class UpdateProjectPayload(val projectId: ProjectId, val name: String? = null)
+
+/**
  * `chat_history` delta: the chats whose index entry changed, ids only; empty = changed in
  * bulk. Refetch with `list_persisted_sessions` (`watch.rs` `ChatHistoryWatchDelta`).
  */

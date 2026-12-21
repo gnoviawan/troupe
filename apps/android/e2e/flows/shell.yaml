@@ -101,7 +101,7 @@ appId: ${APP_ID}
 # Settings from the avatar, and back to Home.
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Preferences"
+    visible: "Account"
     timeout: 10000
 - takeScreenshot: settings-avatar
 - back

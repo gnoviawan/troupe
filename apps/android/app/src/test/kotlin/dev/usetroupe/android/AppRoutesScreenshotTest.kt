@@ -4,6 +4,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -17,6 +18,7 @@ import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
+import dev.usetroupe.android.feature.hosts.ComputersCopy
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.nav.AppViewModels
@@ -31,11 +33,13 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.flow.map
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Rule
 import org.junit.Test
@@ -61,9 +65,10 @@ class AppRoutesScreenshotTest {
         place: LastPlace = LastPlace(),
     ) {
         val places = InMemoryLastPlaceStore(place)
+        private val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW })
         private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW })
         val vms = AppViewModels(
-            hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW }),
+            hosts = hostsVm,
             shell = shell,
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
@@ -71,7 +76,9 @@ class AppRoutesScreenshotTest {
                 InMemoryConnectionSettings(),
                 hosts,
                 InMemoryAppearanceSettings(),
-                AboutThisPhone("Pixel 9", "0.1.0-staging"),
+                AboutThisPhone("Pixel 9", "0.1.0-staging", build = "1042"),
+                computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
+                workspace = sessions.workspace,
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
@@ -98,9 +105,9 @@ class AppRoutesScreenshotTest {
         return FakeHostsPort(saved = savedHosts(), signedIn = true) to FakeSessions(ws, link)
     }
 
-    /** A rotation or a dark-mode switch: the saved stack and the open theme picker come back. */
+    /** A rotation or a dark-mode switch: the saved stack and the project name being edited come back. */
     @Test
-    fun settingsWithTheThemePickerSurvivesRecreation() {
+    fun settingsSurvivesRecreation() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
         val restoration = StateRestorationTester(composeRule)
@@ -112,16 +119,15 @@ class AppRoutesScreenshotTest {
         composeRule.waitForIdle()
         app.vms.shell.onEvent(ShellEvent.OpenSettings)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(SettingsCopy.CHANGE_THEME).performClick()
+        composeRule.onNodeWithContentDescription(SettingsCopy.RENAME_PROJECT).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(SettingsCopy.THEME_PICKER_TITLE).assertExists()
 
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(SettingsCopy.TITLE).assertExists()
-        composeRule.onNodeWithText(SettingsCopy.THEME_PICKER_TITLE).assertExists()
-        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_08_settings_picker_restored_dark.png")
+        composeRule.onNodeWithText(SettingsCopy.ACCOUNT).assertExists()
+        composeRule.onNodeWithText(SettingsCopy.SAVE).assertExists()
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_08_settings_restored_dark.png")
     }
 
     @Test
@@ -182,10 +188,11 @@ class AppRoutesScreenshotTest {
     fun manageComputers() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "06c_manage_computers_dark") {
+        show(app, "06c_computers_page_dark") {
             app.vms.shell.onEvent(ShellEvent.OpenComputers)
             app.vms.shell.onEvent(ShellEvent.OpenManageComputers)
         }
+        composeRule.onNodeWithText(ComputersCopy.ADD).assertExists()
     }
 
     @Test

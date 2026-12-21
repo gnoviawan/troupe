@@ -191,6 +191,9 @@ class RequestGoldenTest {
 
         val default = roundTrip("set_default_project", WsMethods.SetDefaultProject) as SetDefaultProjectPayload
         assertEquals(ProjectId("fixture-proj-a"), default.projectId)
+
+        val renamed = roundTrip("update_project", WsMethods.UpdateProject) as UpdateProjectPayload
+        assertEquals(UpdateProjectPayload(ProjectId("fixture-proj-b"), "proj-b renamed"), renamed)
     }
 
     @Test
@@ -236,6 +239,7 @@ object V1 {
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
         "set_default_project" to WsMethods.SetDefaultProject,
+        "update_project" to WsMethods.UpdateProject,
         "devices.request_changes" to WsMethods.DevicesRequestChanges,
         "http.invoke" to WsMethods.HttpInvoke,
     )
@@ -268,6 +272,7 @@ object V1 {
         "mode_update" to SessionEvent.ModeUpdated::class,
         "config_options_update" to SessionEvent.ConfigOptionsUpdated::class,
         "background_commands" to SessionEvent.BackgroundCommandsUpdated::class,
+        "commands_update" to SessionEvent.CommandsUpdated::class,
         "question_request" to SessionEvent.QuestionRequested::class,
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
     )

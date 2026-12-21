@@ -3,12 +3,14 @@ package dev.usetroupe.android
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -16,7 +18,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
@@ -28,8 +29,10 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -51,7 +54,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            val dark = c.appearance.mode.collectAsStateWithLifecycle().value == AppearanceMode.Dark
+            val dark = c.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
@@ -66,7 +69,14 @@ class MainActivity : ComponentActivity() {
                             settings = c.settings,
                             hosts = c.hosts,
                             appearance = c.appearance,
-                            about = AboutThisPhone(c.deviceName, BuildConfig.VERSION_NAME),
+                            about = AboutThisPhone(
+                                deviceName = c.deviceName,
+                                version = BuildConfig.VERSION_NAME,
+                                build = BuildConfig.VERSION_CODE.toString(),
+                                os = "Android ${Build.VERSION.RELEASE}",
+                            ),
+                            computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
+                            workspace = c.sessions.workspace,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                         )
                     },

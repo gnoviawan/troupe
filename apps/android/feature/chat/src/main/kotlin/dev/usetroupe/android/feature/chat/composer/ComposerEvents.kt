@@ -48,8 +48,8 @@ sealed interface ComposerEvent {
     data object OpenAddSheet : ComposerEvent
     data object CloseSheet : ComposerEvent
 
-    /** `@` or `/` from the Add sheet, inserted at the caret as plain text. */
-    data class InsertTrigger(val trigger: String) : ComposerEvent
+    /** The `+` sheet, the `@` and `/` menus and the attachment chips. */
+    data class Assist(val event: AssistEvent) : ComposerEvent
 
     /** "Send next now": stop the turn and send this queued prompt first. */
     data class SendQueuedNow(val id: String) : ComposerEvent
@@ -81,10 +81,13 @@ sealed interface ComposerEvent {
 
 /** Applies the local part of [event]; host intents return the state unchanged. */
 fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event) {
-    is ComposerEvent.DraftChanged -> copy(draft = event.draft)
-    ComposerEvent.OpenAddSheet -> copy(sheet = ComposerSheet.Add)
+    is ComposerEvent.DraftChanged -> copy(draft = event.draft, assist = assist.copy(local = assist.afterEdit(event.draft)))
+    ComposerEvent.OpenAddSheet -> copy(sheet = ComposerSheet.Add, assist = assist.copy(local = assist.local.copy(sheetQuery = "")))
     ComposerEvent.CloseSheet -> copy(sheet = null)
-    is ComposerEvent.InsertTrigger -> copy(sheet = null, draft = draft.insert(event.trigger))
+    is ComposerEvent.Assist -> {
+        val result = assist.reduce(draft, event.event)
+        copy(draft = result.draft, assist = assist.copy(local = result.local), sheet = if (event.event.closesSheet) null else sheet)
+    }
     is ComposerEvent.AskAlways -> copy(sheet = ComposerSheet.ConfirmAlways(event.requestId, event.optionId, event.label, event.scope))
     is ComposerEvent.RespondPermission -> if (sheet is ComposerSheet.ConfirmAlways) copy(sheet = null) else this
     ComposerEvent.ToggleErrorDetails -> when (val n = notice) {

@@ -240,7 +240,11 @@ data class SendPromptPayload(
     val text: String? = null,
     val content: List<ContentBlock>? = null,
     val turnId: TurnId? = null,
-    /** Agent-switch handoff only. */
+    /**
+     * What the host records as the user's message when it differs from [content]: the handoff
+     * draft, or the composer's own text when the wire frames skills or file mentions
+     * (`prompts.rs:84-88`; empty means no override).
+     */
     val displayContent: List<ContentBlock>? = null,
 )
 

@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.model.PersistedSessionStatus
+import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
 import dev.usetroupe.android.feature.hosts.HostsLogic
@@ -18,6 +19,8 @@ import dev.usetroupe.android.feature.projects.shell.ProjectColor
 import dev.usetroupe.android.feature.projects.shell.ProjectEntry
 import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.ShellTitles
+import dev.usetroupe.android.feature.settings.ComputerStatus
+import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.session.LinkState
 import java.util.Locale
@@ -162,7 +165,7 @@ object ShellMapping {
     /** How the phone reaches the host, after the status word (`connect-ux/spec.md` §5.2). */
     fun routeLabel(host: SavedHost): String? = when {
         host.routes.isEmpty() -> null
-        host.routes.all { it.kind == dev.usetroupe.android.core.net.connect.ConnectRouteKind.RELAY } -> "Troupe Connect"
+        host.routes.all { it.kind == ConnectRouteKind.RELAY } -> "Troupe Connect"
         else -> null
     }
 
@@ -185,7 +188,50 @@ object ShellMapping {
             isActive = host.hostId == activeHostId,
             needsPairing = link is LinkState.NeedsPairing,
             statusDetail = statusDetail(link),
+            routeDetail = routeDetail(host, online = word == HostStatusWord.Online),
+            lastSeenDetail = if (word == HostStatusWord.Online) "Now" else lastSeenLong(host.lastSeenAt, nowMs),
+            pairedLabel = host.addedAt.takeIf { it > 0 }?.let { shortDate(it, nowMs) },
         )
+    }
+
+    /**
+     * The Computers card's Route line: the kind of the route that last signed in on any network
+     * (`SavedHost.lastRouteByNetwork`), else the first stored route; `(last time)` while offline.
+     */
+    fun routeDetail(host: SavedHost, online: Boolean): String? {
+        val lastUrl = host.lastRouteByNetwork.values.firstOrNull()
+        val route = host.routes.firstOrNull { it.url == lastUrl } ?: host.routes.firstOrNull() ?: return null
+        val label = when (route.kind) {
+            ConnectRouteKind.LAN -> "Same Wi-Fi"
+            ConnectRouteKind.RELAY, ConnectRouteKind.CONNECT_RELAY -> "Relay"
+            ConnectRouteKind.TAILNET -> "Tailnet"
+            ConnectRouteKind.TUNNEL, ConnectRouteKind.CLOUDFLARED -> "Tunnel"
+            else -> route.url.substringAfter("://").substringBefore('/').ifEmpty { route.url }
+        }
+        return if (online) label else "$label (last time)"
+    }
+
+    /** `Now`, `2 minutes ago`, `3 hours ago`, `Yesterday`, then a short date. */
+    fun lastSeenLong(atMs: Long, nowMs: Long): String? {
+        if (atMs <= 0L) return null
+        val minutes = (nowMs - atMs).coerceAtLeast(0L) / 60_000L
+        return when {
+            minutes < 1 -> "Now"
+            minutes == 1L -> "1 minute ago"
+            minutes < 60 -> "$minutes minutes ago"
+            minutes < 120 -> "1 hour ago"
+            minutes < 24 * 60 -> "${minutes / 60} hours ago"
+            minutes < 48 * 60 -> "Yesterday"
+            else -> shortDate(atMs, nowMs)
+        }
+    }
+
+    /** `Dec 2`, with the year when it is not this year. */
+    fun shortDate(atMs: Long, nowMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val date = java.time.Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+        val sameYear = date.year == java.time.Instant.ofEpochMilli(nowMs).atZone(zone).year
+        val pattern = if (sameYear) "MMM d" else "MMM d, yyyy"
+        return java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.US).format(date)
     }
 
     /** Why the host is not up, after the status word: the last failed attempt, or the refusal. */
@@ -194,6 +240,19 @@ object ShellMapping {
         is LinkState.Refused -> link.message
         else -> null
     }
+
+    /** A Settings Computers row: the name, one status word and the in-use mark. */
+    fun settingsComputer(row: HostRowUi): SettingsComputer = SettingsComputer(
+        id = row.id,
+        name = row.name,
+        status = when (row.status) {
+            HostStatusWord.Online -> ComputerStatus.Online
+            HostStatusWord.Connecting -> ComputerStatus.Connecting
+            HostStatusWord.NeedsYou, HostStatusWord.LinkLost -> ComputerStatus.NeedsYou
+            HostStatusWord.Offline, HostStatusWord.NotSetUp, HostStatusWord.Off -> ComputerStatus.Offline
+        },
+        inUse = row.isActive,
+    )
 
     /** The sheet row's words after the status: how the phone reaches it, or when it was last seen. */
     fun hostEntry(row: HostRowUi): HostEntry = HostEntry(

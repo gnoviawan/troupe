@@ -237,7 +237,7 @@ object ChatMapping {
     }
 
     fun queue(prompt: PromptState): List<UiQueuedPrompt> =
-        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview) }
+        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly) }
 
     /** `selector-model.ts` `AGENT_GROUPS`: ready, needs setup, install. */
     fun group(entry: ComposerAgentEntry): AgentGroup = when (entry.status) {

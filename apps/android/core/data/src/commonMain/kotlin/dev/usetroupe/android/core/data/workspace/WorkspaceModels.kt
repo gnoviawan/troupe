@@ -70,6 +70,12 @@ data class FileNameHit(val path: String, val isDirectory: Boolean, val ignored: 
 
 data class FileNameResults(val hits: List<FileNameHit>, val truncated: Boolean)
 
+/**
+ * An installed agent skill (`GET /skills?projectRoot=`, `src-tauri/src/skills/mod.rs`
+ * `AgentSkillSummary`). [path] is the skill's `SKILL.md` on the host; a prompt cites it.
+ */
+data class AgentSkill(val name: String, val description: String, val scope: String, val path: String)
+
 /** `/search/content` (`commands/search.rs:15-36`): at most 100 files and 30 lines each. */
 data class TextMatch(val line: Int, val text: String)
 

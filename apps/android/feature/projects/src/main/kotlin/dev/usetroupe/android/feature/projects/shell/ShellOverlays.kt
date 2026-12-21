@@ -16,21 +16,18 @@ import dev.usetroupe.android.core.design.TroupePhoneModal
 
 /**
  * Everything the shell draws over a tab: the sheet [ShellUiState.sheet] names, the delete confirm,
- * the toast and the TalkBack announcement. Place it last in the screen's full-size Box. Manage
- * computers belongs to the hosts feature, so the caller draws it through [manageComputers].
+ * the toast and the TalkBack announcement. Place it last in the screen's full-size Box.
  * Each sheet and the confirm register their own back handler, innermost last.
  */
 @Composable
 fun BoxScope.ShellOverlays(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
-    manageComputers: @Composable () -> Unit = {},
 ) {
     when (val sheet = state.sheet) {
         null -> Unit
         is ShellSheet.Projects -> ProjectsSheet(sheet = sheet, state = state, onEvent = onEvent)
         ShellSheet.Computers -> ComputersSheet(state = state, onEvent = onEvent)
-        ShellSheet.ManageComputers -> manageComputers()
         is ShellSheet.ChatActions -> ChatActionsSheet(
             sheet = sheet,
             chat = state.chats.firstOrNull { it.id == sheet.chatId },

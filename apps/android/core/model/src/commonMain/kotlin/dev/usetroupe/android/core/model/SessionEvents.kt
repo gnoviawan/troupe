@@ -157,6 +157,20 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.BackgroundCommands
     }
 
+    /**
+     * `commands_update`: the whole slash-command list the agent offers in this session now
+     * (`events.rs` `CommandsUpdateEvent`, `crates/troupe-protocol/src/ws/names.rs`). The newest
+     * list replaces the last; the host keeps it for a restore in `MaterializedSessionPayload.commands`.
+     */
+    @Serializable
+    data class CommandsUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val availableCommands: List<AvailableCommand> = emptyList(),
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.CommandsUpdate
+    }
+
     /** `agent_error`: non-fatal. */
     @Serializable
     data class AgentError(
@@ -386,6 +400,8 @@ object SessionEvents {
         is SessionEvent.AgentWorking -> TroupeJson.encodeToJsonElement(SessionEvent.AgentWorking.serializer(), event)
         is SessionEvent.BackgroundCommandsUpdated ->
             TroupeJson.encodeToJsonElement(SessionEvent.BackgroundCommandsUpdated.serializer(), event)
+        is SessionEvent.CommandsUpdated ->
+            TroupeJson.encodeToJsonElement(SessionEvent.CommandsUpdated.serializer(), event)
         is SessionEvent.AgentError -> TroupeJson.encodeToJsonElement(SessionEvent.AgentError.serializer(), event)
         is SessionEvent.PermissionRequested ->
             TroupeJson.encodeToJsonElement(SessionEvent.PermissionRequested.serializer(), event)
@@ -418,6 +434,7 @@ object SessionEvents {
         WsEventType.LocalTitleGenerated -> SessionEvent.LocalTitleGenerated.serializer()
         WsEventType.AgentWorking -> SessionEvent.AgentWorking.serializer()
         WsEventType.BackgroundCommands -> SessionEvent.BackgroundCommandsUpdated.serializer()
+        WsEventType.CommandsUpdate -> SessionEvent.CommandsUpdated.serializer()
         WsEventType.AgentError -> SessionEvent.AgentError.serializer()
         WsEventType.PermissionRequest -> SessionEvent.PermissionRequested.serializer()
         WsEventType.PermissionResolved -> SessionEvent.PermissionResolved.serializer()

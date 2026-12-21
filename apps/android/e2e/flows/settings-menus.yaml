@@ -1,0 +1,73 @@
+# U06: Settings, Computers and the composer menus. Pass: the theme switches to Light and back
+# (menus-theme-light.png), a computer row opens the Computers page (menus-computers.png), the
+# attach sheet opens over the chat (menus-attach.png), the `/` menu lists the agent's commands
+# (menus-slash.png), the `@` menu finds a project file (menus-mention.png), and the prompt goes
+# out with the command first and the file cited (menus-sent.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/state.js
+- runFlow: common/open-settings.yaml
+- startRecording: U06-review
+- tapOn: "Light"
+- waitForAnimationToEnd
+- takeScreenshot: menus-theme-light
+- tapOn: "Dark"
+- waitForAnimationToEnd
+- tapOn: "(?s).*${output.state.hostName}.*"
+- extendedWaitUntil:
+    visible: "Add a computer"
+    timeout: 10000
+- assertVisible: "In use"
+- takeScreenshot: menus-computers
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Account"
+    timeout: 10000
+- back
+- runFlow: common/open-seeded-chat.yaml
+# The fake agent lists review, compact and init with one available_commands_update.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[COMMANDS] list them"
+- extendedWaitUntil:
+    visible: "(?s).*Commands listed\\..*"
+    timeout: 30000
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "Mention a file"
+    timeout: 10000
+- takeScreenshot: menus-attach
+- scrollUntilVisible:
+    element: "/review, Review the changes so far"
+    direction: DOWN
+- back
+- extendedWaitUntil:
+    notVisible: "Mention a file"
+    timeout: 10000
+- tapOn: "Message"
+- inputText: "/rev"
+- extendedWaitUntil:
+    visible: "/review, Review the changes so far"
+    timeout: 10000
+- takeScreenshot: menus-slash
+- tapOn: "/review, Review the changes so far"
+- inputText: "@guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: menus-mention
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+# [REPLY:20] makes the fake agent answer at once and echo the prompt text it got.
+- inputText: "[REPLY:20]"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*/review.*"
+    timeout: 30000
+- takeScreenshot: menus-sent
+- stopRecording

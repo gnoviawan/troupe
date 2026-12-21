@@ -3,6 +3,7 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
@@ -18,10 +19,12 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
@@ -78,7 +81,8 @@ interface HostWorkspace {
     /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
     fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
 
-    fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult
+    /** [blocks] carry the composer's attachments, mentions and skills when the prompt has any. */
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
 
@@ -95,7 +99,7 @@ interface HostWorkspace {
      */
     suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult
 
-    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult
+    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks? = null): NewChatResult
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -121,6 +125,12 @@ interface HostWorkspace {
 
     /** `set_default_project`: where a device with no pick of its own starts. */
     suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult
+
+    /** `update_project` with a new name, for every device. */
+    suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult
+
+    /** The computer's bug report routes, over the same `http.invoke` as [files]. */
+    val bugReports: BugReportApi
 }
 
 /** What `stop_subagent` answered. */
@@ -145,6 +155,7 @@ class DomainWorkspace(
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
+    override val bugReports: BugReportApi = BugReportApi(http)
     override val github: GithubApi = HttpGithubApi(http)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
@@ -170,8 +181,8 @@ class DomainWorkspace(
 
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
-    override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult =
-        domain.actions.submit(chatId, agentId, text)
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult =
+        domain.actions.submit(chatId, agentId, text, blocks)
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
 
@@ -190,7 +201,8 @@ class DomainWorkspace(
         entry: ComposerAgentEntry,
         draft: String,
         modelId: String?,
-    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId)
+        blocks: PromptBlocks?,
+    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks)
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 
@@ -225,6 +237,9 @@ class DomainWorkspace(
     override suspend fun closeChat(chatId: SessionId): CloseResult = domain.actions.close(chatId)
 
     override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult = domain.projects.setDefault(projectId)
+
+    override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult =
+        domain.projects.rename(projectId, name)
 
     fun close() = domain.close()
 }
