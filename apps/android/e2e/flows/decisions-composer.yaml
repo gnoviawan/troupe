@@ -78,10 +78,12 @@ appId: ${APP_ID}
 - takeScreenshot: stopped
 # The newest reply is the stopped one; the long press opens its actions.
 - longPressOn: "(?s).*CANCELLED after.*"
+# The sheet hides the keyboard the composer left up ("Copy" alone also matches the reply's
+# inline copy button).
 - extendedWaitUntil:
-    visible: "Copy"
+    visible: "Select text"
     timeout: 10000
-- assertVisible: "Select text"
+- assertVisible: "Copy as Markdown"
 - takeScreenshot: actions
 - back
 - stopRecording

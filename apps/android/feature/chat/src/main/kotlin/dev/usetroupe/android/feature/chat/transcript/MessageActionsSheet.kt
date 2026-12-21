@@ -25,6 +25,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +105,15 @@ internal fun MessageActionsSheet(
     if (row != null) last.row = row
     val target = last.row
     var copied by remember(target) { mutableStateOf<SheetAction?>(null) }
+    // The sheet rises from the bottom: a keyboard left up by the composer would cover it.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    LaunchedEffect(row != null) {
+        if (row != null) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+    }
     LaunchedEffect(copied) {
         if (copied != null) {
             delay(SHEET_COPY_TICK_MS)
