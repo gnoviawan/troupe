@@ -66,3 +66,20 @@ async fn upsert_changes_the_member_chats_saved_apps() {
         let _ = host.acp.kill(&agent).await;
     }
 }
+
+#[test]
+fn memory_commands_round_trip_and_refuse_unknown_notes() {
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("ws-memory-roundtrip"), None).unwrap();
+    let reply = handle_crew_member_memory("add".into(), "crew_member_memory_add", &json!({"memberId": "ws-memory-roundtrip", "text": "  Hello  "}));
+    assert!(reply.ok);
+    let payload = reply.payload.unwrap();
+    assert_eq!(payload["file"], "MEMORY.md");
+    assert_eq!(payload["notes"][0]["text"], "Hello");
+    let note_id = payload["notes"][0]["id"].as_str().unwrap();
+    let removed = handle_crew_member_memory("remove".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    assert!(removed.ok);
+    assert_eq!(removed.payload.unwrap()["notes"], json!([]));
+    let unknown = handle_crew_member_memory("unknown".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    assert_eq!(code(&unknown), "VALIDATION_ERROR");
+}

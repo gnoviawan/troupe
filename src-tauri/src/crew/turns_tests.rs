@@ -82,7 +82,8 @@ async fn every_turn_of_a_member_chat_carries_its_role_and_others_carry_none() {
         let role = role_of(store.admit_turn("chat-ana", origin).await);
         assert!(role.starts_with("<troupe-role member=\"ana\">\n"), "{role}");
         assert!(role.contains("Answer customer email kindly."), "{role}");
-        assert!(role.ends_with("</troupe-role>"), "{role}");
+        assert!(role.contains("</troupe-role>"), "{role}");
+        assert!(role.ends_with("</troupe-memory>"), "{role}");
     }
     assert_eq!(
         store.admit_turn("chat-other", TurnOrigin::Host).await,
@@ -118,14 +119,14 @@ async fn a_role_edit_applies_on_the_next_turn() {
 }
 
 #[tokio::test]
-async fn a_blank_role_adds_nothing() {
+async fn a_blank_role_still_teaches_how_to_save_memory() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir);
     hire(&store, "ana", "  \n", "chat-ana");
-    assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::User).await,
-        Ok(None)
-    );
+    let block = role_of(store.admit_turn("chat-ana", TurnOrigin::User).await);
+    assert!(!block.contains("<troupe-role"));
+    assert!(block.contains("crew-note:<unique-id>"));
+    assert!(block.contains("never store secrets"));
 }
 
 #[tokio::test]
@@ -278,10 +279,9 @@ async fn a_role_that_is_a_link_or_a_pipe_is_never_read() {
     std::fs::write(&secret, "not a role").unwrap();
     std::fs::remove_file(&role).unwrap();
     std::os::unix::fs::symlink(&secret, &role).unwrap();
-    assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::User).await,
-        Ok(None)
-    );
+    let block = role_of(store.admit_turn("chat-ana", TurnOrigin::User).await);
+    assert!(!block.contains("not a role"));
+    assert!(!block.contains("<troupe-role"));
 
     std::fs::remove_file(&role).unwrap();
     let path = std::ffi::CString::new(role.to_string_lossy().as_bytes()).unwrap();
@@ -297,7 +297,7 @@ async fn a_role_that_is_a_link_or_a_pipe_is_never_read() {
     )
     .await
     .expect("a pipe never stalls a turn");
-    assert_eq!(admitted, Ok(None));
+    assert!(!role_of(admitted).contains("<troupe-role"));
 }
 
 /// A turn is bound to the hire it was admitted on: once that hire ends, a

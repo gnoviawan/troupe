@@ -148,8 +148,8 @@ impl CrewStore {
     }
 
     /// Admit a turn on `chat`. `Ok(None)`: the chat is no member's, or the
-    /// member's ROLE.md is blank, so the turn goes as sent. `Ok(Some)`: the
-    /// role block the turn carries, read fresh from ROLE.md on a blocking
+    /// chat is not a member's, so the turn goes as sent. `Ok(Some)`: the
+    /// role and memory blocks the turn carries, read fresh from ROLE.md on a blocking
     /// thread. `Err`: a host turn while the member or the crew is paused.
     pub async fn admit_turn(
         self: &Arc<Self>,
@@ -221,7 +221,10 @@ impl CrewStore {
     #[must_use]
     pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
         let role = self.homes().read_role(&admitted.member);
-        let memory = self.homes().read_memory(&admitted.member).unwrap_or_default();
+        let memory = self.homes().read_memory(&admitted.member).unwrap_or_else(|_| {
+            log::warn!("[crew] memory could not be read for an admitted turn");
+            super::home::RoleText::default()
+        });
         let still_on_hire = self
             .chat_index()
             .member_hire(&admitted.chat)
@@ -237,7 +240,8 @@ impl CrewStore {
         if !role.text.trim().is_empty() {
             blocks.push(role_envelope(&admitted.member, &role.text));
         }
-        if !memory.text.trim().is_empty() {
+        // Even an empty memory carries the instructions for saving its first note.
+        {
             let mut safe = memory.text.replace("</troupe-memory>", "<\\/troupe-memory>");
             let mut end = safe.len().min(super::memory::MAX_MEMORY_BYTES);
             while !safe.is_char_boundary(end) {
@@ -251,7 +255,7 @@ impl CrewStore {
                  Notes save immediately; never store secrets.\n{safe}\n</troupe-memory>"
             ));
         }
-        (!blocks.is_empty()).then(|| blocks.join("\n"))
+        Some(blocks.join("\n"))
     }
 }
 

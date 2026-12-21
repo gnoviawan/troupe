@@ -71,3 +71,17 @@ fn memory_links_are_refused_including_broken_links() {
     }
     assert_eq!(std::fs::read_to_string(outside).unwrap(), "private");
 }
+
+#[test]
+fn agent_file_edits_invalidate_the_crew_watch() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(CrewStore::open(dir.path()));
+    store.upsert_member(test_member("ana"), None).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    store.on_change(move |_| { let _ = tx.send(()); });
+    store.watch_memory();
+    let file = store.homes().home_dir(&MemberId::parse("ana").unwrap()).join(MEMORY_FILE);
+    std::fs::write(file, "Agent saved this note.\n").unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(10)).expect("agent edit invalidates Crew");
+    assert_eq!(store.member_memory("ana").unwrap().notes[0].text, "Agent saved this note.");
+}
