@@ -6,6 +6,9 @@
 //! the documented rule, worked on the parts: a checked request is allowed when its origin is in
 //! the allow-list, or names the request's own `Host` (host compared in lower case without a
 //! trailing dot, ports compared after the scheme's default fills a missing one).
+//!
+//! A linked Connect app origin is also accepted, regardless of the allow-list and `Host`; no
+//! origin generated here is ever linked, so that path is left to `tests.rs`.
 
 use proptest::prelude::*;
 use proptest::sample::select;
