@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,6 +191,8 @@ private fun MessageFrame(
     val colors = TroupeTheme.colors
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
+    // The gesture outlives a recomposition under the same key; it must open the sheet on the row as it is now.
+    val current by rememberUpdatedState(row)
     val fill = colors.primary.copy(alpha = 0.10f)
     val ring = colors.primary.copy(alpha = 0.55f)
     Box(
@@ -221,7 +224,7 @@ private fun MessageFrame(
                     Modifier.pointerInput(row.key) {
                         detectTapGestures(onLongPress = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            callbacks.openSheet(row)
+                            callbacks.openSheet(current)
                         })
                     }
                 } else {

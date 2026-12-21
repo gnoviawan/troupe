@@ -14,6 +14,10 @@ import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.Thinking
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.TimelineItem
+import dev.usetroupe.android.feature.chat.work.TurnActivityItem
+import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
+import dev.usetroupe.android.feature.chat.work.agentText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -64,7 +68,10 @@ class ChatTranscriptMappingTest {
 
         val firstWords = map(justSent.copy(items = justSent.items + reply(4, "I'll start with", streaming = true)))
         assertNull(firstWords.thinking)
-        assertEquals("I'll start with", (firstWords.rows.last() as TranscriptRow.Assistant).markdown)
+        // While the turn runs its reply streams inside the turn's live activity, not as a reply row.
+        val live = ((firstWords.rows.last() as TranscriptRow.AgentWork).work as WorkTranscriptItem).item as TurnActivityItem
+        assertTrue(live.active)
+        assertEquals(listOf("I'll start with"), live.items.filterIsInstance<TimelineItem.Message>().map { agentText(it.message) })
 
         val firstStep = map(
             justSent.copy(
