@@ -100,7 +100,7 @@ pub(super) fn folder_label() -> &'static str {
 
 /// Desktop file-manager actions exist only when the explorer's local-host gate offers them.
 pub(super) fn folder_actions_offered(s: &State) -> bool {
-    crate::explorer_host::openers_offered(true, s.host_is_local())
+    crate::explorer_host::local_openers_offered(s)
 }
 
 /// Open `path` in a Code editor tab, leaving Crew mode as the file-link rows do.
