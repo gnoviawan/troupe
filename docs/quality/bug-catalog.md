@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 62, tested 20, todo 778.
+Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo 777.
 
 ## Rows
 
@@ -281,7 +281,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 20, todo
 | `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | partial | project roots are stored in their plain spelling when one names the same folder (tested). Lenient registry load of old roots: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
 | `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | tested | Rune normalize_path keeps a relative path relative and an absolute one absolute, and is idempotent. Counterexample found: a relative path resolving to its own folder becomes / in both clients (#3051) | `normalizing_keeps_a_path_relative_or_absolute`, `normalizing_is_idempotent` in `apps/rune/crates/model/src/workspace/ids_props_tests.rs` | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
-| `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
+| `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | tested | For any body length (empty, around one to three chunk sizes, anywhere below four), the /fs/raw body streams exactly its bytes in full chunks with a non-empty last one, every poll after the end answers None instead of panicking, and the read slot is freed once the last chunk is out or as soon as the body is dropped part-way (tested in a harness of the production code and in CI) | `the_body_streams_its_bytes_then_stays_ended`, `a_body_dropped_part_way_frees_its_slot` in `src-tauri/src/web/fs_api/media_raw_body_props_tests.rs` | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
 | `8f3e5325c` | 2026-11-25 | #2117 | landing | skipped | landing (out of scope) |  |  | fix(landing): keep the tab icon visible and serve favicon.ico (#2117) |
 | `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | partial | `value_references_var` reports a variable exactly when expansion substitutes it (tested). Refreshing PATH on the spawn path in `resolve.rs`: P1.4 | `a_reference_is_reported_exactly_when_expansion_substitutes_it` in `src-tauri/src/pty/env_expand/props_tests.rs` | fix(pty): expand $VAR references in project env against the process env (#2010) |
 | `1ff16c8fe` | 2026-11-25 | #2105 | rune | in scope | todo |  |  | fix(rune): time-limit cancel-then-switch and close the R6f review lows (R6f follow-up) (#2105) |
