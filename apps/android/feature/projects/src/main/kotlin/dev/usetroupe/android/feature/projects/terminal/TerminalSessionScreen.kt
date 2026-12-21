@@ -52,6 +52,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -112,6 +113,7 @@ internal fun TerminalSessionContent(
 ) {
     val colors = TroupeTheme.colors
     val context = LocalContext.current
+    val hostView = LocalView.current
     val events by rememberUpdatedState(onEvent)
     val latest by rememberUpdatedState(state)
     val palette = remember(colors) { TerminalPalette.from(colors) }
@@ -210,8 +212,9 @@ internal fun TerminalSessionContent(
                     AndroidView(
                         factory = { ctx -> TerminalInputView(ctx).also { input.view = it } },
                         update = { it.sink = sink },
+                        // Exiting, turning view-only or leaving the screen: the keyboard goes too.
                         onRelease = {
-                            it.hideKeyboard()
+                            it.hideKeyboard(hostView)
                             it.sink = null
                             input.view = null
                             inputFocused = false

@@ -9,7 +9,7 @@
 #   runs, long before the sleep could end on its own);
 # - terminal-flood (`seq 1 40000` reaches its last line; gfxinfo-flood.txt and perf.jsonl in the
 #   logs artifact hold the frame stats from the command to the last line);
-# - terminal-exited (`exit` ends the shell with code 0: Exited and Restart),
+# - terminal-exited (`exit` ends the shell with code 0: Exited and Restart, keyboard closed),
 #   terminal-list-after (back returns to the list, which still lists Terminal 1).
 # The review videos (U07b-review.mp4 up to Ctrl-C, U07b-review-exit.mp4 from exit to the list,
 # in the logs artifact) leave out the flood: screenrecord encodes on the emulator's CPU and would
@@ -107,6 +107,12 @@ appId: ${APP_ID}
     timeout: 30000
 - assertVisible: "(?s).*Exited.*"
 - assertNotVisible: "(?s).*Exited · code.*"
+# Nothing is left to type into, so the keyboard closes with the shell. Left open, its own back
+# button would also answer to "Back" below.
+- extendedWaitUntil:
+    notVisible:
+      id: "android:id/input_method_nav_back"
+    timeout: 10000
 - takeScreenshot: terminal-exited
 
 - tapOn: "Back"

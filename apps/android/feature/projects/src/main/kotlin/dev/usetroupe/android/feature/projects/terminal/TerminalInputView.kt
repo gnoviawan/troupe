@@ -81,8 +81,12 @@ internal class TerminalInputView(context: Context) : View(context) {
         post { context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) }
     }
 
-    fun hideKeyboard() {
-        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0)
+    /**
+     * Hides the soft keyboard through [host]'s window. Compose releases this view after detaching
+     * it, and a detached view has no window token, so hiding through its own token does nothing.
+     */
+    fun hideKeyboard(host: View) {
+        context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(host.windowToken, 0)
         clearFocus()
     }
 
