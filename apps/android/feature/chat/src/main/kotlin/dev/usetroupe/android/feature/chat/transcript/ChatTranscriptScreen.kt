@@ -56,7 +56,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.TableToolbar
  * fullscreen table, the long-press actions sheet, select-text mode.
  *
  * @param agentWork draws a [TranscriptRow.AgentWork] row (the agent-work unit owns it)
- * @param composer the dock under the transcript (the composer unit owns it)
+ * @param composer the dock under the transcript (the composer unit owns it); a failed or gone
+ *   chat has none ([showsComposer])
  */
 @Composable
 fun ChatTranscriptScreen(
@@ -98,15 +99,16 @@ fun ChatTranscriptScreen(
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (state.phase != ChatPhase.Ready) {
-                        ChatPhaseScreen(state.phase, onEvent)
+                        ChatPhaseScreen(state.phase, onEvent, hostName = state.hostName, newChatDraft = state.newChatDraft)
                     } else {
                         // The row lambda captures only what rows draw with, not the whole state: a new
                         // state (every transcript update) keeps the same lambda, so rows that did not
                         // change skip.
                         val notesEnabled = state.notesEnabled
                         val filePathLinks = state.filePathLinks
+                        val editEnabled = state.editEnabled
                         TimelineStage(
-                            empty = state.rows.isEmpty() && !state.runningIndicator,
+                            empty = state.rows.isEmpty() && !state.runningIndicator && state.thinking == null,
                             hero = { ChatEmptyState(state.hero) },
                             transcript = {
                                 TranscriptList(
@@ -118,6 +120,7 @@ fun ChatTranscriptScreen(
                                             selecting = row.key == selectingKey,
                                             notesEnabled = notesEnabled,
                                             filePathLinks = filePathLinks,
+                                            editEnabled = editEnabled,
                                             callbacks = callbacks,
                                             agentWork = agentWork,
                                         )
@@ -127,13 +130,14 @@ fun ChatTranscriptScreen(
                         )
                     }
                 }
-                composer()
+                if (state.phase.showsComposer) composer()
             }
 
             MessageActionsSheet(
                 row = sheetRow,
                 notesEnabled = state.notesEnabled,
                 editEnabled = state.editEnabled,
+                agent = state.agent,
                 onDismiss = { sheetRow = null },
                 onSelectText = { selectingKey = it.key },
                 onEvent = onEvent,
@@ -197,11 +201,12 @@ private fun TranscriptRowContent(
     selecting: Boolean,
     notesEnabled: Boolean,
     filePathLinks: Boolean,
+    editEnabled: Boolean,
     callbacks: MessageCallbacks,
     agentWork: @Composable (TranscriptRow.AgentWork) -> Unit,
 ) {
     when (row) {
-        is TranscriptRow.User -> UserMessage(row, selecting, notesEnabled, callbacks)
+        is TranscriptRow.User -> UserMessage(row, selecting, notesEnabled, editEnabled, callbacks)
         is TranscriptRow.Assistant -> AssistantMessage(row, selecting, notesEnabled, filePathLinks, callbacks)
         is TranscriptRow.AgentSwitch -> AgentSwitchSeparator(row)
         is TranscriptRow.AgentReloaded -> AgentReloadedDivider()
