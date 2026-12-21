@@ -215,6 +215,8 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
     val model = pickerSheet(picker)
     AgentTiles(model.agents, picker.enabled, onEvent)
     model.hint?.let { AgentHintRow(it) }
+    // An agent that cannot start has no default model to promise; its hint says what to do.
+    if (model.hint != null && picker.models == ModelListState.UntilStart) return
     SectionLabel("Model")
     if (model.showSearch) {
         SheetSearchField(

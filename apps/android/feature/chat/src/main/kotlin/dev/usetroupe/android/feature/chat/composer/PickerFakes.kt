@@ -60,19 +60,24 @@ object PickerFakes {
         LauncherRecentChat("c2", "Write the release notes", "Gemini CLI", geminiLogo, RecentStatus.Done, time = "6:02 PM"),
     )
 
-    /** `c-new-chat`: two recent chats, a typed draft, the project chip with its workspace and branch. */
+    /**
+     * `c-new-chat`: two recent chats, a typed draft and the project chip. No workspace or branch:
+     * the host sends neither to this client, so the live launcher has none either.
+     */
     val newChat = LauncherUiState(
         projectName = "troupe-web",
         picker = beforeStart,
         draft = ComposerDraft("Add a retry to the upload client when the network drops for a moment"),
-        workspace = LauncherWorkspace(disabledReasons = mapOf(WorkspaceMode.Existing to "No worktrees yet")),
         projects = listOf(LauncherProject("p1", "troupe-web"), LauncherProject("p2", "billing-api")),
         projectId = "p1",
         recent = recent,
     )
 
-    /** `c-agent-picker`: the sheet with models and settings, as a chat on Claude Code shows it. */
-    val agentPicker = newChat.copy(picker = chat.copy(sheetOpen = true))
+    /**
+     * `c-agent-picker`: the sheet with models and settings. Only a running chat has them, so this
+     * is the chat composer's sheet, not New chat's.
+     */
+    val agentPicker = ComposerUiState(picker = chat.copy(sheetOpen = true))
 
     /** New chat's own sheet before Send: the agents, and the default model note. */
     val agentPickerBeforeStart = newChat.copy(picker = beforeStart.copy(sheetOpen = true))
@@ -90,7 +95,7 @@ object PickerFakes {
     )
 
     /** Bypass tapped: the sheet asks before it is applied. */
-    val agentPickerConfirm = newChat.copy(
+    val agentPickerConfirm = agentPicker.copy(
         picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions"))),
     )
 }

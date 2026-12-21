@@ -38,21 +38,24 @@ class PickerScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
+    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true) =
+        capture(name, dark) { ComposerScreen(state, onEvent = {}) }
+
     @Test fun newChat() = launcher("c-new-chat", PickerFakes.newChat)
 
     @Test fun newChatLight() = launcher("c-new-chat-light", PickerFakes.newChat, dark = false)
 
     @Test fun newChatNoRecents() = launcher("c-new-chat-empty", PickerFakes.newChat.copy(recent = emptyList(), draft = ComposerDraft()))
 
-    @Test fun agentPicker() = launcher("c-agent-picker", PickerFakes.agentPicker)
+    @Test fun agentPicker() = composer("c-agent-picker", PickerFakes.agentPicker)
 
-    @Test fun agentPickerLight() = launcher("c-agent-picker-light", PickerFakes.agentPicker, dark = false)
+    @Test fun agentPickerLight() = composer("c-agent-picker-light", PickerFakes.agentPicker, dark = false)
 
     @Test fun agentPickerBeforeStart() = launcher("c-agent-picker-before-start", PickerFakes.agentPickerBeforeStart)
 
     @Test fun agentPickerInstall() = launcher("c-agent-picker-install", PickerFakes.agentPickerInstall)
 
-    @Test fun agentPickerConfirm() = launcher("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
+    @Test fun agentPickerConfirm() = composer("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
 
     @Test fun modelChip() = capture("model-chip", dark = true) {
         Box(Modifier.padding(16.dp)) { ModelPill(PickerFakes.chat, onClick = {}) }
