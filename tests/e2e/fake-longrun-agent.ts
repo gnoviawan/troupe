@@ -97,6 +97,12 @@
  * With `[DOCK]` too, the dock content goes out first (the Android dead-ui flow
  * opens a changed file's diff and a subagent from the same turn).
  *
+ * `[COMMANDS]` (Android composer menus suite): the agent lists its slash
+ * commands with one ACP `available_commands_update` (review, compact, init;
+ * init takes an input hint), streams one chunk `Commands listed.` and ends the
+ * turn at once. The host relays it as `commands_update` and keeps the list on
+ * the session, so the composer's `/` menu shows them.
+ *
  * `[BG_TAIL:<seconds>]` with `[SUBAGENTS]`: the RFD subagent form (Claude
  * 0.90+), sent whether or not the host advertised the capability (the host
  * routes subagent updates from any agent). Each subagent is announced with
@@ -586,6 +592,25 @@ function pushDock(sessionId: string): void {
       }
     })
   })
+}
+
+/** `[COMMANDS]`: the agent's slash commands, then the turn ends. */
+function replyCommandsTurn(id: number | string | undefined, sessionId: string): void {
+  const update = (body: JsonValue): void => notify('session/update', { sessionId, update: body })
+  update({
+    sessionUpdate: 'available_commands_update',
+    availableCommands: [
+      { name: 'review', description: 'Review the changes so far' },
+      { name: 'compact', description: 'Shorten the chat to save context' },
+      {
+        name: 'init',
+        description: 'Write AGENTS.md for this project',
+        input: { hint: 'what to focus on' }
+      }
+    ]
+  })
+  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Commands listed.' } })
+  respond(id, { stopReason: 'end_turn' })
 }
 
 /** Per-session in-flight turns — concurrent sessions stream simultaneously. */
@@ -1330,6 +1355,10 @@ function handle(msg: JsonRpcMessage): void {
       const sessionId = String(p.sessionId ?? 'unknown')
       if (inFlightBySession.has(sessionId)) {
         respondError(id, -32000, 'turn already in progress for this session')
+        return
+      }
+      if (promptText(p.prompt).includes('[COMMANDS]')) {
+        replyCommandsTurn(id, sessionId)
         return
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
