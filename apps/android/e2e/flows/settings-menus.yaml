@@ -9,6 +9,7 @@ appId: ${APP_ID}
 - runScript:
     file: scripts/state.js
 - runFlow: common/open-settings.yaml
+- startRecording: U06-review
 - tapOn: "Light"
 - waitForAnimationToEnd
 - takeScreenshot: menus-theme-light
@@ -67,3 +68,4 @@ appId: ${APP_ID}
     visible: "(?s).*/review.*"
     timeout: 30000
 - takeScreenshot: menus-sent
+- stopRecording
