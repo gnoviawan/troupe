@@ -518,8 +518,9 @@ fn choice_card(t: &'static Tokens, key: &str, title: El, chosen: bool, disabled:
     if chosen {
         card = card.fill(c.foreground.alpha(0.03));
     }
+    // Not `disabled`: Rune gates presses under a disabled ancestor, and a blocked card's Change link must still work.
     if disabled {
-        card = card.disabled(true);
+        card = card.aria_disabled(true);
     }
     card
 }
