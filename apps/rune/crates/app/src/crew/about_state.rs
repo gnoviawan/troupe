@@ -290,6 +290,10 @@ impl State {
     }
 
     fn role_write_conflicted(&self, id: &str, text: &str) -> bool {
+        // An empty role map before the first watch is unknown host state, not a conflict.
+        if !self.crew.loaded {
+            return false;
+        }
         let opened = if self.crew_ui.role.member.as_deref() == Some(id) {
             Some(self.crew_ui.role.opened.as_str())
         } else {
@@ -338,12 +342,22 @@ impl State {
         if self.crew_ui.role.locked
             || self.crew_ui.role.edit.text == self.crew_ui.role.opened
             || self.crew.read_only
-            || self.about_role_conflict()
         {
             return;
         }
         let role = self.crew_ui.role.edit.text.clone();
         if self.crew_ui.role.sending.as_ref() == Some(&(id.clone(), role.clone())) {
+            return;
+        }
+        // A reconnect clears the member rows before their fresh watch answers. A blur while
+        // that watch is still loading cannot judge conflicts or build the full-member upsert,
+        // so keep the save intent instead of dropping it with the hidden editor.
+        if !self.crew.loaded {
+            self.crew_ui.role.queued = Some((id, role));
+            self.crew_ui.role.flush_queued_after_watch = true;
+            return;
+        }
+        if self.about_role_conflict() {
             return;
         }
         if self.crew_ui.mutation_pending {
@@ -354,7 +368,13 @@ impl State {
     }
 
     fn send_about_role(&mut self, id: String, role: String) {
-        let Some(member) = self.crew.members.iter().find(|m| m.id == id) else { return };
+        let Some(member) = self.crew.members.iter().find(|m| m.id == id) else {
+            if !self.crew.loaded {
+                self.crew_ui.role.queued = Some((id, role));
+                self.crew_ui.role.flush_queued_after_watch = true;
+            }
+            return;
+        };
         let value = crew::member_json(member);
         self.crew_ui.role.sending = Some((id.clone(), role.clone()));
         self.crew_ui.mutation_pending = true;

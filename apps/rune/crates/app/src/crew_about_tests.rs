@@ -192,6 +192,34 @@ fn a_reconnect_requeues_an_unanswered_role_save_for_the_fresh_watch() {
 }
 
 #[test]
+fn a_dirty_role_blurred_while_the_fresh_watch_loads_still_saves() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("A draft typed before the link dropped.");
+    s.crew_about_tick(Some("crew-about-role"));
+
+    let host = s.host_switcher.active_host_id.clone();
+    s.crew.host = Some(host);
+    s.begin();
+    s.crew_about_tick(None);
+    assert!(upserts(&s).is_empty(), "the member row is not back yet, so nothing goes on the wire");
+    assert_eq!(
+        s.crew_ui.role.queued.as_ref().map(|(id, _)| id.as_str()),
+        Some("mia"),
+        "the blur queues its save for the fresh Crew view"
+    );
+
+    s.crew_watched(json!({
+        "members": [
+            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"}
+        ],
+        "roles":{"mia":"Help customers. Ask before sending replies."}
+    }));
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 1, "the fresh Crew view releases the blur's save");
+    assert_eq!(sent[0]["role"], json!("A draft typed before the link dropped."));
+}
+
+#[test]
 fn a_pristine_role_never_writes() {
     let mut s = about();
     s.crew_about_tick(Some("crew-about-role"));
