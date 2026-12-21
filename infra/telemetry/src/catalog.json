@@ -1,0 +1,9 @@
+{
+  "daily_ping": {
+    "version": "semver",
+    "os": ["linux", "macos", "windows"],
+    "arch": ["x86_64", "aarch64"],
+    "channel": ["stable", "nightly", "dev"],
+    "surface": ["desktop", "server"]
+  }
+}
