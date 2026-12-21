@@ -29,20 +29,23 @@ pub struct MemoryView {
 }
 
 fn note(line: &str) -> MemoryNote {
-    if let Some((text, marker)) = line.strip_prefix("- ").and_then(|s| s.rsplit_once(" <!-- crew-note:")) {
-        if let Some((id, added)) = marker.strip_suffix(" -->").and_then(|s| s.split_once(" added:")) {
-            if !id.is_empty() && !id.chars().any(char::is_whitespace) {
-                if let Ok(added_at) = added.parse() {
-                    return MemoryNote { id: id.into(), text: text.into(), added_at: Some(added_at) };
-                }
-            }
+    fn marked(line: &str) -> Option<MemoryNote> {
+        let (text, marker) = line.strip_prefix("- ")?.rsplit_once(" <!-- crew-note:")?;
+        let (id, added) = marker.strip_suffix(" -->")?.split_once(" added:")?;
+        if id.is_empty() || id.chars().any(char::is_whitespace) {
+            return None;
         }
+        Some(MemoryNote {
+            id: id.into(),
+            text: text.into(),
+            added_at: Some(added.parse().ok()?),
+        })
     }
-    MemoryNote {
+    marked(line).unwrap_or_else(|| MemoryNote {
         id: format!("line-{:x}", Sha256::digest(line.as_bytes())),
         text: line.into(),
         added_at: None,
-    }
+    })
 }
 
 fn view(contents: &RoleText) -> MemoryView {

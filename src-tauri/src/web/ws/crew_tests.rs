@@ -45,3 +45,24 @@ fn the_payloads_parse_with_only_their_required_fields() {
     let resume: SetPausedPayload = serde_json::from_value(json!({ "pausedUntil": null })).unwrap();
     assert_eq!(resume.paused_until, None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upsert_changes_the_member_chats_saved_apps() {
+    use crate::acp::claude_limit::real_loop_tests::Host;
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("ws-apps-memory-test");
+    store.upsert_member(member.clone(), None).unwrap();
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = crate::crew::chat::open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();
+    member.mcp_servers = vec!["registry-id-only".into()];
+    let reply = handle_crew_member_upsert("apps-update".into(), &json!({"member": member}), &host.acp).await;
+    assert!(reply.ok);
+    assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(vec!["registry-id-only".into()]));
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}

@@ -20,7 +20,7 @@ use agent_client_protocol::schema::v1::SessionConfigOption;
 
 use super::model::{CrewError, CrewMember, MemberId};
 use super::store::CrewStore;
-use crate::acp::chat_turn::{live_owner, open_host_chat, OpenChatError, OpenedChat};
+use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
 use crate::acp::claude_agent::LaunchChat;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::manager::SessionCreationContext;
@@ -115,7 +115,7 @@ pub async fn open_member_chat(
             CrewError::Io(format!("the home of {id} could not be made ready: {error}"))
         })?;
     let cwd = crate::path_validation::strip_verbatim_prefix(&home.to_string_lossy()).into_owned();
-    let OpenedChat { agent_id, created } = open_host_chat(
+    let OpenedChat { agent_id, created } = open_host_chat_resolving(
         acp,
         config,
         SpawnScope {
@@ -123,7 +123,7 @@ pub async fn open_member_chat(
             chat: LaunchChat::None,
         },
         cwd,
-        acp.mcp_servers_for_ids(&member.mcp_servers, None),
+        |agent| acp.mcp_servers_for_ids(&member.mcp_servers, Some(agent)),
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),

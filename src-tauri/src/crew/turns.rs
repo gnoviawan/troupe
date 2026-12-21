@@ -238,7 +238,12 @@ impl CrewStore {
             blocks.push(role_envelope(&admitted.member, &role.text));
         }
         if !memory.text.trim().is_empty() {
-            let safe = memory.text.replace("</troupe-memory>", "<\\/troupe-memory>");
+            let mut safe = memory.text.replace("</troupe-memory>", "<\\/troupe-memory>");
+            let mut end = safe.len().min(super::memory::MAX_MEMORY_BYTES);
+            while !safe.is_char_boundary(end) {
+                end -= 1;
+            }
+            safe.truncate(end);
             blocks.push(format!(
                 "<troupe-memory>\nThese are notes you saved earlier in MEMORY.md in your home folder. \
                  To remember something new, append one line there as: \
