@@ -38,8 +38,11 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.files.CommitScreen
+import dev.usetroupe.android.feature.chat.github.GithubChecksScreen
+import dev.usetroupe.android.feature.chat.github.GithubItemScreen
 import dev.usetroupe.android.feature.chat.files.FileSearchScreen
 import dev.usetroupe.android.feature.chat.files.FileViewScreen
 import dev.usetroupe.android.feature.chat.files.HistoryScreen
@@ -79,6 +82,8 @@ import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.files.FilesScreen
+import dev.usetroupe.android.feature.projects.github.GithubHomeBody
+import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
 import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
@@ -94,6 +99,8 @@ import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.FilesNav
 import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubNav
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
@@ -107,6 +114,7 @@ import dev.usetroupe.android.ui.ShellNav
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The screen models the app shows; one of each per activity. */
@@ -117,6 +125,7 @@ class AppViewModels(
     val launcher: LauncherViewModel,
     val settings: SettingsViewModel,
     val files: FilesViewModel,
+    val github: GithubViewModel,
 )
 
 /**
@@ -260,6 +269,25 @@ fun TroupeApp(
             }
         }
         launch {
+            vms.github.nav.collect { nav ->
+                fun push(route: Route) {
+                    tabs = tabs.copy(current = Tab.GitHub).edit(Tab.GitHub) { BackStack.push(it, route) }
+                }
+                when (nav) {
+                    is GithubNav.OpenItem -> push(Route.GithubItem(nav.kind.wire, nav.number))
+                    is GithubNav.OpenChecks -> push(Route.GithubChecks(nav.number))
+                    GithubNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
+                    GithubNav.Back -> tabs = tabs.edit(Tab.GitHub, BackStack::pop)
+                    is GithubNav.Copy -> copy(context, nav.text)
+                    is GithubNav.OpenUrl -> onOpenUrl(nav.url)
+                    is GithubNav.HandOff -> {
+                        vms.launcher.open(nav.projectId, nav.draft)
+                        tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
+                    }
+                }
+            }
+        }
+        launch {
             vms.launcher.nav.collect { nav ->
                 val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
@@ -398,6 +426,8 @@ fun TroupeApp(
                                 is FileDiffEvent.Open -> edit { BackStack.replaceTop(it, route.copy(path = event.path)) }
                             }
                         }
+                        is Route.GithubItem -> GithubItemPane(vms.github, route)
+                        is Route.GithubChecks -> GithubChecksPane(vms.github, route.number)
                     }
                 }
             },
@@ -456,6 +486,7 @@ private fun TabRootPane(
             val files by vms.files.state.collectAsStateWithLifecycle()
             FilesScreen(state = files, project = shell.project, onEvent = vms.files::onEvent, tabBar = tabBar)
         }
+        Tab.GitHub -> GithubTabPane(vms.github, shell, tabBar)
         else -> StubTabScreen(tab = tab, state = shell, onEvent = onShell, tabBar = tabBar)
     }
 }
@@ -634,6 +665,48 @@ private fun DiffPane(chat: ChatViewModel, route: Route.Diff, onEvent: (FileDiffE
     val flow = remember(route) { chat.diff(route.path, route.subagentId) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
     FileDiffScreen(path = route.path, state = state, onEvent = onEvent)
+}
+
+/** The GitHub tab root; the setup card checks the login again every 15 s while it shows. */
+@Composable
+private fun GithubTabPane(github: GithubViewModel, shell: ShellUiState, tabBar: @Composable () -> Unit) {
+    LaunchedEffect(Unit) { github.open() }
+    val state by github.state.collectAsStateWithLifecycle()
+    val setup = state.body is GithubHomeBody.Setup
+    LaunchedEffect(setup) {
+        while (setup) {
+            delay(GITHUB_SETUP_POLL_MS)
+            github.poll()
+        }
+    }
+    GithubHomeScreen(state = state, project = shell.project, onEvent = github::onEvent, tabBar = tabBar)
+}
+
+private const val GITHUB_SETUP_POLL_MS = 15_000L
+
+@Composable
+private fun GithubItemPane(github: GithubViewModel, route: Route.GithubItem) {
+    val kind = if (route.kind == GithubItemKind.Pr.wire) GithubItemKind.Pr else GithubItemKind.Issue
+    val flow = remember(route) { github.item(kind, route.number) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    GithubItemScreen(s, { github.onItem(kind, route.number, it) })
+}
+
+@Composable
+private fun GithubChecksPane(github: GithubViewModel, number: Long) {
+    val flow = remember(number) { github.checks(number) }
+    val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val s = state
+    if (s == null) {
+        Blank()
+        return
+    }
+    GithubChecksScreen(s, { github.onChecks(number, it) })
 }
 
 /** A file of the Files tab in the viewer and editor; back while editing asks the editor first. */

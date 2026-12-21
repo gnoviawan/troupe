@@ -1,15 +1,9 @@
 package dev.usetroupe.android.core.data.workspace
 
-import dev.usetroupe.android.core.net.ws.HttpOutcome
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -42,35 +36,28 @@ sealed interface BugReportOutcome {
  * `POST /log/report-bug` (`src-tauri/src/web/router/mod.rs:296-297`, `web/diagnostics_api.rs`),
  * both answering `IpcBody<T>`, as the web client's `lib/bug-report-api.ts` calls them.
  */
-class BugReportApi(private val http: WorkspaceHttp) {
+class BugReportApi(http: WorkspaceHttp) {
+    private val ipc = IpcClient(http)
+
     /** Null when the computer cannot give its diagnostics to this phone. */
     suspend fun collect(): BugReportContext? =
-        data(http.post("/log/diagnostics", "{}"), BugReportContext.serializer())
+        ipc.post("/log/diagnostics", JsonObject(emptyMap()), BugReportContext.serializer()) { it }.valueOrNull()
 
     suspend fun submit(title: String, body: String): BugReportOutcome {
         val request = buildJsonObject {
             put("title", title)
             put("body", body)
         }
-        val result = data(http.post("/log/report-bug", request.toString()), SubmitDto.serializer())
+        val result = ipc.post("/log/report-bug", request, SubmitDto.serializer()) { it }.valueOrNull()
             ?: return BugReportOutcome.NotFiled(null)
         val url = result.issueUrl
         return if (result.kind == "submitted" && url != null) BugReportOutcome.Submitted(url) else BugReportOutcome.NotFiled(result.reason)
     }
 
-    private fun <D> data(outcome: HttpOutcome, serializer: KSerializer<D>): D? {
-        val body = (outcome as? HttpOutcome.Response)?.body ?: return null
-        val obj = runCatching { JSON.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
-        if (obj["success"]?.jsonPrimitive?.booleanOrNull != true) return null
-        return runCatching { JSON.decodeFromJsonElement(serializer, obj["data"] ?: JsonNull) }.getOrNull()
-    }
+    private fun <T> WorkspaceResult<T>.valueOrNull(): T? = (this as? WorkspaceResult.Ok)?.value
 
     @Serializable
     private data class SubmitDto(val kind: String, val issueUrl: String? = null, val reason: String? = null)
-
-    private companion object {
-        val JSON = Json { ignoreUnknownKeys = true }
-    }
 }
 
 /** This phone's part of a report, which the computer cannot know. */

@@ -25,6 +25,7 @@ import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
 import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
+                    github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm

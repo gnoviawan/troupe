@@ -24,6 +24,8 @@ import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.data.github.GithubApi
+import dev.usetroupe.android.core.data.github.HttpGithubApi
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
@@ -53,6 +55,9 @@ interface HostWorkspace {
 
     /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
     val files: WorkspaceApi
+
+    /** The computer's GitHub view of a checkout through its `gh` login, over the same `http.invoke`. */
+    val github: GithubApi
 
     fun selectProject(projectId: ProjectId?)
 
@@ -149,6 +154,7 @@ class DomainWorkspace(
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
     override val bugReports: BugReportApi = BugReportApi(http)
+    override val github: GithubApi = HttpGithubApi(http)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 

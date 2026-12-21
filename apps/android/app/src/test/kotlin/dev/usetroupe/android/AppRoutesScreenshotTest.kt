@@ -29,6 +29,7 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -76,6 +77,7 @@ class AppRoutesScreenshotTest {
                 workspace = sessions.workspace,
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
+            github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
         )
     }
 
