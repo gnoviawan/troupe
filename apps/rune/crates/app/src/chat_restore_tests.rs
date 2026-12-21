@@ -552,7 +552,8 @@ fn a_switched_chat_follows_live_only_from_its_whole_history() {
         .collect();
     let tail = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "continuedFrom": "chat-0" }, "messages": messages });
     let full = reads(&rt.state, WsRequestType::GetSessionPayload).len();
-    answer(&mut rt, read_of(&rt.state, "chat-1").expect("the tail read"), &Ok(Some(tail)));
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
     assert_eq!(reads(&rt.state, WsRequestType::GetSessionPayload).len(), full + 1, "the cut tail reads the whole history");
     assert_eq!(subscribes(&rt.state), before, "nothing follows before the whole history installs");
     assert!(!rt.state.session.chat.loaded.contains("chat-1"));
@@ -571,7 +572,8 @@ fn follow_cursors(metadata: Value, messages: Value, connected: bool) -> (Runtime
     });
     let before = rt.state.session.sync.sent.len();
     let tail = json!({ "metadata": metadata, "messages": messages });
-    answer(&mut rt, read_of(&rt.state, "chat-1").expect("the tail read"), &Ok(Some(tail)));
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
     let cursors = rt.state.session.sync.sent[before..]
         .iter()
         .filter_map(|c| match c {
