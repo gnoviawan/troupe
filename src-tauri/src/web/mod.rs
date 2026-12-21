@@ -199,7 +199,9 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
 ///
 /// Remote access controls ([`listeners_api`]) are attached to every standalone
-/// server without starting a listener; they stop before the agents do.
+/// server without starting a listener; they stop before the agents do. A
+/// server the desktop app did not launch also keeps its Troupe Connect address
+/// up ([`listeners_api::connect_tunnel`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -215,7 +217,7 @@ pub async fn serve(
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
-    _remote_listeners: bool,
+    desktop_host: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let remote_policy = host_policy::load_at_startup();
     if remote_policy.forces_view_only() && cfg.allow_remote_writes {
@@ -245,7 +247,7 @@ pub async fn serve(
         }
         cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
     }
-    {
+    let connect_tunnel_keeper = {
         let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
             acp: Arc::clone(&acp),
             pty: Arc::clone(&pty),
@@ -260,8 +262,12 @@ pub async fn serve(
             rune_client: cfg.rune_client.clone(),
         }));
         ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        let keeper = (!desktop_host).then(|| {
+            listeners_api::connect_tunnel::spawn(&listeners, listeners_api::connect_tunnel::CHECK_EVERY)
+        });
         ws_relay.set_pairing_route_provider(Some(listeners));
-    }
+        keeper
+    };
     let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
     // `lib.rs` — see the module doc for why this is NOT in `serve_router`).
@@ -389,6 +395,9 @@ pub async fn serve(
     let serve_result = handle.await;
 
     // The remote listeners drain their sockets before the agents stop.
+    if let Some(keeper) = connect_tunnel_keeper {
+        keeper.abort();
+    }
     if let Some(listeners) = listeners_relay.listeners() {
         listeners.stop_all().await;
         listeners_relay.set_listeners(None);

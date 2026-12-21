@@ -917,7 +917,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.session.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
     crate::chat_diagrams::layer(s, t, layer);
-    crate::chat_lightbox::layer(s, t, layer);
+    crate::chat_lightbox::layer(s, t, phone, layer);
     table_download_menu(s, t, layer);
     mermaid_download_menu(s, t, layer);
     link_confirm(s, t, layer);

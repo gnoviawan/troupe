@@ -36,9 +36,12 @@ use crate::web::project_registry::ProjectRegistry;
 
 #[path = "connect_relay_budget.rs"]
 mod budget;
+#[path = "connect_relay_http.rs"]
+mod relayed_http;
 #[path = "connect_relay_ws.rs"]
 mod ws;
 
+use relayed_http::{evaluate_http_gate, forward_local_http};
 use ws::connect_ws;
 
 use budget::{
@@ -56,6 +59,21 @@ const PENDING_UNLINK_RETRY: Duration = Duration::from_secs(60);
 /// Heartbeat spacing while Connect has forgotten this host: a relink, not a
 /// retry, is what fixes it, so the beats only notice a restored record.
 const LINK_LOST_RETRY_SECS: &[u64] = &[30, 60, 120, 300, 600];
+
+/// How the host proves its relay socket still reaches Connect. A socket Connect
+/// lost without closing the TCP connection never errors on read, so the host
+/// pings it and drops it once Connect has sent nothing for `idle_timeout`.
+#[derive(Clone, Copy)]
+pub(crate) struct RelayKeepalive {
+    pub(crate) ping_every: Duration,
+    pub(crate) idle_timeout: Duration,
+}
+
+/// Three missed Pongs end the session.
+const RELAY_KEEPALIVE: RelayKeepalive = RelayKeepalive {
+    ping_every: crate::web::keepalive::PING_INTERVAL,
+    idle_timeout: Duration::from_secs(60),
+};
 
 pub(crate) fn link_lost_retry_delay(failed_beats: u32) -> Duration {
     let idx = (failed_beats.max(1) as usize - 1).min(LINK_LOST_RETRY_SECS.len() - 1);
@@ -166,6 +184,15 @@ impl ConnectDaemonLease {
         local_addr: SocketAddr,
         registry: Arc<ProjectRegistry>,
     ) -> Self {
+        Self::start_with(state_dir, local_addr, registry, RELAY_KEEPALIVE)
+    }
+
+    pub(crate) fn start_with(
+        state_dir: &Path,
+        local_addr: SocketAddr,
+        registry: Arc<ProjectRegistry>,
+        keepalive: RelayKeepalive,
+    ) -> Self {
         let id = NEXT_LEASE_ID.fetch_add(1, Ordering::Relaxed);
         if state_dir.as_os_str().is_empty() {
             return Self { key: None, id };
@@ -183,7 +210,7 @@ impl ConnectDaemonLease {
         let (port_tx, port_rx) = tokio::sync::watch::channel(local_addr.port());
         let dir_for_task = key.clone();
         let join = tokio::spawn(async move {
-            run_daemon_loop(dir_for_task, port_rx, registry, stop_rx).await;
+            run_daemon_loop(dir_for_task, port_rx, registry, stop_rx, keepalive).await;
         });
         daemons.insert(
             key.clone(),
@@ -271,6 +298,7 @@ async fn run_daemon_loop(
     mut port_rx: tokio::sync::watch::Receiver<u16>,
     registry: Arc<ProjectRegistry>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    keepalive: RelayKeepalive,
 ) {
     let rt = runtime_for_dir(&state_dir);
     let mut wake_rx = rt.wake.subscribe();
@@ -380,7 +408,7 @@ async fn run_daemon_loop(
 
         let local_port = *port_rx.borrow_and_update();
         let session_fp = LinkFingerprint::from_cfg(&cfg);
-        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry);
+        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry, keepalive);
         tokio::pin!(session_fut);
         let outcome = loop {
             tokio::select! {
@@ -399,11 +427,26 @@ async fn run_daemon_loop(
                 outcome = &mut session_fut => break Some(outcome),
             }
         };
-        rt.relay_connected.store(false, Ordering::Relaxed);
+        let was_connected = rt.relay_connected.swap(false, Ordering::Relaxed);
         match outcome {
             None => break,
-            Some(Ok(RelayExit::ConfigChanged)) => continue,
-            Some(Ok(RelayExit::Closed)) => {}
+            Some(Ok(RelayExit::ConfigChanged)) => {
+                log::info!("Troupe Connect link changed; reconnecting the relay");
+                continue;
+            }
+            Some(Ok(RelayExit::Closed)) => {
+                log::warn!(
+                    "Troupe Connect closed the relay; reconnecting in {}s",
+                    RECONNECT_BACKOFF.as_secs()
+                );
+            }
+            Some(Err(err)) if was_connected => {
+                log::warn!(
+                    "Troupe Connect relay lost: {err}; reconnecting in {}s",
+                    RECONNECT_BACKOFF.as_secs()
+                );
+                *rt.last_error.lock() = Some(err);
+            }
             Some(Err(err)) => record_relay_error(&state_dir, err),
         }
         tokio::select! {
@@ -424,29 +467,12 @@ fn to_ws_origin(http_origin: &str) -> Result<String, String> {
     }
 }
 
-#[derive(Clone, Copy)]
-enum HttpGate {
-    Allow,
-    E2eeOnly,
-    Unavailable,
-}
-
-fn evaluate_http_gate(state_dir: &Path, path: &str) -> HttpGate {
-    if path == "/health" {
-        return HttpGate::Allow;
-    }
-    match ConnectConfigFile::load(state_dir) {
-        Ok(Some(c)) if c.linked && !c.e2ee_only => HttpGate::Allow,
-        Ok(Some(c)) if c.e2ee_only => HttpGate::E2eeOnly,
-        _ => HttpGate::Unavailable,
-    }
-}
-
 async fn run_relay_session(
     state_dir: &Path,
     cfg: &ConnectConfigFile,
     local_port: u16,
     registry: &Arc<ProjectRegistry>,
+    keepalive: RelayKeepalive,
 ) -> Result<RelayExit, String> {
     let initial_fp = LinkFingerprint::from_cfg(cfg);
     let host = HostIdentity::load_or_create(
@@ -467,7 +493,7 @@ async fn run_relay_session(
     let rt = runtime_for_dir(state_dir);
     rt.relay_connected.store(true, Ordering::Relaxed);
     *rt.last_error.lock() = None;
-    log::info!("Troupe Connect outbound E2EE relay connected");
+    log::info!("Troupe Connect relay connected");
 
     let (mut relay_sink, mut relay_stream) = ws.split();
     let (outbox, mut out_rx) = RelayOutbox::new(RELAY_OUT_BUDGET_BYTES, OUT_ENQUEUE_TIMEOUT);
@@ -488,8 +514,29 @@ async fn run_relay_session(
     let mut cli_poll = tokio::time::interval_at(start_poll, CLI_POLL_INTERVAL);
     cli_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let mut ping = tokio::time::interval_at(
+        tokio::time::Instant::now() + keepalive.ping_every,
+        keepalive.ping_every,
+    );
+    ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let silence = tokio::time::sleep(keepalive.idle_timeout);
+    tokio::pin!(silence);
+
     loop {
         tokio::select! {
+            () = &mut silence => {
+                return Err(format!(
+                    "no frame from Troupe Connect for {:?}; relay socket presumed dead",
+                    keepalive.idle_timeout
+                ));
+            }
+            _ = ping.tick() => {
+                let payload = crate::web::keepalive::PING_PAYLOAD.to_vec();
+                let sent = tokio::time::timeout(RELAY_WRITE_TIMEOUT, relay_sink.send(WsMessage::Ping(payload.into()))).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    return Err("relay socket ping failed or timed out".into());
+                }
+            }
             _ = hb_ticker.tick() => {
                 if hb_task.0.as_ref().is_none_or(JoinHandle::is_finished) {
                     let (dir_hb, reg_hb) = (state_dir.to_path_buf(), Arc::clone(registry));
@@ -518,6 +565,7 @@ async fn run_relay_session(
                 let Some(Ok(msg)) = incoming else {
                     return Err("relay socket closed".into());
                 };
+                silence.as_mut().reset(tokio::time::Instant::now() + keepalive.idle_timeout);
                 match msg {
                     WsMessage::Text(text) => {
                         let Ok(frame) = serde_json::from_str::<ControlFrame>(&text) else { continue };
@@ -730,113 +778,6 @@ async fn run_e2ee_ws_channel(
         }
     }
     send_ws_close(&to_relay_tx, channel_id).await;
-}
-
-fn json_http_res(req_id: String, status: u16, body: &[u8]) -> ControlFrame {
-    let mut headers = HashMap::new();
-    headers.insert("content-type".into(), "application/json".into());
-    ControlFrame::HttpRes {
-        req_id,
-        status,
-        headers,
-        body_b64: B64.encode(body),
-    }
-}
-
-fn empty_http_res(req_id: String, status: u16) -> ControlFrame {
-    ControlFrame::HttpRes {
-        req_id,
-        status,
-        headers: HashMap::new(),
-        body_b64: String::new(),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn forward_local_http(
-    client: &reqwest::Client,
-    local_port: u16,
-    gate: HttpGate,
-    req_id: String,
-    method: &str,
-    path: &str,
-    headers: HashMap<String, String>,
-    body_b64: &str,
-) -> ControlFrame {
-    match gate {
-        HttpGate::Allow => {}
-        HttpGate::E2eeOnly => {
-            return json_http_res(
-                req_id,
-                403,
-                br#"{"success":false,"code":"E2EE_ONLY","error":"End-to-end encrypted relay mode is enabled on this host"}"#,
-            );
-        }
-        HttpGate::Unavailable => {
-            return json_http_res(
-                req_id,
-                503,
-                br#"{"success":false,"code":"E2EE_GATE_UNAVAILABLE","error":"Host Troupe Connect configuration is unavailable or unlinked"}"#,
-            );
-        }
-    }
-
-    let safe_path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
-    let target_url = format!("http://127.0.0.1:{local_port}{safe_path}");
-    let Ok(http_method) = reqwest::Method::from_bytes(method.as_bytes()) else {
-        return empty_http_res(req_id, 400);
-    };
-    let body_bytes = if body_b64.is_empty() {
-        Vec::new()
-    } else {
-        let Ok(decoded) = B64.decode(body_b64.as_bytes()) else {
-            return empty_http_res(req_id, 400);
-        };
-        decoded
-    };
-
-    let mut builder = client.request(http_method, &target_url);
-    for (k, v) in headers {
-        let lower = k.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "host" | "origin" | "connection" | "content-length" | "accept-encoding"
-                | "x-forwarded-for" | "x-real-ip" | "cf-connecting-ip"
-        ) {
-            continue;
-        }
-        builder = builder.header(k, v);
-    }
-    builder = builder.header("x-forwarded-for", RELAY_FORWARDED_IP);
-    if !body_bytes.is_empty() {
-        builder = builder.body(body_bytes);
-    }
-
-    match builder.send().await {
-        Ok(resp) => {
-            let status = resp.status().as_u16();
-            let mut out_headers = HashMap::new();
-            for (k, v) in resp.headers() {
-                let lower = k.as_str().to_ascii_lowercase();
-                if matches!(lower.as_str(), "transfer-encoding" | "connection" | "content-length") {
-                    continue;
-                }
-                if let Ok(val) = v.to_str() {
-                    out_headers.insert(k.as_str().to_string(), val.to_string());
-                }
-            }
-            let Ok(bytes) = resp.bytes().await else {
-                return empty_http_res(req_id, 502);
-            };
-            ControlFrame::HttpRes {
-                req_id,
-                status,
-                headers: out_headers,
-                body_b64: B64.encode(&bytes),
-            }
-        }
-        Err(_) => empty_http_res(req_id, 502),
-    }
 }
 
 fn urlencoding_simple(s: &str) -> String {

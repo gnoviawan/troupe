@@ -1456,3 +1456,5 @@ pub fn split_claude_limit(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod props_tests;

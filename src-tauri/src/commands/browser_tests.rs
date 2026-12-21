@@ -247,3 +247,12 @@ fn set_tool_command_serializes_optional_ruler_axis() {
         json!({ "type": "set_tool", "tool": "comment" })
     );
 }
+
+#[test]
+fn set_host_drag_box_command_reaches_the_overlay_unchanged() {
+    use super::browser::BrowserAnnotationCommand;
+
+    let wire = json!({ "type": "set_host_drag_box", "on": true });
+    let command: BrowserAnnotationCommand = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(command).unwrap(), wire);
+}

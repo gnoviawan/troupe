@@ -366,7 +366,10 @@ fn phone_step(s: &State, t: &'static Tokens, phone: bool, name: &str) -> El {
             );
         }
         qr_row = qr_row.child(col().role("list").grow(1.0).min_w(0.0).gap(10.0).children(lines));
-        body = body.child(qr_row).child(waiting(t, "remote-access-setup-waiting", copy("setup.phone.waiting"), None));
+        body = body
+            .child(qr_row)
+            .child(waiting(t, "remote-access-setup-waiting", copy("setup.phone.waiting"), None))
+            .child(muted(t, fill("setup.phone.keepAwake", &[("name", name)])).key("remote-access-setup-keep-awake"));
     } else {
         body = body.child(
             col()

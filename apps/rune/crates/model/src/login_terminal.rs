@@ -4,8 +4,10 @@
 //! the login still runs, and its exit must still sign the agent in (issue #1648).
 //!
 //! One sign-in runs per live agent; a second press from any surface opens nothing. An exit 0
-//! asks for the ACP `authenticate` and then for the agent to be prepared again (whatever the
-//! authenticate's outcome: the credentials are already written); any other exit is a toast.
+//! reconnects, as ACP's terminal auth requires (#2951): the caller detaches the agent process
+//! that advertised the method and prepares the agent again, so a fresh process initializes
+//! with the credentials the login wrote. A terminal method is never sent to `authenticate`.
+//! Any other exit is a toast.
 //! The caller owns the terminal: it reports the spawned PTY ([`LoginTerminals::attach`], with
 //! the exit the PTY already recorded, if any) and each exit ([`LoginTerminals::exited`]).
 
@@ -18,8 +20,6 @@ pub enum Stage {
     Opening,
     /// The terminal runs as `pty`.
     Running { pty: String },
-    /// The process exited 0; the ACP `authenticate` runs.
-    Authenticating,
 }
 
 /// One running terminal sign-in.
@@ -37,8 +37,8 @@ pub struct SignIn {
 pub enum Step {
     /// Nothing yet: not this sign-in's PTY, or it was already handled.
     Wait,
-    /// Exit 0: send the ACP `authenticate` for the method.
-    Authenticate { method_id: String },
+    /// Exit 0: the sign-in is over; reconnect (a fresh agent process) and prepare again.
+    SignedIn,
     /// Any other exit: the sign-in is over; show the toast.
     Failed { toast: String },
 }
@@ -117,8 +117,8 @@ impl LoginTerminals {
             return Step::Wait;
         }
         if code == Some(0) {
-            sign.stage = Stage::Authenticating;
-            return Step::Authenticate { method_id: sign.method_id.clone() };
+            self.by_agent.remove(agent_id);
+            return Step::SignedIn;
         }
         let toast = match code {
             Some(code) => format!("{} sign-in exited with code {code}.", sign.agent_name),
@@ -129,22 +129,9 @@ impl LoginTerminals {
     }
 
     /// The terminal never opened, or its tab closed before the process finished: the sign-in is
-    /// forgotten without running. False when none was recorded or its `authenticate` already
-    /// runs (that settles through [`Self::settled`]).
+    /// forgotten without running. False when none was recorded.
     pub fn abandon(&mut self, agent_id: &str) -> bool {
-        match self.by_agent.get(agent_id) {
-            Some(sign) if sign.stage != Stage::Authenticating => self.by_agent.remove(agent_id).is_some(),
-            _ => false,
-        }
-    }
-
-    /// The `authenticate` after an exit 0 settled, either way: the record is dropped and the
-    /// agent is prepared again.
-    pub fn settled(&mut self, agent_id: &str) -> Option<SignIn> {
-        match self.by_agent.get(agent_id) {
-            Some(sign) if sign.stage == Stage::Authenticating => self.by_agent.remove(agent_id),
-            _ => None,
-        }
+        self.by_agent.remove(agent_id).is_some()
     }
 }
 
