@@ -5,7 +5,7 @@ use rune::{El, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::settings::{card, setting};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::{account_row, glyph, provider_data};
@@ -66,7 +66,7 @@ pub(crate) fn usage_check(
     {
         body = body.child(
             text(message)
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .key("usage-message"),
@@ -100,14 +100,14 @@ pub(crate) fn usage_check(
                 )
                 .child(
                     text("Reading usage…")
-                        .font(sans(11.0, 400.0, 15.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 ),
         );
     } else if let Some(at) = checked.and_then(|u| u["checkedAt"].as_f64()) {
         line = line.child(
             text(format_antigravity_checked(at, now_ms))
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .key("usage-checked"),
         );
@@ -154,7 +154,7 @@ fn footer(t: &'static Tokens, p: Provider, count: usize, auto: bool, saving: boo
         )
         .child(
             text("Add a second account to keep work and personal apart.")
-                .font(sans(11.0, 400.0, 17.0))
+                .font(TEXT_XS_RELAXED)
                 .color(c.muted_foreground)
                 .wrap(),
         )
@@ -186,14 +186,14 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
         .child(logo)
         .child(
             text(p.heading())
-                .font(sans(14.0, 500.0, 20.0))
+                .font(TEXT_SM_MEDIUM)
                 .color(c.foreground)
                 .role("heading"),
         );
     if g.snapshot.is_some() && !failed {
         identity = identity.child(
             text(rules::count_text(accounts.len()))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .key("count"),
         );
@@ -214,7 +214,7 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
         has_status = true;
         status = status.child(
             text(words)
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .key("checked"),
         );
@@ -245,7 +245,7 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
     });
     let body = if g.loading {
         text(format!("Loading {} accounts…", p.name()))
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .key("loading")
     } else if failed {
@@ -264,14 +264,14 @@ fn provider_group(s: &State, t: &'static Tokens, p: Provider, layer: &mut Vec<El
                     "{} accounts are not available right now",
                     p.name()
                 ))
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground),
             )
             .child(
                 text(format!(
                     "{why}Chats keep using the account they started with."
                 ))
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
             );
@@ -382,7 +382,7 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
             )
             .child(
                 text("Choose an account per project in Project settings → Accounts.")
-                    .font(sans(11.0, 400.0, 15.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             ),
     );

@@ -6,10 +6,10 @@
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 
-use super::{Close, scrim};
+use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::kbd;
 use crate::paint::shadows;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM};
 
 pub struct CommandItem {
     label: String,
@@ -103,7 +103,7 @@ impl<'a> Command<'a> {
         let c = &t.colors;
         let (band, glyph, row_pad) = if large { (48.0, 20.0, 12.0) } else { (44.0, 16.0, 6.0) };
         let search = theme::icons::named("Search").expect("bundled icon");
-        let mut field = text_input(self.edit, sans(14.0, 400.0, 20.0))
+        let mut field = text_input(self.edit, TEXT_SM)
             .key(format!("{}-input", self.key))
             .role("combobox")
             .label(if self.placeholder.is_empty() { "Search".to_owned() } else { self.placeholder.clone() })
@@ -135,7 +135,7 @@ impl<'a> Command<'a> {
                 .px(if large { 8.0 } else { 4.0 })
                 .py(4.0)
                 .items_stretch()
-                .child(row().key("heading").px(8.0).py(6.0).child(text(heading).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)));
+                .child(row().key("heading").px(8.0).py(6.0).child(text(heading).font(TEXT_XS_MEDIUM).color(c.muted_foreground)));
             for (i, item) in items.into_iter().enumerate() {
                 let mut e = row()
                     .key(format!("item{g}-{i}"))
@@ -144,13 +144,14 @@ impl<'a> Command<'a> {
                     .px(8.0)
                     .py(row_pad)
                     .items_center()
-                    .radius(4.0)
+                    .gap(8.0)
+                    .radius(8.0)
                     .focus_highlight(c.foreground.alpha(0.06))
                     .focusable(true);
                 if let Some(glyph_icon) = item.icon {
                     e = e.child(icon(glyph_icon, glyph).color(c.foreground).a11y_hidden());
                 }
-                e = e.child(text(item.label).font(sans(14.0, 400.0, 20.0)).color(c.foreground).truncate().shrink().grow(1.0));
+                e = e.child(text(item.label).font(TEXT_SM).color(c.foreground).truncate().shrink().grow(1.0));
                 if let Some(s) = item.shortcut {
                     e = e.child(row().a11y_hidden().child(kbd(t, s)));
                 }
@@ -162,7 +163,7 @@ impl<'a> Command<'a> {
             list = list.child(group);
         }
         if !any {
-            list = list.child(row().key("empty").w_full().py(24.0).center().child(text(self.empty).font(sans(14.0, 400.0, 20.0)).color(c.foreground)));
+            list = list.child(row().key("empty").w_full().py(24.0).center().child(text(self.empty).font(TEXT_SM).color(c.foreground)));
         }
         let mut scroller = col().key("scroll").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(list);
         if let Some(h) = self.max_height {
@@ -178,7 +179,8 @@ impl<'a> Command<'a> {
         row().key(format!("{key}-frame")).w_full().radius(12.0).border(1.0, border).padding(1.0).clip_rounded(12.0).child(self.shell(t, false))
     }
 
-    /// The palette in a dialog (`CommandDialog`): no padding, a 512 px card over a 90 % scrim.
+    /// The palette in a dialog (`CommandDialog`): no padding, a 512 px card over a 40 % scrim
+    /// (`overlays.md`), entering as a dialog does.
     pub fn dialog(mut self, t: &Tokens, layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close.take(), self.open) else { return };
         let c = &t.colors;
@@ -196,8 +198,8 @@ impl<'a> Command<'a> {
             .border(1.0, c.border)
             .clip_rounded(16.0)
             .child(self.shell(t, true));
-        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
-        layer.push(scrim(format!("{key}-scrim"), c.overlay.alpha(0.9)));
+        let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        layer.push(scrim_animated(t, format!("{key}-scrim"), c.overlay.alpha(0.4)));
         layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
     }
 }

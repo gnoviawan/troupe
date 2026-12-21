@@ -11,7 +11,7 @@ use model::remote_cache::{LOCAL_HOST_ID, LOCAL_HOST_LABEL};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_SEMIBOLD};
 
 use crate::State;
 use crate::rail_view::layout;
@@ -112,6 +112,7 @@ fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bo
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
@@ -126,7 +127,7 @@ fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bo
         )
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 600.0, 16.0))
+                .font(TEXT_XS_SEMIBOLD)
                 .color(c.secondary_foreground)
                 .single_line(),
         )
@@ -134,7 +135,7 @@ fn header(t: &'static Tokens, id: &str, label: &str, status: &Status, folded: bo
     if let Some(words) = words {
         header = header.child(
             text(words.to_owned())
-                .font(sans(11.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line(),
         );
@@ -195,7 +196,7 @@ fn offline_rows(s: &State, t: &'static Tokens, host_id: &str, label: &str, parke
         rows = rows.child(
             text("No chats saved on this device.")
                 .key(format!("computer-{host_id}-no-saved"))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
                 .px(8.0)
                 .py(6.0)

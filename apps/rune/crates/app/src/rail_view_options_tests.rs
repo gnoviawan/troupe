@@ -9,7 +9,7 @@ use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use super::{HOLD_RELEASE, VIEW_MENU, VIEW_TOGGLE, empty_words, view_label};
 use crate::State;
-use crate::tests::{chats_state_with, confirm_write, layout_write, present, runtime_with, shared_layout_runtime, tap};
+use crate::tests::{chats_state_with, confirm_write, layout_write, present, runtime_with, shared_layout_runtime, tap, tap_settled};
 
 /// alpha's `n` chats (`Chat 0` the newest), and `others` after them.
 fn runtime(n: usize, others: Vec<Value>) -> Runtime<State> {
@@ -340,7 +340,7 @@ fn a_long_value_widens_the_menu_instead_of_cutting_the_row_label() {
     let measure = |view: View| {
         let mut rt = runtime(2, Vec::new());
         set_view(&mut rt, view);
-        tap(&mut rt, VIEW_TOGGLE);
+        tap_settled(&mut rt, VIEW_TOGGLE);
         (widths(&rt, 0), widths(&rt, 1))
     };
     // Short values: Name and Name.

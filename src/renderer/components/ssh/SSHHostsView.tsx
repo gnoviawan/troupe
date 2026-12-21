@@ -197,7 +197,7 @@ export function SSHHostsView({
               </button>
             ) : (
               <span aria-hidden="true" title="Press / to search">
-                <Kbd className="px-1.5 py-px font-mono">/</Kbd>
+                <Kbd keys="/" />
               </span>
             )}
           </div>

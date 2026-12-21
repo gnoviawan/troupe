@@ -7,7 +7,7 @@ use model::rail_peek::Target;
 use rune::{El, PointerPress, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::rail::Paint;
 use crate::rail_arrange::ListRow;
@@ -47,6 +47,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         // Focusable, so Shift+F10 and the Menu key open its menu.
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -68,7 +69,7 @@ pub(super) fn group_row(s: &State, t: &'static Tokens, group: &Group, folded: bo
     } else {
         e.child(
             text(group.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground)
                 .single_line()
                 .truncate()
@@ -337,7 +338,7 @@ fn menu_open_on(s: &State, project: &str) -> bool {
 fn fold_count(t: &'static Tokens, project: &Project, count: usize) -> El {
     text(count.to_string())
         .key(format!("project-chats-count-{}", project.id))
-        .font(sans(11.0, 400.0, 14.0))
+        .font(TEXT_XS)
         .color(t.colors.muted_foreground)
         .single_line()
 }

@@ -69,9 +69,13 @@ pub fn backdrop(key: impl Into<String>, ink: Color, reduced: bool) -> El {
     let exit = if reduced {
         Transition::none()
     } else {
-        // Enter at full opacity (`initial={false}`). Leave over 200 ms (`GLOW_EXIT`).
+        // Enter at full opacity (`initial={false}`). Leave on `--duration-quick`, the close
+        // duration (`motion.md`; React's `GLOW_EXIT` is 200 ms, which has no token). A
+        // `Transition` runs on springs only, so a critically damped spring of that duration.
+        // The motion tokens are the same in every theme, so the default theme's serve.
+        let exit = theme::tokens(theme::DEFAULT_FAMILY, false).numbers.duration_quick;
         Transition::asymmetric(Transition::identity(), Transition::opacity())
-            .springs(SpringPair::new(Spring::NONE, Spring::new(0.2, 0.0)))
+            .springs(SpringPair::new(Spring::NONE, Spring::new((exit / 1000.0).max(0.001), 0.0)))
     };
     el().key(key)
         .effect(mark)

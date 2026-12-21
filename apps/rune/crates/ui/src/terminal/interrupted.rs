@@ -6,7 +6,7 @@ use rune::{El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::base::button::{Button, ButtonSize};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS, TEXT_XS_MEDIUM, sans};
 
 pub const TITLE: &str = "Session Interrupted";
 pub const EYEBROW: &str = "Terminal pane exception";
@@ -29,7 +29,7 @@ pub fn interrupted<S: 'static>(t: &'static Tokens, id: &str, wide: bool, reconne
         .justify_center()
         .gap(12.0)
         .child(el().w(80.0).h(80.0).radius(16.0).fill(c.destructive.alpha(0.1)).center().child(icon(warning, 40.0).color(c.destructive)))
-        .child(text(BADGE).font(sans(12.0, 500.0, 16.0)).color(c.destructive));
+        .child(text(BADGE).font(TEXT_XS_MEDIUM).color(c.destructive));
     let badge = if wide {
         badge.w(140.0).pr(24.0).border_sides([0.0, 1.0, 0.0, 0.0], c.border.alpha(0.5))
     } else {
@@ -42,14 +42,14 @@ pub fn interrupted<S: 'static>(t: &'static Tokens, id: &str, wide: bool, reconne
         .gap(16.0)
         .child(button)
         .child(el().w(1.0).h(32.0).mx(8.0).fill(c.border.alpha(0.5)))
-        .child(text(reference(id)).font(mono(10.0, 400.0, 14.0)).color(c.muted_foreground.alpha(0.6)));
+        .child(text(reference(id)).font(MONO_XS).color(c.muted_foreground.alpha(0.6)));
     let mut title = sans(if wide { 30.0 } else { 24.0 }, 700.0, if wide { 36.0 } else { 32.0 });
     title.tracking = -0.05 * title.size;
     let copy = col()
         .grow(1.0)
         .min_w(0.0)
         .justify_center()
-        .child(text(EYEBROW).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).mb(4.0))
+        .child(text(EYEBROW).font(TEXT_XS_MEDIUM).color(c.muted_foreground).mb(4.0))
         .child(text(TITLE).font(title).color(c.foreground).role("heading").mb(12.0))
         .child(text(BODY).font(sans(if wide { 16.0 } else { 14.0 }, 400.0, if wide { 26.0 } else { 22.75 })).color(c.muted_foreground).wrap().mb(32.0))
         .child(actions);

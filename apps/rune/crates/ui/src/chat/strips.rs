@@ -7,7 +7,7 @@ use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// Which control the strip is for.
@@ -68,7 +68,7 @@ pub fn strip<S: 'static>(t: &'static Tokens, kind: Strip, session_id: &str, stop
         .border(1.0, c.border)
         .fill(c.card)
         .child(icon(glyph, 13.0).color(c.primary))
-        .child(text(kind.message(stopped)).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
+        .child(text(kind.message(stopped)).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
     if !stopped {
         let id = session_id.to_owned();
         bar = bar.child(

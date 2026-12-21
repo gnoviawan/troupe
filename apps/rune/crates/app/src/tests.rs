@@ -244,6 +244,14 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// [`tap`], then lets what it opened finish animating in (a sheet slides up, a menu scales in)
+/// before the next tap aims inside it.
+pub(crate) fn tap_settled(rt: &mut Runtime<State>, key: &str) {
+    tap(rt, key);
+    rt.settle_all();
+    rt.frame(0.048);
+}
+
 /// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
 /// the app's poll does: the test runtime has no poll of its own.
 pub(crate) fn arm_consents(rt: &mut Runtime<State>) {

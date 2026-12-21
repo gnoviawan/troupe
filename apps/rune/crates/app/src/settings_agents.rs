@@ -14,7 +14,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ToastKind};
 use ui::settings::{StatusTone, card, described, filter, status_word};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -472,7 +472,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     );
     let mut content = vec![field];
     if let Some(meta) = meta {
-        content.insert(0, text(meta).key("agents-meta").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+        content.insert(0, text(meta).key("agents-meta").font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
     if visible.is_empty() {
         let clear = Button::new("Clear filter")
@@ -491,7 +491,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .py(32.0)
                 .radius(8.0)
                 .border(1.0, t.colors.border)
-                .child(text(format!("No agents match \"{}\".", ui.filter.text.trim())).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+                .child(text(format!("No agents match \"{}\".", ui.filter.text.trim())).font(TEXT_XS).color(t.colors.muted_foreground))
                 .child(clear),
         );
     } else {
@@ -518,7 +518,7 @@ pub fn available(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
 }
 
 fn small(words: String, color: rune::Color, key: &str) -> El {
-    text(words).key(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(color).wrap().max_lines(2)
+    text(words).key(key.to_owned()).font(TEXT_XS).color(color).wrap().max_lines(2)
 }
 
 fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rules::Drift, phone: bool) -> El {
@@ -537,13 +537,13 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     };
     let tile = row().key("icon").size(28.0, 28.0).center().radius(6.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 20.0));
     let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().child(
-        text(entry.agent_name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0),
+        text(entry.agent_name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0),
     );
     if !entry.version.is_empty() {
-        head = head.child(text(format!("v{}", entry.version)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        head = head.child(text(format!("v{}", entry.version)).font(MONO_XS).color(c.muted_foreground).single_line());
     }
     let badge = |words: String, color: rune::Color, key: &str| {
-        row().key(key.to_owned()).px(6.0).radius(4.0).fill(c.muted).child(text(words).font(mono(12.0, 400.0, 16.0)).color(color).single_line())
+        row().key(key.to_owned()).px(6.0).radius(4.0).fill(c.muted).child(text(words).font(MONO_XS).color(color).single_line())
     };
     if let Some(u) = update {
         head = head.child(badge(format!("{} → {}", u.from_version, u.to_version), c.connection, "drift"));
@@ -576,7 +576,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
         body = body.child(path_editor(s, t, entry, phone));
     }
     if let Some(expected) = rules::manual_expected(entry, catalog) {
-        body = body.child(text(expected).key("expected").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().mt(4.0));
+        body = body.child(text(expected).key("expected").font(MONO_XS).color(c.muted_foreground).wrap().mt(4.0));
     }
     if rules::is_custom(entry)
         && let Some(config) = &entry.config

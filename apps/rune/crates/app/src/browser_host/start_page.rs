@@ -6,7 +6,7 @@ use model::browser::{format_recent_age, split_display_url};
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, sans};
 
 use super::now_u64;
 use crate::State;
@@ -19,7 +19,7 @@ impl State {
         let edit = rt.map(|r| r.start_edit.clone()).unwrap_or_default();
         let field_id = tab_id.to_owned();
         let submit_id = tab_id.to_owned();
-        let input = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 20.0))
+        let input = text_input(&edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
             .single_line()
             .align_y(rune::Align::Center)
             .key(format!("browser-start-input-{tab_id}"))
@@ -54,7 +54,7 @@ impl State {
         if !self.browser.local_servers.is_empty() {
             let mut list = col().w_full().gap(6.0).child(
                 text("Detected local servers")
-                    .font(sans(12.0, 600.0, 16.0))
+                    .font(TEXT_XS_SEMIBOLD)
                     .color(c.muted_foreground),
             );
             for server in self.browser.local_servers.iter().take(8) {
@@ -72,6 +72,8 @@ impl State {
                         .items_center()
                         .radius(8.0)
                         .fill(c.card)
+                        .hover(c.foreground.alpha(0.03))
+                        .press(c.foreground.alpha(0.06))
                         .child(icon(&i::GLOBE, 13.0).color(c.primary))
                         .child(
                             col()
@@ -79,12 +81,12 @@ impl State {
                                 .min_w(0.0)
                                 .child(
                                     text(server.label.clone())
-                                        .font(sans(13.0, 500.0, 17.0))
+                                        .font(TEXT_XS_MEDIUM)
                                         .color(c.foreground),
                                 )
                                 .child(
                                     text(server.url.clone())
-                                        .font(sans(11.0, 400.0, 14.0))
+                                        .font(TEXT_XS)
                                         .color(c.muted_foreground),
                                 ),
                         )
@@ -103,17 +105,18 @@ impl State {
                 .items_center()
                 .child(
                     text("Recent pages")
-                        .font(sans(12.0, 600.0, 16.0))
+                        .font(TEXT_XS_SEMIBOLD)
                         .color(c.muted_foreground),
                 )
                 .child(rune::el().grow(1.0))
                 .child(
-                    text("Clear")
+                    ui::Button::new("Clear")
+                        .variant(ui::ButtonVariant::Ghost)
+                        .size(ui::ButtonSize::Xs)
+                        .ink(c.muted_foreground)
+                        .build(t)
                         .key(format!("browser-start-clear-{tab_id}"))
-                        .role("button")
                         .label("Clear recent pages")
-                        .font(sans(12.0, 500.0, 15.0))
-                        .color(c.muted_foreground)
                         .on_press(move |s: &mut State| {
                             let _ = &clear_id;
                             model::browser::step_session(
@@ -149,11 +152,13 @@ impl State {
                         .px(8.0)
                         .gap(8.0)
                         .items_center()
-                        .radius(7.0)
+                        .radius(8.0)
+                        .hover(c.foreground.alpha(0.03))
+                        .press(c.foreground.alpha(0.06))
                         .child(icon(&i::GLOBE, 12.0).color(c.muted_foreground))
                         .child(
                             text(title)
-                                .font(sans(12.0, 400.0, 16.0))
+                                .font(TEXT_XS)
                                 .color(c.foreground)
                                 .grow(1.0)
                                 .min_w(0.0)
@@ -161,7 +166,7 @@ impl State {
                         )
                         .child(
                             text(format_recent_age(now_u64(), entry.visited_at))
-                                .font(sans(11.0, 400.0, 14.0))
+                                .font(TEXT_XS)
                                 .color(c.muted_foreground),
                         )
                         .on_press(move |s: &mut State| s.browser_navigate(&row_id, &url)),
@@ -188,7 +193,7 @@ impl State {
                 "Ctrl"
             },
         ))
-        .font(sans(11.0, 400.0, 15.0))
+        .font(TEXT_XS)
         .color(c.muted_foreground)
         .wrap();
 
@@ -208,7 +213,7 @@ impl State {
                     .child(text("Open a local server or URL").font(sans(if phone { 19.0 } else { 22.0 }, 600.0, 28.0)).color(c.foreground).wrap())
                     .child(
                         text("Type a full address, a bare host, or a localhost port. Troupe detects common development servers on this machine.")
-                            .font(sans(13.0, 400.0, 19.0))
+                            .font(TEXT_SM)
                             .color(c.muted_foreground)
                             .wrap(),
                     )

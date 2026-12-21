@@ -12,7 +12,7 @@ use theme::icons as i;
 
 use crate::Spinner;
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// One reading on the chip: `5h 42%`.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +102,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
     } else {
         dot(t, view.dot)
     };
-    let label_font = if view.phone { sans(15.0, 400.0, 24.0) } else { sans(12.0, 400.0, 16.0) };
+    let label_font = if view.phone { TEXT_TOUCH } else { TEXT_XS };
     let mut chip = row()
         .key(base.clone())
         .role("button")
@@ -141,15 +141,15 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
     }
 
     let mut list = col().key(format!("{base}-menu")).w_full().role("menu").label(view.heading.clone()).child(
-        text(view.heading.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).px(8.0).pt(6.0).pb(4.0),
+        text(view.heading.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).px(8.0).pt(6.0).pb(4.0),
     );
     for r in &view.rows {
         let row_key = format!("{base}-row-{}", r.id.as_deref().unwrap_or("follow"));
         let words = col()
             .grow(1.0)
             .min_w(0.0)
-            .child(text(r.title.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate())
-            .child(text(r.detail.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+            .child(text(r.title.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate())
+            .child(text(r.detail.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
         let mark = el().w(16.0).h(16.0).items_center().justify_center();
         let mark = if r.checked { mark.child(icon(&i::CHECK, 14.0).color(c.foreground).a11y_hidden()) } else { mark };
         let mut item = row()
@@ -186,7 +186,7 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
             .radius(6.0)
             .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(true)
-            .child(text("Manage accounts").font(sans(12.0, 400.0, 16.0)).color(c.foreground).grow(1.0))
+            .child(text("Manage accounts").font(TEXT_XS).color(c.foreground).grow(1.0))
             .child(icon(&i::EXTERNAL_LINK, 12.0).color(c.muted_foreground).a11y_hidden())
             .on_press(move |s: &mut S| manage(s, provider, AccountAct::Manage)),
     );

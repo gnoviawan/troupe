@@ -11,7 +11,7 @@ use serde_json::Value;
 use rune::{El, PointerPress, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 
@@ -128,27 +128,21 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6))
         .child(icon(glyph("Sparkles"), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(title).font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
+        .child(text(title).font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
         .child(
-            row()
+            ui::quiet_icon_button(t, glyph("X"), "Close terminal assist", 22.0, 14.0)
                 .key(format!("terminal-assist-close-{id}"))
-                .role("button")
-                .label("Close terminal assist")
-                .padding(4.0)
-                .radius(4.0)
-                .hover(c.accent)
-                .child(icon(glyph("X"), 14.0).color(c.muted_foreground))
                 .on_press(|s: &mut State| {
                     s.close_terminal_assist();
                 }),
         );
     let body = match &assist.status {
         AssistStatus::Loading => text("Asking the configured agent…")
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .role("status"),
         AssistStatus::Error(message) => {
-            text(message.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert")
+            text(message.clone()).font(TEXT_XS).color(c.destructive).role("alert")
         }
         AssistStatus::Done(reply) => {
             let hooks = ui::markdown::Hooks {
@@ -181,7 +175,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
     if !commands.is_empty() {
         let mut list = col().w_full().px(12.0).py(8.0).gap(4.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.6)).child(
             text("Suggested commands — inserted for review, never run")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         );
         for (i, command) in commands.into_iter().enumerate() {
@@ -196,8 +190,11 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
                     .py(4.0)
                     .radius(4.0)
                     .border(1.0, c.border.alpha(0.6))
-                    .hover(c.accent)
-                    .child(text(command).font(mono(11.0, 400.0, 16.0)).color(c.foreground).truncate())
+                    .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                    .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
+                    .focusable(true)
+                    .focus_ring(2.0, 0.0, c.focus_ring)
+                    .child(text(command).font(MONO_XS).color(c.foreground).truncate())
                     .on_press(move |s: &mut State| s.insert_assist_command(&terminal, &insert)),
             );
         }

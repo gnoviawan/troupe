@@ -16,7 +16,7 @@
 use std::sync::OnceLock;
 
 use rune::{Cx, El, PanicReport, Tx, col, icon, text};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS};
 use ui::{Button, ButtonSize};
 
 use crate::State;
@@ -65,11 +65,11 @@ pub fn view(s: &State, report: &PanicReport, _cx: &mut Cx<State>) -> El {
         .padding(24.0)
         .fill(c.background)
         .child(icon(theme::icons::named("AlertTriangle").unwrap_or(&theme::icons::X), 40.0).color(c.destructive).a11y_hidden().mb(16.0))
-        .child(text(HEADING).key("crash-screen-heading").role("heading").font(sans(14.0, 600.0, 20.0)).color(c.foreground).mb(4.0))
+        .child(text(HEADING).key("crash-screen-heading").role("heading").font(TEXT_SM_SEMIBOLD).color(c.foreground).mb(4.0))
         .child(
             text(message(report))
                 .key("crash-screen-message")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .max_w(448.0)

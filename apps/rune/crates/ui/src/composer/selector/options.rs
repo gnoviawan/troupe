@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::{SelectorAct, SelectorHooks};
 use crate::base::switch::{Switch, SwitchSize};
 use crate::overlay::Placement;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 
 /// A choice the agent refused (`use-option-values`' `REJECTED_TITLE`).
 const REJECTED_TITLE: &str = "Not available for this agent";
@@ -43,13 +43,22 @@ pub fn flyout_focus_keys(panel_key: &str, id: &str) -> (String, String) {
 
 /// `flyoutMotion` (`animated-menu-content.tsx`): it slides 4 points out of its row and fades
 /// in over `--duration-quick` (150 ms), and fades out in two thirds of that, both on
-/// `--ease-smooth-out`. Reduced motion: no animation at all.
-fn flyout_motion() -> Transition {
+/// `--ease-smooth-out`. A `Transition` runs on springs only, so critically damped smooth springs
+/// of those token durations stand in for the curve. Reduced motion: no animation at all.
+fn flyout_motion(t: &Tokens) -> Transition {
     if crate::base::shimmer_text::reduced_motion() {
         return Transition::none();
     }
     Transition::asymmetric(Transition::offset(-4.0, 0.0).combined(Transition::opacity()), Transition::opacity())
-        .springs(SpringPair::new(Spring::smooth(0.15, 0.0), Spring::smooth(0.1, 0.0)))
+        .springs(SpringPair::new(Spring::smooth(secs(t.numbers.duration_quick), 0.0), Spring::smooth(secs(t.numbers.duration_quick * EXIT_RATIO), 0.0)))
+}
+
+/// The flyout's exit runs two thirds of its entrance (`flyoutMotion`); no token is that short.
+const EXIT_RATIO: f32 = 2.0 / 3.0;
+
+/// A token's milliseconds as a spring's seconds.
+fn secs(ms: f32) -> f32 {
+    (ms / 1000.0).max(0.001)
 }
 
 /// The item focus starts on when the list keyed `key` opens: the checked choice, else the
@@ -161,7 +170,7 @@ pub(super) fn option_flyout<S: 'static>(
             .focus_return(&list.back_to)
             .child(
                 text(list.title)
-                    .font(sans(14.0, 500.0, 20.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(c.popover_foreground)
                     .single_line()
                     .truncate()
@@ -173,7 +182,7 @@ pub(super) fn option_flyout<S: 'static>(
         // The sheet is modal (`Sheet`): a press on its scrim only closes it.
         let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
         let sheet = crate::overlay::modal(sheet, true, dismiss);
-        layer.push(crate::overlay::scrim(format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
+        layer.push(crate::overlay::scrim_animated(t, format!("{}-scrim", list.key), c.overlay.alpha(0.8)));
         layer.push(
             col()
                 .key(format!("{}-layer", list.key))
@@ -194,7 +203,7 @@ pub(super) fn option_flyout<S: 'static>(
             .key(format!("{}-surface", list.key))
             .min_w(180.0)
             .max_w(256.0)
-            .radius(10.0)
+            .radius(12.0)
             .fill(c.popover)
             .border(0.5, c.popover_edge)
             .focus_return(&list.back_to)
@@ -202,7 +211,7 @@ pub(super) fn option_flyout<S: 'static>(
             .child(menu),
         &t.shadows.rail_hover_panel_shadow,
     );
-    let surface = surface.offset(0.0, -4.0).transition(flyout_motion());
+    let surface = surface.offset(0.0, -4.0).transition(flyout_motion(t));
     crate::overlay::at_anchor(anchor_key, Placement::RightStart, 8.0, surface, layer);
 }
 
@@ -263,7 +272,7 @@ fn choice_list<S: 'static>(
                 let mut group = (sections.len() > 1).then(|| {
                     col().role("group").label(label.clone()).w_full().child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground)
                             .single_line()
                             .truncate()
@@ -298,7 +307,7 @@ fn choice_list<S: 'static>(
                         .disabled(disabled || choice.unavailable)
                         .child(
                             text(choice.name.clone())
-                                .font(sans(12.0, 400.0, 16.0))
+                                .font(TEXT_XS)
                                 .color(c.foreground)
                                 .single_line()
                                 .truncate()
@@ -314,7 +323,7 @@ fn choice_list<S: 'static>(
                     if choice.unavailable {
                         item = item.opacity(0.6).child(
                             text("Not available")
-                                .font(sans(10.0, 400.0, 14.0))
+                                .font(TEXT_XS)
                                 .color(c.muted_foreground),
                         );
                     } else if !disabled {
@@ -362,9 +371,8 @@ fn choice_list<S: 'static>(
                     .size(SwitchSize::Sm)
                     .disabled(disabled)
                     .label(label.clone())
-                    .build(t)
-                    .focusable(false)
-                    .a11y_hidden();
+                    .decorative()
+                    .build(t);
                 let mut item = row()
                     .key(me.clone())
                     .role("menuitemcheckbox")
@@ -381,7 +389,7 @@ fn choice_list<S: 'static>(
                     .disabled(disabled)
                     .child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.foreground)
                             .single_line()
                             .truncate()
@@ -492,7 +500,7 @@ pub(super) fn session_options<S: 'static>(
                     .hover(c.foreground.alpha(0.06))
                     .child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.foreground)
                             .grow(1.0)
                             .min_w(0.0),
@@ -547,14 +555,14 @@ pub(super) fn session_options<S: 'static>(
                             .min_w(0.0)
                             .child(
                                 text(format!("{label} · "))
-                                    .font(sans(12.0, 400.0, 16.0))
+                                    .font(TEXT_XS)
                                     .color(c.muted_foreground)
                                     .single_line()
                                     .a11y_hidden(),
                             )
                             .child(
                                 text(current_name)
-                                    .font(sans(12.0, 400.0, 16.0))
+                                    .font(TEXT_XS)
                                     .color(c.foreground)
                                     .single_line()
                                     .truncate()

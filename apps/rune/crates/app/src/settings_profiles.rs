@@ -11,7 +11,7 @@ use theme::Tokens;
 use ui::overlay::toast::ToastKind;
 use ui::overlay::{Dialog, Select};
 use ui::settings::{card, empty_state, filter, group, segmented};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use crate::State;
@@ -221,9 +221,9 @@ pub fn profiles_page(s: &State, t: &'static Tokens) -> Vec<El> {
                 .key("meta")
                 .min_w(0.0)
                 .mt(2.0)
-                .child(text(line).font(if default_shell { sans(12.0, 400.0, 16.0) } else { mono(12.0, 400.0, 16.0) }).color(c.muted_foreground).single_line());
+                .child(text(line).font(if default_shell { TEXT_XS } else { MONO_XS }).color(c.muted_foreground).single_line());
             if !p.cwd.is_empty() {
-                meta = meta.child(text(format!(" · {}", p.cwd)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+                meta = meta.child(text(format!(" · {}", p.cwd)).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
             }
             let (edit_id, delete_id) = (p.id.clone(), p.id.clone());
             row()
@@ -239,7 +239,7 @@ pub fn profiles_page(s: &State, t: &'static Tokens) -> Vec<El> {
                         .grow(1.0)
                         .min_w(0.0)
                         .min_w(0.0)
-                        .child(text(p.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
+                        .child(text(p.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate())
                         .child(meta),
                 )
                 .child(icon_button(t, "Edit", format!("Edit {}", p.name)).key("edit").on_press(move |s: &mut State| {
@@ -255,19 +255,19 @@ pub fn profiles_page(s: &State, t: &'static Tokens) -> Vec<El> {
 
 fn field_label(t: &Tokens, label: &str, optional: bool) -> El {
     let c = &t.colors;
-    let mut r = row().child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+    let mut r = row().child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground));
     if optional {
-        r = r.child(text(" (optional)").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        r = r.child(text(" (optional)").font(TEXT_XS).color(c.muted_foreground));
     }
     r
 }
 
 fn help(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap()
 }
 
 fn error(t: &Tokens, words: &Option<String>) -> Option<El> {
-    words.as_ref().map(|w| text(w.clone()).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap())
+    words.as_ref().map(|w| text(w.clone()).role("alert").font(TEXT_XS).color(t.colors.destructive).wrap())
 }
 
 fn field(key: &str, parts: Vec<El>) -> El {
@@ -406,7 +406,7 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     );
     let mut out = vec![row().key("skills-tools").w_full().gap(8.0).items_center().flex_wrap().child(filter_well).child(switch)];
     if s.session.composer.skills_loading.contains(&root) {
-        out.push(text("Loading skills…").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        out.push(text("Loading skills…").font(TEXT_XS).color(c.muted_foreground));
         return out;
     }
     let shown = if show_project { local.len() } else { 0 } + if show_global { global.len() } else { 0 };
@@ -423,7 +423,7 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                 .radius(8.0)
                 .fill(c.card)
                 .border(1.0, c.border)
-                .child(text(format!("No skills match \"{}\".", s.settings_ui.skills.filter.text.trim())).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(text(format!("No skills match \"{}\".", s.settings_ui.skills.filter.text.trim())).font(TEXT_XS).color(c.muted_foreground))
                 .child(clear),
         );
         return out;
@@ -446,16 +446,16 @@ pub fn skills_page(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
 /// A group whose heading carries a muted meta line after the title (`SettingsGroup meta`).
 fn group_with_meta(t: &Tokens, key: &str, title: &str, meta: Option<&str>, content: Vec<El>) -> El {
     let c = &t.colors;
-    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().child(text(title.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
+    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().child(text(title.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"));
     if let Some(meta) = meta {
-        head = head.child(text(meta.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate().min_w(0.0));
+        head = head.child(text(meta.to_owned()).font(TEXT_XS).color(c.muted_foreground).truncate().min_w(0.0));
     }
     col().key(key.to_owned()).role("group").label(title.to_owned()).w_full().gap(12.0).items_stretch().child(head).children(content)
 }
 
 fn note(t: &Tokens, words: &str) -> El {
     let c = &t.colors;
-    row().key("note").w_full().px(16.0).py(12.0).radius(8.0).fill(c.card).border(1.0, c.border).child(text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+    row().key("note").w_full().px(16.0).py(12.0).radius(8.0).fill(c.card).border(1.0, c.border).child(text(words.to_owned()).font(TEXT_XS).color(c.muted_foreground))
 }
 
 fn skill_list(s: &State, t: &'static Tokens, which: &'static str, skills: &[&ui::composer::menu::Skill]) -> Vec<El> {
@@ -476,7 +476,7 @@ fn skill_list(s: &State, t: &'static Tokens, which: &'static str, skills: &[&ui:
                     .role("button")
                     .label(format!("Open {}", k.name))
                     .focusable(true)
-                    .child(text(k.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).truncate())
+                    .child(text(k.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).truncate())
                     .on_press(move |s: &mut State| {
                         log::info!("[SkillsSection] open {name}");
                         s.close_settings();
@@ -484,7 +484,7 @@ fn skill_list(s: &State, t: &'static Tokens, which: &'static str, skills: &[&ui:
                     }),
             );
             if !k.description.is_empty() {
-                words = words.child(text(k.description.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().mt(2.0));
+                words = words.child(text(k.description.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().mt(2.0));
             }
             row().key(format!("skill-{}-{}", k.scope, k.name)).w_full().py(10.0).pl(16.0).pr(10.0).gap(12.0).items_center().child(words)
         })

@@ -9,7 +9,8 @@ use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::sans;
+use crate::base::{IconActionButton, IconActionSize};
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 pub type OnQueue<S> = Rc<dyn Fn(&mut S, QueueAct, &mut Tx)>;
 
@@ -79,21 +80,14 @@ pub fn key_target(key: &KeyEvent, at: usize, count: usize) -> Option<usize> {
     }
 }
 
-/// A 22-point icon action of a queue row.
+/// An icon action of a queue row: `IconActionButton` at its 24 px `sm` slot.
 fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, label: String, hint: &str, act: QueueAct, on: &OnQueue<S>) -> El {
-    let c = &t.colors;
     let on = on.clone();
-    row()
+    IconActionButton::new(glyph, label)
+        .size(IconActionSize::Sm)
+        .build(t)
         .key(key)
-        .w(22.0)
-        .h(22.0)
-        .center()
-        .radius(6.0)
-        .role("button")
-        .label(label)
         .help(hint.to_owned())
-        .hover(c.foreground.alpha(0.08))
-        .child(icon(glyph, 14.0).color(c.muted_foreground))
         .on_press(move |s: &mut S, tx: &mut rune::Tx| on(s, act.clone(), tx))
 }
 
@@ -151,7 +145,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             .role("button")
             .label(named("Steer"))
             .help(steer_hint(spec.steer_joins_turn))
-            .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+            .child(text("Steer").font(TEXT_XS_MEDIUM).color(c.foreground))
             .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx)),
     );
     if item.editable {
@@ -188,7 +182,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .child(lead)
         .child(
             text(item.summary.clone())
-                .font(sans(12.0, 400.0, 20.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .truncate()
                 .shrink()
@@ -230,7 +224,7 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                         icon(if spec.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground),
                     ),
                 )
-                .child(text(format!("{count} queued")).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+                .child(text(format!("{count} queued")).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
                 .on_press(move |s: &mut S, tx: &mut rune::Tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);

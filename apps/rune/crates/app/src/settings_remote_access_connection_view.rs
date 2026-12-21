@@ -109,7 +109,7 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         }
         macro_rules! field {
             ($label:expr, $member:ident) => {
-                let control = ui::panel_field(t, &state.$member, $label, phone).disabled(disabled);
+                let control = ui::panel_field_state(t, &state.$member, $label, phone, disabled);
                 let control = if disabled {
                     control
                 } else {

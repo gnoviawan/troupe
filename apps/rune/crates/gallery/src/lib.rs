@@ -2,29 +2,41 @@
 //! registry (`design-system/src/registry/index.tsx`), drawn from `ui`'s components with the same
 //! mock data. `gallery --list-scenes` prints the ids; `gallery --scene button.variants --size
 //! 560x456 --snap out.png` renders one entry's frame. Run with no flags it opens a window with
-//! every scene in a list. The same `start` is the wasm entrypoint.
+//! every scene in a list, and the kitchen sink first: every `ui` primitive and foundation on one
+//! page (`sink/`). The same `start` is the wasm entrypoint.
 
 #![forbid(unsafe_code)]
 
 mod components;
 mod foundations;
+mod kbd;
 mod kit;
 mod overlays;
-mod patterns;
+mod pending;
 mod registry;
+mod review;
+mod sink;
 
 use std::cell::RefCell;
 
 use rune::{AppSpec, Cx, El, FontSmoothing, PointerPress, TextEdit, Tx, col, row, text};
 use theme::Tokens;
 use ui::Zoom;
-use ui::overlay::{Overlays, SheetDrag, Toasts, history};
+use ui::overlay::{Minute, Overlays, SheetDrag, Toasts, history};
 use ui::type_::sans;
 
 pub use registry::{SCENES, Scene};
 
 /// The interactive state every scene reads and its handlers write.
 pub struct State {
+    /// The kitchen sink on screen instead of one scene. `--scene` turns it off.
+    pub sink: bool,
+    /// The review page (findings, before and after) instead of the sink or a scene.
+    pub review: bool,
+    /// The light appearance of the theme family.
+    pub light: bool,
+    /// Draw for a coarse pointer (touch targets, touch rows), as on a phone.
+    pub coarse: bool,
     /// The registry id on screen.
     pub scene: &'static str,
     /// The scene list beside the frame; scenes picked by `--scene` drop it.
@@ -39,6 +51,10 @@ pub struct State {
     pub collapsible_open: bool,
     pub motion_open: bool,
     pub copied: bool,
+    /// The resizable scene's splits, as fractions of the panes (explorer width, editor height).
+    pub split: (f32, f32),
+    /// The marquee scene's label is under the pointer: it rests at its start (WCAG 2.2.2).
+    pub marquee_paused: bool,
     pub presses: u32,
     pub input_default: TextEdit,
     pub input_filled: TextEdit,
@@ -62,11 +78,24 @@ pub struct State {
     pub branch_query: TextEdit,
     pub command_inline: TextEdit,
     pub command_query: TextEdit,
+    /// Kitchen sink: which motion tiles sit at their far end, one bit per tile.
+    pub motion_tiles: u32,
+    pub sink_tab: usize,
+    pub sink_when: Minute,
+    pub sink_when_open: bool,
+    pub sink_name: TextEdit,
+    pub sink_draft: TextEdit,
+    /// Review page demos that are open, one bit per demo.
+    pub review_on: u64,
 }
 
 impl Default for State {
     fn default() -> State {
         State {
+            sink: true,
+            review: false,
+            light: false,
+            coarse: false,
             scene: SCENES[0].id,
             nav: true,
             theme: theme::DEFAULT_FAMILY,
@@ -79,6 +108,8 @@ impl Default for State {
             collapsible_open: true,
             motion_open: false,
             copied: false,
+            split: (0.35, 0.6),
+            marquee_paused: false,
             presses: 0,
             input_default: TextEdit::new(""),
             input_filled: TextEdit::new("~/code/termul"),
@@ -100,6 +131,13 @@ impl Default for State {
             branch_query: TextEdit::new(""),
             command_inline: TextEdit::new(""),
             command_query: TextEdit::new(""),
+            motion_tiles: 0,
+            sink_tab: 1,
+            sink_when: Minute { year: 2026, month: 12, day: 21, hour: 9, minute: 30 },
+            sink_when_open: false,
+            sink_name: TextEdit::new("api-server"),
+            sink_draft: TextEdit::new(""),
+            review_on: 0,
         }
     }
 }
@@ -107,6 +145,8 @@ impl Default for State {
 impl State {
     /// Shows `id` alone, as `--scene` does, with its first overlay open.
     pub fn show(&mut self, id: &'static str) {
+        self.sink = false;
+        self.review = false;
         self.scene = id;
         self.nav = false;
         self.overlays = Overlays::default();
@@ -151,8 +191,41 @@ fn frame(c: &Ctx, scene: &Scene) -> El {
 fn nav(c: &Ctx) -> El {
     let t = c.t;
     let mut list = col().w(260.0).h_full().gap(1.0).padding(8.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    list = list.child(
+        row()
+            .key("nav/kitchen-sink")
+            .role("button")
+            .label("Kitchen sink")
+            .h(28.0)
+            .px(8.0)
+            .mb(8.0)
+            .items_center()
+            .radius(6.0)
+            .fill(if c.s.sink && !c.s.review { t.colors.secondary } else { rune::Color::TRANSPARENT })
+            .hover(t.colors.row_hover)
+            .child(text("Kitchen sink").font(sans(12.0, 500.0, 16.0)).color(if c.s.sink && !c.s.review { t.colors.foreground } else { t.colors.muted_foreground }))
+            .on_press(|s: &mut State| {
+                s.sink = true;
+                s.review = false;
+            }),
+    );
+    list = list.child(
+        row()
+            .key("nav/review")
+            .role("button")
+            .label("Review")
+            .h(28.0)
+            .px(8.0)
+            .mb(8.0)
+            .items_center()
+            .radius(6.0)
+            .fill(if c.s.review { t.colors.secondary } else { rune::Color::TRANSPARENT })
+            .hover(t.colors.row_hover)
+            .child(text("Review · before / after").font(sans(12.0, 500.0, 16.0)).color(if c.s.review { t.colors.foreground } else { t.colors.muted_foreground }))
+            .on_press(|s: &mut State| s.review = true),
+    );
     for scene in SCENES {
-        let on = scene.id == c.s.scene;
+        let on = !c.s.sink && !c.s.review && scene.id == c.s.scene;
         let id = scene.id;
         list = list.child(
             row()
@@ -166,7 +239,11 @@ fn nav(c: &Ctx) -> El {
                 .fill(if on { t.colors.secondary } else { rune::Color::TRANSPARENT })
                 .hover(t.colors.row_hover)
                 .child(text(id).font(sans(12.0, 400.0, 16.0)).color(if on { t.colors.foreground } else { t.colors.muted_foreground }))
-                .on_press(move |s: &mut State| s.scene = id),
+                .on_press(move |s: &mut State| {
+                    s.sink = false;
+                    s.review = false;
+                    s.scene = id;
+                }),
         );
     }
     list.border_sides([0.0, 1.0, 0.0, 0.0], t.colors.border)
@@ -174,17 +251,27 @@ fn nav(c: &Ctx) -> El {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.zoom.apply(cx);
+    ui::pointer::sync_coarse(s.coarse || cx.touch_controls());
+    ui::base::shimmer_text::sync_reduced_motion(cx.is_reduced_motion());
     let c = Ctx {
         s,
-        t: theme::tokens(s.theme, true),
+        t: theme::tokens(s.theme, !s.light),
         still: cx.is_reduced_motion() || !s.nav,
         window: cx.layout_size("overlay-root").map_or((1280.0, 900.0), |[w, h]| (w, h)),
         layer: RefCell::new(Vec::new()),
     };
     history::sync(s.overlays.depth());
+    let root = row().key("gallery-root").w_full().h_full().fill(c.t.colors.background);
+    if s.sink || s.review {
+        // A phone-wide window has no room for the scene list beside the page.
+        let page = if s.review { review::page(&c) } else { sink::page(&c) };
+        let root = if c.window.0 >= 720.0 { root.child(nav(&c)) } else { root };
+        let mut layer = c.layer.into_inner();
+        ui::overlay::text_menu::build::<State>(c.t, &mut layer);
+        return ui::overlay::root(root.child(page), layer);
+    }
     let scene = registry::find(s.scene).unwrap_or(&SCENES[0]);
     let body = frame(&c, scene);
-    let root = row().key("gallery-root").w_full().h_full().fill(c.t.colors.background);
     let page = if s.nav {
         root.child(nav(&c)).child(col().grow(1.0).h_full().padding(24.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
     } else {

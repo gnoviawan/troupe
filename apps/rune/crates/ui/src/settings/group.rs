@@ -11,7 +11,7 @@ use std::cell::{Cell, RefCell};
 use rune::{El, col, el, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_RELAXED};
 
 /// The page column's widest (`SETTINGS_COLUMN_CLASS`, `max-w-[1080px]`).
 pub const COLUMN: f32 = 1080.0;
@@ -132,16 +132,16 @@ fn title_line(t: &Tokens, heading: Heading<'_>) -> El {
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(text(heading.title).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
+        .child(text(heading.title).font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"));
     if !heading.meta.is_empty() {
-        words = words.child(text(heading.meta).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+        words = words.child(text(heading.meta).font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
     }
     words
 }
 
 /// Help under a title (`text-xs leading-relaxed text-muted-foreground`).
 fn help(t: &Tokens, description: &str) -> El {
-    text(description).key("description").font(sans(12.0, 400.0, 19.5)).color(t.colors.muted_foreground).wrap()
+    text(description).key("description").font(TEXT_XS_RELAXED).color(t.colors.muted_foreground).wrap()
 }
 
 fn stacked(t: &Tokens, key: &str, heading: Heading<'_>, actions: Vec<El>, content: Vec<El>) -> El {

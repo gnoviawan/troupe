@@ -4,7 +4,7 @@
 use rune::{El, col, text};
 use theme::Tokens;
 use ui::overlay::Dialog;
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 use ui::{Button, ButtonVariant};
 
 use crate::State;
@@ -26,7 +26,7 @@ pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .gap(8.0)
         .child(
             text(format!("Saved on this device. {label} is offline, so this chat is read only."))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         )

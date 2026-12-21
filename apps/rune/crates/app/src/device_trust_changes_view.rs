@@ -7,7 +7,7 @@ use model::device_changes::{ChangesStatus, changes_status_line, copy, format_app
 use model::remote_access;
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{TEXT_XS, mono};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -37,7 +37,7 @@ pub(crate) fn this_device_changes_banner(s: &State, t: &'static Tokens) -> Optio
     };
     line = line.child(
         text(message)
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.muted_foreground)
             .single_line()
             .truncate(),
@@ -46,7 +46,7 @@ pub(crate) fn this_device_changes_banner(s: &State, t: &'static Tokens) -> Optio
         line = line.child(
             text(format_approval_code(code))
                 .key("device-changes-banner-code")
-                .font(mono(14.0, 600.0, 18.0))
+                .font(mono(14.0, 600.0, 20.0))
                 .color(c.foreground),
         );
     }

@@ -13,7 +13,7 @@ use theme::Tokens;
 
 use super::{Explorer, FileDrag, MenuAt};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
-use crate::type_::sans;
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 type Get<S> = fn(&S) -> &Explorer;
 type Lens<S> = fn(&mut S) -> &mut Explorer;
@@ -246,8 +246,8 @@ fn state(t: &Tokens, glyph_name: &str, ink: rune::Color, title: &str, line: &str
         .px(24.0)
         .py(40.0)
         .child(tile)
-        .child(text(title.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-        .child(text(line.to_owned()).font(sans(11.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center));
+        .child(text(title.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground))
+        .child(text(line.to_owned()).font(TEXT_XS).color(c.muted_foreground).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(action.mt(4.0));
     }
@@ -266,7 +266,7 @@ fn loading(t: &Tokens) -> El {
                 .items_center()
                 .gap(6.0)
                 .pl(indent(depth) + 16.0)
-                .child(el().size(14.0, 14.0).radius(2.0).fill(bar))
+                .child(el().size(14.0, 14.0).radius(4.0).fill(bar))
                 .child(el().size(width, 8.0).radius(4.0).fill(bar)),
         );
     }
@@ -279,7 +279,7 @@ fn tree_style(t: &Tokens, k: &rune_kit::Kit) -> TreeStyle {
         .hover(c.foreground.alpha(0.03))
         .radius(6.0)
         .gap(6.0)
-        .label(sans(12.0, 400.0, 16.0), c.secondary_foreground, c.foreground)
+        .label(TEXT_XS, c.secondary_foreground, c.foreground)
         .chevron_colors(c.muted_foreground.alpha(0.7), c.muted_foreground.alpha(0.7));
     style.row_height = ROW;
     style.indent = 14.0;
@@ -317,7 +317,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             item = item.trailing(
                 text(mark.letter())
                     .key("git")
-                    .font(crate::type_::mono(crate::type_::MICRO, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(mark_color(t, mark))
                     .w(14.0)
                     .ml(4.0)
@@ -368,7 +368,7 @@ fn entry_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, entry:
             x.menu = Some(MenuAt { path: menu_path.clone(), at });
         });
     if selection == Selection::Multi {
-        e = e.fill(c.foreground.alpha(0.06)).radius(6.0);
+        e = e.fill(c.foreground.alpha(0.1)).radius(6.0);
     }
     if !entry.dir {
         e = e.on_drag(move |s: &mut S, d: &mut Drag, _tx| {
@@ -422,7 +422,7 @@ fn name_row<S: 'static>(x: &Explorer, lens: Lens<S>, t: &'static Tokens, depth: 
         Some(Inline::Create { kind: Kind::Folder, .. }) => ("New folder name", "Folder name..."),
         _ => ("New file name", "File name..."),
     };
-    let field = text_input(&x.name, sans(12.0, 400.0, 16.0))
+    let field = text_input(&x.name, TEXT_XS)
         .key(NAME_KEY)
         .single_line()
         .align_y(rune::Align::Center)

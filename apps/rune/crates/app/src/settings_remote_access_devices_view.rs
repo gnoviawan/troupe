@@ -21,7 +21,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DeviceOrigin, DevicePublic};
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, Menu, MenuItem, Placement};
 use ui::settings::{Tone, card, toned_notice, toned_notice_with};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -120,7 +120,7 @@ fn code_slot(s: &State, t: &'static Tokens, device: &DevicePublic, label: String
     let edit = s.device_trust.manual_codes.get(&id).unwrap_or(&empty);
     let edit_id = id.clone();
     let change_id = id.clone();
-    text_input(edit, mono(12.0, 400.0, 16.0))
+    text_input(edit, MONO_XS)
         .single_line()
         .align_y(rune::Align::Center)
         .key(format!("device-manual-code-{id}"))
@@ -141,7 +141,7 @@ fn code_slot(s: &State, t: &'static Tokens, device: &DevicePublic, label: String
 /// The refusal of the last action on this device, if any.
 fn action_error(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
     let (_, message) = s.device_trust.list.action_error.as_ref().filter(|(err_id, _)| err_id == id)?;
-    Some(text(*message).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap())
+    Some(text(*message).role("alert").font(TEXT_XS).color(t.colors.destructive).wrap())
 }
 
 /// A request row: warning wash, the words, then its buttons.
@@ -175,9 +175,9 @@ fn join_row(s: &State, t: &'static Tokens, device: &DevicePublic) -> El {
         .items_center()
         .flex_wrap()
         .child(icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden())
-        .child(text(fill_text(before, &vars).trim_end().to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).wrap())
+        .child(text(fill_text(before, &vars).trim_end().to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).wrap())
         .child(code_slot(s, t, device, format!("Approval code for {}", device.name)))
-        .child(text(fill_text(after, &vars)).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        .child(text(fill_text(after, &vars)).font(TEXT_XS_MEDIUM).color(c.foreground));
     let words = col().grow(1.0).min_w(0.0).gap(2.0).child(words_line).children(action_error(s, t, &id));
     let ready = s.effective_approval_code(&id).len() == 6;
     let admin_view_only = s.device_trust_policy() == RemotePolicy::ViewOnly;
@@ -204,7 +204,7 @@ fn change_row(s: &State, t: &'static Tokens, device: &DevicePublic) -> El {
         .gap(6.0)
         .items_center()
         .child(icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden())
-        .child(text(fill("devices.request.title", &[("device", &device.name)])).font(sans(12.0, 500.0, 16.0)).color(c.foreground).wrap());
+        .child(text(fill("devices.request.title", &[("device", &device.name)])).font(TEXT_XS_MEDIUM).color(c.foreground).wrap());
     let line = copy("devices.request.code");
     let (before, after) = line.split_once("{code}").unwrap_or((line, ""));
     let vars = [("device", device.name.as_str())];
@@ -294,7 +294,7 @@ fn device_row(s: &State, t: &'static Tokens, device: &DevicePublic, layer: &mut 
     let now_ms = s.device_trust_now_ms();
     let is_current = s.device_trust.list.current_device_id.as_deref() == Some(id.as_str());
     let busy = s.device_trust.list.is_busy(&id);
-    let mut title = row().gap(8.0).items_center().child(text(device.name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate());
+    let mut title = row().gap(8.0).items_center().child(text(device.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate());
     if is_current {
         title = title.child(tag(t, format!("device-this-{id}"), copy("devices.thisDevice")));
     }
@@ -366,10 +366,10 @@ fn stale_rows(s: &State, t: &'static Tokens, stale: &[DevicePublic], layer: &mut
         .on_cancel(|s: &mut State| s.remote_access_cancel_remove_stale())
         .on_confirm(|s: &mut State| s.remote_access_confirm_remove_stale())
         .build(t, layer);
-    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(text(fill("devices.stale", &[("n", &n)])).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground).wrap());
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(text(fill("devices.stale", &[("n", &n)])).font(TEXT_XS_MEDIUM).color(t.colors.foreground).wrap());
     let failed = s.device_trust.list.action_error.as_ref().filter(|(id, _)| !shown && stale.iter().any(|d| &d.id == id));
     if let Some((_, message)) = failed {
-        words = words.child(text(*message).key("remote-access-devices-stale-error").role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap());
+        words = words.child(text(*message).key("remote-access-devices-stale-error").role("alert").font(TEXT_XS).color(t.colors.destructive).wrap());
     }
     actions = actions.child(small(t, &remove_all, ButtonVariant::Secondary, busy, "remote-access-devices-stale-remove-all".into(), |s: &mut State| {
         s.remote_access_remove_stale()
@@ -403,7 +403,7 @@ fn legacy_row(s: &State, t: &'static Tokens, legacy: &[DevicePublic]) -> Option<
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(fill("devices.legacyGroup.title", &[("n", &legacy.len().to_string())])).font(sans(12.0, 500.0, 16.0)).color(c.warning).wrap())
+        .child(text(fill("devices.legacyGroup.title", &[("n", &legacy.len().to_string())])).font(TEXT_XS_MEDIUM).color(c.warning).wrap())
         .child(muted(t, copy("devices.legacyGroup.body")));
     if let Some(error) = &rotation.error {
         words = words.child(toned_notice(t, "remote-access-rotate-token-error", Tone::Danger, error));
@@ -435,7 +435,7 @@ fn spinner_row(t: &Tokens, key: &str, words: &str) -> El {
         .gap(8.0)
         .center()
         .child(Spinner::new().size(14.0).build(c.muted_foreground, false))
-        .child(text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(text(words.to_owned()).font(TEXT_XS).color(c.muted_foreground))
 }
 
 fn empty_state(t: &Tokens) -> El {
@@ -448,7 +448,7 @@ fn empty_state(t: &Tokens) -> El {
         .gap(6.0)
         .items_center()
         .child(icon(glyph("Smartphone"), 20.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(copy("devices.empty.title")).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+        .child(text(copy("devices.empty.title")).font(TEXT_SM_MEDIUM).color(c.foreground))
         .child(muted(t, copy("devices.empty.body")).align(rune::Align::Center).max_w(384.0))
 }
 
@@ -537,7 +537,7 @@ pub(crate) fn add_device_sheet(s: &State, t: &'static Tokens, phone: bool, layer
     let github_title = row()
         .gap(8.0)
         .items_center()
-        .child(text(copy("addDevice.github")).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+        .child(text(copy("addDevice.github")).font(TEXT_SM_MEDIUM).color(c.foreground))
         .child(tag(t, "remote-access-add-recommended", copy("addDevice.github.recommended")));
     // The line under the title is always there (React `addDevice.github.line` / `.signedOut`).
     let login = s.remote_access_login();
@@ -592,7 +592,7 @@ pub(crate) fn add_device_sheet(s: &State, t: &'static Tokens, phone: bool, layer
         .on_press(|s: &mut State| s.remote_access_choose(AddChoice::Github));
 
     let blocked = s.remote_access_pair_blocked();
-    let pair_title = text(copy("addDevice.pair")).font(sans(14.0, 500.0, 20.0)).color(c.foreground);
+    let pair_title = text(copy("addDevice.pair")).font(TEXT_SM_MEDIUM).color(c.foreground);
     let mut pair_body = vec![muted(t, fill("addDevice.pair.description", &[("name", &name)]))];
     if let Some((reason, cause)) = blocked {
         let mut line = row().key("remote-access-pair-blocked-conflict").gap(6.0).items_center().flex_wrap().child(muted(t, reason));

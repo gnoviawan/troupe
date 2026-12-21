@@ -5,7 +5,7 @@
 use model::acp::{self, Event};
 use rune::{row, text, El};
 
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 use theme::Tokens;
 
@@ -84,6 +84,6 @@ pub fn banner<S: 'static>(
 
 fn label(t: &Tokens, value: &str) -> El {
     text(value)
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(t.colors.muted_foreground)
 }

@@ -1,4 +1,4 @@
-//! Scenes for the overlay layer, as `design-system/src/previews/patterns.tsx` and the floating
+//! Scenes for the overlay layer, as `design-system/src/previews/overlays.tsx`, `menus.tsx`, `feedback.tsx` and the floating
 //! and select specimens of `components.tsx` draw them. Each trigger opens its surface into the
 //! view's overlay layer; picking a scene with `--scene` opens its first surface, so a snapshot
 //! shows it open. The sheet scene adds a Phone trigger for the bottom sheet, which the
@@ -7,7 +7,7 @@
 use rune::{El, col, icon, row, text};
 use theme::icons as i;
 use ui::overlay::{
-    Command, CommandItem, ConfirmDialog, ConfirmVariant, Dialog, DialogKind, HoverCard, Menu, MenuItem, MobileSheet, Placement,
+    Command, CommandItem, Dialog, DialogKind, HoverCard, Menu, MenuItem, MobileSheet, Placement,
     Popover, Select, Sheet, SheetSide, ToastKind, Tooltip,
 };
 use ui::type_::sans;
@@ -33,7 +33,6 @@ pub fn first_overlay(scene: &str) -> Option<&'static str> {
     Some(match scene {
         "dialog" => "rename",
         "sheet" => "sheet-right",
-        "confirm-dialog" => "confirm-danger",
         "menus" => "view-menu",
         "command" => "command",
         "select" => "branch",
@@ -42,11 +41,11 @@ pub fn first_overlay(scene: &str) -> Option<&'static str> {
     })
 }
 
-fn opener(key: &'static str, label: &str, t: &ui::Tokens) -> El {
+pub(crate) fn opener(key: &'static str, label: &str, t: &ui::Tokens) -> El {
     Button::new(label).variant(ButtonVariant::Outline).build(t).on_press(move |s: &mut State| s.overlays.open(key))
 }
 
-fn closer(key: &'static str) -> impl Fn(&mut State) + Clone + 'static {
+pub(crate) fn closer(key: &'static str) -> impl Fn(&mut State) + Clone + 'static {
     move |s: &mut State| {
         s.overlays.close(key);
     }
@@ -73,7 +72,8 @@ pub fn dialogs(c: &Ctx) -> El {
         .kind(DialogKind::Alert)
         .description("Uncommitted changes in this worktree are lost. The branch stays.")
         .footer(Button::new("Cancel").variant(ButtonVariant::Outline).build(t).on_press(closer("delete")))
-        .footer(Button::new("Delete").build(t).on_press(closer("delete")))
+        // Losing uncommitted changes is hard to undo: `buttons.md` puts it on destructive.
+        .footer(Button::new("Delete").variant(ButtonVariant::Destructive).build(t).on_press(closer("delete")))
         .open(s.overlays.is_open("delete"))
         .on_close(closer("delete"))
         .build(t, &mut layer);
@@ -192,42 +192,6 @@ fn phone_row(t: &ui::Tokens, title: &str, subtitle: &str) -> El {
                 .child(text(subtitle.to_owned()).font(sans(14.0, 400.0, 18.0)).color(t.colors.muted_foreground)),
         )
         .child(icon(chevron, 16.0).color(t.colors.muted_foreground))
-}
-
-pub fn confirms(c: &Ctx) -> El {
-    let t = c.t;
-    let s = c.s;
-    let mut layer = c.layer.borrow_mut();
-    let cases: [(&'static str, &str, &str, &str, ConfirmVariant, bool); 3] = [
-        ("confirm-default", "Restart the terminal?", "The shell restarts in the same folder. Scrollback is kept.", "Restart", ConfirmVariant::Default, false),
-        ("confirm-danger", "Close 3 terminals?", "Running processes in these terminals stop.", "Close terminals", ConfirmVariant::Danger, false),
-        ("confirm-loading", "Pull latest changes?", "Fetching from origin.", "Pull", ConfirmVariant::Default, true),
-    ];
-    for (key, title, message, action, variant, loading) in cases {
-        ConfirmDialog::new(key, title, message)
-            .variant(variant)
-            .confirm_label(action)
-            .loading(loading)
-            .open(s.overlays.is_open(key))
-            .on_cancel(closer(key))
-            .on_confirm(closer(key))
-            .build(t, &mut layer);
-    }
-    pad(
-        16.0,
-        vec![
-            labelled(
-                t,
-                "variant",
-                vec![
-                    opener("confirm-default", "Default", t).key("confirm-default-trigger"),
-                    opener("confirm-danger", "Danger", t).key("confirm-danger-trigger"),
-                    opener("confirm-loading", "Loading", t).key("confirm-loading-trigger"),
-                ],
-            ),
-            caption(t, "ConfirmDialog from components/ConfirmDialog. Danger focuses Cancel first."),
-        ],
-    )
 }
 
 pub fn menus(c: &Ctx) -> El {

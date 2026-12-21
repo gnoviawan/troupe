@@ -6,7 +6,7 @@
 use rune::{El, Icon, col, icon, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_BASE, TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH_MEDIUM};
 
 /// Height of the phone header (`min-h-14`).
 pub const HEADER: f32 = 56.0;
@@ -16,20 +16,9 @@ pub const TOUCH: f32 = 44.0;
 /// the feedback a tap shows (`active:bg-foreground/10`).
 pub const PRESS: f32 = 0.10;
 
-/// A ghost icon button in the header or the drawer: 44 px square, a 16 px glyph.
+/// A ghost icon button in the header or the drawer: the 44 px `icon-lg` square, a 16 px glyph.
 pub fn icon_button(t: &Tokens, glyph: &'static Icon, label: &str) -> El {
-    let c = &t.colors;
-    row()
-        .role("button")
-        .label(label.to_owned())
-        .size(TOUCH, TOUCH)
-        .center()
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.06))
-        .press(c.foreground.alpha(PRESS))
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(icon(glyph, 16.0).color(c.foreground).a11y_hidden())
+    crate::Button::icon_only(glyph, label, crate::ButtonSize::IconLg).variant(crate::ButtonVariant::Ghost).ink(t.colors.foreground).build(t)
 }
 
 /// The header's title block: "Troupe" over the project line with its chevron, which opens
@@ -41,7 +30,7 @@ pub fn header_title(t: &Tokens, title: &str, subtitle: El) -> El {
         .justify_center()
         .child(
             text(title.to_owned())
-                .font(sans(15.0, 500.0, 20.0))
+                .font(TEXT_TOUCH_MEDIUM)
                 .color(t.colors.foreground)
                 .single_line()
                 .truncate(),
@@ -62,7 +51,7 @@ pub fn header_subtitle(t: &Tokens, line: &str, label: &str) -> El {
         .min_w(0.0)
         .child(
             text(line.to_owned())
-                .font(sans(14.0, 400.0, 18.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -82,7 +71,7 @@ pub fn section(t: &Tokens, title: &str, action: Option<El>) -> El {
         .justify_between()
         .child(
             text(title.to_owned())
-                .font(sans(16.0, 500.0, 24.0))
+                .font(TEXT_BASE_MEDIUM)
                 .color(t.colors.muted_foreground)
                 .role("heading"),
         );
@@ -114,7 +103,7 @@ pub fn sheet_row_icon(t: &Tokens, glyph: El, label: &str, destructive: bool) -> 
         .px(8.0)
         .gap(12.0)
         .items_center()
-        .radius(10.0)
+        .radius(8.0)
         .hover(c.foreground.alpha(0.06))
         .press(c.foreground.alpha(PRESS))
         .focusable(true)
@@ -122,7 +111,7 @@ pub fn sheet_row_icon(t: &Tokens, glyph: El, label: &str, destructive: bool) -> 
         .child(glyph)
         .child(
             text(label.to_owned())
-                .font(sans(16.0, 400.0, 24.0))
+                .font(TEXT_BASE)
                 .color(ink)
                 .grow(1.0)
                 .truncate(),
@@ -133,7 +122,7 @@ pub fn sheet_row_icon(t: &Tokens, glyph: El, label: &str, destructive: bool) -> 
 pub fn sheet_subtitle(t: &Tokens, line: &str) -> El {
     row().w_full().justify_center().pb(8.0).child(
         text(line.to_owned())
-            .font(sans(14.0, 400.0, 20.0))
+            .font(TEXT_SM)
             .color(t.colors.muted_foreground),
     )
 }

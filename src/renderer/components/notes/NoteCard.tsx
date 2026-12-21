@@ -25,7 +25,6 @@ import {
 import { cn } from '@/lib/utils'
 import { useThreadNotesStore } from '@/stores/thread-notes-store'
 
-const SAVE_LABEL = isMac ? '⌘↵' : 'Ctrl+↵'
 /**
  * The card's icon actions: 24px on a mouse; on a touch screen a 32px glyph
  * slot whose `::before` reaches 44px (the row's 12px gap keeps the hit areas
@@ -242,11 +241,11 @@ function NoteEditor({ note, onDone }: { note: ThreadNote; onDone: () => void }):
       <div className="flex items-center justify-end gap-1">
         <Button type="button" variant="ghost" size="xs" onClick={onDone}>
           Cancel
-          <Kbd className="px-1 py-px">Esc</Kbd>
+          <Kbd keys="esc" />
         </Button>
         <Button type="button" variant="secondary" size="xs" onClick={save} disabled={!canSave}>
           Save
-          <Kbd className="px-1 py-px">{SAVE_LABEL}</Kbd>
+          <Kbd keys={['mod', 'enter']} />
         </Button>
       </div>
     </div>

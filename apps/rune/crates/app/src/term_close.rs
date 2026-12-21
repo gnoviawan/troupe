@@ -8,7 +8,7 @@ use rune::{El, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::sans;
+use ui::type_::{TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
 
@@ -18,7 +18,7 @@ pub const KEY: &str = "close-terminal";
 /// The "Don't ask again" box.
 fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
     // A phone's 44 px touch floor and 15 px text; the desktop's compact row.
-    let (min_h, size, line) = if phone { (44.0, 15.0, 22.0) } else { (24.0, 12.0, 16.0) };
+    let (min_h, font) = if phone { (44.0, TEXT_TOUCH) } else { (24.0, TEXT_XS) };
     row()
         .key("close-terminal-remember")
         .role("checkbox")
@@ -29,7 +29,7 @@ fn remember(t: &Tokens, checked: bool, phone: bool) -> El {
         .min_h(min_h)
         .items_center()
         .child(ui::git::checkbox(t, checked, false))
-        .child(text("Don't ask again when closing terminals").font(sans(size, 400.0, line)).color(t.colors.muted_foreground))
+        .child(text("Don't ask again when closing terminals").font(font).color(t.colors.muted_foreground))
         .on_press(|s: &mut State| s.session.terms.close_remember = !s.session.terms.close_remember)
 }
 

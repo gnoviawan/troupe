@@ -2,11 +2,21 @@
 //! variant; `default` is the filled one, and `composer` is the same fill reserved for send, stop
 //! and launch.
 
-use rune::{Color, El, Icon, icon, row, text};
+use rune::{Color, El, Icon, el, icon, row, text};
 use theme::Tokens;
 
+use super::spinner::Spinner;
+use crate::motion::quick;
 use crate::paint::shadows;
-use crate::type_::sans;
+use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS_MEDIUM};
+
+/// The press squeeze of the main buttons (`active:scale-[0.97]`).
+pub const PRESS_SCALE: f32 = 0.97;
+/// The hit floor of an `icon-xs` button with a mouse; a coarse pointer gets [`TOUCH_TARGET`].
+pub const ICON_XS_HIT: f32 = 40.0;
+/// The leading slot a glyph or spinner takes (`[&_svg]:size-4`).
+const SLOT: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -55,7 +65,8 @@ pub enum ButtonSize {
     IconXs,
     IconSm,
     IconLg,
-    /// The 44 px phone floor; no horizontal padding.
+    /// The 44 px phone floor: `default`'s 16 px sides, at least 44 wide, with a 6 px invisible
+    /// slop all round (`after:-inset-1.5`).
     Touch,
 }
 
@@ -95,8 +106,9 @@ impl ButtonSize {
             ButtonSize::Xs => (28.0, Some(8.0), 6.0, 12.0),
             ButtonSize::Sm => (36.0, Some(12.0), 8.0, 14.0),
             ButtonSize::Lg => (44.0, Some(32.0), 8.0, 14.0),
-            ButtonSize::Touch => (44.0, Some(0.0), 8.0, 14.0),
-            ButtonSize::Icon | ButtonSize::IconLg => (40.0, None, 8.0, 14.0),
+            ButtonSize::Touch => (44.0, Some(16.0), 8.0, 14.0),
+            ButtonSize::Icon => (40.0, None, 8.0, 14.0),
+            ButtonSize::IconLg => (44.0, None, 8.0, 14.0),
             ButtonSize::IconXs => (24.0, None, 6.0, 14.0),
             ButtonSize::IconSm => (32.0, None, 8.0, 14.0),
         }
@@ -129,6 +141,8 @@ struct Look {
     disabled_opacity: f32,
     /// The main buttons squeeze to .97 under a press; rows, chips and icons answer with fill.
     press_scale: bool,
+    /// `hover:underline underline-offset-4`: the link's answer to the pointer.
+    hover_underline: bool,
 }
 
 fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
@@ -143,6 +157,7 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
             shadow: Vec::new(),
             disabled_opacity: 1.0,
             press_scale: false,
+            hover_underline: false,
         },
         ButtonVariant::Default | ButtonVariant::Composer => Look {
             fill: Some(c.primary_fill),
@@ -153,6 +168,7 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
             shadow: t.shadows.shadow_emboss.clone(),
             disabled_opacity: 1.0,
             press_scale: true,
+            hover_underline: false,
         },
         ButtonVariant::Destructive => Look {
             fill: Some(c.destructive_fill),
@@ -164,6 +180,7 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
             shadow: Vec::new(),
             disabled_opacity: 0.5,
             press_scale: true,
+            hover_underline: false,
         },
         ButtonVariant::Outline | ButtonVariant::Secondary => Look {
             fill: Some(c.control_fill),
@@ -175,6 +192,7 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
             shadow: t.shadows.shadow_control.clone(),
             disabled_opacity: 0.6,
             press_scale: true,
+            hover_underline: false,
         },
         // `bg-secondary` equals the card and popover fill in Troupe Dark (a 7/255 change there),
         // so the ghost washes in `foreground` instead: 8 % under the pointer, and a press adds
@@ -188,17 +206,19 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
             shadow: Vec::new(),
             disabled_opacity: 0.5,
             press_scale: false,
+            hover_underline: false,
         },
-        // A link answers the pointer by dimming its ink, and dims further while held.
+        // A link answers the pointer with an underline 4 px under the baseline; its ink stays.
         ButtonVariant::Link => Look {
             fill: None,
             hover: None,
             press: None,
             ink: c.primary,
-            hover_ink: Some(c.primary.alpha(0.8)),
+            hover_ink: None,
             shadow: Vec::new(),
             disabled_opacity: 0.5,
             press_scale: false,
+            hover_underline: true,
         },
     }
 }
@@ -209,6 +229,7 @@ pub struct Button {
     size: ButtonSize,
     icon: Option<&'static Icon>,
     leading: Option<El>,
+    loading: Option<bool>,
     disabled: bool,
     ring: bool,
     show_label: bool,
@@ -216,6 +237,11 @@ pub struct Button {
     pin: ButtonPin,
     fill: Option<Color>,
     ink: Option<Color>,
+    rest_ink: Option<Color>,
+    side: Option<f32>,
+    glyph: Option<f32>,
+    trailing: Option<El>,
+    round: bool,
 }
 
 impl Button {
@@ -226,6 +252,7 @@ impl Button {
             size: ButtonSize::Default,
             icon: None,
             leading: None,
+            loading: None,
             disabled: false,
             ring: false,
             show_label: true,
@@ -233,6 +260,11 @@ impl Button {
             pin: ButtonPin::None,
             fill: None,
             ink: None,
+            rest_ink: None,
+            side: None,
+            glyph: None,
+            trailing: None,
+            round: false,
         }
     }
 
@@ -259,9 +291,17 @@ impl Button {
         self.icon = Some(i);
         self
     }
-    /// Any element before the label (a spinner while loading).
+    /// Any element before the label. For a wait, prefer [`Self::loading`], which keeps the
+    /// button one width whether it waits or not.
     pub fn leading(mut self, e: El) -> Self {
         self.leading = Some(e);
+        self
+    }
+    /// A button that may wait: it always keeps a 16 px leading slot, empty at rest and a spinner
+    /// in the ink while `on`, so starting and ending the wait never changes its width. The slot
+    /// stands in for [`Self::leading`] while the spinner shows.
+    pub fn loading(mut self, on: bool) -> Self {
+        self.loading = Some(on);
         self
     }
     pub fn disabled(mut self, d: bool) -> Self {
@@ -288,6 +328,39 @@ impl Button {
         self.ink = Some(c);
         self
     }
+    /// The drawn side of a square icon size (`icon-xs`, `icon-sm`, `icon`, `icon-lg`) in place
+    /// of its own (`className="size-7"`); text sizes ignore it. Set it here, never with
+    /// `.w()`/`.h()` after [`Self::build`]: `icon-xs` comes back wrapped in its larger hit box,
+    /// so a size applied to the built element lands on that box, not on the drawing. The hit box
+    /// grows from this side: `icon-xs` still reaches at least [`ICON_XS_HIT`] (44 on a coarse
+    /// pointer), and a side already that large is not wrapped at all.
+    pub fn side(mut self, side: f32) -> Self {
+        self.side = Some(side);
+        self
+    }
+    /// A quieter ink at rest that still lights to the variant's hover ink (or `foreground`) under
+    /// the pointer: `text-muted-foreground hover:text-foreground`. [`Self::ink`] instead fixes the
+    /// ink in every state.
+    pub fn rest_ink(mut self, c: Color) -> Self {
+        self.rest_ink = Some(c);
+        self
+    }
+    /// The glyph's size in place of 16 (`[&_svg]:size-5`).
+    pub fn glyph(mut self, px: f32) -> Self {
+        self.glyph = Some(px);
+        self
+    }
+    /// An element after the label: a chevron, a count, a key hint. The label then shrinks and
+    /// truncates with "…" so a long value never pushes the trailing element out.
+    pub fn trailing(mut self, e: El) -> Self {
+        self.trailing = Some(e);
+        self
+    }
+    /// A full pill, or a circle for an icon size (`rounded-full`).
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
+    }
     /// `asChild` around an anchor: the same look, read as a link.
     pub fn as_link(mut self) -> Self {
         self.role = "link";
@@ -297,55 +370,109 @@ impl Button {
     pub fn build(self, t: &Tokens) -> El {
         let mut look = look(t, self.variant, self.disabled);
         let primary = matches!(self.variant, ButtonVariant::Default | ButtonVariant::Composer);
+        let live = !self.disabled;
+        // `shadow-emboss hover:shadow-emboss-hover`: Rune has no hover shadow, so a live button
+        // keeps its rest emboss under the pointer (the fill still steps); a pinned hover draws the
+        // hover emboss. (Fading emboss overlays over the fill does not work: a shadow on an
+        // unfilled box paints the box, which hides the fill.)
+        let mut underline_at_rest = false;
         match self.pin {
             ButtonPin::None => {}
             ButtonPin::Hover => {
                 look.fill = look.hover.or(look.fill);
-                if primary {
+                if primary && live {
                     look.shadow = t.shadows.shadow_emboss_hover.clone();
                 }
+                underline_at_rest = look.hover_underline;
             }
             ButtonPin::Pressed => look.fill = look.press.or(look.fill),
         }
         if let Some(f) = self.fill {
             look.fill = Some(f);
         }
+        // The ghost's own hover ink, which a wrapped press still answers with under a custom ink.
+        let variant_hover_ink = look.hover_ink;
         if let Some(i) = self.ink {
             look.ink = i;
             look.hover_ink = None;
         }
-        let (h, px, radius, size) = self.size.metrics();
-        let line = if size < 14.0 { 16.0 } else { 20.0 };
-        let mut e = row()
-            .role(self.role)
-            .label(self.label.clone())
-            .h(h)
-            .gap(8.0)
-            .center()
-            .radius(radius)
-            .focusable(!self.disabled)
-            .disabled(self.disabled)
-            .focus_ring(2.0, 2.0, t.colors.focus_ring);
-        e = match px {
-            Some(px) => e.px(px),
-            None => e.w(h),
-        };
-        if let Some(f) = look.fill {
-            e = e.fill(f);
+        if let Some(i) = self.rest_ink {
+            look.hover_ink = Some(look.hover_ink.unwrap_or(look.ink));
+            look.ink = i;
         }
-        if !self.disabled {
+        let (h, px, radius, size) = self.size.metrics();
+        let h = match (px, self.side) {
+            (None, Some(side)) => side,
+            _ => h,
+        };
+        let radius = if self.round { h / 2.0 } else { radius };
+        let font = if size < 14.0 { TEXT_XS_MEDIUM } else { TEXT_SM_MEDIUM };
+        let spinning = self.loading == Some(true);
+        let has_lead = self.icon.is_some() || self.leading.is_some() || self.loading.is_some();
+        // The size with a hit area larger than the drawing: `icon-xs`, reached at 40 px with a
+        // mouse and 44 on a coarse pointer. Rune hit-tests only the element that holds the
+        // handler, so a larger invisible box holds the role, focus and press, and the drawing
+        // inside keeps the fill and hover (through the box's hover group). `touch` is already
+        // 44 px; it is not wrapped, because callers size it after `build` (`.w_full()`, `.px()`)
+        // and those would land on the box rather than the button. A wrapped size is resized
+        // through [`Self::side`], never after `build`.
+        let slop = match self.size {
+            ButtonSize::IconXs => Some((((if coarse() { TOUCH_TARGET } else { ICON_XS_HIT }) - h) / 2.0).max(0.0)),
+            _ => None,
+        };
+        let wrapped = slop.is_some();
+        let mut v = row().h(h).gap(8.0).center().radius(radius);
+        v = match px {
+            // `has-[>svg]:px-*`: the glyph side sits 2 px tighter than the text side.
+            // An icon-only touch button is the 44 px square, not a padded pill.
+            Some(_) if self.size == ButtonSize::Touch && !self.show_label => v.w(h),
+            Some(px) if has_lead && self.show_label => v.pl((px - 2.0).max(0.0)).pr(px),
+            Some(px) => v.px(px),
+            None => v.w(h),
+        };
+        if self.size == ButtonSize::Touch {
+            v = v.min_w(TOUCH_TARGET);
+        }
+        if let Some(f) = look.fill {
+            v = v.fill(f);
+        }
+        // What answers the pointer: the button itself, or the hit box around it.
+        let mut hover_group = false;
+        let mut pointer_only = false;
+        let mut press_color = None;
+        if live {
             if let Some(c) = look.hover {
-                e = e.hover(c);
+                if wrapped {
+                    // Over the fill, as `hover` lays it, but lit by the hit box's group. Only the
+                    // pointer lights it, as React's `hover:` classes do; keyboard focus answers
+                    // with the ring alone (the hover ink below follows the same group).
+                    v = v.group_fill(look.fill.map_or(c, |f| f.mix(c.alpha(1.0), c.a)));
+                    hover_group = true;
+                    pointer_only = true;
+                } else {
+                    v = v.hover(c);
+                }
             }
-            if let Some(c) = look.press {
-                e = e.press(c);
+            if let Some(c) = look.press
+                && !wrapped
+            {
+                // A press fill draws on the element pressed, so a wrapped size answers with
+                // its ink and squeeze instead.
+                v = v.press(c);
             }
             if let Some(c) = look.hover_ink {
-                e = e.hover_group();
-                e = e.press_color(c);
+                hover_group = true;
+                press_color = Some(c);
+            } else if look.hover_underline {
+                // Only the pointer draws the underline; focus has its ring.
+                hover_group = true;
+                pointer_only = true;
             }
-            if look.press_scale {
-                e = e.press_scale(0.97);
+            if wrapped && look.press.is_some() && !look.press_scale && press_color.is_none() {
+                // A wrapped size draws no press fill and a ghost has no squeeze, so under a
+                // custom ink (which drops the hover ink) a touch, which never hovers, would get
+                // no answer at all: the press still brightens the glyph.
+                press_color = Some(variant_hover_ink.unwrap_or(t.colors.foreground));
             }
         }
         let mut ring = Vec::new();
@@ -359,26 +486,76 @@ impl Button {
                 inset: false,
             });
         }
-        e = shadows(e, &[ring, look.shadow].concat());
-        if self.pin == ButtonPin::Pressed {
-            e = e.scale(0.96);
+        v = shadows(v, &[ring, look.shadow].concat());
+        let ink = |el: El| match look.hover_ink {
+            Some(c) if live => el.color(look.ink).group_color(c),
+            _ => el.color(look.ink),
+        };
+        match (self.loading, self.leading) {
+            (Some(_), lead) => {
+                let slot = row().w(SLOT).h(SLOT).center().a11y_hidden();
+                v = v.child(if spinning {
+                    slot.child(Spinner::new().size(SLOT).decorative().build(look.ink, false))
+                } else {
+                    match lead {
+                        Some(lead) => slot.child(lead),
+                        None => slot,
+                    }
+                });
+            }
+            (None, Some(lead)) => v = v.child(lead),
+            (None, None) => {}
+        }
+        if let Some(i) = self.icon {
+            v = v.child(ink(icon(i, self.glyph.unwrap_or(16.0))));
+        }
+        let has_trailing = self.trailing.is_some();
+        if self.show_label {
+            let label = ink(text(self.label.clone()).font(font));
+            // Beside a trailing element the label gives way first, cut with "…".
+            let label = if has_trailing { label.shrink().truncate().min_w(0.0) } else { label };
+            v = v.child(if look.hover_underline && (live || underline_at_rest) {
+                // `underline-offset-4`: a 1 px rule at the foot of the 20 px line, 4 px under the
+                // baseline, out of flow so the button keeps its size.
+                let rule = el().pin(Some(0.0), None, Some(0.0), Some(0.0)).h(1.0).fill(look.ink).a11y_hidden();
+                let rule = if underline_at_rest { rule } else { rule.group_opacity(0.0, 1.0) };
+                el().a11y_hidden().child(label).child(rule)
+            } else {
+                label
+            });
+        }
+        if let Some(trailing) = self.trailing {
+            v = v.child(trailing);
+        }
+        // The interactive element: the drawing itself, or the hit box around it with its focus
+        // ring drawn back at the drawing's edge.
+        // Only `icon-xs`, a square, is wrapped, so the drawing is `h`×`h`.
+        let mut e = match slop {
+            Some(d) => hit_area(v, h, h, h + 2.0 * d, h + 2.0 * d).focus_ring(2.0, -d, t.colors.focus_ring).focus_ring_radius(radius + 2.0),
+            // `focus-visible:ring-2 ring-focus-ring`: one 2 px ring, no offset (FOCUS_RING_CLASS).
+            None => v.focus_ring(2.0, 0.0, t.colors.focus_ring),
+        };
+        e = e.role(self.role).label(self.label).focusable(live).disabled(self.disabled);
+        if hover_group {
+            e = if pointer_only { e.hover_group_pointer() } else { e.hover_group() };
+        }
+        if let Some(c) = press_color {
+            e = e.press_color(c);
+        }
+        if live && look.press_scale {
+            // `transition-[scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]`.
+            e = e.press_scale(PRESS_SCALE).press_motion(quick(t), quick(t));
+        }
+        if self.pin == ButtonPin::Pressed && look.press_scale && live {
+            e = e.scale(PRESS_SCALE);
         }
         if self.disabled && look.disabled_opacity < 1.0 {
             e = e.opacity(look.disabled_opacity);
         }
-        let ink = |el: El| match look.hover_ink {
-            Some(c) if !self.disabled => el.color(look.ink).group_color(c),
-            _ => el.color(look.ink),
-        };
-        if let Some(lead) = self.leading {
-            e = e.child(lead);
-        }
-        if let Some(i) = self.icon {
-            e = e.child(ink(icon(i, 16.0)));
-        }
-        if self.show_label {
-            e = e.child(ink(text(self.label).font(sans(size, 500.0, line))));
-        }
         e
     }
 }
+
+#[cfg(test)]
+#[path = "button_tests.rs"]
+mod tests;

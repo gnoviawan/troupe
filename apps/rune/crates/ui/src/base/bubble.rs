@@ -7,7 +7,7 @@ use theme::icons as i;
 use theme::Tokens;
 
 use crate::paint::{PILL, pad, shadows};
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, sans};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BubbleVariant {
@@ -147,7 +147,8 @@ impl Bubble {
         self.selectable = on;
         self
     }
-    /// A [`bubble_reactions`] pill hung over the bubble's bottom edge.
+    /// A [`bubble_reactions`] pill hung over the bubble's bottom edge, 8 px in from its trailing
+    /// edge (`-bottom-2.5 right-2`, the web's default side and align).
     pub fn reactions(mut self, r: El) -> Self {
         self.reactions = Some(r);
         self
@@ -234,9 +235,13 @@ impl Bubble {
         }
         let mut bubble = col().child(content);
         if let Some(r) = self.reactions {
-            bubble = bubble.child(r.absolute(14.0, -1.0).mt(-12.0));
+            // `absolute -bottom-2.5 right-2`: pinned, so the bubble's layout doesn't change.
+            bubble = bubble.child(r.pin(None, None, Some(8.0), Some(-10.0)));
         }
         match self.align {
+            // `w-fit`: a boxed bubble is as wide as its text, not its row, so the reactions'
+            // `right-2` measures from the bubble's own edge. `ghost` spans the row (`w-full`).
+            BubbleAlign::Start if self.variant != BubbleVariant::Ghost => bubble.self_start(),
             BubbleAlign::Start => bubble,
             BubbleAlign::End => bubble.self_end().items_end(),
         }
@@ -257,6 +262,10 @@ pub fn bubble_reactions(t: &Tokens, label: impl Into<String>) -> El {
         .radius(PILL)
         .border(1.0, c.border)
         .fill(c.background)
-        .child(text(label.into()).font(sans(12.0, 400.0, 16.0)).color(c.foreground));
+        .child(text(label.into()).font(TEXT_XS).color(c.foreground));
     shadows(e, &t.shadows.elevation_sm)
 }
+
+#[cfg(test)]
+#[path = "bubble_tests.rs"]
+mod tests;

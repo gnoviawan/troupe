@@ -16,7 +16,7 @@ use super::rows::{
 };
 use super::setup::{busy_block, install_state, setup_view, sign_in_actions, status_actions};
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// The `SelectorPanelV2` surface: search bar, horizontal agent tab strip, scrollable body,
@@ -131,7 +131,7 @@ pub fn selector_panel<S: 'static>(
                         "Choose a model to set Thinking and Fast mode for {}.",
                         other.name
                     ))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .wrap(),
                 ),

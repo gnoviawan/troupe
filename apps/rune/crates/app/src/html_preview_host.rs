@@ -21,7 +21,7 @@ use model::editor::html_preview::{Effect, Session, Shown};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
 use crate::host::Fetch;
@@ -281,7 +281,7 @@ impl State {
             .child(rune::icon(&theme::icons::TERMINAL, 14.0).color(console_ink).a11y_hidden())
             .child(
                 text(console_count)
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                     .color(console_ink),
             );
         let reload_path = path.to_owned();
@@ -308,7 +308,7 @@ impl State {
             Some(code) => bar.child(
                 text(update_error_note(code))
                     .key(format!("html-preview-error-{path}"))
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                     .color(c.destructive)
                     .grow(1.0)
                     .min_w(0.0),
@@ -318,7 +318,7 @@ impl State {
         .child(console_toggle)
         .child(reload);
         let note = |message: &str| {
-            col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(c.muted_foreground))
+            col().w_full().grow(1.0).min_h(0.0).center().padding(16.0).child(text(message.to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground))
         };
         let page = match (&shown, preview.and_then(|p| self.browser.panes.get(&p.tab).map(|rt| (p, rt)))) {
             (Shown::Failed, _) => note("The preview could not be loaded. Reload to try again."),
@@ -368,17 +368,17 @@ impl State {
                     row()
                         .w_full()
                         .gap(8.0)
-                        .child(text(entry.level.clone()).font(mono(12.0, 400.0, 16.0)).color(ink))
+                        .child(text(entry.level.clone()).font(MONO_XS).color(ink))
                         .child(
                             text(entry.text.clone())
-                                .font(mono(12.0, 400.0, 16.0))
+                                .font(MONO_XS)
                                 .color(c.secondary_foreground)
                                 .min_w(0.0),
                         )
                 })
                 .collect();
             let body = if rows.is_empty() {
-                col().w_full().child(text("No output").font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                col().w_full().child(text("No output").font(MONO_XS).color(c.muted_foreground))
             } else {
                 col().w_full().children(rows)
             };

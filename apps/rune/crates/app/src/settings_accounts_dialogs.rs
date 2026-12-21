@@ -12,7 +12,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::Dialog;
 use ui::settings::{Tone, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD, TITLE};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -663,7 +663,7 @@ fn steps(t: &Tokens, step: &Step) -> El {
                 } else {
                     c.background
                 })
-                .child(text(mark).font(sans(9.0, 600.0, 12.0)).color(if i < at {
+                .child(text(mark).font(TEXT_XS_SEMIBOLD).color(if i < at {
                     c.background
                 } else if i == at {
                     c.foreground
@@ -673,7 +673,7 @@ fn steps(t: &Tokens, step: &Step) -> El {
             let mut r =
                 r.child(dot).child(
                     text(*label)
-                        .font(sans(11.0, 400.0, 15.0))
+                        .font(TEXT_XS)
                         .color(if i <= at {
                             c.secondary_foreground
                         } else {
@@ -735,13 +735,13 @@ fn summary(s: &State, t: &Tokens, flow: &AddFlow) -> El {
             .gap(16.0)
             .child(
                 text(k)
-                    .font(sans(11.0, 400.0, 15.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
             .child(rune::el().key("gap").grow(1.0))
             .child(
                 text(v)
-                    .font(sans(11.0, 400.0, 15.0))
+                    .font(TEXT_XS)
                     .color(c.secondary_foreground),
             )
     };
@@ -765,13 +765,13 @@ fn header(t: &Tokens, title: &str, body: &str) -> El {
         .gap(4.0)
         .child(
             text(title.to_owned())
-                .font(sans(16.0, 600.0, 22.0))
+                .font(TITLE)
                 .color(t.colors.foreground)
                 .role("heading"),
         )
         .child(
             text(body.to_owned())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(t.colors.muted_foreground)
                 .wrap(),
         )
@@ -779,7 +779,7 @@ fn header(t: &Tokens, title: &str, body: &str) -> El {
 
 fn error_line(t: &Tokens, key: &str, words: &str) -> El {
     text(words.to_owned())
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(t.colors.destructive)
         .key(key.to_owned())
 }
@@ -845,7 +845,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
     out.push(actions);
     out.push(
         text(url)
-            .font(mono(12.0, 400.0, 16.0))
+            .font(MONO_XS)
             .color(c.muted_foreground)
             .wrap()
             .key("link"),
@@ -878,7 +878,7 @@ fn link_body(t: &'static Tokens, flow: &AddFlow, link: &Link, name: &str) -> Vec
             .items_stretch()
             .child(
                 text("Code from the Claude page")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             )
             .child(code),
@@ -950,7 +950,7 @@ fn agent_sign_in_body(t: &'static Tokens, sign: &AgentSignIn) -> Vec<El> {
                 )
                 .child(
                     text(waiting)
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(t.colors.muted_foreground),
                 ),
         );
@@ -1028,7 +1028,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
             ));
             body.push(
                 text("Name")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.foreground),
             );
             let input = Input::new(&flow.name)
@@ -1115,7 +1115,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
         }
         Step::Signing(link) => {
             body.extend(link_body(t, flow, link, &name));
-            body.push(text("Already signed in to another account on claude.ai? Sign out there first, or open the sign-in page in a private window.").font(sans(11.0, 400.0, 17.0)).color(c.muted_foreground).wrap());
+            body.push(text("Already signed in to another account on claude.ai? Sign out there first, or open the sign-in page in a private window.").font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap());
             footer.push(cancel("Cancel"));
             let submitting = matches!(link, Link::Submitting { .. });
             footer.push(
@@ -1202,7 +1202,7 @@ fn rename_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .items_stretch()
         .child(
             text("Name")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(t.colors.foreground),
         )
         .child(
@@ -1284,13 +1284,13 @@ fn remove_dialog(s: &State, t: &'static Tokens, target: &Target, layer: &mut Vec
                 .items_stretch()
                 .child(
                     text(rules::moving_text(moving.len(), default_name))
-                        .font(sans(11.0, 500.0, 15.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.secondary_foreground),
                 ),
             |list, (i, name)| {
                 list.child(
                     text(name.clone())
-                        .font(sans(11.0, 400.0, 15.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .key(format!("project-{i}")),
                 )
@@ -1342,7 +1342,7 @@ fn risk_dialog(t: &'static Tokens, p: Provider, layer: &mut Vec<El>) {
         .items_start()
         .child(
             text(rules::SHARED_SWITCH_RISK)
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .wrap(),
         )

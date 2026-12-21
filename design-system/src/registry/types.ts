@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 
-export type SectionId = 'foundations' | 'components' | 'patterns' | 'surfaces'
+export type SectionId = 'foundations' | 'components'
 
 /** One preview on the canvas. `id` is stable and keys saved positions. */
 export interface CanvasEntry {

@@ -1,7 +1,8 @@
 //! `DropdownMenu` and `ContextMenu` (`components/ui/dropdown-menu.tsx`, `context-menu.tsx`) on
 //! the shared menu styles (`menu-styles.ts`): a 12 px-radius popover with 4 px of padding, 32 px
-//! rows at 12/16, a `foreground/6 %` highlight that the pointer and the arrow keys share, group
-//! labels, 0.5 px separators, shortcuts at the row end and submenus.
+//! rows at 12/16 (44 px at 15/20 on a coarse pointer), a `foreground/6 %` highlight that the
+//! pointer and the arrow keys share, group labels, 0.5 px separators, shortcuts at the row end
+//! and submenus. It grows in from its trigger's side (`OverlayMotion::Popper`).
 //!
 //! Up and Down move between rows and wrap, Home and End jump, typing selects by name, Return
 //! and Space pick (Rune's `focus_group` on a `menu`). Right on a row with a submenu opens it,
@@ -24,8 +25,8 @@ use rune::{BoolHandler, El, KeyHandler, PointerPress, TxHandler, col, el, icon, 
 use theme::Tokens;
 
 use super::floating::{Placement, anchor};
-use super::{Close, popover_surface};
-use crate::type_::sans;
+use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
+use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_XS};
 
 /// How long the pointer rests on a row before its submenu opens, or before a sibling's open
 /// submenu closes. Short enough to feel immediate, long enough that crossing a row on the way
@@ -94,9 +95,11 @@ fn plain(k: &rune::KeyEvent) -> bool {
     !k.mods.shift && !k.mods.cmd && !k.mods.ctrl && !k.mods.alt
 }
 
-/// The row highlight the pointer and the arrow keys share, in `foreground`: 8 %, up from the
-/// web's 6 % (a 13/255 change on the popover, too faint to see), still under the 10 % picked fill.
-pub const MENU_HIGHLIGHT: f32 = 0.08;
+/// The row highlight the pointer and the arrow keys share, in `foreground`: 6 %, the project's
+/// one hover wash, under the 10 % picked fill.
+pub const MENU_HIGHLIGHT: f32 = 0.06;
+/// The fill under a picked row ([`MenuItem::picked`]), which the highlight lays over.
+pub const MENU_PICKED: f32 = 0.1;
 
 pub enum MenuEntry {
     Label(String),
@@ -106,7 +109,8 @@ pub enum MenuEntry {
     Custom(El),
 }
 
-/// One row. `checked` gives it the 32 px indicator lane (checkbox and radio rows).
+/// One row. `checked` gives it the 32 px indicator lane (checkbox rows); `picked` marks the
+/// current choice of a one-of-many list with a fill instead.
 pub struct MenuItem {
     label: String,
     icon: Option<&'static rune::Icon>,
@@ -115,6 +119,7 @@ pub struct MenuItem {
     /// A trailing word a reader hears. A keyboard chord stays in `shortcut` and out of the tree.
     badge: Option<String>,
     checked: Option<bool>,
+    picked: Option<bool>,
     switch: Option<bool>,
     destructive: bool,
     disabled: bool,
@@ -137,6 +142,7 @@ impl MenuItem {
             shortcut: None,
             badge: None,
             checked: None,
+            picked: None,
             switch: None,
             destructive: false,
             disabled: false,
@@ -181,6 +187,13 @@ impl MenuItem {
     /// A checkbox or radio row: the tick shows when `on`.
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
+        self
+    }
+    /// A one-of-many row (`menuitemradio`): the picked one sits on a `foreground/10` fill that
+    /// stays under the hover highlight. No tick and no indicator lane, so the labels line up
+    /// with plain rows. Use [`checked`](Self::checked) for a real checkbox.
+    pub fn picked(mut self, on: bool) -> Self {
+        self.picked = Some(on);
         self
     }
     /// A checkbox row drawn as an on/off switch at the row end (`SwitchMark`), with no tick lane.
@@ -238,10 +251,16 @@ impl MenuItem {
     }
 
     /// `siblings`: how to close the parent's other open submenus.
-    fn build(self, t: &Tokens, key: String, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
+    fn build(self, t: &Tokens, key: String, touch: bool, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
         let c = &t.colors;
         let ink = if self.destructive { c.destructive } else { c.foreground };
-        let role = if self.checked.is_some() || self.switch.is_some() { "menuitemcheckbox" } else { "menuitem" };
+        let role = if self.picked.is_some() {
+            "menuitemradio"
+        } else if self.checked.is_some() || self.switch.is_some() {
+            "menuitemcheckbox"
+        } else {
+            "menuitem"
+        };
         let lane = self.checked.is_some();
         // The web mirror names a menu row from this label and drops the words inside it.
         // A badge has to be part of the name, or a reader never hears it.
@@ -253,7 +272,7 @@ impl MenuItem {
             .key(key.clone())
             .role(role)
             .label(name)
-            .min_h(32.0)
+            .min_h(if touch { crate::pointer::TOUCH_TARGET } else { 32.0 })
             .pt(6.0)
             .pb(6.0)
             .pr(8.0)
@@ -264,6 +283,12 @@ impl MenuItem {
             .press(if self.destructive { c.destructive.alpha(0.06) } else { c.foreground.alpha(0.04) })
             .focusable(!self.disabled)
             .disabled(self.disabled);
+        if let Some(on) = self.picked {
+            e = e.checked(on);
+            if on {
+                e = e.fill(c.foreground.alpha(MENU_PICKED));
+            }
+        }
         if let Some(on) = self.checked {
             e = e.checked(on);
             let tick = theme::icons::named("Check").expect("bundled icon");
@@ -288,7 +313,7 @@ impl MenuItem {
         // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
-        let label = text(self.label).key("label").font(sans(12.0, 400.0, 16.0)).color(ink).shrink().truncate();
+        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink).shrink().truncate();
         e = match self.description {
             Some(d) => e.description(d.clone()).child(
                 col()
@@ -296,33 +321,34 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate().a11y_hidden()),
+                    .child(text(d).key("description").font(TEXT_XS).color(c.muted_foreground).truncate().a11y_hidden()),
             ),
             None => e.child(label),
         };
         e = e.child(el().key("label-space").grow(1.0));
         if let Some(on) = self.switch {
-            let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).build(t).focusable(false);
+            let mark = crate::base::Switch::new(on).size(crate::base::SwitchSize::Sm).decorative().build(t);
             e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));
         }
         if let Some(s) = self.shortcut {
-            e = e.child(text(s).key("shortcut").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0).a11y_hidden());
+            e = e.child(text(s).key("shortcut").font(TEXT_XS).color(c.muted_foreground).pl(16.0).a11y_hidden());
         }
         if let Some(s) = self.badge {
-            e = e.child(text(s).key("badge").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pl(16.0));
+            e = e.child(text(s).key("badge").font(TEXT_XS).color(c.muted_foreground).pl(16.0));
         }
         let opens = self.submenu.is_some();
         if let Some(sub) = self.submenu {
             let chevron = theme::icons::named("ChevronRight").expect("bundled icon");
             e = e.expanded(sub.open).child(row().key("chevron").pl(16.0).a11y_hidden().child(icon(chevron, 14.0).color(c.muted_foreground)));
             if sub.open {
-                e = e.fill(c.foreground.alpha(0.06));
+                e = e.fill(c.foreground.alpha(MENU_HIGHLIGHT));
                 // Left on this row closes its open submenu.
                 if let Some(back) = &sub.back {
                     e = e.chain_on_key_handler(back(None));
                 }
                 let mut deeper = Vec::new();
-                let surface = sub.surface(t, &mut deeper, Some(&key));
+                let sub = sub.touch(touch);
+                let surface = sub.surface(t, Placement::RightStart, &mut deeper, Some(&key));
                 layer.push(anchor(surface, &key, Placement::RightStart, 4.0));
                 layer.extend(deeper);
             }
@@ -368,6 +394,7 @@ pub struct Menu {
     max_height: Option<f32>,
     at: Option<PointerPress>,
     name: Option<String>,
+    touch: bool,
     close: Option<Close>,
     /// The same close request, for the parent menu of a submenu (a sibling row closes it).
     dismiss: Option<Dismiss>,
@@ -387,6 +414,7 @@ impl Menu {
             max_height: None,
             at: None,
             name: None,
+            touch: false,
             close: None,
             dismiss: None,
             back: None,
@@ -439,6 +467,12 @@ impl Menu {
         self.max_height = Some(h);
         self
     }
+    /// The phone form: 44 px rows with 15 px labels. A coarse pointer
+    /// ([`crate::pointer::coarse`]) turns it on by itself.
+    pub fn touch(mut self, touch: bool) -> Self {
+        self.touch = touch;
+        self
+    }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
     pub fn at(mut self, p: Option<PointerPress>) -> Self {
         self.open = p.is_some();
@@ -455,13 +489,15 @@ impl Menu {
         self
     }
 
-    /// The menu's surface; a submenu's (`parent`: the row that opened it) is not modal, so its
-    /// parent's rows keep taking the pointer while it is open, and Left on its rows closes it.
-    fn surface(self, t: &Tokens, layer: &mut Vec<El>, parent: Option<&str>) -> El {
+    /// The menu's surface, growing in from the corner nearest its trigger at `placement`; a
+    /// submenu's (`parent`: the row that opened it) is not modal, so its parent's rows keep taking
+    /// the pointer while it is open, and Left on its rows closes it.
+    fn surface(self, t: &Tokens, placement: Placement, layer: &mut Vec<El>, parent: Option<&str>) -> El {
         let nested = parent.is_some();
         let left = parent.zip(self.back.as_ref()).map(|(parent, back)| back(Some(parent.to_owned())));
         let c = &t.colors;
         let key = self.key;
+        let touch = self.touch || crate::pointer::coarse();
         let mut frame = col()
             .key(format!("{key}-menu"))
             .role("menu")
@@ -505,11 +541,11 @@ impl Menu {
             frame = frame.child(match entry {
                 MenuEntry::Label(l) => crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0])
                     .key(format!("label{i}"))
-                    .child(text(l).font(sans(12.0, 500.0, 16.8)).color(c.muted_foreground)),
+                    .child(text(l).font(LABEL_SECTION).color(c.muted_foreground)),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {
                     let siblings: Vec<Dismiss> = open_subs.iter().filter(|(at, _)| *at != i).map(|(_, d)| d.clone()).collect();
-                    let row = item.build(t, format!("{key}-item{i}"), layer, &siblings);
+                    let row = item.build(t, format!("{key}-item{i}"), touch, layer, &siblings);
                     match &left {
                         Some(left) => row.chain_on_key_handler(left.clone()),
                         None => row,
@@ -518,7 +554,7 @@ impl Menu {
                 MenuEntry::Custom(e) => e,
             });
         }
-        let frame = popover_surface(t, frame, 12.0);
+        let frame = animate(popover_surface(t, frame, 12.0), OverlayMotion::Popper { anchor: placement_anchor(placement) }, t);
         match self.close {
             Some(close) if !nested => close.surface(frame),
             _ => frame,
@@ -543,7 +579,7 @@ impl Menu {
         let placement = if context { Placement::BottomStart } else { self.placement };
         // Submenus anchor to rows inside this surface, so they mount after it.
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs, None).focus_return(&anchor_key);
+        let surface = self.surface(t, placement, &mut subs, None).focus_return(&anchor_key);
         layer.push(anchor(surface, &anchor_to, placement, gap));
         layer.extend(subs);
         trigger
@@ -557,7 +593,7 @@ impl Menu {
         }
         let placement = self.placement;
         let mut subs = Vec::new();
-        let surface = self.surface(t, &mut subs, None).focus_return(anchor_to);
+        let surface = self.surface(t, placement, &mut subs, None).focus_return(anchor_to);
         layer.push(anchor(surface, anchor_to, placement, 4.0));
         layer.extend(subs);
     }

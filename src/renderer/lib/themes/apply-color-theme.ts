@@ -229,11 +229,10 @@ function applyCssVariables(
     '--secondary': hexToOklchComponents(secondary),
     '--secondary-foreground': secondaryForeground,
     '--muted': hexToOklchComponents(muted),
-    '--disabled-foreground': readableUiComponents(mixHex(foregroundHex, tintedNeutral, 0.45), [
-      muted,
-      card,
-      secondary
-    ]),
+    '--disabled-foreground': readableUiComponents(
+      mixHex(foregroundHex, tintedNeutral, chrome?.disabledMix ?? 0.45),
+      [muted, card, secondary]
+    ),
     '--accent': accentFill,
     '--accent-foreground': accentForeground,
     '--destructive': readableTokens['--destructive'],

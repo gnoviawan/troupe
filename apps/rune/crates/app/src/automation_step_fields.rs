@@ -9,7 +9,7 @@ use model::automations::draft::Draft;
 use rune::{El, TextEdit, Tx, col, row, text};
 use theme::Tokens;
 use ui::automations::glyph;
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -230,7 +230,7 @@ pub fn remove_argument(spec: &mut NodeSpec, index: usize) {
 
 fn caption(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.muted_foreground)
 }
 

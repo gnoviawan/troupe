@@ -16,7 +16,7 @@ use ui::browser::{
     PaneSurfaceProps, build_context_menu, input, surface,
 };
 use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use super::now_u64;
 use crate::State;
@@ -408,12 +408,12 @@ impl State {
                 .fill(c.secondary.alpha(0.5))
                 .child(
                     text(shown)
-                        .font(sans(12.0, 400.0, 18.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground),
                 )
         } else {
             {
-                let input = text_input(&url_edit, sans(12.0, 400.0, 18.0))
+                let input = text_input(&url_edit, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_XS })
                     .single_line()
                     .align_y(rune::Align::Center)
                     .key(format!("browser-url-input-{id}"))
@@ -543,7 +543,7 @@ impl State {
                     .child(el_dot(c.primary))
                     .child(
                         text("Agent driving".to_owned())
-                            .font(sans(12.0, 500.0, 16.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(c.primary),
                     ),
             );
@@ -661,7 +661,7 @@ impl State {
                     .child(icon(&i::GLOBE, 28.0).color(c.muted_foreground))
                     .child(
                         text(note.to_owned())
-                            .font(sans(13.0, 400.0, 20.0))
+                            .font(TEXT_SM)
                             .color(c.muted_foreground),
                     )
             }

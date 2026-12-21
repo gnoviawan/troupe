@@ -70,7 +70,7 @@ pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
 pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
-use crate::type_::mono;
+use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_SEMIBOLD};
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 use crate::base::icon_swap::icon_swap_hover;
 
@@ -320,8 +320,8 @@ fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: boo
 /// `thoughtMarkdown`.
 pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
-    let body = crate::type_::sans(12.0, 400.0, 16.0);
-    let heading = crate::type_::sans(12.0, 600.0, 16.0);
+    let body = TEXT_XS;
+    let heading = TEXT_XS_SEMIBOLD;
     let style = markdown_style(t)
         .text(c.muted_foreground)
         .body_font(body)
@@ -329,7 +329,7 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
         .heading_font(2, heading)
         .heading_font(3, heading)
         .inline_code_bg(c.muted.alpha(0.45))
-        .code_block_font(crate::type_::mono(12.0, 400.0, 16.0))
+        .code_block_font(MONO_XS)
         .code_block_text(c.muted_foreground)
         .table_font(body);
     let md = markdown(t, link_file_paths(raw), streaming, hooks).render(&style);
@@ -605,7 +605,7 @@ fn code_card<S: 'static>(
                 .items_center()
                 .child(
                     text(if language.is_empty() { "text".to_owned() } else { language.to_owned() })
-                        .font(mono(12.0, 400.0, 16.0))
+                        .font(MONO_XS)
                         .color(c.muted_foreground)
                         .grow(1.0),
                 )

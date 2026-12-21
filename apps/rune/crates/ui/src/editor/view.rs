@@ -18,7 +18,7 @@ use troupe_editor::{Command, line_len, wrap};
 
 use super::keys::Outcome;
 use super::{Editors, Field, HtmlMode};
-use crate::type_::{mono, sans};
+use crate::type_::{TEXT_SM, TEXT_XS, mono};
 
 /// Lines per virtual row.
 pub const CHUNK: usize = 32;
@@ -110,7 +110,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     }
     match &doc.load {
         model::editor::Load::Loading => {
-            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground))));
+            return Some(body.child(col().grow(1.0).w_full().center().child(text("Loading...").font(TEXT_SM).color(c.muted_foreground))));
         }
         model::editor::Load::Unavailable(why) => return Some(body.child(super::unavailable::unavailable::<S>(t, path, why, host.reveal))),
         model::editor::Load::Ready => {}
@@ -675,7 +675,7 @@ fn conflict_bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str) -> El
         .py(8.0)
         .fill(c.warning.alpha(0.1))
         .border_sides([0.0, 0.0, 1.0, 0.0], c.warning.alpha(0.5))
-        .child(text("An unsaved draft differs from the newer file on disk.").font(sans(12.0, 400.0, 16.0)).color(c.warning))
+        .child(text("An unsaved draft differs from the newer file on disk.").font(TEXT_XS).color(c.warning))
         .child(
             row()
                 .gap(8.0)
@@ -742,7 +742,7 @@ pub(super) fn on_field_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, whi
 pub(super) fn field<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, edit: &rune::TextEdit, which: Field, label: &str, width: f32) -> El {
     let c = &t.colors;
     let (edited, keyed) = (path.to_owned(), path.to_owned());
-    text_input(edit, sans(12.0, 400.0, 16.0))
+    text_input(edit, TEXT_XS)
         .key(field_key(path, which))
         .single_line()
         .align_y(rune::Align::Center)
