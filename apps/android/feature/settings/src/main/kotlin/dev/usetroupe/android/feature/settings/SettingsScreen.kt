@@ -348,7 +348,7 @@ private fun ProjectRows(project: SettingsProject, rename: ProjectRename?, onEven
     if (rename == null) {
         ActionRow(
             title = SettingsCopy.PROJECT_NAME,
-            value = project.name,
+            detail = project.name,
             trailing = {
                 TroupeButton(
                     text = SettingsCopy.RENAME,
