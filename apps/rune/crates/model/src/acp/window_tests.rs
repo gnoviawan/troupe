@@ -250,16 +250,49 @@ fn a_tail_opens_the_chat_without_the_whole_payload() {
     assert_eq!((ids[0], ids[HISTORY_TAIL_MESSAGES - 1]), ("m0", "m49"));
 }
 
+/// A full tail whose window opens on a prompt with nothing to show, then the reply to it.
+fn cut_tail() -> Value {
+    let mut page = payload(HISTORY_TAIL_MESSAGES);
+    page["messages"][0] = json!({ "id": "cut-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 0 });
+    page["messages"][1] = json!({ "id": "reply", "role": "agent", "blocks": [{ "type": "text", "text": "the answer" }], "streaming": false, "timestamp": 1, "seq": 1 });
+    page
+}
+
+fn shows_reply(state: &State) -> bool {
+    state.messages["s1"].iter().any(|m| m.id == "reply")
+}
+
 #[test]
 fn a_full_tail_keeps_a_turn_its_window_cut_into() {
     let mut state = State::default();
     let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    read(&mut state, tail, Ok(Some(cut_tail())));
+    assert!(shows_reply(&state), "a window that starts mid-turn is not read as a hidden turn");
+}
+
+#[test]
+fn a_failed_load_puts_back_the_tail_as_it_was_installed() {
+    let mut state = State::default();
+    state.agents.insert("agent-1".into(), json!({ "capabilities": { "loadSession": true } }));
+    state.agent_status.insert("agent-1".into(), json!("connected"));
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    let load = read(&mut state, tail, Ok(Some(cut_tail())))
+        .into_iter()
+        .find(|effect| matches!(effect, Effect::LoadSession { .. }))
+        .expect("the open loads the session on its agent");
+    let mut ids = Counter(0);
+    let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: true };
+    step(&mut state, Event::AgentCommandFailed(load, "boom".into(), None), &mut env);
+    assert!(shows_reply(&state), "the restore projects the tail the way the open did");
+}
+
+#[test]
+fn a_switched_chat_reads_its_whole_history_instead_of_a_cut_tail() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
     let mut page = payload(HISTORY_TAIL_MESSAGES);
-    page["messages"][0] = json!({ "id": "cut-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 0 });
-    page["messages"][1] = json!({ "id": "reply", "role": "agent", "blocks": [{ "type": "text", "text": "the answer" }], "streaming": false, "timestamp": 1, "seq": 1 });
-    read(&mut state, tail, Ok(Some(page)));
-    assert!(
-        state.messages["s1"].iter().any(|m| m.id == "reply"),
-        "a window that starts mid-turn is not read as a hidden turn"
-    );
+    page["metadata"]["continuedFrom"] = json!("s0");
+    let full = payload_read(read(&mut state, tail, Ok(Some(page))));
+    assert!(matches!(full, Effect::ReadSessionPayload { read: PayloadRead::History(_), .. }), "{full:?}");
+    assert!(!state.messages.contains_key("s1"), "the tail is not installed");
 }

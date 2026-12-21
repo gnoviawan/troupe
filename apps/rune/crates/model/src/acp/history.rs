@@ -80,6 +80,8 @@ pub(crate) struct Open {
     /// meanwhile is a delete.
     was_indexed: bool,
     pub(crate) payload: Value,
+    /// The payload starts at the conversation head (not a tail cut mid-turn).
+    head_anchored: bool,
     turn_live: bool,
     keep_error: bool,
     owner_connected: bool,
@@ -252,6 +254,7 @@ impl State {
                 waiters: vec![waiter],
                 was_indexed,
                 payload: Value::Null,
+                head_anchored: true,
                 turn_live: false,
                 keep_error: false,
                 owner_connected: false,
@@ -370,25 +373,33 @@ impl State {
             return self.finish_open(id, None, fx);
         }
         let payload = match outcome {
-            Ok(Some(payload)) => payload,
-            failed => {
-                if let Err(message) = failed {
-                    fx.push(Effect::warn(
-                        "acp.openHistorySession.tailFetch",
-                        format!("Tail fetch failed for session {session_id}, falling back to full load: {message}"),
-                    ));
-                }
-                return fx.push(Effect::ReadSessionPayload {
-                    session_id,
-                    read: PayloadRead::History(id),
-                });
+            Ok(payload) => payload,
+            Err(message) => {
+                fx.push(Effect::warn(
+                    "acp.openHistorySession.tailFetch",
+                    format!("Tail fetch failed for session {session_id}, falling back to full load: {message}"),
+                ));
+                None
             }
         };
-        let head_anchored = payload
-            .get("messages")
-            .and_then(Value::as_array)
-            .is_none_or(|messages| messages.len() < super::window::HISTORY_TAIL_MESSAGES);
-        self.install_opened(id, session_id, payload, head_anchored, fx);
+        let anchored = |payload: &Value| {
+            payload
+                .get("messages")
+                .and_then(Value::as_array)
+                .is_none_or(|messages| messages.len() < super::window::HISTORY_TAIL_MESSAGES)
+        };
+        // A switched chat's bands are spliced edge to edge: a cut tail would leave the
+        // messages between them unreachable by scroll-up.
+        match payload.filter(|payload| anchored(payload) || !self.reopen_splices(&session_id, payload)) {
+            Some(payload) => {
+                let head_anchored = anchored(&payload);
+                self.install_opened(id, session_id, payload, head_anchored, fx);
+            }
+            None => fx.push(Effect::ReadSessionPayload {
+                session_id,
+                read: PayloadRead::History(id),
+            }),
+        }
     }
 
     fn install_opened(
@@ -413,6 +424,7 @@ impl State {
         } = installed;
         if let Some(open) = self.book.history.opens.get_mut(&id) {
             open.payload = payload;
+            open.head_anchored = head_anchored;
             open.turn_live = turn_live;
             open.keep_error = keep_error;
         }
@@ -822,7 +834,7 @@ impl State {
         }
         // A partial replay may have replaced the transcript: put the
         // payload's back.
-        self.restore_history_transcript(&session_id, &open.payload, fx);
+        self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
         self.fail_open(id, &error, fx);
     }
 

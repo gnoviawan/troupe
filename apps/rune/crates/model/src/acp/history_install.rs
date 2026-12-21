@@ -598,9 +598,10 @@ impl State {
         &mut self,
         session_id: &str,
         payload: &Value,
+        head_anchored: bool,
         fx: &mut Vec<Effect>,
     ) {
-        let Some(projected) = installable_transcript(self, session_id, payload, true) else {
+        let Some(projected) = installable_transcript(self, session_id, payload, head_anchored) else {
             return;
         };
         self.messages

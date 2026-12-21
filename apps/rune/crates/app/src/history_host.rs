@@ -132,14 +132,20 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
-        // Pages and tails carry only a slice of the session (never a full snapshot);
-        // cache only full `get_session_payload` replies so a slice never shrinks or
-        // overwrites a cached full transcript.
+        // Pages and full tails carry only a slice of the session (never a full snapshot);
+        // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
+        // A tail shorter than its limit is the whole conversation.
         let tail = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. });
+        let cut = |payload: &Value| {
+            payload
+                .get("messages")
+                .and_then(Value::as_array)
+                .is_some_and(|messages| messages.len() >= HISTORY_TAIL_MESSAGES)
+        };
         if !page
-            && !tail
             && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
                 (&effect, &outcome)
+            && !(tail && cut(payload))
         {
             self.cache_session_payload(session_id, payload);
         }

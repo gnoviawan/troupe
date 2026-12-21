@@ -92,6 +92,15 @@ fn continued_from(payload: &Value) -> Option<String> {
 }
 
 impl State {
+    /// Whether reopening `session_id` from `payload` splices other sessions' bands into
+    /// its transcript: it continues an earlier session, or its last marker names the
+    /// session it continues in.
+    pub(super) fn reopen_splices(&self, session_id: &str, payload: &Value) -> bool {
+        continued_from(payload).is_some()
+            || self.book.switch.live_sources.contains_key(session_id)
+            || redirect_target(&restored_switches(payload)).is_some_and(|target| target != session_id)
+    }
+
     /// After the install: redirect a chat whose last marker names its
     /// continuation, else re-splice its sources, else go on to its agent.
     pub(crate) fn redirect_switched_reopen(
