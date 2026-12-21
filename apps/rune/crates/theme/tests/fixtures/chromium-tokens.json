@@ -1,5 +1,5 @@
 {
-  "recordedWith": "Chromium 158.0.8127.36, Playwright, http://127.0.0.1:8193/ (vite.config.web.ts)",
+  "recordedWith": "Chromium 153.0.8010.12, Playwright, http://127.0.0.1:8193/ (vite.config.web.ts)",
   "tokens": [
     "background",
     "foreground",
@@ -33,7 +33,7 @@
       "primary-fill-hover": "#0e6abeff",
       "muted-foreground": "#8a8f98ff",
       "secondary-foreground": "#d0d6e0ff",
-      "disabled-foreground": "#828283ff",
+      "disabled-foreground": "#696a6bff",
       "destructive": "#ef4444ff",
       "success": "#22c55eff",
       "warning-foreground": "#231800ff",
@@ -253,7 +253,7 @@
       "primary-fill-hover": "#0e6abeff",
       "muted-foreground": "#6b6b6bff",
       "secondary-foreground": "#4d4d4dff",
-      "disabled-foreground": "#7f7f7fff",
+      "disabled-foreground": "#898989ff",
       "destructive": "#cd3131ff",
       "success": "#077c51ff",
       "warning-foreground": "#fff7ecff",

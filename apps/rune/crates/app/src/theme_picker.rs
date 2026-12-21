@@ -9,7 +9,7 @@ use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
 use ui::shell::COLLAPSED_RAIL;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::sync::Shared;
 use crate::{Edge, State};
@@ -109,7 +109,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 .min_w(0.0)
                 .child(
                     text("Color themes")
-                        .font(sans(14.0, 500.0, 14.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .role("heading"),
                 )
@@ -119,24 +119,17 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                     } else {
                         "Hover to preview · Enter to apply"
                     })
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .mt(2.0),
                 ),
         )
         .child(
-            row()
+            ui::panel_icon_button(t, x, "Close theme picker")
                 .key("picker-close")
-                .role("button")
-                .label("Close theme picker")
-                .size(28.0, 28.0)
-                .center()
-                .radius(6.0)
-                .hover(c.secondary)
-                .child(icon(x, 14.0).color(c.muted_foreground))
                 .on_press(|s: &mut State| s.close(KEY)),
         );
-    let field = text_input(&s.picker.query, sans(14.0, 400.0, 20.0))
+    let field = text_input(&s.picker.query, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key("picker-search")
@@ -186,7 +179,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if rows.is_empty() {
         list = list.child(
             text("No themes match.")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground)
                 .w_full()
                 .py(24.0)
@@ -199,7 +192,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             family = r.family;
             list = list.child(
                 text(family.to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground)
                     .px(8.0)
                     .pb(4.0)
@@ -223,7 +216,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .child(swatches(t, r.tokens))
             .child(
                 text(r.tokens.name.clone())
-                    .font(sans(14.0, 500.0, 20.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(c.foreground)
                     .grow(1.0)
                     .truncate(),
@@ -271,7 +264,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if !phone {
         panel = panel.child(
             text("Esc cancel · Enter apply")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .w_full()
                 .px(12.0)

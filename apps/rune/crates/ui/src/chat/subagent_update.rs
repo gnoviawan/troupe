@@ -13,7 +13,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::{Lenses, Reader};
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_XS_RELAXED, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// `updateCounts`: completed, failed, stopped, asking, messaging.
@@ -100,7 +100,7 @@ fn badge(glyph: &'static rune::Icon, count: usize, word: &str, ink: Color) -> Op
             .role("text")
             .label(format!("{count} {word}"))
             .child(icon(glyph, 11.0).color(ink).a11y_hidden())
-            .child(text(count.to_string()).font(sans(12.0, 400.0, 12.0)).color(ink).a11y_hidden())
+            .child(text(count.to_string()).font(TEXT_XS).color(ink).a11y_hidden())
     })
 }
 
@@ -121,8 +121,8 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(text(item.title.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(row().gap(4.0).items_center().child(icon(glyph, 12.0).color(tone).a11y_hidden()).child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone)));
+        .child(text(item.title.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(row().gap(4.0).items_center().child(icon(glyph, 12.0).color(tone).a11y_hidden()).child(text(word).font(TEXT_XS).color(tone)));
     let mut lines = col().grow(1.0).min_w(0.0).gap(4.0).child(head);
     if let UpdateKind::Settled { branch, diff_stat, .. } = &item.kind
         && (branch.is_some() || diff_stat.is_some())
@@ -135,16 +135,16 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
                     .gap(4.0)
                     .items_center()
                     .child(icon(&i::GIT_BRANCH, 11.0).color(c.muted_foreground).a11y_hidden())
-                    .child(text(branch.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+                    .child(text(branch.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
             );
         }
         if let Some(stat) = diff_stat {
-            meta = meta.child(text(stat.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+            meta = meta.child(text(stat.clone()).font(TEXT_XS).color(c.muted_foreground));
         }
         lines = lines.child(meta);
     }
     if let Some(words) = body(&item.kind) {
-        let p = text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).wrap();
+        let p = text(words.to_owned()).font(TEXT_XS).wrap();
         lines = lines.child(match &item.kind {
             // `line-clamp-2`, red for an error.
             UpdateKind::Settled { error, .. } => p.max_lines(2).color(if error.is_some() { c.destructive } else { c.muted_foreground }),
@@ -171,7 +171,7 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
             }
             lines = lines.child(buttons);
         } else {
-            lines = lines.child(text("Answered").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+            lines = lines.child(text("Answered").font(TEXT_XS).color(c.muted_foreground));
         }
     }
     row()
@@ -222,7 +222,7 @@ pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str,
         .border(1.0, c.border.alpha(0.6))
         .fill(c.muted.alpha(0.4))
         .child(icon(&i::BOT, 12.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(title.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+        .child(text(title.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
         .child(badges)
         // A swapped glyph, not a turned one: the CPU canvas stops at a rotated layer (pin).
         .child(icon(if open { &i::CHEVRON_UP } else { &i::CHEVRON_DOWN }, 12.0).color(c.muted_foreground).a11y_hidden());
@@ -273,7 +273,7 @@ pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str,
                     .border(1.0, c.border.alpha(0.6))
                     .fill(c.muted.alpha(0.4))
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(text(prompt.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.muted_foreground).wrap().selectable(true)),
+                    .child(text(prompt.to_owned()).font(MONO_XS_RELAXED).color(c.muted_foreground).wrap().selectable(true)),
             );
         }
         frame = frame.child(body);

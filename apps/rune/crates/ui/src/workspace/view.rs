@@ -14,7 +14,7 @@ use super::dnd::{DropTarget, Geometry, zone_rect};
 use super::{NewTab, Request, Shells, Sizing, Workspace};
 use crate::overlay::{ConfirmDialog, ConfirmVariant, Menu, MenuItem};
 use crate::shell::TOP_ROW;
-use crate::type_::sans;
+use crate::type_::TEXT_SM;
 
 /// `minSize` of every panel, in percent.
 const MIN_SHARE: f64 = 10.0;
@@ -470,7 +470,7 @@ fn placeholder<S: 'static>(ctx: &Ctx<'_, S>, tab: &Tab) -> El {
         .child(icon(glyph, 28.0).color(ctx.t.colors.muted_foreground))
         .child(
             text(label)
-                .font(sans(13.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(ctx.t.colors.muted_foreground),
         )
 }

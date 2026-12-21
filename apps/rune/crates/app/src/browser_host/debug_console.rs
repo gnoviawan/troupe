@@ -4,7 +4,7 @@ use ui::overlay::FieldMenu as _;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_XS, TEXT_XS_SEMIBOLD};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -25,7 +25,7 @@ impl State {
         let edit_id = tab_id.to_owned();
         let submit_id = tab_id.to_owned();
         let close_id = tab_id.to_owned();
-        let input = text_input(&rt.debug_edit, mono(12.0, 400.0, 17.0))
+        let input = text_input(&rt.debug_edit, if ui::pointer::coarse() { ui::type_::mono(16.0, 400.0, 24.0) } else { MONO_XS })
             .single_line()
             .align_y(rune::Align::Center)
             .key(format!("browser-debug-input-{tab_id}"))
@@ -62,13 +62,13 @@ impl State {
                     .gap(6.0)
                     .child(
                         text(if *input_row { "›" } else { "←" })
-                            .font(mono(11.0, 500.0, 14.0))
+                            .font(MONO_XS_MEDIUM)
                             .color(c.muted_foreground),
                     )
                     .child(
                         text(body.clone())
                             .key(format!("browser-debug-entry-{idx}-{tab_id}"))
-                            .font(mono(11.0, 400.0, 15.0))
+                            .font(MONO_XS)
                             .color(color)
                             .w_full()
                             .min_w(0.0),
@@ -78,7 +78,7 @@ impl State {
         if rt.debug_entries.is_empty() {
             entries = entries.child(
                 text("Run JavaScript against the visible page. Results stay local to this console drawer.")
-                    .font(sans(11.0, 400.0, 15.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             );
         }
@@ -112,7 +112,7 @@ impl State {
                         .child(icon(&i::BUG, 12.0).color(c.muted_foreground))
                         .child(
                             text("Debug console")
-                                .font(sans(12.0, 600.0, 16.0))
+                                .font(TEXT_XS_SEMIBOLD)
                                 .color(c.foreground),
                         )
                         .child(rune::el().grow(1.0))

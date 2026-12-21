@@ -8,7 +8,7 @@ use rune::{Color, El, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::git::glyph;
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The ink family of a state or check look (`docs/design/status.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub fn item_state_pill(t: &Tokens, kind: ItemKind, state: ItemState, label: Opti
         .radius(12.0)
         .fill(fill)
         .child(icon(glyph(name), 14.0).color(ink))
-        .child(text(label.unwrap_or(word).to_owned()).font(sans(12.0, 500.0, 16.0)).color(ink).single_line())
+        .child(text(label.unwrap_or(word).to_owned()).font(TEXT_XS_MEDIUM).color(ink).single_line())
 }
 
 /// `CHECK_LOOK`: the status word, its icon and its tone.
@@ -157,7 +157,7 @@ pub fn label_colors(color: &str, surface: Color) -> Option<(Color, Color, Color)
 pub fn label_chip(t: &Tokens, label: &Label, md: bool) -> El {
     let c = &t.colors;
     let colors = label_colors(&label.color, c.background);
-    let (h, px, font) = if md { (24.0, 8.0, sans(12.0, 400.0, 16.0)) } else { (20.0, 6.0, sans(10.0, 400.0, 14.0)) };
+    let (h, px) = if md { (24.0, 8.0) } else { (20.0, 6.0) };
     let (ink, fill, edge) = colors.unwrap_or((c.muted_foreground, Color::TRANSPARENT, c.border));
     row()
         .h(h)
@@ -169,7 +169,7 @@ pub fn label_chip(t: &Tokens, label: &Label, md: bool) -> El {
         .fill(fill)
         .border(1.0, edge)
         .child(el().w(8.0).h(8.0).radius(4.0).fill(ink).a11y_hidden())
-        .child(text(label.name.clone()).font(font).color(ink).single_line().truncate().min_w(0.0))
+        .child(text(label.name.clone()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0))
 }
 
 /// `LabelDot`: a label colour as a dot (picker rows).
@@ -181,7 +181,7 @@ pub fn label_dot(t: &Tokens, color: &str) -> El {
 /// `GithubAvatar`: a login's initial in a circle. Avatars are never fetched.
 pub fn avatar(t: &Tokens, login: &str, small: bool) -> El {
     let initial = login.chars().find(char::is_ascii_alphanumeric).map_or('?', |ch| ch.to_ascii_uppercase());
-    let (side, font) = if small { (20.0, sans(10.0, 500.0, 14.0)) } else { (32.0, sans(12.0, 500.0, 16.0)) };
+    let side = if small { 20.0 } else { 32.0 };
     row()
         .w(side)
         .h(side)
@@ -189,7 +189,7 @@ pub fn avatar(t: &Tokens, login: &str, small: bool) -> El {
         .radius(side / 2.0)
         .fill(t.colors.foreground.alpha(0.1))
         .a11y_hidden()
-        .child(text(initial.to_string()).font(font).color(t.colors.foreground))
+        .child(text(initial.to_string()).font(TEXT_XS_MEDIUM).color(t.colors.foreground))
 }
 
 /// `FilterChip`: a rounded chip with a chevron that opens a menu, a picker or a sheet.
@@ -199,11 +199,11 @@ pub fn filter_chip(t: &Tokens, name: &str, label: &str, glyph_name: Option<&str>
     let mut chip = row()
         .role("button")
         .label(name.to_owned())
-        .h(if touch { 36.0 } else { 28.0 })
+        .h(if touch { 44.0 } else { 28.0 })
         .px(if touch { 12.0 } else { 10.0 })
         .gap(6.0)
         .items_center()
-        .radius(18.0)
+        .radius(22.0)
         .border(1.0, if active { c.primary.alpha(0.6) } else { c.border })
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring);
@@ -212,7 +212,7 @@ pub fn filter_chip(t: &Tokens, name: &str, label: &str, glyph_name: Option<&str>
         chip = chip.child(icon(glyph(name), 12.0).color(ink));
     }
     chip = chip.child(
-        text(label.to_owned()).font(sans(if touch { 14.0 } else { 12.0 }, 400.0, 16.0)).color(ink).single_line().truncate().max_w(160.0),
+        text(label.to_owned()).font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink).single_line().truncate().max_w(160.0),
     );
     if count > 0 {
         chip = chip.child(
@@ -223,7 +223,7 @@ pub fn filter_chip(t: &Tokens, name: &str, label: &str, glyph_name: Option<&str>
                 .center()
                 .radius(8.0)
                 .fill(c.primary)
-                .child(text(count.to_string()).font(sans(10.0, 500.0, 14.0)).color(c.primary_foreground)),
+                .child(text(count.to_string()).font(TEXT_XS_MEDIUM).color(c.primary_foreground)),
         );
     }
     chip.child(icon(glyph("ChevronDown"), 12.0).color(ink))
@@ -254,7 +254,7 @@ pub fn row_name(item: &ListItem) -> String {
 /// and the PR's check rollup, then its labels. `updated` is the relative time already drawn.
 pub fn list_row(t: &Tokens, item: &ListItem, active: bool, updated: &str, touch: bool) -> El {
     let c = &t.colors;
-    let meta_font = sans(11.0, 400.0, 14.0);
+    let meta_font = TEXT_XS;
     let dot = || text("\u{b7}").font(meta_font).color(c.muted_foreground).a11y_hidden();
     let mut meta = row()
         .w_full()
@@ -288,7 +288,7 @@ pub fn list_row(t: &Tokens, item: &ListItem, active: bool, updated: &str, touch:
         .gap(4.0)
         .child(
             text(item.title.clone())
-                .font(sans(if touch { 14.0 } else { 12.0 }, 500.0, if touch { 20.0 } else { 16.0 }))
+                .font(if touch { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM })
                 .color(c.foreground)
                 .wrap()
                 .max_lines(2)
@@ -302,7 +302,7 @@ pub fn list_row(t: &Tokens, item: &ListItem, active: bool, updated: &str, touch:
         }
         let hidden = item.labels.len().saturating_sub(MAX_ROW_LABELS);
         if hidden > 0 {
-            chips = chips.child(text(format!("+{hidden}")).font(sans(10.0, 400.0, 14.0)).color(c.muted_foreground));
+            chips = chips.child(text(format!("+{hidden}")).font(TEXT_XS).color(c.muted_foreground));
         }
         body = body.child(chips);
     }
@@ -318,7 +318,7 @@ pub fn list_row(t: &Tokens, item: &ListItem, active: bool, updated: &str, touch:
         .gap(8.0)
         .radius(8.0)
         .focusable(true)
-        .focus_ring(1.0, 0.0, c.focus_ring)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .child(el().mt(2.0).child(item_state_icon(t, item.kind, item.state, 14.0)))
         .child(body);
     r = if active { r.fill(c.keycap_fill) } else { r.hover(c.foreground.alpha(0.03)) };

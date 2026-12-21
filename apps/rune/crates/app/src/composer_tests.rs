@@ -478,9 +478,9 @@ fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    crate::tests::tap(&mut rt, "composer-launcher-p-a-add");
+    crate::tests::tap_settled(&mut rt, "composer-launcher-p-a-add");
     assert!(crate::tests::present(&rt, "add-tile-camera"), "the sheet shows its tiles");
-    crate::tests::tap(&mut rt, "add-tools");
+    crate::tests::tap_settled(&mut rt, "add-tools");
     assert!(crate::tests::present(&rt, "add-tool-browser"), "Troupe tools is a sub-view");
     crate::tests::tap(&mut rt, "back");
     crate::tests::tap(&mut rt, "add-mention");

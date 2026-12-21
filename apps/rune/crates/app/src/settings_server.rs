@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::ToastKind;
 use ui::settings::{card, group, setting};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -310,7 +310,7 @@ fn form_row(t: &Tokens, key: &str, label: &str, help: &str, error: Option<&Strin
         Some(message) => col().key(format!("{key}-field")).w_full().child(row).child(
             text(message.clone())
                 .key("error")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.destructive)
                 .role("alert")
                 .wrap()
@@ -393,11 +393,11 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
         let words = col()
             .w_full()
             .gap(2.0)
-            .child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.foreground))
-            .child(text(help.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap());
+            .child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.foreground))
+            .child(text(help.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap());
         let mut r = col().key(key.to_owned()).role("group").label(label.to_owned()).w_full().px(16.0).py(12.0).gap(10.0).child(words).child(control);
         if let Some(message) = error {
-            r = r.child(text(message.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().w_full());
+            r = r.child(text(message.clone()).font(TEXT_XS).color(t.colors.destructive).role("alert").wrap().w_full());
         }
         r
     };
@@ -427,7 +427,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
     let advanced = crate::settings_pages::disclosure_card(s, t, ADVANCED, "Advanced", "Where the server keeps terminal data and the project list.", advanced);
     let mut foot = row().key("server-save-row").w_full().gap(12.0).items_center().justify_end();
     if let Some(problem) = &w.form_error {
-        foot = foot.child(text(problem.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().grow(1.0).min_w(0.0));
+        foot = foot.child(text(problem.clone()).font(TEXT_XS).color(t.colors.destructive).role("alert").wrap().grow(1.0).min_w(0.0));
     }
     let save = Button::new(if w.submitting { "Saving…" } else { "Save and restart" })
         .size(ButtonSize::Xs)
@@ -454,7 +454,7 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
                     .py(12.0)
                     .gap(12.0)
                     .items_center()
-                    .child(text("Could not load the server settings.").font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert").grow(1.0).min_w(0.0))
+                    .child(text("Could not load the server settings.").font(TEXT_XS).color(c.destructive).role("alert").grow(1.0).min_w(0.0))
                     .child(small(t, "Try again").key("server-retry").on_press(|s: &mut State| s.load_server_config())),
             ],
         ),
@@ -469,7 +469,7 @@ pub(crate) fn groups(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
                     .gap(8.0)
                     .center()
                     .child(ui::Spinner::new().size(14.0).build(c.muted_foreground, false))
-                    .child(text("Loading server settings").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                    .child(text("Loading server settings").font(TEXT_XS).color(c.muted_foreground)),
             ],
         ),
     };

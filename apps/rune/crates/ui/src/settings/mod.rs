@@ -18,8 +18,9 @@ use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 
 use crate::Switch;
+use crate::base::button::{GHOST_HOVER, GHOST_PRESS};
 use crate::paint::shadows;
-use crate::type_::sans;
+use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, sans};
 
 /// The rail's width at `md` and up (`md:w-60`).
 pub const RAIL: f32 = 240.0;
@@ -33,7 +34,7 @@ pub fn header(t: &Tokens, title: &str, description: &str) -> El {
         .gap(6.0)
         .pb(32.0)
         .child(text(title).font(sans(20.0, 500.0, 28.0)).color(c.foreground).role("heading"))
-        .child(text(description).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap())
+        .child(text(description).font(TEXT_SM).color(c.muted_foreground).wrap())
 }
 
 /// `SettingsCard`: the card fill, a 0.5 px edge and the control drop, radius 8, its rows split by
@@ -78,9 +79,9 @@ fn inline_setting(t: &Tokens, key: &str, label: &str, description: &str, control
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(label).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+        .child(text(label).font(TEXT_XS_MEDIUM).color(c.foreground));
     if !description.is_empty() {
-        words = words.child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        words = words.child(text(description).font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let mut r = row()
         .key(key.to_owned())
@@ -102,9 +103,9 @@ fn inline_setting(t: &Tokens, key: &str, label: &str, description: &str, control
 /// own full-width line, 10 px under.
 pub fn setting_stacked(t: &Tokens, key: &str, label: &str, description: &str, control: El) -> El {
     let c = &t.colors;
-    let mut words = col().key("words").w_full().gap(2.0).child(text(label).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+    let mut words = col().key("words").w_full().gap(2.0).child(text(label).font(TEXT_XS_MEDIUM).color(c.foreground));
     if !description.is_empty() {
-        words = words.child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        words = words.child(text(description).font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     let r = col()
         .key(key.to_owned())
@@ -151,28 +152,42 @@ pub struct Stepper<'a> {
     pub reset: Option<&'a str>,
 }
 
-/// `SettingsStepper`: −, value, + on the field surface, 32 px tall, then an optional Reset. The
+/// `SettingsStepper`: −, value, + on the field surface, 32 px tall (44 on a coarse pointer), then an optional Reset. The
 /// minus is keyed `{key}-dec`, the plus `{key}-inc`, the reset `{key}-reset`; the caller adds
 /// their handlers through `wire(key, el)`.
 pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El {
     let c = &t.colors;
+    // `h-8 pointer-coarse:h-11`: the field and its steps reach the touch floor on a finger.
+    let coarse = crate::pointer::coarse();
+    let field_h = if coarse { 44.0 } else { 32.0 };
+    // `STEP_BUTTON_CLASS`: not `ui::Button`, since the steps are the field's own ends (one
+    // field edge each, under the field's hairline), not free-standing squares.
     let step = |glyph: &str, label: &str, key: String, disabled: bool| {
         let g = theme::icons::named(glyph).expect("bundled icon");
+        let ink = icon(g, 14.0).color(c.muted_foreground).a11y_hidden();
         let mut b = row()
             .key(key.clone())
             .role("button")
             .label(label.to_owned())
-            .w(32.0)
-            .h(30.0)
+            .w(field_h)
+            .h(field_h - 2.0)
             .radius(6.0)
             .items_center()
             .justify_center()
-            .child(icon(g, 14.0).color(c.muted_foreground).a11y_hidden())
             .disabled(disabled);
         if disabled {
-            b = b.opacity(0.35);
+            b = b.opacity(0.35).child(ink);
         } else {
-            b = wire(&key, b.focusable(true).hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.08)));
+            // `hover:text-foreground active:text-foreground`, and the shared 2 px ring.
+            b = b
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
+                .hover(c.foreground.alpha(GHOST_HOVER))
+                .press(c.foreground.alpha(GHOST_PRESS))
+                .hover_group()
+                .press_color(c.foreground)
+                .child(ink.group_color(c.foreground));
+            b = wire(&key, b);
         }
         b
     };
@@ -180,7 +195,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
         .key(format!("{}-field", s.key))
         .role("group")
         .label(s.label.to_owned())
-        .h(32.0)
+        .h(field_h)
         .items_center()
         .radius(8.0)
         .fill(c.card)
@@ -195,7 +210,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
                 .items_center()
                 .justify_center()
                 .border_sides([0.0, 1.0, 0.0, 1.0], c.border)
-                .child(text(s.value).font(sans(12.0, 500.0, 16.0)).color(c.foreground)),
+                .child(text(s.value).font(TEXT_XS_MEDIUM).color(c.foreground)),
         )
         .child(step("Plus", s.increment, format!("{}-inc", s.key), s.at_max));
     let mut out = row().key(s.key.to_owned()).gap(8.0).items_center().child(field);
@@ -204,17 +219,27 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
             .key(format!("{}-reset", s.key))
             .role("button")
             .label(reset.to_owned())
-            .h(28.0)
+            .h(if coarse { 44.0 } else { 28.0 })
             .px(8.0)
             .radius(6.0)
-            .items_center()
-            .child(text(reset).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
+            .items_center();
+        let words = text(reset).font(TEXT_XS_MEDIUM).color(c.secondary_foreground);
+        // Not `ui::Button` (ghost `xs` is the same box): React dims this one to 40 %, the
+        // ghost to 50 %, and the app's settings test holds the 40.
         if s.at_reset {
             // React disables the button at the reset value: dimmed, inert to assistive
             // technology, and with no press.
-            b = b.opacity(0.4).disabled(true);
+            b = b.opacity(0.4).disabled(true).child(words);
         } else {
-            b = b.focusable(true).hover(c.secondary).press(c.foreground.alpha(0.08));
+            // `hover:bg-secondary hover:text-foreground`, the shared 2 px ring.
+            b = b
+                .focusable(true)
+                .focus_ring(2.0, 0.0, c.focus_ring)
+                .hover(c.secondary)
+                .press(c.foreground.alpha(GHOST_PRESS))
+                .hover_group()
+                .press_color(c.foreground)
+                .child(words.group_color(c.foreground));
             b = wire(&format!("{}-reset", s.key), b);
         }
         out = out.child(b);
@@ -265,7 +290,7 @@ pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: 
         .child(icon(g, 14.0).color(ink).mt(2.0).a11y_hidden())
         .child(
             text(body)
-                .font(sans(12.0, 400.0, 19.5))
+                .font(TEXT_XS_RELAXED)
                 .color(c.secondary_foreground)
                 .wrap_anywhere()
                 .grow(1.0)
@@ -290,8 +315,8 @@ pub fn empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description:
         .fill(c.card)
         .border(1.0, c.border)
         .child(row().key("glyph").mb(4.0).a11y_hidden().child(icon(g, 20.0).color(c.muted_foreground)))
-        .child(text(title).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-        .child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
+        .child(text(title).font(TEXT_SM_MEDIUM).color(c.foreground))
+        .child(text(description).font(TEXT_XS).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(row().key("action").pt(8.0).gap(8.0).child(action));
     }
@@ -312,7 +337,7 @@ pub fn filter(
     wire_clear: impl FnOnce(El) -> El,
 ) -> El {
     let c = &t.colors;
-    let font = if coarse { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) };
+    let font = if coarse { TEXT_BASE_MEDIUM } else { TEXT_XS_MEDIUM };
     let field = text_input(edit, font)
         .single_line()
         .align_y(rune::Align::Center)
@@ -339,16 +364,9 @@ pub fn filter(
     if !edit.text.is_empty() {
         let x = theme::icons::named("X").expect("bundled icon");
         let side = if coarse { 44.0 } else { 24.0 };
-        let clear = row()
+        // `QUIET_ICON_BUTTON_CLASS size-6 pointer-coarse:size-11`.
+        let clear = crate::base::panel_styles::quiet_icon_button(t, x, "Clear text", side, 13.0)
             .key("clear")
-            .role("button")
-            .label("Clear text")
-            .size(side, side)
-            .center()
-            .radius(6.0)
-            .hover(c.foreground.alpha(0.04))
-            .press(c.foreground.alpha(0.08))
-            .child(icon(x, 13.0).color(c.muted_foreground))
             .pin(None, Some(if coarse { 0.0 } else { 4.0 }), Some(if coarse { 0.0 } else { 4.0 }), None);
         out = out.child(wire_clear(clear));
     }
@@ -372,9 +390,9 @@ pub fn segmented(t: &Tokens, key: &str, label: &str, options: &[(&str, Option<us
         .border(0.5, c.border);
     for (i, (name, count)) in options.iter().enumerate() {
         let on = i == chosen;
-        let mut words = row().gap(6.0).items_center().child(text(*name).font(sans(12.0, 500.0, 16.0)).color(if on { c.foreground } else { c.muted_foreground }));
+        let mut words = row().gap(6.0).items_center().child(text(*name).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }));
         if let Some(n) = count {
-            words = words.child(text(n.to_string()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground));
+            words = words.child(text(n.to_string()).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
         }
         let name_label = match count {
             Some(n) => format!("{name} {n}"),
@@ -394,8 +412,8 @@ pub fn segmented(t: &Tokens, key: &str, label: &str, options: &[(&str, Option<us
         if on {
             b = shadows(b.fill(c.muted), &t.shadows.shadow_control);
         } else {
-            // The same washes as a rail row: hover, then a firmer press.
-            b = b.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.08));
+            // Page-row washes: 3 % under the pointer, one step firmer (6 %) while pressed.
+            b = b.hover(c.foreground.alpha(0.03)).press(c.foreground.alpha(0.06));
         }
         out = out.child(wire(i, b));
     }
@@ -432,14 +450,14 @@ pub fn status_word(t: &Tokens, key: &str, tone: StatusTone, label: &str, pending
         .gap(6.0)
         .items_center()
         .child(mark)
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(ink).single_line())
+        .child(text(label).font(TEXT_XS).color(ink).single_line())
 }
 
 /// `McpCatalogIcon`'s placeholder: the name's first letter on a 32 or 40 px tile.
 pub fn letter_tile(t: &Tokens, name: &str, side: f32) -> El {
     let c = &t.colors;
     let letter = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
-    let size = if side >= 40.0 { 16.0 } else { 14.0 };
+    let font = if side >= 40.0 { TEXT_BASE_MEDIUM } else { TEXT_SM_MEDIUM };
     row()
         .key("tile")
         .size(side, side)
@@ -447,5 +465,5 @@ pub fn letter_tile(t: &Tokens, name: &str, side: f32) -> El {
         .radius(6.0)
         .fill(c.foreground.alpha(0.06))
         .a11y_hidden()
-        .child(text(letter).font(sans(size, 500.0, size + 8.0)).color(c.secondary_foreground))
+        .child(text(letter).font(font).color(c.secondary_foreground))
 }

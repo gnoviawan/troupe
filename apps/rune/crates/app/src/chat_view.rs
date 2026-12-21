@@ -12,7 +12,7 @@ use ui::overlay::{Menu, MenuItem};
 use ui::{Button, ButtonSize, ButtonVariant};
 use model::link_previews::{self, Peek};
 use ui::markdown::{Hooks, LinkChipView, LinkTarget, TABLE_ZOOM};
-use ui::type_::sans;
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
 use crate::chat_diagrams::{DiagramFormat, diagram_download};
@@ -481,7 +481,7 @@ fn resuming_row(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
         return None;
     }
     let c = &t.colors;
-    let (font, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     Some(
         row()
             .key(format!("chat-resuming-{session_id}"))
@@ -494,7 +494,7 @@ fn resuming_row(s: &State, t: &'static Tokens, session_id: &str, phone: bool) ->
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.6))
             .fill(c.muted.alpha(0.3))
             .child(ui::base::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false))
-            .child(text("Resuming chat…").font(sans(font, 400.0, line)).color(c.muted_foreground)),
+            .child(text("Resuming chat…").font(font).color(c.muted_foreground)),
     )
 }
 
@@ -779,7 +779,7 @@ fn link_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .max_h(160.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(url).font(ui::type_::mono(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap_anywhere());
+        .child(text(url).font(MONO_XS).color(c.muted_foreground).wrap_anywhere());
     Dialog::new("link-confirm", "Open external link?")
         .kind(DialogKind::Alert)
         .child(address)
@@ -813,7 +813,7 @@ fn reload_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let words = model::acp::reload_confirm_text(request.agents, request.commands);
     Dialog::new(crate::chat_lifecycle::RELOAD_CONFIRM, "Reload this chat?")
         .kind(DialogKind::Alert)
-        .child(text(words).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap())
+        .child(text(words).font(TEXT_SM).color(c.muted_foreground).wrap())
         .footer(cancel)
         .footer(reload)
         .open(true)

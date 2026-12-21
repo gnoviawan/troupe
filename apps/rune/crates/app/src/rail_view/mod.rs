@@ -315,7 +315,8 @@ fn lists<'a>(s: &'a State, t: &'static Tokens, collapsed: bool, still: bool, add
             .mx(-4.0)
             .px(4.0)
             .gap(1.0)
-            .radius(10.0)
+            // Concentric with the 8 px rows inside its 4 px inset.
+            .radius(12.0)
             .child(group_row(s, t, group, folded, hits.is_some(), false))
             .children(
                 crate::rail_project_drag::hinted(s, &format!("group:{}", group.id)).then(|| crate::rail_view_options::reorder_hint(t)),

@@ -2,14 +2,15 @@
 //! scrim, `bg-background`, 24 px in, a ✕ in the top corner. Left and right sheets are three
 //! quarters of the window wide up to 384 px; top and bottom sheets span the window, and a
 //! bottom sheet rounds its top corners. The phone's drag-to-close sheet is
-//! `MobileSheet`; this is the shell it is built on.
+//! `MobileSheet`; this is the shell it is built on. It slides in from its edge by its own size
+//! (`OverlayMotion::Sheet`) while the scrim fades.
 
-use rune::{El, col, row, text};
+use rune::{Edge, El, col, row, text};
 use theme::Tokens;
 
-use super::{Close, scrim};
+use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::paint::shadows;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TITLE_LG};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetSide {
@@ -22,6 +23,16 @@ pub enum SheetSide {
 
 impl SheetSide {
     pub const ALL: [SheetSide; 4] = [SheetSide::Top, SheetSide::Right, SheetSide::Bottom, SheetSide::Left];
+
+    /// The window edge it slides in from.
+    pub fn edge(self) -> Edge {
+        match self {
+            SheetSide::Top => Edge::Top,
+            SheetSide::Right => Edge::Trailing,
+            SheetSide::Bottom => Edge::Bottom,
+            SheetSide::Left => Edge::Leading,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -91,9 +102,9 @@ impl Sheet {
             .key("header")
             .w_full()
             .gap(8.0)
-            .child(text(self.title.clone()).key("title").font(sans(18.0, 600.0, 28.0)).color(c.foreground).wrap());
+            .child(text(self.title.clone()).key("title").font(TITLE_LG).color(c.foreground).wrap());
         if let Some(d) = &self.description {
-            header = header.child(text(d.clone()).key("description").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground).wrap());
+            header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
         // The edge it opens from has the border; 24 px in, plus the border's pixel on that side.
         let (border, pad) = match self.side {
@@ -122,7 +133,8 @@ impl Sheet {
             SheetSide::Top => panel.w_full(),
             SheetSide::Bottom => panel.w_full().corners([12.0, 12.0, 0.0, 0.0]),
         };
-        let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
+        let slide = OverlayMotion::Sheet { edge: self.side.edge() };
+        let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
         let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
         let place = match self.side {
             SheetSide::Top => place.justify_start(),
@@ -130,7 +142,7 @@ impl Sheet {
             SheetSide::Left => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_start(),
             SheetSide::Right => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end(),
         };
-        layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.8)));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.8)));
         layer.push(place.child(panel));
     }
 }

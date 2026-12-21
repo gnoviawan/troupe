@@ -6,7 +6,7 @@ use rune::{El, KeyEvent, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 
 pub const BUTTON_HEIGHT: f32 = 32.0;
 const BUTTON_GAP: f32 = 6.0;
@@ -87,7 +87,7 @@ pub fn button<S: 'static>(
     let c = &t.colors;
     let shortcut = shortcut_label(mac);
     let save_shortcut = if mac { "\u{2318}\u{21e7}L" } else { "Ctrl+Shift+L" };
-    let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM };
     let chip = |key: &'static str, glyph: &'static rune::Icon, label: &'static str, keys: &'static str| {
         let mut e = row()
             .key(key)
@@ -101,11 +101,11 @@ pub fn button<S: 'static>(
             .radius(8.0)
             .focusable(true)
             .child(rune::icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(label).font(sans(size, 500.0, line)).color(c.popover_foreground).single_line());
+            .child(text(label).font(font).color(c.popover_foreground).single_line());
         if !phone {
             e = e.child(
                 text(keys)
-                    .font(sans(11.0, 500.0, 14.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground)
                     .px(4.0)
                     .radius(4.0)
@@ -137,8 +137,9 @@ pub fn button<S: 'static>(
         // hover leave that follows the press dropped it before the release reached a chip.
         .keeps_text_selection()
         .gap(2.0)
-        .padding(2.0)
-        .radius(10.0)
+        // 12 outside, 4 padding, the chips' 8 inside (concentric).
+        .padding(4.0)
+        .radius(12.0)
         .border(1.0, c.border)
         .fill(c.popover)
         .child(add)
@@ -185,7 +186,7 @@ pub fn select_hint<S: 'static>(
             .items_center()
             .radius(8.0)
             .focusable(enabled)
-            .child(text(label).font(sans(15.0, 500.0, 20.0)).color(if enabled { c.primary } else { c.disabled_foreground }).single_line());
+            .child(text(label).font(TEXT_TOUCH_MEDIUM).color(if enabled { c.primary } else { c.disabled_foreground }).single_line());
         if enabled { e.press(c.primary.alpha(0.10)) } else { e.disabled(true) }
     };
     let mut buttons = row().mr(-12.0).items_center();
@@ -204,7 +205,7 @@ pub fn select_hint<S: 'static>(
         .gap(12.0)
         .items_center()
         .justify_between()
-        .child(text("The whole message is selected. Tap Done to go back.").font(sans(15.0, 400.0, 20.0)).color(c.muted_foreground).wrap().min_w(0.0).grow(1.0))
+        .child(text("The whole message is selected. Tap Done to go back.").font(TEXT_TOUCH).color(c.muted_foreground).wrap().min_w(0.0).grow(1.0))
         .child(buttons)
 }
 

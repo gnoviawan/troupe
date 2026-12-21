@@ -13,8 +13,8 @@ use model::setup::AuthGate;
 use rune::{El, col, text};
 use theme::Tokens;
 use ui::settings::{Tone, toned_notice};
-use ui::type_::sans;
-use ui::{Button, ButtonVariant};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::settings_troupe_connect_oauth_route::DEFAULT_APP_PUBLIC_URL;
@@ -183,22 +183,22 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool, submitting: bool)
                 .child(
                     text(fill("direct.title", &[("name", &name)]))
                         .key("token-direct-title")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .role("heading")
                         .wrap(),
                 )
-                .child(text(copy("direct.body")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(text(copy("direct.body")).font(TEXT_XS).color(c.muted_foreground).wrap()),
         );
     let Some(session) = m.session.as_ref() else {
         let polling = s.troupe_connect.oauth_poll.is_some();
         out = out.child(
             Button::new(if polling { copy("direct.signingIn") } else { copy("direct.signIn") })
                 .disabled(submitting || polling)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
                 .build(t)
                 .key("token-direct-signin")
                 .w_full()
-                .h(if phone { 44.0 } else { 36.0 })
                 .on_press(|s: &mut State| s.troupe_connect_sign_in_oauth()),
         );
         if polling {
@@ -215,10 +215,10 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool, submitting: bool)
     if let Some(open_id) = host_id.filter(|_| in_fleet).map(str::to_owned) {
         out = out.child(
             Button::new(fill("direct.open", &[("name", &name)]))
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
                 .build(t)
                 .key("token-direct-open")
                 .w_full()
-                .h(if phone { 44.0 } else { 36.0 })
                 .on_press(move |s: &mut State| s.troupe_connect_switch_to_host(&open_id)),
         );
     } else if fleet_read || host_id.is_none() {
@@ -233,7 +233,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, phone: bool, submitting: bool)
             text(copy("direct.checking"))
                 .key("token-direct-checking")
                 .role("status")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     }

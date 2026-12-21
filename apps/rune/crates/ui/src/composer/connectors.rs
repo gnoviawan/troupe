@@ -9,7 +9,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Menu, MenuItem, Placement};
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, sans};
 
 /// One MCP server in the menu (`ConnectorRow`).
 #[derive(Clone, Debug)]
@@ -168,13 +168,13 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         .items_center()
         .radius(6.0)
         .hover(c.muted)
-        .child(text("Connectors").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text("Connectors").font(TEXT_XS).color(c.muted_foreground));
     if !lit.is_empty() {
         let mut logos = row().gap(6.0).items_center().children(
             lit.iter().take(MAX_FOOT_LOGOS).map(|r| server_mark(t, &r.name, r.icon.as_ref(), 14.0)),
         );
         if lit.len() > MAX_FOOT_LOGOS {
-            logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+            logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(TEXT_XS).color(c.muted_foreground));
         }
         trigger = trigger.child(logos);
     } else {

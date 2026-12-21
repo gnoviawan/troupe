@@ -8,19 +8,32 @@ export function Pad({ children, className }: { children: ReactNode; className?: 
   return <div className={cn('flex flex-col gap-5 p-5', className)}>{children}</div>
 }
 
-/** A labeled row: a short mono label and the specimens beside it. */
+/**
+ * A labeled row: a short mono label and the specimens beside it. The label
+ * sits on the first line by default; `center` lines it up with one specimen
+ * taller than a control, such as a pill of 44px buttons.
+ */
 export function Row({
   label,
   children,
-  className
+  className,
+  center = false
 }: {
   label: string
   children: ReactNode
   className?: string
+  center?: boolean
 }) {
   return (
-    <div className="flex items-start gap-4">
-      <span className="w-24 shrink-0 pt-1.5 font-mono text-xs text-muted-foreground">{label}</span>
+    <div className={cn('flex gap-4', center ? 'items-center' : 'items-start')}>
+      <span
+        className={cn(
+          'w-24 shrink-0 font-mono text-xs text-muted-foreground',
+          center ? null : 'pt-1.5'
+        )}
+      >
+        {label}
+      </span>
       <div className={cn('flex min-w-0 flex-1 flex-wrap items-center gap-3', className)}>
         {children}
       </div>

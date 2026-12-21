@@ -7,7 +7,7 @@ use rune_kit::diff::DiffMode;
 use theme::Tokens;
 use ui::base::panel_styles::Segmented;
 use ui::git::glyph;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -44,9 +44,9 @@ fn card(t: &Tokens, glyph_name: &str, title: &str, detail: Option<&str>) -> El {
                 .fill(c.secondary)
                 .child(icon(glyph(glyph_name), 18.0).color(c.muted_foreground.alpha(0.6))),
         )
-        .child(text(title.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).mb(4.0));
+        .child(text(title.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground).mb(4.0));
     if let Some(detail) = detail {
-        body = body.child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().max_w(260.0).align(rune::Align::Center));
+        body = body.child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap().max_w(260.0).align(rune::Align::Center));
     }
     body
 }
@@ -61,6 +61,6 @@ pub(crate) fn failure(t: &Tokens, retry_key: String, detail: &str, on_retry: imp
     let c = &t.colors;
     let retry = Button::new("Retry").variant(ButtonVariant::Secondary).size(ButtonSize::Sm).build(t).key(retry_key).on_press(on_retry);
     card(t, "AlertTriangle", "Couldn't load this diff.", None)
-        .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().max_w(320.0).mb(12.0).align(rune::Align::Center))
+        .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap().max_w(320.0).mb(12.0).align(rune::Align::Center))
         .child(retry)
 }

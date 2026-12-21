@@ -13,7 +13,7 @@ use rune_kit::syntax::{self, Highlight};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, MONO_XS_RELAXED, TEXT_XS};
 
 const MAX_LCS_CELLS: usize = 2_000_000;
 const MAX_ANCHOR_DEPTH: usize = 24;
@@ -329,7 +329,7 @@ impl Colours {
     }
 }
 
-const ROW: rune::TextStyle = mono(12.0, 400.0, 19.5);
+const ROW: rune::TextStyle = MONO_XS_RELAXED;
 
 /// `DiffRows`: the gutter number, the sign, and the line in its colours, over the red or
 /// green tint.
@@ -416,8 +416,8 @@ pub fn edit_block<S: 'static>(
         .py(6.0)
         .items_center()
         .child(icon(theme::icons::file(&name, true), 14.0))
-        .child(text(name.clone()).font(sans(12.0, 400.0, 16.0)).color(if b.running { c.muted_foreground } else { name_ink }).single_line().truncate().min_w(0.0))
-        .child(stat(t, added, removed, false, sans(MICRO, 400.0, 18.0)));
+        .child(text(name.clone()).font(TEXT_XS).color(if b.running { c.muted_foreground } else { name_ink }).single_line().truncate().min_w(0.0))
+        .child(stat(t, added, removed, false, TEXT_XS));
     if b.failed {
         header = header.child(icon(&i::ALERT_CIRCLE, 12.0).color(c.destructive));
     }
@@ -472,11 +472,11 @@ pub fn preview(t: &'static Tokens, path: &str, old_text: Option<&str>, new_text:
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.4))
         .child(icon(&i::FILE_DIFF, 12.0).color(c.muted_foreground))
-        .child(text(path.to_owned()).font(mono(MICRO, 400.0, 18.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+        .child(text(path.to_owned()).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0));
     if old_text.is_none() {
-        head = head.child(row().px(4.0).radius(4.0).fill(c.success.alpha(0.15)).child(text("new").font(sans(MICRO, 400.0, 18.0)).color(c.success)));
+        head = head.child(row().px(4.0).radius(4.0).fill(c.success.alpha(0.15)).child(text("new").font(TEXT_XS).color(c.success)));
     }
-    head = head.child(el().grow(1.0)).child(stat(t, added, removed, true, mono(MICRO, 400.0, 18.0)));
+    head = head.child(el().grow(1.0)).child(stat(t, added, removed, true, MONO_XS));
     let colours = Colours::of_texts(t, path, old_text, new_text);
     col()
         .w_full()

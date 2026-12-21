@@ -7,16 +7,16 @@ use theme::Tokens;
 
 use super::TROUPE_MARK;
 use super::{COLLAPSED_RAIL, TOP_ROW};
-use crate::type_::sans;
+use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM, sans};
 
 /// A rail row is 30 px tall (`h-7.5`) with a 12 px inset and an 8 px icon-to-label gap.
 const ROW: f32 = 30.0;
 /// The collapsed row's square fill spans x = 13..43 of the 56 px rail.
 const COLLAPSED_ROW_INSET: f32 = (COLLAPSED_RAIL - ROW) / 2.0;
 
-fn label_text(t: &Tokens, label: &str, weight: f32) -> El {
+fn label_text(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
-        .font(sans(12.0, weight, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.secondary_foreground)
         .single_line()
         .truncate()
@@ -74,7 +74,7 @@ pub fn nav_row(
     if collapsed {
         e
     } else {
-        e.child(label_text(t, label, 500.0))
+        e.child(label_text(t, label))
     }
 }
 
@@ -269,7 +269,7 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
         if cut { e.truncate() } else { e }
     };
     let Some(branch) = worktree else {
-        let name = ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
+        let name = ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.secondary_foreground));
         return vec![line(name).grow(1.0)];
     };
     let mut pick = row()
@@ -279,12 +279,12 @@ fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
         .gap(4.0)
         .items_center()
         .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
-        .child(line(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)));
+        .child(line(text(branch.to_owned()).font(TEXT_XS).color(c.muted_foreground)));
     if let Some(on_branch) = on_branch {
         pick = pick.role("button").label(format!("Worktree: {branch}. Switch worktree")).on_press(on_branch);
     }
     vec![
-        line(ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground))),
+        line(ink(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.secondary_foreground))),
         pick,
     ]
 }
@@ -402,7 +402,7 @@ pub fn section_header(t: &Tokens, title: &str, action: Option<El>) -> El {
         .pr(20.0)
         .child(
             text(title.to_owned())
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(t.colors.muted_foreground)
                 .role("heading")
                 .grow(1.0),
@@ -455,7 +455,7 @@ pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
         .focus_ring(2.0, 0.0, c.focus_ring)
         .child(
             text(title.to_owned())
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.muted_foreground)
                 .group_color(c.foreground)
                 .single_line()

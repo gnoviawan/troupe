@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use theme::Tokens;
 use ui::overlay::{DateTimeField, Minute};
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::automation_fields::Fields;
@@ -104,7 +104,7 @@ fn schedule_key(schedule: &Schedule) -> String {
 
 fn caption(t: &Tokens, label: &str) -> El {
     text(label.to_owned())
-        .font(sans(12.0, 500.0, 16.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
 }
 
@@ -136,7 +136,7 @@ pub fn run_at(
         .gap(4.0)
         .child(
             text("Run at".to_owned())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         )
         .child(

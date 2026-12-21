@@ -5,7 +5,7 @@
 use rune::{El, row, text};
 use theme::Tokens;
 use ui::Spinner;
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::project_switch::INDICATOR;
@@ -28,7 +28,7 @@ pub(crate) fn indicator(s: &State, t: &'static Tokens) -> Option<El> {
         .fill(c.card)
         .border(1.0, c.border)
         .child(Spinner::new().size(12.0).decorative().build(c.muted_foreground, false))
-        .child(text("Switching project…").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text("Switching project…").font(TEXT_XS).color(c.muted_foreground));
     // `absolute left-1/2 top-3`: pinned across the workspace and centred, 12 px down.
     Some(row().key("project-switch-layer").pin(Some(0.0), Some(12.0), Some(0.0), None).justify_center().child(ui::paint::shadows(pill, &t.shadows.elevation_sm)))
 }

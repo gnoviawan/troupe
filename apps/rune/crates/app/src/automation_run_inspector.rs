@@ -12,7 +12,7 @@ use model::automations::{NodeKind, Run, RunTrigger, Step, TRIGGER, kinds};
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::automations::{glyph, kind_icon, step_glyph, step_tone, tone};
-use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, write_gate};
 
 use crate::State;
@@ -26,7 +26,7 @@ fn status_badge(t: &Tokens, status: StepView) -> El {
         .child(step_glyph(t, status, 14.0))
         .child(
             text(status.label())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(tone(t, step_tone(status))),
         )
 }
@@ -68,6 +68,8 @@ fn iteration_picker(t: &Tokens, loop_id: &str, lp: &LoopRun, in_body: bool, phon
             .radius(6.0)
             .items_center()
             .fill(if on { c.keycap_fill } else { c.background })
+            .hover(c.foreground.alpha(0.03))
+            .press(c.foreground.alpha(0.06))
             .child(step_glyph(t, *view, 12.0))
             .child(text(format!("{}", index + 1)).font(TEXT_XS).color(if on {
                 c.foreground
@@ -88,7 +90,7 @@ fn iteration_picker(t: &Tokens, loop_id: &str, lp: &LoopRun, in_body: bool, phon
         .gap(6.0)
         .child(
             text("Iteration")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         )
         .child(
@@ -152,7 +154,7 @@ fn approval_card(s: &State, t: &'static Tokens, run: &Run, steps: Option<&[Step]
                 .child(icon(glyph("Hand"), 16.0).color(c.warning))
                 .child(
                     text(node.label.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .min_w(0.0),
@@ -278,7 +280,9 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         .expanded(open)
                         .min_h(if phone { 44.0 } else { 28.0 })
                         .gap(4.0)
+                        .radius(6.0)
                         .items_center()
+                        .press(c.foreground.alpha(0.06))
                         .child(
                             icon(
                                 glyph(if open { "ChevronDown" } else { "ChevronRight" }),
@@ -288,7 +292,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                         )
                         .child(
                             text("Output")
-                                .font(sans(12.0, 500.0, 16.0))
+                                .font(TEXT_XS_MEDIUM)
                                 .color(c.muted_foreground),
                         )
                         .on_press(|s: &mut State| s.automation_toggle_output()),
@@ -484,7 +488,7 @@ pub(crate) fn run_inspector(
                 .min_w(0.0)
                 .child(
                     text(title)
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate(),
                 )

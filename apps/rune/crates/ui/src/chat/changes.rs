@@ -12,7 +12,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// Rows shown before "Show N more" (`MAX_ROWS`).
@@ -106,8 +106,9 @@ fn held(turn_active: bool, git_busy: bool) -> Option<&'static str> {
     }
 }
 
-fn fonts(phone: bool) -> (f32, f32) {
-    if phone { (15.0, 20.0) } else { (12.0, 16.0) }
+/// The panel's body and leading styles: the phone floor on a phone, 12 px rows on desktop.
+fn fonts(phone: bool) -> (rune::TextStyle, rune::TextStyle) {
+    if phone { (TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) }
 }
 
 /// `+N −M` in the added and destructive inks.
@@ -141,8 +142,7 @@ fn count_lane(t: &Tokens, file: &ChangedFile, font: rune::TextStyle) -> El {
 /// nothing to open, so its row is static.
 fn change_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, file: &ChangedFile, on_file: Rc<dyn Fn(&mut S, String)>) -> El {
     let c = &t.colors;
-    let (size, line) = fonts(spec.phone);
-    let font = sans(size, 400.0, line);
+    let (font, _) = fonts(spec.phone);
     let name = changed_files::base_name(&file.path);
     let name = if name.is_empty() { file.path.clone() } else { name.to_owned() };
     let dir = changed_files::dir_name(&file.path, &spec.changes.row_base);
@@ -219,8 +219,7 @@ fn open_git_button<S: 'static>(t: &'static Tokens, key: &str, open_git: Option<&
 pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<S>) -> El {
     let c = &t.colors;
     let changes = spec.changes;
-    let (size, line) = fonts(spec.phone);
-    let font = sans(size, 400.0, line);
+    let (font, medium) = fonts(spec.phone);
     let count = changes.files.len();
     let is_git = changes.source == Source::Git;
     let show_rows = count > 0 && spec.error.is_none();
@@ -231,7 +230,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
         .gap(8.0)
         .px(10.0)
         .items_center()
-        .child(text("Changes").font(sans(size, 500.0, line)).color(c.foreground));
+        .child(text("Changes").font(medium).color(c.foreground));
     if show_rows {
         let mut words = row()
             .grow(1.0)
@@ -362,7 +361,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Actions<
                 .gap(8.0)
                 .px(6.0)
                 .pb(4.0)
-                .child(text(confirm_text(count)).font(sans(size, 400.0, 20.0)).color(c.foreground).wrap())
+                .child(text(confirm_text(count)).font(if spec.phone { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground).wrap())
                 .child(row().w_full().items_center().child(back).child(el().grow(1.0)).child(go)),
         ));
     } else if show_empty && let Some(button) = open_git {
@@ -391,7 +390,7 @@ pub fn segment<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, actions: &Action
         .hover(c.rail_segment_hover)
         .focusable(true)
         .child(icon(&i::FILE_DIFF, 14.0).color(if open { c.foreground } else { c.muted_foreground }))
-        .child(text(format!("{count}")).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text(format!("{count}")).font(TEXT_XS_MEDIUM).color(c.foreground))
         .on_press(move |s: &mut S| toggle(s, !open));
     if let Some(mark) = spec.mark {
         let ink = if mark == Mark::New { c.primary_fill } else { c.destructive };

@@ -3,7 +3,7 @@
 use rune::{El, col, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 
 /// `UnsupportedFileView`: the file's name, why it shows no text, Show in File Manager when
 /// `reveal` is set and the file is not missing (`isTauriContext() && reason !== 'missing'`),
@@ -14,10 +14,10 @@ pub(crate) fn unavailable<S: 'static>(t: &'static Tokens, path: &str, why: &mode
     let mut lines = col()
         .items_center()
         .gap(4.0)
-        .child(text(name).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
-        .child(text(why.headline()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text(name).font(TEXT_SM_MEDIUM).color(c.foreground))
+        .child(text(why.headline()).font(TEXT_XS).color(c.muted_foreground));
     if let Some(detail) = why.detail() {
-        lines = lines.child(text(detail).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        lines = lines.child(text(detail).font(TEXT_XS).color(c.muted_foreground));
     }
     let copied = path.to_owned();
     let mut buttons = row().gap(8.0).items_center();

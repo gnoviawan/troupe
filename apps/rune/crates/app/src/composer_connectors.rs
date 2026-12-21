@@ -8,7 +8,7 @@ use rune::{El, col, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::composer::connectors::{ConnectorRow, Connectors, ConnectorsAct, Footnote, server_mark};
-use ui::type_::sans;
+use ui::type_::TEXT_TOUCH;
 
 use crate::State;
 use crate::composer::Host;
@@ -102,7 +102,7 @@ pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
         let host = host.clone();
         move |s: &mut State| s.composer_connectors_act(&host, a.clone())
     };
-    let mut out = vec![text(note).key("connectors-note").font(sans(14.0, 400.0, 18.0)).color(t.colors.muted_foreground).px(4.0).wrap()];
+    let mut out = vec![text(note).key("connectors-note").font(TEXT_TOUCH).color(t.colors.muted_foreground).px(4.0).wrap()];
     if !c.rows.is_empty() {
         let rows = c
             .rows
@@ -110,7 +110,7 @@ pub(crate) fn sheet_view(s: &State, t: &Tokens) -> Vec<El> {
             .map(|r| {
                 let subtitle = if r.needs_sign_in { "Needs sign-in" } else { "" };
                 // `SheetSwitchRow`: the whole row is the switch; the mark only draws it.
-                let mark = ui::Switch::new(r.on).size(ui::SwitchSize::Ios).build(t).focusable(false).a11y_hidden();
+                let mark = ui::Switch::new(r.on).size(ui::SwitchSize::Ios).decorative().build(t);
                 sheet_row(t, &format!("connector-{}", r.id), server_mark(t, &r.name, r.icon.as_ref(), 18.0), &r.name, subtitle, false)
                     .role("switch")
                     .checked(r.on)

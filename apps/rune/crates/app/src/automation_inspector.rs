@@ -12,7 +12,7 @@ use theme::Tokens;
 use troupe_flow::canvas::Selection;
 use ui::automations::glyph;
 use ui::overlay::Select;
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -34,7 +34,7 @@ fn field(
         .gap(4.0)
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(t.colors.muted_foreground),
         )
         .child(
@@ -60,7 +60,7 @@ fn area(
         .gap(4.0)
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         )
         .child(
@@ -133,7 +133,7 @@ fn kind_select(
         .gap(4.0)
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         )
         .child(select)
@@ -168,6 +168,8 @@ fn choices<T: Copy + PartialEq + 'static>(
                 } else {
                     c.background
                 })
+                .hover(c.foreground.alpha(0.03))
+                .press(c.foreground.alpha(0.06))
                 .child(text((*label).to_owned()).font(TEXT_XS).color(c.foreground))
                 .on_press(move |s: &mut State| pick(s, value))
         }))
@@ -199,7 +201,7 @@ fn named_templates(
         .gap(8.0)
         .child(
             text(label.to_owned())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.muted_foreground),
         );
     for (index, (name_edit, value_edit)) in pairs.iter().enumerate() {
@@ -471,7 +473,7 @@ pub(crate) fn inspector(
                             .gap(4.0)
                             .child(
                                 text("Check")
-                                    .font(sans(12.0, 500.0, 16.0))
+                                    .font(TEXT_XS_MEDIUM)
                                     .color(c.muted_foreground),
                             )
                             .child(choices(
@@ -627,7 +629,7 @@ pub(crate) fn inspector(
     }
     let mut head = row().w_full().gap(4.0).items_center().child(
         text(title)
-            .font(sans(14.0, 500.0, 20.0))
+            .font(TEXT_SM_MEDIUM)
             .color(c.foreground)
             .truncate()
             .grow(1.0)

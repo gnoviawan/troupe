@@ -2,12 +2,13 @@
 //! the top left, the name in the middle, Remove at the top right; the footer reads "n of m ·
 //! size". Escape, the system back and a tap beside the picture close it.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::Close;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM};
+use crate::{Button, ButtonSize, ButtonVariant};
 
 /// The viewer's overlay key.
 pub const VIEWER: &str = "composer-attachment-viewer";
@@ -45,17 +46,25 @@ pub fn viewer<S: 'static>(
 ) {
     let c = &t.colors;
     let shut = Close::new(close.clone());
-    let bar_button = |key: &str| row().key(key.to_owned()).h(44.0).min_w(44.0).center().radius(22.0).role("button");
-    let mut remove_button = bar_button("viewer-remove")
-        .px(12.0)
-        .label(format!("Remove {}", item.name))
-        .focusable(!remove_disabled)
-        .child(text("Remove").font(sans(14.0, 500.0, 20.0)).color(c.destructive));
-    if remove_disabled {
-        remove_button = remove_button.opacity(0.5);
-    } else {
+    // `BAR_BUTTON`: 44 px round ghost buttons with the press wash a finger needs.
+    let mut remove_button = Button::new("Remove")
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Touch)
+        .round()
+        .ink(c.destructive)
+        .disabled(remove_disabled)
+        .build(t)
+        .key("viewer-remove")
+        .label(format!("Remove {}", item.name));
+    if !remove_disabled {
         remove_button = remove_button.on_press(remove);
     }
+    let close_button = Button::icon_only(&i::X, "Close preview", ButtonSize::IconLg)
+        .variant(ButtonVariant::Ghost)
+        .round()
+        .glyph(20.0)
+        .build(t)
+        .key("viewer-close");
     let top = row()
         .key("viewer-bar")
         .w_full()
@@ -63,11 +72,11 @@ pub fn viewer<S: 'static>(
         .px(8.0)
         .items_center()
         .child(
-            row().w(72.0).child(shut.press(bar_button("viewer-close").w(44.0).label("Close preview").focusable(true).child(icon(&i::X, 20.0).color(c.foreground)))),
+            row().w(72.0).child(shut.press(close_button)),
         )
         .child(
             row().grow(1.0).min_w(0.0).justify_center().child(
-                text(item.name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).truncate(),
+                text(item.name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).truncate(),
             ),
         )
         .child(row().w(72.0).justify_end().child(remove_button));
@@ -87,7 +96,7 @@ pub fn viewer<S: 'static>(
         .w_full()
         .h(56.0)
         .center()
-        .child(text(footer_text(item)).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground));
+        .child(text(footer_text(item)).font(TEXT_SM).color(c.muted_foreground));
     let body = col()
         .key(format!("{VIEWER}-dialog"))
         .role("dialog")

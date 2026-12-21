@@ -8,7 +8,7 @@ use theme::icons as i;
 
 use super::Request;
 use super::view::Ctx;
-use crate::type_::sans;
+use crate::type_::TEXT_XS_MEDIUM;
 
 /// `BROWSER_STOP_LABEL`.
 pub const STOP_LABEL: &str = "Stop agent browsing";
@@ -44,7 +44,7 @@ fn pill<S: 'static>(ctx: &Ctx<'_, S>, key: String, words: &'static str) -> El {
         .radius(10.0)
         .center()
         .fill(c.primary.alpha(0.15))
-        .child(text(words).font(sans(12.0, 500.0, 12.0)).color(c.primary))
+        .child(text(words).font(TEXT_XS_MEDIUM).color(c.primary))
 }
 
 /// The marks after a browser tab's label, none for another kind or an idle tab.

@@ -392,7 +392,7 @@ function PickerBody(props: PickerBodyProps): React.JSX.Element {
                   value={option.value}
                   onSelect={() => toggle(option.value)}
                   aria-checked={checked}
-                  className="min-h-8 gap-2 rounded-lg text-xs"
+                  className="min-h-8 text-xs"
                 >
                   <span
                     aria-hidden="true"
@@ -424,7 +424,7 @@ function PickerBody(props: PickerBodyProps): React.JSX.Element {
                   value={`create:${query.trim()}`}
                   disabled={props.gated}
                   onSelect={() => onCreating(query.trim())}
-                  className="min-h-8 gap-2 rounded-lg text-xs"
+                  className="min-h-8 text-xs [&>svg]:size-3.5"
                 >
                   <Plus size={14} aria-hidden="true" className="shrink-0" />
                   <span className="min-w-0 truncate">Create label “{query.trim()}”</span>

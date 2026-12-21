@@ -10,7 +10,7 @@ use model::remote_access::{Status, anchor, computer_order, copy, fill};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use theme::Tokens;
 use ui::overlay::{Dialog, Menu, MenuItem, Placement};
-use ui::type_::sans;
+use ui::type_::TEXT_XS_MEDIUM;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -58,7 +58,7 @@ fn join_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
                         .min_w(0.0)
                         .gap(2.0)
                         .child(row().gap(6.0).items_center().child(icon(glyph("AlertTriangle"), 14.0).color(c.warning).a11y_hidden()).child(
-                            text(fill("computers.join.title", &[("server", &req.display_name)])).font(sans(12.0, 500.0, 16.0)).color(c.foreground),
+                            text(fill("computers.join.title", &[("server", &req.display_name)])).font(TEXT_XS_MEDIUM).color(c.foreground),
                         ))
                         .child(muted(t, copy("computers.join.body"))),
                 )
@@ -155,7 +155,7 @@ fn this_computer_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
         let mut title = row()
             .gap(8.0)
             .items_center()
-            .child(text(name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate())
+            .child(text(name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate())
             .child(tag(t, "remote-access-this-computer-tag", copy("thisComputer.tag")));
         if host.is_some_and(|h| h.e2ee_only) {
             title = title.child(icon(glyph("Lock"), 12.0).color(c.muted_foreground).label(copy("computers.lock")));
@@ -198,7 +198,7 @@ fn computer_row(s: &State, t: &'static Tokens, host: &model::connect::FleetHostR
     let c = &t.colors;
     let id = host.host_id.clone();
     let status = s.remote_access_host_status(host);
-    let mut title = row().gap(8.0).items_center().child(text(host.display_name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate());
+    let mut title = row().gap(8.0).items_center().child(text(host.display_name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate());
     if host.e2ee_only {
         title = title.child(icon(glyph("Lock"), 12.0).color(c.muted_foreground).label(copy("computers.lock")));
     }

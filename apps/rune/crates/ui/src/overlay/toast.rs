@@ -7,7 +7,7 @@
 //! ([`Toasts::build_stacked`]). Like sonner, a toast's clock stops while the pointer rests on
 //! the stack and while the page or window is hidden.
 
-use rune::{Curve, Easing, El, Transition, col, el, icon, row, text};
+use rune::{El, Transition, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::paint::shadows;
@@ -20,11 +20,9 @@ pub const DURATION: f64 = 4.0;
 /// or reach its button.
 pub const LONG_DURATION: f64 = 6.0;
 /// The region's inset from the right and bottom edges of what holds it (`right-4 bottom-4`).
+/// A toast enters with a fade and an 8 px rise (`OverlayMotion::Toast`), a fade alone under
+/// reduced motion.
 pub const INSET: f32 = 16.0;
-/// A toast's entrance: a fade and an 8 px rise on `--ease-out`, inside the 300 ms budget; it
-/// leaves on a faster fade.
-const ENTER_SECS: f32 = 0.25;
-const EXIT_SECS: f32 = 0.15;
 /// Toasts on screen at once (`visibleToasts={4}`); the rest wait their turn.
 pub const VISIBLE: usize = 4;
 
@@ -98,7 +96,8 @@ pub const WIDTH: f32 = 356.0;
 
 /// The `k`th older toast of a collapsed pile: a card behind the newest, scaled down 5 % for each
 /// place and lifted so a sliver of it shows above. It carries none of the toast, as sonner hides
-/// its content while collapsed.
+/// its content while collapsed. It slides out from behind the card in front of it as the pile
+/// collapses or grows (250 ms on `--ease-smooth-out`), and shows at once under reduced motion.
 fn peek(t: &Tokens, k: usize) -> El {
     let c = &t.colors;
     let scale = 1.0 - 0.05 * k as f32;
@@ -112,6 +111,17 @@ fn peek(t: &Tokens, k: usize) -> El {
         .fill(c.card)
         .border(1.0, c.border)
         .paint_order(-(k as i16))
+        .transition(peek_transition())
+        .transition_motion(super::layout_curve(t), super::layout_curve(t))
+        .frame_motion(super::layout_curve(t))
+}
+
+/// A peek enters from the place of the card in front of it: down one sliver and 5 % wider.
+fn peek_transition() -> Transition {
+    if crate::motion::reduced_motion() {
+        return Transition::none();
+    }
+    Transition::offset(0.0, PEEK_SHOWN).combined(Transition::scale(1.0 / 0.95)).combined(Transition::opacity())
 }
 
 /// Why a toast's clock is stopped, as sonner's timer pauses: the pointer rests on the stack
@@ -394,8 +404,9 @@ impl Toasts {
                 .radius(8.0)
                 .fill(c.card)
                 .border(1.0, c.border)
-                .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
-                .transition_motion(Curve::tween(ENTER_SECS, Easing::cubic(0.23, 1.0, 0.32, 1.0)), Curve::tween(EXIT_SECS, Easing::cubic(0.23, 1.0, 0.32, 1.0)));
+                // A spreading pile slides its toasts to their places rather than jumping.
+                .frame_motion(super::layout_curve(t));
+            card = super::animate(card, super::OverlayMotion::Toast, t);
             if let Some((name, ink)) = glyph {
                 card = card.child(icon(theme::icons::named(name).expect("bundled icon"), 16.0).color(ink).a11y_hidden());
             } else if toast.kind == ToastKind::Loading {
@@ -419,7 +430,7 @@ impl Toasts {
             // The ✕ sits in the card's row, after its buttons: a 28 px ghost button with hover and
             // pressed washes and the focus ring, not a 20 px chip hanging off the corner.
             card = card.child(super::close_button(t, "Close toast", 28.0).on_press(close(toast.id)));
-            region = region.child(shadows(card, &t.shadows.elevation_lg));
+            region = region.child(shadows(card, &t.shadows.elevation_md));
         }
         region
     }

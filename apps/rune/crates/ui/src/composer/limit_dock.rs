@@ -12,7 +12,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// One Account row in a dock's menu.
@@ -95,7 +95,8 @@ pub type OnLimit<S> = Rc<dyn Fn(&mut S, LimitAct)>;
 pub fn limit_dock<S: 'static>(t: &'static Tokens, dock: &LimitDock, on: &OnLimit<S>) -> El {
     let c = &t.colors;
     let mut layer = Vec::new();
-    let (font, line) = if dock.phone { (15.0, 22.0) } else { (12.0, 20.0) };
+    // The phone floor (15/24) or 12 px prose (`leading-relaxed`) on the desktop.
+    let (font, line) = if dock.phone { (TEXT_TOUCH, 24.0) } else { (TEXT_XS_RELAXED, 19.5) };
     let words = match &dock.body {
         Some(body) => format!("{} {body}", dock.title),
         None => dock.title.clone(),
@@ -108,7 +109,7 @@ pub fn limit_dock<S: 'static>(t: &'static Tokens, dock: &LimitDock, on: &OnLimit
         .child(row().h(line).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.warning)).a11y_hidden())
         .child(
             text(words)
-                .font(sans(font, 400.0, line))
+                .font(font)
                 .color(c.muted_foreground)
                 .spans(vec![rune::Span::new(0, dock.title.len()).color(c.foreground).weight(500.0)])
                 .wrap()
@@ -134,16 +135,12 @@ pub fn limit_dock<S: 'static>(t: &'static Tokens, dock: &LimitDock, on: &OnLimit
             let dismiss = on.clone();
             let size = if dock.phone { 44.0 } else { 24.0 };
             actions = actions.child(
-                row()
+                Button::icon_only(&i::X, "Dismiss", ButtonSize::IconXs)
+                    .variant(ButtonVariant::Ghost)
+                    .side(size)
+                    .ink(c.muted_foreground)
+                    .build(t)
                     .key(format!("{}-dismiss", dock.key))
-                    .role("button")
-                    .label("Dismiss")
-                    .size(size, size)
-                    .center()
-                    .radius(6.0)
-                    .hover(c.foreground.alpha(0.06))
-                    .focusable(true)
-                    .child(icon(&i::X, 12.0).color(c.muted_foreground))
                     .on_press(move |s: &mut S| dismiss(s, LimitAct::Dismiss)),
             );
             first = first.child(actions);
@@ -157,13 +154,13 @@ pub fn limit_dock<S: 'static>(t: &'static Tokens, dock: &LimitDock, on: &OnLimit
                     .gap(8.0)
                     .items_center()
                     .child(icon(&i::LOADER_CIRCLE, 12.0).color(c.secondary_foreground).a11y_hidden())
-                    .child(text(format!("Switching to {name} and continuing…")).font(sans(font, 400.0, line)).color(c.secondary_foreground)),
+                    .child(text(format!("Switching to {name} and continuing…")).font(font).color(c.secondary_foreground)),
             );
         }
         Next::Switch { lead, menu, primary, primary_icon, target } => {
             has_second = true;
             if let Some(lead) = lead {
-                second = second.child(text(*lead).font(sans(font, 400.0, line)).color(c.muted_foreground));
+                second = second.child(text(*lead).font(font).color(c.muted_foreground));
             }
             if let Some(menu) = menu {
                 second = second.child(account_menu(t, dock, menu, on, &mut layer));
@@ -238,7 +235,7 @@ fn text_action<S: 'static>(t: &'static Tokens, dock: &LimitDock, key: &str, labe
 /// `ScheduledResume`: the clock, "Continues at 14:05" and Cancel.
 fn scheduled<S: 'static>(t: &'static Tokens, dock: &LimitDock, clock: &str, cancelling: bool, on: &OnLimit<S>) -> El {
     let c = &t.colors;
-    let (font, line) = if dock.phone { (15.0, 22.0) } else { (12.0, 16.0) };
+    let (font, medium) = if dock.phone { (TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) };
     let label = if cancelling { "Cancelling…" } else { "Cancel" };
     let press = on.clone();
     let mut cancel = row()
@@ -249,7 +246,7 @@ fn scheduled<S: 'static>(t: &'static Tokens, dock: &LimitDock, clock: &str, canc
         .min_h(if dock.phone { 44.0 } else { 16.0 })
         .items_center()
         .focusable(true)
-        .child(text(label).font(sans(font, 500.0, line)).color(if cancelling { c.disabled_foreground } else { c.foreground }));
+        .child(text(label).font(medium).color(if cancelling { c.disabled_foreground } else { c.foreground }));
     if !cancelling {
         cancel = cancel.on_press(move |s: &mut S| press(s, LimitAct::CancelResume));
     }
@@ -258,14 +255,14 @@ fn scheduled<S: 'static>(t: &'static Tokens, dock: &LimitDock, clock: &str, canc
         .gap(8.0)
         .items_center()
         .child(icon(&i::CLOCK, 12.0).color(c.secondary_foreground).a11y_hidden())
-        .child(text(format!("Continues at {clock}")).font(sans(font, 400.0, line)).color(c.secondary_foreground))
+        .child(text(format!("Continues at {clock}")).font(font).color(c.secondary_foreground))
         .child(cancel)
 }
 
 /// `AccountChoiceMenu` (Claude) and the Codex/Antigravity "Other account" dropdown.
 fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let (font, line) = if dock.phone { (15.0, 22.0) } else { (12.0, 16.0) };
+    let (font, medium) = if dock.phone { (TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) };
     let toggle = on.clone();
     let open = menu.open;
     let mut trigger = row()
@@ -280,7 +277,7 @@ fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, o
         .focusable(true);
     match &menu.trigger {
         MenuTrigger::Words(words) => {
-            trigger = trigger.label(*words).child(text(*words).font(sans(font, 500.0, line)).color(c.foreground));
+            trigger = trigger.label(*words).child(text(*words).font(medium).color(c.foreground));
         }
         MenuTrigger::Chosen { name, detail, tone } => {
             let spoken = match detail {
@@ -290,9 +287,9 @@ fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, o
             trigger = trigger
                 .label(spoken)
                 .child(el().size(6.0, 6.0).radius(3.0).fill(*tone).a11y_hidden())
-                .child(text(name.clone()).font(sans(font, 500.0, line)).color(c.foreground).single_line().truncate().max_w(128.0));
+                .child(text(name.clone()).font(medium).color(c.foreground).single_line().truncate().max_w(128.0));
             if let Some(d) = detail {
-                trigger = trigger.child(text(d.clone()).font(sans(font, 400.0, line)).color(c.muted_foreground));
+                trigger = trigger.child(text(d.clone()).font(font).color(c.muted_foreground));
             }
         }
     }
@@ -302,10 +299,10 @@ fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, o
         let pick = on.clone();
         let id = r.id.clone();
         let mut words = row().grow(1.0).min_w(0.0).gap(6.0).items_center().child(
-            text(r.name.clone()).font(sans(font, 400.0, line)).color(c.foreground).single_line().truncate().min_w(0.0),
+            text(r.name.clone()).font(font).color(c.foreground).single_line().truncate().min_w(0.0),
         );
         if let Some(d) = &r.detail {
-            words = words.child(text(format!("· {d}")).font(sans(font, 400.0, line)).color(c.muted_foreground));
+            words = words.child(text(format!("· {d}")).font(font).color(c.muted_foreground));
         }
         let label = match &r.detail {
             Some(d) => format!("{}, {d}", r.name),
@@ -339,8 +336,8 @@ fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, o
                 .px(8.0)
                 .py(6.0)
                 .items_center()
-                .child(text(name.clone()).font(sans(font, 400.0, line)).color(c.disabled_foreground).single_line().truncate().min_w(0.0))
-                .child(text(format!("· {note}")).font(sans(font, 400.0, line)).color(c.disabled_foreground)),
+                .child(text(name.clone()).font(font).color(c.disabled_foreground).single_line().truncate().min_w(0.0))
+                .child(text(format!("· {note}")).font(font).color(c.disabled_foreground)),
         );
     }
     let close = on.clone();

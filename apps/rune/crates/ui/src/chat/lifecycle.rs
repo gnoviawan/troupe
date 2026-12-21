@@ -10,7 +10,7 @@
 use rune::{El, el, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// What an `AgentConnectionLamp` shows.
@@ -70,44 +70,41 @@ pub fn stopped_notice<S: 'static>(t: &'static Tokens, spec: Stopped, on_action: 
     let title = "This chat stopped.";
     let reason = spec.reason.unwrap_or_else(|| "Resume it to go on where it left off.".to_owned());
     let words = format!("{title} {reason}");
-    let (font, line) = if spec.phone { (15.0, 22.0) } else { (12.0, 20.0) };
+    // The notice wraps a sentence, so desktop reads it at the relaxed 12 px leading.
+    let font = if spec.phone { TEXT_TOUCH } else { TEXT_XS_RELAXED };
     let message = row()
         .grow(1.0)
         .min_w(0.0)
         .gap(10.0)
         .items_start()
-        .child(row().h(line).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.warning)).a11y_hidden())
+        .child(row().h(font.line_px()).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.warning)).a11y_hidden())
         .child(
             text(words)
-                .font(sans(font, 400.0, line))
+                .font(font)
                 .color(c.muted_foreground)
                 .spans(vec![rune::Span::new(0, title.len()).color(c.foreground).weight(500.0)])
                 .wrap()
                 .min_w(0.0)
                 .grow(1.0),
         );
-    let height = if spec.phone { 44.0 } else { 28.0 };
+    let size = if spec.phone { ButtonSize::Touch } else { ButtonSize::Xs };
     let mut buttons = row().gap(6.0).items_center();
     if spec.new_chat {
         buttons = buttons.child(
             Button::new("New chat")
                 .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
+                .size(size)
                 .ink(c.muted_foreground)
                 .build(t)
                 .key(format!("{}-new-chat", spec.key))
-                .h(height)
-                .px(8.0)
                 .on_press(on_new_chat),
         );
     }
     buttons = buttons.child(
         Button::new(spec.action)
-            .size(ButtonSize::Xs)
+            .size(size)
             .build(t)
             .key(format!("{}-action", spec.key))
-            .h(height)
-            .px(12.0)
             .on_press(on_action),
     );
     rune::col()
@@ -133,15 +130,13 @@ pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: b
     } else {
         "Waiting to confirm…"
     };
-    let (font, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let button = Button::new(if outcome_unknown { "Re-check" } else { "Check now" })
         .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Xs)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .disabled(checking)
         .build(t)
         .key(format!("{key}-recheck"))
-        .h(if phone { 44.0 } else { 20.0 })
-        .px(6.0)
         .on_press(on_recheck);
     row()
         .key(key)
@@ -154,7 +149,7 @@ pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: b
         .border(1.0, c.border.alpha(0.6))
         .fill(c.muted.alpha(0.4))
         .child(lamp(t, Lamp::Reconnecting, 8.0, true))
-        .child(text(words).font(sans(font, 400.0, line)).color(c.muted_foreground))
+        .child(text(words).font(font).color(c.muted_foreground))
         .child(button)
 }
 
@@ -162,16 +157,14 @@ pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: b
 /// `version`, and Open new chat starts that chat now.
 pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, version: &str, opening: bool, phone: bool, on_open: impl Fn(&mut S) + 'static) -> El {
     let c = &t.colors;
-    let (font, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let words = format!("This chat still runs the old version — new version {version} applies to your next chat with this agent.");
     let open = Button::new(if opening { "Opening…" } else { "Open new chat" })
         .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Xs)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .disabled(opening)
         .build(t)
         .key(format!("{key}-new-chat"))
-        .h(if phone { 44.0 } else { 24.0 })
-        .px(8.0)
         .on_press(on_open);
     row()
         .key(key)
@@ -184,7 +177,7 @@ pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, versi
         .radius(6.0)
         .border(1.0, c.connection.alpha(0.3))
         .fill(c.connection.alpha(0.1))
-        .child(text(words).font(sans(font, 400.0, line)).color(c.foreground).wrap().min_w(0.0).grow(1.0))
+        .child(text(words).font(font).color(c.foreground).wrap().min_w(0.0).grow(1.0))
         .child(open)
 }
 
@@ -193,7 +186,7 @@ pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, versi
 #[allow(clippy::too_many_arguments)]
 pub fn update_cta<S: 'static>(t: &'static Tokens, key: String, label: &str, a11y: &str, busy: bool, phone: bool, on_press: impl Fn(&mut S) + 'static) -> El {
     let c = &t.colors;
-    let (font, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let medium = if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM };
     let mut pill = row()
         .key(key)
         .role("button")
@@ -210,13 +203,13 @@ pub fn update_cta<S: 'static>(t: &'static Tokens, key: String, label: &str, a11y
     } else {
         pill = pill.hover(c.connection.alpha(0.25)).focusable(true).on_press(on_press);
     }
-    pill.child(text(label).font(sans(font, 500.0, line)).color(c.connection).single_line())
+    pill.child(text(label).font(medium).color(c.connection).single_line())
 }
 
 /// The transcript's "Reconnecting…" or "Host offline" pill.
 pub fn transport_pill(t: &Tokens, key: String, host_offline: bool, phone: bool) -> El {
     let c = &t.colors;
-    let (font, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let state = if host_offline { Lamp::HostOffline } else { Lamp::Reconnecting };
     row()
         .key(key)
@@ -229,5 +222,5 @@ pub fn transport_pill(t: &Tokens, key: String, host_offline: bool, phone: bool) 
         .border(1.0, c.border.alpha(0.6))
         .fill(c.background.alpha(0.8))
         .child(lamp(t, state, 8.0, true))
-        .child(text(if host_offline { "Host offline" } else { "Reconnecting…" }).font(sans(font, 400.0, line)).color(c.muted_foreground))
+        .child(text(if host_offline { "Host offline" } else { "Reconnecting…" }).font(font).color(c.muted_foreground))
 }
