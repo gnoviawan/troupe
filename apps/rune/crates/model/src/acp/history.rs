@@ -138,6 +138,16 @@ impl State {
     pub fn history_reopen_generation(&self, session_id: &str) -> u64 {
         self.reopen_generation(session_id)
     }
+
+    /// The open is walking the sources of the chat it reopens
+    /// (`respliceLiveSwitchTarget`).
+    #[must_use]
+    pub fn history_resplicing_switch(&self, open: OpenId) -> bool {
+        matches!(
+            self.book.history.walks.get(&open),
+            Some(super::reopen_switch::Walk::Resplice(_))
+        )
+    }
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

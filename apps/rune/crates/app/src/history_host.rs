@@ -125,6 +125,10 @@ impl State {
             }
             _ => None,
         };
+        let walk = match &effect {
+            Effect::ReadSessionPayload { read: PayloadRead::Walk(open), .. } => Some(*open),
+            _ => None,
+        };
         let outcome = match result {
             Ok(payload) => Ok(payload.filter(|p| !p.is_null())),
             Err(e) => {
@@ -152,11 +156,16 @@ impl State {
             self.cache_session_payload(session_id, payload);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
+        if let Some(open) = walk {
+            self.settle_deferred_history_follow(open);
+        }
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
         if let Some((session_id, open)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {
             let turn_live = self.session.chat.acp.sessions.get(&session_id).is_some_and(|session| session.active_turn);
-            if turn_live && self.owner_lookup_pending(open) {
+            let waiting_for_owner = self.owner_lookup_pending(open);
+            let walking_sources = self.session.chat.acp.history_resplicing_switch(open);
+            if turn_live && (waiting_for_owner || walking_sources) {
                 let generation = self.session.chat.acp.history_reopen_generation(&session_id);
                 let indexed = self.history_indexed(&session_id);
                 self.session.chat.requested.insert(session_id.clone());
@@ -177,6 +186,21 @@ impl State {
                 Effect::ListHostAgents { open: id } if *id == open
             ))
         })
+    }
+
+    /// A source walk is over once its last payload lands. When it did not hand the open to
+    /// an owner lookup, the model has already chosen the reopen path, so the cursor is final.
+    fn settle_deferred_history_follow(&mut self, open: u64) {
+        if self.owner_lookup_pending(open) || self.session.chat.acp.history_resplicing_switch(open) {
+            return;
+        }
+        let Some(follow) = self.session.chat.deferred_history_follows.remove(&open) else {
+            return;
+        };
+        if self.deferred_history_follow_current(&follow) {
+            let DeferredHistoryFollow { session_id, log_epoch, .. } = follow;
+            self.follow_history(&session_id, log_epoch);
+        }
     }
 
     /// A deferred follow is moot once a newer reopen, close or delete supersedes it, or once
