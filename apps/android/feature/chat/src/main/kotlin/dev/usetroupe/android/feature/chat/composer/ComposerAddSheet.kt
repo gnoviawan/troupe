@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.SlashItem
@@ -221,10 +222,10 @@ private fun CommandSearchField(value: String, onChange: (String) -> Unit) {
 
 /**
  * `.c-cmd`: `/name` in mono (at least 92dp wide) and the description, one line each. The row
- * reads "/review, Review the changes so far" to TalkBack.
+ * reads "/review, Review the changes so far" to TalkBack. [inset] lines it up with its list's heading.
  */
 @Composable
-internal fun SlashRow(item: SlashItem, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SlashRow(item: SlashItem, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, inset: Dp = 20.dp) {
     val colors = TroupeTheme.colors
     Row(
         modifier
@@ -232,7 +233,7 @@ internal fun SlashRow(item: SlashItem, enabled: Boolean, onClick: () -> Unit, mo
             .heightIn(min = 50.dp)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = "/${item.name}, ${item.detail}" }
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = inset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -105,7 +105,7 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
     }
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
         items(menu.items, key = { it.key }) { item ->
-            SlashRow(item, enabled = true, onClick = { onAssist(AssistEvent.PickSlash(item)) })
+            SlashRow(item, enabled = true, onClick = { onAssist(AssistEvent.PickSlash(item)) }, inset = 16.dp)
         }
     }
 }
@@ -175,7 +175,7 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: Strin
                 notice,
                 style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 color = TroupeTheme.colors.destructive,
-                modifier = Modifier.padding(top = if (attachments.isEmpty()) 0.dp else 6.dp, start = 4.dp).testTag("composer-attach-notice"),
+                modifier = Modifier.padding(top = if (attachments.isEmpty()) 12.dp else 6.dp, start = 4.dp).testTag("composer-attach-notice"),
             )
         }
     }
