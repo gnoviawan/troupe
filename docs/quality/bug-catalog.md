@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 58, tested 20, todo 783.
+Progress on rows that aren't skipped: no property 2, partial 61, tested 20, todo 780.
 
 ## Rows
 
@@ -695,7 +695,7 @@ Progress on rows that aren't skipped: no property 2, partial 58, tested 20, todo
 | `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
-| `9a551b569` | 2026-09-01 | #687 | server | in scope | todo |  |  | fix(server): resolve login PATH under systemd for agent spawns (#687) |
+| `9a551b569` | 2026-09-01 | #687 | server | in scope | partial | A login shell is trusted only as an absolute path to an existing file named exactly like a known login shell, and the choice is SHELL when trusted, else the account database's shell when trusted, else /bin/sh (tested with real files in a temp dir, in a harness of the production code and in CI). The onboard env file's SHELL/HOME lines and the sh -lc probe fallback: not covered | `the_login_shell_is_the_first_trusted_choice` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(server): resolve login PATH under systemd for agent spawns (#687) |
 | `025c47951` | 2026-08-27 | #679 | security | in scope | todo |  |  | fix(security): redact session IDs in logs and sanitize path taint (#679) |
 | `984f972be` | 2026-08-27 | #676 | chat | needs Rune check | todo |  |  | fix(chat): resolve changed-files panel path from ACP locations field (#676) |
 | `81fa66996` | 2026-08-27 | #675 | acp | in scope | todo |  |  | fix(acp): read only tail records from disk for lazy-load chat history (#675) |
@@ -836,7 +836,7 @@ Progress on rows that aren't skipped: no property 2, partial 58, tested 20, todo
 | `466d73af0` | 2026-06-04 | #293 | acp | needs Rune check | todo |  |  | fix(acp): don't wipe live transcript when reopening chat from history (#293) |
 | `812459ebd` | 2026-06-04 | #292 | pty | in scope | todo |  |  | fix(pty): conPTY tree kill via Job Object on Windows (#281) (#292) |
 | `08ca1a4a1` | 2026-06-04 | #276 | landing | skipped | landing (out of scope) |  |  | fix(landing): add missing src for CSP (#276) |
-| `b0d6e5063` | 2026-06-04 | #280 | pty | in scope | todo |  |  | fix(pty): refresh terminal PATH from OS at spawn (#275) (#280) |
+| `b0d6e5063` | 2026-06-04 | #280 | pty | in scope | partial | The refreshed PATH keeps the fresh segments first, then inherited ones not already present, trimmed, without empty segments, deduplicated (case-insensitively for `;`), and merging again changes nothing (tested in a harness of the production code and in CI). The spawn wiring and the Windows registry read: not covered | `a_refreshed_path_keeps_fresh_segments_first_without_repeats` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(pty): refresh terminal PATH from OS at spawn (#275) (#280) |
 | `52d60b65b` | 2026-06-04 | #278 | terminal | needs Rune check | todo |  |  | fix(terminal): trap Tab focus navigation for Shift+Tab passthrough (#278) |
 | `84b4dbf12` | 2026-06-04 | #279 | terminal | needs Rune check | todo |  |  | fix(terminal): disable screenReaderMode to stop duplicate input (#267) (#279) |
 | `8b0f82d53` | 2026-06-04 | #264 | a11y | needs Rune check | todo |  |  | fix(a11y): add explicit button type attributes to UI components (#264) |
