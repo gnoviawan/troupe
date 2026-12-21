@@ -268,6 +268,7 @@ object V1 {
         "mode_update" to SessionEvent.ModeUpdated::class,
         "config_options_update" to SessionEvent.ConfigOptionsUpdated::class,
         "background_commands" to SessionEvent.BackgroundCommandsUpdated::class,
+        "commands_update" to SessionEvent.CommandsUpdated::class,
         "question_request" to SessionEvent.QuestionRequested::class,
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
     )
