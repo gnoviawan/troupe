@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 48, tested 20, todo 793.
+Progress on rows that aren't skipped: no property 2, partial 50, tested 20, todo 791.
 
 ## Rows
 
@@ -107,7 +107,7 @@ Progress on rows that aren't skipped: no property 2, partial 48, tested 20, todo
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
 | `5b65c4749` | 2026-12-12 | #2817 | rune | in scope | tested | after a rename no tab names the old path, every pane that showed it shows the new path once, no pane holds a tab twice, and each active tab is in its pane | `a_rename_moves_the_file_in_every_pane_and_leaves_no_duplicates` in `apps/rune/crates/model/src/workspace/tabs_props_tests.rs` | fix(rune): rename the editor tab in every pane holding the file (#2776) (#2817) |
 | `44fee5a3a` | 2026-12-12 | #2818 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selector refusal follow-ups (#2818) |
-| `1ed2b1861` | 2026-12-12 | #2803 | rune | in scope | todo |  |  | fix(rune): composer follow-ups and the MCP-skipped toast detail (#2803) |
+| `1ed2b1861` | 2026-12-12 | #2803 | rune | in scope | partial | Rune's MCP registry read, over random asks, answers and failures: at most one read in flight, an ask with none in flight reads at once, asks during a read become one read when it answers (a list or a failure), no read without an ask, and no ask left unserved once every read answered (tested). The composer follow-ups and the MCP-skipped toast detail in the same commit: not covered | `every_ask_is_served_by_one_read_at_a_time` in `apps/rune/crates/model/src/acp/mcp_read_props_tests.rs` | fix(rune): composer follow-ups and the MCP-skipped toast detail (#2803) |
 | `640b10e9a` | 2026-12-12 | #2827 | rune | in scope | todo |  |  | fix(rune): selection bar's Add to context and Save to Notes take clicks (#2827) |
 | `02861b1ee` | 2026-12-12 | #2811 | connect | in scope | todo |  |  | fix(connect): send Connect control-plane requests through the desktop host (#2811) |
 | `c1ab0d98d` | 2026-12-12 | #2794 | rune | in scope | todo |  |  | fix(rune): stream the updater archive and time out on stalls, not total time (#2794) |
