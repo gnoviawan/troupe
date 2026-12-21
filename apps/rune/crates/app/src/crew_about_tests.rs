@@ -362,6 +362,7 @@ fn saving_the_editor_from_brain_keeps_about_open() {
 /// The memory tab's first read for Mia, still unanswered.
 fn memory_reading() -> (State, u64) {
     let mut s = about();
+    s.session.status = client::link::Status::Live;
     s.select_about_tab(AboutTab::Memory);
     s.crew_about_tick(None);
     let reads = raw_calls(&s, "crew_member_memory");
