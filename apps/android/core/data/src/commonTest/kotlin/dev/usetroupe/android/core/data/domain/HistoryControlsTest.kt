@@ -30,7 +30,7 @@ class HistoryControlsTest : PlatformTest() {
     )
 
     @Test
-    fun `a running chat's history page seeds its models, effort and modes`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a running chat's history page seeds its models and effort and modes`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(tailWithControls))
         val domain = HostDomain(link, backgroundScope, "host-fixture")
