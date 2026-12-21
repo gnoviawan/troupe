@@ -607,8 +607,20 @@ impl DriverState {
             .note_call(&root, tool_call_id, kind, paths, name);
     }
 
-    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>) {
-        self.tool_policies.details(self.subagents.root_of(session), call)
+    /// Capture before native-child traffic is re-addressed to its root chat.
+    pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
+        use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
+        let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
+        let session = notification.session_id.0.as_ref();
+        match &notification.update {
+            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), call.raw_input.as_ref()),
+            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.raw_input.as_ref()),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, crate::crew::approvals::GuardContext) {
+        self.tool_policies.details(session, call)
     }
 
     /// The host's answer to a permission request, or `None` when the session

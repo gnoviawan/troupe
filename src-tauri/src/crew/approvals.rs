@@ -55,29 +55,46 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
+/// Only the guard result is cached, never raw arguments or credentials.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuardContext {
+    pub known: bool,
+    pub many_recipients: bool,
+}
+
+impl GuardContext {
+    pub fn from_raw(raw: Option<&Value>) -> Self {
+        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients) }
+    }
+}
+
 fn many_recipients(raw: &Value) -> bool {
     match raw {
-        Value::Object(map) => map.iter().any(|(key, value)| {
-            (key.to_ascii_lowercase().contains("recipient") && value.as_array().is_some_and(|a| a.len() > 10))
-                || many_recipients(value)
-        }),
+        Value::Object(map) => {
+            let count = map.iter().filter(|(key, _)| key.to_ascii_lowercase().contains("recipient"))
+                .filter_map(|(_, value)| value.as_array().map(Vec::len))
+                .fold(0usize, usize::saturating_add);
+            count > 10 || map.values().any(many_recipients)
+        }
         Value::Array(values) => values.iter().any(many_recipients),
         _ => false,
     }
 }
 
-pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, raw: Option<&Value>) -> bool {
-    if request.kind.as_deref() == Some("delete") || request.option("allow_once").is_none() {
+pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
+    if !context.known || matches!(request.kind.as_deref(), None | Some("delete" | "switch_mode")) || request.option("allow_once").is_none() {
         return true;
     }
-    if request.mcp_server.as_ref().is_some_and(|s| !member.mcp_servers.contains(s)) {
+    if request.mcp_server.as_ref().is_some_and(|name| !member.mcp_servers.iter().any(|id| {
+        crate::automation::mcp::find_server(registry, id).is_some_and(|server| server.name == *name && server.acp_server().is_some())
+    })) {
         return true;
     }
     let name = format!("{} {}", request.tool_name.as_deref().unwrap_or_default(), request.title).to_ascii_lowercase();
     if ["pay", "refund", "charge", "payment", "invoice"].iter().any(|word| name.contains(word)) {
         return true;
     }
-    raw.is_some_and(many_recipients)
+    context.many_recipients
 }
 
 impl CrewStore {
@@ -119,11 +136,11 @@ impl CrewStore {
     }
 
     /// None means ask the user. Persistence failure also fails closed.
-    pub fn approve_request(&self, request: &mut ApprovalRequest, raw: Option<&Value>) -> Result<Option<String>, CrewError> {
+    pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
         let Some(member) = request.member_id.as_deref().and_then(|id| next.member(id)) else { return Ok(None); };
-        if must_ask(member, request, raw) { return Ok(None); }
+        if must_ask(member, request, context, registry) { return Ok(None); }
         let allow_all = member.approvals == SubagentApprovals::AllowAll;
         let matched = next.rules.iter_mut().find(|r| r.matches(request));
         if let Some(rule) = matched {

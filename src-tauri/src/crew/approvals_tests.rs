@@ -8,35 +8,44 @@ fn request() -> ApprovalRequest {
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
-        preview: String::new(), state: RequestState::Pending, answer: None,
+        preview: String::new(), state: RequestState::Pending, answer: None, resolved_at: None,
     }
 }
 
 fn member() -> CrewMember {
     let mut member = crate::crew::test_member("ana");
-    member.mcp_servers = vec!["mail".into()];
+    member.mcp_servers = vec!["mail-id".into()];
     member
+}
+
+fn registry() -> Vec<crate::automation::mcp::McpServerEntry> {
+    crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[{"id":"mail-id","name":"mail","command":"mail-mcp"}]}))
+}
+
+fn guarded(member: &CrewMember, entry: &ApprovalRequest, raw: Option<&Value>) -> bool {
+    let empty = json!({});
+    super::must_ask(member, entry, &GuardContext::from_raw(raw.or(Some(&empty))), &registry())
 }
 
 #[test]
 fn each_fixed_guard_blocks_auto_allow() {
     let member = member();
     let entry = request();
-    assert!(!must_ask(&member, &entry, None));
+    assert!(!guarded(&member, &entry, None));
     let mut delete = entry.clone(); delete.kind = Some("delete".into());
-    assert!(must_ask(&member, &delete, None));
+    assert!(guarded(&member, &delete, None));
     let mut app = entry.clone(); app.mcp_server = Some("other".into());
-    assert!(must_ask(&member, &app, None));
+    assert!(guarded(&member, &app, None));
     for name in ["make_payment_link", "refund", "charge_card", "Pay customer"] {
         let mut payment = entry.clone(); payment.tool_name = Some(name.into());
-        assert!(must_ask(&member, &payment, None), "{name}");
+        assert!(guarded(&member, &payment, None), "{name}");
         payment.tool_name = entry.tool_name.clone(); payment.title = name.into();
-        assert!(must_ask(&member, &payment, None), "{name}");
+        assert!(guarded(&member, &payment, None), "{name}");
     }
     let mut no_once = entry.clone(); no_once.options = vec![json!({"kind":"allow_always","optionId":"forever"})];
-    assert!(must_ask(&member, &no_once, None));
-    assert!(must_ask(&member, &entry, Some(&json!({"recipients": vec!["person"; 11]}))));
-    assert!(!must_ask(&member, &entry, Some(&json!({"recipients": vec!["person"; 10]}))));
+    assert!(guarded(&member, &no_once, None));
+    assert!(guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 11]}))));
+    assert!(!guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 10]}))));
     assert_eq!(always_asks().as_array().unwrap().len(), 5);
 }
 
@@ -58,9 +67,9 @@ fn rules_match_all_fields_and_never_cross_members() {
         assert!(!rule.matches(&changed));
     }
     store.change_rule(&rule.id, Some(false)).unwrap();
-    assert_eq!(store.approve_request(&mut request(), None).unwrap(), None);
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
     store.change_rule(&rule.id, Some(true)).unwrap();
-    assert_eq!(store.approve_request(&mut request(), None).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap().as_deref(), Some("once"));
     let reopened = CrewStore::open(dir.path());
     assert_eq!(reopened.state().rules[0].uses, 1);
     assert_eq!(reopened.state().rules[0].created_by_device.as_deref(), Some("phone"));
@@ -74,9 +83,9 @@ fn allow_all_is_host_enforced_and_still_meets_guard() {
     let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
     let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
     store.upsert_member(member, None).unwrap();
-    assert_eq!(store.approve_request(&mut request(), None).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap().as_deref(), Some("once"));
     let mut entry = request(); entry.kind = Some("delete".into());
-    assert_eq!(store.approve_request(&mut entry, None).unwrap(), None);
+    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
     assert_eq!(store.requests.view()["requests"][0]["state"], "auto_allowed");
 }
 
@@ -89,11 +98,15 @@ fn boot_expires_pending_and_preserves_device_and_edit_answer() {
     let store = RequestStore::open(dir.path());
     assert!(store.pending("permission-one").is_err());
     let view = store.view();
-    assert_eq!(view["requests"][1]["state"], "expired");
-    assert_eq!(view["requests"][0]["answer"]["deviceId"], "device");
-    assert_eq!(view["requests"][0]["answer"]["deviceName"], "Phone");
-    assert_eq!(view["requests"][0]["answer"]["edited"], true);
-    assert_eq!(view["requests"][0]["answer"]["optionId"], "no");
+    let entries = view["requests"].as_array().unwrap();
+    let expired = entries.iter().find(|r| r["requestId"] == "permission-one").unwrap();
+    assert_eq!(expired["state"], "expired");
+    assert!(expired["resolvedAt"].as_u64().unwrap() >= expired["createdAt"].as_u64().unwrap());
+    let answered = entries.iter().find(|r| r["requestId"] == "answered").unwrap();
+    assert_eq!(answered["answer"]["deviceId"], "device");
+    assert_eq!(answered["answer"]["deviceName"], "Phone");
+    assert_eq!(answered["answer"]["edited"], true);
+    assert_eq!(answered["answer"]["optionId"], "no");
 }
 
 #[test]
@@ -169,4 +182,80 @@ fn recently_answered_old_requests_stay_in_the_resolved_window() {
     let after = store.view();
     assert_eq!(after["requests"].as_array().unwrap().len(), 50);
     assert_eq!(after["requests"][0]["requestId"], "permission-one");
+}
+
+#[test]
+fn sparse_unknown_input_and_mode_switches_always_ask() {
+    let member = member();
+    let mut entry = request();
+    assert!(super::must_ask(&member, &entry, &GuardContext::default(), &registry()));
+    entry.kind = None;
+    assert!(guarded(&member, &entry, None));
+    entry.kind = Some("switch_mode".into());
+    assert!(guarded(&member, &entry, None));
+    entry.kind = Some("edit".into());
+    assert!(guarded(&member, &entry, Some(&json!({"toRecipients":vec!["one";6], "ccRecipients":vec!["two";6]}))));
+    // Registry id differs from the name exposed to the agent.
+    assert!(!guarded(&member, &entry, None));
+    assert!(super::must_ask(&member, &entry, &GuardContext::from_raw(Some(&json!({}))), &[]));
+}
+
+#[test]
+fn expiry_stays_visible_when_its_disk_write_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    store.insert(request()).unwrap();
+    let path = dir.path().join("crew-requests.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(store.expire(&["permission-one".into()]).is_err());
+    assert!(store.is_expired("permission-one"));
+    assert_eq!(store.view()["requests"][0]["state"], "expired");
+    assert!(store.pending("permission-one").is_err());
+    store.answer("permission-one", Some("once".into()), None, false).unwrap_err();
+    assert_eq!(store.view()["requests"][0]["answer"], Value::Null);
+}
+
+#[test]
+fn a_recent_expiry_is_ordered_by_resolution_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    let mut old = request(); old.created_at = 1;
+    store.insert(old).unwrap();
+    for i in 0..55 {
+        let mut newer = request(); newer.request_id = format!("newer-{i}");
+        newer.created_at = 100 + i; newer.state = RequestState::AutoAllowed;
+        store.insert(newer).unwrap();
+    }
+    store.expire(&["permission-one".into()]).unwrap();
+    assert_eq!(store.view()["requests"][0]["requestId"], "permission-one");
+    assert_eq!(store.view()["requests"][0]["createdAt"], 1);
+}
+
+#[test]
+fn a_visible_but_unsynced_request_can_be_expired() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    crate::acp::atomic_file::sync_fault::during(dir.path(), || {
+        assert!(store.insert(request()).is_err());
+        assert!(store.pending("permission-one").is_ok());
+        assert!(store.expire(&["permission-one".into()]).is_err());
+        assert!(store.is_expired("permission-one"));
+    });
+    let disk: Value = serde_json::from_slice(&std::fs::read(dir.path().join("crew-requests.json")).unwrap()).unwrap();
+    assert_eq!(disk["requests"][0]["state"], "expired");
+}
+
+#[test]
+fn handed_off_answers_stay_visible_after_attribution_write_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    store.insert(request()).unwrap();
+    let path = dir.path().join("crew-requests.json");
+    std::fs::remove_file(&path).unwrap(); std::fs::create_dir(&path).unwrap();
+    assert!(store.answer("permission-one", Some("no".into()), Some(("phone".into(), Some("Phone".into()))), true).is_err());
+    assert!(store.pending("permission-one").is_err());
+    let view = store.view();
+    assert_eq!(view["requests"][0]["answer"]["edited"], true);
+    assert_eq!(view["requests"][0]["answer"]["deviceId"], "phone");
 }

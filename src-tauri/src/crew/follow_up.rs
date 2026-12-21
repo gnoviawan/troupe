@@ -6,7 +6,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 
 use super::requests::ApprovalRequest;
-use crate::acp::{AcpManager, AgentId, SessionId};
+use crate::acp::{AcpManager, SessionId};
 use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
@@ -18,8 +18,13 @@ pub fn queue_edit(acp: Arc<AcpManager>, relay: Arc<WsRelaySink>, entry: Approval
     let blocks = vec![ContentBlock::Text(TextContent::new(edit_text(&text)))];
     tokio::spawn(async move {
         loop {
+            let session_id = SessionId(entry.session_id.clone());
+            let Some(agent_id) = crate::acp::chat_turn::live_owner(&acp, &session_id).await else {
+                log::warn!("[crew-approvals] edited follow-up has no live chat owner");
+                break;
+            };
             let request = PromptTurnRequest {
-                agent_id: AgentId(entry.agent_id.clone()), session_id: SessionId(entry.session_id.clone()),
+                agent_id, session_id,
                 content: blocks.clone(), record_content: blocks.clone(),
                 turn_id: Some(format!("crew-edit-{}", entry.request_id)), origin: TurnOrigin::User,
             };

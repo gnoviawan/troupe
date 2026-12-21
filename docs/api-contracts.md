@@ -1133,7 +1133,7 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
 `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
-`answer`. State is `pending | answered | expired | auto_allowed`. Answer is
+`answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean}`. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
@@ -1160,7 +1160,11 @@ non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
 Deletes, unassigned MCP apps, recognizable payment/refund/charge tools or titles,
-more than ten recipients, and missing allow-once options always reach the user.
+more than ten recipients (including split recipient arrays), missing input context,
+unknown kinds, mode switches, and missing allow-once options always reach the user.
+Guard summaries are cached under the original ACP session before child traffic
+is re-addressed to its root. MCP assignment checks resolve stored registry ids
+and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the five fixed
 categories and their settings labels. Ordinary answers continue through

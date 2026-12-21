@@ -16,6 +16,7 @@ pub(super) fn run_agent(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
+    mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
     init_tx: oneshot::Sender<Result<InitOutcome, String>>,
@@ -57,6 +58,7 @@ pub(super) fn run_agent(
         config,
         sinks.clone(),
         host_plan_server.clone(),
+        mcp_registry,
         agent_id.clone(),
         command_rx,
         init_tx,
@@ -544,6 +546,7 @@ pub(super) async fn drive_connection(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
+    mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
     init_tx: oneshot::Sender<Result<InitOutcome, String>>,
@@ -730,6 +733,7 @@ pub(super) async fn drive_connection(
                 ) {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
+                raw_state.lock().note_crew_notification(&raw.0);
                 let claimed = super::native_subagents::deliver_session_update(
                     &raw_state,
                     raw_persistence.as_ref(),
@@ -796,7 +800,7 @@ pub(super) async fn drive_connection(
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 let crew = crate::crew::installed();
                 let member_id = crew.as_ref().and_then(|store| store.member_of_chat(&session_string)).map(|id| id.to_string());
-                let (kind, tool_name) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                let (kind, tool_name, guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
                 let mut crew_request = crate::crew::requests::ApprovalRequest {
                     request_id: format!("perm-{}", uuid::Uuid::new_v4()),
                     agent_id: perm_agent_id.0.clone(),
@@ -812,11 +816,12 @@ pub(super) async fn drive_connection(
                     preview: crate::crew::requests::preview(tool_call.fields.raw_input.as_ref()),
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
+                    resolved_at: None,
                 };
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.
                 let approved = if crew_request.member_id.is_some() {
-                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, tool_call.fields.raw_input.as_ref()) {
+                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, &guard_context, &mcp_registry("")) {
                         Ok(option) => option.map(|id| RequestPermissionOutcome::Selected(
                             agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(id),
                         )),
@@ -887,6 +892,9 @@ pub(super) async fn drive_connection(
                 if let Some(store) = &crew {
                     if store.requests.insert(crew_request).is_err() {
                         log::warn!("[crew-approvals] request not delivered because persistence failed");
+                        if store.requests.expire(std::slice::from_ref(&request_id)).is_err() {
+                            log::warn!("[crew-approvals] cancelled request expiry could not be saved");
+                        }
                         if let Some(pending) = perm_state.lock().take_permission(&request_id) {
                             let _ = pending.responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
                         }

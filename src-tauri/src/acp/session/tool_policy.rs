@@ -112,6 +112,8 @@ pub(crate) struct ToolDecision {
 pub(super) struct ToolPolicies {
     sessions: HashMap<String, SessionPolicy>,
     seen_calls: HashMap<String, HashMap<String, SeenCall>>,
+    // ACP session-scoped identities; root policy ownership must not namespace calls.
+    crew_calls: HashMap<String, HashMap<String, SeenCall>>,
     /// Orchestrated child sessions whose sub-agent profile allows every
     /// tool, keyed by the child's own session id, with the kind each of
     /// their tool calls reported.
@@ -127,6 +129,7 @@ struct SeenCall {
     kind: Option<ToolKind>,
     paths: Vec<PathBuf>,
     name: Option<String>,
+    guard: crate::crew::approvals::GuardContext,
 }
 
 impl ToolPolicies {
@@ -142,6 +145,7 @@ impl ToolPolicies {
     pub(super) fn forget(&mut self, session_id: &str) {
         self.sessions.remove(session_id);
         self.seen_calls.remove(session_id);
+        self.crew_calls.remove(session_id);
         self.auto_approved.remove(session_id);
     }
 
@@ -209,10 +213,20 @@ impl ToolPolicies {
         }
     }
 
-    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>) {
-        let seen = self.seen_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+    pub(super) fn note_crew_call(&mut self, session: &str, id: &str, kind: Option<ToolKind>, name: Option<&str>, raw: Option<&serde_json::Value>) {
+        let seen = self.crew_calls.entry(session.to_string()).or_default().entry(id.to_string()).or_default();
+        if kind.is_some() { seen.kind = kind; }
+        if let Some(name) = name { seen.name = Some(name.to_string()); }
+        if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
+    }
+
+    pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, crate::crew::approvals::GuardContext) {
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        let guard = if call.fields.raw_input.is_some() {
+            crate::crew::approvals::GuardContext::from_raw(call.fields.raw_input.as_ref())
+        } else { seen.map(|s| s.guard.clone()).unwrap_or_default() };
         (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
-         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())))
+         claude_tool_name(call.meta.as_ref()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())), guard)
     }
 
     /// `None` when the session has no allowlist. `root` is the session's

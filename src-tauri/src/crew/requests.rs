@@ -45,11 +45,13 @@ pub struct ApprovalRequest {
     pub preview: String,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<u64>,
 }
 
 impl ApprovalRequest {
     fn resolved_at(&self) -> u64 {
-        self.answer.as_ref().map_or(self.created_at, |answer| answer.at)
+        self.resolved_at.unwrap_or_else(|| self.answer.as_ref().map_or(self.created_at, |answer| answer.at))
     }
 
     pub fn option(&self, kind: &str) -> Option<String> {
@@ -95,6 +97,7 @@ impl RequestStore {
         for entry in &mut ledger.requests {
             if entry.state == RequestState::Pending {
                 entry.state = RequestState::Expired;
+                entry.resolved_at = Some(now_ms());
                 expired += 1;
             }
         }
@@ -126,14 +129,25 @@ impl RequestStore {
 
     pub fn expire(&self, ids: &[String]) -> Result<(), CrewError> {
         if ids.is_empty() { return Ok(()); }
-        self.change(|ledger| {
+        let expire = |ledger: &mut Ledger| {
             for request in &mut ledger.requests {
                 if request.state == RequestState::Pending && ids.contains(&request.request_id) {
                     request.state = RequestState::Expired;
+                    request.resolved_at = Some(now_ms());
                 }
             }
-            Ok(())
-        })
+        };
+        let result = self.change(|ledger| { expire(ledger); Ok(()) });
+        if result.is_err() {
+            // Responders are already dead: publish truthful live state even
+            // when disk sync fails. Boot expiry repairs the durable copy.
+            self.apply_live(expire);
+        }
+        result
+    }
+
+    pub fn is_expired(&self, id: &str) -> bool {
+        self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.state == RequestState::Expired)
     }
 
     pub fn insert(&self, request: ApprovalRequest) -> Result<(), CrewError> {
@@ -145,22 +159,38 @@ impl RequestStore {
 
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edited: bool) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
-        self.change(|ledger| {
+        let update = |ledger: &mut Ledger| {
             if let Some(request) = ledger.requests.iter_mut().find(|r| r.request_id == id) {
                 if request.state == RequestState::Pending {
+                    let at = now_ms();
                     request.state = RequestState::Answered;
-                    request.answer = Some(RequestAnswer { option_id: option, at: now_ms(), device_id: None, device_name: None, edited });
+                    request.resolved_at = Some(at);
+                    request.answer = Some(RequestAnswer { option_id: option.clone(), at, device_id: None, device_name: None, edited });
                 }
                 if let Some(answer) = &mut request.answer {
-                    if let Some((id, name)) = device {
-                        answer.device_id = Some(id);
-                        answer.device_name = name;
+                    if let Some((id, name)) = &device {
+                        answer.device_id = Some(id.clone());
+                        answer.device_name = name.clone();
                     }
                     answer.edited |= edited;
                 }
             }
-            Ok(())
-        })
+        };
+        let result = self.change(|ledger| { update(ledger); Ok(()) });
+        if result.is_err() { self.apply_live(update); }
+        result
+    }
+
+    /// Reflect an irreversible responder outcome even if storage is unavailable.
+    fn apply_live(&self, update: impl FnOnce(&mut Ledger)) {
+        let _writer = self.writer.lock();
+        {
+            let mut ledger = self.ledger.lock();
+            update(&mut ledger);
+            ledger.requests.sort_by_key(ApprovalRequest::resolved_at);
+        }
+        let view = self.view();
+        for listener in self.listeners.lock().iter() { listener(&view); }
     }
 
     fn change(&self, change: impl FnOnce(&mut Ledger) -> Result<(), CrewError>) -> Result<(), CrewError> {

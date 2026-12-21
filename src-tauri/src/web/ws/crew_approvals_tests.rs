@@ -51,9 +51,9 @@ async fn edit_rejects_before_follow_up_and_records_device() {
         request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(),
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
-        preview:String::new(), state:RequestState::Pending, answer:None,
+        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
-    store.requests.insert(entry).unwrap();
+    store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":"edit-test-request", "agentId":"edit-agent", "sessionId":"edit-chat", "toolCall":{"toolCallId":"draft", "title":"Draft"}, "options":[{"optionId":"reject", "name":"Reject", "kind":"reject_once"}]}));
     for text in [String::new(), "ü".repeat(4097)] {
         let reply = handle_crew_approvals("invalid-edit".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":text}), &env).await;
@@ -77,6 +77,21 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     assert_eq!(request["answer"]["deviceId"], "edit-device");
     let reply = handle_crew_approvals("again".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":"Again"}), &env).await;
     assert_eq!(reply.err.unwrap().code, "VALIDATION_ERROR");
+
+    // A child's permission belongs to the root chat, whose owner is a different agent.
+    let root_capture = acp.install_approval_test_agent(crate::acp::AgentId("root-edit-owner".into()), "root-edit-chat");
+    let mut child_entry = entry;
+    child_entry.request_id = "child-edit-request".into();
+    child_entry.session_id = "root-edit-chat".into();
+    store.requests.insert(child_entry.clone()).unwrap();
+    rendezvous.register_event(&json!({"requestId":child_entry.request_id,"agentId":child_entry.agent_id,"sessionId":child_entry.session_id,"toolCall":{"toolCallId":"draft"},"options":child_entry.options}));
+    let reply = handle_crew_approvals("child-edit".into(), "crew_request_edit", &json!({"requestId":child_entry.request_id,"text":"Root replacement"}), &env).await;
+    assert!(reply.ok, "{reply:?}");
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while root_capture.lock().is_empty() { tokio::task::yield_now().await; }
+    }).await.unwrap();
+    assert_eq!(root_capture.lock()[0]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nRoot replacement");
+    assert_eq!(capture.lock()[2]["permission"]["optionId"], "reject");
 }
 
 #[tokio::test]
@@ -99,7 +114,7 @@ async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
         member_id:Some("rule-ws-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
         tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
         options:vec![json!({"optionId":"once", "kind":"allow_once"}), json!({"optionId":"always", "kind":"allow_always"})],
-        preview:String::new(), state:RequestState::Pending, answer:None,
+        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id, "agentId":entry.agent_id, "sessionId":entry.session_id, "toolCall":{"toolCallId":"draft", "title":"Reply"}, "options":entry.options}));
@@ -113,4 +128,29 @@ async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
     let reply = handle_crew_approvals("delete".into(), "crew_rule_delete", &json!({"ruleId":rule_id}), &env).await;
     assert!(reply.ok);
     assert!(store.state().rules.iter().all(|r| r.id != rule_id));
+}
+
+#[tokio::test]
+async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp));
+    relay.set_rendezvous(rendezvous.clone());
+    let entry = ApprovalRequest {
+        request_id:"dead-handoff-request".into(), agent_id:"gone-agent".into(), session_id:"dead-chat".into(), member_id:None,
+        created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(), tool_name:None, mcp_server:None,
+        options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+    };
+    store.requests.insert(entry.clone()).unwrap();
+    rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
+    let reply = super::super::subscribe::handle_respond_permission("dead".into(), &json!({"requestId":entry.request_id,"optionId":"no"}), &relay, ClientId::new()).await;
+    assert!(reply.ok, "ordinary browser acknowledgement stays compatible");
+    assert!(store.requests.is_expired(&entry.request_id));
+    store.requests.answer(&entry.request_id, Some("no".into()), None, false).unwrap();
+    let view = store.requests.view();
+    let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
+    assert_eq!(request["answer"], Value::Null);
 }

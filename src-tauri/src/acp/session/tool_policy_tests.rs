@@ -360,13 +360,18 @@ fn a_sub_agent_is_refused_without_agents_even_when_think_is_allowed() {
 #[test]
 fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     let mut policies = ToolPolicies::default();
-    policies.note_call("crew-chat", "draft", Some(ToolKind::Delete), None, Some("mcp__mail__delete"));
-    policies.note_call("crew-chat", "draft", None, None, None);
+    policies.note_crew_call("child", "draft", Some(ToolKind::Delete), Some("mcp__mail__delete"), Some(&json!({"recipients":vec!["person";11]})));
+    policies.note_crew_call("child", "draft", None, None, None);
+    policies.note_crew_call("root", "draft", Some(ToolKind::Read), Some("mcp__mail__read"), Some(&json!({})));
     let call = tool_call("draft", None, &[]);
-    let (kind, name) = policies.details("crew-chat", &call);
+    let (kind, name, guard) = policies.details("child", &call);
     assert_eq!(kind, Some(ToolKind::Delete));
     assert_eq!(name.as_deref(), Some("mcp__mail__delete"));
-    assert_eq!(policies.details("other-chat", &call), (None, None));
-    policies.forget("crew-chat");
-    assert_eq!(policies.details("crew-chat", &call), (None, None));
+    assert!(guard.known && guard.many_recipients);
+    let (root_kind, _, root_guard) = policies.details("root", &call);
+    assert_eq!(root_kind, Some(ToolKind::Read));
+    assert!(root_guard.known && !root_guard.many_recipients);
+    assert_eq!(policies.details("other-chat", &call), (None, None, Default::default()));
+    policies.forget("child");
+    assert_eq!(policies.details("child", &call), (None, None, Default::default()));
 }

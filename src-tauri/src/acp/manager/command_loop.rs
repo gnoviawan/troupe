@@ -1888,12 +1888,13 @@ pub(super) async fn run_command_loop(
                         let result = permission
                             .responder
                             .respond(RequestPermissionResponse::new(outcome));
-                        if result.is_ok() {
-                            if let Some(store) = crate::crew::installed() {
-                                if store.requests.answer(&request_id, option, None, false).is_err() {
-                                    log::warn!("[crew-approvals] answer could not be saved");
-                                }
-                            }
+                        if let Some(store) = crate::crew::installed() {
+                            let saved = if result.is_ok() {
+                                store.requests.answer(&request_id, option, None, false)
+                            } else {
+                                store.requests.expire(std::slice::from_ref(&request_id))
+                            };
+                            if saved.is_err() { log::warn!("[crew-approvals] response state could not be saved"); }
                         }
                         let _ = reply.send(result.map_err(|e| e.to_string()));
                     }

@@ -66,9 +66,12 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
     let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
     if !reply.ok { return reply; }
+    if store.requests.is_expired(request_id) {
+        return invalid(id, "request expired before its response could be handed off");
+    }
     let device = approval_device(env);
     if store.requests.answer(request_id, option, device.clone(), edited).is_err() {
-        return WsReply::err_with_code(id, "CREW_WRITE_FAILED", "permission answered but attribution could not be saved");
+        log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
     if edited {
         crate::crew::follow_up::queue_edit(Arc::clone(&env.acp), Arc::clone(&env.relay), entry, parsed.text.unwrap_or_default());
