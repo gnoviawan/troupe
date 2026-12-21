@@ -237,11 +237,13 @@ impl State {
             .filter(|(_, d)| d.agent_open)
             .map(|(h, _)| h.clone())
             .collect();
-        // The phone sheet reads the same panel without setting `agent_open`.
-        if let Some(sheet) = &self.session.composer.sheet_host {
-            if !hosts.contains(sheet) {
-                hosts.push(sheet.clone());
-            }
+        // The phone sheet reads the same panel without setting `agent_open`; its host
+        // outlives the overlay, so a read settling after close must not re-check.
+        if self.overlays.is_open(crate::model_sheet::MODEL_SHEET)
+            && let Some(sheet) = &self.session.composer.sheet_host
+            && !hosts.contains(sheet)
+        {
+            hosts.push(sheet.clone());
         }
         hosts
     }

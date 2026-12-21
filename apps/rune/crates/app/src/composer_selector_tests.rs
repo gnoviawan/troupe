@@ -1549,6 +1549,22 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
 }
 
 #[test]
+fn the_closed_phone_sheet_is_not_an_open_selector_host() {
+    let (rt, host) = effort_panel();
+    let mut s = rt.state;
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(false), &mut tx);
+    let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
+    rt.frame(0.1);
+    crate::tests::tap(&mut rt, &format!("{}-agent", host.key()));
+    assert!(rt.state.open_selector_hosts().contains(&host), "the open sheet re-checks its provider");
+
+    let mut s = rt.state;
+    s.close_model_sheet();
+    assert!(!s.open_selector_hosts().contains(&host), "the closed sheet no longer re-checks");
+}
+
+#[test]
 fn the_phone_sheets_refresh_button_starts_a_fresh_read() {
     let (rt, host) = effort_panel();
     let mut s = rt.state;
