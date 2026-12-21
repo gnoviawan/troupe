@@ -537,3 +537,23 @@ fn a_tab_a_project_switch_parks_keeps_its_restore_failure() {
     });
     assert_eq!(rt.state.session.chat.restore.error("c1"), Some("Error: store down"), "a parked tab is hidden, not closed");
 }
+
+#[test]
+fn a_switched_chat_follows_live_only_from_its_whole_history() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let subscribes = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Subscribe { session_id, .. } if session_id == "chat-1")).count();
+    let before = subscribes(&rt.state);
+    let messages: Vec<Value> = (0..model::acp::window::HISTORY_TAIL_MESSAGES)
+        .map(|seq| json!({ "id": format!("m{seq}"), "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": seq }))
+        .collect();
+    let tail = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "continuedFrom": "chat-0" }, "messages": messages });
+    let full = reads(&rt.state, WsRequestType::GetSessionPayload).len();
+    answer(&mut rt, read_of(&rt.state, "chat-1").expect("the tail read"), &Ok(Some(tail)));
+    assert_eq!(reads(&rt.state, WsRequestType::GetSessionPayload).len(), full + 1, "the cut tail reads the whole history");
+    assert_eq!(subscribes(&rt.state), before, "nothing follows before the whole history installs");
+    assert!(!rt.state.session.chat.loaded.contains("chat-1"));
+}

@@ -251,10 +251,17 @@ fn a_tail_opens_the_chat_without_the_whole_payload() {
 }
 
 /// A full tail whose window opens on a prompt with nothing to show, then the reply to it.
+/// A full tail whose window opens on the reply to a prompt before it, and later holds a
+/// hidden turn (an empty prompt). Its tool calls span the whole session.
 fn cut_tail() -> Value {
     let mut page = payload(HISTORY_TAIL_MESSAGES);
-    page["messages"][0] = json!({ "id": "cut-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 0 });
-    page["messages"][1] = json!({ "id": "reply", "role": "agent", "blocks": [{ "type": "text", "text": "the answer" }], "streaming": false, "timestamp": 1, "seq": 1 });
+    page["messages"][0] = json!({ "id": "reply", "role": "agent", "blocks": [{ "type": "text", "text": "the answer" }], "streaming": false, "timestamp": 1, "seq": 0 });
+    page["messages"][10] = json!({ "id": "hidden-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 10 });
+    page["messages"][11] = json!({ "id": "hidden-reply", "role": "agent", "blocks": [{ "type": "text", "text": "unseen" }], "streaming": false, "timestamp": 1, "seq": 11 });
+    page["toolCalls"] = json!([
+        { "toolCallId": "earlier", "kind": "edit", "status": "completed", "title": "Edit", "seq": 5 },
+        { "toolCallId": "hidden", "kind": "read", "status": "completed", "title": "Read", "seq": 11 }
+    ]);
     page
 }
 
@@ -268,6 +275,28 @@ fn a_full_tail_keeps_a_turn_its_window_cut_into() {
     let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
     read(&mut state, tail, Ok(Some(cut_tail())));
     assert!(shows_reply(&state), "a window that starts mid-turn is not read as a hidden turn");
+    let shown: Vec<&str> = state.messages["s1"].iter().map(|m| m.id.as_str()).filter(|id| id.contains("hidden")).collect();
+    assert_eq!(shown, Vec::<&str>::new(), "a hidden turn inside the window stays hidden");
+    let calls: Vec<&str> = state.tool_calls["s1"].iter().filter_map(|c| c.get("toolCallId").and_then(Value::as_str)).collect();
+    assert_eq!(calls, ["earlier"], "only the hidden turn's cards go");
+}
+
+#[test]
+fn a_tail_that_opens_on_a_hidden_turn_keeps_the_cards_before_it() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    let mut page = payload(HISTORY_TAIL_MESSAGES);
+    for (index, message) in page["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
+        message["seq"] = json!(100 + index);
+    }
+    page["messages"][0] = json!({ "id": "hidden-prompt", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 100 });
+    page["toolCalls"] = json!([
+        { "toolCallId": "earlier", "kind": "edit", "status": "completed", "title": "Edit", "seq": 5 },
+        { "toolCallId": "hidden", "kind": "read", "status": "completed", "title": "Read", "seq": 100 }
+    ]);
+    read(&mut state, tail, Ok(Some(page)));
+    let calls: Vec<&str> = state.tool_calls["s1"].iter().filter_map(|c| c.get("toolCallId").and_then(Value::as_str)).collect();
+    assert_eq!(calls, ["earlier"]);
 }
 
 #[test]

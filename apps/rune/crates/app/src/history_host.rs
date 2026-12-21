@@ -150,9 +150,20 @@ impl State {
             self.cache_session_payload(session_id, payload);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
-        if let Some(session_id) = opened.filter(|_| found) {
+        // A tail the model set aside for a whole read installs nothing yet: follow once
+        // that read lands, from the watermark it installs.
+        if let Some(session_id) = opened.filter(|id| found && !self.reading_whole_history(id)) {
             self.follow_history(&session_id);
         }
+    }
+
+    fn reading_whole_history(&self, session_id: &str) -> bool {
+        self.session.sync.pending.values().any(|pending| {
+            matches!(pending, Pending::Payload(effect) if matches!(
+                &**effect,
+                Effect::ReadSessionPayload { session_id: id, read: PayloadRead::History(_) } if id == session_id
+            ))
+        })
     }
 
     fn follow_history(&mut self, session_id: &str) {

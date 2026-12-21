@@ -44,10 +44,16 @@ fn boundary(message: &ChatMessage) -> bool {
 /// `partitionTranscriptTurns`: the visible messages and the seq intervals
 /// of the hidden turns, whose tool cards do not render either.
 pub(super) fn visible_only(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
-    partition(messages).0
+    partition(messages, true).0
 }
 
-fn partition(messages: Vec<ChatMessage>) -> (Vec<ChatMessage>, Vec<(f64, f64)>) {
+/// A hidden turn that opens a `head_anchored` transcript hides every card before it.
+/// In a tail window those earlier cards are the rest of the session's, so its interval
+/// starts at its own seq.
+fn partition(
+    messages: Vec<ChatMessage>,
+    head_anchored: bool,
+) -> (Vec<ChatMessage>, Vec<(f64, f64)>) {
     let mut visible: Vec<ChatMessage> = Vec::new();
     let mut hidden = Vec::new();
     let mut hidden_turn = false;
@@ -78,11 +84,13 @@ fn partition(messages: Vec<ChatMessage>) -> (Vec<ChatMessage>, Vec<(f64, f64)>) 
         if start.is_none()
             && let Some(seq) = message.seq
         {
-            start = Some(if visible.is_empty() && hidden.is_empty() {
-                0.0
-            } else {
-                seq
-            });
+            start = Some(
+                if head_anchored && visible.is_empty() && hidden.is_empty() {
+                    0.0
+                } else {
+                    seq
+                },
+            );
         }
     }
     if let Some(open) = start {
@@ -97,7 +105,7 @@ pub(crate) fn renderable_rows(payload: &Value) -> Vec<ChatMessage> {
     let messages: Vec<ChatMessage> =
         serde_json::from_value(payload.get("messages").cloned().unwrap_or(json!([])))
             .unwrap_or_default();
-    let (mut visible, _) = partition(messages);
+    let (mut visible, _) = partition(messages, true);
     for message in &mut visible {
         super::turn::normalize_user_message(message);
     }
@@ -245,18 +253,13 @@ pub(crate) fn project_transcript(state: &mut State, payload: &Value) -> Option<B
     project_payload(state, payload, true)
 }
 
-/// `projectTranscript`. A tail window that may start mid-turn (not
-/// `head_anchored`) keeps every row but the switch boundaries: its leading
-/// agent rows belong to a turn whose prompt lies before the window.
+/// `projectTranscript`. A tail window may start mid-turn (not `head_anchored`): its
+/// leading agent rows belong to a turn whose prompt lies before the window and stay.
 fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> Option<Band> {
     serde_json::from_value::<HistoryPayload>(payload.clone()).ok()?;
     let messages: Vec<ChatMessage> =
         serde_json::from_value(payload.get("messages").cloned().unwrap_or(json!([]))).ok()?;
-    let (mut visible, hidden) = if head_anchored {
-        partition(messages)
-    } else {
-        (messages.into_iter().filter(|message| !boundary(message)).collect(), Vec::new())
-    };
+    let (mut visible, hidden) = partition(messages, head_anchored);
     for message in &mut visible {
         super::turn::normalize_user_message(message);
     }
@@ -601,7 +604,8 @@ impl State {
         head_anchored: bool,
         fx: &mut Vec<Effect>,
     ) {
-        let Some(projected) = installable_transcript(self, session_id, payload, head_anchored) else {
+        let Some(projected) = installable_transcript(self, session_id, payload, head_anchored)
+        else {
             return;
         };
         self.messages
