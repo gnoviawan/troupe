@@ -389,8 +389,25 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "subagent_settings_get" => handle_subagent_settings_get(id),
         "subagent_settings_set" => handle_subagent_settings_set(id, &req.payload),
         // Crew: the host-owned record of members and groups (`crate::crew`).
-        "crew_requests" | "crew_rules" | "crew_always_asks" | "crew_request_edit"
-        | "crew_rule_set_enabled" | "crew_rule_delete" | "crew_rule_from_request" => {
+        "crew_requests" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rules" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_always_asks" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_request_edit" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_set_enabled" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_delete" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
         "crew_list" => handle_crew_list(id),
