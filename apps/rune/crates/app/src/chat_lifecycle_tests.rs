@@ -61,9 +61,9 @@ fn a_stopped_chat_docks_resume_and_new_chat_over_a_disabled_composer() {
     });
     assert!(present(&rt, "chat-stopped-chat-1"), "the stopped dock shows");
     assert!(present(&rt, "chat-stopped-chat-1-new-chat"));
-    let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
+    let before = calls(&rt.state, WsRequestType::GetSessionPayloadTail).len();
     tap(&mut rt, "chat-stopped-chat-1-action");
-    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayload).len(), before + 1, "Resume chat reopens the chat from its history");
+    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len(), before + 1, "Resume chat reopens the chat from its history");
     assert!(!present(&rt, "chat-stopped-chat-1"), "the dock waits while the chat reopens");
     assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows");
 }
@@ -90,10 +90,10 @@ fn a_crashed_chat_offers_resume_chat_which_restarts_it() {
     });
     assert!(rt.state.can_retry_stopped("chat-1"));
     assert!(present(&rt, "chat-error-chat-1-retry"), "the error notice offers Resume chat");
-    let before = calls(&rt.state, WsRequestType::GetSessionPayload).len();
+    let before = calls(&rt.state, WsRequestType::GetSessionPayloadTail).len();
     tap(&mut rt, "chat-error-chat-1-retry");
     assert!(rt.state.session.chat.acp.is_retrying_crashed("chat-1"));
-    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayload).len(), before + 1);
+    assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len(), before + 1);
 }
 
 #[test]

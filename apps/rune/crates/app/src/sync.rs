@@ -135,7 +135,7 @@ pub(crate) enum Pending {
     /// A `get_session_payload_before` the model's older-page read asked for.
     /// A missing page route falls back to [`Pending::Payload`] once.
     PagePayload(Box<model::acp::Effect>),
-    /// A session payload the model's history read asked for (`get_session_payload`).
+    /// A session payload the model's history read asked for (`get_session_payload`, or its tail).
     /// This reply is never retried as another full read.
     Payload(Box<model::acp::Effect>),
     /// The agent configs (`acp/agents`).

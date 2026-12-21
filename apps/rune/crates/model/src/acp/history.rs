@@ -79,6 +79,8 @@ pub(crate) struct Open {
     /// meanwhile is a delete.
     pub(super) was_indexed: bool,
     pub(crate) payload: Value,
+    /// The payload starts at the conversation head (not a tail cut mid-turn).
+    pub(super) head_anchored: bool,
     pub(super) turn_live: bool,
     pub(super) keep_error: bool,
     pub(super) owner_connected: bool,
@@ -129,6 +131,12 @@ impl State {
     /// Every session an open from its history is in flight for (`openingHistoryIds`).
     pub fn history_opening_ids(&self) -> impl Iterator<Item = &str> {
         self.book.history.by_session.keys().map(String::as_str)
+    }
+
+    /// The session's current reopen generation (`sessionReopenGenerations`).
+    #[must_use]
+    pub fn history_reopen_generation(&self, session_id: &str) -> u64 {
+        self.reopen_generation(session_id)
     }
 }
 
@@ -252,6 +260,7 @@ impl State {
                 waiters: vec![waiter],
                 was_indexed,
                 payload: Value::Null,
+                head_anchored: true,
                 turn_live: false,
                 keep_error: false,
                 owner_connected: false,
@@ -264,7 +273,7 @@ impl State {
         );
         fx.push(Effect::ReadSessionPayload {
             session_id,
-            read: PayloadRead::History(id),
+            read: PayloadRead::HistoryTail(id),
         });
     }
 
@@ -351,7 +360,67 @@ impl State {
             }
             Ok(Some(payload)) => payload,
         };
-        let Some(installed) = self.install_history(&session_id, &payload, fx) else {
+        self.install_opened(id, session_id, payload, true, fx);
+    }
+
+    /// The answer to a history open's tail read. A tail shorter than the
+    /// limit holds the whole conversation; a missing or failed tail reads the
+    /// whole payload instead.
+    pub(crate) fn on_history_tail(
+        &mut self,
+        id: OpenId,
+        outcome: Result<Option<Value>, String>,
+        fx: &mut Vec<Effect>,
+    ) {
+        let Some(open) = self.open_of(id) else {
+            return;
+        };
+        let session_id = open.session_id.clone();
+        if self.reopen_generation(&session_id) != open.generation {
+            return self.finish_open(id, None, fx);
+        }
+        let payload = match outcome {
+            Ok(payload) => payload,
+            Err(message) => {
+                fx.push(Effect::warn(
+                    "acp.openHistorySession.tailFetch",
+                    format!("Tail fetch failed for session {session_id}, falling back to full load: {message}"),
+                ));
+                None
+            }
+        };
+        let anchored = |payload: &Value| {
+            payload
+                .get("messages")
+                .and_then(Value::as_array)
+                .is_none_or(|messages| messages.len() < super::window::HISTORY_TAIL_MESSAGES)
+        };
+        // A switched chat's bands are spliced edge to edge: a cut tail would leave the
+        // messages between them unreachable by scroll-up.
+        match payload.filter(|payload| anchored(payload) || !self.reopen_splices(&session_id, payload)) {
+            Some(payload) => {
+                let head_anchored = anchored(&payload);
+                self.install_opened(id, session_id, payload, head_anchored, fx);
+            }
+            None => fx.push(Effect::ReadSessionPayload {
+                session_id,
+                read: PayloadRead::History(id),
+            }),
+        }
+    }
+
+    fn install_opened(
+        &mut self,
+        id: OpenId,
+        session_id: String,
+        payload: Value,
+        head_anchored: bool,
+        fx: &mut Vec<Effect>,
+    ) {
+        // The host just served this history, which is all the durability probe asks.
+        // React's read caches the payload, so its trim never probes after an open.
+        self.book.durable_history.insert(session_id.clone());
+        let Some(installed) = self.install_history(&session_id, &payload, head_anchored, fx) else {
             let message = format!("unreadable history for {session_id}");
             return self.finish_open(id, Some(HostError::new(message, None)), fx);
         };
@@ -362,6 +431,7 @@ impl State {
         } = installed;
         if let Some(open) = self.book.history.opens.get_mut(&id) {
             open.payload = payload;
+            open.head_anchored = head_anchored;
             open.turn_live = turn_live;
             open.keep_error = keep_error;
         }
@@ -713,7 +783,7 @@ impl State {
         }
         // A partial replay may have replaced the transcript: put the
         // payload's back.
-        self.restore_history_transcript(&session_id, &open.payload, fx);
+        self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
         self.fail_open(id, &error, fx);
     }
 

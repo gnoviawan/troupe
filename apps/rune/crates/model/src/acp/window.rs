@@ -16,6 +16,9 @@ use crate::js_trim;
 
 /// Messages a session keeps live (`MAX_LIVE_WINDOW_MESSAGES`).
 pub const MAX_LIVE_WINDOW_MESSAGES: usize = 300;
+/// `HISTORY_TAIL_MESSAGE_LIMIT`: the newest messages a history open reads
+/// first. Older ones page in on scroll-up.
+pub const HISTORY_TAIL_MESSAGES: usize = 50;
 /// Tool calls a session keeps live, summaries aside (`MAX_LIVE_TOOL_CALLS`).
 pub const MAX_LIVE_TOOL_CALLS: usize = 500;
 
@@ -39,6 +42,9 @@ pub enum PayloadRead {
     Probe,
     /// A history open's payload.
     History(super::history::OpenId),
+    /// A history open's newest messages (`loadSessionPayloadTail`), read
+    /// before the whole payload: a miss falls back to [`PayloadRead::History`].
+    HistoryTail(super::history::OpenId),
     /// `loadOlderMessages`, for a page of `count` messages.
     Older { count: usize },
     /// The same page, ending at `before` instead of the window head. Used
@@ -191,6 +197,7 @@ impl State {
         match read {
             PayloadRead::Probe => self.on_durability_probe(session_id, outcome, fx),
             PayloadRead::History(open) => self.on_history_payload(open, outcome, fx),
+            PayloadRead::HistoryTail(open) => self.on_history_tail(open, outcome, fx),
             PayloadRead::Older { count } | PayloadRead::OlderAt { count, .. } => {
                 self.on_older_payload(session_id, count, outcome, fx)
             }

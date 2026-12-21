@@ -27,18 +27,23 @@ fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
     rt.frame(now + 0.15);
 }
 
-/// The payload reads sent, by call id and chat.
-fn payload_reads(s: &State) -> Vec<(u64, String)> {
+/// The history reads of the type sent, by call id and chat.
+fn reads(s: &State, kind: WsRequestType) -> Vec<(u64, String)> {
     s.session.sync
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::Call { call, kind: WsRequestType::GetSessionPayload, payload, .. } => {
+            Command::Call { call, kind: sent, payload, .. } if *sent == kind => {
                 Some((*call, payload["sessionId"].as_str().unwrap_or_default().to_owned()))
             }
             _ => None,
         })
         .collect()
+}
+
+/// The history opens sent (each reads its tail first), by call id and chat.
+fn payload_reads(s: &State) -> Vec<(u64, String)> {
+    reads(s, WsRequestType::GetSessionPayloadTail)
 }
 
 fn read_of(s: &State, session: &str) -> Option<u64> {
@@ -49,7 +54,17 @@ fn index(s: &mut State, session: &str) {
     s.session.chat.acp.session_index.push(json!({ "id": session, "agentId": "agent-1" }).as_object().cloned().expect("a row"));
 }
 
+/// Answers an open's tail read. A tail that fails or finds nothing makes the open read the
+/// whole payload, which gets the same answer.
 fn reply(rt: &mut Runtime<State>, call: u64, result: Result<Option<Value>, WsError>) {
+    let full = reads(&rt.state, WsRequestType::GetSessionPayload).len();
+    answer(rt, call, &result);
+    if let Some(&(fallback, _)) = reads(&rt.state, WsRequestType::GetSessionPayload).get(full) {
+        answer(rt, fallback, &result);
+    }
+}
+
+fn answer(rt: &mut Runtime<State>, call: u64, result: &Result<Option<Value>, WsError>) {
     set(rt, |s| {
         s.apply(Output::Reply { call, result: result.clone() });
         s.flush_chat();
@@ -521,4 +536,136 @@ fn a_tab_a_project_switch_parks_keeps_its_restore_failure() {
         s.sync_chats();
     });
     assert_eq!(rt.state.session.chat.restore.error("c1"), Some("Error: store down"), "a parked tab is hidden, not closed");
+}
+
+#[test]
+fn a_switched_chat_follows_live_only_from_its_whole_history() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let subscribes = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Subscribe { session_id, .. } if session_id == "chat-1")).count();
+    let before = subscribes(&rt.state);
+    let messages: Vec<Value> = (0..model::acp::window::HISTORY_TAIL_MESSAGES)
+        .map(|seq| json!({ "id": format!("m{seq}"), "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": seq }))
+        .collect();
+    let tail = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "continuedFrom": "chat-0" }, "messages": messages });
+    let full = reads(&rt.state, WsRequestType::GetSessionPayload).len();
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
+    assert_eq!(reads(&rt.state, WsRequestType::GetSessionPayload).len(), full + 1, "the cut tail reads the whole history");
+    assert_eq!(subscribes(&rt.state), before, "nothing follows before the whole history installs");
+    assert!(!rt.state.session.chat.loaded.contains("chat-1"));
+}
+
+/// Opens `chat-1` from a tail answered with `metadata` and `messages`, its agent
+/// `connected` or not, and returns the cursors its follow subscribed with.
+fn follow_cursors(metadata: Value, messages: Value, connected: bool) -> (Runtime<State>, Vec<(Option<String>, u64)>) {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        if connected {
+            s.session.chat.acp.agent_status.insert("agent-1".into(), json!("connected"));
+        }
+        s.open_chat("chat-1");
+    });
+    let before = rt.state.session.sync.sent.len();
+    let tail = json!({ "metadata": metadata, "messages": messages });
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
+    let cursors = rt.state.session.sync.sent[before..]
+        .iter()
+        .filter_map(|c| match c {
+            Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
+            _ => None,
+        })
+        .collect();
+    (rt, cursors)
+}
+
+fn row(id: &str, role: &str, seq: u64) -> Value {
+    json!({ "id": id, "role": role, "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": seq })
+}
+
+#[test]
+fn an_opened_chat_follows_its_log_under_the_history_epoch() {
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "logEpoch": "epoch-1", "turnActive": false });
+    let (_, cursors) = follow_cursors(metadata, json!([row("m1", "user", 6), row("m2", "agent", 7)]), false);
+    assert_eq!(cursors, [(Some("epoch-1".to_owned()), 7)], "a cursor the client can check, so no snapshot recovery");
+}
+
+#[test]
+fn a_chat_opened_mid_turn_follows_from_before_its_prompt() {
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let (rt, cursors) = follow_cursors(metadata, json!([row("m1", "user", 5), row("m2", "agent", 9)]), true);
+    assert_eq!(cursors, [(Some("epoch-1".to_owned()), 4)], "the log replays the running turn's tool calls in full");
+    assert_eq!(rt.state.session.chat.acp.book.live_turn_replay_floors.get("chat-1"), Some(&4.0), "and the model lets them through");
+}
+
+#[test]
+fn a_host_owned_live_turn_follows_from_before_its_prompt_after_the_owner_lookup() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let subscribes = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Subscribe { session_id, .. } if session_id == "chat-1")).count();
+    let before = subscribes(&rt.state);
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "agentConfigId": "claude", "cwd": "/work", "projectId": "p-a",
+        "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let tail = json!({ "metadata": metadata, "messages": [row("m1", "user", 5), row("m2", "agent", 9)] });
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
+    assert_eq!(subscribes(&rt.state), before, "the owner lookup decides the replay cursor first");
+    assert!(rt.state.session.chat.requested.contains("chat-1"), "the open in flight is not started again");
+    let owner_call = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { call, kind: WsRequestType::ListAgents, .. } => Some(*call),
+        _ => None,
+    }).expect("the open asks the host who owns the chat");
+    assert!(rt.state.session.sync.pending.contains_key(&owner_call));
+    let owners = json!([{ "id": "host-agent", "configId": "claude", "ownsSession": ["chat-1"],
+        "capabilities": { "loadSession": true }, "workingSessions": ["chat-1"] }]);
+    answer(&mut rt, owner_call, &Ok(Some(owners)));
+    assert_eq!(subscribes(&rt.state), before + 1, "the adopted owner's chat is followed");
+    let cursor = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
+        _ => None,
+    }).expect("the follow");
+    assert_eq!(cursor, (Some("epoch-1".to_owned()), 4), "the log replays the running turn's tool calls in full");
+    assert_eq!(rt.state.session.chat.acp.book.live_turn_replay_floors.get("chat-1"), Some(&4.0));
+}
+
+#[test]
+fn a_superseded_live_turn_open_does_not_follow_when_the_owner_lookup_answers() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let subscribes = |s: &State| s.session.sync.sent.iter().filter(|c| matches!(c, Command::Subscribe { session_id, .. } if session_id == "chat-1")).count();
+    let before = subscribes(&rt.state);
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "agentConfigId": "claude", "cwd": "/work", "projectId": "p-a",
+        "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let tail = json!({ "metadata": metadata, "messages": [row("m1", "user", 5), row("m2", "agent", 9)] });
+    let call = read_of(&rt.state, "chat-1").expect("the tail read");
+    answer(&mut rt, call, &Ok(Some(tail)));
+    let owner_call = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { call, kind: WsRequestType::ListAgents, .. } => Some(*call),
+        _ => None,
+    }).expect("the open asks the host who owns the chat");
+    set(&mut rt, |s| {
+        s.acp_step(model::acp::Event::DeleteHistorySession("chat-1".into()));
+        true
+    });
+    let owners = json!([{ "id": "host-agent", "configId": "claude", "ownsSession": ["chat-1"], "workingSessions": ["chat-1"] }]);
+    answer(&mut rt, owner_call, &Ok(Some(owners)));
+    assert_eq!(subscribes(&rt.state), before, "the late owner answer belongs to the deleted open");
+}
+
+#[test]
+fn a_turn_whose_agent_is_gone_follows_from_the_end_of_its_history() {
+    let metadata = json!({ "id": "chat-1", "agentId": "agent-1", "lastSeq": 9, "logEpoch": "epoch-1", "turnActive": true });
+    let (_, cursors) = follow_cursors(metadata, json!([row("m1", "user", 5), row("m2", "agent", 9)]), false);
+    assert_eq!(cursors, [(Some("epoch-1".to_owned()), 9)], "a dead turn does not replay");
 }

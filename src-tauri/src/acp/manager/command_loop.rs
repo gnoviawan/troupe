@@ -248,7 +248,7 @@ pub(super) async fn run_command_loop(
                         .await
                     {
                         Ok(Ok(sent)) => {
-                            let agent_ms = new_started.elapsed().as_millis();
+                            let agent_ms = sent.agent_elapsed.as_millis();
                             // Issue #822: `response` is the typed result parsed from
                             // the raw JSON-RPC value; `legacy` is the top-level
                             // `models` field the typed schema drops.
@@ -379,12 +379,13 @@ pub(super) async fn run_command_loop(
                                     .mark_legacy_models(session_id.0.clone(), models);
                             }
 
+                            // One reading of the clock, so agent + host is the total.
+                            let total_ms = new_started.elapsed().as_millis();
                             log::info!(
-                                "[acp] {req_agent_id} session/new ready in {}ms \
+                                "[acp] {req_agent_id} session/new ready in {total_ms}ms \
                                  (agent {agent_ms}ms, host {}ms) ephemeral={ephemeral} \
                                  mcp_servers={mcp_server_count} config_options={}",
-                                new_started.elapsed().as_millis(),
-                                new_started.elapsed().as_millis().saturating_sub(agent_ms),
+                                total_ms.saturating_sub(agent_ms),
                                 response.config_options.as_ref().map_or(0, Vec::len),
                             );
                             let event = SessionCreatedEvent {

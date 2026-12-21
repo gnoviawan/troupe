@@ -565,3 +565,5 @@ pub mod rune;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod props_tests;

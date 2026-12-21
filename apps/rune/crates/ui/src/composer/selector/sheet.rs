@@ -334,6 +334,41 @@ pub fn sheet_body<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &
     SheetBody { title, depth, children }
 }
 
+fn refresh_aside<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SheetHooks<S>) -> Option<El> {
+    if !spec.can_refresh_models {
+        return None;
+    }
+    let c = &t.colors;
+    let name = spec
+        .projection
+        .view_tab
+        .as_ref()
+        .map_or_else(|| "this agent".to_owned(), |tab| tab.name.clone());
+    let glyph: El = if spec.models_refreshing {
+        Spinner::new().size(16.0).decorative().build(c.muted_foreground, false)
+    } else {
+        icon(&i::REFRESH_CW, 16.0).color(c.muted_foreground).a11y_hidden()
+    };
+    let mut button = row()
+        .key(format!("{}-provider-refresh", spec.key))
+        .role("button")
+        .label(format!("Refresh {name} models"))
+        .size(44.0, 44.0)
+        .center()
+        .radius(8.0)
+        .disabled(spec.disabled || spec.models_refreshing)
+        .child(glyph);
+    if !spec.disabled && !spec.models_refreshing {
+        let on = hooks.selector.act.clone();
+        button = button.hover(c.foreground.alpha(0.06)).focusable(true).on_press(move |s: &mut S, tx: &mut Tx| {
+            on(s, SelectorAct::RefreshModels, tx);
+        });
+    } else {
+        button = button.opacity(0.5);
+    }
+    Some(button)
+}
+
 fn root_view<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks<S>) -> Vec<El> {
     let c = &t.colors;
     let sel = &spec.selector;
@@ -359,9 +394,13 @@ fn root_view<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &Sheet
             r.value = Some(value_text(t, value, c.muted_foreground));
             r.accessory = Accessory::Chevron;
             r.disabled = sel.disabled;
-            out.push(group(t, None, vec![r.build(t, Some(send(hooks, SheetAct::Push(SheetRoute::Providers))), None)]));
+            out.push(group(t, None, vec![r.build(
+                t,
+                Some(send(hooks, SheetAct::Push(SheetRoute::Providers))),
+                refresh_aside(t, sel, hooks),
+            )]));
         } else {
-            out.push(group(t, None, vec![r.build::<S>(t, None::<fn(&mut S, &mut Tx)>, None)]));
+            out.push(group(t, None, vec![r.build::<S>(t, None::<fn(&mut S, &mut Tx)>, refresh_aside(t, sel, hooks))]));
         }
     }
     if p.own_footer && !p.searching {

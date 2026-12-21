@@ -52,6 +52,15 @@ pub(crate) struct MermaidDownloadMenu {
     pub session: Option<String>,
 }
 
+/// A history follow waiting for the owner lookup that decides its cursor.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DeferredHistoryFollow {
+    pub(crate) session_id: String,
+    pub(crate) log_epoch: Option<String>,
+    pub(crate) generation: u64,
+    pub(crate) indexed: bool,
+}
+
 /// The chat side of the app state.
 #[derive(Default)]
 pub struct ChatUi {
@@ -64,6 +73,7 @@ pub struct ChatUi {
     open_tabs: Vec<String>,
     /// Sessions whose payload is in.
     pub loaded: BTreeSet<String>,
+    pub(crate) deferred_history_follows: BTreeMap<u64, DeferredHistoryFollow>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
     pub copy_ticks: BTreeMap<String, f64>,
     /// A chat to open once its project's workspace is showing.
@@ -576,6 +586,7 @@ impl State {
                 }
             }
         }
+        self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();
         self.mcp_cards_sync();
