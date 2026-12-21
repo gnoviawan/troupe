@@ -1105,7 +1105,7 @@ _Generated using BMAD Method `document-project` workflow_
 These host commands use the existing `/ws` request/reply envelopes on both
 carriers. They are shared by desktop, shared-live, standalone and Rune clients.
 Read commands require View access. All four mutations require Write access and
-a valid envelope `commandId`; replay uses the command ledger.
+a valid envelope `command_id` (the client API calls it `commandId`); replay uses the command ledger.
 
 | Request | Payload | Reply payload |
 | --- | --- | --- |
