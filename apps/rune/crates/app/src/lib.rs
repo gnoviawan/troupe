@@ -528,6 +528,8 @@ mod sync_legacy_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
+#[cfg(test)]
+mod sync_unread_props_tests;
 mod term_close;
 mod term_host;
 mod term_input;
