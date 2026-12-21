@@ -738,6 +738,7 @@ dependencies = [
  "js-sys",
  "log",
  "model",
+ "proptest",
  "ring",
  "rune-core",
  "rustls",
