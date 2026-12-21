@@ -218,7 +218,7 @@ impl Listeners {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_cloudflared_for_test(mut self, binary: &str) -> Self {
         self.cloudflared_binary = Some(binary.to_string());
         self
