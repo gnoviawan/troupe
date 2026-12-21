@@ -1078,6 +1078,18 @@ object TroupeIcons {
       )
     }
 
+    /** The composer's Queue glyph: lines with a plus (Lucide `list-plus`), so Queue never reads as Send. */
+    val ListPlus: ImageVector by lazy {
+      icon(
+        "ListPlus",
+        p("M16 6H3", join = StrokeJoin.Miter),
+        p("M11 12H3", join = StrokeJoin.Miter),
+        p("M16 18H3", join = StrokeJoin.Miter),
+        p("M18 9V15"),
+        p("M21 12H15"),
+      )
+    }
+
     /** Web `Loader2` = Hugeicons `Loading02Icon`. */
     val Loader2: ImageVector by lazy {
       icon(
@@ -1569,6 +1581,38 @@ object TroupeIcons {
       )
     }
 
+    // Android-only glyphs (not exported by the PWA's icon index), copied from the same Hugeicons
+    // data in the generator's format. Keep them when the generator reruns.
+
+    /** Mockup `cloud-off` = Hugeicons `CloudOffIcon`. */
+    val CloudOff: ImageVector by lazy {
+      icon(
+        "CloudOff",
+        p("M17.4776 10.5001C17.485 10.5 17.4925 10.5 17.5 10.5C19.9853 10.5 22 12.5147 22 15C22 15.8582 21.7597 16.6604 21.3428 17.3428M17.4776 10.5001C17.4924 10.3354 17.5 10.1686 17.5 10C17.5 6.96243 15.0376 4.5 12 4.5C10.9945 4.5 10.052 4.76982 9.24101 5.24101M17.4776 10.5001C17.4039 11.3178 17.1512 12.0839 16.759 12.759M6.52042 9.5227C3.98398 9.76407 2 11.9003 2 14.5C2 17.2614 4.23858 19.5 7 19.5H17.5C18.0928 19.5 18.6588 19.3854 19.1771 19.1771M6.52042 9.5227C6.67826 9.50768 6.83823 9.5 7 9.5C8.12582 9.5 9.16474 9.87209 10.0005 10.5M6.52042 9.5227C6.59145 8.69641 6.84518 7.92232 7.24101 7.24101"),
+        p("M2 2L22 22"),
+      )
+    }
+
+    /** Mockup `share-2` = Hugeicons `Share08Icon`. */
+    val Share: ImageVector by lazy {
+      icon(
+        "Share",
+        p("M21 6.5C21 8.15685 19.6569 9.5 18 9.5C16.3431 9.5 15 8.15685 15 6.5C15 4.84315 16.3431 3.5 18 3.5C19.6569 3.5 21 4.84315 21 6.5Z", cap = StrokeCap.Butt, join = StrokeJoin.Miter),
+        p("M9 12C9 13.6569 7.65685 15 6 15C4.34315 15 3 13.6569 3 12C3 10.3431 4.34315 9 6 9C7.65685 9 9 10.3431 9 12Z", cap = StrokeCap.Butt, join = StrokeJoin.Miter),
+        p("M21 17.5C21 19.1569 19.6569 20.5 18 20.5C16.3431 20.5 15 19.1569 15 17.5C15 15.8431 16.3431 14.5 18 14.5C19.6569 14.5 21 15.8431 21 17.5Z", cap = StrokeCap.Butt, join = StrokeJoin.Miter),
+        p("M8.72852 10.7495L15.2285 7.75M8.72852 13.25L15.2285 16.2495", cap = StrokeCap.Butt, join = StrokeJoin.Miter),
+      )
+    }
+
+    /** Mockup `text-select` = Hugeicons `TextSelectIcon`. */
+    val TextSelect: ImageVector by lazy {
+      icon(
+        "TextSelect",
+        p("M9.99877 2.5C9.45899 2.50516 8.96002 2.51488 8.49784 2.53315M14.0012 2.5C14.541 2.50516 15.04 2.51488 15.5022 2.53315M19.0043 3.13088C19.43 3.32055 19.7943 3.56673 20.1138 3.88624C20.4333 4.20575 20.6794 4.56995 20.8691 4.99568M3.13088 4.99568C3.32056 4.56995 3.56673 4.20575 3.88624 3.88624C4.20575 3.56673 4.56995 3.32055 4.99568 3.13088M21.5 9.99877C21.4948 9.45899 21.4851 8.96002 21.4669 8.49784M21.5 14.0012C21.4948 14.5409 21.4851 15.0399 21.4669 15.5021M20.8691 19.0043C20.6794 19.43 20.4333 19.7943 20.1138 20.1138C19.7943 20.4333 19.43 20.6794 19.0043 20.8691M15.5022 21.4668C15.04 21.4851 14.541 21.4948 14.0012 21.5M9.99877 21.5C9.45898 21.4948 8.96 21.4851 8.49781 21.4668M4.99568 20.8691C4.56995 20.6794 4.20575 20.4333 3.88624 20.1138C3.56673 19.7943 3.32056 19.43 3.13088 19.0043M2.5 14.0012C2.50516 14.5409 2.51488 15.0399 2.53315 15.5021M2.5 9.99884C2.50516 9.45904 2.51488 8.96004 2.53315 8.49784"),
+        p("M7 8H15M7 12H17M7 16H13"),
+      )
+    }
+
     /** Web `Wrench` = Hugeicons `Wrench01Icon`. */
     val Wrench: ImageVector by lazy {
       icon(
@@ -1893,6 +1937,7 @@ object TroupeIcons {
         "BlockQuote" to { BlockQuote },
         "List" to { List },
         "ListChecks" to { ListChecks },
+        "ListPlus" to { ListPlus },
         "Loader2" to { Loader2 },
         "LoaderCircle" to { LoaderCircle },
         "Maximize2" to { Maximize2 },

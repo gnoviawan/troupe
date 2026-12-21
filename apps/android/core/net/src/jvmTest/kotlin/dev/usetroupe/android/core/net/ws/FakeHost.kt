@@ -47,6 +47,11 @@ internal class FakeHost(
     @Volatile var approval = "approved"
     @Volatile var approvalCode: String? = null
     @Volatile var write = true
+    @Volatile var access = "full-control"
+
+    /** `changesRequested` / `canRequestChanges` of the `authenticate` reply (`payloads.rs`). */
+    @Volatile var changesRequested = false
+    @Volatile var canRequestChanges = false
     @Volatile var issueCredential: String? = null
 
     /** Answers to `get_auth_status`, consumed in order; the last one repeats. */
@@ -202,13 +207,15 @@ internal class FakeHost(
         val deviceId = if (payload.credential != null) payload.deviceId?.value else "device-approved"
         val credential = issueCredential?.let { ""","credential":"$it"""" }.orEmpty()
         val code = approvalCode?.let { ""","approvalCode":"$it"""" }.orEmpty()
+        val changes = (if (changesRequested) ""","changesRequested":true""" else "") +
+            (if (canRequestChanges) ""","canRequestChanges":true""" else "")
         val spki = claimedSpki ?: identity.publicSpki
         // Fixture `ws-reply.json` `authenticate.device`, host id and key substituted.
         c.ok(
             r.id,
             """{"version":2,"host":{"id":"$hostId","displayName":"Fixture host","publicSpki":"$spki","generation":1},""" +
-                """"device":{"id":"$deviceId","approval":"$approval","access":"full-control"},""" +
-                """"capabilities":{"write":$write,"hostLocal":false},"protocolVersion":7$credential$code}""",
+                """"device":{"id":"$deviceId","approval":"$approval","access":"$access"},""" +
+                """"capabilities":{"write":$write,"hostLocal":false},"protocolVersion":7$credential$code$changes}""",
         )
     }
 

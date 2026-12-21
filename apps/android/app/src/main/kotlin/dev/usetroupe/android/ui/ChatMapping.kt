@@ -4,8 +4,10 @@ import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
@@ -13,10 +15,19 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.parseAgentBrand
 import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
+import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.ChangesRequest
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
+import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
+import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.ModelChoice
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -25,15 +36,21 @@ import dev.usetroupe.android.feature.chat.composer.OptionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
+import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
+import dev.usetroupe.android.feature.chat.composer.QuestionStep
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.Thinking
+import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /**
@@ -53,6 +70,11 @@ object ChatMapping {
         data object Open : Opening
     }
 
+    /**
+     * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
+     * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
+     * as a running turn does; [chatTitle] seeds the error screen's new-chat draft.
+     */
     fun transcript(
         model: TranscriptModel?,
         opening: Opening,
@@ -60,6 +82,9 @@ object ChatMapping {
         projectName: String?,
         quick: Boolean,
         projection: WorkProjection? = null,
+        agent: TranscriptAgent? = null,
+        canWrite: Boolean = false,
+        chatTitle: String? = null,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -68,16 +93,73 @@ object ChatMapping {
             model.gone -> ChatPhase.SessionGone
             else -> ChatPhase.Ready
         }
-        if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero)
+        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage } as? TranscriptItem.UserMessage
+        val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
+        if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
+        val thinking = thinking(model)
+        val writable = canWrite && !model.busy
+        val retryable = writable && lastPrompt?.text?.isNotBlank() == true
+        val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model))
+        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
+        // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
+        val shown = if (thinking != null && lastPromptRow >= 0) all.take(lastPromptRow + 1) else all
+        // Retry sends the last prompt again, so only a reply to that prompt offers it.
+        val rows = shown.mapIndexed { index, row ->
+            if (row is TranscriptRow.Assistant && row.lastReply) row.copy(retryOffered = retryable && index > lastPromptRow) else row
+        }
         return ChatTranscriptUiState(
             phase = phase,
-            rows = WorkMapping.rows(model, projection ?: WorkMapping.project(model)),
+            rows = rows,
             runningIndicator = model.busy,
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
             hero = hero,
             notesEnabled = false,
             filePathLinks = false,
+            editEnabled = writable,
+            agent = agent,
+            thinking = thinking,
+            newChatDraft = draft,
         )
+    }
+
+    /**
+     * The thinking row (mockup `c-thinking`): the open turn has its prompt (`user_prompt`) and
+     * nothing after it yet but empty text. The first reply text, thought, tool call or permission
+     * ends it. Its time counts from the prompt's arrival.
+     */
+    fun thinking(model: TranscriptModel): Thinking? {
+        if (model.runState != RunState.Running) return null
+        val turn = model.lastTurn ?: return null
+        val prompt = turn.items.firstOrNull() as? TranscriptItem.UserMessage ?: return null
+        val answered = turn.items.drop(1).any { item ->
+            when (item) {
+                is TranscriptItem.AssistantText -> item.text.isNotBlank()
+                is TranscriptItem.Thought -> item.text.isNotBlank()
+                else -> true
+            }
+        }
+        return if (answered) null else Thinking(prompt.atMs.takeIf { it > 0 })
+    }
+
+    /**
+     * What "Start a new chat with this context" opens New chat with. Nothing on the wire carries a
+     * chat's context into another, so the draft quotes this chat's title and its last prompt for
+     * the user to send or edit.
+     */
+    fun newChatDraft(title: String?, lastPrompt: String?): String? {
+        val name = title?.trim()?.ifEmpty { null }
+        val prompt = lastPrompt?.trim()?.ifEmpty { null }
+        if (name == null && prompt == null) return null
+        return buildString {
+            append("Pick up from the chat")
+            if (name != null) append(" \"").append(name).append('"')
+            append('.')
+            if (prompt != null) {
+                append(" Its last prompt was:\n\n")
+                append(prompt.lines().joinToString("\n") { "> $it" })
+            }
+            append("\n\n")
+        }
     }
 
     fun permissionKind(kind: PermissionOptionKind): PermissionKind = when (kind.value) {
@@ -88,10 +170,60 @@ object ChatMapping {
         else -> PermissionKind.Other
     }
 
-    fun permission(card: PermissionCard): PermissionRequest = PermissionRequest(
+    /** The decision card for [card]; [agentName] is who is paused (`PermissionRequested`, `SessionEvents.kt`). */
+    fun permission(card: PermissionCard, agentName: String = "The agent"): PermissionRequest = PermissionRequest(
         requestId = card.requestId,
         toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
+        tool = decisionTool(card.kind),
+        agentName = agentName,
+    )
+
+    /**
+     * The view-only card from this device's request to make changes (`device-changes-request.ts`).
+     * No request state (a paired view-only device, or one the host will not take asks from) only
+     * explains; an approval lands as a writable link, so until then the card stays as it was.
+     */
+    fun viewOnly(changes: DeviceChangesBannerUi?, fallbackHost: String): ViewOnlyCard {
+        val host = changes?.hostName ?: fallbackHost
+        val request = when (changes?.status) {
+            ChangesRequestStatus.Available -> ChangesRequest.Available
+            ChangesRequestStatus.Asking -> ChangesRequest.Asking
+            ChangesRequestStatus.Requested -> ChangesRequest.Requested(changes.code)
+            ChangesRequestStatus.Refused -> ChangesRequest.Refused(
+                reason = HostsLogic.changesStatusLine(ChangesRequestStatus.Refused, changes.refusal, host),
+                canAskAgain = changes.canAsk,
+            )
+            ChangesRequestStatus.Approved, ChangesRequestStatus.None, null -> ChangesRequest.Unavailable
+        }
+        return ViewOnlyCard(hostName = host, request = request)
+    }
+
+    /** ACP `ToolKind` (`WireNames.kt`) to the card's question. */
+    fun decisionTool(kind: ToolKind): DecisionTool = when (kind) {
+        ToolKind.Execute -> DecisionTool.Command
+        ToolKind.Edit -> DecisionTool.Edit
+        ToolKind.Delete -> DecisionTool.Delete
+        ToolKind.Move -> DecisionTool.Move
+        ToolKind.Fetch -> DecisionTool.Fetch
+        else -> DecisionTool.Other
+    }
+
+    /**
+     * An agent question as the composer's question panel draws it: one step, since a
+     * `question_request` carries one question (`AskUserQuestion.tsx` renders it as a one-step
+     * stepper). The panel reads a "(Recommended)" label suffix itself.
+     */
+    fun question(card: QuestionCard): AgentQuestion = AgentQuestion(
+        requestId = card.questionId,
+        steps = listOf(
+            QuestionStep(
+                heading = card.question,
+                options = card.options.map { UiQuestionOption(it.value, it.label, it.description) },
+                multiSelect = card.multiSelect,
+                allowFreeText = card.allowFreeText,
+            ),
+        ),
     )
 
     /** The failed-turn band: the turn's own error, else a refused send. */
@@ -134,8 +266,12 @@ object ChatMapping {
     }
 
     /**
-     * The chat's picker: the live controls (models, mode, effort) of [controls] on the agent the
-     * chat runs. Navigation fields stay at their defaults; the ViewModel keeps its own.
+     * The chat's picker: the live controls of [controls] on the agent the chat runs, and that
+     * agent's logo for the chip. Options, in the agent's own ids and values: Mode (the host's
+     * `modes`), Effort (the `thought_level` config option) and every `boolean` config option as a
+     * switch, the fast one labelled `Fast replies` (`SessionConfigOption`, `core/model/Acp.kt`;
+     * `config_options_update`, protocol.md §3.5). Navigation fields stay at their defaults; the
+     * ViewModel keeps its own.
      */
     fun picker(
         agentKey: String,
@@ -169,9 +305,18 @@ object ChatMapping {
                 add(
                     AgentOption.Choice(
                         id = option.id,
-                        label = option.name,
+                        label = EFFORT_LABEL,
                         value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(),
                         choices = option.flatOptions.map { OptionChoice(it.value, it.name, it.description) },
+                    ),
+                )
+            }
+            controls.configOptions.filter { it.type == SessionConfigOption.TYPE_BOOLEAN }.forEach { option ->
+                add(
+                    AgentOption.Toggle(
+                        id = option.id,
+                        label = if (isFastOption(option)) FAST_LABEL else option.name,
+                        checked = (option.currentValue as? JsonPrimitive)?.booleanOrNull == true,
                     ),
                 )
             }
@@ -183,6 +328,7 @@ object ChatMapping {
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
+            agentLogo = entries.firstOrNull { it.configId == agentKey }?.let(::logo),
             label = label,
             effortLabel = effort,
             modeId = controls.currentModeId,
@@ -193,6 +339,13 @@ object ChatMapping {
             emptyChat = emptyChat,
         )
     }
+
+    private const val EFFORT_LABEL = "Effort"
+    private const val FAST_LABEL = "Fast replies"
+
+    /** `isFastModeOption` (`chat-input-bar-config.ts`): the id, name or category holds "fast". */
+    private fun isFastOption(option: SessionConfigOption): Boolean =
+        "${option.id} ${option.name} ${option.category?.value.orEmpty()}".contains("fast", ignoreCase = true)
 
     /**
      * The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). This client

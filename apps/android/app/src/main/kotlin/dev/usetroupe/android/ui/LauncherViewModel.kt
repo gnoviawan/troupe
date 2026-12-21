@@ -2,21 +2,28 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.DEFAULT_MODEL_LABEL
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
+import dev.usetroupe.android.feature.chat.composer.LauncherRecentChat
 import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.composer.LauncherUiState
+import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.projects.shell.ComposerTarget
 import dev.usetroupe.android.feature.projects.shell.QuickComposerUi
+import dev.usetroupe.android.feature.projects.shell.RowStatus
+import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -40,6 +47,9 @@ sealed interface LauncherNav {
     /** The chat exists and its first prompt is on its way: show it in place of the launcher. */
     data class Started(val chatId: String) : LauncherNav
 
+    /** A recent chat was tapped: show it in place of the launcher. */
+    data class OpenChat(val chatId: String) : LauncherNav
+
     /** Send failed; the launcher's banner says why, so Home's composer hands over to it. */
     data object Failed : LauncherNav
 }
@@ -59,24 +69,34 @@ private data class LauncherLocal(
     val error: String? = null,
 )
 
+private data class LauncherData(
+    val projects: ProjectsState = ProjectsState(),
+    val entries: List<ComposerAgentEntry> = emptyList(),
+    val chats: List<ChatSummary> = emptyList(),
+)
+
 /**
  * The new-chat launcher: pick a project and an agent, type, Send. Nothing is created until
  * Send ([LauncherEvent.Launch]); then W2 `newChat` spawns (or reuses) the agent, creates the
- * session and sends the draft as its first prompt. Never an empty chat first.
+ * session and sends the draft as its first prompt. Never an empty chat first. Above the
+ * composer it lists the target's latest chats from the chat index the shell reads too.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
+class LauncherViewModel(
+    private val sessions: SessionPort,
+    private val clock: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
 
     private val _nav = MutableSharedFlow<LauncherNav>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<LauncherNav> = _nav.asSharedFlow()
 
     private val data = sessions.workspace.flatMapLatest { ws ->
-        if (ws == null) flowOf(ProjectsState() to emptyList()) else combine(ws.projects, ws.agentEntries) { p, e -> p to e }
+        if (ws == null) flowOf(LauncherData()) else combine(ws.projects, ws.agentEntries, ws.chats) { p, e, c -> LauncherData(p, e, c) }
     }
 
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace) { (projects, entries), l, ws ->
-        stateOf(projects, entries, l, connected = ws != null)
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace) { d, l, ws ->
+        stateOf(d, l, connected = ws != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
@@ -116,6 +136,7 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
             }
             LauncherEvent.Launch -> if (current.canLaunch) launch(current.draft.sendableText)
             is LauncherEvent.BannerActionTapped -> if (event.label == "Retry") viewModelScope.launch { sessions.workspace.value?.refresh() }
+            is LauncherEvent.OpenRecent -> _nav.tryEmit(LauncherNav.OpenChat(event.chatId))
             else -> Unit
         }
     }
@@ -140,7 +161,9 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
         }
     }
 
-    private fun stateOf(projects: ProjectsState, entries: List<ComposerAgentEntry>, l: LauncherLocal, connected: Boolean): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean): LauncherUiState {
+        val projects = d.projects
+        val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
         val project = l.projectId?.let { id -> projects.projects.firstOrNull { it.id.value == id } }
         val picker = ChatMapping.picker(
@@ -151,7 +174,9 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
             enabled = connected,
             emptyChat = true,
         ).copy(
-            label = entry?.name ?: "Agent",
+            // The host lists models only for a running session; the chat starts on the default.
+            label = DEFAULT_MODEL_LABEL,
+            models = ModelListState.UntilStart,
             sheetOpen = l.pickerOpen,
             path = l.pickerPath,
             query = l.pickerQuery,
@@ -171,6 +196,7 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
             projects = projects.selectable.filter { it.canStartChats }.map { LauncherProject(it.id.value, it.name) },
             projectId = project?.id?.value,
             sheet = l.sheet,
+            recent = recentChats(d.chats, entries, project?.id?.value, clock()),
         )
     }
 
@@ -188,6 +214,40 @@ class LauncherViewModel(private val sessions: SessionPort) : ViewModel() {
             canSend = state.enabled && !state.draft.isBlank && !state.launching,
             sending = state.launching,
         )
+
+        /** How many recent chats New chat lists. */
+        const val RECENT_LIMIT = 3
+
+        /**
+         * The latest chats of [projectId] (quick chats when null), newest first. Title, project and
+         * quick from the `chat_history` index, status from `chat_activity`, the agent from
+         * `stableAgentNamespace` matched to the catalog (`ShellMapping.homeChats`).
+         */
+        fun recentChats(chats: List<ChatSummary>, entries: List<ComposerAgentEntry>, projectId: String?, now: Long): List<LauncherRecentChat> {
+            val agents = entries.associateBy { it.configId }
+            return chats
+                .filter { chat -> if (projectId == null) chat.quick else !chat.quick && !chat.legacy && chat.projectId?.value == projectId }
+                .sortedByDescending { it.lastAt }
+                .take(RECENT_LIMIT)
+                .map { chat ->
+                    val agent = chat.agentConfigId?.let(agents::get)
+                    LauncherRecentChat(
+                        id = chat.id.value,
+                        title = chat.displayTitle,
+                        agentName = agent?.name,
+                        agentLogo = agent?.let(ChatMapping::logo),
+                        status = when (ShellMapping.status(chat)) {
+                            RowStatus.NeedsYou -> RecentStatus.NeedsYou
+                            RowStatus.Working -> RecentStatus.Working
+                            RowStatus.Failed -> RecentStatus.Failed
+                            RowStatus.Idle -> RecentStatus.Done
+                        },
+                        time = rowTime(chat.lastAt, now).ifEmpty { null },
+                    )
+                }
+        }
+
+        private val ChatSummary.lastAt: Long get() = updatedAt.takeIf { it > 0L } ?: createdAt
 
         /** The picked agent, else the first ready one, else the first listed. */
         fun selectedEntry(entries: List<ComposerAgentEntry>, key: String?): ComposerAgentEntry? =
