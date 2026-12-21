@@ -120,7 +120,8 @@ function prepareCatalogFresh(
   configId: string,
   cwd: string,
   projectId: string,
-  silent: boolean
+  silent: boolean,
+  manual: boolean
 ): void {
   const key = prepareChatKey(configId, cwd, undefined)
   const store = useAcpStore.getState()
@@ -132,6 +133,14 @@ function prepareCatalogFresh(
     message: `Refreshing ${configId} models in ${cwd}`
   })
   useAcpStore.getState().prepareChat(configId, cwd, undefined, projectId, { silent })
+  // Register the manual attempt only once the replacement prepare holds the
+  // warm key: the cancellation above publishes synchronously, and a key
+  // registered before it would settle away before the prepare even starts.
+  // Rune registers the same way in `selector_refresh_prepare`.
+  if (manual && useAcpStore.getState().preparingChatKeys?.[key]) {
+    manualRefreshKeys.add(key)
+    watchManualRefreshes()
+  }
 }
 
 /**
@@ -185,11 +194,7 @@ export function useCatalogRefresh(
   const startRefresh = useCallback(
     (isManual: boolean): void => {
       if (!configId || !cwd || !key) return
-      if (isManual) {
-        manualRefreshKeys.add(key)
-        watchManualRefreshes()
-      }
-      prepareCatalogFresh(configId, cwd, projectId, !isManual)
+      prepareCatalogFresh(configId, cwd, projectId, !isManual, isManual)
     },
     [configId, cwd, projectId, key]
   )

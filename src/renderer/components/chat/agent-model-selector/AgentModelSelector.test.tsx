@@ -1037,6 +1037,62 @@ describe('AgentModelSelector agent tabs (switch logic moved from AgentSwitchPick
     })
   })
 
+  it('a manual refresh failure toasts even when the cancel clears a prepared warm slot first', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = {
+      [CLAUDE.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
+    }
+    const key = prepareChatKey(CLAUDE.id, '/work', undefined)
+    acpStateRef.current.preparedSessions = { [key]: 'session-warm' }
+    const notify = () => {
+      for (const listener of subscribeListeners.current) listener(acpStateRef.current, {})
+    }
+    // Like the real store: the cancel publishes the cleared key synchronously,
+    // and the prepare marks it synchronously.
+    mockCancelPreparedChat.mockImplementationOnce((cancelled: string) => {
+      const preparing = { ...acpStateRef.current.preparingChatKeys } as Record<string, unknown>
+      const prepared = { ...acpStateRef.current.preparedSessions } as Record<string, unknown>
+      const errors = { ...acpStateRef.current.prepareChatErrors } as Record<string, unknown>
+      delete preparing[cancelled]
+      delete prepared[cancelled]
+      delete errors[cancelled]
+      acpStateRef.current = {
+        ...acpStateRef.current,
+        preparingChatKeys: preparing,
+        preparedSessions: prepared,
+        prepareChatErrors: errors
+      }
+      notify()
+    })
+    mockPrepareChat.mockImplementationOnce(() => {
+      acpStateRef.current = {
+        ...acpStateRef.current,
+        preparingChatKeys: { ...acpStateRef.current.preparingChatKeys, [key]: true }
+      }
+      notify()
+      return Promise.resolve()
+    })
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Claude Agent models' }))
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+
+    acpStateRef.current = {
+      ...acpStateRef.current,
+      preparingChatKeys: {},
+      prepareChatErrors: {
+        [key]: { category: 'auth', label: 'Authentication required', detail: 'Run /login.' }
+      }
+    }
+    notify()
+
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('Run /login.'))
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+    mockPrepareChat.mockReset()
+    mockCancelPreparedChat.mockReset()
+  })
+
   it('never refreshes the live chat session’s own advertised catalog', async () => {
     seed()
     acpStateRef.current.agentOptionsCache = {
