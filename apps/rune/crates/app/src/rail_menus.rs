@@ -11,7 +11,7 @@ use model::projects::{Event as ProjectEvent, GroupUpdates, ProjectUpdates};
 use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, Dialog, DialogKind, Menu, MenuItem, at_anchor, at_point};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 use ui::{Button, ButtonVariant};
 
 use crate::State;
@@ -738,7 +738,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .border(1.0, c.border)
         .child(
             text("Select Color")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .mb(8.0),
         )

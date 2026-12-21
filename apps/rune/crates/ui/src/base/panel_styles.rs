@@ -63,6 +63,7 @@ pub struct Segmented<'a> {
     label: String,
     items: &'a [&'a str],
     active: usize,
+    icons: Option<&'a [&'static Icon]>,
 }
 
 impl<'a> Segmented<'a> {
@@ -71,7 +72,15 @@ impl<'a> Segmented<'a> {
             label: label.into(),
             items,
             active,
+            icons: None,
         }
+    }
+
+    /// Icon segments: segment `i` draws `icons[i]` (14 px) and keeps `items[i]` as its
+    /// accessible name and tooltip, for a set of glyphs (viewport presets, layouts).
+    pub fn icons(mut self, icons: &'a [&'static Icon]) -> Self {
+        self.icons = Some(icons);
+        self
     }
 
     /// The track; segment `i` is keyed `"{key}/{i}"`, and pressing it calls `on_pick(state, i)`.
@@ -109,7 +118,15 @@ impl<'a> Segmented<'a> {
                 .focusable(true)
                 // Inset: segments sit 2 px apart, so an outset ring would cover the neighbour.
                 .focus_ring(2.0, -2.0, c.focus_ring);
-            let mut label = text(name).font(TEXT_XS_MEDIUM).color(if active { c.foreground } else { c.muted_foreground });
+            let ink = if active { c.foreground } else { c.muted_foreground };
+            let glyph = self.icons.and_then(|icons| icons.get(i).copied());
+            if glyph.is_some() {
+                seg = seg.help(name.clone());
+            }
+            let mut label = match glyph {
+                Some(g) => icon(g, 14.0).color(ink),
+                None => text(name).font(TEXT_XS_MEDIUM).color(ink),
+            };
             if !active {
                 // `hover:text-foreground active:bg-foreground/[0.06]`.
                 label = label.group_color(c.foreground);

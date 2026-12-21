@@ -12,7 +12,7 @@ use model::acp::{Effect, Event, OpenHistoryRequest};
 use model::workspace::{PaneNode, Tab};
 use rune::{El, col, text};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
 
@@ -408,7 +408,7 @@ pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, pho
     let c = &t.colors;
     let Some(error) = s.session.chat.restore.error(session_id) else {
         return col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(
-            text("Loading chat…").font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground),
+            text("Loading chat…").font(TEXT_SM).color(c.muted_foreground),
         );
     };
     // Unavailable only once the host's loaded list lacks the chat; before that, Retry.
@@ -424,7 +424,7 @@ pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, pho
         )
     };
     // `text-sm` title, `text-xs` detail; the phone's 15 px floor and 44 px target.
-    let (font, line, small, small_line) = if phone { (15.0, 20.0, 15.0, 20.0) } else { (14.0, 20.0, 12.0, 16.0) };
+    let (font, small) = if phone { (TEXT_TOUCH, TEXT_TOUCH) } else { (TEXT_SM, TEXT_XS) };
     let size = if phone { ui::base::ButtonSize::Touch } else { ui::base::ButtonSize::Sm };
     let id = session_id.to_owned();
     let button = ui::base::Button::new(action)
@@ -452,8 +452,8 @@ pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, pho
                 .px(24.0)
                 .gap(4.0)
                 .items_center()
-                .child(text(title).font(sans(font, 400.0, line)).color(c.foreground))
-                .child(text(detail).font(sans(small, 400.0, small_line)).color(c.muted_foreground).wrap()),
+                .child(text(title).font(font).color(c.foreground))
+                .child(text(detail).font(small).color(c.muted_foreground).wrap()),
         )
         .child(button)
 }

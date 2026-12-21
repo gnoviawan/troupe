@@ -9,7 +9,7 @@ use rune::{Color, El, Key, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 use ui::markdown::Hooks;
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant, IconActionButton, IconActionSize};
 
 use crate::State;
@@ -45,10 +45,10 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     let mut meta = row().items_center().gap(4.0).min_w(0.0).grow(1.0).help(notes::note_kind_label(note));
     if let Some(author) = note.source_author.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
         meta = meta
-            .child(text(author.to_owned()).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
-            .child(text("·").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).a11y_hidden());
+            .child(text(author.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+            .child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden());
     }
-    meta = meta.child(text(relative).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line());
+    meta = meta.child(text(relative).font(TEXT_XS).color(c.muted_foreground).single_line());
     // The card's actions: hidden until the card is hovered or holds focus, and always shown on a
     // touch screen (`NoteCard`'s `opacity-0 … pointer-coarse:opacity-100`). Editing hides them.
     let mut actions = row().key(format!("note-actions-{id}")).gap(if phone { 12.0 } else { 2.0 }).items_center();
@@ -103,7 +103,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
             .border_sides([0.0, 0.0, 0.0, 2.0], ink)
             .child(
                 text(excerpt)
-                    .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 18.0))
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS_RELAXED })
                     .color(c.foreground)
                     .wrap()
                     .selectable(true),
@@ -118,7 +118,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         } else if matches!(source, notes::NoteSource::Gone) {
             well = well.child(
                 text("The message this came from was deleted or compacted")
-                    .font(sans(11.0, 400.0, 15.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground)
                     .wrap(),
             );
@@ -130,7 +130,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         let edit = s.session.chat.notes.edits.get(&note.id).cloned().unwrap_or_else(|| rune::TextEdit::new(&note.comment));
         let (edit_chat, edit_id, cancel_id) = (chat.to_owned(), id.clone(), id.clone());
         let seed = note.comment.clone();
-        let field = text_input(&edit, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
+        let field = text_input(&edit, if phone { TEXT_BASE } else { TEXT_SM })
             .key(format!("note-edit-{id}"))
             .label(if note.kind == NoteKind::Excerpt { "Your note on this excerpt" } else { "Note" })
             .placeholder(edit_placeholder(note.kind), c.muted_foreground)
@@ -170,7 +170,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
     } else if note.kind == NoteKind::Freeform {
         body = body.child(
             text("Empty note")
-                .font(sans(12.0, 400.0, 17.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -181,7 +181,7 @@ fn note_card(s: &State, t: &'static Tokens, chat: &str, note: &ThreadNote, phone
         .w_full()
         .gap(8.0)
         .padding(10.0)
-        .radius(10.0)
+        .radius(12.0)
         .fill(c.card)
         .border(1.0, c.border);
     // The hover group its actions read (`group-hover/card`).
@@ -211,7 +211,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
     let c = &t.colors;
     let chat_edit = chat.to_owned();
     let chat_key = chat.to_owned();
-    let input = text_input(draft, sans(if phone { 15.0 } else { 13.0 }, 400.0, 19.0))
+    let input = text_input(draft, if phone { TEXT_BASE } else { TEXT_SM })
         .key(format!("note-quick-add-{chat}"))
         .label("Add a note")
         .placeholder("Add a note…", c.muted_foreground)
@@ -246,7 +246,7 @@ fn quick_add_field(t: &'static Tokens, chat: &str, draft: &rune::TextEdit, phone
                     s.session.chat.notes.draft_mut(&check_chat).insert("- [ ] ");
                 }),
         )
-        .child(text("↵").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pb(5.0).a11y_hidden())
+        .child(text("↵").font(TEXT_XS).color(c.muted_foreground).pb(5.0).a11y_hidden())
 }
 
 /// The panel body for `chat`; `None` is the no-chat state. The side panel frame supplies the
@@ -256,7 +256,7 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
     let Some(chat) = chat else {
         return col().w_full().grow(1.0).min_h(0.0).child(
             text("Open a chat to keep notes on it.")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .padding(12.0)
                 .wrap(),
@@ -264,12 +264,12 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
     };
     if s.session.chat.notes.is_unreadable(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
-            text("Couldn't load notes").font(sans(13.0, 500.0, 18.0)).color(c.foreground),
+            text("Couldn't load notes").font(TEXT_XS_MEDIUM).color(c.foreground),
         );
     }
     if s.session.chat.notes.is_loading(chat) {
         return col().w_full().grow(1.0).min_h(0.0).center().child(
-            text("Loading notes…").font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground),
+            text("Loading notes…").font(TEXT_XS).color(c.muted_foreground),
         );
     }
     let notes = s.notes_of(chat);
@@ -301,8 +301,8 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
                 .px(16.0)
                 .py(32.0)
                 // Nothing drags onto the phone's Notes sheet, so it names only the button.
-                .child(text(if phone { "No notes yet" } else { "Drop a selection here" }).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(text(if phone { "Select chat text and tap Save to Notes" } else { "or select chat text and click Save to Notes" }).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap().center()),
+                .child(text(if phone { "No notes yet" } else { "Drop a selection here" }).font(TEXT_XS_MEDIUM).color(c.foreground))
+                .child(text(if phone { "Select chat text and tap Save to Notes" } else { "or select chat text and click Save to Notes" }).font(TEXT_XS).color(c.muted_foreground).wrap().center()),
         );
     } else {
         for (n, note) in notes.iter().enumerate() {
@@ -354,14 +354,15 @@ fn note_markdown(t: &'static Tokens, chat: &str, id: &str, source: &str, phone: 
 /// whole row toggles, and grows to a 44px target on the phone.
 fn check_row(t: &'static Tokens, chat: &str, id: &str, item: CheckItem, phone: bool) -> El {
     let c = &t.colors;
-    let mut mark = row().size(13.0, 13.0).mt(3.5).radius(3.0).center();
+    // Centred on the first line: 20 px on a desktop pointer, 24 on the phone floor.
+    let mut mark = row().size(13.0, 13.0).mt(if phone { 5.5 } else { 3.5 }).radius(4.0).center();
     mark = if item.checked {
         mark.fill(c.primary_fill).border(0.5, c.primary_fill).child(rune::icon(&i::CHECK, 10.0).color(c.primary_foreground).a11y_hidden())
     } else {
         mark.fill(c.background).border(0.5, c.field_border)
     };
     let len = item.text.len();
-    let mut words = text(item.text).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap().min_w(0.0).grow(1.0);
+    let mut words = text(item.text).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap().min_w(0.0).grow(1.0);
     if item.checked {
         words = words.color(c.muted_foreground).strike(0, len, Some(c.muted_foreground));
     }

@@ -7,7 +7,7 @@ use model::settings::project::{self, NO_SHELL};
 use rune::{El, TextEdit, col, icon, row, text, text_input};
 use theme::Tokens;
 use ui::settings::{Tone, card, described, empty_state, group, setting, setting_stacked, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_XS, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -34,9 +34,9 @@ pub(crate) fn field(t: &Tokens, edit: &TextEdit, label: String, placeholder: &st
     let c = &t.colors;
     let font = match (code, coarse) {
         (true, true) => mono(16.0, 400.0, 24.0),
-        (true, false) => mono(12.0, 400.0, 16.0),
-        (false, true) => sans(16.0, 400.0, 24.0),
-        (false, false) => sans(12.0, 400.0, 16.0),
+        (true, false) => MONO_XS,
+        (false, true) => TEXT_BASE,
+        (false, false) => TEXT_XS,
     };
     text_input(edit, font)
         .single_line()
@@ -65,10 +65,9 @@ fn general(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let root = sized(field(t, &ui.path, "Root directory".into(), "", true, phone).key("project-root-directory").on_edit_menu(|s: &mut State| &mut s.session.project_ui.path));
     let browse = Button::new("Browse")
         .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Sm)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .build(t)
         .key("browse")
-        .h(if phone { 44.0 } else { 32.0 })
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.browse_folder(crate::new_project::PickFor::ProjectSettings, tx));
     let colours = crate::settings_pages::swatches(t, "Project color", &ui.color, phone, |s, colour| s.session.project_ui.color = colour.to_owned());
     vec![described(
@@ -119,7 +118,7 @@ fn remove_button(t: &Tokens, label: String, phone: bool) -> El {
 }
 
 fn small(t: &'static Tokens, label: &str, icon_name: &str, variant: ButtonVariant, key: &str) -> El {
-    Button::new(label.to_owned()).variant(variant).size(ButtonSize::Sm).icon(glyph(icon_name)).build(t).key(key.to_owned()).h(32.0)
+    Button::new(label.to_owned()).variant(variant).size(ButtonSize::Sm).icon(glyph(icon_name)).build(t).key(key.to_owned())
 }
 
 fn env_vars(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
@@ -197,7 +196,6 @@ fn symlinks(s: &State, t: &'static Tokens) -> Vec<El> {
             .disabled(ui.syncing || !can_sync)
             .build(t)
             .key("sync-gitignore")
-            .h(32.0)
             .on_press(|s: &mut State| s.sync_gitignore());
         vec![sync, small(t, "Add directory", "Plus", ButtonVariant::Default, "add-dir").on_press(|s: &mut State| s.add_symlink_dir())]
     };
@@ -248,9 +246,9 @@ pub fn footer(t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .grow(1.0)
         .child(icon(glyph("Info"), 14.0).color(c.warning).a11y_hidden())
-        .child(text("Unsaved changes").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
-    let discard = Button::new("Discard").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("discard").h(32.0).on_press(|s: &mut State| s.discard_project_settings());
-    let save = Button::new("Save changes").size(ButtonSize::Sm).build(t).key("save").h(32.0).on_press(|s: &mut State| s.save_project_settings());
+        .child(text("Unsaved changes").font(TEXT_XS).color(c.muted_foreground));
+    let discard = Button::new("Discard").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("discard").on_press(|s: &mut State| s.discard_project_settings());
+    let save = Button::new("Save changes").size(ButtonSize::Sm).build(t).key("save").on_press(|s: &mut State| s.save_project_settings());
     row()
         .key("settings-footer")
         .w_full()

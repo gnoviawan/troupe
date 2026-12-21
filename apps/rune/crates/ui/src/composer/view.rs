@@ -21,7 +21,7 @@ use super::menu::{Item, Row, Section};
 use super::{Attachment, Pill};
 use crate::overlay::{HoverCard, Menu, MenuItem, Placement};
 use crate::paint::{pad, shadows};
-use crate::type_::sans;
+use crate::type_::{TEXT_BASE, TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, sans};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 type Edit<S> = Rc<dyn for<'a> Fn(&'a mut S) -> &'a mut TextEdit>;
@@ -307,7 +307,7 @@ fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
         (Place::Chat, _, true) => (26.0, 22.75 * 6.0, chat_field_style()),
         (Place::Chat, Fold::Off, _) => (26.0, 78.0, chat_field_style()),
         (Place::Chat, _, _) => (26.0, 22.75 * 6.0, chat_field_style()),
-        (Place::Phone, ..) => (24.0, 120.0, sans(16.0, 400.0, 24.0)),
+        (Place::Phone, ..) => (24.0, 120.0, TEXT_BASE),
     };
     let (edit, change, key, paste, submit, field_width) = (
         hooks.edit.clone(),
@@ -373,7 +373,7 @@ pub fn phone_newline(k: &KeyEvent) -> bool {
 fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
     pad(row().key(format!("{key}-history")).w_full(), [10.0, 18.0, 0.0, 18.0])
         .live_region(rune::LiveRegion::Polite)
-        .child(text(format!("History {index}/{total}")).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+        .child(text(format!("History {index}/{total}")).font(TEXT_XS).color(t.colors.muted_foreground))
 }
 
 /// `ComposerSuggestionHint`: the agent's predicted next prompt over the empty field's first
@@ -409,7 +409,7 @@ fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>, text_v
     let chip = pad(row(), [0.0, 8.0, 0.0, 8.0])
         .radius(6.0)
         .border(1.0, c.border)
-        .child(text("Use").font(sans(15.0, 500.0, 24.0)).color(c.foreground));
+        .child(text("Use").font(TEXT_TOUCH_MEDIUM).color(c.foreground));
     let use_button = row()
         .key(format!("{}-suggestion-use", spec.key))
         .min_h(44.0)
@@ -433,10 +433,9 @@ fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hook
         let cancel = hooks.cancel.clone();
         return Button::icon_only(&i::SQUARE, "Cancel turn", ButtonSize::IconSm)
             .variant(ButtonVariant::Composer)
+            .side(size)
             .build(t)
             .key(key)
-            .w(size)
-            .h(size)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| cancel(s, tx));
     }
     let send = hooks.send.clone();
@@ -444,50 +443,33 @@ fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hook
     Button::icon_only(&i::ARROW_UP, label, ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
         .disabled(!can_send)
+        .side(size)
         .build(t)
         .key(key)
-        .w(size)
-        .h(size)
         .on_press(move |s: &mut S, tx: &mut rune::Tx| send(s, tx))
 }
 
 fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
+    // `text-muted-foreground hover:text-foreground` on the ghost's wash. Not `disabled`: a closed
+    // session keeps the button (and its menu's attach rows) and only drops it from the tab order.
+    let add = |side: f32, glyph: f32| {
+        Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
+            .variant(ButtonVariant::Ghost)
+            .side(side)
+            .glyph(glyph)
+            .rest_ink(c.muted_foreground)
+            .build(t)
+            .key(format!("{}-add", spec.key))
+            .focusable(!spec.disabled)
+    };
     if spec.place == Place::Phone {
         // Composer V2 phone (Paper "2.6b"): a 36-point ghost button with a 20-point glyph.
         let sheet = hooks.add_sheet.clone();
-        return row()
-            .key(format!("{}-add", spec.key))
-            .w(36.0)
-            .h(36.0)
-            .center()
-            .radius(10.0)
-            .role("button")
-            .label("Add to chat")
-            .focusable(!spec.disabled)
-            // The ghost button's wash (`secondary` is the card's own fill in dark themes): one on
-            // hover, a second stacked under a press.
-            .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
-            .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-            .hover_group()
-            .child(icon(&i::PLUS, 20.0).color(c.muted_foreground).group_color(c.foreground))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
+        return add(36.0, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     let open = hooks.add_menu.clone();
-    let trigger = row()
-        .key(format!("{}-add", spec.key))
-        .w(32.0)
-        .h(32.0)
-        .center()
-        .radius(8.0)
-        .role("button")
-        .label("Add to chat")
-        .focusable(!spec.disabled)
-        .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
-        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-        .hover_group()
-        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).group_color(c.foreground))
-        .on_press(move |s: &mut S| open(s, true));
+    let trigger = add(32.0, 16.0).on_press(move |s: &mut S| open(s, true));
     let pick = |id: &'static str| {
         let add = hooks.add.clone();
         move |s: &mut S, tx: &mut Tx| add(s, id, tx)
@@ -579,7 +561,7 @@ fn attachments<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, la
             .child(lead)
             .child(
                 text(name.clone())
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0))
+                    .font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM })
                     .color(c.foreground)
                     .truncate()
                     .max_w(160.0),
@@ -656,7 +638,7 @@ fn drop_overlay(t: &Tokens, key: &str, radius: f32) -> El {
         .border(2.0, c.primary.alpha(0.6))
         .fill(c.background.alpha(0.8))
         .child(icon(&i::PAPERCLIP, 16.0).color(c.foreground))
-        .child(text("Drop files to attach").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+        .child(text("Drop files to attach").font(TEXT_SM_MEDIUM).color(c.foreground))
 }
 
 fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, lit: bool, hooks: &Hooks<S>) -> El {
@@ -706,14 +688,14 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     }
     e = e.child(
         text(item.label.clone())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(if dimmed { c.muted_foreground } else { c.foreground })
             .truncate(),
     );
     if let Row::Command { hint: Some(hint), .. } = &item.row {
         e = e.child(
             text(hint.clone())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .truncate(),
         );
@@ -721,7 +703,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     if let Some(d) = &item.description {
         e = e.child(
             text(d.clone())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .truncate()
                 .shrink()
@@ -734,7 +716,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
         e = e.child(
             text(format!("{} · {}", chat.agent.as_deref().unwrap_or("Agent"), chat.age))
                 .key(format!("{key}-row-{n}-meta"))
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     }
@@ -761,13 +743,13 @@ fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hook
         let mut group = col().key(format!("{key}-section-{s}")).w_full();
         if let Some(h) = &section.heading {
             group = group.child(pad(
-                text(h.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground),
+                text(h.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground),
                 [8.0, 8.0, 4.0, 8.0],
             ));
         }
         if let Some(notice) = &section.notice {
             group = group.child(pad(
-                text(notice.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                text(notice.clone()).font(TEXT_XS).color(c.muted_foreground),
                 [6.0, 8.0, 6.0, 8.0],
             ));
         }
@@ -779,7 +761,7 @@ fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hook
     }
     if n == 0 && menu.sections.iter().all(|s| s.notice.is_none()) {
         list = list.child(pad(
-            text(menu.empty).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+            text(menu.empty).font(TEXT_XS).color(c.muted_foreground),
             [6.0, 8.0, 6.0, 8.0],
         ));
     }
@@ -800,10 +782,10 @@ fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hook
                 .role("button")
                 .label("Back")
                 .child(icon(&i::CHEVRON_LEFT, 12.0).color(c.foreground))
-                .child(text(title.clone()).font(sans(12.0, 600.0, 16.0)).color(c.foreground))
+                .child(text(title.clone()).font(TEXT_XS_SEMIBOLD).color(c.foreground))
                 .child(
                     text(menu.crumb.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .truncate()
                         .shrink(),
@@ -1031,7 +1013,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
 /// would.
 fn field_font(spec: &Spec) -> rune::TextStyle {
     match spec.place {
-        Place::Phone => sans(16.0, 400.0, 24.0),
+        Place::Phone => TEXT_BASE,
         _ => chat_field_style(),
     }
 }

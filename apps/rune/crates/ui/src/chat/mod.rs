@@ -100,7 +100,7 @@ use rune::{El, GrowthSpec, ScrollSpec, col, el, text};
 use theme::Tokens;
 
 use crate::markdown::Hooks;
-use crate::type_::sans;
+use crate::type_::TEXT_SM;
 pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
 
 /// `LIST_PADDING_Y_PX`: room above the first row and below the last.
@@ -880,5 +880,5 @@ fn empty<S>(t: &'static Tokens, state: &S, session_id: &str, lenses: Lenses<S>) 
         .center()
         .gap(10.0)
         .child((lenses.session_glyph)(state, t, session_id, 24.0))
-        .child(text("No messages yet").font(sans(13.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+        .child(text("No messages yet").font(TEXT_SM).color(t.colors.muted_foreground))
 }

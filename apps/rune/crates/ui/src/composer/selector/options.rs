@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::{SelectorAct, SelectorHooks};
 use crate::base::switch::{Switch, SwitchSize};
 use crate::overlay::Placement;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 
 /// A choice the agent refused (`use-option-values`' `REJECTED_TITLE`).
 const REJECTED_TITLE: &str = "Not available for this agent";
@@ -170,7 +170,7 @@ pub(super) fn option_flyout<S: 'static>(
             .focus_return(&list.back_to)
             .child(
                 text(list.title)
-                    .font(sans(14.0, 500.0, 20.0))
+                    .font(TEXT_SM_MEDIUM)
                     .color(c.popover_foreground)
                     .single_line()
                     .truncate()
@@ -203,7 +203,7 @@ pub(super) fn option_flyout<S: 'static>(
             .key(format!("{}-surface", list.key))
             .min_w(180.0)
             .max_w(256.0)
-            .radius(10.0)
+            .radius(12.0)
             .fill(c.popover)
             .border(0.5, c.popover_edge)
             .focus_return(&list.back_to)
@@ -272,7 +272,7 @@ fn choice_list<S: 'static>(
                 let mut group = (sections.len() > 1).then(|| {
                     col().role("group").label(label.clone()).w_full().child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground)
                             .single_line()
                             .truncate()
@@ -307,7 +307,7 @@ fn choice_list<S: 'static>(
                         .disabled(disabled || choice.unavailable)
                         .child(
                             text(choice.name.clone())
-                                .font(sans(12.0, 400.0, 16.0))
+                                .font(TEXT_XS)
                                 .color(c.foreground)
                                 .single_line()
                                 .truncate()
@@ -323,7 +323,7 @@ fn choice_list<S: 'static>(
                     if choice.unavailable {
                         item = item.opacity(0.6).child(
                             text("Not available")
-                                .font(sans(10.0, 400.0, 14.0))
+                                .font(TEXT_XS)
                                 .color(c.muted_foreground),
                         );
                     } else if !disabled {
@@ -389,7 +389,7 @@ fn choice_list<S: 'static>(
                     .disabled(disabled)
                     .child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.foreground)
                             .single_line()
                             .truncate()
@@ -500,7 +500,7 @@ pub(super) fn session_options<S: 'static>(
                     .hover(c.foreground.alpha(0.06))
                     .child(
                         text(label.clone())
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.foreground)
                             .grow(1.0)
                             .min_w(0.0),
@@ -555,14 +555,14 @@ pub(super) fn session_options<S: 'static>(
                             .min_w(0.0)
                             .child(
                                 text(format!("{label} · "))
-                                    .font(sans(12.0, 400.0, 16.0))
+                                    .font(TEXT_XS)
                                     .color(c.muted_foreground)
                                     .single_line()
                                     .a11y_hidden(),
                             )
                             .child(
                                 text(current_name)
-                                    .font(sans(12.0, 400.0, 16.0))
+                                    .font(TEXT_XS)
                                     .color(c.foreground)
                                     .single_line()
                                     .truncate()

@@ -14,13 +14,13 @@
 
 use model::acp::types::PlanEntry;
 use model::acp::{is_new_plan_list, plan_entry_keys};
-use rune::{Anim, Beat, Curve, El, Easing, Sequence, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
+use rune::{Anim, Beat, El, Easing, Sequence, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
 use super::{Lenses, Reader};
-use crate::type_::{MICRO, sans};
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 
 /// `CHAT_SPRING_SOFT`: stiffness 420, damping 38, mass 0.9.
 ///
@@ -75,8 +75,7 @@ pub fn status_pop(still: bool) -> Option<Sequence> {
 /// open or the close duration. The press that toggles a disclosure moves its layout on it.
 pub fn disclosure_curve(t: &Tokens, opening: bool) -> Anim {
     let ms = if opening { t.numbers.acc_expand } else { t.numbers.acc_collapse };
-    let [x1, y1, x2, y2] = t.easings.acc_ease;
-    Anim::new(Curve::tween((ms / 1000.0).max(0.0), Easing::cubic(x1, y1, x2, y2)))
+    Anim::new(crate::motion::tween(ms, t.easings.acc_ease))
 }
 
 /// A press that opens (`opening`) or shuts a disclosure: its layout glides on
@@ -178,14 +177,14 @@ fn priority_badge(t: &Tokens, priority: Option<&str>) -> El {
         Some("medium") => ("Medium", c.secondary, c.muted_foreground),
         _ => ("Low", c.secondary, c.muted_foreground),
     };
-    row().px(4.0).py(1.0).radius(4.0).fill(fill).child(text(label).font(sans(MICRO, 500.0, 18.0)).color(ink))
+    row().px(4.0).py(1.0).radius(4.0).fill(fill).child(text(label).font(TEXT_XS_MEDIUM).color(ink))
 }
 
 fn entry_label(t: &Tokens, e: &PlanEntry, key: &str, still: bool) -> Vec<El> {
     let c = &t.colors;
     let status = e.text("status");
     let done = status == Some("completed");
-    let mut words = text(e.content().to_owned()).font(sans(12.0, 400.0, 16.0)).color(if done { c.muted_foreground } else { c.foreground }).wrap().min_w(0.0).grow(1.0);
+    let mut words = text(e.content().to_owned()).font(TEXT_XS).color(if done { c.muted_foreground } else { c.foreground }).wrap().min_w(0.0).grow(1.0);
     if done {
         words = words.strike(0, e.content().len(), Some(c.muted_foreground));
     }
@@ -205,7 +204,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
         label.push_str(&if running == 1 { ", task in progress".to_owned() } else { format!(", {running} tasks in progress") });
     }
     let ink = c.muted_foreground;
-    let bold = sans(MICRO, 600.0, 18.0);
+    let bold = TEXT_XS_SEMIBOLD;
     let mut bar = row()
         .key(format!("plan-toggle-{session}"))
         .role("button")
@@ -282,7 +281,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
             if open {
                 item = item.child(
                     text(more.to_owned())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap()
                         .pl(32.0)

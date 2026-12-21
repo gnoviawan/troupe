@@ -9,7 +9,7 @@ use theme::Tokens;
 use super::Editors;
 use super::view::{Get, Lens};
 use crate::overlay::{Menu, MenuItem, Placement};
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 const LEVELS: [u8; 6] = [1, 2, 3, 4, 5, 6];
 
@@ -56,7 +56,7 @@ fn track<S: 'static>(t: &Tokens, lens: Lens<S>, path: &str, depth: u8) -> El {
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .on_press(move |s: &mut S| lens(s).set_toc_depth(level))
-            .child(text(format!("H{level}")).font(sans(12.0, 500.0, 16.0)).color(ink));
+            .child(text(format!("H{level}")).font(TEXT_XS_MEDIUM).color(ink));
         if active {
             seg = seg.fill(c.foreground.alpha(0.1));
         }
@@ -86,7 +86,7 @@ pub fn layer<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, 
         .px(8.0)
         .pt(6.0)
         .pb(6.0)
-        .child(text("Show headings down to").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text("Show headings down to").font(TEXT_XS).color(c.muted_foreground));
     let mut menu = Menu::new(menu_key(path))
         .name("Outline depth")
         .width(224.0)

@@ -266,7 +266,8 @@ fn lists(s: &State, t: &'static Tokens, collapsed: bool, still: bool, add: Optio
             .mx(-4.0)
             .px(4.0)
             .gap(1.0)
-            .radius(10.0)
+            // Concentric with the 8 px rows inside its 4 px inset.
+            .radius(12.0)
             .child(group_row(s, t, group, folded, hits.is_some()));
         if !folded {
             block = block.pb(4.0).fill(t.colors.row_hover);

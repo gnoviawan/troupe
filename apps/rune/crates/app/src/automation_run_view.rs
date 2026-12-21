@@ -11,7 +11,7 @@ use rune::{El, Tx, col, el, row, text};
 use theme::Tokens;
 use troupe_flow::canvas::{Canvas, FlowEvent, FlowState, Selection};
 use ui::automations::{glyph, step_glyph, tone};
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -75,7 +75,7 @@ pub(crate) fn run_view(s: &State, t: &'static Tokens, run: &Run, phone: bool) ->
         )
         .child(
             titles
-                .child(text(label).font(sans(14.0, 500.0, 20.0)).color(tone(t, tn)))
+                .child(text(label).font(TEXT_SM_MEDIUM).color(tone(t, tn)))
                 .child(
                     text(meta)
                         .font(TEXT_XS)
@@ -255,7 +255,7 @@ fn step_list(
                 .items_center()
                 .child(
                     text("Steps")
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.muted_foreground)
                         .px(8.0)
                         .grow(1.0),
@@ -285,6 +285,7 @@ fn step_list(
             .items_center()
             .fill(if selected { c.muted } else { c.background })
             .hover(c.foreground.alpha(0.03))
+            .press(c.foreground.alpha(0.06))
             .child(if loading {
                 el().size(16.0, 16.0)
             } else {
@@ -306,9 +307,10 @@ fn step_list(
             line = line.child(
                 row()
                     .px(6.0)
+                    .py(2.0)
                     .radius(10.0)
                     .border(1.0, c.border)
-                    .child(text(chip).font(sans(12.0, 500.0, 20.0)).color(c.foreground)),
+                    .child(text(chip).font(TEXT_XS_MEDIUM).color(c.foreground)),
             );
         }
         line.child(el().grow(1.0))

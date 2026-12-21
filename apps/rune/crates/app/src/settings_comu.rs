@@ -9,7 +9,7 @@ use rune::{El, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::settings::{card, described, notice};
-use ui::type_::mono;
+use ui::type_::{MONO_XS, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -162,7 +162,7 @@ fn allowed_apps(
         .iter()
         .map(|app| Entry {
             key: app.clone(),
-            words: text(app.clone()).font(if phone { mono(15.0, 400.0, 20.0) } else { mono(12.0, 400.0, 16.0) }).color(c.foreground).single_line().truncate(),
+            words: text(app.clone()).font(if phone { mono(15.0, 400.0, 24.0) } else { MONO_XS }).color(c.foreground).single_line().truncate(),
             remove_label: format!("Remove {app}"),
             remove: json!({ "op": "remove_app", "app": app }),
         })

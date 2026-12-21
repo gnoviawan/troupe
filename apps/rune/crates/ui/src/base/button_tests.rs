@@ -101,3 +101,35 @@ fn icon_lg_is_44() {
     let r = info(&run(|| Button::icon_only(theme::icons::named("X").expect("bundled icon"), "Close", ButtonSize::IconLg))).rect;
     assert_eq!((r[2], r[3]), (44.0, 44.0));
 }
+
+#[test]
+fn round_draws_a_circle_for_an_icon_size() {
+    let b = info(&run(|| Button::icon_only(theme::icons::named("X").expect("bundled icon"), "Close", ButtonSize::Icon).round()));
+    assert_eq!(b.radius, b.rect[3] / 2.0);
+}
+
+/// A long label beside a trailing chevron is cut with "…": the button keeps its width and the
+/// chevron stays inside it.
+#[test]
+fn a_trailing_element_stays_inside_and_the_label_gives_way() {
+    fn view(_: &S, _: &mut Cx<S>) -> El {
+        let t = theme::tokens("termul", true);
+        let chevron = rune::icon(theme::icons::named("ChevronDown").expect("bundled icon"), 14.0).key("chev");
+        row().padding(40.0).child(
+            row().w(160.0).child(
+                Button::new("feature/a-very-long-branch-name-that-overflows")
+                    .variant(ButtonVariant::Secondary)
+                    .trailing(chevron)
+                    .build(t)
+                    .key("b")
+                    .max_w(160.0),
+            ),
+        )
+    }
+    let mut rt = Runtime::new(S { presses: 0, build: || Button::new("") }, view, (400.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let b = info(&rt);
+    let chev = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("chev")).expect("chevron");
+    assert!(b.rect[2] <= 160.0, "the button keeps to its room: {:?}", b.rect);
+    assert!(chev.rect[0] + chev.rect[2] <= b.rect[0] + b.rect[2], "the chevron stays inside: {:?} in {:?}", chev.rect, b.rect);
+}

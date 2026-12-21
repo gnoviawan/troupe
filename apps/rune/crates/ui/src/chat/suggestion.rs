@@ -7,7 +7,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::base::{READ_ONLY_SERVER_REASON, write_gate};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_SEMIBOLD, TEXT_XS, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// The card's handlers, each given the chat's session id.
@@ -23,7 +23,7 @@ pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: 
     let c = &t.colors;
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     // Phone text is 15px at least; desktop keeps React's text-xs.
-    let body = if phone { 15.0 } else { 12.0 };
+    let (title, body, note) = if phone { (TEXT_TOUCH_SEMIBOLD, TEXT_TOUCH, TEXT_TOUCH) } else { (TEXT_XS_SEMIBOLD, TEXT_XS_RELAXED, TEXT_XS) };
     let button = |label: &str, variant: ButtonVariant, key: &str, disabled: bool, on: fn(&mut S, String)| {
         let id = session_id.to_owned();
         Button::new(label).variant(variant).size(size).disabled(disabled).build(t).key(format!("automation-suggestion-{key}-{session_id}")).on_press(move |s: &mut S| on(s, id.clone()))
@@ -37,8 +37,8 @@ pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: 
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text("This looks repeatable").font(sans(body, 600.0, 20.0)).color(c.foreground))
-                .child(text(copy.to_owned()).font(sans(body, 400.0, 19.5)).color(c.muted_foreground).wrap_anywhere().mt(2.0)),
+                .child(text("This looks repeatable").font(title).color(c.foreground))
+                .child(text(copy.to_owned()).font(body).color(c.muted_foreground).wrap_anywhere().mt(2.0)),
         );
     let actions = row()
         .w_full()
@@ -62,7 +62,7 @@ pub fn card<S: 'static>(t: &'static Tokens, session_id: &str, copy: &str, busy: 
         .child(head)
         .child(actions);
     if gated {
-        card = card.child(text(READ_ONLY_SERVER_REASON).font(sans(body, 400.0, 16.0)).color(c.muted_foreground).mt(8.0));
+        card = card.child(text(READ_ONLY_SERVER_REASON).font(note).color(c.muted_foreground).mt(8.0));
     }
     crate::paint::shadows(card, &t.shadows.elevation_xs)
 }

@@ -11,7 +11,7 @@ use model::automations::routes::Call;
 use model::automations::suggestions::{open, parse_list};
 use rune::{El, col, text};
 use theme::Tokens;
-use ui::type_::{MICRO, sans};
+use ui::type_::{LABEL_SECTION, MICRO};
 
 use crate::State;
 use crate::automations::{AutoFetch, Query, message};
@@ -167,7 +167,7 @@ pub fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
         later: |s: &mut State, fp| s.panel_suggestion_later(&fp),
         dismiss: |s: &mut State, fp| s.panel_suggestion_dismiss(&fp),
     };
-    let heading = text("SUGGESTED").font(sans(MICRO, 500.0, 18.0).tracking(0.025 * MICRO)).color(c.muted_foreground).px(4.0);
+    let heading = text("SUGGESTED").font(LABEL_SECTION.tracking(0.025 * MICRO)).color(c.muted_foreground).px(4.0);
     let mut section = col().key("automation-suggested").role("region").label("Suggested").w_full().padding(8.0).gap(8.0).child(heading);
     for suggestion in open {
         let copy = model::automation_suggestion::copy(suggestion);

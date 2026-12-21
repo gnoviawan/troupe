@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::ToastKind;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -178,7 +178,7 @@ impl State {
 }
 
 fn small(t: &Tokens, words: String, key: &str) -> El {
-    text(words).key(key.to_owned()).font(sans(11.0, 400.0, 15.0)).color(t.colors.muted_foreground)
+    text(words).key(key.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground)
 }
 
 /// `CompactUsage`: the most used window's label, percent and bar, or why there is none.
@@ -196,7 +196,7 @@ fn compact_usage(t: &Tokens, usage: Option<&Value>, signed_out: bool) -> El {
     };
     let Some((label, percent, tone)) = window else {
         let color = if signed_out { c.warning } else { c.muted_foreground };
-        return text(words).key("usage").font(sans(11.0, 400.0, 15.0)).color(color);
+        return text(words).key("usage").font(TEXT_XS).color(color);
     };
     let meter = model::settings::accounts::Meter { label: label.clone(), percent, resets_at: None };
     col()
@@ -207,8 +207,8 @@ fn compact_usage(t: &Tokens, usage: Option<&Value>, signed_out: bool) -> El {
         .child(
             row()
                 .gap(6.0)
-                .child(text(label).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground))
-                .child(text(format!("{}%", percent.round())).font(sans(11.0, 600.0, 15.0)).color(percent_color(t, tone))),
+                .child(text(label).font(TEXT_XS).color(c.muted_foreground))
+                .child(text(format!("{}%", percent.round())).font(TEXT_XS_SEMIBOLD).color(percent_color(t, tone))),
         )
         .child(bar(t, &meter))
 }
@@ -216,7 +216,7 @@ fn compact_usage(t: &Tokens, usage: Option<&Value>, signed_out: bool) -> El {
 /// The default pill beside a name.
 fn pill(t: &Tokens) -> El {
     let c = &t.colors;
-    text("Default").key("default-pill").font(sans(10.0, 500.0, 12.0)).color(c.secondary_foreground).px(6.0).py(2.0).radius(4.0).fill(c.muted)
+    text("Default").key("default-pill").font(TEXT_XS_MEDIUM).color(c.secondary_foreground).px(6.0).py(2.0).radius(4.0).fill(c.muted)
 }
 
 struct Option_ {
@@ -272,7 +272,7 @@ fn group_head(s: &State, t: &'static Tokens, p: Provider) -> El {
     let c = &t.colors;
     let g = s.account_group(p);
     let logo = row().size(20.0, 20.0).center().radius(6.0).fill(c.foreground.alpha(0.06)).a11y_hidden().child(crate::agent_icons::view(s, t, &provider_data(p), 14.0));
-    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().flex_wrap().child(logo).child(text(p.heading()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"));
+    let mut head = row().key("head").w_full().min_h(28.0).gap(8.0).items_center().flex_wrap().child(logo).child(text(p.heading()).font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"));
     head = head.child(rune::el().key("spacer").grow(1.0));
     if p == Provider::Claude && g.snapshot.is_some() {
         let checked = model::settings::accounts::oldest_check(g.usage.values());
@@ -288,7 +288,7 @@ fn group_head(s: &State, t: &'static Tokens, p: Provider) -> El {
 fn notice(t: &Tokens, key: &str, danger: bool, title: String, body: String, action: Option<El>) -> El {
     let c = &t.colors;
     let ink = if danger { c.destructive } else { c.warning };
-    let words = col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(text(title).font(sans(12.0, 500.0, 16.0)).color(ink)).child(text(body).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).wrap());
+    let words = col().key("words").grow(1.0).min_w(0.0).gap(2.0).child(text(title).font(TEXT_XS_MEDIUM).color(ink)).child(text(body).font(TEXT_XS).color(c.muted_foreground).wrap());
     let mut el = row()
         .key(key.to_owned())
         .role("status")
@@ -331,7 +331,7 @@ fn claude_group(s: &State, t: &'static Tokens, phone: bool) -> El {
     let Some(snapshot) = g.snapshot.as_ref().filter(|_| g.error.is_none()) else {
         let why = g.error.as_ref().map_or_else(|| ".".to_owned(), |e| format!(": {e}"));
         let retry = Button::new("Try again").variant(ButtonVariant::Outline).size(ButtonSize::Xs).build(t).key("retry").on_press(move |s: &mut State| s.accounts_reload(p));
-        return out.child(row().key("failed").w_full().py(8.0).gap(12.0).items_center().child(text(format!("Claude accounts are not available right now{why}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0).min_w(0.0).wrap()).child(retry));
+        return out.child(row().key("failed").w_full().py(8.0).gap(12.0).items_center().child(text(format!("Claude accounts are not available right now{why}")).font(TEXT_XS).color(c.muted_foreground).grow(1.0).min_w(0.0).wrap()).child(retry));
     };
     let usage = s.usage_of(p);
     let value = s.project_account_value(p);
@@ -351,8 +351,8 @@ fn claude_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             selected: value.is_none(),
             disabled: !follow_ready,
             leading,
-            title: text("Follow default").font(sans(12.0, 500.0, 16.0)).color(c.foreground),
-            sub: text(rules::follow_default_sub(p, snapshot, &usage)).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0),
+            title: text("Follow default").font(TEXT_XS_MEDIUM).color(c.foreground),
+            sub: text(rules::follow_default_sub(p, snapshot, &usage)).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0),
             trailing: default_usage,
         },
         phone,
@@ -364,11 +364,11 @@ fn claude_group(s: &State, t: &'static Tokens, phone: bool) -> El {
         let name = a["name"].as_str().unwrap_or_default().to_owned();
         let u = usage(&id);
         let (tone, words) = rules::claude_option(a, u.as_ref());
-        let mut title = row().gap(6.0).min_w(0.0).items_center().child(text(name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+        let mut title = row().gap(6.0).min_w(0.0).items_center().child(text(name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
         if id == default_id && model::settings::accounts::shows_default_pill(&name) {
             title = title.child(pill(t));
         }
-        let sub = row().gap(6.0).min_w(0.0).items_center().child(dot(t, tone)).child(text(words).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        let sub = row().gap(6.0).min_w(0.0).items_center().child(dot(t, tone)).child(text(words).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
         let ready = Readiness::of(a, u.as_ref()) == Readiness::Ready;
         let choice = id.clone();
         option(
@@ -415,7 +415,7 @@ fn claude_group(s: &State, t: &'static Tokens, phone: bool) -> El {
             .gap(6.0)
             .items_center()
             .child(rune::icon(glyph("Info"), 12.0).color(c.muted_foreground).a11y_hidden())
-            .child(text("Claude Agent chats here use this account. Open chats restart on it when you save.").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).wrap()),
+            .child(text("Claude Agent chats here use this account. Open chats restart on it when you save.").font(TEXT_XS).color(c.muted_foreground).wrap()),
     )
 }
 
@@ -424,16 +424,16 @@ fn other_group(s: &State, t: &'static Tokens, p: Provider, phone: bool) -> El {
     let g = s.account_group(p);
     let out = col().key(format!("{}-project-accounts", p.id())).role("group").label(p.heading()).w_full().gap(12.0).items_stretch().child(group_head(s, t, p));
     if g.loading {
-        return out.child(text(format!("Loading {} accounts…", p.name())).key("loading").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).py(12.0));
+        return out.child(text(format!("Loading {} accounts…", p.name())).key("loading").font(TEXT_XS).color(c.muted_foreground).py(12.0));
     }
     let Some(snapshot) = g.snapshot.as_ref().filter(|_| g.error.is_none()) else {
         let words = g.error.clone().unwrap_or_else(|| format!("{} accounts are not available right now.", p.name()));
-        return out.child(text(words).key("failed").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).py(12.0).wrap());
+        return out.child(text(words).key("failed").font(TEXT_XS).color(c.muted_foreground).py(12.0).wrap());
     };
     let usage = s.usage_of(p);
     let value = s.project_account_value(p);
     let row_for = |key: String, name: &str, sub: String, selected: bool, disabled: bool, badge: bool, choice: Option<String>, sign_in: Option<Target>| {
-        let mut title = row().gap(6.0).min_w(0.0).items_center().child(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+        let mut title = row().gap(6.0).min_w(0.0).items_center().child(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
         if badge && model::settings::accounts::shows_default_pill(name) {
             title = title.child(pill(t));
         }
@@ -445,7 +445,7 @@ fn other_group(s: &State, t: &'static Tokens, p: Provider, phone: bool) -> El {
                 disabled,
                 leading: avatar(t, name),
                 title,
-                sub: text(sub).font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0),
+                sub: text(sub).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0),
                 trailing: None,
             },
             phone,
@@ -480,7 +480,7 @@ fn other_group(s: &State, t: &'static Tokens, p: Provider, phone: bool) -> El {
 /// The page: Claude Code, Codex and Antigravity, then the note about other providers.
 pub fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
-    let note = text("Other providers get their own group here when they support accounts.").key("other-providers").font(sans(11.0, 400.0, 15.0)).color(c.muted_foreground).mt(8.0).wrap();
+    let note = text("Other providers get their own group here when they support accounts.").key("other-providers").font(TEXT_XS).color(c.muted_foreground).mt(8.0).wrap();
     crate::settings_accounts_dialogs::dialogs(s, t, layer);
     vec![claude_group(s, t, phone), other_group(s, t, Provider::Codex, phone), other_group(s, t, Provider::Antigravity, phone), note]
 }

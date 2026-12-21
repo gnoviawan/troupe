@@ -17,7 +17,7 @@ use super::Lenses;
 use super::approvals::{minimized_bar, option_label, resume_button, row_key, window_button};
 use super::elicitation::{Field, Form, Hooks};
 use crate::paint::shadows;
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE};
 use crate::{Button, ButtonSize, ButtonVariant, kbd};
 
 const CUSTOM_SUFFIX: &str = "_custom";
@@ -363,7 +363,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             .gap(8.0)
             .items_center()
             .child(icon(&i::MESSAGE_QUESTION, 14.0).color(c.muted_foreground))
-            .child(text(if total > 1 { "Agent questions" } else { "Agent question" }).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+            .child(text(if total > 1 { "Agent questions" } else { "Agent question" }).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
     };
     if form.minimized {
         let (h, rid) = (cx.hooks, cx.id.clone());
@@ -414,7 +414,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
                         .min_w(36.0)
                         .justify_center()
                         .label(format!("Question {} of {total}", index + 1))
-                        .child(text(format!("{} / {total}", index + 1)).font(mono(MICRO, 400.0, 16.0)).color(c.muted_foreground)),
+                        .child(text(format!("{} / {total}", index + 1)).font(MONO_XS).color(c.muted_foreground)),
                 )
                 .child(go((index + 1).min(total - 1), &i::CHEVRON_RIGHT, "Next question", "next", index + 1 >= total)),
         );
@@ -437,14 +437,14 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
 
     let mut prompt = col().w_full().gap(6.0).px(if phone { 16.0 } else { 20.0 }).pt(if phone { 12.0 } else { 14.0 }).pb(6.0);
     if title != heading {
-        prompt = prompt.child(text(title.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).wrap().a11y_hidden());
+        prompt = prompt.child(text(title.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).wrap().a11y_hidden());
     }
-    prompt = prompt.child(text(heading.clone()).key("elicitation-q-heading").font(sans(16.0, 600.0, 22.0)).color(c.foreground).wrap());
+    prompt = prompt.child(text(heading.clone()).key("elicitation-q-heading").font(TITLE).color(c.foreground).wrap());
     if let Some(note) = note {
-        prompt = prompt.child(text(note).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+        prompt = prompt.child(text(note).font(TEXT_XS).color(c.muted_foreground).wrap());
     }
     if multi {
-        prompt = prompt.child(text("Select all that apply.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        prompt = prompt.child(text("Select all that apply.").font(TEXT_XS).color(c.muted_foreground));
     }
 
     let mut rows: Vec<El> = q
@@ -455,7 +455,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             let on = picked.contains(value);
             let (words, recommended) = option_label(label);
             let ink = if !multi && typed && !on { c.muted_foreground } else { c.foreground };
-            let mut line = row().min_h(20.0).gap(8.0).items_center().child(text(words.to_owned()).font(sans(14.0, 500.0, 20.0)).color(ink).wrap());
+            let mut line = row().min_h(20.0).gap(8.0).items_center().child(text(words.to_owned()).font(TEXT_SM_MEDIUM).color(ink).wrap());
             if recommended {
                 line = line.child(
                     row()
@@ -466,14 +466,14 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
                         .radius(9999.0)
                         .fill(c.primary.alpha(0.12))
                         .child(icon(&i::SPARKLES, 10.0).color(c.primary))
-                        .child(text("Recommended").font(sans(MICRO, 500.0, 16.0)).color(c.primary)),
+                        .child(text("Recommended").font(TEXT_XS_MEDIUM).color(c.primary)),
                 );
             }
             let mut body = col().grow(1.0).min_w(0.0).child(line);
             if let Some(d) = description {
-                body = body.child(text(d.clone()).font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground).wrap().mt(2.0));
+                body = body.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).wrap().mt(2.0));
             }
-            let mark = row().size(16.0, 16.0).center().radius(if multi { 5.0 } else { 8.0 }).border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.15) });
+            let mark = row().size(16.0, 16.0).center().radius(if multi { 4.0 } else { 8.0 }).border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.15) });
             let mark = if on { mark.fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground)) } else { mark };
             let (h, rid, field, value) = (cx.hooks, cx.id.clone(), q.clone(), value.clone());
             let r = row()
@@ -504,7 +504,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         let (rid2, field) = (cx.id.clone(), q.clone());
         let submit = cx.clone();
         let last_option = q.options.len().checked_sub(1).map(|n| option_key(&q.name, n));
-        let input = rune::text_input(edit, sans(if phone { 16.0 } else { 14.0 }, 400.0, 20.0))
+        let input = rune::text_input(edit, if phone { TEXT_BASE } else { TEXT_SM })
             .key(other_key(&q.name))
             .label(format!("Other answer for {title}"))
             .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
@@ -541,7 +541,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     let body = if can_answer {
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(prompt).child(col().w_full().gap(2.0).px(8.0).py(6.0).children(rows))
     } else {
-        col().w_full().child(prompt).child(text("The agent provided no options.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).px(20.0).pb(12.0))
+        col().w_full().child(prompt).child(text("The agent provided no options.").font(TEXT_XS).color(c.muted_foreground).px(20.0).pb(12.0))
     };
 
     let mut footer = row().w_full().gap(8.0).py(10.0).pl(if phone { 12.0 } else { 20.0 }).pr(10.0).items_center().border_sides([1.0, 0.0, 0.0, 0.0], c.border);
@@ -549,7 +549,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         let count = q.options.len() + usize::from(other_ok);
         let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
         let hints = [("up+down".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")]
-            .map(|(k, w)| row().gap(6.0).items_center().child(kbd(t, k)).child(text(w).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7))));
+            .map(|(k, w)| row().gap(6.0).items_center().child(kbd(t, k)).child(text(w).font(TEXT_XS).color(c.muted_foreground.alpha(0.7))));
         footer = footer.child(row().gap(14.0).items_center().min_w(0.0).children(hints).a11y_hidden());
     }
     let last = index + 1 == total;
@@ -563,19 +563,16 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     };
     let mut right = row().gap(6.0).items_center();
     if let Some(status) = status {
-        right = right.child(text(status).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground.alpha(0.7)).mr(4.0));
+        right = right.child(text(status).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)).mr(4.0));
     }
     let skip = {
         let cx = cx.clone();
         Button::new("Skip")
             .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .ink(c.muted_foreground)
             .build(t)
             .key("elicitation-q-skip")
-            .h(if phone { 44.0 } else { 32.0 })
-            .radius(9999.0)
-            .px(12.0)
             .on_press(move |s: &mut S| cx.skip(s))
     };
     right = right.child(skip);
@@ -584,17 +581,16 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         let label = if last { submit_label(&track) } else { "Next".to_owned() };
         let cx = cx.clone();
         let primary = Button::new(label)
-            .size(ButtonSize::Sm)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
             .disabled(!answered)
             .build(t)
             .key("elicitation-q-primary")
-            .radius(8.0)
-            .h(if phone { 44.0 } else { 32.0 })
-            .pr(if phone { 14.0 } else { 6.0 })
+            // The Enter hint sits close to the trailing edge.
+            .pr(if phone { 16.0 } else { 6.0 })
             .child(if phone {
                 el()
             } else {
-                row().size(20.0, 20.0).center().radius(5.0).fill(c.primary_foreground.alpha(0.15)).child(text("↵").font(sans(MICRO, 400.0, 16.0)).color(c.primary_foreground)).a11y_hidden()
+                row().size(20.0, 20.0).center().radius(4.0).fill(c.primary_foreground.alpha(0.15)).child(text("↵").font(TEXT_XS).color(c.primary_foreground)).a11y_hidden()
             })
             .on_press(move |s: &mut S| cx.primary(s));
         right = right.child(primary);

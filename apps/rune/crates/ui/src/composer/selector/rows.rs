@@ -16,7 +16,8 @@ use super::options::{FlyoutList, edit_flyout_id, first_choice, open_choices, opt
 use super::{ContextSummaryView, SelectorAct, SelectorHooks};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::composer::controls::token_count;
-use crate::type_::sans;
+use crate::base::diff_stat_counts::tabular;
+use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::Spinner;
 
 pub(super) fn section_label(t: &Tokens, label: impl Into<String>) -> El {
@@ -28,7 +29,7 @@ pub(super) fn section_label(t: &Tokens, label: impl Into<String>) -> El {
         .items_center()
         .child(
             text(label)
-                .font(sans(11.0, 500.0, 14.0))
+                .font(LABEL_SECTION)
                 .color(t.colors.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -194,7 +195,7 @@ pub(super) fn dense_model_row<S: 'static>(
         .child(row().w(16.0).center().children(glyph))
         .child(
             text(args.name.trim().to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.foreground)
                 .single_line()
                 .truncate()
@@ -204,7 +205,7 @@ pub(super) fn dense_model_row<S: 'static>(
     if let Some(agent_name) = &args.agent_name {
         main_btn = main_btn.child(
             text(agent_name.clone())
-                .font(sans(11.0, 400.0, 14.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -317,7 +318,7 @@ pub(super) fn dense_model_row<S: 'static>(
             .transition(edit_motion(t))
             .child(
                 text(thinking.unwrap_or_else(|| "Edit".to_owned()))
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(ink)
                     .single_line(),
             )
@@ -386,7 +387,7 @@ pub(super) fn agent_row<S: 'static>(
         .child(row().w(16.0).center().child(agent_glyph(t, icons, &tab_icon_data(tab), 14.0, c.foreground.alpha(0.8))))
         .child(
             text(tab.name.clone())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.foreground)
                 .single_line()
                 .truncate()
@@ -406,7 +407,7 @@ pub(super) fn agent_row<S: 'static>(
                 .fill(c.muted)
                 .child(
                     text(badge.to_owned())
-                        .font(sans(11.0, 400.0, 14.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .single_line(),
                 ),
@@ -429,7 +430,7 @@ pub(super) fn hint_row(t: &Tokens, words: String) -> El {
         .child(icon(&i::ARROW_RIGHT_LEFT, 12.0).color(t.colors.muted_foreground).a11y_hidden())
         .child(
             text(words)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
                 .wrap()
                 .grow(1.0)
@@ -445,7 +446,7 @@ pub(super) fn list_message(t: &Tokens, title: String, detail: Option<&str>, load
     }
     lead = lead.child(
         text(title)
-            .font(sans(12.0, 400.0, 16.0))
+            .font(TEXT_XS)
             .color(c.foreground)
             .wrap(),
     );
@@ -461,7 +462,7 @@ pub(super) fn list_message(t: &Tokens, title: String, detail: Option<&str>, load
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
         box_el = box_el.child(
             text(detail.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
@@ -483,7 +484,7 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: boo
         .justify_between()
         .child(
             text("Context")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
         .child(
@@ -496,12 +497,12 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: boo
                         token_count(usage.conversation_used),
                         token_count(usage.conversation_size)
                     ))
-                    .font(sans(12.0, 400.0, 16.0).features("'tnum' 1"))
+                    .font(tabular(TEXT_XS))
                     .color(c.muted_foreground),
                 )
                 .child(
                     text(format!("· {}%", usage.percent.round() as i64))
-                        .font(sans(12.0, 500.0, 16.0).features("'tnum' 1"))
+                        .font(tabular(TEXT_XS_MEDIUM))
                         .color(c.foreground),
                 ),
         )

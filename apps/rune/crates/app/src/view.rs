@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell::{self, COLLAPSED_RAIL, PHONE_MAX_WIDTH, TOP_ROW};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_SM, TEXT_SM, mono, sans};
 
 use crate::explorer_host;
 use crate::{Edge, Route, State};
@@ -655,7 +655,7 @@ fn not_found(t: &'static Tokens, path: &str) -> El {
         )
         .child(
             text(path.to_owned())
-                .font(mono(14.0, 400.0, 20.0))
+                .font(MONO_SM)
                 .color(t.colors.muted_foreground)
                 .mb(24.0),
         )
@@ -673,7 +673,7 @@ fn not_found(t: &'static Tokens, path: &str) -> El {
 fn main_body(s: &State, t: &'static Tokens) -> El {
     let note = |line: String| {
         text(line)
-            .font(sans(13.0, 400.0, 20.0))
+            .font(TEXT_SM)
             .color(t.colors.muted_foreground)
     };
     if let Some(project) = s.active_project() {

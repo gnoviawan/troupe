@@ -153,7 +153,7 @@ pub(crate) fn project_frame(
         .gap(1.0)
         .radius(8.0)
         .fill(if lifted { t.colors.sidebar_background } else { Color::TRANSPARENT })
-        .scale(if lifted { 1.02 } else { 1.0 })
+        .scale(if lifted && !s.rail.drag.still.get() { 1.02 } else { 1.0 })
         .box_shadow(shadow(4.0, 6.0, -1.0, shadow_alpha))
         .box_shadow(shadow(2.0, 4.0, -2.0, shadow_alpha))
         .offset(0.0, project_offset(s, preview, project))

@@ -237,7 +237,11 @@ pub struct Button {
     pin: ButtonPin,
     fill: Option<Color>,
     ink: Option<Color>,
+    rest_ink: Option<Color>,
     side: Option<f32>,
+    glyph: Option<f32>,
+    trailing: Option<El>,
+    round: bool,
 }
 
 impl Button {
@@ -256,7 +260,11 @@ impl Button {
             pin: ButtonPin::None,
             fill: None,
             ink: None,
+            rest_ink: None,
             side: None,
+            glyph: None,
+            trailing: None,
+            round: false,
         }
     }
 
@@ -330,6 +338,29 @@ impl Button {
         self.side = Some(side);
         self
     }
+    /// A quieter ink at rest that still lights to the variant's hover ink (or `foreground`) under
+    /// the pointer: `text-muted-foreground hover:text-foreground`. [`Self::ink`] instead fixes the
+    /// ink in every state.
+    pub fn rest_ink(mut self, c: Color) -> Self {
+        self.rest_ink = Some(c);
+        self
+    }
+    /// The glyph's size in place of 16 (`[&_svg]:size-5`).
+    pub fn glyph(mut self, px: f32) -> Self {
+        self.glyph = Some(px);
+        self
+    }
+    /// An element after the label: a chevron, a count, a key hint. The label then shrinks and
+    /// truncates with "…" so a long value never pushes the trailing element out.
+    pub fn trailing(mut self, e: El) -> Self {
+        self.trailing = Some(e);
+        self
+    }
+    /// A full pill, or a circle for an icon size (`rounded-full`).
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
+    }
     /// `asChild` around an anchor: the same look, read as a link.
     pub fn as_link(mut self) -> Self {
         self.role = "link";
@@ -365,11 +396,16 @@ impl Button {
             look.ink = i;
             look.hover_ink = None;
         }
+        if let Some(i) = self.rest_ink {
+            look.hover_ink = Some(look.hover_ink.unwrap_or(look.ink));
+            look.ink = i;
+        }
         let (h, px, radius, size) = self.size.metrics();
         let h = match (px, self.side) {
             (None, Some(side)) => side,
             _ => h,
         };
+        let radius = if self.round { h / 2.0 } else { radius };
         let font = if size < 14.0 { TEXT_XS_MEDIUM } else { TEXT_SM_MEDIUM };
         let spinning = self.loading == Some(true);
         let has_lead = self.icon.is_some() || self.leading.is_some() || self.loading.is_some();
@@ -471,10 +507,13 @@ impl Button {
             (None, None) => {}
         }
         if let Some(i) = self.icon {
-            v = v.child(ink(icon(i, 16.0)));
+            v = v.child(ink(icon(i, self.glyph.unwrap_or(16.0))));
         }
+        let has_trailing = self.trailing.is_some();
         if self.show_label {
             let label = ink(text(self.label.clone()).font(font));
+            // Beside a trailing element the label gives way first, cut with "…".
+            let label = if has_trailing { label.shrink().truncate().min_w(0.0) } else { label };
             v = v.child(if look.hover_underline && (live || underline_at_rest) {
                 // `underline-offset-4`: a 1 px rule at the foot of the 20 px line, 4 px under the
                 // baseline, out of flow so the button keeps its size.
@@ -484,6 +523,9 @@ impl Button {
             } else {
                 label
             });
+        }
+        if let Some(trailing) = self.trailing {
+            v = v.child(trailing);
         }
         // The interactive element: the drawing itself, or the hit box around it with its focus
         // ring drawn back at the drawing's edge.

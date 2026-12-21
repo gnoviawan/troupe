@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Menu, MenuItem, ToastKind};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::worktrees::WorktreeFetch;
@@ -403,7 +403,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
     let highlight = sw.highlight.min(items.len().saturating_sub(1));
     let admitted = s.writes_admitted();
 
-    let input = text_input(&sw.query, sans(12.0, 400.0, 16.0))
+    let input = text_input(&sw.query, TEXT_XS)
         .key("worktree-switcher-search")
         .label("Search or create a worktree")
         .placeholder("Search or create a worktree…", c.muted_foreground)
@@ -443,7 +443,7 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
     if no_match {
         body = body.child(
             row().key("no-match").w_full().px(12.0).py(12.0).center().child(
-                text("No matching working copies").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground),
+                text("No matching working copies").font(TEXT_XS).color(c.muted_foreground),
             ),
         );
         if let Some((name, lit)) = create {
@@ -506,7 +506,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .child(text(r.label.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).grow(1.0).min_w(0.0).truncate());
+        .child(text(r.label.clone()).font(TEXT_XS).color(c.foreground).grow(1.0).min_w(0.0).truncate());
     if r.open_tab_count > 0 || r.running {
         let tabs = format!("{} open {}", r.open_tab_count, if r.open_tab_count == 1 { "tab" } else { "tabs" });
         let mut status = row()
@@ -518,7 +518,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
             status = status.child(el().key("live-dot").size(6.0, 6.0).radius(3.0).fill(c.primary).a11y_hidden());
         }
         if r.open_tab_count > 0 {
-            status = status.child(text(r.open_tab_count.to_string()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden());
+            status = status.child(text(r.open_tab_count.to_string()).font(TEXT_XS).color(c.muted_foreground).a11y_hidden());
         }
         option = option.child(status);
     }
@@ -530,7 +530,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
         } else if lit {
             option.fill(c.foreground.alpha(0.06))
         } else {
-            option.hover(c.foreground.alpha(0.06))
+            option.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1))
         };
         let (pick, pid) = (r.clone(), project.to_owned());
         let hover = n;
@@ -557,6 +557,7 @@ fn row_view(t: &'static Tokens, project: &str, r: &WorkspaceRow, selected: bool,
     } else {
         terminal = terminal
             .hover(c.foreground.alpha(0.03))
+            .press(c.foreground.alpha(0.06))
             .on_press(move |s: &mut State| s.switcher_terminal(&tid, &term));
         if !lit {
             terminal = terminal.group_opacity(0.0, 1.0);
@@ -598,8 +599,8 @@ fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: b
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(4.0)
-                .child(text("Create worktree").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-                .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).min_w(0.0).truncate()),
+                .child(text("Create worktree").font(TEXT_XS).color(c.muted_foreground))
+                .child(text(name.to_owned()).font(TEXT_XS).color(c.foreground).min_w(0.0).truncate()),
         );
     if lit {
         button = button.fill(c.foreground.alpha(0.06));
@@ -610,7 +611,7 @@ fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: b
         button = button.disabled(true);
     } else {
         let name = name.to_owned();
-        button = button.hover(c.foreground.alpha(0.06)).on_press(move |s: &mut State| s.switcher_create(&name));
+        button = button.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1)).on_press(move |s: &mut State| s.switcher_create(&name));
     }
     let mut out = col().key("create").w_full().pt(4.0).border_sides([0.5, 0.0, 0.0, 0.0], c.border).child(button);
     if let Some(error) = &s.session.worktrees.switcher.error {
@@ -618,7 +619,7 @@ fn create_view(s: &State, t: &'static Tokens, name: &str, lit: bool, admitted: b
             text(error.clone())
                 .key("create-error")
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .px(10.0)
                 .pt(4.0),

@@ -11,7 +11,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::Close;
-use crate::type_::sans;
+use crate::type_::TEXT_SM;
 
 /// The overlay key the viewer opens under.
 pub const LIGHTBOX: &str = "image-lightbox";
@@ -112,7 +112,7 @@ pub fn view<S: 'static>(t: &'static Tokens, lightbox: &Lightbox, picture: Option
         .h(64.0)
         .justify_center()
         .items_center()
-        .child(text(counter).font(sans(14.0, 400.0, 20.0)).color(ink.alpha(0.9)).live_region(rune::LiveRegion::Polite));
+        .child(text(counter).font(TEXT_SM).color(ink.alpha(0.9)).live_region(rune::LiveRegion::Polite));
     let step = actions.step.clone();
     let body = col()
         .key(format!("{LIGHTBOX}-dialog"))

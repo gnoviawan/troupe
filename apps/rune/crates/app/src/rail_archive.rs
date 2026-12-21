@@ -9,7 +9,7 @@ use rune::{El, PointerPress, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::shell;
-use ui::type_::sans;
+use ui::type_::{LABEL_SECTION, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 
@@ -69,13 +69,13 @@ pub fn empty_projects(t: &'static Tokens) -> El {
         .opacity(0.6)
         .child(
             text("No projects yet")
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(c.muted_foreground),
         )
         .child(el().h(4.0))
         .child(
             text("Create your first project to get started")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         )
 }
@@ -121,6 +121,7 @@ pub fn section(s: &State, t: &'static Tokens, archived: Vec<&Project>) -> El {
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
@@ -134,7 +135,7 @@ pub fn section(s: &State, t: &'static Tokens, archived: Vec<&Project>) -> El {
         )
         .child(
             text(format!("Archived ({count})"))
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.muted_foreground)
                 .group_color(c.foreground)
                 .single_line(),
@@ -177,7 +178,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         )
         .child(
             text(project.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.secondary_foreground)
                 .group_color(c.foreground)
                 .single_line()
@@ -197,6 +198,7 @@ fn archived_row(s: &State, t: &'static Tokens, project: &Project) -> El {
         .items_center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)

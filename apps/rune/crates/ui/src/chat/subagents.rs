@@ -9,7 +9,7 @@ use theme::icons as i;
 
 use super::Lenses;
 pub use super::timeline::ParentTurn;
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 
 /// `SubagentStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,7 +208,7 @@ fn status_label_word(t: &Tokens, status: Status, waiting: bool, word: bool) -> E
         return out;
     }
     let word = if waiting { "Needs input" } else { status.word() };
-    out.child(text(word).font(sans(12.0, 400.0, 16.0)).color(tone(t, status, waiting)))
+    out.child(text(word).font(TEXT_XS).color(tone(t, status, waiting)))
 }
 
 /// The agent's glyph in a 32-point (28 small) circle with the status mark.
@@ -320,7 +320,7 @@ pub fn span_ms(members: &[(&model::acp::types::Object, Status)], now: f64) -> Op
 /// `SubagentElapsed`: `42s`, `3m 05s`, `1h 02m` in the muted tabular tone.
 pub(super) fn elapsed_text(t: &Tokens, ms: Option<f64>) -> Option<El> {
     let label = super::background::elapsed(ms?);
-    Some(text(label).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).single_line().min_w(30.0))
+    Some(text(label).font(TEXT_XS).color(t.colors.muted_foreground).single_line().min_w(30.0))
 }
 
 /// `subagentType`: the role the agent names, else its stated purpose (`role ?? description`);
@@ -359,7 +359,7 @@ fn chip(t: &Tokens, label: String) -> El {
         .px(6.0)
         .radius(6.0)
         .border(1.0, c.border)
-        .child(text(label).font(sans(crate::type_::MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 /// `subagentChildCalls`: the tool calls the subagent made, in arrival order.
@@ -500,7 +500,7 @@ pub(crate) fn row_view<S: 'static>(
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(text(name.clone()).font(sans(14.0, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0));
+        .child(text(name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
     if !narrow {
         for label in chips(tool) {
             head = head.child(chip(t, label));
@@ -509,7 +509,7 @@ pub(crate) fn row_view<S: 'static>(
     let mut middle = col().grow(1.0).min_w(0.0).child(head);
     if let Some((line, destructive)) = detail(tool, st, &children) {
         let ink = if destructive { c.destructive } else { c.muted_foreground };
-        middle = middle.child(text(line).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().truncate().min_w(0.0));
+        middle = middle.child(text(line).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0));
     }
     let mut out = row()
         .key(format!("subagent-row-{id}"))
@@ -602,19 +602,19 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
                 .radius(14.0)
                 .border(1.0, c.border)
                 .fill(c.muted)
-                .child(text(format!("+{extra}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(text(format!("+{extra}")).font(TEXT_XS).color(c.muted_foreground)),
         );
     }
     let mut counts = row().gap(4.0).items_center().min_w(0.0);
     for (n, (st, part)) in count_parts(&statuses).into_iter().enumerate() {
         if n > 0 {
-            counts = counts.child(text("·").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).a11y_hidden());
+            counts = counts.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden());
         }
         let ink = match st {
             Status::Done => c.muted_foreground,
             other => tone(t, other, false),
         };
-        counts = counts.child(text(part).font(sans(12.0, 400.0, 16.0)).color(ink));
+        counts = counts.child(text(part).font(TEXT_XS).color(ink));
     }
     let members: Vec<_> = tools.iter().copied().zip(statuses.iter().copied()).collect();
     let mut header = row()
@@ -636,7 +636,7 @@ pub fn group<S: 'static>(t: &'static Tokens, state: &S, session: &str, tools: &[
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(format!("{} subagents", tools.len())).font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(text(format!("{} subagents", tools.len())).font(TEXT_SM_MEDIUM).color(c.foreground))
                 .child(counts),
         );
     if let Some(time) = elapsed_text(t, span_ms(&members, now)) {

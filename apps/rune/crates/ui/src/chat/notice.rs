@@ -8,7 +8,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 pub const RATE_LIMIT_MESSAGE: &str = "Connection was rate-limited by the agent service. Wait a moment, then retry.";
@@ -84,7 +84,7 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
         .child(row().h(20.0).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.destructive)).a11y_hidden())
         .child(
             text(words)
-                .font(sans(12.0, 400.0, 20.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .spans(vec![rune::Span::new(0, lead).color(c.foreground).weight(500.0)])
                 .wrap()
@@ -101,13 +101,11 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
                 .ink(c.muted_foreground)
                 .build(t)
                 .key(format!("{}-details", spec.key))
-                .h(28.0)
-                .px(8.0)
                 .on_press(move |s: &mut S| details(s)),
         );
     }
     if let Some(label) = spec.retry {
-        buttons = buttons.child(Button::new(label).size(ButtonSize::Xs).build(t).key(format!("{}-retry", spec.key)).px(12.0).on_press(move |s: &mut S| retry(s)));
+        buttons = buttons.child(Button::new(label).size(ButtonSize::Xs).build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s)));
     }
     buttons = buttons.child(
         Button::icon_only(&i::X, "Dismiss error", ButtonSize::IconXs)
@@ -129,7 +127,7 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
         .child(row().w_full().gap(10.0).items_center().flex_wrap().child(message).child(buttons));
     if has_details && spec.details_open {
         let mut well = col().ml(17.0).gap(4.0).px(12.0).py(10.0).radius(8.0).fill(c.background);
-        let font = mono(MICRO, 400.0, 18.0);
+        let font = MONO_XS;
         if let Some(code) = spec.code {
             well = well.child(text(format!("Code {code}")).font(font).color(c.muted_foreground));
         }

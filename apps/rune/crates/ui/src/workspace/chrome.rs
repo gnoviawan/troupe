@@ -14,7 +14,7 @@ use crate::editor::EditorSlot;
 use super::{Request, TabDrag};
 use crate::overlay::{Menu, MenuItem};
 use crate::paint::shadows;
-use crate::type_::sans;
+use crate::type_::TEXT_XS_MEDIUM;
 
 /// How far a pressed tab moves before it drags.
 use super::past_slop;
@@ -271,7 +271,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
     };
     let label_view = if let Some(rename) = renaming {
         let key = format!("tab-rename-{}", tab.id());
-        text_input(&rename.edit, sans(12.0, 500.0, 12.0))
+        text_input(&rename.edit, TEXT_XS_MEDIUM)
             .single_line()
             .align_y(rune::Align::Center)
             .key(key)
@@ -295,7 +295,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
             })
     } else {
         text(label.clone())
-            .font(sans(12.0, 500.0, 12.0))
+            .font(TEXT_XS_MEDIUM)
             .color(if active && chat.closed { c.foreground } else { ink })
             .group_color(if active && chat.closed { c.foreground } else if active { ink } else { c.foreground })
             .single_line()

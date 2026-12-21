@@ -10,7 +10,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Menu, MenuItem, Placement};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The Workspace pick (`LaunchIsolationMode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,7 +118,7 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
     let c = &t.colors;
     // `ROW_TRIGGER_CLASS` on the desktop (12/16, medium); `PHONE_CONTEXT_ROW_CLASS` on the
     // phone: 40 px with `text-sm` (15/24 under React's phone text floor) and regular weight.
-    let (h, size, line, weight, glyph) = if phone { (40.0, 15.0, 24.0, 400.0, 16.0) } else { (24.0, 12.0, 16.0, 500.0, 12.0) };
+    let (h, font, glyph) = if phone { (40.0, TEXT_TOUCH, 16.0) } else { (24.0, TEXT_XS_MEDIUM, 12.0) };
     let mut words = String::new();
     let mut spans = Vec::new();
     for (part, muted) in label {
@@ -143,7 +143,7 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
         .child(icon(lead, glyph).color(c.secondary_foreground))
         .child(
             text(words)
-                .font(sans(size, weight, line))
+                .font(font)
                 .color(c.secondary_foreground)
                 .spans(spans)
                 .single_line()
@@ -155,7 +155,7 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
 
 fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, phone: bool) -> El {
     let c = &t.colors;
-    let (h, size, line, glyph) = if phone { (40.0, 15.0, 24.0, 16.0) } else { (24.0, 12.0, 16.0, 12.0) };
+    let (h, font, glyph) = if phone { (40.0, TEXT_TOUCH, 16.0) } else { (24.0, TEXT_XS, 12.0) };
     row()
         .key(key)
         .h(h)
@@ -164,7 +164,7 @@ fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, ph
         .items_center()
         .min_w(0.0)
         .child(icon(lead, glyph).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(sans(size, 400.0, line)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(label.to_owned()).font(font).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 fn named(name: &str) -> &'static rune::Icon {
@@ -366,7 +366,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
                 out.push(
                     text("Detached HEAD - pick a base")
                         .key(format!("{key}-detached"))
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(t.colors.destructive)
                         .px(8.0)
                         .single_line()
@@ -397,7 +397,7 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWo
                 .items_center()
                 .min_w(0.0)
                 .child(icon(lead, 14.0).color(c.muted_foreground))
-                .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate())
+                .child(text(label).font(TEXT_XS).color(c.muted_foreground).truncate())
         }
         Foot::Quick | Foot::Launcher { workspace: None, .. } => row().key("worktree").h(28.0),
         Foot::Launcher { branch, workspace: Some(w) } => row()

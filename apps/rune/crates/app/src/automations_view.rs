@@ -11,7 +11,7 @@ use theme::Tokens;
 use troupe_flow::canvas::{Canvas, FlowEvent, FlowState};
 use ui::automations::{glyph, state_pill, tone};
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::State;
@@ -100,10 +100,10 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
                 .child(
                     Button::new("Automations")
                         .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Touch)
                         .icon(glyph("ArrowLeft"))
                         .build(t)
                         .key("automations-back")
-                        .h(44.0)
                         .on_press(|s: &mut State| s.automation_select(None)),
                 ),
         );
@@ -143,7 +143,7 @@ fn panel(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El 
                 .child(icon(glyph("CalendarClock"), 14.0).color(c.muted_foreground))
                 .child(
                     text("Automations")
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground),
                 ),
         )
@@ -191,7 +191,7 @@ fn empty(t: &Tokens) -> El {
                 .max_w(320.0)
                 .gap(4.0)
                 .items_center()
-                .child(text("No automations yet").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+                .child(text("No automations yet").font(TEXT_SM_MEDIUM).color(c.foreground))
                 .child(
                     text(format!(
                         "Automations are built in chat. Ask an agent, for example: “{EMPTY_EXAMPLE}”. It shows up here for you to review and approve."
@@ -266,7 +266,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
                         "{n} new {}",
                         if n == 1 { "failure" } else { "failures" }
                     ))
-                    .font(sans(11.0, 500.0, 20.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.destructive),
                 ),
         );
@@ -289,6 +289,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
             c.background
         })
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
         .child(
             row()
                 .w_full()
@@ -296,7 +297,7 @@ fn list_row(t: &Tokens, a: &Automation, selected: bool) -> El {
                 .items_center()
                 .child(
                     text(a.name.clone())
-                        .font(sans(14.0, 500.0, 20.0))
+                        .font(TEXT_SM_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .grow(1.0)
@@ -342,7 +343,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
                 .items_center()
                 .child(
                     text(a.name.clone())
-                        .font(sans(16.0, 500.0, 24.0))
+                        .font(TEXT_BASE_MEDIUM)
                         .color(c.foreground)
                         .truncate()
                         .min_w(0.0),
@@ -378,7 +379,9 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
                         .min_h(if phone { 44.0 } else { 36.0 })
                         .pr(8.0)
                         .gap(8.0)
+                        .radius(6.0)
                         .items_center()
+                        .press(c.foreground.alpha(0.06))
                         .child(
                             // The row is the switch: the mark only draws it.
                             Switch::new(a.enabled)
@@ -463,7 +466,7 @@ fn detail_body(s: &State, t: &'static Tokens, detail: &Detail, phone: bool) -> E
             .gap(8.0)
             .child(
                 text("Runs")
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground),
             )
             .child(run_list(t, runs)),
@@ -479,7 +482,7 @@ fn diagram_header(t: &Tokens, _phone: bool) -> El {
         .items_center()
         .child(
             text("Diagram")
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(t.colors.muted_foreground)
                 .grow(1.0),
         )
@@ -514,7 +517,7 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
         .gap(6.0)
         .child(
             text(format!("{heading} to fix before approval"))
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.destructive),
         )
         .children(detail.issues.iter().map(|issue| {
@@ -522,7 +525,7 @@ fn issues(t: &Tokens, detail: &Detail) -> El {
             if let Some(node) = &issue.node_id {
                 line = line.child(
                     text(format!("{}: ", label(node)))
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.destructive),
                 );
             }
@@ -624,9 +627,10 @@ fn run_list(t: &Tokens, runs: Option<&Vec<Run>>) -> El {
                 .items_center()
                 .border_sides([if i == 0 { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0], c.border)
                 .hover(c.foreground.alpha(0.03))
+                .press(c.foreground.alpha(0.06))
                 .child(
                     text(label)
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(tone(t, tn))
                         .w(80.0),
                 )

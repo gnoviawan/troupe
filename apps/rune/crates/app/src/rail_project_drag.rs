@@ -629,9 +629,17 @@ fn finish_drag(s: &mut State, start: &Start, cancelled: bool, tx: &mut Tx) {
     if let Some(drag) = s.rail.project_drag.as_mut() {
         drag.lift = Lift::Settling { settle_at, fallback_at };
     }
-    tx.animated();
-    tx.color_motion(Spring::smooth(0.11, 0.0));
+    if !s.rail.drag.still.get() {
+        tx.animated();
+        tx.color_motion(lift_spring(s));
+    }
     tx.wake_at(settle_at);
+}
+
+/// The lift and snap-back's colour spring: a spring so an interrupted lift keeps its velocity,
+/// settling over `--duration-quick` (`docs/design/motion.md`). Reduce Motion skips it.
+fn lift_spring(s: &State) -> Spring {
+    Spring::smooth(s.tokens().numbers.duration_quick / 1000.0, 0.0)
 }
 
 fn drag_event(s: &mut State, start: Start, d: &mut Drag, tx: &mut Tx) {
@@ -652,11 +660,15 @@ fn drag_event(s: &mut State, start: Start, d: &mut Drag, tx: &mut Tx) {
             }
             if crossed {
                 log::info!("[rail] {} drag started", start.kind());
-                tx.color_motion(Spring::smooth(0.15, 0.0));
+                if !s.rail.drag.still.get() {
+                    tx.color_motion(lift_spring(s));
+                }
             }
             if s.rail.project_drag.as_ref().is_some_and(|drag| drag.held()) {
                 update_target(s);
-                tx.animated();
+                if !s.rail.drag.still.get() {
+                    tx.animated();
+                }
             }
         }
         Phase::Up => {

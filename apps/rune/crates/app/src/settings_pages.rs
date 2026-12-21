@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::overlay::Select;
 use ui::settings::{Stepper, card, described, notice, setting, stepper, switch_row};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::{State, settings_shortcuts};
@@ -490,20 +490,20 @@ fn disclosure_in(s: &State, t: &Tokens, id: &'static str, (title, description, s
     if !split {
         words = words.child(
             text(title)
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.foreground),
         );
     }
     let line = match (open, split) {
-        (false, _) if !summary.is_empty() => Some((summary, 400.0)),
-        (false, true) => Some(("Show options", 400.0)),
-        (true, true) => Some(("Hide options", 500.0)),
+        (false, _) if !summary.is_empty() => Some((summary, TEXT_XS)),
+        (false, true) => Some(("Show options", TEXT_XS)),
+        (true, true) => Some(("Hide options", TEXT_XS_MEDIUM)),
         _ => None,
     };
-    if let Some((words_line, weight)) = line {
+    if let Some((words_line, font)) = line {
         words = words.child(
             text(words_line)
-                .font(sans(12.0, weight, 16.0))
+                .font(font)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate(),
@@ -521,6 +521,7 @@ fn disclosure_in(s: &State, t: &Tokens, id: &'static str, (title, description, s
         .items_center()
         .focusable(true)
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(0.06))
         .child(words)
         .child(icon(chevron, 14.0).color(c.muted_foreground).a11y_hidden())
         .on_press(move |s: &mut State| s.toggle_disclosure(id));

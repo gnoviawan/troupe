@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
 use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 use ui::Button;
 
 use crate::State;
@@ -215,7 +215,7 @@ impl State {
 pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: &str, layer: &mut Vec<El>) -> Vec<El> {
     let c = &t.colors;
     let id = p["id"].as_str().unwrap_or_default().to_owned();
-    let note = |words: &str| text(words.to_owned()).key("mode-note").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).pt(8.0).wrap();
+    let note = |words: &str| text(words.to_owned()).key("mode-note").font(TEXT_XS).color(c.muted_foreground).pt(8.0).wrap();
     match s.subagent_mode_field(p) {
         ModeField::Ready(modes) => {
             let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -236,7 +236,7 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
         ModeField::Loading => vec![note("Loading modes…")],
         ModeField::None => vec![note("This agent has no modes.")],
         ModeField::Error(label, retry) => {
-            let mut out = row().key("mode-error").gap(8.0).items_center().flex_wrap().child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.destructive));
+            let mut out = row().key("mode-error").gap(8.0).items_center().flex_wrap().child(text(label).font(TEXT_XS).color(c.destructive));
             if retry {
                 let agent = p["agentId"].as_str().unwrap_or_default().to_owned();
                 out = out.child(Button::new("Try again").size(ui::ButtonSize::Sm).build(t).key("mode-retry").on_press(move |s: &mut State| s.subagents_prepare(&agent, true)));

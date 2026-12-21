@@ -9,7 +9,8 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::base::diff_stat_counts::tabular;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// How much a mode lets the agent do without asking (`ModeRisk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +119,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
     chip = if compact {
         chip.w(side).justify_center().help(label)
     } else {
-        chip.px(if danger { 10.0 } else { 6.0 }).child(text(label).font(sans(12.0, 400.0, 16.0)).color(ink))
+        chip.px(if danger { 10.0 } else { 6.0 }).child(text(label).font(TEXT_XS).color(ink))
     };
     if danger {
         chip = chip.fill(c.warning.alpha(0.12));
@@ -133,7 +134,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
         if present.len() > 1 && *group != Risk::Danger {
             list = list.child(
                 text(group_label(*group, view.agent_name.as_deref()))
-                    .font(sans(12.0, 500.0, 16.0))
+                    .font(TEXT_XS_MEDIUM)
                     .color(c.muted_foreground)
                     .px(8.0)
                     .pt(6.0)
@@ -151,10 +152,10 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
                 (_, d) => d.map(str::to_owned),
             };
             let mut words = col().grow(1.0).min_w(0.0).child(
-                text(mode.name.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate(),
+                text(mode.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate(),
             );
             if let Some(d) = description {
-                words = words.child(text(d).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
+                words = words.child(text(d).font(TEXT_XS).color(c.muted_foreground).wrap());
             }
             let (pick, id) = (on.clone(), mode.id.clone());
             let mut item = row()
@@ -281,12 +282,12 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .gap(8.0)
             .items_center()
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
-            .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0))
-            .child(text(token_count(n)).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(c.muted_foreground))
+            .child(text(name.to_owned()).font(TEXT_XS).color(c.muted_foreground).grow(1.0))
+            .child(text(token_count(n)).font(tabular(TEXT_XS)).color(c.muted_foreground))
     };
     // A live readout. `motion.md`: "A value changes in a figure → no animation", so the new
     // value lands at once; tabular figures keep its width steady as the digits change.
-    let rolling = |name: String, label: String, ink: rune::Color| text(label).key(name).font(sans(12.0, 400.0, 16.0).features("'tnum' 1")).color(ink);
+    let rolling = |name: String, label: String, ink: rune::Color| text(label).key(name).font(tabular(TEXT_XS)).color(ink);
     let card = col()
         .key(format!("{key}-context-card"))
         .w_full()
@@ -295,7 +296,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             row()
                 .w_full()
                 .items_center()
-                .child(text("Context window").font(sans(12.0, 500.0, 16.0)).color(c.foreground).grow(1.0))
+                .child(text("Context window").font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
                 .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), c.muted_foreground)),
         )
         .child(bar)
@@ -323,7 +324,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .radius(6.0)
                 .border(1.0, c.border.alpha(0.6))
                 .focusable(!off)
-                .child(text(label).font(sans(12.0, 500.0, 16.0)).color(if off { c.disabled_foreground } else { c.foreground }));
+                .child(text(label).font(TEXT_XS_MEDIUM).color(if off { c.disabled_foreground } else { c.foreground }));
             if !off {
                 let press = on.clone();
                 b = b.hover(c.muted).on_press(move |s: &mut S| press(s, ControlAct::Compact));
@@ -341,8 +342,8 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .gap(2.0)
                 .pt(8.0)
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
-                .child(text("Reported cost").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
-                .child(text(cost.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground)),
+                .child(text("Reported cost").font(TEXT_XS).color(c.muted_foreground))
+                .child(text(cost.clone()).font(TEXT_XS_MEDIUM).color(c.foreground)),
         ),
         None => card,
     };
@@ -361,7 +362,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             text("Compact didn't finish")
                 .key(format!("{key}-compact-failed"))
                 .role("status")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .mt(2.0),
         );

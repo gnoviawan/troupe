@@ -11,7 +11,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::markdown::Images;
-use crate::type_::mono;
+use crate::type_::MONO_XS_RELAXED;
 
 /// Opens the image viewer on a set of images at one of them.
 pub type OnImageOpen<S> = Rc<dyn Fn(&mut S, Vec<ChatImage>, usize)>;
@@ -91,7 +91,7 @@ fn resource_text(t: &Tokens, key: &str, name: &str, words: &str) -> El {
         .px(8.0)
         .py(6.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap().selectable(true))
+        .child(text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap().selectable(true))
 }
 
 /// The attachments of one message (or one tool result block), keyed under `key`: tiles and

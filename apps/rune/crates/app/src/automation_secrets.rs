@@ -12,7 +12,7 @@ use rune::{El, TextEdit, col, icon, row, text};
 use theme::Tokens;
 use ui::automations::glyph;
 use ui::overlay::Dialog;
-use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input, READ_ONLY_SERVER_REASON, write_gate};
 
 use crate::State;
@@ -302,7 +302,7 @@ fn secret_row(s: &State, t: &'static Tokens, name: &str, referenced: bool, gated
                         .gap(4.0)
                         .child(
                             text(label.clone())
-                                .font(sans(12.0, 500.0, 16.0))
+                                .font(TEXT_XS_MEDIUM)
                                 .color(c.foreground),
                         )
                         .child(

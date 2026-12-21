@@ -15,7 +15,7 @@ use super::Lenses;
 use super::subagents::{ParentTurn, Status, can_stop, count_summary, row_view, status, subagent_id, title, tool_id};
 use crate::overlay::dialog::{ConfirmDialog, ConfirmVariant};
 use crate::overlay::{Placement, Popover};
-use crate::type_::sans;
+use crate::type_::{TEXT_SM_SEMIBOLD, TEXT_TOUCH, TEXT_TOUCH_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 type Object = model::acp::types::Object;
 
@@ -261,7 +261,7 @@ fn row_stop<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &Pill
 /// confirm, go into `layer`.
 pub fn segment<S: 'static>(t: &'static Tokens, state: &S, spec: Spec<'_>, lenses: Lenses<S>, actions: Actions<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let (font, line) = if spec.phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    let font = if spec.phone { TEXT_TOUCH } else { TEXT_XS };
     let open = spec.open;
     let toggle = actions.open.clone();
     let mut chip = row()
@@ -277,7 +277,7 @@ pub fn segment<S: 'static>(t: &'static Tokens, state: &S, spec: Spec<'_>, lenses
         .hover(c.rail_segment_hover)
         .focusable(true)
         .child(icon(&i::BOT, 14.0).color(if open { c.foreground } else { c.muted_foreground }).a11y_hidden())
-        .child(text(format!("{}", spec.pill.rows.len())).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text(format!("{}", spec.pill.rows.len())).font(TEXT_XS_MEDIUM).color(c.foreground))
         .on_press(move |s: &mut S| toggle(s, !open));
     match spec.pill.mark() {
         Some(Mark::Spinner) => chip = chip.child(icon(&i::LOADER_CIRCLE, 10.0).color(c.muted_foreground).a11y_hidden()),
@@ -304,10 +304,10 @@ pub fn segment<S: 'static>(t: &'static Tokens, state: &S, spec: Spec<'_>, lenses
     }
     let mut panel = col()
         .w_full()
-        .child(text("Subagents").font(sans(if spec.phone { 15.0 } else { 14.0 }, 600.0, 20.0)).color(c.foreground).px(10.0).pt(6.0))
-        .child(text(spec.pill.summary()).font(sans(font, 400.0, line)).color(c.muted_foreground).px(10.0).pb(4.0));
+        .child(text("Subagents").font(if spec.phone { TEXT_TOUCH_SEMIBOLD } else { TEXT_SM_SEMIBOLD }).color(c.foreground).px(10.0).pt(6.0))
+        .child(text(spec.pill.summary()).font(font).color(c.muted_foreground).px(10.0).pb(4.0));
     if let Some(note) = spec.pill.waiting_label() {
-        panel = panel.child(text(note).font(sans(font, 400.0, line)).color(c.muted_foreground).wrap().px(10.0).pt(4.0).pb(4.0));
+        panel = panel.child(text(note).font(font).color(c.muted_foreground).wrap().px(10.0).pt(4.0).pb(4.0));
     }
     let panel = panel.child(list);
     let close = actions.open.clone();

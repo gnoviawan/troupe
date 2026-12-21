@@ -6,7 +6,7 @@ use rune::{El, row, text};
 use rune_kit::diff::{DiffMode, DiffState, FileDiff, Hunk, Line, LineKind, LineRef, Side};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::TEXT_XS_MEDIUM;
 
 /// One hunk action in a file diff: where its annotation attaches and the patch pressing it sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,7 +197,7 @@ fn budget(header: &str) -> Option<(u32, u32)> {
 pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
     let c = &t.colors;
     let shown = shown.to_uppercase();
-    let font = sans(10.0, 500.0, 12.0).tracking(0.4);
+    let font = TEXT_XS_MEDIUM.tracking(0.4);
     let mut b = row()
         .role("button")
         .label(label.to_owned())
@@ -210,14 +210,14 @@ pub fn button(t: &Tokens, label: &str, shown: &str, disabled: bool) -> El {
         .fill(c.background)
         .focusable(!disabled)
         .disabled(disabled)
-        .focus_ring(1.0, 1.0, c.focus_ring);
+        .focus_ring(2.0, 0.0, c.focus_ring);
     if disabled {
         return b
             .opacity(0.4)
             .child(text(shown).font(font).color(c.muted_foreground));
     }
     b = b
-        .hover(c.foreground.alpha(0.06))
+        .hover(c.foreground.alpha(0.03))
         .press(c.foreground.alpha(0.06))
         .hover_group();
     b.child(

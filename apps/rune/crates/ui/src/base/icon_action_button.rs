@@ -24,6 +24,8 @@ pub struct IconActionButton {
     size: IconActionSize,
     disabled: bool,
     custom_icon: Option<El>,
+    destructive: bool,
+    wash: bool,
 }
 
 impl IconActionButton {
@@ -34,6 +36,8 @@ impl IconActionButton {
             size: IconActionSize::Default,
             disabled: false,
             custom_icon: None,
+            destructive: false,
+            wash: false,
         }
     }
     pub fn size(mut self, s: IconActionSize) -> Self {
@@ -42,6 +46,18 @@ impl IconActionButton {
     }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
+        self
+    }
+    /// A destructive action (remove, delete): the ink turns `destructive` on hover and press
+    /// instead of `foreground` (`hover:text-destructive`).
+    pub fn destructive(mut self) -> Self {
+        self.destructive = true;
+        self
+    }
+    /// A `row-hover` wash under the pointer as well as the ink, for a row action that sits on a
+    /// plain surface (`hover:bg-row-hover`).
+    pub fn wash(mut self) -> Self {
+        self.wash = true;
         self
     }
     /// A custom glyph element (an `IconSwap`), replacing the static glyph.
@@ -57,12 +73,13 @@ impl IconActionButton {
             IconActionSize::Sm => 24.0,
         };
         let ink = if self.disabled { c.disabled_foreground } else { c.muted_foreground };
+        let lit = if self.destructive { c.destructive } else { c.foreground };
         let glyph = match self.custom_icon {
             Some(custom) => custom,
             None => {
                 let mut glyph = icon(self.glyph, 14.0).color(ink);
                 if !self.disabled {
-                    glyph = glyph.group_color(c.foreground);
+                    glyph = glyph.group_color(lit);
                 }
                 glyph
             }
@@ -72,6 +89,10 @@ impl IconActionButton {
         // holds the role, focus and press (Rune hit-tests the element with the handler).
         let wrapped = touch && side < TOUCH_TARGET;
         let mut v = row().w(side).h(side).center().radius(6.0).child(glyph);
+        if self.wash && !self.disabled {
+            // Lit by the hover group, so a wrapped slot washes at its own size too.
+            v = v.group_fill(c.row_hover);
+        }
         if touch && !self.disabled && !wrapped {
             // A finger has no hover: the press washes the slot as well as brightening the ink.
             v = v.press(c.row_hover);
@@ -86,7 +107,7 @@ impl IconActionButton {
         };
         e = e.role("button").label(self.label.clone()).focusable(!self.disabled).disabled(self.disabled);
         if !self.disabled {
-            e = e.hover_group().press_color(c.foreground).help(self.label);
+            e = e.hover_group().press_color(lit).help(self.label);
         }
         e
     }

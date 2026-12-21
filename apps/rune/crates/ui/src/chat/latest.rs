@@ -3,13 +3,13 @@
 //! rows that arrived since the reader last sat at the end, as a badge capped at "99+", a ping
 //! and "Scroll to latest (N new)" as its name.
 
-use rune::{El, LoopSpec, el, icon, row, text};
+use rune::{El, LoopSpec, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::{Reader, scroll_key};
-use crate::paint::{PILL, shadows};
-use crate::type_::{MICRO, sans};
+use crate::paint::PILL;
+use crate::type_::TEXT_XS_SEMIBOLD;
 
 impl Reader {
     /// `newCount` for a transcript of `count` rows: while it shows its end every row is seen
@@ -63,24 +63,22 @@ pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: u
     let c = &t.colors;
     let target = scroll_key(session_id);
     let has_new = new > 0;
-    let button = row()
-        .key(format!("chat-latest-{session_id}"))
-        .role("button")
-        .label(label(new))
-        .size(40.0, 40.0)
-        .center()
-        .radius(PILL)
-        .border(1.0, if has_new { c.foreground.alpha(0.4) } else { c.border })
+    // `Button variant="secondary" size="icon-sm"` made round on the page's own fill, with a
+    // border that firms up while rows are unread.
+    let button = crate::Button::icon_only(&i::ARROW_DOWN, label(new), crate::ButtonSize::IconSm)
+        .variant(crate::ButtonVariant::Secondary)
+        .side(40.0)
+        .round()
         .fill(c.background)
-        .hover(c.muted)
-        .focusable(true)
-        .child(icon(&i::ARROW_DOWN, 16.0).color(c.foreground))
+        .build(t)
+        .border(1.0, if has_new { c.foreground.alpha(0.4) } else { c.border })
+        .key(format!("chat-latest-{session_id}"))
         .on_press(move |_s: &mut S, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()));
     let mut holder = el().key(format!("chat-latest-holder-{session_id}")).size(40.0, 40.0);
     if has_new {
         holder = holder.child(ping(t, crate::motion::reduced_motion()));
     }
-    holder = holder.child(shadows(button, &t.shadows.shadow_control).pin(Some(0.0), Some(0.0), None, None));
+    holder = holder.child(button.pin(Some(0.0), Some(0.0), None, None));
     if has_new {
         holder = holder.child(
             row()
@@ -94,7 +92,7 @@ pub fn scroll_to_latest<S: 'static>(t: &'static Tokens, session_id: &str, new: u
                         .px(6.0)
                         .radius(PILL)
                         .fill(c.foreground)
-                        .child(text(badge(new)).key(format!("chat-latest-count-{session_id}")).font(sans(MICRO, 600.0, 16.0)).color(c.background)),
+                        .child(text(badge(new)).key(format!("chat-latest-count-{session_id}")).font(TEXT_XS_SEMIBOLD).color(c.background)),
                 ),
         );
     }

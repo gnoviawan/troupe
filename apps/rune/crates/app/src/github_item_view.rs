@@ -19,7 +19,7 @@ use theme::Tokens;
 use ui::git::glyph;
 use ui::markdown::{Hooks, LinkTarget};
 use ui::overlay::{ConfirmDialog, Menu, MenuItem, Placement};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -40,7 +40,7 @@ fn hooks() -> Hooks<State> {
 }
 
 fn small(t: &Tokens, line: impl Into<String>) -> El {
-    text(line.into()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground)
+    text(line.into()).font(TEXT_XS).color(t.colors.muted_foreground)
 }
 
 /// The tab's body, for a GitHub item tab.
@@ -56,7 +56,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
             let retry = at.clone();
             page = page
                 .role("alert")
-                .child(text(format!("Couldn't load #{}", at.number)).font(sans(14.0, 500.0, 20.0)).color(c.destructive))
+                .child(text(format!("Couldn't load #{}", at.number)).font(TEXT_SM_MEDIUM).color(c.destructive))
                 .children(detail.error.as_ref().map(|e| small(t, e.clone())))
                 .child(Button::new("Retry").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("github-item-retry").on_press(move |s: &mut State| s.github_refresh_item(&retry)));
         } else {
@@ -91,7 +91,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
         page = page.child(
             row().role("status").w_full().gap(6.0).px(10.0).py(6.0).radius(8.0).fill(c.warning.alpha(0.1))
                 .child(icon(glyph("AlertTriangle"), 14.0).color(c.warning))
-                .child(text(line).font(sans(12.0, 400.0, 16.0)).color(c.warning).wrap().grow(1.0).min_w(0.0)),
+                .child(text(line).font(TEXT_XS).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
     let failed = shown_checks.data.as_ref().map_or(0, |d| d.checks.iter().filter(|c| c.status == CheckStatus::Failure).count());
@@ -133,7 +133,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phon
         Section::Checks => crate::github_checks_view::checks_list(t, &at, &shown_checks, &ui_state, s),
         Section::Threads => match &data.pr {
             Some(pr) if !pr.review_threads.is_empty() => threads(s, t, &at, &pr.review_threads, &ui_state, phone),
-            _ => text("No review threads.").font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground),
+            _ => text("No review threads.").font(TEXT_SM).color(c.muted_foreground),
         },
         Section::Linked => crate::github_handoff_view::linked_chats(t, &linked, phone, Some("No agent chats started from this issue yet. Start working or Ask opens one.")).unwrap_or_else(el),
     };
@@ -207,7 +207,7 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
         )
         .child(
             rune::rich(format!("{} #{}", item.title, item.number), vec![rune::Span::new(item.title.len() + 1, item.title.len() + 2 + item.number.to_string().len()).color(c.muted_foreground)])
-                .font(sans(if phone { 20.0 } else { 18.0 }, 600.0, 26.0))
+                .font(if phone { sans(20.0, 600.0, 28.0) } else { TITLE_LG })
                 .color(c.foreground)
                 .wrap()
                 .w_full()
@@ -217,11 +217,11 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
             let now = crate::git_history::now_ms();
             row().w_full().gap(6.0).items_center().flex_wrap()
                 .child(ui::github::avatar(t, &item.author, true))
-                .child(text(item.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                .child(text(item.author.clone()).font(TEXT_XS_MEDIUM).color(c.foreground))
                 .child(small(t, format!("opened {} \u{b7} updated {}", logic::relative_ago(&data.created_at, now), logic::relative_ago(&item.updated_at, now))))
         });
     if let Some(pr) = &data.pr {
-        let code = |line: &str| el().px(4.0).radius(4.0).fill(c.muted).child(text(line.to_owned()).font(mono(11.0, 400.0, 16.0)).color(c.foreground).single_line().truncate());
+        let code = |line: &str| el().px(4.0).radius(4.0).fill(c.muted).child(text(line.to_owned()).font(MONO_XS).color(c.foreground).single_line().truncate());
         let files = format!("{} {} changed", pr.changed_files, if pr.changed_files == 1 { "file" } else { "files" });
         head = head.child(
             row().w_full().gap(12.0).items_center().flex_wrap()
@@ -231,7 +231,7 @@ fn header(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, refres
                     .child(copy_branch_button(t, s, at, &pr.head_ref_name, phone))
                     .child(small(t, "\u{2192}").label("into".to_owned()))
                     .child(code(&pr.base_ref_name)))
-                .children(ui::base::diff_stat_counts::diff_stat_counts(t, pr.additions, pr.deletions, false, sans(12.0, 400.0, 16.0)))
+                .children(ui::base::diff_stat_counts::diff_stat_counts(t, pr.additions, pr.deletions, false, TEXT_XS))
                 .child(small(t, files)),
         );
     }
@@ -353,10 +353,15 @@ fn meta(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state
     let c = &t.colors;
     let item = &data.item;
     let add = |label: &str, key: &str| {
-        row().key(key.to_owned()).role("button").label(label.to_owned()).help(label.to_owned())
-            .w(if phone { 44.0 } else { 32.0 }).h(if phone { 44.0 } else { 32.0 }).center().radius(8.0)
-            .border(1.0, c.border).hover(c.foreground.alpha(0.03))
-            .child(icon(glyph("Plus"), 16.0).color(c.muted_foreground))
+        // `size-8 pointer-coarse:size-11 border`: a ghost square with an edge (Rune draws no
+        // dashed border); the border goes on the built drawing, which neither size wraps.
+        Button::icon_only(glyph("Plus"), label.to_owned(), if phone { ButtonSize::IconLg } else { ButtonSize::IconSm })
+            .variant(ButtonVariant::Ghost)
+            .rest_ink(c.muted_foreground)
+            .build(t)
+            .border(1.0, c.border)
+            .key(key.to_owned())
+            .help(label.to_owned())
     };
     let names: Vec<String> = item.labels.iter().map(|l| l.name.clone()).collect();
     let labels_at = at.clone();
@@ -385,12 +390,12 @@ fn meta(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, ui_state
         none
     } else {
         col().gap(6.0).children(item.assignees.iter().map(|login| {
-            row().gap(8.0).items_center().child(ui::github::avatar(t, login, true)).child(text(login.clone()).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+            row().gap(8.0).items_center().child(ui::github::avatar(t, login, true)).child(text(login.clone()).font(TEXT_XS).color(c.foreground))
         }))
     };
     let line = |term: &str, body: El, trigger: El| {
         row().w_full().min_h(48.0).py(6.0).gap(12.0).items_center()
-            .child(text(term.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).w(80.0))
+            .child(text(term.to_owned()).font(TEXT_XS).color(c.muted_foreground).w(80.0))
             .child(el().grow(1.0).min_w(0.0).child(body))
             .child(trigger)
     };
@@ -417,10 +422,10 @@ fn section_tabs(t: &Tokens, at: &ItemRef, tabs: &[(Section, &str, Option<String>
             .border_sides([0.0, 0.0, 2.0, 0.0], if selected { c.foreground } else { rune::Color::TRANSPARENT })
             // One weight for every tab: the selected one reads by ink and underline, so picking a
             // section never reflows the labels.
-            .child(text(label.to_string()).font(sans(14.0, 500.0, 20.0)).color(if selected { c.foreground } else { c.muted_foreground }));
+            .child(text(label.to_string()).font(TEXT_SM_MEDIUM).color(if selected { c.foreground } else { c.muted_foreground }));
         if let Some(count) = count {
             let (fill, ink) = if *alert { (c.destructive.alpha(0.2), c.destructive) } else { (c.muted, c.muted_foreground) };
-            tab = tab.child(el().px(6.0).radius(8.0).fill(fill).child(text(count.clone()).font(sans(12.0, 400.0, 16.0)).color(ink)));
+            tab = tab.child(el().px(6.0).radius(8.0).fill(fill).child(text(count.clone()).font(TEXT_XS).color(ink)));
         }
         let (at, section) = (at.clone(), *section);
         bar = bar.child(tab.on_press(move |s: &mut State| s.github_item_ui(&at).section = section));
@@ -439,7 +444,7 @@ fn timeline_row(t: &Tokens, rail: El, body: El, last: bool) -> El {
 
 fn markdown(t: &'static Tokens, key: &str, body: &str, empty: &str) -> El {
     if body.trim().is_empty() {
-        return text(empty.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground);
+        return text(empty.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground);
     }
     ui::markdown::prose(t, key, body, false, &hooks())
 }
@@ -454,7 +459,7 @@ fn timeline(t: &'static Tokens, key: &str, data: &ItemDetail, ui_state: &crate::
     let entries = logic::timeline_entries(data);
     let mut list = col().key("github-timeline").role("list").label("Conversation").w_full().min_w(0.0);
     let opening = col().w_full().min_w(0.0)
-        .child(row().gap(6.0).items_center().child(text(item.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(small(t, "opened \u{b7}")).child(when(&data.created_at)))
+        .child(row().gap(6.0).items_center().child(text(item.author.clone()).font(TEXT_XS_MEDIUM).color(c.foreground)).child(small(t, "opened \u{b7}")).child(when(&data.created_at)))
         .child(col().role("region").label("Description").w_full().pt(4.0).child(markdown(t, &format!("{key}-body"), &data.body, "No description provided.")));
     list = list.child(timeline_row(t, ui::github::avatar(t, &item.author, false), opening, entries.is_empty()));
     let count = entries.len();
@@ -466,7 +471,7 @@ fn timeline(t: &'static Tokens, key: &str, data: &ItemDetail, ui_state: &crate::
                 t,
                 ui::github::avatar(t, &comment.author, false),
                 col().role("article").label(format!("Comment by {}", comment.author)).w_full().min_w(0.0)
-                    .child(row().gap(6.0).items_center().child(text(comment.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground)).child(small(t, "\u{b7}")).child(when(&comment.created_at)))
+                    .child(row().gap(6.0).items_center().child(text(comment.author.clone()).font(TEXT_XS_MEDIUM).color(c.foreground)).child(small(t, "\u{b7}")).child(when(&comment.created_at)))
                     .child(el().w_full().pt(4.0).child(markdown(t, &comment.id, &comment.body, "No content."))),
                 last,
             ),
@@ -475,13 +480,13 @@ fn timeline(t: &'static Tokens, key: &str, data: &ItemDetail, ui_state: &crate::
                 let own = event.assignee.as_deref() == Some(event.actor.as_str());
                 let actor = if event.actor.is_empty() { "Someone".to_owned() } else { event.actor.clone() };
                 let mut line = row().gap(6.0).items_center().flex_wrap()
-                    .child(text(actor).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                    .child(text(actor).font(TEXT_XS_MEDIUM).color(c.foreground))
                     .child(small(t, verb));
                 if let Some(label) = &event.label {
                     line = line.child(ui::github::label_chip(t, label, false));
                 }
                 if let (Some(assignee), false) = (&event.assignee, own) {
-                    line = line.child(text(assignee.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground));
+                    line = line.child(text(assignee.clone()).font(TEXT_XS_MEDIUM).color(c.foreground));
                 }
                 line = line.child(small(t, "\u{b7}")).child(when(&event.created_at));
                 timeline_row(t, el().pt(4.0).child(icon(glyph(glyph_name), 16.0).color(c.muted_foreground)), line, last)
@@ -501,7 +506,7 @@ fn bot_comment(t: &'static Tokens, comment: &Comment, open: bool, last: bool, ke
         .label(format!("{} comment by {}", if open { "Hide" } else { "Show" }, comment.author))
         .checked(open)
         .px(4.0)
-        .child(text(if open { "Hide" } else { "Show" }).font(sans(12.0, 500.0, 16.0)).color(c.primary))
+        .child(text(if open { "Hide" } else { "Show" }).font(TEXT_XS_MEDIUM).color(c.primary))
         .on_press(move |s: &mut State| {
             if let Some(item) = s.session.github.items.get_mut(&item_key)
                 && !item.shown.remove(&id)
@@ -513,8 +518,8 @@ fn bot_comment(t: &'static Tokens, comment: &Comment, open: bool, last: bool, ke
     let mut card = col().role("article").label(format!("Comment by {} (bot)", comment.author)).w_full().min_w(0.0).radius(12.0).border(1.0, c.border)
         .child(
             row().w_full().min_h(40.0).px(12.0).gap(8.0).items_center()
-                .child(text(comment.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
-                .child(el().px(6.0).radius(8.0).fill(c.muted).child(text("bot").font(sans(10.0, 400.0, 14.0)).color(c.muted_foreground)))
+                .child(text(comment.author.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
+                .child(el().px(6.0).radius(8.0).fill(c.muted).child(text("bot").font(TEXT_XS).color(c.muted_foreground)))
                 .child(small(t, summary).single_line().truncate().grow(1.0).min_w(0.0))
                 .child(toggle),
         );
@@ -537,7 +542,7 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
     let (method_label, verb) = logic::method_words(ui_state.method);
     let trigger = row().key("github-merge-method").role("combobox").label("Merge method").h(36.0).w(176.0).px(12.0).items_center().justify_between().radius(6.0).border(1.0, c.input)
         .opacity(if off { 0.5 } else { 1.0 })
-        .child(text(method_label).font(sans(12.0, 400.0, 16.0)).color(c.foreground))
+        .child(text(method_label).font(TEXT_XS).color(c.foreground))
         .child(icon(glyph("ChevronDown"), 14.0).color(c.muted_foreground));
     let trigger = if off { trigger } else { trigger.on_press({
             let at = at.clone();
@@ -570,12 +575,12 @@ fn merge_box(s: &State, t: &'static Tokens, at: &ItemRef, data: &ItemDetail, pr:
         ));
     }
     let mut section = col().key("github-merge-box").role("region").label("Merge").w_full().gap(8.0).padding(12.0).radius(8.0).border(1.0, c.border).fill(c.card)
-        .child(text("Merge").font(sans(14.0, 500.0, 20.0)).color(c.foreground));
+        .child(text("Merge").font(TEXT_SM_MEDIUM).color(c.foreground));
     if let Some(reason) = rules.reason {
         section = section.child(small(t, reason));
     }
     if pr.auto_merge_enabled {
-        section = section.child(text("Auto-merge is on: GitHub merges this when its requirements pass.").font(sans(12.0, 400.0, 16.0)).color(c.foreground).wrap());
+        section = section.child(text("Auto-merge is on: GitHub merges this when its requirements pass.").font(TEXT_XS).color(c.foreground).wrap());
     }
     if s.github_is_open_for(MERGE_CONFIRM, at) {
         let (at, method) = (at.clone(), ui_state.method);
@@ -601,7 +606,7 @@ fn composer(s: &State, t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &c
     let slot = thread.map_or_else(|| "conversation".to_owned(), str::to_owned);
     let edit_at = at.clone();
     let edit_thread = thread.map(str::to_owned);
-    let field = rune::text_input(&draft.body, sans(if pinned { 16.0 } else { 14.0 }, 400.0, 20.0))
+    let field = rune::text_input(&draft.body, if pinned { TEXT_BASE } else { TEXT_SM })
         .label(label.to_owned())
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
@@ -649,11 +654,11 @@ fn composer(s: &State, t: &Tokens, at: &ItemRef, thread: Option<&str>, draft: &c
     let post = move |s: &mut State| s.github_post_comment(&post_at, post_thread.clone());
     let mut out = col().w_full().min_w(0.0).gap(8.0);
     if let Some(error) = &draft.error {
-        out = out.child(text(error.clone()).font(sans(12.0, 400.0, 16.0)).color(c.destructive).role("alert").wrap());
+        out = out.child(text(error.clone()).font(TEXT_XS).color(c.destructive).role("alert").wrap());
     }
     if pinned {
-        let send = Button::icon_only(glyph("ArrowUp"), if draft.posting { "Posting\u{2026}" } else { submit }, ButtonSize::Icon).disabled(!can).build(t)
-            .key(format!("github-post-{slot}")).w(44.0).h(44.0).radius(22.0).on_press(post);
+        let send = Button::icon_only(glyph("ArrowUp"), if draft.posting { "Posting\u{2026}" } else { submit }, ButtonSize::IconLg).round().disabled(!can).build(t)
+            .key(format!("github-post-{slot}")).on_press(post);
         return out.child(row().w_full().gap(8.0).items_end().child(el().grow(1.0).min_w(0.0).child(field)).child(gated_if(refused, t, send)));
     }
     let mut buttons = row().w_full().justify_end().gap(8.0);
@@ -680,24 +685,24 @@ fn threads(s: &State, t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread]
     let unresolved = threads.iter().filter(|t| !t.is_resolved).count();
     let mut out = col().key("github-threads").role("region").label("Review threads").w_full().gap(8.0).child(
         row().gap(6.0).items_center()
-            .child(text("Review threads").font(sans(14.0, 500.0, 20.0)).color(c.foreground))
+            .child(text("Review threads").font(TEXT_SM_MEDIUM).color(c.foreground))
             .child(small(t, format!("{unresolved} unresolved of {}", threads.len()))),
     );
     let now = crate::git_history::now_ms();
     for thread in threads {
         let open = thread.is_resolved == ui_state.flipped.contains(&thread.id);
         let (flip_at, flip_id) = (at.clone(), thread.id.clone());
-        let mut location = text(thread.path.clone()).font(mono(11.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0);
+        let mut location = text(thread.path.clone()).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0);
         if let Some(line) = thread.line {
             location = rune::rich(format!("{}:{line}", thread.path), vec![rune::Span::new(thread.path.len(), thread.path.len() + 1 + line.to_string().len()).color(c.muted_foreground)])
-                .font(mono(11.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().min_w(0.0);
+                .font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0);
         }
         let mut badges = row().gap(4.0);
         if thread.is_resolved {
-            badges = badges.child(row().h(20.0).px(6.0).gap(4.0).items_center().radius(10.0).fill(c.success.alpha(0.2)).child(icon(glyph("CheckCircle2"), 12.0).color(c.success)).child(text("Resolved").font(sans(10.0, 500.0, 14.0)).color(c.success)));
+            badges = badges.child(row().h(20.0).px(6.0).gap(4.0).items_center().radius(10.0).fill(c.success.alpha(0.2)).child(icon(glyph("CheckCircle2"), 12.0).color(c.success)).child(text("Resolved").font(TEXT_XS_MEDIUM).color(c.success)));
         }
         if thread.is_outdated {
-            badges = badges.child(row().h(20.0).px(6.0).items_center().radius(10.0).fill(c.muted).child(text("Outdated").font(sans(10.0, 500.0, 14.0)).color(c.muted_foreground)));
+            badges = badges.child(row().h(20.0).px(6.0).items_center().radius(10.0).fill(c.muted).child(text("Outdated").font(TEXT_XS_MEDIUM).color(c.muted_foreground)));
         }
         let summary = row().key(format!("github-thread-{}", thread.id)).role("button").label(thread.path.clone()).checked(open).w_full().px(12.0).py(8.0).gap(8.0).items_center().radius(8.0).hover(c.foreground.alpha(0.03))
             .child(location).child(el().grow(1.0)).child(badges)
@@ -714,7 +719,7 @@ fn threads(s: &State, t: &'static Tokens, at: &ItemRef, threads: &[ReviewThread]
                 body = body.child(
                     col().w_full().min_w(0.0).radius(8.0).border(1.0, c.border).fill(c.card)
                         .child(row().w_full().px(12.0).py(6.0).gap(6.0).border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-                            .child(text(comment.author.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+                            .child(text(comment.author.clone()).font(TEXT_XS_MEDIUM).color(c.foreground))
                             .child(small(t, crate::git_history::relative_time(&comment.created_at, now))))
                         .child(el().w_full().px(12.0).py(8.0).child(markdown(t, &comment.id, &comment.body, "No content."))),
                 );
