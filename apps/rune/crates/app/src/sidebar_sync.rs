@@ -532,9 +532,14 @@ impl State {
         self.session.sidebar.writing = true;
         // Numbers as `JSON.stringify` writes them: the host compares React's `expected` with this.
         let value = persistence::js_numbers(persistence::stored(json!(next)));
-        let payload = json!({ "key": KEY, "value": value, "expected": self.session.sidebar.expected });
-        // A `shared/cas` write needs a `commandId`: the ledgered path mints one, and a resend
-        // after a dropped socket reuses it.
+        // The host refuses a `shared/cas` write whose payload has no `commandId`. The ledgered
+        // path resends this payload as it is after a dropped socket, so a resend keeps the id.
+        let payload = json!({
+            "key": KEY,
+            "value": value,
+            "expected": self.session.sidebar.expected,
+            "commandId": crate::ids::uuid(),
+        });
         self.command(WsRequestType::StoreWrite, payload, Pending::WriteSidebarLayout(Box::new((next, write))));
     }
 

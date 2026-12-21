@@ -1,9 +1,19 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
+use futures::FutureExt;
 use serde_json::{json, Value};
 
 use super::input::{InputRefusal, PaneInput};
-use super::ProfileKey;
+use super::{BrowserHost, ProfileKey};
+use crate::browser_automation::engine::chromium::perimeter::{InternalAddresses, Perimeter};
+use crate::browser_automation::engine::chromium::{Frame, FrameSink};
+use crate::web::watch::{WatchFrame, WatchKind};
+use crate::web::ws::{outbound_channel, Outbound, OutboundReceiver, OutboundSender};
+use crate::web::WsRelaySink;
+
+const TAB: &str = "tab-1";
 
 fn cdp(event: Value) -> Result<(&'static str, Value), InputRefusal> {
     let input: PaneInput = serde_json::from_value(event).expect("a valid pane event");
@@ -104,4 +114,87 @@ fn every_project_gets_its_own_safe_profile_folder() {
     assert_ne!(a, b, "ids that differ only in unsafe characters stay apart");
     assert!(!traversal.contains('/') && !traversal.contains(".."));
     assert_eq!(ProfileKey::Agent.dir_name(), "agent");
+}
+
+async fn host() -> Arc<BrowserHost> {
+    BrowserHost::new(
+        "unused".into(),
+        "unused".into(),
+        "unused".into(),
+        false,
+        Perimeter::start(InternalAddresses::Deny).await.unwrap(),
+        Arc::new(WsRelaySink::new()),
+    )
+}
+
+/// A connection watching `TAB`'s screencast whose queue nobody drains, with
+/// the state frame already taken off it.
+fn watcher(host: &BrowserHost) -> (OutboundSender, OutboundReceiver) {
+    let (out, mut rx) = outbound_channel(16, 15);
+    host.relay
+        .watches()
+        .subscribe(WatchKind::BrowserScreencast, TAB, &out, || json!({}))
+        .expect("subscribe");
+    queued_frame(&mut rx);
+    (out, rx)
+}
+
+fn queued_frame(rx: &mut OutboundReceiver) -> WatchFrame {
+    match rx.try_recv() {
+        Ok(Outbound::Watch(frame)) => frame,
+        Ok(_) => panic!("expected a watch frame"),
+        Err(error) => panic!("no frame queued: {error}"),
+    }
+}
+
+fn frame() -> Frame {
+    Frame {
+        data: "jpeg".into(),
+        width: 4,
+        height: 3,
+    }
+}
+
+#[tokio::test]
+async fn a_frame_counts_as_delivered_only_once_its_socket_has_written_it() {
+    let host = host().await;
+    let (_out, mut rx) = watcher(&host);
+
+    let mut delivered = host.frame(TAB, frame()).expect("a watcher wants it");
+    assert!(
+        (&mut delivered).now_or_never().is_none(),
+        "queued but not yet written"
+    );
+
+    let mut queued = queued_frame(&mut rx);
+    assert_eq!(
+        queued.delta_value(),
+        Some(&json!({ "format": "jpeg", "data": "jpeg", "width": 4, "height": 3 }))
+    );
+    assert!(
+        (&mut delivered).now_or_never().is_none(),
+        "taken off the queue"
+    );
+    queued
+        .take_written()
+        .expect("a tracked frame")
+        .send(())
+        .unwrap();
+    assert_eq!(delivered.now_or_never(), Some(()));
+}
+
+#[tokio::test]
+async fn a_frame_for_a_connection_that_went_away_is_delivered_at_once() {
+    let host = host().await;
+    let (_out, rx) = watcher(&host);
+    drop(rx);
+
+    let delivered = host.frame(TAB, frame()).expect("the watcher still counts");
+    assert_eq!(delivered.now_or_never(), Some(()));
+}
+
+#[tokio::test]
+async fn a_tab_nobody_watches_takes_no_frame() {
+    let host = host().await;
+    assert!(host.frame(TAB, frame()).is_none());
 }

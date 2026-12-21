@@ -26,10 +26,9 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 73] = [
+pub const APP: [Entry; 74] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
-    // keywords, so they land on this page. Same Wi-Fi restarts the desktop host through Tauri
-    // only, so Rune lists it as not drawn.
+    // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
         "remote-access",
         "Remote access status",
@@ -53,9 +52,9 @@ pub const APP: [Entry; 73] = [
     ),
     e(
         "remote-access",
-        "Reachable through Troupe Connect",
+        "Share this computer",
         "Let your signed-in devices open this computer.",
-        &["troupe connect", "include this computer", "link computer", "remote access", "zero qr", "host", "relay"],
+        &["share this computer", "reachable", "reachable through troupe connect", "troupe connect", "include this computer", "link computer", "remote access", "zero qr", "host", "relay"],
         Some("remote-access-reachable"),
     ),
     inside(
@@ -74,6 +73,13 @@ pub const APP: [Entry; 73] = [
         "Approve, remove, or change what each device can do.",
         &["devices", "paired devices", "approve", "reject", "revoke", "remove", "trust", "phone", "access"],
         Some("remote-access-devices"),
+    ),
+    e(
+        "remote-access",
+        "Ask before a new device joins",
+        "You pick Full control or View only when you allow it. Signing in with your GitHub isn't enough on its own.",
+        &["require approval for new devices", "approval", "device approval", "approve new devices", "new device", "join", "security", "trust"],
+        Some("remote-access-device-approval"),
     ),
     e(
         "remote-access",
@@ -109,15 +115,18 @@ pub const APP: [Entry; 73] = [
         ),
         "remote-access-advanced",
     ),
-    on(
-        e(
-            "remote-access",
-            "Same Wi-Fi",
-            "Let devices on this network connect directly.",
-            &["lan", "wifi", "wi-fi", "local network", "same network"],
-            Some("remote-access-lan"),
+    inside(
+        on(
+            e(
+                "remote-access",
+                "Same Wi-Fi",
+                "Let devices on this network connect directly.",
+                &["lan", "wifi", "wi-fi", "local network", "same network"],
+                Some("remote-access-lan"),
+            ),
+            Runtime::Desktop,
         ),
-        Runtime::Unported,
+        "remote-access-advanced",
     ),
     inside(
         e(

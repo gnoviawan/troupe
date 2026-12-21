@@ -1127,3 +1127,7 @@ pub use usage::page;
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "settings_accounts_props_tests.rs"]
+mod props_tests;

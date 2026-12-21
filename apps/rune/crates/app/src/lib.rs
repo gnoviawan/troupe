@@ -248,6 +248,8 @@ mod first_run_direct;
 mod first_run_fleet_tests;
 #[cfg(test)]
 mod first_run_direct_tests;
+#[cfg(test)]
+mod first_run_direct_props_tests;
 mod fs_watch;
 #[cfg(test)]
 mod fs_watch_tests;
@@ -532,6 +534,8 @@ mod sync_legacy_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
+#[cfg(test)]
+mod sync_unread_props_tests;
 mod term_close;
 mod term_host;
 mod term_input;

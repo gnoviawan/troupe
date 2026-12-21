@@ -320,7 +320,9 @@ describe('ServerSetupWizard (setup mode)', () => {
     expect(api.validate.mock.calls[0][0].allowRemoteWrites).toBe(false)
     expect(api.apply).not.toHaveBeenCalled()
     expect(card).toHaveTextContent('Open Troupe from your phone')
-    expect(card).toHaveTextContent('Takes a minute. You can do it later in Settings.')
+    expect(card).toHaveTextContent(
+      'Sign in with GitHub, scan a code on your phone, and allow it. Takes about a minute, or do it later in Settings.'
+    )
     expect(screen.getByRole('button', { name: 'Set up' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument()
   })

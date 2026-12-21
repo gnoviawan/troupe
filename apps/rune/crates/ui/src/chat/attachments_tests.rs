@@ -59,14 +59,11 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         let shown = s.known.iter().any(|k| k == viewer.current().source.key()).then(picture);
         let actions = lightbox::Actions::<S> {
             close: Rc::new(|s: &mut S| s.viewer = None),
-            step: Rc::new(|s: &mut S, delta| {
-                if let Some(v) = &mut s.viewer {
-                    v.step(delta);
-                }
-            }),
+            lens: |s: &mut S| s.viewer.as_mut(),
+            zoom_key: Rc::new(|_: &S, _: &KeyEvent| None),
             download: Rc::new(|s: &mut S, _tx: &mut rune::Tx| s.downloads += 1),
         };
-        lightbox::view(t, viewer, shown, actions, &mut layer);
+        lightbox::view(t, viewer, shown, false, actions, &mut layer);
     }
     root.children(layer)
 }
@@ -127,7 +124,7 @@ fn a_messages_images_are_tiles_that_open_one_viewer_for_the_set() {
     press_at(&mut rt, tile.rect);
     let viewer = rt.state.viewer.clone().expect("the viewer opens");
     assert_eq!((viewer.index(), viewer.images.len()), (1, 2), "it opens at the pressed image of the message's images");
-    assert!(texts(&rt).contains(&"2 of 2".to_owned()), "{:?}", texts(&rt));
+    assert!(texts(&rt).contains(&"2 / 2".to_owned()), "{:?}", texts(&rt));
 }
 
 #[test]
@@ -144,14 +141,15 @@ fn the_viewer_pages_with_arrows_and_buttons_and_closes_on_escape() {
     let set = vec![image("a.png", "/a.png"), image("b.png", "/b.png"), image("c.png", "/c.png")];
     let known = set.iter().map(|i| i.source.key().to_owned()).collect();
     let mut rt = run(S { viewer: Lightbox::open(set, 0), known, ..S::default() });
-    assert!(texts(&rt).contains(&"1 of 3".to_owned()));
-    assert!(find(&rt, |e| e.label.as_deref() == Some("Previous image")).is_none(), "no Previous at the first image");
+    assert!(texts(&rt).contains(&"1 / 3".to_owned()));
+    press_label(&mut rt, "Previous image");
+    assert_eq!(rt.state.viewer.as_ref().map(Lightbox::index), Some(0), "Previous does nothing at the first image");
     assert!(find(&rt, |e| e.label.as_deref() == Some("a.png") && e.role == "image").is_some(), "the image shows, named by its alt");
     key(&mut rt, Key::Right);
     assert_eq!(rt.state.viewer.as_ref().map(Lightbox::index), Some(1), "ArrowRight pages forward");
     press_label(&mut rt, "Next image");
     assert_eq!(rt.state.viewer.as_ref().map(Lightbox::index), Some(2));
-    assert!(texts(&rt).contains(&"3 of 3".to_owned()));
+    assert!(texts(&rt).contains(&"3 / 3".to_owned()));
     key(&mut rt, Key::Left);
     assert_eq!(rt.state.viewer.as_ref().map(Lightbox::index), Some(1), "ArrowLeft pages back");
     press_label(&mut rt, "Download b.png");
@@ -163,10 +161,11 @@ fn the_viewer_pages_with_arrows_and_buttons_and_closes_on_escape() {
 #[test]
 fn a_press_beside_the_image_closes_the_viewer() {
     let mut rt = run(S { viewer: Lightbox::open(vec![image("a.png", "/a.png")], 0), known: vec!["/a.png".into()], ..S::default() });
-    assert!(!texts(&rt).iter().any(|t| t.contains(" of ")), "a single image has no counter");
-    let slide = find(&rt, |e| e.key.as_deref() == Some("image-lightbox-slide")).expect("slide");
-    press_at(&mut rt, [slide.rect[0], slide.rect[1], 40.0, 40.0]);
-    assert!(rt.state.viewer.is_none(), "a press on the slide beside the image closes it");
+    assert!(!texts(&rt).iter().any(|t| t.contains(" / ")), "a single image has no counter");
+    assert!(find(&rt, |e| e.label.as_deref() == Some("Next image")).is_none(), "nor paging");
+    let stage = find(&rt, |e| e.key.as_deref().is_some_and(|k| k.starts_with("image-lightbox-stage"))).expect("stage");
+    press_at(&mut rt, [stage.rect[0], stage.rect[1], 40.0, 40.0]);
+    assert!(rt.state.viewer.is_none(), "a press on the stage beside the image closes it");
 }
 
 #[test]

@@ -320,6 +320,8 @@ pub enum BrowserAnnotationCommand {
     SetPause { paused: bool },
     SetPinsHidden { hidden: bool },
     SetCaptureHidden { hidden: bool },
+    /// The client draws the box-tool drag itself, so the overlay hides its own.
+    SetHostDragBox { on: bool },
     PlaceGuide { axis: AnnotationGuideAxis },
     Clear {
         #[serde(skip_serializing_if = "Option::is_none")]
