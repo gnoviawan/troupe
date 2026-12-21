@@ -281,3 +281,24 @@ async fn member_apps_reach_the_recipe_and_only_ids_are_saved() {
     assert!(host.acp.mcp_servers_for_chat(&chat, None).await.unwrap().is_empty());
     kill_all(&host).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_chat_opens_and_reuses_without_durable_history() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let acp = AcpManager::new(vec![]);
+    let chat = open_member_chat(&acp, &store, "ana", &resolve).await.unwrap();
+    assert!(acp.persistence().is_none());
+    assert_eq!(open_member_chat(&acp, &store, "ana", &resolve).await.unwrap(), chat);
+    assert_eq!(store.state().member("ana").unwrap().chat_id.as_deref(), Some(chat.as_str()));
+    for agent in acp.list_agents() {
+        let _ = acp.kill(&agent).await;
+    }
+    kill_all(&host).await;
+}

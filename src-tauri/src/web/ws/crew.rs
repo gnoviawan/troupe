@@ -79,10 +79,10 @@ pub(super) async fn handle_crew_member_upsert(id: String, payload: &Value, acp: 
     let member_id = parsed.member.id.clone();
     let result = store.upsert_member(parsed.member, parsed.role);
     let member = store.state().member(&member_id).cloned();
-    if let Some(member) = member {
-        if let Some(chat) = member.chat_id.as_deref() {
-            if let Err(error) = crate::crew::chat::save_member_apps(acp, &member, chat).await {
-                return WsReply::err_with_code(id, error.code(), error.to_string());
+    if result.is_ok() {
+        if let Some(member) = member {
+            if let Some(chat) = member.chat_id.as_deref() {
+                crate::crew::chat::save_member_apps(acp, &member, chat).await;
             }
         }
     }

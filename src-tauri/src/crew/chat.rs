@@ -98,7 +98,7 @@ pub async fn open_member_chat(
     let hire = member.created_at;
     if let Some(chat) = member.chat_id.as_deref() {
         if resumable(acp, chat).await {
-            save_member_apps(acp, &member, chat).await?;
+            save_member_apps(acp, &member, chat).await;
             return Ok(chat.to_string());
         }
         log::info!("[crew] the home chat of {id} is gone; opening a new one");
@@ -137,10 +137,7 @@ pub async fn open_member_chat(
         OpenChatError::Session(error) => OpenMemberChatError::ChatDidNotOpen(error),
     })?;
     let chat = created.session_id;
-    if let Err(error) = save_member_apps(acp, &member, &chat.0).await {
-        discard(acp, &agent_id, &chat).await;
-        return Err(error);
-    }
+    save_member_apps(acp, &member, &chat.0).await;
     apply_brain(
         acp,
         &agent_id,
@@ -161,7 +158,7 @@ pub async fn open_member_chat(
     }
     let current = store.state().member(member_id).cloned();
     if let Some(current) = current {
-        save_member_apps(acp, &current, &chat.0).await?;
+        save_member_apps(acp, &current, &chat.0).await;
     }
     log::info!(
         "[crew] opened home chat {} of {id} on agent {agent_id}",
@@ -171,15 +168,16 @@ pub async fn open_member_chat(
 }
 
 /// Save ids only, including missing/disabled entries for a later reopen.
+/// History may be unavailable or gone; keep the successful open/upsert and
+/// retry from the member record on the next host reopen.
 pub async fn save_member_apps(
     acp: &AcpManager,
     member: &CrewMember,
     chat: &str,
-) -> Result<(), OpenMemberChatError> {
-    acp.set_chat_mcp_server_ids(chat, Some(member.mcp_servers.clone()))
-        .await
-        .map_err(|_| OpenMemberChatError::Crew(CrewError::Io("could not save the member chat apps".into())))?;
-    Ok(())
+) {
+    if acp.set_chat_mcp_server_ids(chat, Some(member.mcp_servers.clone())).await.is_err() {
+        log::warn!("[crew] could not save the member chat apps; retrying on host reopen");
+    }
 }
 
 /// Stop the agent of a chat no member took and delete the chat.

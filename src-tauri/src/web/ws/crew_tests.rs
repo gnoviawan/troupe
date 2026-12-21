@@ -62,6 +62,11 @@ async fn upsert_changes_the_member_chats_saved_apps() {
     let reply = handle_crew_member_upsert("apps-update".into(), &json!({"member": member}), &host.acp).await;
     assert!(reply.ok);
     assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(vec!["registry-id-only".into()]));
+    host.acp.delete_persisted_session(&host.persistence, &chat).await.unwrap();
+    member.mcp_servers = vec!["updated-without-history".into()];
+    let reply = handle_crew_member_upsert("missing-history".into(), &json!({"member": member}), &host.acp).await;
+    assert!(reply.ok, "a missing chat record does not undo a member upsert");
+    assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
     for agent in host.acp.list_agents() {
         let _ = host.acp.kill(&agent).await;
     }
@@ -82,4 +87,19 @@ fn memory_commands_round_trip_and_refuse_unknown_notes() {
     assert_eq!(removed.payload.unwrap()["notes"], json!([]));
     let unknown = handle_crew_member_memory("unknown".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
     assert_eq!(code(&unknown), "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn upsert_succeeds_when_the_member_chat_has_no_history() {
+    let store = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("ws-apps-no-history");
+    store.upsert_member(member.clone(), None).unwrap();
+    let hire = store.state().member(&member.id).unwrap().created_at;
+    store.set_member_chat(&crate::crew::MemberId::parse(&member.id).unwrap(), hire, Some("missing-history")).unwrap();
+    let acp = AcpManager::new(vec![]);
+    let mut member = member;
+    member.mcp_servers = vec!["registry-id-only".into()];
+    let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp).await;
+    assert!(reply.ok, "a committed upsert still returns its view");
+    assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
 }
