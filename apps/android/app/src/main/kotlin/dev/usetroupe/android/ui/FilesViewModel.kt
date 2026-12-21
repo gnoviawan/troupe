@@ -149,7 +149,7 @@ internal data class CommitDoc(
     val detail: GitCommitDetail? = null,
     val error: String? = null,
     val expanded: String? = null,
-    val expandedHunks: Map<String, List<List<dev.usetroupe.android.feature.chat.work.DiffLine>>> = emptyMap(),
+    val expandedHunks: Map<String, List<dev.usetroupe.android.feature.chat.work.DiffHunk>> = emptyMap(),
     val expandedNotes: Map<String, String> = emptyMap(),
     val copied: Boolean = false,
 )
@@ -801,7 +801,7 @@ class FilesViewModel(
                     removed = removed,
                     status = row?.let { r -> model.value.git.entries.firstOrNull { it.path == r.path && it.staged == staged } }?.let { FilesMapping.changedStatus(it.status) },
                 ),
-                edits = hunks,
+                edits = listOf(hunks).filter { it.isNotEmpty() },
                 missing = if (result is WorkspaceResult.Failed) 1 else 0,
                 position = if (index >= 0) index + 1 else 1,
                 total = rows.size.coerceAtLeast(1),
@@ -826,7 +826,7 @@ class FilesViewModel(
             val hunks = diff?.takeUnless { it.tooLarge }?.diff?.let(UnifiedDiff::parse).orEmpty()
             out.value = FileDiffUiState(
                 file = ChangedFile(path, FilesMapping.parent(path), file?.added ?: 0, file?.removed ?: 0, file?.let { FilesMapping.commitStatus(it.status) }),
-                edits = hunks,
+                edits = listOf(hunks).filter { it.isNotEmpty() },
                 missing = if (diff == null || diff.tooLarge) 1 else 0,
                 position = if (index >= 0) index + 1 else 1,
                 total = files.size.coerceAtLeast(1),
@@ -1155,7 +1155,7 @@ class FilesViewModel(
             added = files.sumOf { it.added ?: 0 },
             removed = files.sumOf { it.removed ?: 0 },
             expanded = expanded,
-            expandedLines = expanded?.let { doc.expandedHunks[it]?.flatten() },
+            expandedLines = expanded?.let { doc.expandedHunks[it]?.flatMap { h -> h.lines } },
             expandedNote = expanded?.let { doc.expandedNotes[it] },
             copied = doc.copied,
             error = doc.error,
