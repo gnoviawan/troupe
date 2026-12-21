@@ -243,6 +243,28 @@ fn platform_label(os: &str) -> &str {
     if os.is_empty() { "web" } else { os }
 }
 
+/// The name sent at sign-in, such as "Chrome on Windows" or "Rune on Windows" (build contract
+/// 2026-12-18, `describeThisDevice`). The host names a device only when it enrolls, so a
+/// computer's approval box shows this name.
+#[must_use]
+pub fn device_name() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let agent = web_sys::window().and_then(|window| window.navigator().user_agent().ok()).unwrap_or_default();
+        model::this_device::describe_this_device(&agent, None)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        native_device_name(std::env::consts::OS)
+    }
+}
+
+/// The desktop client's name on `os` (`std::env::consts::OS`).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn native_device_name(os: &str) -> String {
+    model::this_device::describe_this_device(os, Some("Rune"))
+}
+
 impl DeviceAuth {
     #[must_use]
     pub fn new(store: Arc<dyn DeviceCredentialStore>) -> Self {
@@ -571,7 +593,7 @@ impl DeviceAuth {
             "version": 2,
             "publicSpki": record.public_spki,
             "signature": signature,
-            "name": "Rune",
+            "name": device_name(),
             // wasm32-unknown-unknown reports an empty OS. The host rejects a blank platform.
             "platform": device_platform(),
         });

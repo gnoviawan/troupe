@@ -37,6 +37,17 @@ Troupe is a Tauri 2 desktop application with a React/TypeScript renderer and Rus
 
 <!-- /bmad:context -->
 
+## Integration branches
+
+Some programs land on a long-lived integration branch and reach `dev` only when their owner says the program is done. Their unit PRs target the integration branch, or the PR below them in a stack, instead of `dev`. Never open, retarget or merge program work into `dev` before the owner says so.
+
+| Branch | Holds | Extra instructions |
+| --- | --- | --- |
+| `feat/android` | The native Android app in `apps/android/` and the iOS spike | `apps/android/AGENTS.md` on that branch |
+| `feat/crew` | Crew, built in Rune first | None beyond this file |
+
+Every other rule in this file applies on these branches too.
+
 ## Rune migration
 
 Troupe is moving to Rune. The Rune client in `apps/rune/` replaces the React renderer on desktop, web and phone, and the Rune desktop app replaces the Tauri shell. Tauri will be removed: the `tauri` crate, `#[tauri::command]` handlers, `invoke` transports, `src/renderer/TauriApp.tsx` and eventually `src/renderer/` itself. `troupe-server` and the shared Rust services in `src-tauri/` stay. Until removal both clients ship.
@@ -76,11 +87,13 @@ Every PR description has a `## Proof` section:
 - **UI changes show both clients.** Screenshots or recordings of the React and Rune clients, plus the parity matrix result.
 - **Performance claims show both numbers.** Baseline and after, from the same command on the same machine, and what limits the number.
 - **Checks you did not run are named**, with the reason. Never claim a check you did not run.
-- **Long or multi-phase work carries a decision trail.** One row per decision with what, why, an evidence pointer and the result, in the format of `.agents/skills/show-me-your-work/SKILL.md`. Attach it to the PR, and commit it only for a large port or migration.
+- **Long or multi-phase work carries a decision trail.** One row per decision with what, why, an evidence pointer and the result, as a TSV with the header `ts phase decision why evidence result` (the format of the pstack `show-me-your-work` skill). Attach it to the PR, and commit it only for a large port or migration.
 
 Prefer checks a reviewer can rerun. Commit the test or script that proves the behavior instead of describing a one-off manual check.
 
 An agent may squash-merge its own PR once required CI checks pass, CodeRabbit and Claude review findings are fixed or rebutted with a concrete reason, and the proof section is complete. A failing non-required check unrelated to the change does not block; name it in the PR.
+
+CodeRabbit reviews PRs into `dev` and into the integration branches (`base_branches` in `.coderabbit.yaml`). It also reads this file and every nested `AGENTS.md` as review guidelines, so a rule written here is a rule it checks. The repository is on CodeRabbit's free open-source plan, which rate-limits reviews. A `Review skipped` or `Review limit reached` comment is not a review: wait, then comment `@coderabbitai review` on one PR at a time.
 
 These still need a human: release tags and publishing, deploys, signing keys and secrets, force-pushing `dev` or another shared branch, deleting user data or branches others use, and product or UX calls no experiment can settle.
 

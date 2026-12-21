@@ -26,7 +26,8 @@ struct Boundary {
 }
 
 fn last_user_boundary(messages: &[model::acp::types::ChatMessage]) -> Option<Boundary> {
-    messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)).map(|m| Boundary { seq: m.seq, timestamp: Some(m.timestamp) })
+    // A steered message joined the running turn: not a boundary.
+    messages.iter().rev().find(|m| model::acp::queries::opens_turn(m)).map(|m| Boundary { seq: m.seq, timestamp: Some(m.timestamp) })
 }
 
 /// `isAfterBoundary`: by `seq`, else by timestamp; an unstamped boundary hides nothing, and a

@@ -26,6 +26,8 @@ mod auth_retry_tests;
 mod chain;
 #[cfg(test)]
 mod chain_tests;
+#[cfg(test)]
+mod chain_props_tests;
 mod clamp;
 mod close;
 pub mod codex_auth;
@@ -69,6 +71,8 @@ mod mcp_install;
 mod mcp_oauth;
 #[cfg(test)]
 mod mcp_tests;
+#[cfg(test)]
+mod mcp_read_props_tests;
 mod older;
 pub mod older_chat;
 #[cfg(test)]
@@ -76,6 +80,8 @@ mod older_chat_tests;
 mod older_band;
 #[cfg(test)]
 mod older_tests;
+#[cfg(test)]
+mod older_props_tests;
 mod oneshot;
 mod oneshot_reply;
 #[cfg(test)]
@@ -111,6 +117,9 @@ mod setup_error;
 mod setup_error_tests;
 mod spawn_env;
 mod splice;
+pub mod steer;
+#[cfg(test)]
+mod steer_tests;
 pub mod subagent;
 #[cfg(test)]
 mod subagent_tests;
@@ -128,6 +137,8 @@ pub mod types;
 mod warm;
 #[cfg(test)]
 mod wire_display_tests;
+#[cfg(test)]
+mod tool_chips_props_tests;
 mod wire_display;
 #[cfg(test)]
 mod wire_echo_tests;
@@ -351,6 +362,21 @@ pub struct Book {
     /// Send-nows waiting for the turn they stopped, by session.
     #[serde(skip)]
     pub send_now: BTreeMap<String, SendNow>,
+    /// Steers sent (`steer_prompt`) with no reply yet, by session, in Steer
+    /// order. Each reply settles its own item by id, so two steers out at
+    /// once never settle each other (`steerQueuedPrompt` holds its item).
+    #[serde(skip)]
+    pub steers: BTreeMap<String, Vec<Value>>,
+    /// Steers the host recorded (`user_steer`), as `session|steerId`, so a
+    /// failed reply never puts a landed steer back in the queue
+    /// (`noteLandedSteer` in `prompt-steer.ts`).
+    #[serde(skip)]
+    pub landed_steers: std::collections::BTreeSet<String>,
+    /// Steers whose reply was outcome-uncertain, by session: held out of the
+    /// queue until their `user_steer` drops them or their turn ends
+    /// (`parkSteer` in `prompt-steer.ts`).
+    #[serde(skip)]
+    pub parked_steers: BTreeMap<String, Vec<Value>>,
     /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
     /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
     /// first included. The app fills it from the project's chat links.
@@ -589,6 +615,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
     let flushed = event.coalesced_session(state);
     match event {
         Event::UserPrompt(event, seq) => state.on_user_prompt(event, seq, env),
+        Event::UserSteer(event, seq) => state.on_user_steer(event, seq, env),
         Event::MessageChunk(event, seq) => state.on_message_chunk(event, seq, env, &mut fx),
         Event::ToolCall(event, seq) => state.on_tool_call(event, seq, env, &mut fx),
         Event::ToolCallUpdate(event, seq) => state.on_tool_call_update(event, seq, env, &mut fx),
@@ -789,6 +816,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.on_prompt_settled(settled, env, &mut fx);
             }
         }
+        Event::SteerSettled(settled) => state.on_steer_settled(settled, env, &mut fx),
         Event::QueueRetryDue(session_id, generation) => {
             state.on_queue_retry_due(&session_id, generation, env, &mut fx);
         }

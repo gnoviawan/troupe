@@ -4,9 +4,9 @@
 use model::acp;
 use serde_json::{Value, json};
 
-use super::agents_tray::{Tray, clock, tray};
+use super::agents_tray::{Tray, clock, parent_turn_of, tray};
 use super::background::Command;
-use super::subagents::{Status, tool_id};
+use super::subagents::{ParentTurn, Status, tool_id};
 
 type Object = model::acp::types::Object;
 
@@ -119,6 +119,19 @@ fn a_foreground_dispatch_runs_only_while_its_turn_does() {
     assert_eq!(statuses(state(user(), vec![dispatch("a", 2.0, json!({}))], true)), [Status::Running]);
     assert_eq!(statuses(state(user(), vec![dispatch("a", 2.0, json!({}))], false)), [Status::Stopped], "the turn ended without the dispatch's end");
     assert_eq!(statuses(state(user(), vec![background("bg", 2.0)], false)), [Status::Running], "a background launch outlives its turn");
+}
+
+#[test]
+fn a_steer_into_the_turn_keeps_its_subagents_in_the_turn() {
+    let s = state(
+        vec![message("u1", "user", 1.0, json!({})), message("s1", "user", 5.0, json!({ "steered": true }))],
+        vec![dispatch("a1", 2.0, json!({}))],
+        true,
+    );
+    let tool = &s.tool_calls["c1"][0];
+    assert_eq!(parent_turn_of(&s, "c1", tool), ParentTurn::Active, "a steer is not a new turn");
+    assert_eq!(ids(&tray(&s, "c1")), ["a1"]);
+    assert_eq!(tray(&s, "c1").statuses(), [Status::Running], "the steered turn's subagent still runs");
 }
 
 /// The summary of a tray of `subagents` and the commands `(running, ended)`.

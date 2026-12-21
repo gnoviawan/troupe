@@ -501,7 +501,7 @@ fn the_guest_fades_when_the_turn_ends_and_when_the_session_closes() {
     server.begin_turn("agent-0", "sess-1");
     draw(&mut bridge);
     assert_eq!(until(GUEST_CURSOR)["id"], "sess-1");
-    server.unregister_session("sess-1");
+    server.unregister_session("agent-0", "sess-1");
     assert_eq!(until(GUEST_HIDE), json!({ "id": "sess-1" }));
 }
 

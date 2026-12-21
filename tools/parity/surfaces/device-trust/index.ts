@@ -17,7 +17,7 @@ const openRemoteAccess = click(label('Remote access'))
 const PREFERENCES = step('b-preferences', [openPreferences], see('Preferences', 'Interface zoom'))
 
 /** Settings → Remote access → Devices: the approval switch (#2869 Rune, #2870 React). */
-const APPROVAL = 'Require approval for new devices'
+const APPROVAL = 'Ask before a new device joins'
 
 /** Sets the host setting the way a headless owner does, so each run starts from a known state. */
 async function setDeviceApproval(world: World, require: boolean): Promise<void> {
@@ -28,16 +28,12 @@ async function setDeviceApproval(world: World, require: boolean): Promise<void> 
     throw new Error(`troupe-server ${args.join(' ')}: ${run.stderr || run.stdout}`)
 }
 
-/** The Devices card with the approval row, scrolled up under the section title. */
+/** The Devices card with its first row, the approval switch, under the section title. */
 const approvalSteps = (state: 'off' | 'on') => [
   DASHBOARD,
   PREFERENCES,
   step('c-remote-access', [click(label('Remote access'))], see('Remote access')),
-  step(
-    `d-approval-${state}`,
-    [wheel(txt('Let my devices make changes'), 400), wait(300)],
-    see('Let my devices make changes', APPROVAL)
-  )
+  step(`d-approval-${state}`, [wheel(txt(APPROVAL), 400), wait(300)], see('Devices', APPROVAL))
 ]
 
 /** Literal copy contract shared 1:1 by React (d8) and Rune (d9). */
@@ -63,7 +59,7 @@ export const DEVICE_TRUST_COPY_PARITY = {
 
 /** Copy of the Remote access page's Devices group (React `remote-access-copy.ts`, Rune `settings_remote_access_devices_view.rs`). */
 const REMOTE_ACCESS_COPY = {
-  devicesWrites: 'Let my devices make changes',
+  devicesAsk: APPROVAL,
   devicesAdminOff: 'Your administrator turned off remote access.',
   devicesAdminViewOnly: 'Set to view only by your administrator.'
 } as const
@@ -82,7 +78,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
         [openRemoteAccess],
         process.env.TROUPE_REMOTE_POLICY === 'off'
           ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminOff)
-          : see('Devices', REMOTE_ACCESS_COPY.devicesWrites)
+          : see('Devices', REMOTE_ACCESS_COPY.devicesAsk)
       ),
       step(
         'd-devices-visible',
@@ -91,7 +87,7 @@ export const DEVICE_TRUST_SURFACES: Surface[] = [
           ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminOff)
           : process.env.TROUPE_REMOTE_POLICY === 'view-only'
             ? see('Devices', REMOTE_ACCESS_COPY.devicesAdminViewOnly)
-            : see('Devices', 'Add a device')
+            : see('Devices', 'Your computers')
       )
     ]
   },

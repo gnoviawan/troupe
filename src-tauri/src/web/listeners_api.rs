@@ -18,6 +18,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,6 +40,9 @@ use crate::web::project_registry::ProjectRegistry;
 use crate::web::sink::WsRelaySink;
 use crate::web::store::WebStore;
 use crate::web::{serve_router, ServerConfig};
+
+#[path = "listeners_connect_tunnel.rs"]
+pub(crate) mod connect_tunnel;
 
 /// Longest a stopping listener may take to drain before its serve task is
 /// aborted. Streamed bodies already end at stop (`web::stream_cutoff`); this
@@ -96,6 +100,12 @@ pub struct Listeners {
     /// An external reverse proxy needs no auxiliary listener or child process;
     /// this is its advertised bare public URL while enabled.
     external_tunnel: std::sync::Mutex<Option<String>>,
+    /// The operator turned the tunnel off during this run, so
+    /// [`connect_tunnel`] leaves the Troupe Connect address down until the
+    /// next start.
+    tunnel_paused: AtomicBool,
+    /// cloudflared binary override; `None` resolves the bundled or installed one.
+    cloudflared_binary: Option<String>,
 }
 
 /// The LAN listener as the settings page shows it. `urls` carry the token
@@ -203,7 +213,15 @@ impl Listeners {
             lan: Mutex::new(None),
             tunnel: RemoteServerState::new(),
             external_tunnel: std::sync::Mutex::new(None),
+            tunnel_paused: AtomicBool::new(false),
+            cloudflared_binary: None,
         }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_cloudflared_for_test(mut self, binary: &str) -> Self {
+        self.cloudflared_binary = Some(binary.to_string());
+        self
     }
 
     fn access(&self) -> RemoteAccess {
@@ -228,8 +246,15 @@ impl Listeners {
 
     fn status_with(&self, lan: Option<&Lan>) -> ListenersStatus {
         let tunnel = self.tunnel.status();
-        let external = self.external_url();
+        let mut external = self.external_url();
+        if external.is_some()
+            && crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir)
+        {
+            self.set_external_url(None);
+            external = None;
+        }
         let external_enabled = external.is_some();
+        let public = self.tunnel.current_public_url().and(tunnel.tunnel_url);
         let mode = TunnelMode::load(&self.parts.state_dir);
         ListenersStatus {
             tunnel_config_error: mode.as_ref().err().map(|error| error.to_string()),
@@ -241,8 +266,12 @@ impl Listeners {
                     .map(|url| lan.auth.share_url(url))
                     .collect(),
             }),
-            tunnel: external.or_else(|| self.tunnel.current_public_url().and(tunnel.tunnel_url)),
-            tunnel_running: external_enabled || tunnel.running,
+            // A listener with no public address (withdrawn by End-to-end
+            // encrypted only, or cloudflared died) is not a running tunnel.
+            // Both fields come from one address so a withdrawal between two
+            // reads cannot report a running tunnel with no address.
+            tunnel_running: external_enabled || public.is_some(),
+            tunnel: external.or(public),
             connect_tunnel: ConnectTunnelChoice::load(&self.parts.state_dir),
             remote_writes: self.access().allows_writes(),
         }
@@ -374,12 +403,53 @@ impl Listeners {
         &self,
         replacement: Option<TunnelMode>,
     ) -> Result<ListenersStatus, RemoteStartError> {
-        host_policy::ensure_remote_start_allowed(self.parts.remote_policy)?;
         let lan = self.lan.lock().await;
+        self.tunnel_paused.store(false, Ordering::Relaxed);
+        self.start_tunnel_locked(lan.as_ref(), replacement).await
+    }
+
+    /// Bring the Troupe Connect address up when it is the configured tunnel
+    /// and no live tunnel serves it: after a start, after cloudflared exited,
+    /// or after the host was linked. An operator stop holds it off.
+    pub(crate) async fn keep_connect_tunnel(&self) -> connect_tunnel::Pass {
+        use connect_tunnel::Pass;
+        let lan = self.lan.lock().await;
+        if self.tunnel_paused.load(Ordering::Relaxed)
+            || host_policy::ensure_remote_start_allowed(self.parts.remote_policy).is_err()
+        {
+            return Pass::Idle;
+        }
+        let Ok(mode @ TunnelMode::Managed { .. }) = TunnelMode::load(&self.parts.state_dir) else {
+            return Pass::Idle;
+        };
+        let Ok(Some(url)) = mode.public_url() else {
+            return Pass::Idle;
+        };
+        if self.tunnel.current_public_url().as_deref() == Some(url.as_str()) {
+            return Pass::Live;
+        }
+        match self.start_tunnel_locked(lan.as_ref(), Some(mode)).await {
+            Ok(_) => Pass::Started(url),
+            Err(error) => Pass::Failed(error.into_message()),
+        }
+    }
+
+    async fn start_tunnel_locked(
+        &self,
+        lan: Option<&Lan>,
+        replacement: Option<TunnelMode>,
+    ) -> Result<ListenersStatus, RemoteStartError> {
+        host_policy::ensure_remote_start_allowed(self.parts.remote_policy)?;
+        if crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir) {
+            return Err(RemoteStartError::Operation(
+                crate::remote::tunnel_config::E2EE_ONLY_NO_PUBLIC_ADDRESS.to_string(),
+            ));
+        }
         let (mode, changed) = self.resolve_tunnel_mode(replacement)?;
-        if self.tunnel.status().running {
-            if !changed {
-                return Ok(self.status_with(lan.as_ref()));
+        let current = self.tunnel.status();
+        if current.running {
+            if !changed && current.tunnel_url.is_some() {
+                return Ok(self.status_with(lan));
             }
             let _ = self.tunnel.stop().await;
         }
@@ -396,11 +466,11 @@ impl Listeners {
                     )
                 })?;
             self.set_external_url(Some(url));
-            return Ok(self.status_with(lan.as_ref()));
+            return Ok(self.status_with(lan));
         }
         self.set_external_url(None);
         self.open_tunnel(&mode).await?;
-        Ok(self.status_with(lan.as_ref()))
+        Ok(self.status_with(lan))
     }
 
     fn resolve_tunnel_mode(
@@ -437,6 +507,51 @@ impl Listeners {
     }
 
     async fn open_tunnel(&self, mode: &TunnelMode) -> Result<(), RemoteStartError> {
+        let port = self.start_tunnel_listener().await?;
+        match cloudflared::start_configured_tunnel_with(mode, port, self.cloudflared_binary.as_deref()).await {
+            Ok(tunnel) => {
+                self.attach_or_stop(tunnel.url, tunnel.child).await?;
+                info!(
+                    target: "termul::web::listeners",
+                    port,
+                    access = self.access().as_str(),
+                    "tunnel on"
+                );
+                Ok(())
+            }
+            Err(error) => {
+                let _ = self.tunnel.stop().await;
+                warn!(target: "termul::web::listeners", "tunnel failed to start: {error}");
+                Err(RemoteStartError::Operation(error))
+            }
+        }
+    }
+
+    /// A refused attach (End-to-end encrypted only switched on while
+    /// cloudflared started) must not leave the tunnel-only listener up, or
+    /// the next start fails with "already running".
+    async fn attach_or_stop(
+        &self,
+        url: String,
+        child: Option<tokio::process::Child>,
+    ) -> Result<(), RemoteStartError> {
+        if let Err(error) = self.tunnel.attach_tunnel(url, child) {
+            let _ = self.tunnel.stop().await;
+            return Err(RemoteStartError::Operation(error));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn open_tunnel_without_cloudflared_for_test(
+        &self,
+        url: &str,
+    ) -> Result<(), RemoteStartError> {
+        self.start_tunnel_listener().await?;
+        self.attach_or_stop(url.to_string(), None).await
+    }
+
+    async fn start_tunnel_listener(&self) -> Result<u16, RemoteStartError> {
         let parts = &self.parts;
         let started = self
             .tunnel
@@ -461,31 +576,14 @@ impl Listeners {
             let _ = self.tunnel.stop().await;
             return Err("the tunnel listener reported no port".to_string().into());
         };
-        match cloudflared::start_configured_tunnel(mode, port).await {
-            Ok(tunnel) => {
-                self.tunnel
-                    .attach_tunnel(tunnel.url, tunnel.child)
-                    .map_err(RemoteStartError::Operation)?;
-                info!(
-                    target: "termul::web::listeners",
-                    port,
-                    access = self.access().as_str(),
-                    "tunnel on"
-                );
-                Ok(())
-            }
-            Err(error) => {
-                let _ = self.tunnel.stop().await;
-                warn!(target: "termul::web::listeners", "tunnel failed to start: {error}");
-                Err(RemoteStartError::Operation(error))
-            }
-        }
+        Ok(port)
     }
 
     /// Stop cloudflared and the tunnel listener, closing its sockets and the
     /// preview sessions.
     pub async fn stop_tunnel(&self) -> ListenersStatus {
         let lan = self.lan.lock().await;
+        self.tunnel_paused.store(true, Ordering::Relaxed);
         let external_was_enabled = self.external_url().is_some();
         self.set_external_url(None);
         if self.tunnel.stop().await.is_ok() || external_was_enabled {
@@ -533,7 +631,9 @@ impl Listeners {
         if let Some(port) = lan_port {
             *lan = Some(self.rebind_lan_after_rotation(port).await?);
         }
-        if tunnel_running {
+        if tunnel_running
+            && !crate::remote::tunnel_config::public_address_blocked(&self.parts.state_dir)
+        {
             let mode = TunnelMode::load(&self.parts.state_dir).map_err(|e| e.to_string())?;
             self.open_tunnel(&mode).await?;
         }

@@ -219,6 +219,37 @@ fn a_failed_automatic_resume_brings_back_resume_chat_and_says_the_message_is_que
 }
 
 #[test]
+fn opening_a_stopped_chat_resumes_it_without_a_keystroke() {
+    let mut rt = stopped_chat();
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "the press reopens the chat");
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"));
+    assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows");
+    type_into(&mut rt, "h");
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "a keystroke joins the open in flight");
+}
+
+#[test]
+fn opening_a_live_chat_reads_no_history() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Active);
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(payload_reads(&rt.state).len(), before);
+}
+
+#[test]
+fn a_failed_open_of_a_stopped_chat_says_so() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    let call = read_of(&rt.state, "chat-1").expect("the press reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(toasts.iter().any(|m| m == crate::chat_restore::OPEN_FAILED), "{toasts:?}");
+}
+
+#[test]
 fn a_seeded_draft_or_an_edit_to_a_kept_draft_does_not_resume() {
     let mut rt = stopped_chat();
     let host = Host::Chat("chat-1".into());

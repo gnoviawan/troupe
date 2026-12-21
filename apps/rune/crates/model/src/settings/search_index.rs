@@ -26,10 +26,9 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 73] = [
+pub const APP: [Entry; 74] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
-    // keywords, so they land on this page. Same Wi-Fi restarts the desktop host through Tauri
-    // only, so Rune lists it as not drawn.
+    // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
         "remote-access",
         "Remote access status",
@@ -53,17 +52,20 @@ pub const APP: [Entry; 73] = [
     ),
     e(
         "remote-access",
-        "Reachable through Troupe Connect",
+        "Share this computer",
         "Let your signed-in devices open this computer.",
-        &["troupe connect", "include this computer", "link computer", "remote access", "zero qr", "host", "relay"],
+        &["share this computer", "reachable", "reachable through troupe connect", "troupe connect", "include this computer", "link computer", "remote access", "zero qr", "host", "relay"],
         Some("remote-access-reachable"),
     ),
-    e(
-        "remote-access",
-        "Let my devices make changes",
-        "Prompt agents, run commands and edit files. When off, devices can only watch.",
-        &["allow full control", "full control", "remote writes", "view only", "make changes", "let other devices make changes", "permissions"],
-        Some("remote-access-device-writes"),
+    inside(
+        e(
+            "remote-access",
+            "Let my devices make changes",
+            "Prompt agents, run commands and edit files. When off, devices can only watch.",
+            &["allow full control", "full control", "remote writes", "view only", "make changes", "let other devices make changes", "permissions"],
+            Some("remote-access-device-writes"),
+        ),
+        "remote-access-advanced",
     ),
     e(
         "remote-access",
@@ -71,6 +73,13 @@ pub const APP: [Entry; 73] = [
         "Approve, remove, or change what each device can do.",
         &["devices", "paired devices", "approve", "reject", "revoke", "remove", "trust", "phone", "access"],
         Some("remote-access-devices"),
+    ),
+    e(
+        "remote-access",
+        "Ask before a new device joins",
+        "You pick Full control or View only when you allow it. Signing in with your GitHub isn't enough on its own.",
+        &["require approval for new devices", "approval", "device approval", "approve new devices", "new device", "join", "security", "trust"],
+        Some("remote-access-device-approval"),
     ),
     e(
         "remote-access",
@@ -86,29 +95,38 @@ pub const APP: [Entry; 73] = [
         &["computers", "fleet", "troupe connect", "disconnect", "server", "join"],
         Some("remote-access-computers"),
     ),
-    e(
-        "remote-access",
-        "End-to-end encrypted only",
-        "Every connection goes through Troupe Connect's encrypted relay. Web addresses are turned off.",
-        &["end-to-end encrypted relay only", "e2ee", "encrypted", "relay", "privacy", "security", "troupe connect"],
-        Some("remote-access-e2ee-only"),
-    ),
-    e(
-        "remote-access",
-        "Web address",
-        "Quick address, Cloudflare named tunnel, your own HTTPS address, or the Troupe Connect address.",
-        &["tunnel address", "tunnel", "cloudflare", "url", "stable", "hostname", "https"],
-        Some("remote-access-web-address"),
-    ),
-    on(
+    inside(
         e(
             "remote-access",
-            "Same Wi-Fi",
-            "Let devices on this network connect directly.",
-            &["lan", "wifi", "wi-fi", "local network", "same network"],
-            Some("remote-access-lan"),
+            "End-to-end encrypted only",
+            "Every connection goes through Troupe Connect's encrypted relay. Web addresses are turned off.",
+            &["end-to-end encrypted relay only", "e2ee", "encrypted", "relay", "privacy", "security", "troupe connect"],
+            Some("remote-access-e2ee-only"),
         ),
-        Runtime::Unported,
+        "remote-access-advanced",
+    ),
+    inside(
+        e(
+            "remote-access",
+            "Web address",
+            "Quick address, Cloudflare named tunnel, your own HTTPS address, or the Troupe Connect address.",
+            &["tunnel address", "tunnel", "cloudflare", "url", "stable", "hostname", "https"],
+            Some("remote-access-web-address"),
+        ),
+        "remote-access-advanced",
+    ),
+    inside(
+        on(
+            e(
+                "remote-access",
+                "Same Wi-Fi",
+                "Let devices on this network connect directly.",
+                &["lan", "wifi", "wi-fi", "local network", "same network"],
+                Some("remote-access-lan"),
+            ),
+            Runtime::Desktop,
+        ),
+        "remote-access-advanced",
     ),
     inside(
         e(

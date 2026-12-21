@@ -47,6 +47,7 @@ pub(crate) fn sample_host_status(connect_url: &str) -> ConnectLinkStatus {
         max_hosts: None,
         active_hosts: None,
         last_error: None,
+        link_lost: false,
     }
 }
 
@@ -104,18 +105,19 @@ fn rune_troupe_connect_settings_opens_from_rail_and_toggles_advanced() {
         Some(sample_host_status("https://connect.usetroupe.dev"));
     redraw(&mut rt);
 
-    // #2840: Settings > Remote access replaced Troupe Connect; End-to-end encrypted only left
-    // Advanced for How devices connect.
+    // #2840: Settings > Remote access replaced Troupe Connect; the 2026-12-18 redesign keeps
+    // End-to-end encrypted only in Advanced with the other connection rows.
     let initial = joined_words(&rt);
     assert!(initial.contains("Sign in with GitHub"));
     assert!(initial.contains("Free for up to 3 computers. Phones and browsers don't count."));
     assert!(present(&rt, "remote-access-sign-in"));
-    assert!(present(&rt, "remote-access-e2ee-only"));
+    assert!(!present(&rt, "remote-access-e2ee-only"), "Advanced starts collapsed");
     assert!(!initial.contains("Downloaded repositories folder"), "Advanced starts collapsed");
 
     tap(&mut rt, "remote-access-advanced-head");
     redraw(&mut rt);
     let expanded = joined_words(&rt);
+    assert!(present(&rt, "remote-access-e2ee-only"));
     assert!(expanded.contains("Downloaded repositories folder"));
     assert!(expanded.contains("Troupe Connect server"));
     assert!(present(&rt, "remote-access-workspace-folder"));
@@ -177,7 +179,9 @@ fn rune_troupe_connect_settings_renders_fleet_pending_code_and_quota_notice() {
         .and_then(|e| e.text);
     assert_eq!(status.as_deref(), Some("Online"));
     assert!(rendered.contains("Office Mac Mini wants to join your account"));
-    assert!(rendered.contains("You've linked 3 of 3 computers. Disconnect one under Your computers, or upgrade to Pro."));
+    // At the limit the hero says so, with its one action (build contract status table).
+    assert!(rendered.contains("3 of 3 computers"));
+    assert!(rendered.contains("Remove one, or go Pro"));
 }
 
 #[test]

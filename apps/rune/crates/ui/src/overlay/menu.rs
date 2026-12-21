@@ -15,6 +15,10 @@ use super::floating::{Placement, anchor};
 use super::{Close, popover_surface};
 use crate::type_::sans;
 
+/// The row highlight the pointer and the arrow keys share, in `foreground`: 8 %, up from the
+/// web's 6 % (a 13/255 change on the popover, too faint to see), still under the 10 % picked fill.
+pub const MENU_HIGHLIGHT: f32 = 0.08;
+
 pub enum MenuEntry {
     Label(String),
     Item(Box<MenuItem>),
@@ -162,7 +166,8 @@ impl MenuItem {
             .pl(if lane { 32.0 } else { 8.0 })
             .items_center()
             .radius(8.0)
-            .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(0.06) })
+            .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(MENU_HIGHLIGHT) })
+            .press(if self.destructive { c.destructive.alpha(0.06) } else { c.foreground.alpha(0.04) })
             .focusable(!self.disabled)
             .disabled(self.disabled);
         if let Some(on) = self.checked {
@@ -247,6 +252,7 @@ pub struct Menu {
     placement: Placement,
     width: Option<f32>,
     min_width: f32,
+    max_height: Option<f32>,
     at: Option<PointerPress>,
     name: Option<String>,
     close: Option<Close>,
@@ -261,6 +267,7 @@ impl Menu {
             placement: Placement::BottomStart,
             width: None,
             min_width: 128.0,
+            max_height: None,
             at: None,
             name: None,
             close: None,
@@ -307,6 +314,12 @@ impl Menu {
         self.min_width = w;
         self
     }
+    /// The tallest it grows (`max-h-[min(26rem,…)]`) before it scrolls; it is never taller
+    /// than the room beside its trigger.
+    pub fn max_height(mut self, h: f32) -> Self {
+        self.max_height = Some(h);
+        self
+    }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
     pub fn at(mut self, p: Option<PointerPress>) -> Self {
         self.open = p.is_some();
@@ -327,9 +340,15 @@ impl Menu {
             .focus_group()
             .min_w(self.min_width)
             .padding(5.0)
-            .items_stretch();
+            .items_stretch()
+            .shrink()
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false });
         if let Some(w) = self.width {
             frame = frame.w(w);
+        }
+        if let Some(h) = self.max_height {
+            frame = frame.max_h(h);
         }
         if let Some(n) = self.name {
             frame = frame.label(n);

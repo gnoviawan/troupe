@@ -81,6 +81,15 @@ describe('PromptQueuePanel', () => {
     expect(onRemove).toHaveBeenCalledWith('q2')
   })
 
+  it.each([
+    [false, 'Stop the turn and send this now'],
+    [true, 'Send this into the running turn']
+  ])('explains Steer when the agent steers=%s', async (steerJoinsTurn, hint) => {
+    renderPanel({ steerJoinsTurn })
+    fireEvent.focus(within(rows()[0]).getByRole('button', { name: 'Steer' }))
+    expect((await screen.findAllByText(hint)).length).toBeGreaterThan(0)
+  })
+
   it('offers no Edit for a prompt with files, and names it after the file', () => {
     const withFile: QueuedPrompt = {
       id: 'f1',

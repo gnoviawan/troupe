@@ -1,4 +1,3 @@
-use client::link::Status;
 use model::settings::project::Shell;
 use model::workspace::Tab;
 use rune::{PointerPress, Runtime};
@@ -32,17 +31,17 @@ fn the_preferred_shell_is_default_and_listed_first() {
     }
 }
 
-/// React shows New browser tab on desktop and the connection lamp on the web client.
+/// The desktop strip opens a browser tab and ends on the one Remote button: no host picker, QR
+/// code or connection dot (build contract 2026-12-18).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn the_desktop_strip_opens_a_browser_tab_and_hides_the_lamp() {
+fn the_desktop_strip_opens_a_browser_tab_and_ends_on_remote() {
     let mut rt = runtime_at((1280.0, 800.0));
     assert!(present(&rt, "tool-strip-browser"), "New browser tab");
-    assert!(!present(&rt, "connection-lamp"), "the desktop app hides the lamp");
-    rt.update(|s, _| {
-        s.session.connection.note_control(&Status::HostOffline, s.now);
-        s.retry_host_offline();
-    });
+    assert!(present(&rt, crate::remote_access_popover::BUTTON), "the Remote button");
+    for gone in ["connection-lamp", "host-switcher-trigger", "tool-strip-server-qr", "tool-strip-remote-access"] {
+        assert!(!present(&rt, gone), "{gone} left the strip");
+    }
     tap(&mut rt, "tool-strip-browser");
     let browser = model::workspace::leaves(rt.state.session.workspace.root())
         .into_iter()
@@ -51,31 +50,15 @@ fn the_desktop_strip_opens_a_browser_tab_and_hides_the_lamp() {
     assert!(browser, "the strip opened a browser tab");
 }
 
-/// React shows the connection lamp on the web client and hides New browser tab.
+/// The web strip has no New browser tab, and the same Remote button where the QR code and the
+/// connection dot were.
 #[cfg(target_arch = "wasm32")]
 #[test]
-fn the_web_strip_shows_the_lamp_and_hides_the_browser_button() {
-    let mut rt = runtime_at((1280.0, 800.0));
+fn the_web_strip_ends_on_remote_without_a_browser_button() {
+    let rt = runtime_at((1280.0, 800.0));
     assert!(!present(&rt, "tool-strip-browser"), "the web client hides New browser tab");
-    assert!(present(&rt, "connection-lamp"));
-    let label = rt
-        .elements()
-        .iter()
-        .find(|e| e.key.as_deref() == Some("connection-lamp"))
-        .and_then(|e| e.label.clone());
-    assert_eq!(label.as_deref(), Some("Connected"));
-    rt.update(|s, _| {
-        s.session.connection.note_control(&Status::HostOffline, s.now);
-        s.session.status = Status::HostOffline;
-    });
-    rt.frame(0.05);
-    let lamp = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("connection-lamp"))
-        .expect("the connection lamp");
-    assert_eq!(lamp.label.as_deref(), Some("Host offline. Select to retry."));
-    assert_eq!(lamp.role, "button");
+    assert!(present(&rt, crate::remote_access_popover::BUTTON));
+    assert!(!present(&rt, "connection-lamp"));
 }
 
 /// A runtime on alpha with its chat open and two notes on it.

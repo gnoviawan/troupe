@@ -31,6 +31,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -68,6 +69,8 @@ pub enum WatchKind {
     Ssh,
     /// One browser tab's screencast frames (scope = tab id).
     BrowserScreencast,
+    /// The Crew record (`crate::crew`): members, groups, roles.
+    Crew,
 }
 
 impl WatchKind {
@@ -84,6 +87,7 @@ impl WatchKind {
             Self::ChatActivity => "chat_activity",
             Self::Ssh => "ssh",
             Self::BrowserScreencast => "browser_screencast",
+            Self::Crew => "crew",
         }
     }
 
@@ -100,6 +104,7 @@ impl WatchKind {
             "chat_activity" => Some(Self::ChatActivity),
             "ssh" => Some(Self::Ssh),
             "browser_screencast" => Some(Self::BrowserScreencast),
+            "crew" => Some(Self::Crew),
             _ => None,
         }
     }
@@ -110,9 +115,12 @@ impl WatchKind {
     #[must_use]
     pub fn accepts_scope(self, scope: &str) -> bool {
         match self {
-            Self::Projects | Self::ChatHistory | Self::Agents | Self::ChatActivity | Self::Ssh => {
-                scope.is_empty()
-            }
+            Self::Projects
+            | Self::ChatHistory
+            | Self::Agents
+            | Self::ChatActivity
+            | Self::Ssh
+            | Self::Crew => scope.is_empty(),
             Self::Fs | Self::Store | Self::Terminals | Self::BrowserScreencast => {
                 !scope.trim().is_empty() && scope.len() <= MAX_SCOPE_BYTES
             }
@@ -131,7 +139,7 @@ pub struct WatchRevision {
 
 /// One `{"type":"watch", ...}` frame. Exactly one of `state` (with
 /// `reset: true`) and `delta` is set.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct WatchFrame {
     #[serde(rename = "type")]
     type_: &'static str,
@@ -144,6 +152,10 @@ pub struct WatchFrame {
     state: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     delta: Option<Value>,
+    /// Fired by the write loop once the socket has written this frame
+    /// ([`WatchHub::publish_tracked`]).
+    #[serde(skip)]
+    written: Option<oneshot::Sender<()>>,
 }
 
 impl WatchFrame {
@@ -160,6 +172,7 @@ impl WatchFrame {
             reset: Some(true),
             state: Some(state),
             delta: None,
+            written: None,
         }
     }
 
@@ -176,6 +189,7 @@ impl WatchFrame {
             reset: None,
             state: None,
             delta: Some(delta),
+            written: None,
         }
     }
 
@@ -195,6 +209,12 @@ impl WatchFrame {
     #[must_use]
     pub fn delta_value(&self) -> Option<&Value> {
         self.delta.as_ref()
+    }
+
+    /// The signal to fire once the socket has written this frame, if a
+    /// publisher waits for it.
+    pub(crate) fn take_written(&mut self) -> Option<oneshot::Sender<()>> {
+        self.written.take()
     }
 }
 
@@ -374,14 +394,39 @@ impl WatchHub {
     /// is subscribed; a source that must read shared state builds its delta
     /// there so deltas follow the order of the publishes.
     pub fn publish(&self, kind: WatchKind, scope: &str, delta: impl FnOnce() -> Value) {
+        self.fan_out(kind, scope, delta, false);
+    }
+
+    /// [`Self::publish`], returning one receiver per subscriber that resolves
+    /// once that connection's socket has written the delta. A receiver whose
+    /// frame was never written (queue full, connection closing) resolves with
+    /// an error at once, so a caller waiting on all of them never waits on a
+    /// frame that will not be sent. Await them outside any lock.
+    pub fn publish_tracked(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Value,
+    ) -> Vec<oneshot::Receiver<()>> {
+        self.fan_out(kind, scope, delta, true)
+    }
+
+    fn fan_out(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Value,
+        track: bool,
+    ) -> Vec<oneshot::Receiver<()>> {
+        let mut written = Vec::new();
         let mut inner = self.inner.lock();
         let host_epoch = inner.host_epoch.clone();
         let key = (kind, scope.to_string());
         let Some(list) = inner.subscribers.get_mut(&key) else {
-            return;
+            return written;
         };
         if list.is_empty() {
-            return;
+            return written;
         }
         let delta = delta();
         list.retain_mut(|subscriber| {
@@ -390,7 +435,12 @@ impl WatchHub {
                 host_epoch: host_epoch.clone(),
                 n: subscriber.n,
             };
-            let frame = WatchFrame::delta(kind, scope, revision, delta.clone());
+            let mut frame = WatchFrame::delta(kind, scope, revision, delta.clone());
+            if track {
+                let (tx, rx) = oneshot::channel();
+                frame.written = Some(tx);
+                written.push(rx);
+            }
             match subscriber.out.try_enqueue(Outbound::Watch(frame)) {
                 EnqueueOutcome::Enqueued => true,
                 EnqueueOutcome::Closed => {
@@ -411,6 +461,7 @@ impl WatchHub {
         if list.is_empty() {
             inner.subscribers.remove(&key);
         }
+        written
     }
 }
 

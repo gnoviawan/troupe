@@ -27,8 +27,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 return super::subagent_update::event(ctx.t, s, &m.id, &update, &message_text(m), ctx.lenses);
             }
             scan_message(ctx, m);
-            let inputs = ("user", stamp(ctx, s, *i), last, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last))
+            let steered = is_steered(m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, &m.id, &message_text(m), &m.blocks, last, steered))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -215,9 +216,17 @@ fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Op
     super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
 }
 
+/// The label over a steered user bubble (`ChatMessage`'s "Steered").
+pub(crate) const STEERED_LABEL: &str = "Steered";
+
+/// Whether a user message is input the agent took into its running turn.
+pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
+    m.rest.get("steered").and_then(serde_json::Value::as_bool) == Some(true)
+}
+
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool) -> El {
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_json::Value], last: bool, steered: bool) -> El {
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
     let edit = if words.is_empty() { Second::None } else { Second::Edit(words.to_owned()) };
     let copy = crate::composer::wire::copy_text(words);
@@ -241,6 +250,12 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
         }
     });
     let mut content = col().key(message_key(id)).w_frac(0.85).items_end().gap(4.0);
+    if steered {
+        // Sent into the running turn (`user_steer`), not as a new turn.
+        content = content.child(
+            text(STEERED_LABEL).key(format!("steered-{id}")).font(sans(12.0, 400.0, 16.0)).color(ctx.t.colors.muted_foreground).px(4.0),
+        );
+    }
     if let Some(media) = media(ctx, id, blocks) {
         content = content.child(media.items_end());
     }

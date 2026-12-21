@@ -26,6 +26,7 @@ pub fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     project_menu(s, t, layer);
     group_menu(s, t, layer);
     chat_menu(s, t, layer);
+    folder_menu(s, t, layer);
     colour_picker(s, t, layer);
     confirms(s, t, layer);
 }
@@ -214,7 +215,18 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     .icon(glyph("Folder"))
                     .submenu(moves)
                     .on_select(|s: &mut State| s.overlays.open(MOVE_MENU)),
-            )
+            );
+    // A chat folder lives in the shared sidebar layout: offered once the record is read.
+    let menu = if s.session.sidebar.shown().is_some() {
+        let folder_project = id.clone();
+        menu.item(MenuItem::new("New chat folder").icon(glyph("FolderPlus")).on_select_tx(move |s: &mut State, tx: &mut Tx| {
+            s.close(PROJECT_MENU);
+            s.create_chat_folder(&folder_project, None, tx);
+        }))
+    } else {
+        menu
+    };
+    let menu = menu
             .separator()
             .item(
                 MenuItem::new("Switch worktree…")
@@ -232,6 +244,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                     s.archive_project(&archive_id);
                 },
             ))
+            // The destructive item sits in its own group, apart from Archive above it.
+            .separator()
             .item(
                 MenuItem::new("Delete")
                     .icon(glyph("Trash2"))
@@ -326,6 +340,7 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 .on_select(move |s: &mut State| {
                     s.open_from_menu(GROUP_MENU, DELETE_GROUP);
                     s.rail.group = Some((all.clone(), true));
+                    s.rail.group_members = s.group_members(&all);
                 }),
         )
         .on_close(|s: &mut State| s.close(GROUP_MENU));
@@ -353,7 +368,7 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let project = chat.project().map(str::to_owned);
     // Project and quick chats take a local title (`rename_session`); React's project and quick
     // lists pass `onRename`, the read-only Older list does not.
-    let rename = can_rename(&chat).then(|| (chat.session_id.clone(), chat.label().to_owned()));
+    let rename = (can_rename(&chat) && !s.chat_archived(&chat.session_id)).then(|| (chat.session_id.clone(), chat.label().to_owned()));
     let (id_copy, id) = (chat.session_id.clone(), chat.session_id.clone());
     let (split_id, reveal_cwd, terminal_cwd, copy_cwd) = (chat.session_id.clone(), cwd.clone(), cwd.clone(), cwd.clone());
     let mut menu = Menu::new(CHAT_MENU)
@@ -388,6 +403,60 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 s.pop_out_chat(&pop);
             }),
         );
+    }
+    // An archived chat offers Unarchive in place of pin and move.
+    // The peek omits pin, move and archive, as React passes no `arrange` for a peek row.
+    let arrange = (!s.rail.menu_from_peek)
+        .then(|| project.as_deref().and_then(|p| s.chat_arrange(p, &chat.session_id)))
+        .flatten();
+    if arrange.as_ref().is_some_and(|a| a.archived) {
+        let id = chat.session_id.clone();
+        menu = menu.separator().item(MenuItem::new("Unarchive").icon(glyph("ArchiveRestore")).on_select(move |s: &mut State| {
+            s.close(CHAT_MENU);
+            s.archive_chat(&id, false);
+        }));
+    }
+    // Pin and move (shared sidebar layout): a project chat once the record is read.
+    if let Some(arrange) = arrange.filter(|a| !a.archived) {
+        let pid = project.clone().unwrap_or_default();
+        let (pin_p, pin_c) = (pid.clone(), chat.session_id.clone());
+        let (up_p, up_c) = (pid.clone(), chat.session_id.clone());
+        let (down_p, down_c) = (pid.clone(), chat.session_id.clone());
+        let (reset_p, reset_c) = (pid, chat.session_id.clone());
+        let pinned = arrange.pinned;
+        menu = menu
+            .separator()
+            .item(MenuItem::new(if pinned { "Unpin" } else { "Pin" }).icon(glyph("Pin")).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.pin_chat(&pin_p, &pin_c, !pinned);
+            }))
+            .item(MenuItem::new("Move up").icon(glyph("ArrowUp")).disabled(!arrange.can_move_up).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.move_chat(&up_p, &up_c, -1);
+            }))
+            .item(MenuItem::new("Move down").icon(glyph("ArrowDown")).disabled(!arrange.can_move_down).on_select(
+                move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.move_chat(&down_p, &down_c, 1);
+                },
+            ));
+        if arrange.placed && !arrange.pinned {
+            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
+                s.close(CHAT_MENU);
+                s.reset_chat_position(&reset_p, &reset_c);
+            }));
+        }
+        menu = menu.item(move_to_folder(
+            s,
+            &chat.session_id,
+            project.as_deref().unwrap_or_default(),
+            &arrange,
+        ));
+        let archive_c = chat.session_id.clone();
+        menu = menu.item(MenuItem::new("Archive").icon(glyph("Archive")).on_select(move |s: &mut State| {
+            s.close(CHAT_MENU);
+            s.archive_chat(&archive_c, true);
+        }));
     }
     menu = menu.separator();
     if let Some(project) = project {
@@ -482,6 +551,95 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
 
 /// `formatChatReference`: a labeled plain-text block another agent can read the chat from;
 /// `chat` is the row the user chose, as its list shows it.
+/// The chat menu's "Move to folder" submenu: No folder and the project's folders, checked where
+/// the chat is, then New folder (which files it into a new folder and opens its name).
+fn move_to_folder(
+    s: &State,
+    chat_id: &str,
+    project_id: &str,
+    arrange: &crate::rail_arrange::Arrange,
+) -> MenuItem {
+    let mut moves = Menu::new(CHAT_FOLDER_MOVE_MENU)
+        .width(192.0)
+        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU));
+    if !arrange.folders.is_empty() {
+        let none = chat_id.to_owned();
+        moves = moves.item(
+            MenuItem::new("No folder")
+                .checked(arrange.folder_id.is_none())
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.file_chat(&none, None);
+                }),
+        );
+        for (folder, name) in &arrange.folders {
+            let (chat, folder_id) = (chat_id.to_owned(), folder.clone());
+            moves = moves.item(
+                MenuItem::new(name.clone())
+                    .checked(arrange.folder_id.as_deref() == Some(folder))
+                    .on_select(move |s: &mut State| {
+                        s.close(CHAT_MENU);
+                        s.file_chat(&chat, Some(&folder_id));
+                    }),
+            );
+        }
+        moves = moves.separator();
+    }
+    let (chat, project) = (chat_id.to_owned(), project_id.to_owned());
+    moves = moves.item(
+        MenuItem::new("New folder")
+            .icon(glyph("FolderPlus"))
+            .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                s.close(CHAT_MENU);
+                s.create_chat_folder(&project, Some(&chat), tx);
+            }),
+    );
+    MenuItem::new("Move to folder")
+        .icon(glyph("Folder"))
+        .submenu(moves)
+        .on_select(|s: &mut State| s.overlays.open(CHAT_FOLDER_MOVE_MENU))
+}
+
+/// A chat folder row's menu, from its "More actions" button or a secondary press: Rename, then
+/// Delete folder (its chats go back to the project's list).
+fn folder_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
+    let Some(folder) = s.rail.folder.clone() else {
+        return;
+    };
+    if !s.overlays.is_open(CHAT_FOLDER_MENU)
+        || s.session
+            .sidebar
+            .shown()
+            .is_none_or(|l| !l.folders.contains_key(&folder))
+    {
+        return;
+    }
+    let (rename, remove) = (folder.clone(), folder);
+    let menu = Menu::new(CHAT_FOLDER_MENU)
+        .width(192.0)
+        .at(s.rail.at)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .open(true)
+        .item(MenuItem::new("Rename").icon(glyph("Edit")).on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                s.close(CHAT_FOLDER_MENU);
+                s.start_rename(Paint::Folder(rename.clone()), tx);
+            },
+        ))
+        .separator()
+        .item(
+            MenuItem::new("Delete folder")
+                .icon(glyph("Trash2"))
+                .destructive()
+                .on_select(move |s: &mut State| {
+                    s.close(CHAT_FOLDER_MENU);
+                    s.remove_chat_folder(&remove);
+                }),
+        )
+        .on_close(|s: &mut State| s.close(CHAT_FOLDER_MENU));
+    let _ = menu.build(t, layer, el());
+}
+
 pub fn chat_reference(s: &State, chat: &Chat) -> String {
     let session_id = chat.session_id.as_str();
     let title = chat
@@ -542,7 +700,7 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .iter()
             .find(|g| g.id == *id)
             .and_then(|g| g.color.clone()),
-        Paint::Chat(_) => None,
+        Paint::Chat(_) | Paint::Folder(_) => None,
     }
     .unwrap_or_else(|| "blue".to_owned());
     let swatches = COLOURS.map(|colour| {
@@ -627,9 +785,17 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         });
     if let Some((group, all)) = group.filter(|_| s.overlays.is_open(DELETE_GROUP)) {
         let message = if all {
+            // The projects by name, so a swap for another one (the same count) shows too.
+            let names: Vec<&str> = s
+                .rail
+                .group_members
+                .iter()
+                .filter_map(|id| s.session.projects.store.projects.iter().find(|p| p.id == *id).map(|p| p.name.as_str()))
+                .collect();
             format!(
-                "Delete the group folder \"{}\" and all projects inside it? This action cannot be undone.",
-                group.name
+                "Delete the group folder \"{}\" and {}? This action cannot be undone.",
+                group.name,
+                group_projects_phrase(&names)
             )
         } else {
             format!(
@@ -644,6 +810,13 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .open(true)
             .on_cancel(|s: &mut State| s.close(DELETE_GROUP))
             .on_confirm(move |s: &mut State| {
+                let now = s.group_members(&id);
+                if all && now != s.rail.group_members {
+                    // The group changed since the confirm opened: show its projects now, ask again.
+                    log::info!("[rail] group {id} changed while its delete was open; asking again");
+                    s.rail.group_members = now;
+                    return;
+                }
                 s.close(DELETE_GROUP);
                 s.group_step(ProjectEvent::RemoveGroup(id.clone(), all));
             })
@@ -676,6 +849,34 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
             .on_close(|s: &mut State| s.close(DELETE_CHAT))
             .build(t, layer);
     }
+}
+
+/// The Projects header's fold menu (`RailFoldMenu`): Collapse all, Expand all and Focus mode,
+/// on the shared sidebar layout; `None` before that record is read.
+pub fn fold_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> Option<El> {
+    let focus = s.session.sidebar.shown()?.focus_mode;
+    let menu = Menu::new(crate::rail::FOLD_MENU)
+        .width(160.0)
+        .placement(ui::overlay::Placement::BottomEnd)
+        .open(s.overlays.is_open(crate::rail::FOLD_MENU))
+        .item(MenuItem::new("Collapse all").icon(glyph("ChevronsDownUp")).on_select(|s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.fold_all_projects(true);
+        }))
+        .item(MenuItem::new("Expand all").icon(glyph("Eye")).on_select(|s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.fold_all_projects(false);
+        }))
+        .separator()
+        .item(MenuItem::new("Focus mode").checked(focus).on_select(move |s: &mut State| {
+            s.close(crate::rail::FOLD_MENU);
+            s.set_focus_mode(!focus);
+        }));
+    Some(menu.on_close(|s: &mut State| s.close(crate::rail::FOLD_MENU)).build(
+        t,
+        layer,
+        trigger.on_press(|s: &mut State| s.overlays.open(crate::rail::FOLD_MENU)),
+    ))
 }
 
 /// The `+` in the Projects header and its menu (`AddProjectMenu`), anchored under it.
@@ -733,7 +934,7 @@ impl State {
                     ..Default::default()
                 },
             )),
-            Paint::Chat(_) => {}
+            Paint::Chat(_) | Paint::Folder(_) => {}
         }
     }
 
@@ -758,18 +959,27 @@ impl State {
     }
 
     /// Opens a chat row's menu under its "More actions" button; `row` is the row as its list
-    /// rendered it.
-    pub fn open_chat_dropdown(&mut self, row: &Chat) {
+    /// rendered it. `from_peek` is a row of the collapsed rail's chat peek.
+    pub fn open_chat_dropdown(&mut self, row: &Chat, from_peek: bool) {
         self.rail.chat = Some(row.session_id.clone());
         self.rail.chat_row = Some(row.clone());
+        self.rail.menu_from_peek = from_peek;
         self.rail.at = None;
         self.overlays.open(CHAT_MENU);
     }
 
+    /// Opens a chat folder row's menu at a secondary press, or under its "More actions" button.
+    pub fn open_folder_menu(&mut self, id: &str, at: Option<rune::PointerPress>) {
+        self.rail.folder = Some(id.to_owned());
+        self.rail.at = at;
+        self.overlays.open(CHAT_FOLDER_MENU);
+    }
+
     /// Opens a chat row's menu at a secondary press.
-    pub fn open_chat_menu(&mut self, row: &Chat, at: rune::PointerPress) {
+    pub fn open_chat_menu(&mut self, row: &Chat, at: rune::PointerPress, from_peek: bool) {
         self.rail.chat = Some(row.session_id.clone());
         self.rail.chat_row = Some(row.clone());
+        self.rail.menu_from_peek = from_peek;
         self.rail.at = Some(at);
         self.overlays.open(CHAT_MENU);
     }
@@ -778,3 +988,19 @@ impl State {
 #[cfg(test)]
 #[path = "rail_menus_tests.rs"]
 mod tests;
+
+impl State {
+    /// A group's projects, in its order (empty when the group is gone).
+    pub(crate) fn group_members(&self, group: &str) -> Vec<String> {
+        self.session.projects.store.groups.iter().find(|g| g.id == group).map(|g| g.project_ids.clone()).unwrap_or_default()
+    }
+}
+
+/// `groupProjectsPhrase`: "its project Alpha", "its 2 projects (Alpha, Beta)", or "no projects".
+pub(crate) fn group_projects_phrase(names: &[&str]) -> String {
+    match names {
+        [] => "no projects".to_owned(),
+        [one] => format!("its project {one}"),
+        many => format!("its {} projects ({})", many.len(), many.join(", ")),
+    }
+}

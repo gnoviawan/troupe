@@ -1,6 +1,7 @@
 //! Offline host fallback screen and read-only cached chat viewer
 //! (`OfflineHostScreen.tsx`, `OfflineHostChats.tsx`).
 
+use model::remote_access;
 use model::remote_cache::{
     CachedMessageRole, OFFLINE_SAVED_CHATS_LABEL, OfflineCachedChat, format_relative_time_ms,
 };
@@ -38,6 +39,8 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
     let now_ms = s.host_switcher_now_ms();
 
     build(s, t, phone, layer);
+    // The picker's Add a computer, and Pair again for a computer off Connect, open its sheet here.
+    crate::remote_access_popover_open_view::add_computer_sheet(s, t, phone, layer);
 
     let header = row()
         .key("offline-host-header")
@@ -114,7 +117,15 @@ pub(crate) fn offline_chats_section(
 ) -> El {
     let c = &t.colors;
     let reconnect_id = host_id.to_owned();
-    let reconnect_label = if reconnecting { "Reconnecting…" } else { "Reconnect" };
+    // The key was refused for good and is already dropped: reconnecting enrolls a new one.
+    let needs_pairing = s.active_host_needs_pairing();
+    let reconnect_label = if reconnecting {
+        "Reconnecting…"
+    } else if needs_pairing {
+        remote_access::copy("devices.legacy.pairAgain")
+    } else {
+        "Reconnect"
+    };
     let banner = row()
         .key("offline-host-banner")
         .role("status")
@@ -133,7 +144,7 @@ pub(crate) fn offline_chats_section(
                 .min_w(0.0)
                 .items_start()
                 .gap(8.0)
-                .child(icon(glyph("WifiOff"), 14.0).color(c.warning).mt(2.0).a11y_hidden())
+                .child(icon(glyph(if needs_pairing { "KeyRound" } else { "WifiOff" }), 14.0).color(c.warning).mt(2.0).a11y_hidden())
                 .child(
                     col()
                         .grow(1.0)
@@ -152,6 +163,8 @@ pub(crate) fn offline_chats_section(
                                 )
                             } else if reconnecting {
                                 "Reconnecting…".to_owned()
+                            } else if needs_pairing {
+                                remote_access::fill("hosts.needsPairing", &[("host", host_name)])
                             } else {
                                 format!("{host_name} is currently unreachable.")
                             })
@@ -165,11 +178,17 @@ pub(crate) fn offline_chats_section(
             Button::new(reconnect_label)
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Xs)
-                .icon(glyph("RefreshCw"))
+                .icon(glyph(if needs_pairing { "KeyRound" } else { "RefreshCw" }))
                 .disabled(reconnecting)
                 .build(t)
                 .key("offline-reconnect")
-                .on_press(move |s: &mut State| s.reconnect_host(&reconnect_id)),
+                .on_press(move |s: &mut State| {
+                    if s.active_host_needs_pairing() {
+                        s.pair_again_host(&reconnect_id);
+                    } else {
+                        s.reconnect_host(&reconnect_id);
+                    }
+                }),
         );
 
     let selected = s

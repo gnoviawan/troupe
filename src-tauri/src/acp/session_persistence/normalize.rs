@@ -31,6 +31,7 @@ pub fn is_durable_event(type_: &str) -> bool {
             | "comu_session_active"
             | "agent_working"
             | "background_commands"
+            | "prompt_suggestions"
             | "auth_required"
             | "agent_spawned"
             | "agent_disconnected"
@@ -61,7 +62,7 @@ pub(super) fn is_tool_log_record(type_: &str, payload: &Value) -> bool {
 /// bubble identity.
 pub(super) fn is_fold_relevant(record: &PersistedEventRecord) -> bool {
     match record.type_.as_str() {
-        "user_prompt" | "tool_call" | "prompt_complete" | "agent_switch" => true,
+        "user_prompt" | "user_steer" | "tool_call" | "prompt_complete" | "agent_switch" => true,
         "message_chunk" => {
             !is_subagent_chunk(&record.payload)
                 && record
@@ -120,7 +121,9 @@ pub(crate) struct FoldState {
 /// - `tool_call_update` and every other durable event are transparent.
 pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (FoldState, bool) {
     match type_ {
-        "user_prompt" => (FoldState { open_role: None }, true),
+        // A steer is a user bubble inside the running turn: it opens a
+        // message and closes the open chunk run, like `user_prompt`.
+        "user_prompt" | "user_steer" => (FoldState { open_role: None }, true),
         "message_chunk" if is_subagent_chunk(payload) => (state, false),
         "message_chunk" => {
             let role = if payload.get("role").and_then(Value::as_str) == Some("thought") {
@@ -884,3 +887,23 @@ pub fn now_millis() -> u64 {
 #[cfg(test)]
 #[path = "normalize_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "normalize_paths_props_tests.rs"]
+mod paths_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_plan_props_tests.rs"]
+mod plan_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_skill_title_props_tests.rs"]
+mod skill_title_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_subagent_props_tests.rs"]
+mod subagent_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_fold_props_tests.rs"]
+mod fold_props_tests;

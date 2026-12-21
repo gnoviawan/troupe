@@ -91,6 +91,37 @@ describe('host remote writes (web)', () => {
     expect(ok).toBe(false)
     expect(result.current.error).toBe('refused')
   })
+
+  it('a change out from one control shows as saving in every other, until the host answers', async () => {
+    window.sessionStorage.setItem('troupe.hostLocalToken', 'host-local-proof')
+    let answer = (): void => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve(
+              new Response(JSON.stringify({ success: true, data: { remoteWrites: false } }), {
+                headers: { 'content-type': 'application/json' }
+              })
+            )
+        })
+    )
+    // Settings' switch, and setup's own control.
+    const settings = renderHook(() => useSetHostRemoteWrites())
+    const setup = renderHook(() => useSetHostRemoteWrites())
+    let done: Promise<boolean> = Promise.resolve(false)
+    act(() => {
+      done = settings.result.current.setAllowWrites(false)
+    })
+    await waitFor(() => expect(setup.result.current.saving).toBe(true))
+    expect(settings.result.current.saving).toBe(true)
+    await act(async () => {
+      answer()
+      await done
+    })
+    expect(setup.result.current.saving).toBe(false)
+    expect(settings.result.current.saving).toBe(false)
+  })
 })
 
 describe('applyDesktopRemoteWrites (desktop, #2859 review)', () => {

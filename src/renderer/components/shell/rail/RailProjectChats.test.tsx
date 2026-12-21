@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render as rtlRender,
   screen,
@@ -8,17 +9,22 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { resetChatActivity, seedChatActivity } from '@/lib/test-utils/chat-activity'
 import { _resetThreadWindowsForTesting } from '@/lib/thread-window'
 import { useAcpStore } from '@/stores/acp-store'
 import { useProjectStore } from '@/stores/project-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
+import { ProjectIconItem } from '../../sidebar/project-icon-item'
 import { RAIL_HOVER_OPEN_DELAY } from '../rail-layout'
 import { RailProjectChats } from './RailProjectChats'
+import { createChatFolder, useRailFolderRename } from './rail-chat-folders'
 import { RailDensityProvider } from './rail-density'
+import { RailFilterHitsProvider } from './rail-filter'
 
 const mocks = vi.hoisted(() => ({
   addAgentChatTab: vi.fn(),
@@ -29,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   paneDnd: {
     startChatDrag: vi.fn(),
+    endChatDrag: vi.fn(),
     dragPayload: null as { type: 'chat'; sessionId: string } | null
   }
 }))
@@ -70,6 +77,7 @@ beforeEach(() => {
   // The rows belong to p1, the open project, unless a test switches it.
   useProjectStore.setState({ activeProjectId: 'p1', selectProject: realSelectProject })
   mocks.paneDnd.dragPayload = null
+  useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   mocks.openHistorySession.mockResolvedValue(undefined)
   mocks.deleteHistorySession.mockResolvedValue(undefined)
   mocks.renameChat.mockResolvedValue(undefined)
@@ -100,6 +108,25 @@ const rows = () =>
   within(list())
     .getAllByRole('button')
     .filter((button) => !isRowAction(button))
+
+/** A shared layout that applies each dispatched op, as the store does once it is read. */
+const liveLayout = () =>
+  useSidebarLayoutStore.setState({
+    layout: emptySidebarLayout(),
+    dispatch: (op) => {
+      const layout = useSidebarLayoutStore.getState().layout
+      if (!layout) return false
+      useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+      return true
+    }
+  })
+
+/** Adds folder `id` after the project's others, filing `chats` into it. */
+const addFolder = (id: string, name: string, after: string | null, chats: string[] = []) => {
+  const { dispatch } = useSidebarLayoutStore.getState()
+  dispatch({ op: 'addFolder', id, projectId: 'p1', name, before: null, after })
+  for (const chat of chats) dispatch({ op: 'fileChat', id: chat, folderId: id })
+}
 
 describe('RailProjectChats', () => {
   it('renders nothing without chats', () => {
@@ -264,6 +291,391 @@ describe('RailProjectChats', () => {
       message: '[rail] drag chat a'
     })
     expect(mocks.openHistorySession).not.toHaveBeenCalled()
+  })
+
+  it('reorders by dropping a dragged chat on another row, with a line where it lands', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'c' }
+    render(<RailProjectChats project={project} isOpenProject />)
+    const target = screen.getByRole('button', { name: 'Chat a' })
+    // The test DOM's drag events carry no pointer position: the row reads its lower half
+    // (`chatDropEdge` has its own test).
+    fireEvent.dragOver(target, { clientY: -1, dataTransfer: { dropEffect: 'none' } })
+    expect(target.closest('[data-drop-edge]')).toHaveAttribute('data-drop-edge', 'after')
+    mocks.paneDnd.endChatDrag.mockClear()
+    fireEvent.drop(target, { clientY: -1, dataTransfer: { dropEffect: 'move' } })
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Chat a',
+      'Chat c',
+      'Chat b'
+    ])
+    // The drop ends the pane drag itself: a moved row may get no dragend.
+    expect(mocks.paneDnd.endChatDrag).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-drop-edge]')).toBeNull()
+    expect(mocks.logFrontendError).toHaveBeenCalledWith({
+      level: 'info',
+      source: 'Rail',
+      message: '[rail] drop chat c after a'
+    })
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('archives a chat into the Archived shelf, opens the shelf and unarchives it', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    expect(screen.queryByTestId('rail-archived-shelf')).toBeNull()
+    act(() => {
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setArchived', id: 'a', archived: true, at: 10 })
+    })
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual(['Chat b'])
+    const shelf = screen.getByRole('button', { name: 'Archived (1)' })
+    expect(shelf).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('list', { name: 'Archived chats' })).toBeNull()
+    fireEvent.click(shelf)
+    expect(shelf).toHaveAttribute('aria-expanded', 'true')
+    const archivedList = screen.getByRole('list', { name: 'Archived chats' })
+    expect(within(archivedList).getByRole('button', { name: 'Chat a' })).toBeInTheDocument()
+    expect(useSidebarLayoutStore.getState().layout?.sections['archived:p1']).toEqual({
+      collapsed: false
+    })
+  })
+
+  it('draws a folder row that folds its chats and files a chat dropped on it', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    act(() => {
+      const { dispatch } = useSidebarLayoutStore.getState()
+      dispatch({
+        op: 'addFolder',
+        id: 'f',
+        projectId: 'p1',
+        name: 'Docs',
+        before: null,
+        after: null
+      })
+      dispatch({ op: 'fileChat', id: 'b', folderId: 'f' })
+    })
+    const folder = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    expect(folder).toHaveAttribute('aria-expanded', 'true')
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 1 chat',
+      'Chat b',
+      'Chat a',
+      'Chat c'
+    ])
+    fireEvent.click(folder)
+    expect(folder).toHaveAttribute('aria-expanded', 'false')
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 1 chat',
+      'Chat a',
+      'Chat c'
+    ])
+    expect(useSidebarLayoutStore.getState().layout?.folders.f?.collapsed).toBe(true)
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'c' }
+    cleanup()
+    render(<RailProjectChats project={project} isOpenProject />)
+    const target = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    fireEvent.dragOver(target, { dataTransfer: { dropEffect: 'none' } })
+    expect(target.closest('[data-drop-into]')).not.toBeNull()
+    mocks.paneDnd.endChatDrag.mockClear()
+    fireEvent.drop(target, { dataTransfer: { dropEffect: 'move' } })
+    expect(useSidebarLayoutStore.getState().layout?.chats.c).toEqual({ folderId: 'f' })
+    expect(mocks.paneDnd.endChatDrag).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Docs, folder, 2 chats' })).toBeInTheDocument()
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Docs, folder, 2 chats',
+      'Chat a'
+    ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('lists only the chats the Rail filter keeps, unfolded, with no Archived shelf', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: applySidebarOp(
+        applySidebarOp(emptySidebarLayout(), {
+          op: 'foldProjects',
+          ids: ['p1'],
+          collapsed: true
+        }),
+        { op: 'setArchived', id: 'c', archived: true, at: 1 }
+      ),
+      dispatch: () => true
+    })
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: [] }]])}
+      >
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual(['Chat b'])
+    expect(screen.queryByTestId('rail-archived-shelf')).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('moves between rows on Up and Down, pins on P and archives on E', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(
+      <div data-rail-rows>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatA = screen.getByRole('button', { name: 'Chat a' })
+    chatA.focus()
+    fireEvent.keyDown(chatA, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: 'Chat b' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'ArrowUp' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowUp' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat c' }), { key: 'p' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.c?.pinKey).toBeDefined()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'e' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.b?.archivedAt).toBeDefined()
+    expect(rows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Chat c, pinned',
+      'Chat a'
+    ])
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('hands focus to the next row before E archives the focused chat', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2), entry('c', 1)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(
+      <div data-rail-rows>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    chatB.focus()
+    fireEvent.keyDown(chatB, { key: 'e' })
+    expect(useSidebarLayoutStore.getState().layout?.chats.b?.archivedAt).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Chat c' })).toHaveFocus()
+    // The last row hands focus to the row above it.
+    const chatC = screen.getByRole('button', { name: 'Chat c' })
+    fireEvent.keyDown(chatC, { key: 'e' })
+    expect(screen.getByRole('button', { name: 'Chat a' })).toHaveFocus()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('moves between rows and goes to the project on Left before the layout is read', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    render(
+      <div data-rail-rows>
+        <button type="button" data-rail-row="project" data-rail-project="p1">
+          Alpha
+        </button>
+        <RailProjectChats project={project} isOpenProject />
+      </div>
+    )
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    chatB.focus()
+    fireEvent.keyDown(chatB, { key: 'ArrowUp' })
+    expect(screen.getByRole('button', { name: 'Chat a' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat a' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('button', { name: 'Alpha' })).toHaveFocus()
+  })
+
+  it('takes no drop on a row while nothing of this list is dragged', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'elsewhere' }
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.dragOver(screen.getByRole('button', { name: 'Chat a' }), {
+      clientY: -1,
+      dataTransfer: { dropEffect: 'none' }
+    })
+    expect(document.querySelector('[data-drop-edge]')).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('shows a folder the filter keeps by its name, and the one being named, even empty', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    let layout = emptySidebarLayout()
+    for (const [id, name] of [
+      ['specs', 'Specs'],
+      ['new', 'New folder'],
+      ['other', 'Other']
+    ]) {
+      layout = applySidebarOp(layout, {
+        op: 'addFolder',
+        id,
+        projectId: 'p1',
+        name,
+        before: null,
+        after: null
+      })
+    }
+    useSidebarLayoutStore.setState({ layout, dispatch: () => true })
+    act(() => useRailFolderRename.getState().start('new'))
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: ['specs'] }]])}
+      >
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    expect(screen.getByRole('button', { name: 'Specs, folder, 0 chats' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Rename folder New folder' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Other, folder/ })).toBeNull()
+    act(() => useRailFolderRename.getState().stop())
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('expands the collapsed Rail to name a new folder, which it has no row for', () => {
+    resetShellLayoutStoreForTests()
+    useShellLayoutStore.setState({ status: 'ready' })
+    useShellLayoutStore.getState().setRailExpanded(false)
+    useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
+    const id = createChatFolder(emptySidebarLayout(), 'p1')
+    expect(id).not.toBeNull()
+    expect(useRailFolderRename.getState().editingId).toBe(id)
+    expect(useShellLayoutStore.getState().railExpanded).toBe(true)
+    act(() => useRailFolderRename.getState().stop())
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('saves no fold from a folder the filter holds open', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    const dispatch = vi.fn(() => true)
+    useSidebarLayoutStore.setState({
+      layout: applySidebarOp(
+        applySidebarOp(emptySidebarLayout(), {
+          op: 'addFolder',
+          id: 'f',
+          projectId: 'p1',
+          name: 'Docs',
+          before: null,
+          after: null
+        }),
+        { op: 'fileChat', id: 'b', folderId: 'f' }
+      ),
+      dispatch
+    })
+    render(
+      <RailFilterHitsProvider
+        value={new Map([['p1', { all: false, chatIds: ['b'], folderIds: [] }]])}
+      >
+        <RailProjectChats project={project} isOpenProject />
+      </RailFilterHitsProvider>
+    )
+    const folder = screen.getByRole('button', { name: 'Docs, folder, 1 chat' })
+    expect(folder).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(folder)
+    expect(dispatch).not.toHaveBeenCalled()
+    // Left and Right save no fold either.
+    fireEvent.keyDown(folder, { key: 'ArrowLeft' })
+    fireEvent.keyDown(folder, { key: 'ArrowRight' })
+    expect(dispatch).not.toHaveBeenCalled()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('keeps a new folder past the row limit on screen while it is named', () => {
+    useAcpStore.setState({ sessionIndex: Array.from({ length: 5 }, (_, i) => entry(`c${i}`, i)) })
+    liveLayout()
+    render(<RailProjectChats project={project} isOpenProject />)
+    // Folder g and its four chats take the first five rows; the new folder is the sixth.
+    act(() => addFolder('g', 'Old', null, ['c1', 'c2', 'c3', 'c4']))
+    act(() => {
+      createChatFolder(useSidebarLayoutStore.getState().layout, 'p1')
+    })
+    expect(screen.getByRole('textbox', { name: 'Rename folder New folder' })).toBeInTheDocument()
+    act(() => useRailFolderRename.getState().stop())
+    expect(screen.queryByRole('button', { name: 'New folder, folder, 0 chats' })).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('offers no Rename on an archived chat (the shelf has no rename field)', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 3), entry('b', 2)] })
+    useSidebarLayoutStore.setState({
+      layout: emptySidebarLayout(),
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+    render(<RailProjectChats project={project} isOpenProject />)
+    act(() => {
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setArchived', id: 'a', archived: true, at: 10 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Archived (1)' }))
+    const archivedList = screen.getByRole('list', { name: 'Archived chats' })
+    const row = within(archivedList).getByRole('button', { name: 'Chat a' })
+    fireEvent.keyDown(row, { key: 'F2' })
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.contextMenu(row)
+    const menu = await screen.findByTestId('rail-chat-menu')
+    const items = within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent?.trim())
+    expect(items).toContain('Unarchive')
+    expect(items).not.toContain('Rename')
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+  })
+
+  it('takes no drop on a row while nothing of this list is dragged', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    useSidebarLayoutStore.setState({ layout: emptySidebarLayout(), dispatch: () => true })
+    mocks.paneDnd.dragPayload = { type: 'chat', sessionId: 'elsewhere' }
+    render(<RailProjectChats project={project} isOpenProject />)
+    fireEvent.dragOver(screen.getByRole('button', { name: 'Chat a' }), {
+      clientY: -1,
+      dataTransfer: { dropEffect: 'none' }
+    })
+    expect(document.querySelector('[data-drop-edge]')).toBeNull()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
   it('does not drag a chat of a project that is not open (a pane would refuse it)', () => {
@@ -582,6 +994,35 @@ describe('RailProjectChats on the collapsed Rail', () => {
     )
   const peek = () => screen.findByTestId('rail-chat-peek')
 
+  it('takes Up, Down and Left between the project icon and its chat icons', () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    render(
+      <RailDensityProvider density="collapsed">
+        <div data-rail-rows>
+          <ProjectIconItem
+            project={project}
+            isActive
+            onClick={() => undefined}
+            onContextMenu={() => undefined}
+          />
+          <RailProjectChats project={project} isOpenProject />
+        </div>
+      </RailDensityProvider>
+    )
+    const icon = screen.getByRole('button', { name: /^Project: Alpha/ })
+    const chatA = screen.getByRole('button', { name: 'Chat a' })
+    const chatB = screen.getByRole('button', { name: 'Chat b' })
+    icon.focus()
+    fireEvent.keyDown(icon, { key: 'ArrowDown' })
+    expect(chatA).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowDown' })
+    expect(chatB).toHaveFocus()
+    fireEvent.keyDown(chatB, { key: 'ArrowLeft' })
+    expect(icon).toHaveFocus()
+    fireEvent.keyDown(chatA, { key: 'ArrowUp' })
+    expect(icon).toHaveFocus()
+  })
+
   it('draws one agent icon per chat at the same 30px row, no title and no trail', () => {
     useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
     seedChatActivity({ a: { needsYou: true } })
@@ -678,6 +1119,23 @@ describe('RailProjectChats on the collapsed Rail', () => {
       message: '[rail] peek open chat b'
     })
     await waitFor(() => expect(screen.queryByTestId('rail-chat-peek')).toBeNull())
+  })
+
+  it('shows the rename field in the peek for a chat in a folded folder', async () => {
+    useAcpStore.setState({ sessionIndex: [entry('a', 2), entry('b', 1)] })
+    liveLayout()
+    act(() => {
+      addFolder('f', 'Docs', null, ['b'])
+      useSidebarLayoutStore
+        .getState()
+        .dispatch({ op: 'setCollapsed', target: 'folder', id: 'f', collapsed: true })
+    })
+    renderCollapsed()
+    // The collapsed Rail lists every chat as an icon, the folded folder's too.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Chat b' }), { key: 'F2' })
+    const panel = await peek()
+    expect(within(panel).getByRole('textbox', { name: 'Rename Chat b' })).toBeInTheDocument()
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
   })
 
   it('drags a collapsed Rail icon into a pane', () => {

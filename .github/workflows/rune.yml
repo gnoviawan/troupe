@@ -30,6 +30,7 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
       # tools/parity/vectors/out/). A change to one runs the model's
@@ -47,6 +48,7 @@ on:
       - 'src/renderer/components/chat/tool-call-results.ts'
       - 'src/renderer/components/chat/tool-call-summary.ts'
       - 'src/renderer/lib/composer/**'
+      - 'src/renderer/lib/sidebar-layout/**'
       - 'src/renderer/lib/conversation-envelope.ts'
       - 'src/renderer/lib/media-kind.ts'
       - 'src/renderer/lib/path-basename.ts'
@@ -187,6 +189,7 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
     inputs:
@@ -295,7 +298,7 @@ jobs:
           while IFS= read -r -d '' file; do
             [ -n "$file" ] || continue
             case "$file" in
-              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|.github/workflows/rune.yml)
+              apps/rune/*|scripts/rune/*|crates/troupe-protocol/*|crates/troupe-update/*|crates/troupe-fuzzy/*|.github/workflows/rune.yml)
                 echo "rune code path: $file"
                 rune_code=true
                 ;;
@@ -380,6 +383,13 @@ jobs:
 
       - name: Test
         working-directory: apps/rune
+        # libtest starts its threads at 2 MiB (1 MiB on Windows) unless
+        # RUST_MIN_STACK says otherwise; the 8 MiB main-thread stack does not
+        # apply. A debug build of the full shell overflows 2 MiB in
+        # composer_selector_tests (the model-pick slide) on Linux too, so every
+        # OS gets 8 MiB.
+        env:
+          RUST_MIN_STACK: '8388608'
         run: cargo test --workspace --all-features
 
       # GitHub's Ubuntu image names lavapipe's ICD lvp_icd.<arch>.json.

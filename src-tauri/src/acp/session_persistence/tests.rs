@@ -3254,6 +3254,19 @@ fn fold_step_counts_bubble_openers_only() {
     }
 }
 
+/// A steer mid-reply is its own user bubble: it counts and closes the open
+/// agent run, so the reply after it counts again.
+#[test]
+fn fold_step_counts_a_steer_and_splits_the_reply() {
+    let chunk = json!({"role": "agent", "content": {"type": "text", "text": "a"}});
+    let (open, _) = fold_step(FoldState::default(), "message_chunk", &chunk);
+    let (after_steer, opens) = fold_step(open, "user_steer", &json!({}));
+    assert!(opens);
+    assert_eq!(after_steer.open_role, None);
+    let (_, reopens) = fold_step(after_steer, "message_chunk", &chunk);
+    assert!(reopens);
+}
+
 /// #844c helper: a record with an explicit payload (the default `record()`
 /// helper bakes the `user_prompt` array-content shape, which is wrong for
 /// `message_chunk` — its durable wire shape is `role` + a single content

@@ -24,14 +24,19 @@ export interface TurnBoundary {
   timestamp?: number
 }
 
-/** The latest user message as a turn boundary, or null when the chat has none. */
+/**
+ * The latest user message that opened a turn as a turn boundary, or null when
+ * the chat has none. A steered message joined the running turn: not a boundary.
+ */
 export function lastUserBoundary(
-  messages: readonly (TurnBoundary & { role: string; subagentUpdate?: unknown })[] | undefined
+  messages:
+    | readonly (TurnBoundary & { role: string; subagentUpdate?: unknown; steered?: boolean })[]
+    | undefined
 ): TurnBoundary | null {
   if (!messages) return null
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]
-    if (message?.role === 'user' && !message.subagentUpdate) {
+    if (message?.role === 'user' && !message.subagentUpdate && !message.steered) {
       return { seq: message.seq, timestamp: message.timestamp }
     }
   }

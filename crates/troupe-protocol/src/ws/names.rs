@@ -6,6 +6,9 @@ wire_enum! {
     pub enum WsRequestType {
         SendPrompt = "send_prompt",
         CancelPrompt = "cancel_prompt",
+        // Send user input into the running turn (`_session/steering`) without
+        // opening a new turn. Only for agents that advertise steering.
+        SteerPrompt = "steer_prompt",
         // Stop one subagent of a chat (`session/cancel` for its child session).
         StopSubagent = "stop_subagent",
         SetConfigOption = "set_config_option",
@@ -57,6 +60,11 @@ wire_enum! {
         // gets a fresh six-digit code to show; the owner approves it with
         // `devices.approve`.
         DevicesRequestChanges = "devices.request_changes",
+        // Undo a removal: a revoked, non-legacy device may connect again,
+        // view-only until the owner raises it.
+        DevicesRestore = "devices.restore",
+        // Delete a revoked or rejected device's record for good.
+        DevicesForget = "devices.forget",
         // ACP agent-advertised `authenticate` method (e.g. `pi_terminal_login`).
         // Post-auth request routed to `AcpManager::authenticate` on the host.
         AuthenticateAgent = "authenticate_agent",
@@ -192,6 +200,35 @@ wire_enum! {
         // its value) and answers the new view. One host engine serves every chat.
         SubagentSettingsGet = "subagent_settings_get",
         SubagentSettingsSet = "subagent_settings_set",
+        // A chat's saved MCP server list: ids of entries of the host's MCP
+        // server list, never configs. `get` `{ sessionId }` and `set`
+        // `{ sessionId, serverIds: [id] | null }` both answer `{ sessionId,
+        // serverIds, maxServers }`. A new list applies on the chat's next
+        // launch or reopen. `VALIDATION_ERROR` for a missing `serverIds`,
+        // more than 64 ids sent (repeats count), an empty id or one past 200
+        // characters; `not_found` for an unknown chat.
+        GetChatMcpServers = "get_chat_mcp_servers",
+        SetChatMcpServers = "set_chat_mcp_servers",
+        // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
+        // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
+        // roles, readOnly }`; every change answers the new view and sends it
+        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
+        // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
+        // `set_paused` `{ pausedUntil | null }`. A refused change is
+        // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
+        // `CREW_WRITE_FAILED`.
+        CrewList = "crew_list",
+        CrewMemberUpsert = "crew_member_upsert",
+        CrewMemberLetGo = "crew_member_let_go",
+        CrewGroupUpsert = "crew_group_upsert",
+        CrewGroupDelete = "crew_group_delete",
+        CrewSetPaused = "crew_set_paused",
+        // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
+        // opened in its home folder on its brain when it has none. Every turn
+        // of that chat carries the member's role; while the member or the
+        // crew is paused, host-started turns are refused with `CREW_PAUSED`.
+        CrewMemberOpenChat = "crew_member_open_chat",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
@@ -385,8 +422,12 @@ wire_enum! {
         LocalTitleGenerated = "local_title_generated",
         AgentWorking = "agent_working",
         BackgroundCommands = "background_commands",
+        PromptSuggestions = "prompt_suggestions",
         Gap = "gap",
         Heartbeat = "heartbeat",
+        // User input the agent took into its running turn (`steer_prompt`).
+        // Does not open a turn, unlike `user_prompt`.
+        UserSteer = "user_steer",
         QuestionRequest = "question_request",
         QuestionCancelled = "question_cancelled",
         PermissionResolved = "permission_resolved",
@@ -423,6 +464,9 @@ wire_enum! {
         Ssh = "ssh",
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
+        // The Crew view (host-wide, empty scope); state and every delta are
+        // the whole view.
+        Crew = "crew",
     }
 }
 

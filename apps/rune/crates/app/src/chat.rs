@@ -154,6 +154,7 @@ pub struct ChatUi {
 fn action(kind: WsEventType) -> Option<&'static str> {
     Some(match kind {
         WsEventType::UserPrompt => "_onUserPrompt",
+        WsEventType::UserSteer => "_onUserSteer",
         WsEventType::MessageChunk => "_onMessageChunk",
         WsEventType::ToolCall => "_onToolCall",
         WsEventType::ToolCallUpdate => "_onToolCallUpdate",
@@ -187,6 +188,7 @@ pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
     let args = match event.kind {
         WsEventType::CommandsUpdate => json!([event.payload, { "logEpoch": null, "seq": event.seq }]),
         WsEventType::UserPrompt
+        | WsEventType::UserSteer
         | WsEventType::MessageChunk
         | WsEventType::ToolCall
         | WsEventType::ToolCallUpdate
@@ -204,8 +206,10 @@ pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
 }
 
 impl State {
-    /// A rail chat row: show the chat's project, then its tab.
+    /// A rail chat row: show the chat's project, then its tab. A stopped chat reopens from its
+    /// history on the press (`useChatCardActions`), not on its first keystroke.
     pub fn open_chat(&mut self, session_id: &str) {
+        self.open_stopped_chat(session_id);
         self.leave_ssh_workspace_if_open();
         // The chat opens as a tab: the quick chat view covering the panes closes
         // (`useMobileTabActions.selectTab`).
@@ -428,6 +432,11 @@ impl State {
         if !self.session.chat.loaded.contains(session) && !self.session.chat.oneshot_sessions.contains(session) {
             return;
         }
+        // The composer's predicted next prompt, not a transcript event.
+        if event.kind == WsEventType::PromptSuggestions {
+            self.prompt_suggestions_event(&event);
+            return;
+        }
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
@@ -471,6 +480,9 @@ impl State {
                         notice.turn = Some(turn_id.clone());
                     }
                     self.dispatch_prompt(agent_id, session_id, turn_id, blocks, display_blocks)
+                }
+                Effect::SteerPrompt { agent_id, session_id, blocks, steer_id } => {
+                    self.steer_prompt(agent_id, session_id, blocks, steer_id);
                 }
                 Effect::CancelPrompt { agent_id, session_id } => self.command(
                     troupe_protocol::ws::WsRequestType::CancelPrompt,

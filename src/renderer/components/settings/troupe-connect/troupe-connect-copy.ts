@@ -20,7 +20,8 @@ export function humanFleetStatus(host: FleetStatusLike): string {
       linked: true,
       online: host.online,
       directRoute: false,
-      needsYou: false
+      needsYou: false,
+      linkLost: false
     })
   )
 }

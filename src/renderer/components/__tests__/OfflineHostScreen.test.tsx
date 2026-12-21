@@ -2,6 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import {
+  __resetHostsNeedingPairingForTesting,
+  markHostNeedsPairing
+} from '@/lib/host-pairing-needed'
+import {
   createOfflineChatCache,
   type OfflineChat,
   type OfflineChatBackend
@@ -12,6 +16,7 @@ import {
   requestOfflineCachedChatOpen
 } from '@/lib/push-deep-link'
 import { createSavedHostStore, type SavedHost, type SavedHostsBackend } from '@/lib/saved-hosts'
+import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useShownConnectionStore } from '@/stores/connection-status-store'
 import { OfflineHostScreen } from '../OfflineHostScreen'
 
@@ -53,6 +58,8 @@ function memoryChatBackend(): OfflineChatBackend {
 beforeEach(() => {
   vi.clearAllMocks()
   clearPendingOfflineCachedChat()
+  __resetHostsNeedingPairingForTesting()
+  useTroupeConnectStore.setState({ session: null, fleetHosts: [] })
   useShownConnectionStore.setState({ controlChannel: 'host-offline', terminalChannel: 'connected' })
 })
 
@@ -270,5 +277,99 @@ describe('OfflineHostScreen', () => {
 
     fireEvent.click(backButton)
     expect(await screen.findByRole('list', { name: 'Cached chats' })).toBeInTheDocument()
+  })
+
+  describe('a computer that refused this device key (#2983)', () => {
+    async function seed(): Promise<{
+      hostsStore: ReturnType<typeof createSavedHostStore>
+      chatCache: ReturnType<typeof createOfflineChatCache>
+    }> {
+      const hostsStore = createSavedHostStore(memoryHostsBackend())
+      await hostsStore.upsertHost(
+        { id: 'host-off', displayName: 'Office Mini', publicSpki: 'spki-off', generation: 1 },
+        [{ url: 'https://office.example.com', kind: 'tunnel', source: 'advertised' }],
+        NOW - 600_000
+      )
+      const chatCache = createOfflineChatCache(async () => memoryChatBackend())
+      // The transport halts on the refusal: nothing is reconnecting.
+      useShownConnectionStore.setState({
+        controlChannel: 'disconnected',
+        terminalChannel: 'disconnected'
+      })
+      markHostNeedsPairing('host-off')
+      return { hostsStore, chatCache }
+    }
+
+    it('reads Needs you and opens the pairing sheet for a host off Connect', async () => {
+      const { hostsStore, chatCache } = await seed()
+      const onReconnect = vi.fn()
+      render(
+        <TooltipProvider>
+          <OfflineHostScreen
+            hostId="host-off"
+            hostsStore={hostsStore}
+            chatCache={chatCache}
+            onReconnect={onReconnect}
+            now={NOW}
+          />
+        </TooltipProvider>
+      )
+
+      const root = screen.getByTestId('offline-host-screen')
+      expect(
+        await within(root).findByText(
+          "Office Mini no longer accepts this device's key. Pair again to connect with a new one."
+        )
+      ).toBeInTheDocument()
+      fireEvent.click(within(root).getByRole('button', { name: 'Pair again' }))
+      expect(onReconnect).not.toHaveBeenCalled()
+      const sheet = await screen.findByRole('dialog', { name: 'Add a computer' })
+      expect(within(sheet).getByRole('tab', { name: 'I have a link' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
+      expect(
+        within(sheet).getByLabelText(
+          'Someone gave you a pairing link, or a computer runs without Troupe Connect? Paste its link.'
+        )
+      ).toBeInTheDocument()
+      fireEvent.keyDown(sheet, { key: 'Escape' })
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
+      )
+
+      fireEvent.click(within(root).getByRole('button', { name: /^Switch host: / }))
+      const list = await screen.findByRole('list', { name: 'Saved hosts' })
+      expect(within(list).getByRole('button', { name: /^Office Mini/ })).toHaveTextContent(
+        'Needs you'
+      )
+    })
+
+    it('pairs a computer on the Connect account again through Connect', async () => {
+      const { hostsStore, chatCache } = await seed()
+      useTroupeConnectStore.setState({
+        session: { accessToken: 'a' } as never,
+        fleetHosts: [{ hostId: 'host-off', displayName: 'Office Mini', online: true }] as never
+      })
+      const onPairAgainWithConnect = vi.fn()
+      const onReconnect = vi.fn()
+      render(
+        <TooltipProvider>
+          <OfflineHostScreen
+            hostId="host-off"
+            hostsStore={hostsStore}
+            chatCache={chatCache}
+            onReconnect={onReconnect}
+            onPairAgainWithConnect={onPairAgainWithConnect}
+            now={NOW}
+          />
+        </TooltipProvider>
+      )
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Pair again' }))
+      expect(onPairAgainWithConnect).toHaveBeenCalledWith('host-off')
+      expect(onReconnect).not.toHaveBeenCalled()
+      expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
+    })
   })
 })

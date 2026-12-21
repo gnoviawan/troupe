@@ -5,6 +5,16 @@ use super::{connect_managed_tunnel, routes_path, ConfigResult, TunnelConfigError
 use serde::Serialize;
 use std::path::Path;
 
+pub const E2EE_ONLY_NO_PUBLIC_ADDRESS: &str =
+    "The web address is off while End-to-end encrypted only is on.";
+
+/// Whether End-to-end encrypted only forbids any public web address (Quick,
+/// named, managed or external). Follows the saved switch alone, read the way
+/// the Connect status read by the Settings page reads it.
+pub fn public_address_blocked(state: &Path) -> bool {
+    crate::web::auth::connect_grant::ConnectConfigFile::load_or_default(state).e2ee_only
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConnectTunnelUnavailable {

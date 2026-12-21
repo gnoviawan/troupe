@@ -26,6 +26,7 @@ vi.mock('@/lib/web-protocol-reload', () => ({
 
 import { MAX_CLIENT_ID_LEN, WS_PROTOCOL_VERSION } from '@shared/types/web-protocol.types'
 import { logFrontendError } from '@/lib/log-api'
+import { writeStoredConnectSession } from '@/lib/troupe-connect/session-cache'
 import { flagWebAuthUnauthorized } from '@/lib/web-auth-gate'
 import {
   _resetAcpTransportForTests,
@@ -1481,6 +1482,31 @@ describe('WsAcpTransport', () => {
       expect.objectContaining({ type: 'subscribe', payload: { sessionId: outcome.sessionId } })
     )
     expect(frames.some((frame) => frame.type === 'switch_project')).toBe(false)
+    transport.dispose()
+  })
+
+  it('sends no cwd for a new quick chat and the folder for a quick chat agent switch', async () => {
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+
+    await transport.newSession('a1', '', undefined, { kind: 'quick' })
+    await transport.newSession('a1', '/home/u/.troupe/quick-chats/q1', undefined, { kind: 'quick' })
+
+    const creates = sock.sent
+      .map((raw) => JSON.parse(raw) as { type: string; payload: Record<string, unknown> })
+      .filter((frame) => frame.type === 'create_session')
+      .map((frame) => frame.payload)
+    expect(creates[0]).toEqual({ agentId: 'a1', kind: 'quick', ephemeral: false })
+    expect(creates[1]).toEqual({
+      agentId: 'a1',
+      kind: 'quick',
+      cwd: '/home/u/.troupe/quick-chats/q1',
+      ephemeral: false
+    })
     transport.dispose()
   })
 
@@ -3071,22 +3097,116 @@ describe('WsAcpTransport host-offline (Close 1001)', () => {
     transport.dispose()
   })
 
-  it('retryHostOffline asks /health at once', async () => {
+  /**
+   * The Connect edge as deployed: its own `/health` is public, and
+   * `/v1/relay/<hostId>/health` answers what the relay room says about the host.
+   */
+  function stubConnectEdge(relayHealth: () => Response): Array<{
+    url: string
+    headers: Record<string, string>
+  }> {
+    const calls: Array<{ url: string; headers: Record<string, string> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> })
+        if (url === 'https://connect.example/health') {
+          return new Response('{"ok":true}', { status: 200 })
+        }
+        if (url === 'https://connect.example/v1/relay/host-vps/health') return relayHealth()
+        return new Response('<!doctype html>', { status: 200 })
+      })
+    )
+    return calls
+  }
+
+  const hostOffline = (): Response =>
+    new Response('{"success":false,"error":"Host tunnel offline","code":"HOST_OFFLINE"}', {
+      status: 503
+    })
+
+  function relayTarget(): unknown {
+    return {
+      id: 'host-vps',
+      publicSpki: 'spki',
+      displayName: 'vps',
+      archived: false,
+      routes: [
+        {
+          url: 'https://connect.example',
+          kind: 'relay',
+          source: 'advertised',
+          firstSeenAt: 1,
+          lastSeenAt: 1
+        }
+      ]
+    }
+  }
+
+  it('retryHostOffline opens the socket again at once, without asking /health', async () => {
     vi.useFakeTimers()
-    const health = vi.fn(async () => ({ ok: true }) as Response)
-    vi.stubGlobal('fetch', health)
+    // The host is down behind the edge, so the relay /health says 503. The user's
+    // Reconnect still goes straight to the socket, as the Connect list does.
+    const calls = stubConnectEdge(hostOffline)
     const transport = new WsAcpTransport({
       url: 'ws://test/ws',
       WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
     })
     await transport.connect()
+    const dropped = (transport as unknown as { socket: FakeWebSocket }).socket
     closeWith1001(transport)
-    expect(health).not.toHaveBeenCalled()
+    ;(transport as unknown as { offlineTargetHost: unknown }).offlineTargetHost = relayTarget()
+    expect(transport.getConnectionState()).toBe('host-offline')
     transport.retryHostOffline()
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(health).toHaveBeenCalledTimes(1)
+    expect(calls).toEqual([])
+    expect((transport as unknown as { socket: FakeWebSocket }).socket).not.toBe(dropped)
     expect(transport.getConnectionState()).toBe('connected')
     transport.dispose()
+  })
+
+  async function probeRelayTarget(relayHealth: () => Response): Promise<{
+    answered: boolean
+    calls: Array<{ url: string; headers: Record<string, string> }>
+  }> {
+    writeStoredConnectSession({ connectUrl: 'https://connect.example', sessionToken: 'tcs_probe' })
+    const calls = stubConnectEdge(relayHealth)
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    const internals = transport as unknown as {
+      offlineTargetHost: unknown
+      probeOfflineTargetHealth(): Promise<boolean>
+    }
+    internals.offlineTargetHost = relayTarget()
+    const answered = await internals.probeOfflineTargetHealth()
+    writeStoredConnectSession(null)
+    transport.dispose()
+    return { answered, calls }
+  }
+
+  it('a relay route whose host is down behind the edge does not answer, though the edge /health does', async () => {
+    const { answered, calls } = await probeRelayTarget(hostOffline)
+    expect(answered).toBe(false)
+    expect(calls.map((c) => c.url)).toEqual(['https://connect.example/v1/relay/host-vps/health'])
+    expect(calls[0].headers['X-Troupe-Connect-Authorization']).toBe('Bearer tcs_probe')
+  })
+
+  it('a relay route answers once the host behind the edge does', async () => {
+    const { answered } = await probeRelayTarget(() => new Response('{"ok":true}', { status: 200 }))
+    expect(answered).toBe(true)
+  })
+
+  it("an E2EE-only host's 403 from the edge is inconclusive, so the socket race runs", async () => {
+    const { answered } = await probeRelayTarget(
+      () =>
+        new Response(
+          '{"success":false,"error":"Host enforces E2EE-only mode; plaintext HTTP relay is disabled","code":"E2EE_ONLY"}',
+          { status: 403 }
+        )
+    )
+    expect(answered).toBe(true)
   })
 
   it('keeps the backoff loop for any other close code', async () => {
@@ -4979,6 +5099,29 @@ describe('WsAcpTransport background/foreground lifecycle signals (CAP-3)', () =>
         return false
       }
     })
+
+  it('re-sends background after every request while hidden, so a ping keeps the 5-min ceiling', async () => {
+    vi.useFakeTimers()
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket
+    })
+    await transport.connect()
+    const socket = (transport as unknown as TransportInternals).socket
+
+    dispatchVisibility('hidden')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    const types = socket.sent.map((raw) => (JSON.parse(raw) as { type?: string }).type)
+    expect(types).toEqual(['ping', 'background'])
+
+    dispatchVisibility('visible')
+    socket.sent.length = 0
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sentType(socket, 'ping')).toBe(true)
+    expect(sentType(socket, 'background')).toBe(false)
+    transport.dispose()
+  })
 
   it('sends a background frame on tab hide and foreground on return', async () => {
     vi.useFakeTimers()

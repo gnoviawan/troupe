@@ -111,6 +111,7 @@ fn a_direct_origin_without_a_session_shows_this_computer_not_the_lobby() {
     assert!(shows(&rt, "Sign in with Troupe Connect"));
     assert!(!present(&rt, "token-connect-card"), "not the generic lobby card");
     assert!(!present(&rt, "token-fleet"));
+    assert!(present(&rt, "token-or"), "or, then the server token, as React");
     assert!(present(&rt, "access-token"), "the server token stays as the secondary path");
 }
 
@@ -154,6 +155,21 @@ fn the_hosted_app_keeps_its_fleet_lobby() {
     let rt = draw(s);
     assert!(present(&rt, "token-fleet"));
     assert!(!present(&rt, "token-direct"));
+}
+
+/// Signed out, the hosted app asks only to sign in: it has no server, so no server token (React
+/// `WebTokenGateScreen` when hosted).
+#[test]
+fn the_hosted_app_signed_out_asks_to_sign_in_and_never_for_a_server_token() {
+    let hosted = "https://app.usetroupe.dev";
+    let mut s = booting(hosted, hosted);
+    refused_at_boot(&mut s);
+    let rt = draw(s);
+    assert!(present(&rt, "token-connect-card"), "the sign-in card");
+    assert!(!present(&rt, "access-token"));
+    assert!(!shows(&rt, "Server access token required"));
+    assert!(!present(&rt, "token-continue"));
+    assert!(!present(&rt, "token-or"));
 }
 
 #[test]

@@ -268,12 +268,6 @@ impl State {
         }
     }
 
-    /// The selector's catalog read again, so rows show what the host holds now.
-    pub(crate) fn refresh_acp_catalog(&mut self) {
-        self.session.composer.selector.acp_catalog_asked = false;
-        self.fetch_acp_catalog();
-    }
-
     // ----- saved configs -----
 
     pub(crate) fn agents_save(&mut self, save: Save, next: Vec<Value>) {

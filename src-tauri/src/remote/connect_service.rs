@@ -32,10 +32,89 @@ use crate::web::project_registry::ProjectRegistry;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(12);
 
+/// Error code Connect answers a heartbeat with when it has no record of this host.
+pub(crate) const HOST_NOT_LINKED: &str = "HOST_NOT_LINKED";
+pub(crate) const LINK_LOST_MESSAGE: &str =
+    "Troupe Connect no longer has this computer linked. Link it again.";
+
+/// Whether Connect still knows this host. `Lost` holds while Connect answers
+/// heartbeats with `HOST_NOT_LINKED`; only a successful link or heartbeat, or
+/// an unlink, clears it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkHealth {
+    #[default]
+    Healthy,
+    Lost { failed_beats: u32 },
+}
+
+/// Why one heartbeat failed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeartbeatError {
+    /// Connect has no record of this host (404 `HOST_NOT_LINKED`).
+    HostNotLinked,
+    Other(String),
+}
+
+impl std::fmt::Display for HeartbeatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HostNotLinked => write!(f, "heartbeat returned HTTP 404 {HOST_NOT_LINKED}"),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Marks a lost link on disk so `troupe-server connect status`, which runs in
+/// its own process, sees it too. Only written while the config still holds the
+/// link token the failing heartbeat sent, and removed by every relink or
+/// unlink, so it always describes the current link.
+const LINK_LOST_FILE: &str = "connect-link-lost";
+
+fn link_lost_marked(state_dir: &Path) -> bool {
+    crate::web::auth::persistence::remote_existing(state_dir)
+        .is_ok_and(|dir| dir.join(LINK_LOST_FILE).exists())
+}
+
+fn set_link_lost_marker(state_dir: &Path, lost: bool) {
+    let result = if lost {
+        crate::web::auth::persistence::remote(state_dir)
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|dir| std::fs::write(dir.join(LINK_LOST_FILE), b"").map_err(|e| e.to_string()))
+    } else {
+        match crate::web::auth::persistence::remote_existing(state_dir) {
+            Ok(dir) => match std::fs::remove_file(dir.join(LINK_LOST_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            },
+            Err(_) => Ok(()),
+        }
+    };
+    if let Err(err) = result {
+        log::warn!("Cannot update the Troupe Connect link-lost marker: {err}");
+    }
+}
+
+/// Clears the lost state. Callers hold the connect state lock.
+fn mark_link_healthy(state_dir: &Path, rt: &DaemonRuntimeState) -> bool {
+    let was_lost = std::mem::take(&mut *rt.link_health.lock()) != LinkHealth::Healthy;
+    if was_lost || link_lost_marked(state_dir) {
+        set_link_lost_marker(state_dir, false);
+        return true;
+    }
+    was_lost
+}
+
+impl From<String> for HeartbeatError {
+    fn from(msg: String) -> Self {
+        Self::Other(msg)
+    }
+}
+
 pub struct DaemonRuntimeState {
     pub relay_connected: AtomicBool,
     pub local_port: AtomicU16,
     pub last_error: Mutex<Option<String>>,
+    pub link_health: Mutex<LinkHealth>,
     pub wake: watch::Sender<u64>,
     pub config_lock: Mutex<()>,
     pub linked_app_origins: Mutex<Vec<String>>,
@@ -48,6 +127,7 @@ impl Default for DaemonRuntimeState {
             relay_connected: AtomicBool::new(false),
             local_port: AtomicU16::new(0),
             last_error: Mutex::new(None),
+            link_health: Mutex::new(LinkHealth::Healthy),
             wake,
             config_lock: Mutex::new(()),
             linked_app_origins: Mutex::new(Vec::new()),
@@ -410,10 +490,11 @@ pub async fn link_host(
         cfg.active_hosts = Some(linked.entitlement.active_hosts.unwrap_or(me.active_hosts.max(1)));
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         PendingHeadlessRequest::clear(state_dir);
+        mark_link_healthy(state_dir, &rt);
+        *rt.last_error.lock() = None;
         Ok(())
     })?;
 
-    *rt.last_error.lock() = None;
     rename_host_identity(state_dir, &display_name);
     notify_config_changed(state_dir);
     log::info!("Computer linked to Troupe Connect");
@@ -495,6 +576,9 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
             }
         }
         cfg.linked = false;
+        // Both clients only let a linked computer turn it on; a leftover switch would refuse
+        // every public address with no way to clear it.
+        cfg.e2ee_only = false;
         cfg.app_public_url = None;
         cfg.host_link_token = None;
         cfg.managed_hostname = None;
@@ -503,11 +587,12 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
         cfg.github_login = None;
         cfg.active_hosts = None;
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
+        mark_link_healthy(state_dir, &rt);
+        *rt.last_error.lock() = None;
         Ok((cfg.pending_unlinks.clone(), PendingHeadlessRequest::remove(state_dir)))
     })?;
 
     rt.relay_connected.store(false, Ordering::Relaxed);
-    *rt.last_error.lock() = None;
     notify_config_changed(state_dir);
 
     let remote_done = revoke_deferred(state_dir, &targets).await;
@@ -638,27 +723,89 @@ struct HeartbeatReplyWire {
 
 /// Publish a heartbeat and apply its reply. Failures are logged here so
 /// callers that only schedule the next beat still leave a record.
+/// A `HOST_NOT_LINKED` reply marks the link lost (logged once per loss);
+/// a successful beat clears it.
 pub async fn send_heartbeat(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
-) -> Result<(), String> {
+) -> Result<(), HeartbeatError> {
     let result = send_heartbeat_inner(state_dir, registry).await;
-    if let Err(err) = &result {
-        log::warn!("Troupe Connect heartbeat failed: {err}");
+    match &result {
+        Ok(()) => {}
+        // Logged where the loss is recorded, once per loss.
+        Err(HeartbeatError::HostNotLinked) => {}
+        Err(err) => log::warn!("Troupe Connect heartbeat failed: {err}"),
     }
     result
+}
+
+/// Records a `HOST_NOT_LINKED` answer, but only while the config still holds
+/// the token that heartbeat sent. The check and the write share the connect
+/// state lock with `link_host`, so a relink racing the 404 cannot be marked lost.
+fn record_host_not_linked(state_dir: &Path, sent_token: &str, sent_url: &str) -> bool {
+    let rt = runtime_for_dir(state_dir);
+    with_connect_state_lock(state_dir, || {
+        let current = ConnectConfigFile::load(state_dir).ok().flatten();
+        let still_same_link = current.is_some_and(|c| {
+            c.linked && c.host_link_token.as_deref() == Some(sent_token) && c.connect_url == sent_url
+        });
+        if !still_same_link {
+            return Ok(false);
+        }
+        let first = {
+            let mut health = rt.link_health.lock();
+            let failed_beats = match *health {
+                LinkHealth::Healthy => 0,
+                LinkHealth::Lost { failed_beats } => failed_beats,
+            };
+            *health = LinkHealth::Lost { failed_beats: failed_beats.saturating_add(1) };
+            failed_beats == 0
+        };
+        // Retried on every lost beat so a failed first write still reaches the status CLI.
+        if !link_lost_marked(state_dir) {
+            set_link_lost_marker(state_dir, true);
+        }
+        if first {
+            log::warn!(
+                "Troupe Connect heartbeat failed: {HOST_NOT_LINKED}; Connect has no record of this computer. \
+                 Marking the link lost; link it again from Remote access"
+            );
+        }
+        *rt.last_error.lock() = Some(LINK_LOST_MESSAGE.to_string());
+        Ok(true)
+    })
+    .unwrap_or_else(|(code, msg)| {
+        log::warn!("Cannot record the lost Troupe Connect link ({code}): {msg}");
+        false
+    })
+}
+
+/// Clears a lost link after a heartbeat that still matches the current config succeeds.
+fn record_heartbeat_ok(state_dir: &Path, sent_token: &str) {
+    let rt = runtime_for_dir(state_dir);
+    if *rt.link_health.lock() == LinkHealth::Healthy && !link_lost_marked(state_dir) {
+        return;
+    }
+    let _ = with_connect_state_lock(state_dir, || {
+        let current = ConnectConfigFile::load(state_dir).ok().flatten();
+        if current.is_some_and(|c| c.host_link_token.as_deref() == Some(sent_token)) && mark_link_healthy(state_dir, &rt) {
+            *rt.last_error.lock() = None;
+            log::info!("Troupe Connect knows this computer again; link restored");
+        }
+        Ok(())
+    });
 }
 
 async fn send_heartbeat_inner(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
-) -> Result<(), String> {
+) -> Result<(), HeartbeatError> {
     let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else { return Ok(()) };
     if !cfg.linked {
         return Ok(());
     }
     let Some(sent_token) = cfg.host_link_token.clone() else {
-        return Err("missing host link token".into());
+        return Err(HeartbeatError::Other("missing host link token".into()));
     };
     let sent_url = cfg.connect_url.clone();
     let host = HostIdentity::load_or_create(state_dir, &default_host_display_name())
@@ -686,8 +833,21 @@ async fn send_heartbeat_inner(
         .map_err(|e| format!("heartbeat request failed: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!("heartbeat returned HTTP {}", resp.status()));
+        let status = resp.status();
+        let code = resp.json::<ConnectErrorWire>().await.ok().and_then(|b| b.code);
+        if status == reqwest::StatusCode::NOT_FOUND && code.as_deref() == Some(HOST_NOT_LINKED) {
+            if record_host_not_linked(state_dir, &sent_token, &sent_url) {
+                return Err(HeartbeatError::HostNotLinked);
+            }
+            return Ok(());
+        }
+        return Err(match code {
+            Some(code) => format!("heartbeat returned HTTP {status} {code}"),
+            None => format!("heartbeat returned HTTP {status}"),
+        }
+        .into());
     }
+    record_heartbeat_ok(state_dir, &sent_token);
     if let Ok(reply) = resp.json::<HeartbeatReplyWire>().await {
         with_connect_state_lock(state_dir, || {
             let latest = ConnectConfigFile::load(state_dir).map_err(|e| save_err("configuration", e))?;
@@ -936,6 +1096,9 @@ pub async fn poll_headless_link_once(
                 }
                 cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
                 PendingHeadlessRequest::clear(state_dir);
+                let rt = runtime_for_dir(state_dir);
+                mark_link_healthy(state_dir, &rt);
+                *rt.last_error.lock() = None;
                 Ok(())
             })?;
             notify_config_changed(state_dir);
@@ -973,6 +1136,8 @@ pub fn current_status(state_dir: &Path) -> ConnectLinkStatus {
         max_hosts: cfg.max_hosts,
         active_hosts: cfg.active_hosts,
         last_error,
+        link_lost: cfg.linked
+            && (matches!(*rt.link_health.lock(), LinkHealth::Lost { .. }) || link_lost_marked(state_dir)),
     }
 }
 

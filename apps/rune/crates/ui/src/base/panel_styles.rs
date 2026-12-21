@@ -163,11 +163,15 @@ pub fn panel_field_h(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: boo
         .focus_within_ring(1.0, -1.0, c.focus_ring)
 }
 
-/// A quiet icon button: a muted glyph and a faint foreground wash on hover. Size stays at the
-/// call site ([`panel_icon_button`] is the 28 px one).
+/// A quiet icon button: a muted glyph and a faint foreground wash on hover, a deeper one while
+/// pressed (the two add up to [`QUIET_PRESS`] over the surface). Size stays at the call site
+/// ([`panel_icon_button`] is the 28 px one).
 pub fn quiet_icon_button(t: &Tokens, glyph: &'static Icon, label: impl Into<String>, side: f32, glyph_size: f32) -> El {
     quiet_icon_button_inked(t, glyph, label, side, glyph_size, t.colors.muted_foreground)
 }
+
+/// The foreground wash a pressed quiet icon button shows (hover's 3 % plus the press on top).
+pub const QUIET_PRESS: f32 = 0.08;
 
 /// [`quiet_icon_button`] with its glyph inked `ink` at rest; the hover group still brightens it.
 fn quiet_icon_button_inked(t: &Tokens, glyph: &'static Icon, label: impl Into<String>, side: f32, glyph_size: f32, ink: rune::Color) -> El {
@@ -180,6 +184,7 @@ fn quiet_icon_button_inked(t: &Tokens, glyph: &'static Icon, label: impl Into<St
         .center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.03))
+        .press(c.foreground.alpha(QUIET_PRESS - 0.03))
         .hover_group()
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)

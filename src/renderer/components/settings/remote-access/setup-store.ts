@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { logFrontendError } from '@/lib/log-api'
 
-/** The three steps of "Set up remote access" (spec section 3.2). */
-export type SetupStep = 'sign-in' | 'access' | 'open'
+/** The two steps of "Set up remote access": sign in, then connect your phone. */
+export type SetupStep = 'sign-in' | 'open'
 
 /** Where the flow was started from, for the boundary log. */
 export type SetupSource = 'status-card' | 'popover' | 'first-run' | 'resume'
@@ -19,6 +19,8 @@ export const SETUP_FRAGMENT_VALUE = 'remote-access'
  * the flow opens again when the browser comes back signed in.
  */
 export const SETUP_RESUME_KEY = 'troupe.remoteAccessSetup.resume'
+/** The computer name typed in step 1 before that sign-in left, so the link uses it on return. */
+export const SETUP_NAME_KEY = 'troupe.remoteAccessSetup.name'
 
 /**
  * What the Remote access page does once it mounts, asked for by an entry point
@@ -53,7 +55,7 @@ export function takeRemoteAccessPageIntent(): RemoteAccessPageIntent | null {
   return intent
 }
 
-/** Open the guided flow. `startStep: 'open'` jumps to the QR (Open on another device). */
+/** Open the guided flow. `startStep: 'open'` jumps to step 2, Connect your phone. */
 export function openRemoteAccessSetup(
   source: SetupSource,
   options: { startStep?: SetupStep } = {}
@@ -75,26 +77,41 @@ export function closeRemoteAccessSetup(): void {
   useRemoteAccessSetupStore.setState({ open: false, startStep: null, source: null })
 }
 
-export function rememberSetupResume(): void {
+/** Before a web sign-in leaves from the flow: reopen it on return, with the name typed, if any. */
+export function rememberSetupResume(typedName: string | null): void {
   try {
     window.sessionStorage.setItem(SETUP_RESUME_KEY, '1')
+    if (typedName) window.sessionStorage.setItem(SETUP_NAME_KEY, typedName)
   } catch {
     // Storage blocked: the user opens the flow again by hand.
   }
 }
 
 function forgetSetupResume(): void {
+  resumedName = null
   try {
     window.sessionStorage.removeItem(SETUP_RESUME_KEY)
+    window.sessionStorage.removeItem(SETUP_NAME_KEY)
   } catch {
     // Nothing to forget.
   }
 }
 
+/** The name typed before the sign-in that this page load resumes from. */
+let resumedName: string | null = null
+
+/** The flow's step 1 takes the resumed name once, when it opens. */
+export function takeResumedSetupName(): string | null {
+  const name = resumedName
+  resumedName = null
+  return name
+}
+
 /**
  * Whether this page load should open the flow: first run's
  * `#setup=remote-access` landing (stripped from the address bar), or a web
- * sign-in that left from the flow. Reading clears both.
+ * sign-in that left from the flow (its typed name goes to
+ * `takeResumedSetupName`). Reading clears both.
  */
 export function takeSetupIntent(): boolean {
   let wanted = false
@@ -116,7 +133,9 @@ export function takeSetupIntent(): boolean {
   try {
     if (window.sessionStorage.getItem(SETUP_RESUME_KEY) === '1') {
       wanted = true
+      resumedName = window.sessionStorage.getItem(SETUP_NAME_KEY)
       window.sessionStorage.removeItem(SETUP_RESUME_KEY)
+      window.sessionStorage.removeItem(SETUP_NAME_KEY)
     }
   } catch {
     // Storage blocked.

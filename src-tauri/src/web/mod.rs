@@ -96,7 +96,12 @@ pub mod prompt_turn;
 mod oauth_redirect_base_tests;
 #[cfg(test)]
 mod prompt_turn_tests;
+#[cfg(test)]
+mod prompt_turn_crew_tests;
 pub mod route_deadline;
+pub mod steer_turn;
+#[cfg(test)]
+mod steer_turn_tests;
 pub mod router;
 pub mod search_api;
 pub mod server_config_file;
@@ -194,7 +199,9 @@ fn oauth_redirect_base(addr: SocketAddr) -> String {
 /// and must NOT kill the desktop's live agents — see [`serve_router`].
 ///
 /// Remote access controls ([`listeners_api`]) are attached to every standalone
-/// server without starting a listener; they stop before the agents do.
+/// server without starting a listener; they stop before the agents do. A
+/// server the desktop app did not launch also keeps its Troupe Connect address
+/// up ([`listeners_api::connect_tunnel`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn serve(
     acp: Arc<AcpManager>,
@@ -210,7 +217,7 @@ pub async fn serve(
     acp_install: Option<Arc<crate::acp::install::AcpInstallService>>,
     store: Arc<WebStore>,
     web_auth: Option<Arc<auth::WebAuth>>,
-    _remote_listeners: bool,
+    desktop_host: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let remote_policy = host_policy::load_at_startup();
     if remote_policy.forces_view_only() && cfg.allow_remote_writes {
@@ -221,12 +228,26 @@ pub async fn serve(
         );
         cfg.allow_remote_writes = false;
     }
+    // A new install asks before a new device joins; an existing registry keeps
+    // the owner's saved choice. A seed that fails doesn't stop the local service
+    // the desktop app runs on: remote auth seeds again before it opens.
+    match crate::web::auth::registry::DeviceRegistry::seed_new_install(&cfg.service_account_state_dir()) {
+        Ok(true) => info!(target: "termul::web::auth", "new install: new devices ask before they join"),
+        Ok(false) => {}
+        Err(_) => warn!(target: "termul::web::auth", "could not write the first device registry"),
+    }
     // The owner's saved "Allow full control" choice (#2840) wins over the
     // startup flag; administrator policy still caps it in the write predicate.
     if let Some(saved) = remote_writes::load(&cfg.service_account_state_dir()) {
+        if cfg.allow_remote_writes && !saved {
+            warn!(
+                target: "termul::web::remote_writes",
+                "the saved \"Let my devices make changes\" choice turns remote writes off despite --allow-remote-writes"
+            );
+        }
         cfg.allow_remote_writes = saved && !remote_policy.forces_view_only();
     }
-    {
+    let connect_tunnel_keeper = {
         let listeners = Arc::new(listeners_api::Listeners::new(listeners_api::ListenerParts {
             acp: Arc::clone(&acp),
             pty: Arc::clone(&pty),
@@ -241,8 +262,12 @@ pub async fn serve(
             rune_client: cfg.rune_client.clone(),
         }));
         ws_relay.set_listeners(Some(Arc::clone(&listeners)));
+        let keeper = (!desktop_host).then(|| {
+            listeners_api::connect_tunnel::spawn(&listeners, listeners_api::connect_tunnel::CHECK_EVERY)
+        });
         ws_relay.set_pairing_route_provider(Some(listeners));
-    }
+        keeper
+    };
     let listeners_relay = Arc::clone(&ws_relay);
     // Idle agent reaper (standalone server; the desktop starts its own from
     // `lib.rs` — see the module doc for why this is NOT in `serve_router`).
@@ -370,6 +395,9 @@ pub async fn serve(
     let serve_result = handle.await;
 
     // The remote listeners drain their sockets before the agents stop.
+    if let Some(keeper) = connect_tunnel_keeper {
+        keeper.abort();
+    }
     if let Some(listeners) = listeners_relay.listeners() {
         listeners.stop_all().await;
         listeners_relay.set_listeners(None);

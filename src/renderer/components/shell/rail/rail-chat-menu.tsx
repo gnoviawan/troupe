@@ -1,12 +1,20 @@
 import type { ReactNode } from 'react'
 import { ReloadChatMenuItem } from '@/components/chat/ReloadChatMenuItem'
 import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   Columns2,
   Copy,
   Edit,
+  Folder,
   FolderOpen,
+  FolderPlus,
   Hash,
+  Pin,
   PopOut,
+  RotateCcw,
   Terminal,
   Trash2
 } from '@/components/icons'
@@ -15,11 +23,17 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import type { ChatRowMenuActions } from '../use-chat-row-menu-actions'
+import type { ChatArrange } from './rail-chat-arrange'
 
 const ICON = 'size-3.5'
 
@@ -36,6 +50,8 @@ interface RailChatMenuProps {
    */
   noProject?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Pin and move a project chat (shared sidebar layout); absent: no such items. */
+  arrange?: ChatArrange
   /** The row's `RailChatRowFrame` (`asChild` trigger). */
   children: ReactNode
 }
@@ -54,6 +70,7 @@ export function RailChatMenu({
   onRename,
   noProject = false,
   onOpenChange,
+  arrange,
   children
 }: RailChatMenuProps): React.JSX.Element {
   const { cwd } = entry
@@ -71,6 +88,76 @@ export function RailChatMenu({
           <ContextMenuItem onSelect={() => popOutThread(entry.id, 'rail-chat-menu')}>
             <PopOut className={ICON} /> Open in new window
           </ContextMenuItem>
+        )}
+        {arrange?.archived && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onSelect={() => arrange.archive(false)}
+              data-testid="rail-chat-unarchive"
+            >
+              <ArchiveRestore className={ICON} /> Unarchive
+            </ContextMenuItem>
+          </>
+        )}
+        {arrange && !arrange.archived && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onSelect={() => arrange.pin(!arrange.pinned)}
+              data-testid="rail-chat-pin"
+            >
+              <Pin className={ICON} /> {arrange.pinned ? 'Unpin' : 'Pin'}
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={!arrange.canMoveUp}
+              onSelect={() => arrange.move(-1)}
+              data-testid="rail-chat-move-up"
+            >
+              <ArrowUp className={ICON} /> Move up
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={!arrange.canMoveDown}
+              onSelect={() => arrange.move(1)}
+              data-testid="rail-chat-move-down"
+            >
+              <ArrowDown className={ICON} /> Move down
+            </ContextMenuItem>
+            {arrange.placed && !arrange.pinned && (
+              <ContextMenuItem onSelect={arrange.reset} data-testid="rail-chat-reset-position">
+                <RotateCcw className={ICON} /> Reset position
+              </ContextMenuItem>
+            )}
+            <ContextMenuSub>
+              <ContextMenuSubTrigger data-testid="rail-chat-move-to-folder">
+                <Folder className={ICON} /> Move to folder
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent className="w-48">
+                {arrange.folders.length > 0 && (
+                  <>
+                    <ContextMenuRadioGroup
+                      value={arrange.folderId ?? ''}
+                      onValueChange={(folderId: string) => arrange.file(folderId || null)}
+                    >
+                      <ContextMenuRadioItem value="">No folder</ContextMenuRadioItem>
+                      {arrange.folders.map((folder) => (
+                        <ContextMenuRadioItem key={folder.id} value={folder.id}>
+                          {folder.name}
+                        </ContextMenuRadioItem>
+                      ))}
+                    </ContextMenuRadioGroup>
+                    <ContextMenuSeparator />
+                  </>
+                )}
+                <ContextMenuItem onSelect={arrange.fileNew} data-testid="rail-chat-new-folder">
+                  <FolderPlus className={ICON} /> New folder
+                </ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+            <ContextMenuItem onSelect={() => arrange.archive(true)} data-testid="rail-chat-archive">
+              <Archive className={ICON} /> Archive
+            </ContextMenuItem>
+          </>
         )}
         <ContextMenuSeparator />
         {!noProject && (

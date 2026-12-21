@@ -181,6 +181,78 @@ async fn stopping_the_primary_listener_moves_the_relay_to_the_remaining_one() {
     assert_eq!(active_daemon_refs_for_test(dir.path()), 0);
 }
 
+/// A Connect stand-in whose relay endpoint accepts the host socket and then
+/// never reads or writes it, like a relay that lost the socket without
+/// closing the TCP connection. Never reading also means it never answers a
+/// Ping.
+async fn start_silent_relay() -> MockRelay {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route("/v1/hosts/heartbeat", post(|| async { Json(serde_json::json!({})) }))
+        .route(
+            "/v1/relay/{host_id}/host",
+            get(
+                |ws: WebSocketUpgrade, State(sessions): State<Arc<AtomicUsize>>| async move {
+                    ws.on_upgrade(move |socket| async move {
+                        sessions.fetch_add(1, Ordering::SeqCst);
+                        let _held = socket;
+                        std::future::pending::<()>().await;
+                    })
+                },
+            ),
+        )
+        .with_state(Arc::clone(&sessions));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    MockRelay {
+        url: format!("http://127.0.0.1:{}", addr.port()),
+        sessions,
+    }
+}
+
+const FAST_KEEPALIVE: RelayKeepalive = RelayKeepalive {
+    ping_every: Duration::from_millis(100),
+    idle_timeout: Duration::from_millis(400),
+};
+
+#[tokio::test]
+async fn a_relay_socket_that_goes_silent_is_dropped_and_redialed() {
+    let mock = start_silent_relay().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &mock.url);
+    let lease = ConnectDaemonLease::start_with(
+        dir.path(),
+        "127.0.0.1:18451".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+        FAST_KEEPALIVE,
+    );
+    wait_for_sessions(&mock, 2).await;
+
+    lease.stop().await;
+}
+
+#[tokio::test]
+async fn a_relay_that_answers_pings_keeps_one_session() {
+    let mock = start_mock_relay().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &mock.url);
+    let lease = ConnectDaemonLease::start_with(
+        dir.path(),
+        "127.0.0.1:18452".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+        FAST_KEEPALIVE,
+    );
+    wait_for_sessions(&mock, 1).await;
+    tokio::time::sleep(FAST_KEEPALIVE.idle_timeout * 5).await;
+    assert_eq!(mock.sessions.load(Ordering::SeqCst), 1, "an answered ping keeps the session");
+    assert!(runtime_for_dir(dir.path()).relay_connected.load(Ordering::Relaxed));
+
+    lease.stop().await;
+}
+
 /// A local `/ws` stand-in: records the relay channel tag header and answers
 /// `authenticate` with `ok: answer_auth`.
 async fn start_mock_local_ws(answer_auth: bool) -> (u16, Arc<std::sync::Mutex<Vec<Option<String>>>>) {
@@ -353,4 +425,111 @@ async fn an_unauthenticated_send_cannot_outlast_the_auth_deadline() {
         true
     };
     assert_eq!(until_authenticated(true, passed, slow).await, Some(true));
+}
+
+struct ForgetfulConnect {
+    url: String,
+    beats: Arc<AtomicUsize>,
+    relay_dials: Arc<AtomicUsize>,
+    forgot: Arc<std::sync::atomic::AtomicBool>,
+}
+
+async fn start_forgetful_connect() -> ForgetfulConnect {
+    let beats = Arc::new(AtomicUsize::new(0));
+    let relay_dials = Arc::new(AtomicUsize::new(0));
+    let forgot = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (b, f, r) = (Arc::clone(&beats), Arc::clone(&forgot), Arc::clone(&relay_dials));
+    let app = Router::new()
+        .route(
+            "/v1/hosts/heartbeat",
+            post(move || {
+                let (b, f) = (Arc::clone(&b), Arc::clone(&f));
+                async move {
+                    b.fetch_add(1, Ordering::SeqCst);
+                    if f.load(Ordering::SeqCst) {
+                        (
+                            axum::http::StatusCode::NOT_FOUND,
+                            Json(serde_json::json!({ "error": "Host not linked", "code": "HOST_NOT_LINKED" })),
+                        )
+                    } else {
+                        (axum::http::StatusCode::OK, Json(serde_json::json!({})))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/relay/{host_id}/host",
+            get(move |ws: WebSocketUpgrade| {
+                let r = Arc::clone(&r);
+                async move {
+                    r.fetch_add(1, Ordering::SeqCst);
+                    ws.on_upgrade(|mut socket| async move { while let Some(Ok(_)) = socket.recv().await {} })
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    ForgetfulConnect { url: format!("http://127.0.0.1:{}", addr.port()), beats, relay_dials, forgot }
+}
+
+#[tokio::test]
+async fn a_host_connect_forgot_is_marked_lost_and_stops_redialing() {
+    let connect = start_forgetful_connect().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &connect.url);
+    let lease = ConnectDaemonLease::start(
+        dir.path(),
+        "127.0.0.1:18433".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+    );
+
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(connect.beats.load(Ordering::SeqCst), 1, "a lost link waits 30 s before the next beat");
+    assert_eq!(connect.relay_dials.load(Ordering::SeqCst), 0, "a lost link never dials the relay");
+    let status = crate::remote::connect_service::current_status(dir.path());
+    assert!(status.linked);
+    assert!(status.link_lost);
+    assert!(!status.relay_connected);
+    assert_eq!(
+        status.last_error.as_deref(),
+        Some("Troupe Connect no longer has this computer linked. Link it again.")
+    );
+
+    connect.forgot.store(false, Ordering::SeqCst);
+    edit_config(dir.path(), |cfg| cfg.host_link_token = Some("thl_relinked".into()));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while connect.relay_dials.load(Ordering::SeqCst) == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "relay never dialed after the relink");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let status = crate::remote::connect_service::current_status(dir.path());
+    assert!(!status.link_lost);
+
+    lease.stop().await;
+}
+
+#[test]
+fn lost_link_beats_back_off_to_ten_minutes() {
+    let secs: Vec<u64> = (1..=7).map(|n| link_lost_retry_delay(n).as_secs()).collect();
+    assert_eq!(secs, vec![30, 60, 120, 300, 600, 600, 600]);
+    assert_eq!(link_lost_retry_delay(0).as_secs(), 30);
+}
+
+#[test]
+fn relay_errors_are_kept_and_only_change_the_record_when_they_differ() {
+    let dir = TempDir::new().unwrap();
+    record_relay_error(dir.path(), "relay socket closed".into());
+    record_relay_error(dir.path(), "relay socket closed".into());
+    assert_eq!(
+        runtime_for_dir(dir.path()).last_error.lock().as_deref(),
+        Some("relay socket closed")
+    );
+    record_relay_error(dir.path(), "relay socket write failed or timed out".into());
+    assert_eq!(
+        runtime_for_dir(dir.path()).last_error.lock().as_deref(),
+        Some("relay socket write failed or timed out")
+    );
 }

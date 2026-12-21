@@ -76,9 +76,9 @@
     },
     "projects": {
       "sources": {
-        "src/renderer/stores/project-store.ts": "d0435cf8d23d84fde360d7b169e539f278fd7f92",
+        "src/renderer/stores/project-store.ts": "4955cb4cd5c39628d882c5451007653856aae51e",
         "src/renderer/stores/project-registry-feed.ts": "902f5b3a3b44b0b2ab6545a5eefa4d084007db2d",
-        "src/renderer/lib/project-prefs.ts": "cf89f1c53afc6438ac5325b130df3db941582acf"
+        "src/renderer/lib/project-prefs.ts": "2aaf8786414dc3adb4234a705f5bf4858c1486e1"
       },
       "vectors": [
         "first_list_uses_saved_layout_and_selection",
@@ -167,7 +167,7 @@
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
         "src/renderer/lib/web-server-api.ts": "e5ecfd03efa89ed4a6ea5208350a15c4413fbdeb",
-        "src/renderer/lib/ipc/http.ts": "bc265729f1f0b2b8be85bc6fd512c1711cda8fbb"
+        "src/renderer/lib/ipc/http.ts": "f5de6c1cdc350ec32785a72c1bf339bd40ada7b1"
       },
       "vectors": [
         "reads",
@@ -197,8 +197,8 @@
     },
     "settings-routes": {
       "sources": {
-        "src/renderer/lib/acp-transport/ws-transport.ts": "10d3e962f4f2fef3da28bd3d337b28064233be61",
-        "src/renderer/lib/ipc/http.ts": "bc265729f1f0b2b8be85bc6fd512c1711cda8fbb"
+        "src/renderer/lib/acp-transport/ws-transport.ts": "654c691313522d7b2e24ef17a9b33415953bd6d4",
+        "src/renderer/lib/ipc/http.ts": "f5de6c1cdc350ec32785a72c1bf339bd40ada7b1"
       },
       "vectors": [
         "idle_window",
@@ -376,7 +376,7 @@
     "automation-routes": {
       "sources": {
         "src/renderer/lib/automation-api.ts": "3eabd5fbed55e434697c4f559fa6b7439bb431bb",
-        "src/renderer/lib/ipc/http.ts": "bc265729f1f0b2b8be85bc6fd512c1711cda8fbb"
+        "src/renderer/lib/ipc/http.ts": "f5de6c1cdc350ec32785a72c1bf339bd40ada7b1"
       },
       "vectors": [
         "every route the Rune client calls"
@@ -435,6 +435,28 @@
         "catalogs_and_option_controls",
         "agent_tabs_groups_and_capacity",
         "favorites_and_setup_phase"
+      ]
+    },
+    "sidebar-layout": {
+      "sources": {
+        "src/renderer/lib/sidebar-layout/filter.ts": "91be2bff936d68970661a7ae55e9528b97a9d718",
+        "src/renderer/lib/sidebar-layout/ops.ts": "de9a8e4c3250edb76da660feb9e4c2893414533b",
+        "src/renderer/lib/sidebar-layout/order-key.ts": "c72f25996962e893eeacb55f30d75e7f74c57376",
+        "src/renderer/lib/sidebar-layout/parse.ts": "37ca94b70063acc487760992cbdb22ad2b392f73",
+        "src/renderer/lib/sidebar-layout/view.ts": "f5229afd7c4aebc7e8a79df2b80d30fa860981bb"
+      },
+      "vectors": [
+        "order_keys",
+        "groups_and_projects",
+        "folds_and_focus",
+        "chats_pins_moves_folders_archive",
+        "project_arrangement",
+        "chat_pins_and_moves",
+        "chat_folders",
+        "rail_filter",
+        "chat_drops_between_tied_rows",
+        "parse_prune_and_import",
+        "reserved_and_odd_ids"
       ]
     }
   }

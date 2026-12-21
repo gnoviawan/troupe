@@ -687,6 +687,19 @@ fn main() -> ExitCode {
                 warn!("troupe-server: browser host not started: {error}");
             }
         }
+        // Computer Use: Rune desktop runs this server in the user's desktop
+        // session, so it hosts the `comu_*` tools as the Tauri app does. A
+        // headless server leaves them failing closed.
+        if launch.desktop {
+            match termul_manager_lib::comu::server::install(
+                &data_paths.state_dir,
+                &ws_relay,
+                &persistence,
+            ) {
+                Ok(()) => info!("troupe-server: desktop Computer Use host registered"),
+                Err(error) => warn!("troupe-server: Computer Use host not started: {error}"),
+            }
+        }
         // The MCP server list is one host-wide store value; a host that kept
         // one list per project file merges them into it once.
         termul_manager_lib::host_mcp::mcp_install::install_live(Arc::clone(&store));
@@ -719,6 +732,9 @@ fn main() -> ExitCode {
             sweep_roots,
             tokio::runtime::Handle::current(),
         );
+        // The Crew record: members, groups and their home folders, in the
+        // same state dir as the orchestrator settings.
+        termul_manager_lib::crew::install(&cfg.service_account_state_dir(), Arc::clone(&ws_relay));
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.

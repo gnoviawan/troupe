@@ -196,6 +196,38 @@ describe('TroupeAnnotationOverlay', () => {
     expect(selectedBox.style.display).toBe('none')
   })
 
+  it('leaves the drag box to the host after set_host_drag_box and still makes the annotation', () => {
+    const { overlay, shadow, layer } = setupOverlay()
+    const dragBox = shadow.querySelector('.drag-box') as HTMLDivElement
+
+    overlay.dispatch({ type: 'set_tool', tool: 'rectangle' })
+    dispatchPointer(layer, 'pointerdown', { clientX: 100, clientY: 80, button: 0 })
+    dispatchPointer(layer, 'pointermove', { clientX: 420, clientY: 280 })
+    expect(dragBox.style.display).toBe('block')
+    dispatchPointer(layer, 'pointerup', { clientX: 420, clientY: 280, button: 0 })
+    ;(shadow.querySelector('.btn-sec') as HTMLButtonElement).click()
+
+    overlay.dispatch({ type: 'set_host_drag_box', on: true } as never)
+    for (const tool of ['rectangle', 'screenshot-area'] as const) {
+      overlay.dispatch({ type: 'set_tool', tool })
+      dispatchPointer(layer, 'pointerdown', { clientX: 100, clientY: 80, button: 0 })
+      dispatchPointer(layer, 'pointermove', { clientX: 420, clientY: 280 })
+      expect(dragBox.style.display, tool).toBe('none')
+    }
+    overlay.dispatch({ type: 'set_tool', tool: 'rectangle' })
+    dispatchPointer(layer, 'pointerdown', { clientX: 100, clientY: 80, button: 0 })
+    dispatchPointer(layer, 'pointermove', { clientX: 420, clientY: 280 })
+    dispatchPointer(layer, 'pointerup', { clientX: 420, clientY: 280, button: 0 })
+
+    const selectedBox = shadow.querySelector('.selected-box') as HTMLDivElement
+    expect(shadow.querySelector('.popover')).toBeTruthy()
+    expect(selectedBox.style.display).toBe('block')
+    expect(selectedBox.style.left).toBe('100px')
+    expect(selectedBox.style.top).toBe('80px')
+    expect(selectedBox.style.width).toBe('320px')
+    expect(selectedBox.style.height).toBe('200px')
+  })
+
   it('keeps drawn rectangle outline visible while Rectangle popover is open until cancelled', () => {
     const { overlay, shadow, layer } = setupOverlay()
     overlay.dispatch({ type: 'set_tool', tool: 'rectangle' })

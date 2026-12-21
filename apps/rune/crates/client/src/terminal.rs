@@ -17,6 +17,7 @@ use troupe_protocol::terminal::{
     WebTerminalFrame, WebTerminalReply, WebTerminalRequest, WebTerminalRequestType,
 };
 
+use crate::device::{RefusalKind, device_refusal_kind};
 use crate::ledger::{Carrier, Ledger, is_in_progress_receipt};
 use crate::link::{LinkEffect, LinkEvent, LinkMachine, Liveness, Status};
 use crate::machine::{CallId, Config, Effect, Event, Machine, SocketEvent};
@@ -132,6 +133,9 @@ pub struct TerminalClient {
     challenge_deadline: f64,
     /// A relay authenticate payload waiting for its WebCrypto signature.
     signing: Option<(Attempt, Value)>,
+    /// The host the last `authenticate` was signed for with this device's key, so a
+    /// device-trust refusal of it drops that host's key.
+    signed_host: Option<String>,
 }
 
 /// E2EE state of the relay socket (#2844 review): the host refuses plaintext
@@ -300,6 +304,7 @@ impl TerminalClient {
             awaiting_challenge: None,
             challenge_deadline: 0.0,
             signing: None,
+            signed_host: None,
         }
     }
 
@@ -331,8 +336,8 @@ impl TerminalClient {
                     fx.push(Effect::WakeAt(self.challenge_deadline));
                 }
                 LinkEffect::Authenticate(socket) => self.send_token_authenticate(socket, fx),
-                // `Liveness::CloseOnly` never probes: the protocol has no ping.
-                LinkEffect::Ping(_) => {}
+                // `Liveness::CloseOnly` never probes or signals: the protocol has neither.
+                LinkEffect::Ping(_) | LinkEffect::Lifecycle { .. } => {}
                 LinkEffect::WakeAt(due) => fx.push(Effect::WakeAt(due)),
                 LinkEffect::Up(socket) => {
                     let ids: Vec<String> = self.terminals.keys().cloned().collect();
@@ -602,13 +607,25 @@ impl TerminalClient {
             Purpose::Authenticate => match result {
                 Ok(_) => self.link_step(LinkEvent::AuthOk(socket), now, fx),
                 Err(e) => {
-                    let fatal = [
-                        WebTerminalErrorCode::Unauthorized,
-                        WebTerminalErrorCode::ProtocolVersionMismatch,
-                        WebTerminalErrorCode::InvalidClientIdentity,
-                    ]
-                    .iter()
-                    .any(|c| c.as_str() == e.code);
+                    // A revoked, rejected or unknown key never authenticates again: drop it and
+                    // stop, instead of retrying every few seconds (#2983).
+                    let trust_refused = matches!(
+                        device_refusal_kind(&e.code),
+                        Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair)
+                    );
+                    if trust_refused
+                        && let (Some(device), Some(host_id)) = (&self.config.device, &self.signed_host)
+                    {
+                        device.refused(host_id, &e.code);
+                    }
+                    let fatal = trust_refused
+                        || [
+                            WebTerminalErrorCode::Unauthorized,
+                            WebTerminalErrorCode::ProtocolVersionMismatch,
+                            WebTerminalErrorCode::InvalidClientIdentity,
+                        ]
+                        .iter()
+                        .any(|c| c.as_str() == e.code);
                     let refused = LinkEvent::AuthRefused {
                         socket,
                         code: e.code,

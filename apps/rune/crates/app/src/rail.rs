@@ -21,6 +21,8 @@ pub const COLOUR: &str = "colour-picker";
 pub const DELETE_PROJECT: &str = "delete-project";
 /// The Projects header's `+` menu (`AddProjectMenu`).
 pub const ADD_MENU: &str = "add-project-menu";
+/// The Projects header's fold menu: Collapse all, Expand all, Focus mode (`RailFoldMenu`).
+pub const FOLD_MENU: &str = "fold-project-chats-menu";
 pub const NEW_PROJECT: &str = "new-project";
 pub const NEW_GROUP: &str = "new-group";
 /// A group row's context menu (`GroupContextMenuContent`).
@@ -30,7 +32,11 @@ pub const GROUP_ADD_MENU: &str = "group-add-project-menu";
 pub const DELETE_GROUP: &str = "delete-group";
 /// A chat row's "More actions" menu (`RailChatMenu`).
 pub const CHAT_MENU: &str = "chat-menu";
+/// Its "Move to folder" submenu.
+pub const CHAT_FOLDER_MOVE_MENU: &str = "chat-move-to-folder-menu";
 pub const DELETE_CHAT: &str = "delete-chat";
+/// A chat folder row's menu: Rename, Delete folder.
+pub const CHAT_FOLDER_MENU: &str = "chat-folder-menu";
 
 /// The swatches `ColorPickerPopover` offers, in its order (`availableColors`).
 pub const COLOURS: [&str; 9] = [
@@ -44,6 +50,8 @@ pub enum Paint {
     Group(String),
     /// A quick chat, by session id: renamed only, never recoloured.
     Chat(String),
+    /// A chat folder of the shared sidebar layout: renamed only.
+    Folder(String),
 }
 
 /// The inline rename field on a project, group or quick chat row.
@@ -60,10 +68,19 @@ pub struct RailUi {
     /// The group a group menu or the group delete confirm acts on; the bool asks to delete
     /// its projects too.
     pub group: Option<(String, bool)>,
+    /// The projects "Delete group and all projects" named when its confirm opened. Another
+    /// device can change the group meanwhile: the confirm then shows the new count and asks again.
+    pub group_members: Vec<String>,
     /// The chat a chat menu or the chat delete confirm acts on.
     pub chat: Option<String>,
+    /// The chat folder a folder menu acts on.
+    pub folder: Option<String>,
+    /// The inline filter's field while it is open (`rail_filter`).
+    pub filter: Option<TextEdit>,
     /// The row that opened it, as its list rendered it (folded or not).
     pub chat_row: Option<model::chats::Chat>,
+    /// The menu opened on a chat peek row. The peek offers no pin or move (`arrange` absent in React).
+    pub menu_from_peek: bool,
     /// Where the secondary press opened the context menu; the colour picker opens there too.
     pub at: Option<PointerPress>,
     pub paint: Option<Paint>,
@@ -123,15 +140,69 @@ pub struct RailUi {
     pub project_drag_geometry: crate::rail_project_drag::DragGeometry,
     /// What the rail's cached lists were built from (`rail_stamp`).
     pub stamps: crate::rail_stamp::Stamps,
+    /// The rows the lists drew, in order, for Up and Down (`rail_keys`).
+    pub rows: crate::rail_keys::Rows,
 }
 
 impl State {
-    /// Folds or unfolds a project's chat list under its row (`setProjectChatsHidden`); each
-    /// project keeps its own state across switches and restarts.
+    /// Whether a project's chats show (`useProjectChatsExpanded`): from the shared sidebar
+    /// layout (a fold the user set, else focus mode), else this device's own fold.
+    pub(crate) fn project_chats_expanded(&self, project: &str) -> bool {
+        match self.session.sidebar.shown() {
+            Some(layout) => {
+                let active = self.session.projects.store.active_project_id.as_str();
+                model::sidebar_layout::is_project_expanded(layout, project, Some(active).filter(|a| !a.is_empty()))
+            }
+            None => self.layout.record.chats_hidden_by_project.get(project) != Some(&true),
+        }
+    }
+
+    /// Folds or unfolds a project's chat list under its row (`setProjectChatsExpanded`).
+    /// `FoldProjects` gives a project with no entry one in the same write, so the fold holds.
     pub fn toggle_project_chats(&mut self, project: &str) {
-        let hidden = self.layout.record.chats_hidden_by_project.get(project) == Some(&true);
-        log::info!("[rail] {} chats {project}", if hidden { "expand" } else { "collapse" });
-        self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(project.to_owned(), serde_json::Value::Bool(!hidden)));
+        let expanded = self.project_chats_expanded(project);
+        log::info!("[rail] {} chats {project}", if expanded { "collapse" } else { "expand" });
+        let op = model::sidebar_layout::Op::FoldProjects { ids: vec![project.to_owned()], collapsed: Some(expanded) };
+        if self.sidebar_apply(op) {
+            return;
+        }
+        self.layout_step(model::shell_layout::Event::SetProjectChatsHidden(project.to_owned(), serde_json::Value::Bool(expanded)));
+    }
+
+    /// Collapse all (`true`) or Expand all (`false`) of the projects' chats (`foldAllProjects`).
+    pub(crate) fn fold_all_projects(&mut self, collapsed: bool) {
+        let ids: Vec<String> = self.session.projects.store.projects.iter().map(|p| p.id.clone()).collect();
+        log::info!("[rail] {} all chats ({} projects)", if collapsed { "collapse" } else { "expand" }, ids.len());
+        self.sidebar_apply(model::sidebar_layout::Op::FoldProjects { ids, collapsed: Some(collapsed) });
+    }
+
+    /// Focus mode on (dropping every fold) or off (`setFocusMode`).
+    pub(crate) fn set_focus_mode(&mut self, on: bool) {
+        log::info!("[rail] focus mode {}", if on { "on" } else { "off" });
+        self.sidebar_apply(model::sidebar_layout::Op::SetFocusMode { on });
+    }
+
+    /// A chat list's Show more (`useShowAllChats`): kept in the shared layout under
+    /// `project:<id>`, else on this device until the record is read. A record that never set it
+    /// keeps this device's choice (Show more pressed before the record was read stays pressed).
+    /// This device's key is `project:<id>` too, apart from Quick chats' `quick-chats` (a
+    /// project may have that id).
+    pub(crate) fn chats_shown_all(&self, list: &str) -> bool {
+        let section = format!("project:{list}");
+        let saved = self.session.sidebar.shown().and_then(|layout| layout.sections.get(&section)).and_then(|s| s.show_all);
+        saved.unwrap_or_else(|| self.rail.shown_all.contains(&section))
+    }
+
+    pub(crate) fn toggle_chats_shown_all(&mut self, list: &str) {
+        let next = !self.chats_shown_all(list);
+        let section = format!("project:{list}");
+        let op = model::sidebar_layout::Op::SetShowAll { section: section.clone(), show_all: next };
+        if self.session.sidebar.shown().is_some() && self.sidebar_apply(op) {
+            return;
+        }
+        if !self.rail.shown_all.remove(&section) {
+            self.rail.shown_all.insert(section);
+        }
     }
 
     /// Closes `key` and what opened above it, and drops what the closed overlays held.
@@ -222,6 +293,7 @@ impl State {
                     self.session.worktrees.dialog = None;
                 }
             }
+            CHAT_FOLDER_MENU => r.folder = None,
             CHAT_MENU | DELETE_CHAT => {
                 r.chat = None;
                 r.chat_row = None;
@@ -238,6 +310,8 @@ impl State {
             }
             crate::theme_picker::KEY => self.picker_closed(),
             crate::host_switcher::KEY => self.host_switcher_closed(),
+            // Add a computer's sheet stops watching the account when it goes.
+            crate::remote_access_popover::ADD_COMPUTER => self.add_computer_hide(),
             // Back or Escape on Add a device clears the sheet and unmounts its pairing code.
             crate::settings_remote_access::ADD_DEVICE => self.remote_access_close_sheet(),
             crate::host_switcher::REMOVE_CONFIRM => self.host_remove_closed(),

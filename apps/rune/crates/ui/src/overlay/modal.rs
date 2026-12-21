@@ -1,10 +1,10 @@
 //! Troupe's own modal card (`NewGroupModal`, `NewProjectModal`, `NewWorktreeModal`): a `card`
 //! panel 400 px wide at most, an 8 px radius and a hairline border, over a 60 % `overlay`
 //! wash. The header row (`px-4 py-3`, `secondary/50`) holds the 14 px semibold title and a
-//! 14 px ✕; the body is `p-4`; the footer row repeats the header's fill with its buttons at the
+//! 28 px ghost ✕; the body is `p-4`; the footer row repeats the header's fill with its buttons at the
 //! end. This is not the shadcn `Dialog`, whose panel has no header or footer bands.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 
 use super::{Close, scrim};
@@ -70,15 +70,8 @@ impl Modal {
             return;
         };
         let c = &t.colors;
-        let x = theme::icons::named("X").expect("bundled icon");
-        let close_button = close.press(
-            row()
-                .key("close")
-                .role("button")
-                .label("Close")
-                .size(14.0, 14.0)
-                .child(icon(x, 14.0).color(c.muted_foreground)),
-        );
+        // A 28 px ghost ✕: hover and pressed washes, focusable.
+        let close_button = close.press(super::close_button(t, "Close", 28.0));
         let band = |key: &str| {
             row()
                 .key(key.to_owned())
@@ -88,7 +81,11 @@ impl Modal {
                 .items_center()
                 .fill(c.secondary.alpha(0.5))
         };
+        // 8 px of padding around the 28 px ✕ keeps the header band at its 44 px (`py-3` around
+        // the 20 px title line).
         let header = band("header")
+            .py(8.0)
+            .pr(8.0)
             .justify_between()
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
             .child(

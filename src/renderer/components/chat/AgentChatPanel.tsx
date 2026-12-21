@@ -32,6 +32,7 @@ import { prepareChatKey, useAcpSession, useAcpStore, usePromptQueue } from '@/st
 import type { OptionValues } from '@/stores/acp-store/composer-options'
 import { isResumeFailureError } from '@/stores/acp-store/helpers'
 import { isLaunchPlaceholderSessionId } from '@/stores/acp-store/live-turn'
+import { sessionCanSteer } from '@/stores/acp-store/slices/prompt-steer'
 import { useConsentCardHost } from '@/stores/browser-consent-card-store'
 import { useIsConsentStripHosting } from '@/stores/browser-consent-strip-store'
 import { useSessionDrivesBrowser } from '@/stores/browser-control-store'
@@ -178,6 +179,7 @@ export function AgentChatPanel({
   )
   const promptAgentId = switching ? switchPreparedSession.agentId : (session?.agentId ?? null)
   const promptSessionId = switching ? switchPreparedSessionId : sessionId
+  const queueSteerJoinsTurn = useAcpStore((s) => sessionCanSteer(s, sessionId))
   const imageCapable = useAcpStore((s) =>
     promptAgentId
       ? Boolean(s.agents[promptAgentId]?.capabilities?.promptCapabilities?.image)
@@ -1120,6 +1122,7 @@ export function AgentChatPanel({
             permission={pendingPermission && !isClosed ? pendingPermission : null}
             onRemoveQueued={handleRemoveQueued}
             onSendQueuedNow={handleSendQueuedNow}
+            queueSteerJoinsTurn={queueSteerJoinsTurn}
             onMoveQueued={handleMoveQueued}
             onClearQueued={handleClearQueued}
             commands={commands}

@@ -348,6 +348,22 @@ fn end_to_end_encrypted_only_refuses_a_web_address_save() {
 }
 
 #[test]
+fn a_saved_end_to_end_encrypted_only_switch_refuses_a_save_while_unlinked() {
+    let mut s = host_admin();
+    let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
+    status.linked = false;
+    status.e2ee_only = true;
+    s.troupe_connect.model.host_status = Some(status);
+    s.tunnel_fetched(AboutFetch::TunnelStatus, Ok(json!({"tunnelMode":{"mode":"quick"}, "connectTunnel":{"available":false, "hostname":null, "unavailableReason":"not-linked"}})));
+    assert!(!s.about.tunnel.relay_only);
+    assert!(s.web_address_blocked());
+    s.about.tunnel.dirty = true;
+    let before = s.about.sent.len();
+    s.save_tunnel();
+    assert_eq!(s.about.sent.len(), before);
+}
+
+#[test]
 fn desktop_off_stops_a_running_address_over_the_host_local_socket() {
     // React shows Off on the desktop while an address runs; saving it stops the address.
     let mut s = host_admin();

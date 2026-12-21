@@ -42,6 +42,9 @@
 //!   `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one session's
 //!   record as it stands. A record with every flag false and no `turnEnd`
 //!   means the chat has nothing to show (it left the state).
+//! - `crew`: state and delta = the Crew view (`crate::crew::CrewView`: the
+//!   record, each member's ROLE.md text under `roles`, `readOnly`), the whole
+//!   record after each change. Published by `crate::crew`.
 
 use std::sync::Arc;
 

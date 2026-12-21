@@ -57,11 +57,16 @@ impl Shared {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Pending {
     ReadLayout,
-    /// The tool strip's `pairing.create`. The generation drops a reply from an
-    /// earlier opening or request.
-    StripPairing(u64),
+    /// The shared sidebar layout (`sidebar_sync`).
+    ReadSidebarLayout,
+    /// A sidebar layout write: the record written and what it is for.
+    WriteSidebarLayout(Box<(model::sidebar_layout::Layout, crate::sidebar_sync::Write)>),
+    /// The sidebar layout read again after a lost race, with the next attempt of the oldest op.
+    RereadSidebarLayout(u32),
     ReadActiveProject,
     ReadPrefs,
+    /// `project-prefs` read again on a new link after they were unreadable (`sidebar_sync`).
+    RereadPrefs,
     ReadShared(Shared),
     /// This device's recent palette commands.
     ReadRecentCommands,
@@ -139,6 +144,9 @@ pub(crate) enum Pending {
         session_id: String,
         turn_id: String,
     },
+    /// A queued prompt the model steered into the running turn; its reply
+    /// settles that steer: `(session_id, steer_id)`.
+    Steer(String, String),
     /// The user's answer to a permission request, question or elicitation.
     Answer(Box<model::acp::answer::Answer>),
     /// A set command a model pick sent; its reply goes back to the model.
@@ -220,6 +228,8 @@ pub(crate) enum Pending {
     StopTunnel,
     /// Remote access > Same Wi-Fi (`listeners_set_lan`).
     SetLan,
+    /// Remote access > Devices > Rotate token (`listeners_rotate_token`).
+    RotateToken,
 }
 
 /// A device read: not answered yet, or answered (`None` when the key is empty).
@@ -233,6 +243,8 @@ enum Read<T> {
 #[derive(Default)]
 pub struct Sync {
     pub(crate) pending: HashMap<CallId, Pending>,
+    /// The pending calls sent ledgered (mutating commands): a replaced link settles them.
+    ledgered: std::collections::HashSet<CallId>,
     /// Device-key requests sent since `begin` and before the socket authenticated, kept so
     /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
     pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
@@ -362,15 +374,47 @@ impl State {
         host.set_relay_auth(self.relay_connect_auth());
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
-        if self.session.host.is_some() {
+        // The old link's client holds its ledger: replacing it drops the commands still
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
+        let orphaned: Vec<CallId> = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-        }
+            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+        } else {
+            Vec::new()
+        };
         self.session.host = Some(host);
+        self.acp_catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
+        self.settle_orphaned_calls(orphaned);
         self.link_previews_tick();
+    }
+
+    /// Settle the commands the replaced link took with it as `closed`, the code a lost reply
+    /// carries: each owner runs its lost-reply path (a prompt or steer that may have landed is
+    /// held as outcome-uncertain) instead of waiting forever. Runs after `begin`, so any retry
+    /// goes to the new link.
+    fn settle_orphaned_calls(&mut self, orphaned: Vec<CallId>) {
+        let mut orphaned: Vec<CallId> =
+            orphaned.into_iter().filter(|call| self.session.sync.pending.contains_key(call)).collect();
+        // In the order they were made.
+        orphaned.sort_unstable();
+        if orphaned.is_empty() {
+            return;
+        }
+        log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
+        for call in orphaned {
+            self.reply(
+                call,
+                Err(WsError {
+                    code: CLOSED.into(),
+                    message: "The connection was replaced before the host answered".into(),
+                    details: None,
+                }),
+            );
+        }
     }
 
     /// The requests a fresh link sends: the projects and chat watches, then the device and
@@ -437,6 +481,8 @@ impl State {
         }
         self.layout_step(LayoutEvent::StartHydrate);
         self.palette_link_reset();
+        // Last, so the boot reads keep their call numbers.
+        self.sidebar_begin();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While
@@ -444,6 +490,9 @@ impl State {
     fn store_watched(&mut self, scope: &str, state: &Value) {
         if scope == model::settings::mcp::KEY {
             return self.mcp_watched(state);
+        }
+        if scope == crate::sidebar_sync::KEY {
+            return self.sidebar_watched(state);
         }
         let shared = Shared::PinnedCommands;
         if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
@@ -572,6 +621,11 @@ impl State {
         }
     }
 
+    /// The boot read of `project-prefs` has answered (read or failed).
+    pub(crate) fn prefs_answered(&self) -> bool {
+        self.session.sync.prefs == Read::Read(())
+    }
+
     pub(crate) fn device_key(&self, key: &str) -> String {
         format!("device/{}/{key}", self.session.device_id)
     }
@@ -590,14 +644,25 @@ impl State {
 
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
     pub(crate) fn raw_call(&mut self, kind: impl Into<String>, payload: Value, pending: Pending) {
+        self.raw_call_with(kind, payload, |_| pending);
+    }
+
+    /// A `raw_call` whose pending entry names its own call id.
+    pub(crate) fn raw_call_with(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        pending: impl FnOnce(CallId) -> Pending,
+    ) -> CallId {
         self.session.sync.next_call += 1;
         let call = self.session.sync.next_call;
-        self.session.sync.pending.insert(call, pending);
+        self.session.sync.pending.insert(call, pending(call));
         self.send(Command::RawCall {
             call,
             kind: kind.into(),
             payload,
         });
+        call
     }
 
     /// A mutating request the host ledgers: it carries a command id and survives a reconnect.
@@ -614,6 +679,9 @@ impl State {
 
     fn request(&mut self, kind: WsRequestType, payload: Value, pending: Pending, ledgered: bool) {
         let call = self.next_ws_call_id(pending);
+        if ledgered {
+            self.session.sync.ledgered.insert(call);
+        }
         if let Some(early) = &mut self.session.sync.pre_auth_device
             && payload["key"].as_str().is_some_and(|k| k.starts_with("device/"))
         {
@@ -687,10 +755,7 @@ impl State {
         let outputs = host.drain(now);
         let fetched = host.fetched();
         let streamed = host.streamed();
-        let changed = !outputs.is_empty() || !fetched.is_empty() || !streamed.is_empty();
-        for output in outputs {
-            self.apply(output);
-        }
+        let changed = self.apply_all(outputs) || !fetched.is_empty() || !streamed.is_empty();
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -700,7 +765,6 @@ impl State {
             match tag {
                 crate::host::Fetch::Skills(root) => self.skills_listed(root, result),
                 crate::host::Fetch::SkillIndex(root) => self.skill_index_read(root, result),
-                crate::host::Fetch::AcpCatalog => self.acp_catalog_fetched(result),
                 crate::host::Fetch::FactoryKey => self.factory_key_fetched(result),
                 crate::host::Fetch::ReleaseNotes => self.whats_new_fetched(result),
                 crate::host::Fetch::LinkPreview(url) => self.link_preview_fetched(url, result),
@@ -767,6 +831,23 @@ impl State {
 
     /// One `/ws` output.
     pub fn apply(&mut self, output: Output) {
+        self.apply_all([output]);
+    }
+
+    /// A batch of `/ws` outputs, such as one pump's; true when one may change
+    /// what the view shows. Screencast frames a newer frame of the same tab
+    /// replaced within the batch are never decoded.
+    pub fn apply_all(&mut self, outputs: impl IntoIterator<Item = Output>) -> bool {
+        let mut changed = false;
+        for output in outputs {
+            changed |= !self.browser_reply_is_quiet(&output);
+            self.apply_one(output);
+        }
+        self.browser_decode_pending_frames();
+        changed
+    }
+
+    fn apply_one(&mut self, output: Output) {
         match output {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {
@@ -788,6 +869,7 @@ impl State {
                     self.browser_reconnected();
                     self.explorer_retry_root();
                     self.unread_reconnected();
+                    self.sidebar_reconnected();
                 }
             }
             Output::WatchState {
@@ -836,7 +918,7 @@ impl State {
                 watch: WsWatchName::BrowserScreencast,
                 scope,
                 delta: state,
-            } => self.browser_screencast_frame(&scope, &state),
+            } => self.browser_screencast_frame(&scope, state),
             Output::WatchState {
                 watch: WsWatchName::ChatActivity,
                 state,
@@ -923,11 +1005,17 @@ impl State {
     }
 
     fn reply(&mut self, call: CallId, result: Result<Option<Value>, WsError>) {
+        self.session.sync.ledgered.remove(&call);
         let Some(pending) = self.session.sync.pending.remove(&call) else {
             return;
         };
         match pending {
-            Pending::StripPairing(generation) => self.strip_pairing_replied(generation, result),
+            Pending::ReadSidebarLayout => self.sidebar_read(result),
+            Pending::WriteSidebarLayout(write) => {
+                let (next, write) = *write;
+                self.sidebar_written(next, write, result);
+            }
+            Pending::RereadSidebarLayout(attempt) => self.sidebar_reread(attempt, result),
             Pending::ReadLayout => {
                 let outcome = match result {
                     Ok(reply) => stored_value(reply).map(|data| ReadOutcome::Found { data }),
@@ -948,26 +1036,38 @@ impl State {
                 self.release_held();
             }
             Pending::ReadPrefs => {
+                let mut unread = false;
                 let record = match result {
                     Ok(reply) => stored_value(reply).and_then(|v| {
                         match serde_json::from_value::<Record>(v) {
                             Ok(record) => Some(record),
                             Err(e) => {
                                 log::warn!("[app] unreadable project prefs: {e}");
+                                unread = true;
                                 None
                             }
                         }
                     }),
                     Err(e) => {
                         log::warn!("[app] reading the project prefs failed: {}", e.code);
+                        unread = true;
                         None
                     }
                 };
+                // Saved groups unknown: the shared sidebar layout is not imported from this device.
+                let recovered = self.session.sidebar.prefs_unread && !unread;
+                self.session.sidebar.prefs_unread = unread;
+                if recovered && self.session.projects.store.is_loaded {
+                    // A new link read the prefs an earlier one could not: their groups and order
+                    // join the store before anything imports it.
+                    self.sidebar_merge_recovered(record.as_ref());
+                }
                 self.projects_step(ProjectEvent::LoadProjectPrefs(record));
                 self.session.sync.prefs = Read::Read(());
                 self.release_held();
                 self.hydrate_project_secrets();
             }
+            Pending::RereadPrefs => self.sidebar_prefs_reread(result),
             Pending::ReadRecentCommands => match result {
                 Ok(reply) => self.recent_commands_loaded(stored_value(reply)),
                 Err(e) => self.recent_commands_unread(&e.code),
@@ -1105,6 +1205,7 @@ impl State {
                 session_id,
                 turn_id,
             } => self.prompt_settled(session_id, turn_id, result),
+            Pending::Steer(session_id, steer_id) => self.steer_settled(session_id, steer_id, result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),
@@ -1158,6 +1259,7 @@ impl State {
             Pending::DeviceTrust(call) => self.device_trust_replied(call, result),
             Pending::StopTunnel => self.tunnel_stopped(result),
             Pending::SetLan => self.lan_set_replied(result),
+            Pending::RotateToken => self.server_token_rotated(result),
             Pending::AgentAuthRedirect(agent_id) => {
                 self.agent_auth_redirect_settled(agent_id, result)
             }
@@ -1333,7 +1435,12 @@ impl State {
     }
 
     pub fn projects_step(&mut self, event: ProjectEvent) {
+        if self.session.sidebar.prefs_unread && matches!(event, ProjectEvent::ReorderProjects(_) | ProjectEvent::MoveProjectToGroup(..)) {
+            self.session.sidebar.reordered_unread = true;
+        }
         let active = self.session.projects.store.active_project_id.clone();
+        // What the step changed, not how the store differs from the record, makes an edit.
+        let arrangement = crate::sidebar_sync::store_arrangement(&self.session.projects.store).1;
         let out = projects::step(&mut self.session.projects, event, &mut Uuid);
         self.run(out.effects);
         if self.session.projects.store.active_project_id != active {
@@ -1342,6 +1449,7 @@ impl State {
         }
         self.show_active_project();
         self.project_settings_check_target();
+        self.sidebar_store_changed(Some(&arrangement));
     }
 
     /// Activate a project workspace. A bulk close's writes may still be on the wire when its

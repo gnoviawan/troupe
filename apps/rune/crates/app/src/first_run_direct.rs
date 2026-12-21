@@ -83,6 +83,17 @@ impl State {
         is_direct_origin(base, self.first_run.page_origin.as_deref(), app)
     }
 
+    /// True when this page is Troupe Connect's web app (React `isHostedWebClient`): it has no
+    /// server of its own, so its token screen signs in and never asks for a server token.
+    pub(crate) fn first_run_is_hosted(&self) -> bool {
+        let Some(page) = self.first_run.page_origin.as_deref().and_then(origin_of) else {
+            return false;
+        };
+        let app = self.troupe_connect.model.meta.as_ref().map(|m| m.app_public_url.as_str());
+        let app = app.filter(|u| !u.trim().is_empty()).unwrap_or(DEFAULT_APP_PUBLIC_URL);
+        origin_of(app).as_deref() == Some(page.as_str())
+    }
+
     /// On the token screen of a server opened directly, open it through the signed-in fleet
     /// once. Runs when the boot probe is refused and on every fleet read.
     pub(crate) fn first_run_direct_open(&mut self) {
@@ -110,6 +121,28 @@ impl State {
             log::info!("[first-run] this page is the server ({why}); showing this computer's sign-in instead of the fleet lobby");
         }
     }
+}
+
+/// The computer whose refused key this device dropped, when the link halted on it (#2983
+/// review): its id, if known, and the name the screen gives it.
+pub(crate) fn refused_key_host(s: &State) -> Option<(Option<String>, String)> {
+    let client::link::Status::Halted { code, .. } = &s.session.status else {
+        return None;
+    };
+    if !s.halt_needs_pairing(code) {
+        return None;
+    }
+    let active = &s.host_switcher.active_host_id;
+    let saved = (active != model::remote_cache::LOCAL_HOST_ID)
+        .then(|| s.remote_hosts.hosts().iter().find(|h| &h.id == active).cloned())
+        .flatten();
+    let host_id = saved.as_ref().map(|h| h.id.clone()).or_else(|| s.first_run.health_host_id.clone());
+    let name = saved
+        .map(|h| h.display_name)
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| computer_name(s, host_id.as_deref()));
+    let name = if name.trim().is_empty() { "This computer".to_owned() } else { name };
+    Some((host_id, name))
 }
 
 /// The name the screen gives this computer: the fleet's name for it, else the page's host.

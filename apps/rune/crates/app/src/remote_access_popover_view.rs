@@ -1,190 +1,261 @@
-//! The Remote access popover's button and surface (React `RemoteAccessPopover.tsx`): a 320 px
-//! popover to the left of the strip button, aligned to its bottom edge. Every string is the
-//! Remote access page's (`model::remote_access`).
+//! The Remote button and its popover (React `RemoteAccessPopover.tsx`, `RemoteShareSection.tsx`):
+//! a 384 px popover to the left of the strip button, aligned to its bottom edge, scrolling when
+//! the window is shorter. Every string is the Remote access page's (`model::remote_access`).
 
-use model::remote_access::copy;
-use rune::{El, col, icon, row, text};
+use model::device_changes::format_approval_code;
+use model::remote_access::{Lamp, copy};
+use rune::{Align, El, Side, col, el, row, text};
 use theme::Tokens;
-use ui::overlay::{Placement, at_anchor};
-use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use troupe_protocol::ws::DeviceAccess;
+use ui::paint::shadows;
+use ui::type_::{mono, sans};
+use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
 
 use crate::State;
-use crate::remote_access_popover::{Action, BUTTON, PopoverModel};
-use crate::settings_remote_access_view::{glyph, lamp, link};
+use crate::remote_access_popover::{BUTTON, JoinRequest, PopoverModel, ShareAction};
+use crate::settings_remote_access_view::lamp;
 
-const WRITES_SWITCH: &str = "remote-access-popover-writes";
+/// The button's 8 px dot; a spinner while connecting (React `ButtonDot`).
+fn dot(t: &Tokens, lamp: Lamp) -> El {
+    let c = &t.colors;
+    let fill = match lamp {
+        Lamp::Spinner => return Spinner::new().size(8.0).decorative().build(c.muted_foreground, false),
+        Lamp::Connection => c.connection,
+        Lamp::Warning => c.warning,
+        Lamp::Muted | Lamp::None => c.muted_foreground.alpha(0.5),
+    };
+    el().w(8.0).h(8.0).radius(4.0).fill(fill).a11y_hidden()
+}
 
-/// The strip button (`ToolStrip.Button` with the Monitor glyph, `text-connection` while online),
-/// washed while the popover is open (`data-[state=open]`).
+/// The tool strip's labelled Remote button (React `RemoteButton`): the status dot over "Remote",
+/// as wide as the strip. Devices asking add their count; the name and tooltip read "Remote · 1 asking".
 pub(crate) fn strip_button(s: &State, t: &'static Tokens) -> El {
     let c = &t.colors;
     let open = s.remote_popover.open;
-    let model = s.remote_popover_model();
-    let online = model.online;
-    let ink = if online {
-        c.connection
-    } else if open {
-        c.foreground
-    } else {
-        c.muted_foreground
-    };
-    let label = copy("page.title");
-    let button = row()
+    let (lamp, label, asking) = s.remote_button_state();
+    let ink = if open { c.foreground } else { c.muted_foreground };
+    let mut button = col()
         .key(BUTTON)
         .role("button")
-        .label(label.to_owned())
-        .w(32.0)
-        .h(32.0)
-        .center()
+        .label(label.clone())
+        .w(44.0)
+        .py(6.0)
+        .gap(4.0)
+        .items_center()
         .radius(8.0)
-        .fill(if open { c.row_hover } else { rune::Color::TRANSPARENT })
+        .fill(if open { c.foreground.alpha(0.06) } else { rune::Color::TRANSPARENT })
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
-        .help(label.to_owned())
-        .child(icon(glyph("Monitor"), 14.0).color(ink).a11y_hidden())
+        .help(label)
+        .child(dot(t, lamp))
+        .child(text(copy("remote.button")).font(sans(12.0, 400.0, 16.0)).color(ink).single_line().a11y_hidden())
         .on_press(|s: &mut State| s.toggle_remote_popover());
-    // React's `badge={online ? <span className="sr-only">{title}</span> : undefined}`: while
-    // online the status line is what a reader hears after the name.
-    if online { button.description(model.title) } else { button }
+    if asking > 0 {
+        button = button.child(
+            CountBadge::new(asking as u64)
+                .max(9)
+                .text_size(12.0)
+                .build(t)
+                .key("remote-button-asking")
+                .h(16.0)
+                .min_w(16.0)
+                .pin(None, Some(-3.0), Some(-4.0), None),
+        );
+    }
+    button
 }
 
-fn full_width(t: &'static Tokens, label: &str, variant: ButtonVariant, key: &str) -> El {
-    Button::new(label).variant(variant).size(ButtonSize::Sm).build(t).key(key.to_owned()).w_full()
+fn heading(t: &Tokens, words: &str) -> El {
+    text(words.to_owned()).role("heading").font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)
 }
 
-/// The status line: lamp, title, the lock while end-to-end encrypted only, and the body (with
-/// the limit state's "Your computers" link).
-fn status(t: &'static Tokens, m: &PopoverModel) -> El {
+fn header(t: &Tokens, m: &PopoverModel) -> El {
+    let c = &t.colors;
+    let mut bar = row()
+        .key("remote-popover-header")
+        .w_full()
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
+        .child(text(copy("popover.title")).key("remote-popover-title").role("heading").font(sans(14.0, 600.0, 20.0)).color(c.foreground));
+    if let Some(account) = &m.account {
+        bar = bar.child(
+            text(account.clone()).key("remote-popover-account").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate(),
+        );
+    }
+    bar
+}
+
+/// "{device} wants to join. It should show {code}." with the name and the code set apart.
+fn request_line(t: &Tokens, r: &JoinRequest) -> El {
+    let c = &t.colors;
+    let line = copy("request.line");
+    let (before, rest) = line.split_once("{device}").unwrap_or((line, ""));
+    let (middle, after) = rest.split_once("{code}").unwrap_or((rest, ""));
+    let plain = |words: &str| text(words.to_owned()).font(sans(14.0, 400.0, 20.0)).color(c.foreground);
+    row()
+        .w_full()
+        .items_center()
+        .flex_wrap()
+        .children((!before.is_empty()).then(|| plain(before)))
+        .child(text(r.name.clone()).font(sans(14.0, 600.0, 20.0)).color(c.foreground))
+        .child(plain(middle))
+        .child(
+            text(format_approval_code(&r.code))
+                .key(format!("remote-request-code-{}", r.device_id))
+                .font(mono(14.0, 600.0, 20.0))
+                .color(c.foreground)
+                .single_line(),
+        )
+        .child(plain(after))
+}
+
+fn request_card(s: &State, t: &'static Tokens, m: &PopoverModel, r: &JoinRequest) -> El {
+    let c = &t.colors;
+    let busy = s.device_trust.list.is_busy(&r.device_id);
+    let button = |label: &str, variant: ButtonVariant, slug: &str, disabled: bool| {
+        Button::new(label).variant(variant).size(ButtonSize::Sm).build(t).key(format!("remote-request-{slug}-{}", r.device_id)).disabled(disabled)
+    };
+    let (full_id, view_id, deny_id) = (r.device_id.clone(), r.device_id.clone(), r.device_id.clone());
+    let full_off = busy || !m.full_control_allowed;
+    let mut full = button(copy("request.allowFull"), ButtonVariant::Default, "full", full_off).grow(1.0);
+    if !full_off {
+        full = full.on_press(move |s: &mut State| s.remote_popover_allow(&full_id, DeviceAccess::FullControl));
+    }
+    let mut view = button(copy("request.allowView"), ButtonVariant::Secondary, "view", busy).grow(1.0);
+    let mut deny = button(copy("request.deny"), ButtonVariant::Ghost, "deny", busy);
+    if !busy {
+        view = view.on_press(move |s: &mut State| s.remote_popover_allow(&view_id, DeviceAccess::ViewOnly));
+        deny = deny.on_press(move |s: &mut State| s.remote_popover_deny(&deny_id));
+    }
+    let mut card = col()
+        .key(format!("remote-request-{}", r.device_id))
+        .w_full()
+        .padding(12.0)
+        .gap(10.0)
+        .radius(8.0)
+        .fill(c.warning.alpha(0.1))
+        .border(1.0, c.warning.alpha(0.3))
+        .child(request_line(t, r))
+        .child(row().w_full().gap(8.0).items_center().child(full).child(view).child(deny));
+    if let Some((id, message)) = &s.device_trust.list.action_error
+        && *id == r.device_id
+    {
+        card = card.child(
+            text((*message).to_owned())
+                .key(format!("remote-request-error-{}", r.device_id))
+                .role("alert")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(c.destructive)
+                .wrap(),
+        );
+    }
+    card
+}
+
+/// Share this computer: the status line, the Share switch, devices asking and the one action.
+fn share_section(s: &State, t: &'static Tokens, m: &PopoverModel) -> El {
     let c = &t.colors;
     let mut title = row().gap(8.0).items_center();
-    if let Some(dot) = lamp(t, m.lamp) {
+    if let Some(dot) = lamp(t, m.line.lamp) {
         title = title.child(dot);
     }
     title = title.child(
-        text(m.title.clone())
-            .key("remote-access-popover-status")
+        text(m.line.title.clone())
+            .key("remote-share-status")
             .role("status")
-            .font(sans(14.0, 500.0, 20.0))
+            .font(sans(14.0, 600.0, 20.0))
             .color(c.foreground)
             .wrap()
             .min_w(0.0),
     );
-    if m.e2ee_lock {
-        title = title.child(
-            icon(glyph("Lock"), 12.0)
-                .key("remote-access-popover-lock")
-                .label(copy("computers.lock").to_owned())
-                .color(c.muted_foreground),
-        );
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(title);
+    if let Some(body) = &m.line.body {
+        words = words.child(text(body.clone()).key("remote-share-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
     }
-    let mut body = row().gap(4.0).flex_wrap().items_center().child(
-        text(m.body.clone()).key("remote-access-popover-body").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap(),
-    );
-    if m.limit_link {
-        body = body.child(
-            link(t, copy("status.limit.link"), "remote-access-popover-computers")
-                .on_press(|s: &mut State| s.remote_popover_open_computers()),
-        );
+    let mut status = row().w_full().gap(12.0).items_center().justify_between().child(words);
+    if let Some(on) = m.share_switch {
+        let busy = s.troupe_connect.model.loading || s.troupe_connect.model.linking_host;
+        let toggle = ui::Switch::new(on).label(copy("popover.share.toggle")).disabled(busy).build(t).key("remote-share-switch");
+        status = status.child(if busy { toggle } else { toggle.on_press(move |s: &mut State| s.remote_popover_set_shared(!on)) });
     }
-    col().w_full().px(4.0).gap(2.0).child(title).child(body)
-}
-
-/// "Let my devices make changes": the label and its line, with the switch at the right.
-fn writes_row(t: &'static Tokens, w: &crate::remote_access_popover::Writes) -> El {
-    let c = &t.colors;
-    let checked = w.checked;
-    let toggle = ui::Switch::new(checked).label(copy("devices.writes")).disabled(w.disabled).build(t).key(WRITES_SWITCH);
-    let toggle = if w.disabled { toggle } else { toggle.on_press(move |s: &mut State| s.remote_popover_set_writes(!checked)) };
-    row()
-        .key("remote-access-popover-writes-row")
+    let mut section = col()
+        .key("remote-share")
+        .role("region")
+        .label(copy("popover.share.heading"))
         .w_full()
-        .px(4.0)
+        .padding(16.0)
         .gap(12.0)
-        .items_center()
-        .justify_between()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text(copy("devices.writes")).font(sans(14.0, 400.0, 20.0)).color(c.foreground).wrap())
-                .child(
-                    text(w.description.clone())
-                        .key("remote-access-popover-writes-description")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .wrap(),
-                ),
-        )
-        .child(toggle)
-}
-
-fn body(s: &State, t: &'static Tokens) -> El {
-    let c = &t.colors;
-    let m = s.remote_popover_model();
-    let mut surface = col().key("remote-access-popover-body-col").w_full().gap(12.0).child(status(t, &m));
-    match m.action {
-        Some(Action::SetUp) => {
-            surface = surface.child(
-                full_width(t, copy("status.notSetUp.action"), ButtonVariant::Default, "remote-access-popover-set-up")
-                    .on_press(|s: &mut State| s.remote_popover_start_setup()),
-            );
-        }
-        Some(Action::SignIn { loading }) => {
-            surface = surface.child(
-                full_width(t, copy("status.signedOut.action"), ButtonVariant::Default, "remote-access-popover-sign-in")
-                    .disabled(loading)
-                    .on_press(|s: &mut State| s.remote_popover_start_setup()),
-            );
-        }
-        None => {}
+        .child(heading(t, copy("popover.share.heading")))
+        .child(status);
+    if let Some((action, label)) = m.line.action {
+        let variant = if action == ShareAction::Limit { ButtonVariant::Secondary } else { ButtonVariant::Default };
+        let button = Button::new(label).variant(variant).size(ButtonSize::Sm).build(t).key("remote-share-action").w_full().disabled(m.action_disabled);
+        section = section.child(if m.action_disabled { button } else { button.on_press(move |s: &mut State| s.remote_popover_act(action)) });
     }
-    if m.open_on_device {
-        surface = surface.child(
-            Button::new(copy("status.openOnAnotherDevice"))
+    for request in &m.requests {
+        section = section.child(request_card(s, t, m, request));
+    }
+    if m.connect_device {
+        section = section.child(
+            Button::new(copy("popover.connectDevice"))
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Sm)
-                .icon(glyph("QrCode"))
                 .build(t)
-                .key("remote-access-popover-open-on-device")
+                .key("remote-connect-device")
                 .w_full()
-                .on_press(|s: &mut State| s.remote_popover_open_on_device()),
+                .on_press(|s: &mut State| s.remote_popover_connect_device()),
         );
     }
-    if let Some(writes) = &m.writes {
-        surface = surface.child(writes_row(t, writes));
-    }
-    surface.child(
-        col()
+    section
+}
+
+fn footer(t: &'static Tokens) -> El {
+    col().w_full().px(8.0).py(6.0).border_sides([0.5, 0.0, 0.0, 0.0], t.colors.border).child(
+        Button::new(copy("popover.settings"))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .build(t)
+            .key("remote-popover-settings")
             .w_full()
-            .pt(8.0)
-            .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-            .child(
-                full_width(t, copy("popover.settings"), ButtonVariant::Ghost, "remote-access-popover-settings")
-                    .on_press(|s: &mut State| s.remote_popover_open_settings()),
-            ),
+            .justify_start()
+            .on_press(|s: &mut State| s.remote_popover_open_page("settings")),
     )
 }
 
-/// The open popover, anchored to the strip button.
-pub(crate) fn overlay(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+/// The open popover, anchored to the strip button, at most the window's height.
+pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32, layer: &mut Vec<El>) {
     if !s.remote_popover.open {
         return;
     }
+    let m = s.remote_popover_model();
+    // Row menus draw above the popover, so they mount after it.
+    let mut menus = Vec::new();
+    let body = col()
+        .key("remote-popover-scroll")
+        .w_full()
+        .max_h((window_h - 16.0).max(160.0))
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .child(header(t, &m))
+        .child(share_section(s, t, &m))
+        .child(crate::remote_access_popover_open_view::open_section(s, t, &m, phone, &mut menus))
+        .child(footer(t));
     let surface = col()
-        .key("remote-access-popover")
+        .key("remote-popover")
         .role("dialog")
-        .label(copy("page.title").to_owned())
-        .w(320.0)
-        .padding(12.0)
-        .child(body(s, t))
-        .radius(6.0)
+        .label(copy("popover.title"))
+        .w(384.0)
+        .child(body)
+        .radius(8.0)
         .fill(t.colors.popover)
         .border(1.0, t.colors.border)
         .focus_return(BUTTON);
-    let surface = ui::paint::shadows(surface, &t.shadows.elevation_md);
-    let surface = ui::overlay::modal(surface, true, |s: &mut State| s.close_remote_popover());
-    at_anchor(BUTTON, Placement::Left, 4.0, surface, layer);
+    let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
+    // Radix's `sideOffset` of 4 beside the strip button.
+    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
+    layer.extend(menus);
 }

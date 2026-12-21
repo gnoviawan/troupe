@@ -58,8 +58,9 @@ pub fn entry_enter(n: usize, still: bool) -> (Transition, f32) {
 }
 
 /// `iconPop` (`ICON_ENTER`): a new status mark fades in from 0 and grows from .96 together, over
-/// 250 ms `easeInOut`; it then holds. The old mark goes at once (React's span has no presence).
-pub static ICON_POP: [Beat; 2] = [Beat::new(0.0).opacity(0.0).scale(0.96), Beat::new(0.25).easing(Easing::EASE_IN_OUT)];
+/// 250 ms `easeOut` (an entrance starts fast and settles); it then holds. The old mark goes at
+/// once (React's span has no presence).
+pub static ICON_POP: [Beat; 2] = [Beat::new(0.0).opacity(0.0).scale(0.96), Beat::new(0.25).easing(Easing::EASE_OUT)];
 
 /// The status mark's pop: [`ICON_POP`], or none when `still` (`REDUCED_TRANSITION`).
 pub fn status_pop(still: bool) -> Option<Sequence> {
@@ -166,9 +167,11 @@ fn status_icon(t: &Tokens, status: Option<&str>, key: &str, still: bool) -> El {
 
 fn priority_badge(t: &Tokens, priority: Option<&str>) -> El {
     let c = &t.colors;
+    // Only High is tinted: agents mark most entries Medium, and a column of identical yellow
+    // chips says nothing, so Medium and Low share the neutral chip and differ by word.
     let (label, fill, ink) = match priority {
         Some("high") => ("High", c.destructive.alpha(0.15), c.destructive),
-        Some("medium") => ("Medium", c.warning.alpha(0.15), c.warning),
+        Some("medium") => ("Medium", c.secondary, c.muted_foreground),
         _ => ("Low", c.secondary, c.muted_foreground),
     };
     row().px(4.0).py(1.0).radius(4.0).fill(fill).child(text(label).font(sans(MICRO, 500.0, 18.0)).color(ink))

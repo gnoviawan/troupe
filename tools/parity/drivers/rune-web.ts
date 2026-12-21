@@ -19,7 +19,8 @@
  */
 
 import path from 'node:path'
-import type { Browser, Page } from 'playwright'
+import type { Browser, BrowserContext, Page } from 'playwright'
+import { connectSessionStorage, routeConnect } from '../connect-fixture'
 import type { PartRects, Rect } from '../diff'
 import type { ActionLog, Target } from '../types'
 import { TOKEN } from '../world'
@@ -495,6 +496,8 @@ export interface RuneWebOptions {
   storage?: Record<string, string>
   /** Play motion (the matrix reduces it, so frames settle at once). */
   motion?: boolean
+  /** Route requests of the context before the page loads. */
+  routes?: (context: BrowserContext) => Promise<void>
 }
 
 /** Opens `url` in a fresh context of `browser`, waits for `ready` in the mirror and for the GPU hand-over. */
@@ -512,6 +515,7 @@ export async function openRuneWeb(opts: RuneWebOptions): Promise<RuneWebSession>
   })
   try {
     if (opts.clock !== undefined) await context.clock.setFixedTime(opts.clock)
+    await opts.routes?.(context)
     if (opts.storage) {
       await context.addInitScript((entries) => {
         for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v)
@@ -584,7 +588,12 @@ export function runeWebClient(opts: { browser: Browser }): ClientLauncher {
         points,
         filesDir: world.root,
         clock: world.clock,
-        storage: { 'termul.webAuthToken': TOKEN, 'termul.deviceId': deviceId }
+        // Signed in to Connect with no server token: the server refuses the page, which opens
+        // Your computers on its token screen.
+        storage: surface.connect
+          ? { ...connectSessionStorage(), 'termul.deviceId': deviceId }
+          : { 'termul.webAuthToken': TOKEN, 'termul.deviceId': deviceId },
+        routes: surface.connect ? (context) => routeConnect(context, world.clock) : undefined
       })
       try {
         return await body(session.driver)

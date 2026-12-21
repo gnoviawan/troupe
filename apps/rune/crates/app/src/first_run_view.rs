@@ -33,6 +33,10 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         Gate::Setup => return Some(wizard(s, t, layer)),
         Gate::Off | Gate::Ok => {}
     }
+    // A computer opened from Your computers: its steps, or the code while it asks first.
+    if let Some(opening) = crate::opening_view::screen(s, t, phone) {
+        return Some(opening);
+    }
     if let Some(gate) = crate::device_trust_gate_view::gate_screen(s, t, phone) {
         return Some(gate);
     }
@@ -40,7 +44,7 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         return Some(crate::policy_off_view::screen(s, t, phone));
     }
     if f.auth == AuthGate::Unauthorized {
-        return Some(token_gate(s, t, phone));
+        return Some(crate::first_run_fleet::home(s, t, phone, layer).unwrap_or_else(|| token_gate(s, t, phone)));
     }
     let screen = s.onboarding_shown().then(|| onboarding(s, t, phone));
     if screen.is_some() {
@@ -342,11 +346,10 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .autofocus()
         .on_edit_menu(|s: &mut State| &mut s.first_run.token)
         .on_submit(|s: &mut State, _tx: &mut Tx| s.submit_token());
-    // A server opened directly gets a card for this computer, never the fleet lobby.
+    // A server opened directly gets a card for this computer; signed in elsewhere, Your
+    // computers takes the whole screen (`first_run_fleet::home`).
     let connect_card = if s.first_run_is_direct() {
         crate::first_run_direct::card(s, t, phone, f.submitting)
-    } else if s.troupe_connect.model.session.is_some() {
-        crate::first_run_fleet::card(s, t, phone)
     } else {
         sign_in_card(s, t, f.submitting, phone)
     };
@@ -357,7 +360,28 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
         .w_full()
         .max_w(384.0)
         .gap(16.0)
-        .child(connect_card)
+        .children(refused_key_notice(s, t, phone))
+        .child(connect_card);
+    // One line for either failure, as the React screen's single `error` state.
+    let problem = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error());
+    let problem = problem.map(|p| text(p).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
+    // Troupe Connect's web app has no server of its own: it only signs in (React `hosted`).
+    if s.first_run_is_hosted() {
+        return col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form.children(problem));
+    }
+    let rule = || rune::el().h(0.5).grow(1.0).fill(c.border);
+    form = form
+        .child(
+            row()
+                .key("token-or")
+                .a11y_hidden()
+                .w_full()
+                .gap(12.0)
+                .items_center()
+                .child(rule())
+                .child(text("or").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+                .child(rule()),
+        )
         .child(
             col()
                 .gap(6.0)
@@ -371,11 +395,8 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
                         .w_full(),
                 ),
         )
-        .child(input);
-    // One line for either failure, as the React screen's single `error` state.
-    if let Some(problem) = f.token_error.map(|p| p.message().to_owned()).or_else(|| s.first_run_sign_in_error()) {
-        form = form.child(text(problem).key("token-error").font(sans(14.0, 400.0, 20.0)).color(c.destructive).role("alert").wrap().w_full());
-    }
+        .child(input)
+        .children(problem);
     let _ = Submit::Empty;
     form = form.child(
         Button::new(if f.submitting { "Verifying…" } else { "Continue" })
@@ -388,6 +409,32 @@ fn token_gate(s: &State, t: &'static Tokens, phone: bool) -> El {
             .on_press(|s: &mut State| s.submit_token()),
     );
     col().key("token-gate").w_full().h_full().fill(c.background).px(24.0).center().child(form)
+}
+
+/// Why the token screen came back after a live link: the computer refused this device's key
+/// for good and the key is gone. A computer on the signed-in Connect account pairs again with a
+/// fresh grant; any other needs a new pairing link or the server token below.
+pub(crate) fn refused_key_notice(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    let (host_id, name) = crate::first_run_direct::refused_key_host(s)?;
+    let mut notice = col().key("token-refused-key").w_full().gap(8.0).child(ui::settings::toned_notice(
+        t,
+        "token-refused-key-line",
+        ui::settings::Tone::Warning,
+        &model::remote_access::fill("hosts.needsPairing", &[("host", &name)]),
+    ));
+    let in_fleet = s.troupe_connect.model.session.is_some()
+        && host_id.as_ref().is_some_and(|id| s.troupe_connect.model.fleet_hosts.iter().any(|h| &h.host_id == id));
+    if let Some(id) = host_id.filter(|_| in_fleet) {
+        notice = notice.child(
+            Button::new(model::remote_access::copy("devices.legacy.pairAgain"))
+                .build(t)
+                .key("token-pair-again")
+                .w_full()
+                .h(if phone { 44.0 } else { 36.0 })
+                .on_press(move |s: &mut State| s.pair_again_host(&id)),
+        );
+    }
+    Some(notice)
 }
 
 fn sign_in_card(s: &State, t: &'static Tokens, submitting: bool, phone: bool) -> El {

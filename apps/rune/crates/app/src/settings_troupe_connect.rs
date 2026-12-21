@@ -148,6 +148,10 @@ pub struct TroupeConnectUi {
     /// Fleet replies sent before this are stale: a newer read applied, or a removal made what
     /// they read out of date (the lobby refreshes while older reads are still out).
     pub fleet_floor: u64,
+    /// The sign-in generation the last fleet reply that landed was for. Until it matches the
+    /// current one the list has not been read for this session (a failed read does not count),
+    /// so the lobby shows a loading row instead of "No computers linked yet".
+    pub fleet_read_generation: Option<u64>,
     /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
     /// launch puts them back with its prompt.
     pub intent_launch_attachments: Vec<ui::composer::Attachment>,
@@ -206,6 +210,7 @@ impl Default for TroupeConnectUi {
             switch_seq: 0,
             fleet_seq: 0,
             fleet_floor: 0,
+            fleet_read_generation: None,
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,
@@ -509,7 +514,6 @@ impl State {
             | ConnectFetch::SaveHostSettings => {
                 self.troupe_connect.model.loading = false;
                 self.troupe_connect.model.linking_host = false;
-                let saved = result.is_ok();
                 match result {
                     Ok(value) => {
                         if let Ok(status) = serde_json::from_value::<ConnectLinkStatus>(value) {
@@ -557,10 +561,6 @@ impl State {
                             .model
                             .record_failure(code.as_deref(), &msg, None);
                     }
-                }
-                if tag == ConnectFetch::SaveHostSettings {
-                    // A rename from "Set up remote access" moves on once the host took it.
-                    self.remote_access_setup_renamed(saved);
                 }
             }
             ConnectFetch::HostGithubRepos => {
@@ -610,7 +610,6 @@ impl State {
                             self.about.allow_writes = writes;
                             self.device_trust_host_writes_updated(writes);
                         }
-                        self.remote_access_setup_writes_saved(true);
                     }
                     Err(error) => {
                         log::warn!("[troupe-connect] changing Let my devices make changes failed");
@@ -618,7 +617,6 @@ impl State {
                             HttpError::Refused { message, .. } => message,
                             other => other.to_string(),
                         });
-                        self.remote_access_setup_writes_saved(false);
                     }
                 }
             }

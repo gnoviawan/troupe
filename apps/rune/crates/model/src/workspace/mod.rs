@@ -10,11 +10,15 @@
 pub(crate) mod ids;
 #[cfg(test)]
 mod ids_tests;
+#[cfg(test)]
+mod ids_props_tests;
 mod pane;
 mod sync;
 mod tabs;
 #[cfg(test)]
 mod tabs_tests;
+#[cfg(test)]
+mod tabs_props_tests;
 pub(crate) mod tree;
 
 use std::collections::BTreeMap;

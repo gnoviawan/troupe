@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
   useSyncExternalStore
 } from 'react'
 import { MoreHorizontal, PopOut } from '@/components/icons'
@@ -20,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipPortal, TooltipTrigger } from '@/compon
 import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import { cn } from '@/lib/utils'
 import { useRailCollapsed } from './rail-density'
+import { projectChatsSection, useShowAllChats } from './rail-folds'
 import {
   RAIL_BLOCK_FADE_CLASS,
   RAIL_COLLAPSED_ROW_CLASS,
@@ -47,6 +47,48 @@ export function isRailChatRowShown(
   listExpanded: boolean
 ): boolean {
   return listExpanded || index < RAIL_CHAT_LIMIT || index === pinnedIndex
+}
+
+/** A chat list row as {@link railOpenRowIndex} and {@link railShownChatIds} read it. */
+type RailListRowLike =
+  | { kind: 'chat'; card: { entry: { id: string; chainIds?: readonly string[] } } }
+  | { kind: 'folder' }
+
+/**
+ * Index of the open chat's row in a project's list rows (it stays drawn past
+ * the limit): its own session, or any session of its folded chain.
+ */
+export function railOpenRowIndex(
+  rows: readonly RailListRowLike[],
+  openChatId: string | null
+): number | undefined {
+  if (openChatId === null) return undefined
+  const index = rows.findIndex(
+    (row) =>
+      row.kind === 'chat' &&
+      (row.card.entry.id === openChatId || (row.card.entry.chainIds?.includes(openChatId) ?? false))
+  )
+  return index === -1 ? undefined : index
+}
+
+/**
+ * Ids of the chats a project's list draws, by the same rule as
+ * {@link RailChatItem}: folder rows take places under the limit, and a chat
+ * in a folded folder has no row at all, so the needs-you count keeps both.
+ */
+export function railShownChatIds(
+  rows: readonly RailListRowLike[],
+  openChatId: string | null,
+  listExpanded: boolean
+): Set<string> {
+  const pinnedIndex = railOpenRowIndex(rows, openChatId)
+  const shown = new Set<string>()
+  rows.forEach((row, index) => {
+    if (row.kind === 'chat' && isRailChatRowShown(index, pinnedIndex, listExpanded)) {
+      shown.add(row.card.entry.id)
+    }
+  })
+  return shown
 }
 
 /**
@@ -88,6 +130,8 @@ interface RailChatGroupContextValue {
   pinnedIndex: number | undefined
   expanded: boolean
   setExpanded: (expanded: boolean) => void
+  /** Every row shows and there is no Show more (the Rail filter is on). */
+  forced: boolean
 }
 
 const RailChatGroupContext = createContext<RailChatGroupContextValue | null>(null)
@@ -111,6 +155,8 @@ export interface RailChatGroupProps extends React.ComponentPropsWithoutRef<'div'
    * state. Omit it on the peek.
    */
   expandedKey?: string
+  /** Every row shows, with no Show more: the Rail filter lists every match. */
+  showAll?: boolean
 }
 
 /**
@@ -120,24 +166,25 @@ export interface RailChatGroupProps extends React.ComponentPropsWithoutRef<'div'
  * `RailChatGroup > RailChatList > RailChatItem > RailChatRow`, then `RailShowMore`.
  */
 export const RailChatGroup = forwardRef<HTMLDivElement, RailChatGroupProps>(function RailChatGroup(
-  { total, pinnedIndex, expandedKey, className, children, ...props },
+  { total, pinnedIndex, expandedKey, showAll = false, className, children, ...props },
   ref
 ) {
-  const [expanded, setExpandedState] = useState(false)
-  const setExpanded = useCallback(
-    (next: boolean) => {
-      setExpandedState(next)
-      if (expandedKey) publishRailChatListExpanded(expandedKey, next)
-    },
-    [expandedKey]
+  // A project's Show more is kept in the shared layout; the peek's lives on this mount.
+  const [expanded, setShowAll] = useShowAllChats(
+    expandedKey ? projectChatsSection(expandedKey) : undefined
   )
+  const setExpanded = useCallback((next: boolean) => setShowAll(next), [setShowAll])
+  useEffect(() => {
+    if (!expandedKey) return
+    publishRailChatListExpanded(expandedKey, expanded)
+  }, [expandedKey, expanded])
   useEffect(() => {
     if (!expandedKey) return
     return () => publishRailChatListExpanded(expandedKey, false)
   }, [expandedKey])
   const value = useMemo(
-    () => ({ total, pinnedIndex, expanded, setExpanded }),
-    [total, pinnedIndex, expanded, setExpanded]
+    () => ({ total, pinnedIndex, expanded: expanded || showAll, setExpanded, forced: showAll }),
+    [total, pinnedIndex, expanded, setExpanded, showAll]
   )
   return (
     <RailChatGroupContext.Provider value={value}>
@@ -507,8 +554,9 @@ export const RailShowMore = forwardRef<
   HTMLButtonElement,
   Omit<React.ComponentPropsWithoutRef<'button'>, 'children'> & { nested?: boolean }
 >(function RailShowMore({ nested = false, className, onClick, ...props }, ref) {
-  const { total, pinnedIndex, expanded, setExpanded } = useRailChatGroup('RailShowMore')
+  const { total, pinnedIndex, expanded, setExpanded, forced } = useRailChatGroup('RailShowMore')
   const collapsed = useRailCollapsed()
+  if (forced) return null
   const pinnedPastLimit = pinnedIndex !== undefined && pinnedIndex >= RAIL_CHAT_LIMIT ? 1 : 0
   const hidden = total - RAIL_CHAT_LIMIT - pinnedPastLimit
   if (hidden <= 0 && !expanded) return null

@@ -41,9 +41,17 @@ pub struct OrchestratorEngine {
     pub(super) installed: Option<Arc<AcpInstallService>>,
     pub(super) settings: SettingsStore,
     pub(super) ledger: Mutex<RunLedger>,
+    /// The durable run ledger; written under `ledger`'s lock.
+    pub(super) durable: crate::acp::orchestrator::ledger::RunLedgerStore,
+    /// This process's boot id; keys the one continue prompt per restart.
+    pub(super) boot_id: String,
     pub(super) task_graphs: Mutex<std::collections::HashMap<String, TaskGraph>>,
     pub(super) wake: WakeRegistry,
     pub(super) handle: Handle,
+    /// Test seam: holding its write lock pauses a wait that found its run
+    /// settled, after the read and before the answer.
+    #[cfg(test)]
+    pub(super) wait_gate: tokio::sync::RwLock<()>,
 }
 
 impl OrchestratorEngine {
@@ -59,11 +67,15 @@ impl OrchestratorEngine {
             installed,
             settings: SettingsStore::open(&data_dir),
             ledger: Mutex::new(RunLedger::new()),
+            durable: crate::acp::orchestrator::ledger::RunLedgerStore::open(&data_dir),
+            boot_id: uuid::Uuid::new_v4().simple().to_string(),
             task_graphs: Mutex::new(std::collections::HashMap::new()),
             wake: WakeRegistry::new(),
             relay: None,
             manager,
             handle,
+            #[cfg(test)]
+            wait_gate: tokio::sync::RwLock::new(()),
         };
         engine.migrate_bare_switches();
         engine
@@ -497,6 +509,7 @@ impl OrchestratorEngine {
             waiters: Vec::new(),
             capture,
             queued_prompts: std::collections::VecDeque::new(),
+            durability: Default::default(),
         };
         self.ledger.lock().insert(entry);
 
@@ -508,12 +521,16 @@ impl OrchestratorEngine {
             depth,
             auto_approve: profile.approvals == SubagentApprovals::AllowAll,
         };
+        let inherited = self
+            .manager
+            .mcp_servers_for_child(&caller.session.0, &root, &child_agent)
+            .await;
         let created = self
             .manager
             .new_session_with_context(
                 &child_agent,
                 child_cwd,
-                Vec::new(),
+                inherited,
                 SessionCreationContext {
                     project_id,
                     ephemeral: true,
@@ -529,16 +546,11 @@ impl OrchestratorEngine {
                 return Err(StartError::SpawnFailed(error));
             }
         };
-        {
-            let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(&run) {
-                entry.session_id = Some(session.clone());
-                entry.body = RunBody::Live {
-                    child_agent: child_agent.clone(),
-                    session: session.clone(),
-                    awaiting_permission: false,
-                };
-            }
+        if !self.promote_started(&run, &session) {
+            log::info!("[orchestrator] run {run_log} was stopped while its session was created");
+            return Err(StartError::SpawnFailed(
+                "the subagent was stopped while it was starting".to_string(),
+            ));
         }
         // A refused model switch keeps the agent's own model, and the record
         // then names none.
@@ -603,7 +615,7 @@ impl OrchestratorEngine {
             .lock()
             .runs
             .get(&run)
-            .map(|entry| entry.summary())
+            .map(|entry| entry.summary(self.durable.on_disk()))
             .ok_or_else(|| StartError::SpawnFailed("the run vanished during startup".to_string()))
     }
 
@@ -623,8 +635,12 @@ impl OrchestratorEngine {
         run: RunId,
         budget: Duration,
     ) -> Result<WaitOutcome, RunLookupError> {
+        enum Waiting {
+            Settled(Box<RunSummary>),
+            Waiter(tokio::sync::oneshot::Receiver<RunSummary>),
+        }
         let root = self.caller_root(&caller);
-        let waiter = {
+        let waiting = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(&run) else {
                 return Err(RunLookupError);
@@ -632,22 +648,34 @@ impl OrchestratorEngine {
             if entry.parent_session_id != caller.session.0 {
                 return Err(RunLookupError);
             }
-            if !entry.is_live() {
-                None
+            // An interrupted run resumes on its own: wait for its real end.
+            // An end still being saved keeps the run live or interrupted.
+            if !entry.is_live() && !entry.is_interrupted() {
+                // Read in the lock hold that saw the run settled: a resume
+                // right after it cannot swap in its own turn.
+                Waiting::Settled(Box::new(entry.summary(self.durable.on_disk())))
             } else {
                 // A waiter whose caller timed out or hung up is dropped here,
                 // so a wait-and-retry loop cannot grow the list.
                 entry.waiters.retain(|waiter| !waiter.is_closed());
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 entry.waiters.push(tx);
-                Some(rx)
+                Waiting::Waiter(rx)
             }
         };
-        let Some(waiter) = waiter else {
-            return self.settled_summary(&root, &run);
+        let waiter = match waiting {
+            Waiting::Settled(summary) => {
+                #[cfg(test)]
+                let _paused = self.wait_gate.read().await;
+                return Ok(self.settled(&root, *summary));
+            }
+            Waiting::Waiter(waiter) => waiter,
         };
         match tokio::time::timeout(budget, waiter).await {
-            Ok(Ok(())) | Ok(Err(_)) => self.settled_summary(&root, &run),
+            // The outcome of the end that woke this waiter, not of whatever
+            // turn the run is on by the time this task reads it.
+            Ok(Ok(summary)) => Ok(self.settled(&root, summary)),
+            Ok(Err(_)) => self.settled_summary(&root, &run),
             Err(_) => {
                 let state = self
                     .ledger
@@ -667,12 +695,16 @@ impl OrchestratorEngine {
             .lock()
             .runs
             .get(run)
-            .map(|entry| entry.summary())
+            .map(|entry| entry.summary(self.durable.on_disk()))
             .ok_or(RunLookupError)?;
+        Ok(self.settled(root, summary))
+    }
+
+    fn settled(&self, root: &str, summary: RunSummary) -> WaitOutcome {
         if summary.state.is_terminal() {
             self.wake.acknowledge(root, &summary.run);
         }
-        Ok(WaitOutcome::Settled(Box::new(summary)))
+        WaitOutcome::Settled(Box::new(summary))
     }
 
     /// The caller's runs: every live one plus the settled ones the ledger
@@ -683,6 +715,7 @@ impl OrchestratorEngine {
         runs: Option<Vec<RunId>>,
     ) -> Result<Vec<RunSummary>, RunLookupError> {
         let root = self.caller_root(&caller);
+        let on_disk = self.durable.on_disk();
         let summaries = {
             let ledger = self.ledger.lock();
             match runs {
@@ -695,7 +728,7 @@ impl OrchestratorEngine {
                         if entry.parent_session_id != caller.session.0 {
                             return Err(RunLookupError);
                         }
-                        summaries.push(entry.summary());
+                        summaries.push(entry.summary(on_disk));
                     }
                     summaries
                 }
@@ -703,7 +736,7 @@ impl OrchestratorEngine {
                     .runs_of_root(&root)
                     .into_iter()
                     .filter(|entry| entry.parent_session_id == caller.session.0)
-                    .map(|entry| entry.summary())
+                    .map(|entry| entry.summary(on_disk))
                     .collect(),
             }
         };

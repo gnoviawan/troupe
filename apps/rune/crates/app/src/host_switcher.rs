@@ -1,7 +1,8 @@
 //! Host switcher state and actions: list saved hosts, switch active host without
 //! killing host PTYs, rename locally, archive locally, remove with confirmation
 //! (deleting only that host's record, cache and credential), reconnect an offline
-//! host, and connect/pair a new host URL.
+//! host, and open Add a computer. The Remote popover renames, archives and removes
+//! saved computers through the same actions.
 
 use std::collections::BTreeMap;
 
@@ -26,8 +27,6 @@ use crate::{State, remote_hosts};
 pub const KEY: &str = "host-switcher";
 /// Overlay key for the remove-host confirmation dialog.
 pub const REMOVE_CONFIRM: &str = "host-remove";
-/// Anchor key for the desktop tool-strip button.
-pub const TRIGGER_KEY: &str = "host-switcher-trigger";
 /// Anchor key for the phone drawer row trigger.
 pub const DRAWER_TRIGGER_KEY: &str = "drawer-host-switcher";
 /// Anchor key for the offline screen header trigger.
@@ -38,6 +37,9 @@ pub enum HostReachability {
     Online,
     Reconnecting,
     Offline,
+    /// The computer refused this device's key for good (revoked, rejected, unknown): the key
+    /// is gone and nothing retries until the user pairs again (#2983).
+    NeedsPairing,
     Unknown,
 }
 
@@ -56,6 +58,7 @@ impl HostReachability {
                 let word = remote_access::Status::Offline.word();
                 seen.map_or_else(|| word.to_owned(), |rel| format!("{word} · {}", last_seen(&rel)))
             }
+            Self::NeedsPairing => remote_access::Status::NeedsYou.word().to_owned(),
             Self::Unknown => seen.map_or_else(|| "Saved".to_owned(), |rel| last_seen(&rel)),
         }
     }
@@ -66,6 +69,7 @@ impl HostReachability {
         match self {
             Self::Online => remote_access::Status::Online.lamp(),
             Self::Reconnecting => remote_access::Status::Connecting.lamp(),
+            Self::NeedsPairing => remote_access::Status::NeedsYou.lamp(),
             Self::Offline | Self::Unknown => remote_access::Lamp::Muted,
         }
     }
@@ -75,7 +79,7 @@ impl HostReachability {
     pub const fn rank(self) -> u8 {
         match self {
             Self::Online | Self::Reconnecting => 0,
-            Self::Offline | Self::Unknown => 1,
+            Self::Offline | Self::NeedsPairing | Self::Unknown => 1,
         }
     }
 }
@@ -117,11 +121,12 @@ pub struct HostSwitcherUi {
     pub remove_error: Option<String>,
     pub removing: bool,
     pub blocked_route_reason: Option<String>,
-    pub add_open: bool,
-    pub connect_input: TextEdit,
-    pub connect_error: Option<String>,
     pub selected_offline_chat: Option<String>,
     pub offline_reconnecting: bool,
+    /// The active host halted with `DEVICE_AUTH_UNAVAILABLE` while this device held no key,
+    /// grant or pairing code for it: a host with one route lands there once a carrier dropped
+    /// a refused key, and only pairing again helps (#2983 review).
+    pub key_missing: bool,
     pub host_statuses: BTreeMap<String, HostReachability>,
     pub now_override: Option<u64>,
     /// When the open picker re-reads the Troupe Connect fleet next (app clock).
@@ -150,7 +155,7 @@ impl Default for HostSwitcherUi {
             is_desktop: !cfg!(target_arch = "wasm32"),
             is_local_supervised: false,
             device_auth: None,
-            anchor: TRIGGER_KEY.to_owned(),
+            anchor: DRAWER_TRIGGER_KEY.to_owned(),
             renaming_id: None,
             rename_input: TextEdit::default(),
             rename_error: None,
@@ -159,11 +164,9 @@ impl Default for HostSwitcherUi {
             remove_error: None,
             removing: false,
             blocked_route_reason: None,
-            add_open: false,
-            connect_input: TextEdit::default(),
-            connect_error: None,
             selected_offline_chat: None,
             offline_reconnecting: false,
+            key_missing: false,
             host_statuses: BTreeMap::new(),
             now_override: None,
             fleet_refresh_at: None,
@@ -199,7 +202,38 @@ pub(crate) fn current_origin_label(server: &str) -> String {
     "Current server".to_owned()
 }
 
+/// The `/ws` halt when this device could not sign the host's challenge.
+pub(crate) const DEVICE_AUTH_UNAVAILABLE: &str = "DEVICE_AUTH_UNAVAILABLE";
+
+/// A halt code that means the computer will never accept this device's key again.
+#[must_use]
+pub(crate) fn needs_pairing(code: &str) -> bool {
+    use client::device::{RefusalKind, device_refusal_kind};
+    matches!(device_refusal_kind(code), Some(RefusalKind::Revoked | RefusalKind::Rejected | RefusalKind::RePair))
+}
+
 impl State {
+    /// True when the active saved computer refused this device's key and waits for Pair again.
+    #[must_use]
+    pub fn active_host_needs_pairing(&self) -> bool {
+        self.host_switcher.active_host_id != LOCAL_HOST_ID
+            && matches!(&self.session.status, Status::Halted { code, .. } if self.halt_needs_pairing(code))
+    }
+
+    /// A halt of the active host's link that only pairing again recovers from.
+    #[must_use]
+    pub(crate) fn halt_needs_pairing(&self, code: &str) -> bool {
+        needs_pairing(code) || (code == DEVICE_AUTH_UNAVAILABLE && self.host_switcher.key_missing)
+    }
+
+    /// Whether this device holds nothing for `host_id` that could answer its challenge.
+    pub(crate) fn device_lacks_key(&self, host_id: &str) -> bool {
+        let device = self.host_switcher.device_auth.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let device = device.or_else(|| remote_hosts::native_device_auth(None));
+        device.is_some_and(|device| !device.can_authenticate_route(host_id))
+    }
+
     pub(crate) fn host_switcher_now_ms(&self) -> u64 {
         self.host_switcher
             .now_override
@@ -226,6 +260,7 @@ impl State {
             return match self.session.status {
                 Status::Live => HostReachability::Online,
                 Status::Connecting | Status::Reconnecting { .. } => HostReachability::Reconnecting,
+                Status::Halted { ref code, .. } if self.halt_needs_pairing(code) => HostReachability::NeedsPairing,
                 Status::Halted { .. } | Status::Stopped | Status::HostOffline => {
                     HostReachability::Offline
                 }
@@ -239,8 +274,8 @@ impl State {
     }
 
     /// This desktop computer's own host id (its Troupe Connect link status), or `None` in a
-    /// browser, which has no "This computer" row. Read from the link status the local host
-    /// reported, kept across a switch to another computer.
+    /// browser, which has no "This computer" row. Seeded at launch from the managed server's
+    /// `/health`; without a seed, the local host's link status while it is shown.
     pub(crate) fn this_desktop_host_id(&self) -> Option<String> {
         if !self.host_switcher.is_desktop {
             return None;
@@ -290,6 +325,7 @@ impl State {
         let reachability = self.resolve_host_reachability(active_id, false);
         self.host_switcher.blocked_route_reason.is_some()
             || reachability == HostReachability::Offline
+            || reachability == HostReachability::NeedsPairing
             || (reachability == HostReachability::Reconnecting
                 && (self.host_switcher.offline_reconnecting
                     || (!self.session.projects.store.is_loaded
@@ -300,7 +336,8 @@ impl State {
     /// True when the full-page offline fallback screen should replace the workspace.
     #[must_use]
     pub fn is_offline_host_screen(&self) -> bool {
-        !self.session.projects.store.is_loaded && self.active_host_offline_readable()
+        (!self.session.projects.store.is_loaded && self.active_host_offline_readable())
+            || self.active_host_needs_pairing()
     }
 
     #[must_use]
@@ -339,8 +376,6 @@ impl State {
         self.host_switcher.renaming_id = None;
         self.host_switcher.rename_error = None;
         self.host_switcher.action_error = None;
-        self.host_switcher.add_open = false;
-        self.host_switcher.connect_error = None;
         self.host_switcher.selected_offline_chat = None;
     }
 
@@ -725,35 +760,36 @@ impl State {
         }
     }
 
-    pub fn toggle_add_host(&mut self) {
-        self.host_switcher.add_open = !self.host_switcher.add_open;
-        self.host_switcher.connect_error = None;
+    /// Add a computer: the picker closes and the steps' sheet opens on `tab` (Pair again asks
+    /// for a link).
+    pub fn host_switcher_add_computer(&mut self, tab: crate::add_computer::Tab) {
+        self.host_switcher.action_error = None;
+        self.close(KEY);
+        log::info!("[host-switcher] opens Add a computer ({tab:?})");
+        self.overlays.open(crate::remote_access_popover::ADD_COMPUTER);
+        self.add_computer_show(tab);
     }
 
-    pub fn submit_add_host(&mut self) {
-        let Some(parsed) = parse_connect_host_url(&self.host_switcher.connect_input.text) else {
-            self.host_switcher.connect_error =
-                Some("Enter a valid http:// or https:// host or pairing link.".to_owned());
-            return;
+    /// Open a pasted host or pairing link (Add a computer's I have a link): a relay
+    /// pairing link pairs through Troupe Connect, any other link connects to its address. The
+    /// error to show when the link is not one.
+    pub(crate) fn open_connect_link(&mut self, raw: &str) -> Result<(), String> {
+        let Some(parsed) = parse_connect_host_url(raw) else {
+            return Err("Enter a valid http:// or https:// host or pairing link.".to_owned());
         };
         // #2840 H3: a relay pairing link pairs through Troupe Connect, not the link's address.
-        let relay = match crate::relay_pairing::relay_pairing_from_link(&parsed) {
-            Ok(relay) => relay,
-            Err(message) => {
-                self.host_switcher.connect_error = Some(message);
-                return;
-            }
-        };
+        let relay = crate::relay_pairing::relay_pairing_from_link(&parsed)?;
         // #2844 review: the link's relay must be a Connect server this app trusts.
         if let Some(Err(message)) = relay.as_ref().map(|r| self.check_relay_pairing_origin(r)) {
-            self.host_switcher.connect_error = Some(message);
-            return;
+            return Err(message);
         }
-        self.host_switcher.connect_error = None;
-        self.host_switcher.connect_input = TextEdit::default();
-        self.host_switcher.add_open = false;
         self.close(KEY);
         log::info!("[host-switcher] opening pairing/connect link");
+        self.open_parsed_connect_link(parsed, relay);
+        Ok(())
+    }
+
+    fn open_parsed_connect_link(&mut self, parsed: String, relay: Option<crate::relay_pairing::RelayPairing>) {
         #[cfg(test)]
         self.host_switcher.connect_targets.push(parsed.clone());
 
@@ -804,6 +840,9 @@ impl State {
     }
 
     pub(crate) fn host_switcher_status_changed(&mut self, status: &Status) {
+        self.host_switcher.key_missing = matches!(status, Status::Halted { code, .. } if code == DEVICE_AUTH_UNAVAILABLE)
+            && self.host_switcher.active_host_id != LOCAL_HOST_ID
+            && self.device_lacks_key(&self.host_switcher.active_host_id.clone());
         if matches!(
             status,
             Status::Live | Status::Stopped | Status::Halted { .. } | Status::HostOffline
@@ -821,6 +860,22 @@ impl State {
         {
             self.close(KEY);
         }
+    }
+
+    /// Pair again after the computer refused this device's key, which is already dropped. A
+    /// computer on the signed-in Troupe Connect account gets a fresh enrollment grant for a new
+    /// key. Any other needs a new pairing link from that computer, so Add a computer opens on
+    /// I have a link: reconnecting has nothing left to sign with.
+    pub fn pair_again_host(&mut self, host_id: &str) {
+        let in_fleet = self.troupe_connect.model.session.is_some()
+            && self.troupe_connect.model.fleet_hosts.iter().any(|h| h.host_id == host_id);
+        if in_fleet {
+            log::info!("[host-switcher] pairing again with host {host_id} through Troupe Connect");
+            self.troupe_connect_switch_to_host(host_id);
+            return;
+        }
+        log::info!("[host-switcher] host {host_id} is not on a Connect account; asking for a pairing link");
+        self.host_switcher_add_computer(crate::add_computer::Tab::Link);
     }
 
     pub fn reconnect_host(&mut self, host_id: &str) {

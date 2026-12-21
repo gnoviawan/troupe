@@ -251,6 +251,7 @@ impl Host {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(format!("client-turn-{}", uuid::Uuid::new_v4())),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         };
         let (acp, relay) = (self.acp.clone(), self.relay.clone());
         tokio::spawn(async move {

@@ -37,6 +37,8 @@ mod activity;
 mod fanout;
 mod ring_replay;
 mod session_log;
+mod steer_hold;
+pub use steer_hold::SteerHold;
 mod tickets;
 mod watch_bridge;
 
@@ -228,6 +230,8 @@ pub struct WsRelaySink {
     pairing_route_provider: Mutex<Option<Arc<dyn PairingRouteProvider>>>,
     /// Host state directory used to scope push events emitted through this relay.
     push_state_dir: Mutex<Option<std::path::PathBuf>>,
+    /// Sessions whose agent events wait behind an in-flight steer.
+    steer_holds: steer_hold::SteerHolds,
 }
 
 /// Where a session's log stands at a point under the seq lock: the identity
@@ -307,6 +311,7 @@ impl WsRelaySink {
             listeners: Mutex::new(None),
             pairing_route_provider: Mutex::new(None),
             push_state_dir: Mutex::new(None),
+            steer_holds: steer_hold::SteerHolds::default(),
         }
     }
 

@@ -271,6 +271,11 @@ export type ConnectLinkStatus = {
   githubUserId?: number
   hostId: string
   lastError?: string
+  /**
+   * Troupe Connect answered `HOST_NOT_LINKED`: it has no record of this
+   * linked host. Linking again restores it.
+   */
+  linkLost: boolean
   linked: boolean
   managedHostname?: string
   maxHosts?: number
@@ -440,6 +445,17 @@ export type DevicesApprovePayload = {
   deviceId: string
 }
 
+/** `devices.forget` request payload. */
+export type DevicesForgetPayload = {
+  deviceId: string
+}
+
+/** `devices.forget` reply payload. */
+export type DevicesForgetReply = {
+  deviceId: string
+  forgotten: true
+}
+
 /** `devices.list` request payload: no fields. */
 export type DevicesListPayload = Record<string, never>
 
@@ -472,6 +488,11 @@ export type DevicesRequestChangesPayload = Record<string, never>
  */
 export type DevicesRequestChangesReply = {
   approvalCode: string
+  deviceId: string
+}
+
+/** `devices.restore` request payload. */
+export type DevicesRestorePayload = {
   deviceId: string
 }
 
@@ -928,6 +949,25 @@ export type SshWatchState = {
   hostKeys: Array<SshHostKeyPrompt>
 }
 
+/** What the agent did with a steer. */
+export type SteerOutcome = 'injected' | 'promptRequired'
+
+/** `steer_prompt` request payload: `text` or `content`, like `send_prompt`. */
+export type SteerPromptPayload = {
+  agentId: string
+  content?: Array<unknown>
+  sessionId: string
+  steerId?: string
+  text?: string
+}
+
+/** `steer_prompt` reply payload. */
+export type SteerPromptReply = {
+  outcome: SteerOutcome
+  /** The agent's reason for `promptRequired` (e.g. `noRunningTurn`). */
+  reason?: string
+}
+
 /** `store_delete` request payload; shared keys follow the write preconditions. */
 export type StoreDeletePayload = {
   baseRevision?: number
@@ -1088,6 +1128,20 @@ export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
   sessionId: string
+  turnId?: string
+}
+
+/**
+ * The payload of a `user_steer` event: user input the agent took into its
+ * running turn. It belongs to the turn `turnId` and does not open a turn.
+ */
+export type UserSteerEvent = {
+  agentId: string
+  content: Array<unknown>
+  sessionId: string
+  /** Client id of this steer, echoed so the sender can match its draft. */
+  steerId?: string
+  /** The running turn the input joined (`None` for a turnless prompt). */
   turnId?: string
 }
 
@@ -1531,8 +1585,10 @@ export type WsEventType =
   | 'local_title_generated'
   | 'agent_working'
   | 'background_commands'
+  | 'prompt_suggestions'
   | 'gap'
   | 'heartbeat'
+  | 'user_steer'
   | 'question_request'
   | 'question_cancelled'
   | 'permission_resolved'
@@ -1575,8 +1631,10 @@ export const WsEventTypeValues = [
   'local_title_generated',
   'agent_working',
   'background_commands',
+  'prompt_suggestions',
   'gap',
   'heartbeat',
+  'user_steer',
   'question_request',
   'question_cancelled',
   'permission_resolved',
@@ -1645,6 +1703,7 @@ export type WsRequest = {
 export type WsRequestType =
   | 'send_prompt'
   | 'cancel_prompt'
+  | 'steer_prompt'
   | 'stop_subagent'
   | 'set_config_option'
   | 'set_mode'
@@ -1677,6 +1736,8 @@ export type WsRequestType =
   | 'devices.reject'
   | 'devices.set_access'
   | 'devices.request_changes'
+  | 'devices.restore'
+  | 'devices.forget'
   | 'authenticate_agent'
   | 'logout_agent'
   | 'delete_agent_session'
@@ -1720,6 +1781,15 @@ export type WsRequestType =
   | 'set_default_project'
   | 'subagent_settings_get'
   | 'subagent_settings_set'
+  | 'get_chat_mcp_servers'
+  | 'set_chat_mcp_servers'
+  | 'crew_list'
+  | 'crew_member_upsert'
+  | 'crew_member_let_go'
+  | 'crew_group_upsert'
+  | 'crew_group_delete'
+  | 'crew_set_paused'
+  | 'crew_member_open_chat'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -1797,6 +1867,7 @@ export type WsRequestType =
 export const WsRequestTypeValues = [
   'send_prompt',
   'cancel_prompt',
+  'steer_prompt',
   'stop_subagent',
   'set_config_option',
   'set_mode',
@@ -1829,6 +1900,8 @@ export const WsRequestTypeValues = [
   'devices.reject',
   'devices.set_access',
   'devices.request_changes',
+  'devices.restore',
+  'devices.forget',
   'authenticate_agent',
   'logout_agent',
   'delete_agent_session',
@@ -1872,6 +1945,15 @@ export const WsRequestTypeValues = [
   'set_default_project',
   'subagent_settings_get',
   'subagent_settings_set',
+  'get_chat_mcp_servers',
+  'set_chat_mcp_servers',
+  'crew_list',
+  'crew_member_upsert',
+  'crew_member_let_go',
+  'crew_group_upsert',
+  'crew_group_delete',
+  'crew_set_paused',
+  'crew_member_open_chat',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',
@@ -1998,6 +2080,7 @@ export type WsWatchName =
   | 'ssh'
   | 'browser_screencast'
   | 'chat_activity'
+  | 'crew'
 
 export const WsWatchNameValues = [
   'projects',
@@ -2008,7 +2091,8 @@ export const WsWatchNameValues = [
   'terminals',
   'ssh',
   'browser_screencast',
-  'chat_activity'
+  'chat_activity',
+  'crew'
 ] as const
 
 /** `watch` reply payload. */

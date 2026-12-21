@@ -74,11 +74,12 @@ impl State {
         self.file_link_roots(Some(session)).0
     }
 
-    /// Each frame: closes a full-window table or diagram, reads the skill index, and lets a
-    /// selection of a chat no longer shown go. Returns whether a table, its Download menu or a
+    /// Each frame: closes a full-window table or diagram, reads the skill index, drops a prompt
+    /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go. Returns whether a table, its Download menu or a
     /// diagram closed, and when the tick wants to run next (never).
     pub(crate) fn selection_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
+        self.suggestion_left_tick();
         self.skill_index_tick();
         // Shown means drawn last frame anywhere (a pane that isn't active, a quick chat), as
         // `selection_visible` counts it, not only the active pane's tab.

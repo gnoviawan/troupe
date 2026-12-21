@@ -32,8 +32,8 @@ import {
 import { WEB_TERMINAL_ERROR_CODES } from './web-terminal-protocol.types'
 
 describe('web-protocol.types — event/request type registries (AC2)', () => {
-  it('exports exactly 25 event types including durable user prompts, host records, switch markers, legacy model switches, the live agent_working and background_commands states + delivery frames', () => {
-    expect(WS_EVENT_TYPES).toHaveLength(25)
+  it('exports exactly 27 event types including durable user prompts and steers, host records, switch markers, legacy model switches, the live agent_working, background_commands and prompt_suggestions states + delivery frames', () => {
+    expect(WS_EVENT_TYPES).toHaveLength(27)
     // The 16 from events.rs (prefix-dropped) + auth_required.
     const expected16FromEvents = [
       'agent_spawned',
@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 150 request types including device access changes, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(150)
+  it('exports exactly 162 request types including mid-turn steering, device access changes, restoring and deleting removed devices, requests to make changes, chat MCP install approval, per-chat Codex and Antigravity account and resume, the Antigravity usage check, the agent overlay, older transcript pages, the legacy device-store migration, and Troupe Connect including its http.invoke workspace bridge, the Crew record with member home chats, and the saved MCP server list of a chat', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(162)
     const expected = [
       'connect.status',
       'connect.link',
@@ -107,6 +107,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'http.invoke',
       'send_prompt',
       'cancel_prompt',
+      // Send input into the running turn (`_session/steering`).
+      'steer_prompt',
       'stop_subagent',
       'set_config_option',
       'set_mode',
@@ -156,6 +158,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.set_access',
       // An approved view-only Troupe Connect device asks to make changes.
       'devices.request_changes',
+      'devices.restore',
+      'devices.forget',
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',
@@ -201,6 +205,17 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       // Orchestrated sub-agents: the settings view read and its write.
       'subagent_settings_get',
       'subagent_settings_set',
+      // A chat's saved MCP server ids: read and replace.
+      'get_chat_mcp_servers',
+      'set_chat_mcp_servers',
+      // Crew: the host-owned record of members and groups.
+      'crew_list',
+      'crew_member_upsert',
+      'crew_member_let_go',
+      'crew_group_upsert',
+      'crew_group_delete',
+      'crew_set_paused',
+      'crew_member_open_chat',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',

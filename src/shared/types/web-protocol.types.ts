@@ -64,12 +64,15 @@ export type {
   DevicePublic,
   DeviceRevokedEvent,
   DevicesApprovePayload,
+  DevicesForgetPayload,
+  DevicesForgetReply,
   DevicesListPayload,
   DevicesListReply,
   DevicesRejectPayload,
   DevicesRejectReply,
   DevicesRequestChangesPayload,
   DevicesRequestChangesReply,
+  DevicesRestorePayload,
   DevicesRevokePayload,
   DevicesRevokeReply,
   DevicesSetAccessPayload,
@@ -179,6 +182,9 @@ export const WS_EVENT_TYPES = [
   // Live-only, never persisted: the session's whole list of commands the agent
   // left running, replacing the previous one (reliable tier).
   'background_commands',
+  // Live-only, never persisted: the prompts the agent predicts the user will
+  // send next, replacing the previous list; `[]` withdraws them (reliable tier).
+  'prompt_suggestions',
   // Top-level frame `{ type: 'gap', sid }` (no `seq`): LOSSY events of `sid`
   // were dropped for this connection because it could not keep up. The client
   // installs an atomic snapshot of the session.
@@ -186,7 +192,10 @@ export const WS_EVENT_TYPES = [
   // Top-level frame `{ type: 'heartbeat' }` (no `seq`): the host writes one
   // every 10 s straight to the socket, so the client judges liveness from any
   // host frame instead of a ping round trip.
-  'heartbeat'
+  'heartbeat',
+  // Durable: user input the agent took into its running turn
+  // (`steer_prompt`). Belongs to that turn; opens no turn (reliable tier).
+  'user_steer'
 ] as const
 
 /** Union of all WS event `type` strings. */
@@ -226,6 +235,7 @@ export const WS_COMMAND_CLASSES: Readonly<
 > = {
   send_prompt: ['command', 'entity'],
   cancel_prompt: ['idempotent', null],
+  steer_prompt: ['command', 'payload'],
   stop_subagent: ['idempotent', null],
   set_config_option: ['idempotent', null],
   set_mode: ['idempotent', null],
@@ -295,6 +305,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   'devices.set_access': ['idempotent', null],
   'devices.reject': ['idempotent', null],
   'devices.request_changes': ['command', 'never'],
+  'devices.restore': ['idempotent', null],
+  'devices.forget': ['idempotent', null],
   authenticate_agent: ['command', 'receipt-only'],
   logout_agent: ['idempotent', null],
   delete_agent_session: ['idempotent', null],
@@ -334,6 +346,15 @@ export const WS_COMMAND_CLASSES: Readonly<
   set_default_project: ['idempotent', null],
   subagent_settings_get: ['read', null],
   subagent_settings_set: ['idempotent', null],
+  get_chat_mcp_servers: ['read', null],
+  set_chat_mcp_servers: ['idempotent', null],
+  crew_list: ['read', null],
+  crew_member_upsert: ['idempotent', null],
+  crew_member_let_go: ['command', 'payload'],
+  crew_group_upsert: ['idempotent', null],
+  crew_group_delete: ['idempotent', null],
+  crew_set_paused: ['idempotent', null],
+  crew_member_open_chat: ['idempotent', null],
   record_agent_switch: ['command', 'payload'],
   mark_chat_read: ['idempotent', null],
   watch: ['read', null],
@@ -542,10 +563,12 @@ export const WS_EVENT_TIERS: Readonly<Record<WsEventType, ReliabilityTier>> = {
   local_title_generated: WS_RELAY_TIERS.RELIABLE,
   agent_working: WS_RELAY_TIERS.RELIABLE,
   background_commands: WS_RELAY_TIERS.RELIABLE,
+  prompt_suggestions: WS_RELAY_TIERS.RELIABLE,
   // Frames about delivery itself: a gap must reach the client in order, and a
   // heartbeat is never queued, so neither may be a lossy event.
   gap: WS_RELAY_TIERS.RELIABLE,
-  heartbeat: WS_RELAY_TIERS.RELIABLE
+  heartbeat: WS_RELAY_TIERS.RELIABLE,
+  user_steer: WS_RELAY_TIERS.RELIABLE
 }
 
 /**

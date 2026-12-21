@@ -379,8 +379,9 @@ impl WsRelaySink {
     }
 }
 
-impl EventSink for WsRelaySink {
-    fn emit(&self, event: &AcpEvent) {
+impl WsRelaySink {
+    /// [`EventSink::emit`] past the steer hold: what a released event goes through.
+    pub(super) fn emit_unheld(&self, event: &AcpEvent) {
         // Strip the `acp:` prefix to get the WS `type` (AC2).
         let type_ = event.type_.strip_prefix("acp:").unwrap_or(event.type_);
         let tier = tier_of(type_);
@@ -504,6 +505,16 @@ impl EventSink for WsRelaySink {
         }
 
         self.notify_history_for(event.sid.as_deref(), type_);
+    }
+}
+
+impl EventSink for WsRelaySink {
+    fn emit(&self, event: &AcpEvent) {
+        // A session with a steer in flight parks its events (`steer_hold.rs`).
+        if self.steer_holds.park(event) {
+            return;
+        }
+        self.emit_unheld(event);
     }
 
     /// Issue #836: dispatch `note_session_registered` through the trait so

@@ -690,7 +690,9 @@ fn a_new_terminal_refused_at_the_cap_toasts_the_hosts_limit_message() {
     assert_eq!(toasts, [(limit.to_owned(), None)]);
     let rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     let [x, y, w, h] = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("toaster") && !e.exiting).expect("the toaster").rect;
-    assert!(x + w > 1280.0 - 40.0 && y + h > 800.0 - 40.0, "bottom right: {:?}", [x, y, w, h]);
+    // Bottom right, inside the window and clear of the 44 pt tool strip.
+    assert!(x + w > 1280.0 - 80.0 && x + w <= 1280.0 - 16.0 - 44.0 + 0.5, "bottom right: {:?}", [x, y, w, h]);
+    assert!(y + h > 800.0 - 40.0 && y + h <= 800.0, "bottom right: {:?}", [x, y, w, h]);
     assert!(rt.elements().into_iter().any(|e| e.text.as_deref() == Some(limit)), "the message is drawn");
 }
 

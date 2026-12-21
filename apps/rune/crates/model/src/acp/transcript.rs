@@ -255,8 +255,13 @@ fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
     if is_text(&incoming)
         && let Some(last) = blocks.last_mut().filter(|last| is_text(last))
     {
-        let merged = format!("{}{}", text_of(last), text_of(&incoming));
-        last["text"] = json!(merged);
+        // Grow the text in place: rebuilding it per chunk copied the whole reply
+        // on every chunk (O(n²) over a long stream, #2951).
+        let addition = text_of(&incoming);
+        match last.get_mut("text") {
+            Some(Value::String(text)) => text.push_str(addition),
+            _ => last["text"] = json!(addition),
+        }
         return;
     }
     blocks.push(incoming);
@@ -399,11 +404,23 @@ impl State {
         let trailing_user = list
             .iter()
             .rev()
-            .find(|message| message.role == Role::User && !is_splice(message));
+            .find(|message| {
+                message.role == Role::User
+                    && !is_splice(message)
+                    && message.rest.get("steered").and_then(Value::as_bool) != Some(true)
+            });
         let duplicate = turn_message_id
             .as_ref()
             .is_some_and(|id| list.iter().any(|message| message.id == *id))
-            || trailing_user.is_some_and(|user| user.blocks == content);
+            // A row stamped with another turn is another prompt, even with the
+            // same text (a second device sending it again): only a row with no
+            // turn of its own (an unconfirmed draft) is matched by its text.
+            || trailing_user.is_some_and(|user| {
+                let other_turn = turn_message_id
+                    .as_ref()
+                    .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
+                !other_turn && user.blocks == content
+            });
         let mark_turn_active = !duplicate
             && !session.turn_busy()
             && session.replaying().is_none()
@@ -754,3 +771,7 @@ impl State {
         self.book.rebase_seq(watermark.max(payload.seq_floor()));
     }
 }
+
+#[cfg(test)]
+#[path = "transcript_tests.rs"]
+mod tests;

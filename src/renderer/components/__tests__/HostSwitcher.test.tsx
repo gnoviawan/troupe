@@ -13,7 +13,8 @@ import type { FleetHostRecord } from '@/lib/troupe-connect/client'
 import { useTroupeConnectStore } from '@/lib/troupe-connect/store'
 import { useConnectionStatusStore, useShownConnectionStore } from '@/stores/connection-status-store'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
-import { HostSwitcher, type HostSwitcherProps, PICKER_FLEET_REFRESH_MS } from '../HostSwitcher'
+import { HostSwitcher, type HostSwitcherProps } from '../HostSwitcher'
+import { PICKER_FLEET_REFRESH_MS } from '../use-host-picker'
 
 const { mockSwitchHost, mockRetryHostOffline, mockLog, mockOpenExternal } = vi.hoisted(() => ({
   mockSwitchHost: vi.fn(),
@@ -121,7 +122,7 @@ function renderSwitcher(props: HostSwitcherProps) {
 }
 
 async function openPopover() {
-  fireEvent.click(screen.getByRole('button', { name: 'Switch host' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Switch host: / }))
   return screen.findByRole('list', { name: 'Saved hosts' })
 }
 
@@ -632,7 +633,7 @@ describe('HostSwitcher', () => {
     expect(sessionStorage.getItem(hostKey('termul.commandJournal', 'host-alpha'))).toBe('["cmd-a"]')
   })
 
-  it('opens the pairing / connect flow from "Add host"', async () => {
+  it('Add a computer opens its steps in a sheet, or hands off to onAddHost', async () => {
     const { hostsStore, chatCache } = await seedTwoHosts()
     const onAddHost = vi.fn()
 
@@ -645,10 +646,10 @@ describe('HostSwitcher', () => {
     })
 
     await openPopover()
-    fireEvent.click(screen.getByRole('button', { name: 'Add host' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a computer' }))
     expect(onAddHost).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog', { name: 'Add a computer' })).toBeNull()
 
-    // Without an external callback, clicking "Add host" opens the inline pairing link form.
     unmount()
     renderSwitcher({
       hostsStore,
@@ -657,10 +658,18 @@ describe('HostSwitcher', () => {
       isDesktop: false
     })
     await openPopover()
-    fireEvent.click(screen.getByRole('button', { name: 'Add host' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a computer' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Add a computer' })
     expect(
-      screen.getByRole('textbox', { name: 'Host pairing link or address' })
-    ).toBeInTheDocument()
+      within(sheet)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent)
+    ).toEqual(['It has a screen', "It's a server", 'I have a link'])
+    expect(within(sheet).getByRole('tab', { name: 'It has a screen' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(screen.queryByRole('list', { name: 'Saved hosts' })).toBeNull()
   })
 
   it('cancelling remove confirmation leaves host records and credentials untouched', async () => {

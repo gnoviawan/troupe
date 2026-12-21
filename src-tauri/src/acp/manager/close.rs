@@ -35,6 +35,7 @@ pub(super) async fn await_turn_terminator(
 pub(super) fn close_session_locally(
     state: &Mutex<DriverState>,
     plan_server: &crate::acp::host_mcp::parent::HostPlanServer,
+    agent_id: &AgentId,
     session_id: &str,
 ) -> (bool, Option<BackgroundCommandList>) {
     let closing = state.lock().begin_close_session(session_id);
@@ -54,7 +55,7 @@ pub(super) fn close_session_locally(
     for elicitation in elicitations {
         cancel_elicitation(elicitation);
     }
-    plan_server.unregister_session(session_id);
+    plan_server.unregister_session(&agent_id.0, session_id);
     (closing.was_ephemeral, closing.cleared_commands)
 }
 

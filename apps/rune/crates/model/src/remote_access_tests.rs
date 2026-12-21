@@ -106,7 +106,7 @@ fn the_status_function_answers_the_shared_vectors() {
     };
     let vectors: serde_json::Value = serde_json::from_str(&text).expect("vectors parse");
     let cases = vectors["cases"].as_array().expect("cases");
-    assert_eq!(cases.len(), 64);
+    assert_eq!(cases.len(), 128);
     for case in cases {
         let input = StatusInput {
             is_this_computer: bool_at(case, "isThisComputer"),
@@ -115,6 +115,7 @@ fn the_status_function_answers_the_shared_vectors() {
             online: bool_at(case, "online"),
             direct_route: bool_at(case, "directRoute"),
             needs_you: bool_at(case, "needsYou"),
+            link_lost: bool_at(case, "linkLost"),
         };
         let status = remote_access_status(input);
         assert_eq!(status.wire(), case["status"], "{input:?}");
@@ -132,6 +133,11 @@ fn the_status_function_without_the_shared_file() {
     assert_eq!(remote_access_status(StatusInput::default()), Status::Offline);
     assert_eq!(remote_access_status(StatusInput { needs_you: true, online: true, ..this }), Status::NeedsYou);
     assert_eq!(remote_access_status(StatusInput { admin_off: true, needs_you: true, ..this }), Status::Off);
+    let lost = StatusInput { linked: true, link_lost: true, needs_you: true, ..this };
+    assert_eq!(remote_access_status(lost), Status::LinkLost);
+    assert_eq!(Status::LinkLost.word(), "Link lost");
+    assert_eq!(Status::LinkLost.lamp(), Lamp::Warning);
+    assert_eq!(remote_access_status(StatusInput { admin_off: true, ..lost }), Status::Off);
     assert_eq!(Status::NotSetUp.word(), "Not set up");
     assert_eq!(Status::Connecting.lamp(), Lamp::Spinner);
 }
@@ -142,12 +148,16 @@ fn the_status_card_picks_each_state_of_the_spec_table() {
     assert_eq!(status_card(&CardInput::default()), Card::NotSetUp);
     assert_eq!(status_card(&CardInput { linked: true, ..base.clone() }), Card::Connecting);
     let online = CardInput { linked: true, relay_connected: true, ..base.clone() };
-    assert_eq!(status_card(&online), Card::OnlineViewOnly);
-    assert_eq!(status_card(&CardInput { writes: true, ..online.clone() }), Card::OnlineChanges);
+    assert_eq!(status_card(&online), Card::Online);
+    assert_eq!(status_card(&CardInput { writes: Some(false), ..online.clone() }), Card::OnlineViewOnly);
+    assert_eq!(status_card(&CardInput { writes: Some(true), ..online.clone() }), Card::OnlineChanges);
     let web = CardInput { web_url: Some("https://x.example".into()), ..CardInput::default() };
     assert_eq!(status_card(&web), Card::OnlineWebOnly { url: "https://x.example".into() });
     assert_eq!(status_card(&CardInput { signed_in: false, ..online.clone() }), Card::SignedOut);
     assert_eq!(status_card(&CardInput { limit: Some((3, 3)), ..base.clone() }), Card::Limit { n: 3, max: 3 });
+    let lost = CardInput { linked: true, link_lost: true, ..base.clone() };
+    assert_eq!(status_card(&lost), Card::LinkLost);
+    assert_eq!(status_card(&CardInput { signed_in: false, ..lost }), Card::SignedOut);
     assert_eq!(status_card(&CardInput { admin_off: true, ..online }), Card::AdminOff);
 }
 
@@ -157,11 +167,16 @@ fn the_status_card_words() {
     assert_eq!(Card::Connecting.title("HOME"), "Connecting HOME…");
     assert_eq!(Card::OnlineViewOnly.title("HOME"), "HOME is online");
     assert_eq!(Card::OnlineViewOnly.body(), "Your devices can open it at app.usetroupe.dev. They can only view.");
+    assert_eq!(Card::Online.title("HOME"), "HOME is online");
+    assert_eq!(Card::Online.body(), "Your devices can open it at app.usetroupe.dev.");
     assert_eq!(Card::OnlineWebOnly { url: "https://a.b".into() }.body(), "Devices you pair can open it at https://a.b.");
-    assert_eq!(Card::SignedOut.title("HOME"), "Sign in again to keep HOME online");
-    assert_eq!(Card::Limit { n: 3, max: 3 }.title("HOME"), "HOME isn't linked");
+    assert_eq!(Card::SignedOut.title("HOME"), "You were signed out");
+    assert_eq!(Card::Limit { n: 3, max: 3 }.title("HOME"), "3 of 3 computers");
     assert_eq!(Card::AdminOff.lamp(), Lamp::Muted);
     assert_eq!(Card::SignedOut.lamp(), Lamp::Warning);
+    assert_eq!(Card::LinkLost.title("HOME"), "Troupe Connect lost HOME's link");
+    assert_eq!(Card::LinkLost.body(), "Your devices cannot reach it through Troupe Connect until you link it again.");
+    assert_eq!(Card::LinkLost.lamp(), Lamp::Warning);
 }
 
 #[test]
@@ -171,4 +186,24 @@ fn joined_and_order() {
     assert_eq!(joined_label(true, None), "Paired with a code");
     let hosts = [(false, false, "build-box"), (false, true, "studio-mac"), (true, true, "HOME"), (false, true, "alpha")];
     assert_eq!(computer_order(&hosts), vec![2, 3, 1, 0]);
+}
+
+#[test]
+fn one_effective_writes_value_caps_the_host_setting_by_policy() {
+    use crate::device_trust::RemotePolicy;
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, Some(true)), Some(true));
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, Some(false)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Unrestricted, None), None);
+    assert_eq!(effective_writes(RemotePolicy::ViewOnly, Some(true)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Off, Some(true)), Some(false));
+    assert_eq!(effective_writes(RemotePolicy::Unresolved, Some(true)), None);
+}
+
+#[test]
+fn a_device_row_shows_make_changes_only_while_the_host_allows_it() {
+    use troupe_protocol::ws::DeviceAccess;
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, Some(true)), DeviceAccess::FullControl);
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, Some(false)), DeviceAccess::ViewOnly);
+    assert_eq!(shown_device_access(DeviceAccess::FullControl, None), DeviceAccess::ViewOnly);
+    assert_eq!(shown_device_access(DeviceAccess::ViewOnly, Some(true)), DeviceAccess::ViewOnly);
 }

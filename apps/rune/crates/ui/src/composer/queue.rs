@@ -19,7 +19,7 @@ pub enum QueueAct {
     /// Collapse or expand the list.
     Toggle,
     Clear,
-    /// Stop the turn and send this one now.
+    /// Send this one now: into the running turn, or stop it first.
     Steer(String),
     /// Take a text-only prompt back into the draft.
     Edit(String),
@@ -44,6 +44,13 @@ pub struct QueueSpec<'a> {
     pub phone: bool,
     /// The last reorder's words for the panel's live region (`aria-live="polite"`).
     pub announcement: &'a str,
+    /// The agent takes input into its running turn, so Steer does not stop it.
+    pub steer_joins_turn: bool,
+}
+
+/// The Steer button's tooltip (`PromptQueuePanel`'s `hint`).
+pub fn steer_hint(steer_joins_turn: bool) -> &'static str {
+    if steer_joins_turn { "Send this into the running turn" } else { "Stop the turn and send this now" }
 }
 
 /// The row pitch a drag steps by: the row's height and the list's 2-point gap.
@@ -143,7 +150,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             .border(0.5, c.border)
             .role("button")
             .label(named("Steer"))
-            .help("Stop the turn and send this now")
+            .help(steer_hint(spec.steer_joins_turn))
             .child(text("Steer").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
             .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx)),
     );

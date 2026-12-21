@@ -3,8 +3,11 @@
 //! [`TabEvents`].
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -74,11 +77,21 @@ pub struct Frame {
     pub height: u32,
 }
 
-/// Where screencast frames go. `frame` answers whether anyone still wants
-/// the tab's stream; on false the engine stops the screencast.
+/// Resolves once a sink has handed a frame to every watcher, or given up on
+/// one.
+pub type FrameDelivered = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Where screencast frames go. `frame` answers `None` when nobody wants the
+/// tab's stream any more (the engine stops the screencast), else a future the
+/// engine awaits, for at most [`FRAME_DELIVERY_WAIT`], before it acknowledges
+/// the frame.
 pub trait FrameSink: Send + Sync {
-    fn frame(&self, label: &str, frame: Frame) -> bool;
+    fn frame(&self, label: &str, frame: Frame) -> Option<FrameDelivered>;
 }
+
+/// How long one frame may hold up the next. Bounds the cost of a stuck
+/// watcher to the others sharing the tab.
+pub const FRAME_DELIVERY_WAIT: Duration = Duration::from_millis(250);
 
 impl Tabs {
     pub fn new(source: Arc<dyn BrowserSource>, policy: Policy) -> Self {
@@ -255,6 +268,12 @@ impl Tabs {
         if let Err(e) = setup(&tab, size).await {
             self.close(label).await;
             return Err(format!("the tab did not accept its setup ({:?})", e.kind));
+        }
+        // The target already shows about:blank. Navigating there again would
+        // publish a hop and commit the core's first-navigation waiter claims
+        // before the agent tab's real URL loads (`FirstLoad::ViaBlank`).
+        if url == "about:blank" {
+            return Ok(());
         }
         self.navigate(label, url).await
     }
@@ -537,8 +556,11 @@ async fn decide_request(policy: Policy, tab: Arc<Tab>, params: Value) {
     }
 }
 
-/// Hand a screencast frame to the sink, then acknowledge it (Chromium sends
-/// the next frame only after that) or stop the stream when nobody watches.
+/// Hand a screencast frame to the sink and acknowledge it once the sink has
+/// delivered it, or stop the stream when nobody watches. Chromium holds back
+/// new frames until older ones are acked, so acking on delivery keeps stale
+/// frames from piling up in a slow connection's queue: the next frame it gets
+/// is the newest the page has.
 async fn on_frame(tabs: Arc<Tabs>, tab: Arc<Tab>, params: Value) {
     let Some(ack) = params.get("sessionId").and_then(Value::as_i64) else {
         return;
@@ -552,22 +574,33 @@ async fn on_frame(tabs: Arc<Tabs>, tab: Arc<Tab>, params: Value) {
             width: dimension(&params, "/metadata/deviceWidth"),
             height: dimension(&params, "/metadata/deviceHeight"),
         });
-    let wanted = match (frame, tabs.frames.get()) {
+    let delivered = match (frame, tabs.frames.get()) {
         (Some(frame), Some(sink)) => sink.frame(&label, frame),
-        _ => false,
+        _ => None,
     };
-    let reply = if wanted {
-        tab.call(
-            CdpMethod::PageScreencastFrameAck,
-            json!({ "sessionId": ack }),
-        )
-        .await
+    let reply = if let Some(delivered) = delivered {
+        ack_once_delivered(delivered, ack, |method, params| tab.call(method, params)).await
     } else {
         tab.call(CdpMethod::PageStopScreencast, json!({})).await
     };
     if reply.is_err() {
         log::debug!("[chromium] screencast reply for a closed tab dropped");
     }
+}
+
+/// Send the frame's ack through `send` once `delivered` resolves or
+/// [`FRAME_DELIVERY_WAIT`] runs out, whichever comes first.
+async fn ack_once_delivered<F: Future>(
+    delivered: FrameDelivered,
+    session_id: i64,
+    send: impl FnOnce(CdpMethod, Value) -> F,
+) -> F::Output {
+    let _ = tokio::time::timeout(FRAME_DELIVERY_WAIT, delivered).await;
+    send(
+        CdpMethod::PageScreencastFrameAck,
+        json!({ "sessionId": session_id }),
+    )
+    .await
 }
 
 fn dimension(params: &Value, pointer: &str) -> u32 {
@@ -676,3 +709,7 @@ fn cancel_download(tab: &Arc<Tab>, guid: &str) {
             .await;
     });
 }
+
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;

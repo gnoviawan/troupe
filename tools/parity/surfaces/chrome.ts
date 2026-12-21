@@ -107,63 +107,53 @@ export const CHROME: Surface[] = [
   {
     id: 'remote.access',
     area: 'remote',
-    title: 'Remote access popover (status, share, Let my devices make changes)',
+    title: 'Remote button and popover (share this computer, open another computer)',
     source: { overlay: ['components/RemoteAccessPopover.tsx'] },
-    reference: 'tauri',
-    blocked:
-      'the shared-live host is desktop only; the web client shows its connection status in that slot',
-    steps: []
-  },
-  {
-    id: 'remote.server-qr-popover',
-    area: 'remote',
-    title: 'Connect another device popover (server QR code)',
-    source: { overlay: ['components/ServerQrPopover.tsx'] },
+    // Build contract 2026-12-18 slice A: one Remote button on every surface. The
+    // seeded server is not on a Troupe account, so the popover shows "Remote
+    // access is off" and how your other computers appear.
     steps: [
       DASHBOARD,
       step(
         'b-popover',
-        [click(label('Show server QR code'))],
+        [click(label('Remote'))],
         see(
-          'Connect another device',
-          'Scan the QR code to pair a phone or tablet with this Troupe server.'
+          'Share this computer',
+          'Remote access is off',
+          'Set up',
+          'Open another computer',
+          'Sign in during setup and your other computers appear here.',
+          'Remote access settings'
         )
       )
     ]
+  },
+  {
+    id: 'remote.add-computer',
+    area: 'remote',
+    title: 'Add a computer sheet from the Remote popover and the host picker',
+    source: { overlay: ['components/remote-access/AddComputerDialog.tsx'] },
+    blocked:
+      "the Remote popover offers it once this device is signed in to a Troupe account or has another computer saved, and the seeded world has neither; the phone drawer's host picker opens it too (remote.host-switcher)",
+    steps: []
   },
   {
     id: 'remote.host-switcher',
     area: 'remote',
     title: 'Saved host switcher popover',
     source: { overlay: ['components/HostSwitcher.tsx'] },
-    // #2840 R2 + N2: both clients title it "Computers" and end on "Remote access settings".
-    steps: [
-      DASHBOARD,
-      step(
-        'b-switcher',
-        [click(label('Switch host'))],
-        see('Computers', 'Add host', 'Remote access settings')
-      )
-    ]
+    // Ends on Add a computer, which opens remote.add-computer, and Remote access settings.
+    blocked:
+      'opens from the phone drawer and the offline screen only; at desktop width the Remote popover lists the computers (remote.access)',
+    steps: []
   },
   {
     id: 'remote.host-remove',
     area: 'remote',
-    title: 'Remove saved host confirmation',
-    source: { overlay: ['components/HostSwitcher.tsx'] },
-    steps: [
-      DASHBOARD,
-      step('b-switcher', [click(label('Switch host'))], see('Computers', 'Add host')),
-      step(
-        'c-confirm',
-        [click(label('Remove Troupe'))],
-        see(
-          'Remove host',
-          'Remove "Troupe" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected.',
-          'Cancel',
-          'Remove'
-        )
-      )
-    ]
+    title: 'Remove host confirmation',
+    source: { overlay: ['components/use-saved-host-actions.tsx'] },
+    blocked:
+      "opens from Remove on a saved computer (the Remote popover's … menu, the host picker); the seeded world saves no computer but this one",
+    steps: []
   }
 ]

@@ -30,6 +30,7 @@ def chunk(text, sid="mock-1"):
 
 hung = None
 auth = None
+client_caps = {}
 sessions = 0
 elicit_prompt = None
 for line in sys.stdin:
@@ -60,6 +61,7 @@ for line in sys.stdin:
             "url": "https://auth.example.com/device",
             "message": "Sign in and enter this code: ABCD-1234"}})
     elif method == "initialize":
+        client_caps = msg["params"].get("clientCapabilities", {})
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True,
@@ -76,6 +78,17 @@ for line in sys.stdin:
         if text == "ok":
             chunk("hello")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "suggest":
+            # Claude Agent ACP: the predicted next prompt follows the turn's
+            # result, only for a client that advertised the capability.
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            if (client_caps.get("session") or {}).get("promptSuggestions") is not None:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "prompt_suggestions_update",
+                        "suggestions": [{"prompt": [{"type": "text", "text": "Run the tests"}]}]}}})
+            else:
+                chunk("no prompt suggestions capability", msg["params"]["sessionId"])
         elif text == "autonomous":
             # Ends the turn, then keeps working with no prompt open.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -570,6 +583,7 @@ impl Harness {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(turn_id.to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         }
     }
 
@@ -1867,3 +1881,64 @@ mod elicitation;
 #[cfg(windows)]
 #[path = "real_loop_windows_tests.rs"]
 mod windows;
+
+/// The `suggestions` of every `prompt_suggestions` event in `log`, in order.
+fn suggestion_events(log: &EventLog) -> Vec<serde_json::Value> {
+    log.0
+        .lock()
+        .iter()
+        .filter(|(type_, _)| type_ == crate::acp::events::EVENT_PROMPT_SUGGESTIONS)
+        .map(|(_, payload)| payload["suggestions"].clone())
+        .collect()
+}
+
+/// An agent that predicts the next prompt (Claude Agent ACP 0.109+) sees the
+/// capability in `initialize` and sends `prompt_suggestions_update` after the
+/// turn. The raw router claims it before the typed handler: every sink hears
+/// one live `prompt_suggestions` event, and nothing of it reaches the durable
+/// log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_predicted_next_prompt_reaches_every_sink_and_is_never_persisted() {
+    let Some(h) = Harness::start_with_persistence().await else {
+        return;
+    };
+    let persistence = h.persistence.clone().expect("durable harness");
+    let turn = spawn_turn(&h, "suggest", "t1").await;
+    tokio::time::timeout(RUN_TIMEOUT, turn)
+        .await
+        .expect("the turn ends")
+        .expect("turn task")
+        .expect("turn ok");
+    let want = vec![serde_json::json!([{ "text": "Run the tests" }])];
+    for log in &h.logs {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while suggestion_events(log) != want {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "prompt_suggestions events {:?}, want {want:?}",
+                suggestion_events(log)
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    persistence.flush_all().await.unwrap();
+    let records = persistence
+        .replay_after_async(h.session_id.0.clone(), 0)
+        .await
+        .unwrap();
+    assert!(
+        records.iter().any(|r| r.type_ == "prompt_complete"),
+        "the turn is durable: {records:?}"
+    );
+    assert!(
+        !records.iter().any(|r| r.type_ == "prompt_suggestions"),
+        "a suggestion is never persisted: {records:?}"
+    );
+    assert!(
+        !records
+            .iter()
+            .any(|r| r.payload.to_string().contains("no prompt suggestions capability")),
+        "the agent saw the capability"
+    );
+    h.finish().await;
+}

@@ -438,6 +438,9 @@ impl State {
         ));
         if !event.working {
             self.flush_next_queued_prompt(&event.session_id, env, fx);
+            // A send-now (or a steer's fallback) waiting on that work goes now,
+            // as at a turn end.
+            self.resume_send_now(&event.session_id, env, fx);
         }
     }
 

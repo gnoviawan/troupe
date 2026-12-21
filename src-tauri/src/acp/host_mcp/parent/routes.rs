@@ -87,13 +87,9 @@ impl TurnRoutes {
         sessions
     }
 
-    /// Drop `session_id` from every agent (the session closed).
-    pub(super) fn forget_session(&self, session_id: &str) {
-        for map in [&self.prompt, &self.unprompted] {
-            map.lock().retain(|_, sessions| {
-                sessions.remove(session_id);
-                !sessions.is_empty()
-            });
-        }
+    /// Drop `session_id` from `agent_id`'s routes (the agent let it go).
+    pub(super) fn forget(&self, agent_id: &str, session_id: &str) {
+        remove(&self.prompt, agent_id, session_id);
+        remove(&self.unprompted, agent_id, session_id);
     }
 }

@@ -290,6 +290,38 @@ fn a_device_trust_refusal_of_the_exchange_is_the_request_refusal() {
     assert!(host.headers().is_empty(), "the request is not sent");
 }
 
+/// #2983: `HTTP device session refused on …: DEVICE_REVOKED` repeated for a day because the
+/// revoked key stayed saved. The refusal drops it, so later requests stop asking.
+#[test]
+fn a_revoked_exchange_drops_the_key_and_stops_asking() {
+    let (device, spki) = enrolled_device();
+    let host = FakeHost::new(A, &spki);
+    let sessions = Sessions::default();
+    let config = config(A, Some(device.clone()));
+    *host.exchange_refusal.borrow_mut() = Some((401, "DEVICE_REVOKED"));
+    let result = get_status(&sessions, &config, &host);
+    assert!(matches!(result, Err(HttpError::Refused { ref code, .. }) if code == "DEVICE_REVOKED"));
+    assert!(!device.has_stored_credential_for(HOST), "the revoked key is still saved");
+    assert_eq!(host.exchange_count(), 2);
+    host.now.set(T0 + 60_000);
+    let _ = get_status(&sessions, &config, &host);
+    host.now.set(T0 + 600_000);
+    let _ = get_status(&sessions, &config, &host);
+    assert_eq!(host.exchange_count(), 2, "no session is asked for with a dropped key");
+}
+
+#[test]
+fn a_revoked_bearer_drops_the_key_and_a_pending_one_keeps_it() {
+    for (code, kept) in [("DEVICE_REVOKED", false), ("AUTH_REVOKED", false), ("DEVICE_REJECTED", false), ("DEVICE_PENDING", true)] {
+        let (device, spki) = enrolled_device();
+        let host = FakeHost::new(A, &spki);
+        let sessions = Sessions::default();
+        *host.route_refusal.borrow_mut() = Some((401, code));
+        let _ = get_status(&sessions, &config(A, Some(device.clone())), &host);
+        assert_eq!(device.has_stored_credential_for(HOST), kept, "{code}");
+    }
+}
+
 #[test]
 fn a_session_never_goes_to_another_origin() {
     let (device, spki) = enrolled_device();
@@ -514,4 +546,38 @@ fn a_host_clock_ahead_of_the_client_does_not_delay_the_refresh() {
     get_status(&sessions, &config, &host).unwrap();
     assert_eq!(host.exchange_count(), 4, "refreshed at the client's issue time plus the host's TTL minus 30 s");
     assert_eq!(host.headers(), vec![bearer("s1"), bearer("s2")]);
+}
+
+#[test]
+fn http_waits_for_enrollment_until_the_pinned_host_holds_a_credential() {
+    let store = Arc::new(MemoryDeviceStore::new());
+    let device = DeviceAuth::new(store.clone());
+    let relay = "https://connect.example/v1/relay/host-1";
+    let config = config(relay, Some(device));
+    assert!(awaits_enrollment(&config), "no credential for host-1 yet: the first request waits");
+
+    // `/ws` enrolls the device for host-1.
+    let mut record = generate_device_key().unwrap();
+    record.host_public_spki = Some("host-key".into());
+    record.credential = Some("cred-1".into());
+    record.device_id = Some("dev-1".into());
+    let spki = record.public_spki.clone();
+    store.install(HOST, record);
+    assert!(!awaits_enrollment(&config));
+
+    let host = FakeHost::new(relay, &spki);
+    assert_eq!(get_status(&Sessions::default(), &config, &host).unwrap(), json!({"branch": "dev"}));
+    assert_eq!(host.headers(), vec![bearer("s1")], "the first request carries a session, never no bearer");
+}
+
+#[test]
+fn only_device_session_configs_wait_for_enrollment() {
+    let (device, _) = enrolled_device();
+    assert!(!awaits_enrollment(&config_for(A, Some(device.clone()), HOST)), "enrolled on the pinned host");
+    assert!(awaits_enrollment(&config(A, Some(device.clone()))), "no pin: the host is not known before /ws");
+    assert!(awaits_enrollment(&config_for(A, Some(device.clone()), "host-2")), "enrolled elsewhere only");
+    let mut legacy = config(A, Some(device));
+    legacy.token = Some("legacy".into());
+    assert!(!awaits_enrollment(&legacy));
+    assert!(!awaits_enrollment(&config(A, None)));
 }

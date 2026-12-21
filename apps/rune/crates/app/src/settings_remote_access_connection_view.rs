@@ -1,10 +1,11 @@
-//! Remote access → How devices connect (#2840 spec section 2.3, Section 6): End-to-end
-//! encrypted only directly above Web address, so the conflict between them shows in place
-//! (D7). The Web address row is the old Tunnel address card (`settings_tunnel` keeps its
-//! state and requests); saving while an address runs restarts only the address.
+//! Remote access → Advanced's connection rows (build contract 2026-12-18; the old How devices
+//! connect group): Web address, Same Wi-Fi, then End-to-end encrypted only, with the conflict
+//! between them shown in place (D7). The Web address row is the old Tunnel address card
+//! (`settings_tunnel` keeps its state and requests); saving while an address runs restarts only
+//! the address.
 //!
-//! Same Wi-Fi follows Web address on the desktop (`settings_lan`): its state comes from the
-//! host-local share read and its switch sends `listeners_set_lan`.
+//! Same Wi-Fi shows on the desktop (`settings_lan`): its state comes from the host-local share
+//! read and its switch sends `listeners_set_lan`.
 
 use model::device_trust::RemotePolicy;
 use model::remote_access::{anchor, copy, fill};
@@ -12,7 +13,7 @@ use rune::{El, col, icon, row};
 use serde_json::json;
 use theme::Tokens;
 use ui::overlay::FieldMenu as _;
-use ui::settings::{Tone, card, described, toned_notice};
+use ui::settings::{Tone, toned_notice};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -56,7 +57,7 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let state = &s.about.tunnel;
     let name = s.remote_access_name();
     let admin = s.remote_policy_message();
-    let relay_only = state.relay_only;
+    let relay_only = s.web_address_blocked();
     let disabled = !s.tunnel_allowed() || state.loading || state.busy || state.load_failed || relay_only;
     let mut lines = vec![muted(t, fill("connection.webAddress.description", &[("name", &name)]))];
     if relay_only {
@@ -78,7 +79,7 @@ fn web_address_row(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .on_pick(|s: &mut State, i| {
             s.close_select();
             let t = &s.about.tunnel;
-            if s.tunnel_allowed() && !t.busy && !t.loading && !t.load_failed && !t.relay_only {
+            if s.tunnel_allowed() && !t.busy && !t.loading && !t.load_failed && !s.web_address_blocked() {
                 s.about.tunnel.pick_web_address(i);
             }
         })
@@ -201,17 +202,17 @@ fn lan_row(s: &State, t: &'static Tokens) -> El {
     row_with(s, t, anchor::LAN, copy("connection.lan"), None, lines, Some(toggle))
 }
 
-/// Section 6: How devices connect.
-pub(crate) fn connection(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
-    let title = copy("connection.title");
-    let description = copy("connection.description");
+/// Advanced's first rows: Web address, Same Wi-Fi (when shown), End-to-end encrypted only. An
+/// administrator who turned remote access off leaves one notice instead.
+pub(crate) fn rows(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     if s.device_trust_policy() == RemotePolicy::Off {
         let notice = toned_notice(t, "remote-access-connection-admin-off", Tone::Info, copy("conflict.adminOff"));
-        return described(t, anchor::CONNECTION, title, description, vec![], vec![notice]);
+        return vec![col().key(anchor::CONNECTION).w_full().px(16.0).py(12.0).child(notice)];
     }
-    let mut rows = vec![e2ee_row(s, t), web_address_row(s, t, phone, layer)];
+    let mut rows = vec![web_address_row(s, t, phone, layer)];
     if s.lan_row_shown() {
         rows.push(lan_row(s, t));
     }
-    described(t, anchor::CONNECTION, title, description, vec![], vec![card(t, "remote-access-connection-card", rows)])
+    rows.push(e2ee_row(s, t));
+    rows
 }

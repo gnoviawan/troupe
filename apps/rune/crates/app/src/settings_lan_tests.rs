@@ -1,4 +1,4 @@
-//! Remote access → Same Wi-Fi (React `ConnectionGroup` `lan` row): read from the share status,
+//! Remote access → Advanced → Same Wi-Fi (React `ConnectionGroup` `lan` row): read from the share status,
 //! changed with `listeners_set_lan` over the host-local `/ws`, drawn on the desktop only.
 
 use rune::Runtime;
@@ -23,7 +23,7 @@ fn lan_status(on: bool) -> serde_json::Value {
     }
 }
 
-/// Remote access open on the desktop host with the LAN state read as `on`.
+/// Remote access open on the desktop host with the LAN state read as `on`, Advanced open.
 fn page(on: bool) -> Runtime<State> {
     let mut s = loaded();
     s.first_run.remote_policy = Some("unrestricted".into());
@@ -32,6 +32,7 @@ fn page(on: bool) -> Runtime<State> {
     let mut rt = runtime_with(s, (1280.0, 2600.0));
     rt.update_if(|s, _| {
         s.open_settings(Some(crate::settings_remote_access::PAGE));
+        s.toggle_disclosure(crate::settings_remote_access::ADVANCED);
         true
     });
     rt.frame(0.016);

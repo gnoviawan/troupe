@@ -63,7 +63,8 @@ fn a_query_lists_its_results_with_a_count_in_place_of_the_pages() {
     assert!(!present(&rt, "page-terminal"), "the pages give way to the results");
     assert!(shows(&rt, "1 result"));
     assert!(shows(&rt, "Scrollback"));
-    assert!(shows(&rt, "Terminal · Terminal"), "the result names its group and page");
+    assert!(!shows(&rt, "Terminal · Terminal"), "a page named like its group is not named twice");
+    assert!(shows(&rt, "Terminal"), "the result names its page");
     query(&mut rt, "font");
     let count = texts(&rt).into_iter().find(|t| t.ends_with(" results")).expect("a count");
     let rows = rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("settings-result-"))).count();
@@ -190,4 +191,12 @@ fn return_opens_the_focused_result() {
     rt.frame(0.064);
     rt.frame(0.08);
     assert_eq!(rt.state.settings_page().id, "terminal", "Return presses the result as a click does");
+}
+
+#[test]
+fn a_breadcrumb_names_the_group_only_when_it_differs_from_the_page() {
+    use crate::settings_search::breadcrumb;
+    assert_eq!(breadcrumb(Some("Terminal"), "Terminal"), "Terminal");
+    assert_eq!(breadcrumb(Some("Project"), "General"), "Project · General");
+    assert_eq!(breadcrumb(None, "About"), "About");
 }

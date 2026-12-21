@@ -25,7 +25,11 @@ import { formatRelativeTimeFromMs } from '@/lib/relative-time'
 import type { SavedHost } from '@/lib/saved-hosts'
 import { cn } from '@/lib/utils'
 
-export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'unknown'
+/**
+ * `needs-pairing`: the computer refused this device's key for good and the key
+ * is gone; nothing retries until the user pairs again (#2983).
+ */
+export type HostReachability = 'online' | 'reconnecting' | 'offline' | 'needs-pairing' | 'unknown'
 
 export interface DisplayHost {
   id: string
@@ -66,12 +70,71 @@ export function statusMeta(
         label: seen ? `${word} · ${fillCopy('devices.lastSeen', { rel: seen })}` : word
       }
     }
+    case 'needs-pairing':
+      return {
+        lamp: remoteAccessStatusLamp('needs_you'),
+        label: remoteAccessStatusWord('needs_you')
+      }
     case 'unknown':
       return {
         lamp: 'muted',
         label: seen ? fillCopy('devices.lastSeen', { rel: seen }) : 'Saved'
       }
   }
+}
+
+export interface HostRenameFormProps {
+  hostName: string
+  value: string
+  error: string | null
+  onValueChange: (value: string) => void
+  onSave: (event: FormEvent) => void
+  onCancel: () => void
+}
+
+/**
+ * A saved computer's name as a field with Cancel and Save, in place of its
+ * row: Enter saves, Escape cancels. The host picker and the Remote popover
+ * rename with it.
+ */
+export function HostRenameForm({
+  hostName,
+  value,
+  error,
+  onValueChange,
+  onSave,
+  onCancel
+}: HostRenameFormProps): React.JSX.Element {
+  return (
+    <form onSubmit={onSave} className="space-y-1.5" aria-label={`Rename ${hostName}`}>
+      <Input
+        value={value}
+        onChange={(event) => onValueChange(event.target.value)}
+        aria-label="Host name"
+        autoFocus
+        className="h-8 text-xs"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onCancel()
+          }
+        }}
+      />
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-1.5">
+        <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" size="xs">
+          Save
+        </Button>
+      </div>
+    </form>
+  )
 }
 
 export interface HostSwitcherRowProps {
@@ -116,38 +179,14 @@ export function HostSwitcherRow({
   if (isRenaming) {
     return (
       <li className="rounded-lg bg-foreground/[0.06] p-2">
-        <form
-          onSubmit={(event) => onSaveRename(event, host.id)}
-          className="space-y-1.5"
-          aria-label={`Rename ${host.displayName}`}
-        >
-          <Input
-            value={renameValue}
-            onChange={(event) => onRenameValueChange(event.target.value)}
-            aria-label="Host name"
-            autoFocus
-            className="h-8 text-xs"
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation()
-                onCancelRename()
-              }
-            }}
-          />
-          {renameError && (
-            <p role="alert" className="text-xs text-destructive">
-              {renameError}
-            </p>
-          )}
-          <div className="flex justify-end gap-1.5">
-            <Button type="button" variant="ghost" size="xs" onClick={onCancelRename}>
-              Cancel
-            </Button>
-            <Button type="submit" size="xs">
-              Save
-            </Button>
-          </div>
-        </form>
+        <HostRenameForm
+          hostName={host.displayName}
+          value={renameValue}
+          error={renameError}
+          onValueChange={onRenameValueChange}
+          onSave={(event) => onSaveRename(event, host.id)}
+          onCancel={onCancelRename}
+        />
       </li>
     )
   }

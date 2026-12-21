@@ -486,6 +486,50 @@ fn repairs_only_in_the_cache_npm_uses_for_the_launch() {
     assert!(entry.exists());
 }
 
+/// #2935: npm's cache was moved off the OS default by an `.npmrc`, so no
+/// default cache exists. The location npm reports is where the damaged entry
+/// is found and repaired; without that answer nothing is touched.
+#[cfg(unix)]
+#[test]
+fn repairs_in_the_cache_npm_reports_when_an_npmrc_moved_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let moved = tmp.path().join("moved-cache");
+    fs::create_dir_all(&home).expect("home");
+    fs::write(home.join(".npmrc"), format!("cache={}\n", moved.display())).expect("npmrc");
+    let entry = codex_entry(&moved, false);
+    let mut config = codex_config(&moved);
+    config.env.remove("npm_config_cache");
+    config
+        .env
+        .insert("HOME".to_string(), home.to_string_lossy().into_owned());
+    for (key, file) in [
+        ("npm_config_userconfig", home.join(".npmrc")),
+        ("npm_config_globalconfig", tmp.path().join("global-npmrc")),
+    ] {
+        config
+            .env
+            .insert(key.to_string(), file.to_string_lossy().into_owned());
+    }
+    let process_cache_set = ["npm_config_cache", "NPM_CONFIG_CACHE"]
+        .iter()
+        .any(|var| std::env::var_os(var).is_some());
+    if process_cache_set {
+        return;
+    }
+
+    NPM_CACHE_FOR_TEST.with(|cell| *cell.borrow_mut() = None);
+    assert_eq!(heal_npx_cache(&config, WINDOWS_REPORT), None);
+    assert!(entry.exists());
+
+    NPM_CACHE_FOR_TEST.with(|cell| *cell.borrow_mut() = Some(moved.clone()));
+    let healed = heal_npx_cache(&config, WINDOWS_REPORT);
+    NPM_CACHE_FOR_TEST.with(|cell| *cell.borrow_mut() = None);
+    let outcome = healed.expect("the entry in npm's reported cache is repaired");
+    assert_eq!(outcome.reason, NpxCorruptionReason::MissingBin);
+    assert!(!entry.exists());
+}
+
 /// A spawn that failed before another spawn removed the entry still finds
 /// that repair once the entry is gone, and retries instead of giving up.
 #[test]

@@ -17,6 +17,7 @@ use super::mcp::McpError;
 use super::picks::PickOptions;
 use super::prompt::{PromptSettled, SendOptions};
 use super::roster::{AgentBrowserTabClosedEvent, BrowserAgentTabEvent};
+use super::steer::{SteerSettled, UserSteerEvent};
 use super::session::{SessionClosedEvent, SessionCreatedEvent};
 use super::transcript::{
     CommandsUpdateEvent, HistoryPayload, MessageChunkEvent, PlanUpdateEvent,
@@ -33,6 +34,8 @@ use super::{Effect, RunId, import, launch, launch_failed};
 pub enum Event {
     #[serde(rename = "_onUserPrompt")]
     UserPrompt(UserPromptEvent, #[serde(default)] Option<f64>),
+    #[serde(rename = "_onUserSteer")]
+    UserSteer(UserSteerEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onMessageChunk")]
     MessageChunk(MessageChunkEvent, #[serde(default)] Option<f64>),
     #[serde(rename = "_onToolCall")]
@@ -303,6 +306,9 @@ pub enum Event {
     /// The command an [`Effect::DispatchPrompt`] sent has settled.
     #[serde(rename = "promptSettled")]
     PromptSettled(PromptSettled),
+    /// The command an [`Effect::SteerPrompt`] sent has settled.
+    #[serde(rename = "steerSettled")]
+    SteerSettled(SteerSettled),
     /// The timer an [`Effect::RetryQueueAfter`] started ran out.
     #[serde(rename = "queueRetryDue")]
     QueueRetryDue(String, u64),

@@ -941,6 +941,13 @@ impl DriverState {
         self.active_turns.contains_key(session_id)
     }
 
+    /// Whether the session has an active turn that is not being cancelled:
+    /// the only turn new user input may still join (`_session/steering`).
+    #[must_use]
+    pub(crate) fn is_turn_steerable(&self, session_id: &str) -> bool {
+        matches!(self.active_turns.get(session_id), Some(Some(_)))
+    }
+
     /// The session id of the only in-flight turn. `None` when zero or several
     /// turns are active, so a request-scoped elicitation is not fanned out
     /// without a session.
@@ -1063,6 +1070,8 @@ mod replay_import_tests;
 
 #[cfg(test)]
 mod subagents_tests;
+#[cfg(test)]
+mod subagents_props_tests;
 
 #[cfg(test)]
 mod sign_in_tests;

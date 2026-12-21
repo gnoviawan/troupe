@@ -112,6 +112,11 @@ pub enum ButtonPin {
     Pressed,
 }
 
+/// The ghost button's hover wash, in `foreground`.
+pub const GHOST_HOVER: f32 = 0.08;
+/// What a press adds over the ghost hover, in `foreground`.
+pub const GHOST_PRESS: f32 = 0.06;
+
 /// How one variant paints at rest, under the pointer and while pressed.
 struct Look {
     fill: Option<Color>,
@@ -163,29 +168,34 @@ fn look(t: &Tokens, variant: ButtonVariant, disabled: bool) -> Look {
         ButtonVariant::Outline | ButtonVariant::Secondary => Look {
             fill: Some(c.control_fill),
             hover: Some(c.control_fill_hover),
-            press: None,
+            // Over the hover fill while held, with the .97 squeeze.
+            press: Some(c.foreground.alpha(0.04)),
             ink: c.foreground,
             hover_ink: None,
             shadow: t.shadows.shadow_control.clone(),
             disabled_opacity: 0.6,
             press_scale: true,
         },
+        // `bg-secondary` equals the card and popover fill in Troupe Dark (a 7/255 change there),
+        // so the ghost washes in `foreground` instead: 8 % under the pointer, and a press adds
+        // 6 % on top so it reads as pressed, not just hovered.
         ButtonVariant::Ghost => Look {
             fill: None,
-            hover: Some(c.secondary),
-            press: Some(c.secondary),
+            hover: Some(c.foreground.alpha(GHOST_HOVER)),
+            press: Some(c.foreground.alpha(GHOST_PRESS)),
             ink: c.foreground,
             hover_ink: Some(c.ghost_hover_foreground),
             shadow: Vec::new(),
             disabled_opacity: 0.5,
             press_scale: false,
         },
+        // A link answers the pointer by dimming its ink, and dims further while held.
         ButtonVariant::Link => Look {
             fill: None,
             hover: None,
             press: None,
             ink: c.primary,
-            hover_ink: None,
+            hover_ink: Some(c.primary.alpha(0.8)),
             shadow: Vec::new(),
             disabled_opacity: 0.5,
             press_scale: false,

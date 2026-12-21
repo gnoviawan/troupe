@@ -110,6 +110,11 @@
     "file": "github-copilot-cli.svg"
   },
   {
+    "id": "gitlab-duo",
+    "name": "GitLab Duo",
+    "file": "gitlab-duo.svg"
+  },
+  {
     "id": "glm-acp-agent",
     "name": "GLM Agent",
     "file": "glm-acp-agent.svg"

@@ -154,6 +154,44 @@ pub fn parse_body(status: u16, body: &[u8]) -> Result<Value, HttpError> {
     }
 }
 
+/// A raw route's failure: the host's refusal, else the status.
+fn raw_failure(status: u16, body: &[u8]) -> HttpError {
+    match parse_body(status, body) {
+        Err(error) => error,
+        Ok(_) => HttpError::Network(format!("HTTP {status}")),
+    }
+}
+
+/// Read a raw route's reply (`/fs/raw`, the image proxy): the bytes on a 2xx.
+pub fn raw_body(status: u16, body: Vec<u8>) -> Result<Vec<u8>, HttpError> {
+    if (200..300).contains(&status) {
+        Ok(body)
+    } else {
+        Err(raw_failure(status, &body))
+    }
+}
+
+/// One `GET /fs/raw` byte window's reply, told apart by its status.
+#[derive(Debug, PartialEq)]
+pub enum RawWindow {
+    /// 200: the whole file. A host that predates windows answers this to every window.
+    Whole(Vec<u8>),
+    /// 206: the bytes of the window asked for.
+    Part(Vec<u8>),
+    /// 416: the window starts at or past the end of the file.
+    PastEnd,
+}
+
+/// Read a `GET /fs/raw` byte window's reply.
+pub fn raw_window(status: u16, body: Vec<u8>) -> Result<RawWindow, HttpError> {
+    match status {
+        200 => Ok(RawWindow::Whole(body)),
+        206 => Ok(RawWindow::Part(body)),
+        416 => Ok(RawWindow::PastEnd),
+        _ => Err(raw_failure(status, &body)),
+    }
+}
+
 /// Decode a route's `data` into its type.
 pub fn decode<T: DeserializeOwned>(data: Value) -> Result<T, HttpError> {
     serde_json::from_value(data).map_err(|e| HttpError::Network(format!("unexpected body: {e}")))

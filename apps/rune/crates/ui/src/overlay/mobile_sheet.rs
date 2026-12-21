@@ -12,6 +12,7 @@ use rune::{Drag, El, Phase, Tx, col, icon, row, text};
 use theme::Tokens;
 
 use super::{Close, scrim};
+use crate::paint::shadows;
 use crate::type_::sans;
 
 /// Pointer travel before a press becomes a drag, so a tap on Back or the handle stays a tap.
@@ -249,14 +250,14 @@ impl MobileSheet {
             .corners([14.0, 14.0, 0.0, 0.0])
             .fill(c.popover)
             .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-            .shadow(-4.0, 16.0, rune::Color::BLACK.alpha(0.4))
             .offset(0.0, self.drag.y)
             .child(header)
             .child(body);
         if let Some(h) = self.fixed_height {
             sheet = sheet.h(h);
         }
-        let sheet = close.surface(sheet);
+        // The sheet's lift is the theme's 2xl elevation, as the bottom sheet's `shadow-2xl`.
+        let sheet = close.surface(shadows(sheet, &t.shadows.elevation_2xl));
         let fade = 1.0 - (self.drag.y / max_h.max(1.0)).clamp(0.0, 1.0);
         layer.push(scrim(format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));
         layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(sheet));

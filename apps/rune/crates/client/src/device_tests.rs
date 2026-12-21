@@ -24,6 +24,15 @@ fn a_blank_os_name_is_not_sent_as_the_platform() {
     assert!(!device_platform().is_empty());
 }
 
+#[test]
+fn the_desktop_client_enrolls_as_rune_on_its_os() {
+    assert_eq!(native_device_name("windows"), "Rune on Windows");
+    assert_eq!(native_device_name("macos"), "Rune on Mac");
+    assert_eq!(native_device_name("freebsd"), "Rune");
+    #[cfg(windows)]
+    assert_eq!(device_name(), "Rune on Windows");
+}
+
 fn challenge() -> AuthChallenge {
     AuthChallenge {
         version: 2,

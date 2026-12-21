@@ -460,3 +460,33 @@ fn the_factory_key_routes_document_their_bare_refusals() {
         json!(["error"])
     );
 }
+
+#[test]
+fn fs_raw_documents_its_window_query_and_partial_replies() {
+    let doc = document();
+    let op = &doc["paths"]["/fs/raw"]["get"];
+    let params: BTreeSet<&str> = op["parameters"]
+        .as_array()
+        .expect("parameters")
+        .iter()
+        .filter_map(|param| param["name"].as_str())
+        .collect();
+    assert_eq!(params, BTreeSet::from(["path", "offset", "length"]));
+    let responses = &op["responses"];
+    assert_eq!(
+        responses["206"]["headers"]["Content-Range"]["schema"],
+        json!({ "type": "string" })
+    );
+    assert_eq!(
+        responses["206"]["content"]["image/png"]["schema"]["format"],
+        "binary"
+    );
+    assert_eq!(
+        responses["416"]["headers"]["Content-Range"]["description"],
+        "`bytes */<size>`"
+    );
+    assert!(responses["416"].get("content").is_none());
+    assert!(doc["paths"]["/chat/image"]["get"]["responses"]
+        .get("206")
+        .is_none());
+}

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Serialize, Deserialize};
 use sha2::{Digest, Sha256};
@@ -115,10 +115,35 @@ pub struct DeviceRegistry {
     /// counts as owner-settled.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ceiling_capped_devices: Vec<String>,
+    /// Keys of signed devices the owner deleted. Deleting a record must not
+    /// re-admit its key: Troupe Connect and legacy-token enrollment refuse a
+    /// listed key exactly as they refuse a revoked row. Only an owner-issued
+    /// pairing code admits it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_keys: Vec<String>,
+    /// Ids of deleted compatibility (v1 shared-token) devices, refused by
+    /// compat enrollment for the same reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten_compat_ids: Vec<String>,
 }
+/// "Ask before a new device joins" on a new install: the host's first start
+/// writes its registry with this ([`DeviceRegistry::seed_new_install`]), so
+/// signing in with the owner's GitHub alone does not let a device in. A
+/// registry already on disk keeps the owner's saved choice (the field is always
+/// written). [`DeviceRegistry::default`] stays the empty in-memory registry.
+pub const NEW_INSTALL_REQUIRES_APPROVAL: bool = true;
+
+/// State dirs whose first-start seed failed: remote auth seeds them again before it loads
+/// the registry ([`DeviceRegistry::seed_pending`]), so a storage fault at first start never
+/// leaves a registry that `load` created with approval off.
+static UNSEEDED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::const_mutex(Vec::new());
+
+/// How far behind a device's `last_seen` may fall before a reconnect writes it again.
+pub const LAST_SEEN_RESOLUTION_MS: u64 = 60_000;
+
 impl Default for DeviceRegistry {
     fn default() -> Self {
-        Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![] }
+        Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
     }
 }
 impl DeviceRegistry {
@@ -126,6 +151,8 @@ impl DeviceRegistry {
         if self.identity_generation != generation || self.host_id != host_id {
             self.devices.clear();
             self.ceiling_capped_devices.clear();
+            self.forgotten_keys.clear();
+            self.forgotten_compat_ids.clear();
             self.host_id = host_id.to_string();
             self.identity_generation = generation;
         }
@@ -138,6 +165,45 @@ impl DeviceRegistry {
         let registry = registry.for_identity_generation(generation, host_id);
         if changed { persistence::write(path, &registry, false)?; }
         Ok(registry)
+    }
+
+    /// A host's first start: write its registry with "Ask before a new device
+    /// joins" on ([`NEW_INSTALL_REQUIRES_APPROVAL`]). An existing registry is
+    /// left as it is. Returns whether this wrote one. A failure is remembered
+    /// until a later seed of `dir` succeeds.
+    pub fn seed_new_install(dir: &Path) -> Result<bool> {
+        let result = Self::write_seed(dir);
+        let key = super::principal::normalized_state_dir(dir);
+        let mut unseeded = UNSEEDED.lock();
+        unseeded.retain(|known| *known != key);
+        if result.is_err() {
+            unseeded.push(key);
+        }
+        result
+    }
+
+    /// Whether the first-start seed of this (normalized) state dir failed and was not redone.
+    pub(super) fn seed_pending(normalized_dir: &Path) -> bool {
+        UNSEEDED.lock().iter().any(|known| known == normalized_dir)
+    }
+
+    fn write_seed(dir: &Path) -> Result<bool> {
+        let path = persistence::remote(dir)?.join("devices.json");
+        if path.exists() {
+            return Ok(false);
+        }
+        let identity = super::principal::open_host_identity(dir)?;
+        let value = Self {
+            host_id: identity.id,
+            identity_generation: identity.generation,
+            require_approval: NEW_INSTALL_REQUIRES_APPROVAL,
+            ..Self::default()
+        };
+        match persistence::write(&path, &value, true) {
+            Ok(()) => Ok(true),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn load(dir: &Path) -> Result<Self> {
@@ -205,6 +271,39 @@ impl DeviceRegistry {
     pub fn revoke(&mut self, dir: &Path, id: &str) -> Result<()> {
         self.change(dir, |s| { s.device(id)?.revoked = true; s.settle_ceiling_cap(id); Ok(()) })
     }
+    /// Undo a revocation. The device comes back view-only so a restore never
+    /// hands out more than the owner then chooses to raise it to.
+    pub fn restore(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            d.revoked = false;
+            d.access = Access::ViewOnly;
+            d.approval_code_hash = None;
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
+    /// Delete a device's record and keep a tombstone of its key, so the
+    /// deleted device cannot enroll itself again.
+    pub fn forget(&mut self, dir: &Path, id: &str) -> Result<()> {
+        self.change(dir, |s| {
+            let d = s.device(id)?;
+            if matches!(d.origin, DeviceOrigin::Compat) {
+                let compat_id = d.id.clone();
+                if !s.forgotten_compat_ids.contains(&compat_id) {
+                    s.forgotten_compat_ids.push(compat_id);
+                }
+            } else if !d.public_spki.is_empty() {
+                let key = d.public_spki.clone();
+                if !s.forgotten_keys.contains(&key) {
+                    s.forgotten_keys.push(key);
+                }
+            }
+            s.devices.retain(|d| d.id != id);
+            s.settle_ceiling_cap(id);
+            Ok(())
+        })
+    }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
         self.change(dir, |s| {
             let d = s.device(id)?;
@@ -260,8 +359,22 @@ impl DeviceRegistry {
             Ok(())
         })
     }
-    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<()> {
-        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })
+    /// A device authenticated at `time`: move its `last_seen` there, which the Devices list
+    /// groups by ("not seen in 30 days"). Writes only once the stored time is
+    /// [`LAST_SEEN_RESOLUTION_MS`] old, so a device that reconnects often doesn't rewrite the
+    /// registry each time. Returns whether it wrote.
+    pub fn touch_last_seen(&mut self, dir: &Path, id: &str, time: u64) -> Result<bool> {
+        if time.saturating_sub(self.device(id)?.last_seen) < LAST_SEEN_RESOLUTION_MS {
+            return Ok(false);
+        }
+        self.change(dir, |s| { s.device(id)?.last_seen = time; Ok(()) })?;
+        Ok(true)
+    }
+    pub fn is_forgotten_key(&self, public_spki: &str) -> bool {
+        self.forgotten_keys.iter().any(|key| key == public_spki)
+    }
+    pub fn is_forgotten_compat_id(&self, id: &str) -> bool {
+        self.forgotten_compat_ids.iter().any(|known| known == id)
     }
     fn device(&mut self, id: &str) -> Result<&mut Device> { self.devices.iter_mut().find(|d| d.id == id).ok_or(Error::MissingDevice) }
     pub fn list_public(&self) -> Vec<PublicDevice> {

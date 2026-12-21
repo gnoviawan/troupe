@@ -20,6 +20,7 @@ import {
 
 export {
   type ClassifiedDeviceTrustError,
+  canRestoreDevice,
   classifyDeviceTrustError,
   DEVICE_TRUST_COPY,
   type DeviceDisplayState,
@@ -392,6 +393,9 @@ export function useDeviceTrustEvents(transport?: Partial<AcpTransport>): void {
 // Devices list hook
 // ---------------------------------------------------------------------------
 
+/** What a device may do once allowed in: full control, or view only. */
+export type AllowAccess = 'full' | 'view'
+
 export interface UseDeviceListOptions {
   enabled?: boolean
   remotePolicy?: ServerRemotePolicy
@@ -415,8 +419,21 @@ export interface DeviceListState {
   approve: (deviceId: string, approvalCode: string, access: DeviceAccess) => Promise<boolean>
   reject: (deviceId: string) => Promise<boolean>
   revoke: (deviceId: string) => Promise<boolean>
+  /** Undo a removal; the device comes back view-only. */
+  restore: (deviceId: string) => Promise<boolean>
+  /** Delete a removed or rejected device's record. */
+  forget: (deviceId: string) => Promise<boolean>
   /** Change an approved device's access. Full control is refused under a view-only policy. */
   setAccess: (deviceId: string, access: DeviceAccess) => Promise<boolean>
+  /**
+   * Let a pending device in with one choice: approve it as View only, then
+   * raise it to full control when `access` is `'full'`. When that second step
+   * fails the device stays approved as View only and `actionError` says why.
+   * The code checked is the live `device.paired` one, else `code`: the six
+   * digits the device shows, typed here. Resolves `true` once the host
+   * approved the device, even when raising it failed.
+   */
+  allowDevice: (deviceId: string, access: AllowAccess, code?: string) => Promise<boolean>
 }
 
 export function useDeviceList({
@@ -636,6 +653,28 @@ export function useDeviceList({
     [remotePolicy, getTransport, runAction]
   )
 
+  const restore = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      const transport = getTransport()
+      if (typeof transport.restoreDevice !== 'function') return false
+      const restoreDevice = transport.restoreDevice.bind(transport)
+      return runAction(deviceId, 'devices.restore', '', () => restoreDevice(deviceId))
+    },
+    [remotePolicy, getTransport, runAction]
+  )
+
+  const forget = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      const transport = getTransport()
+      if (typeof transport.forgetDevice !== 'function') return false
+      const forgetDevice = transport.forgetDevice.bind(transport)
+      return runAction(deviceId, 'devices.forget', '', () => forgetDevice(deviceId))
+    },
+    [remotePolicy, getTransport, runAction]
+  )
+
   const setAccess = useCallback(
     async (deviceId: string, access: DeviceAccess): Promise<boolean> => {
       if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
@@ -648,6 +687,37 @@ export function useDeviceList({
       )
     },
     [remotePolicy, getTransport, runAction]
+  )
+
+  const allowDevice = useCallback(
+    async (deviceId: string, access: AllowAccess, code?: string): Promise<boolean> => {
+      if (remotePolicy === 'unresolved' || remotePolicy === 'off') return false
+      const transport = getTransport()
+      if (typeof transport.approveDevice !== 'function') return false
+      const approveDevice = transport.approveDevice.bind(transport)
+      const setDeviceAccess = transport.setDeviceAccess?.bind(transport)
+      const live = getTrustStoreSnapshot().pendingApprovalCodes[deviceId]
+      const approvalCode = (live ?? code ?? '').trim()
+      let approved = false
+      const ok = await runAction(deviceId, 'devices.allow', ` (access=${access})`, async () => {
+        await approveDevice(deviceId, approvalCode, 'view-only')
+        approved = true
+        if (access === 'view') return
+        if (!setDeviceAccess) throw new Error(DEVICE_TRUST_COPY.devicesActionError)
+        await setDeviceAccess(deviceId, 'full-control')
+      })
+      if (!ok && approved) {
+        clearPendingApprovalCode(deviceId)
+        void logFrontendError({
+          level: 'warn',
+          source: 'useDeviceList',
+          message: 'devices.allow left the device approved as view-only'
+        })
+        await load()
+      }
+      return approved
+    },
+    [remotePolicy, getTransport, runAction, load]
   )
 
   const resolvedTransport = getTransport()
@@ -674,7 +744,10 @@ export function useDeviceList({
     approve,
     reject,
     revoke,
-    setAccess
+    restore,
+    forget,
+    setAccess,
+    allowDevice
   }
 }
 

@@ -126,7 +126,11 @@ fn health_needs_a_200_with_status_ok() {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let replies = ["HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}", "HTTP/1.1 503 Busy\r\n\r\n{\"status\":\"ok\"}"];
+    let replies = [
+        "HTTP/1.1 200 OK\r\n\r\n{\"status\": \"ok\", \"hostId\": \"local-host\"}",
+        "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}",
+        "HTTP/1.1 503 Busy\r\n\r\n{\"status\":\"ok\"}",
+    ];
     let server = std::thread::spawn(move || {
         for reply in replies {
             let (mut conn, _) = listener.accept().unwrap();
@@ -135,6 +139,8 @@ fn health_needs_a_200_with_status_ok() {
             conn.write_all(reply.as_bytes()).unwrap();
         }
     });
+    let health = process::probe_health(port).expect("the managed host is ready");
+    assert_eq!(health.host_id.as_deref(), Some("local-host"));
     assert!(process::healthy(port));
     assert!(!process::healthy(port));
     server.join().unwrap();
@@ -251,7 +257,7 @@ fn the_lock_holder_that_answers_is_reused() {
     });
     record_for(&paths, 4_000_000, port);
     let _held = hold_lock(&paths, 4_000_000);
-    let (record, token) = super::reusable(&paths).expect("reused");
+    let (record, token, _health) = super::reusable(&paths).expect("reused");
     assert_eq!((record.pid, record.port, token.as_str()), (4_000_000, port, "secret-token"));
     server.join().unwrap();
 }

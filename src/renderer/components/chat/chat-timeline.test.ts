@@ -744,3 +744,66 @@ describe('spliceReloadMarker', () => {
     expect(kinds(items)).toEqual(['h1', 'RELOAD', 'h2'])
   })
 })
+
+describe('activityParentTurn', () => {
+  const turns = (active: boolean, messages: ChatMessage[]) => {
+    const grouped = groupTurnActivity(
+      buildTimeline(messages, [tool('first', 2_000, 2), tool('second', 5_000, 5)]),
+      active
+    )
+    return grouped.flatMap((item) =>
+      item.kind === 'activity' ? [activityParentTurn(grouped, item)] : []
+    )
+  }
+  const firstTurn = [msg('u1', 'user', 1_000, 1), msg('a1', 'agent', 3_000, 3)]
+
+  it('marks the running turn active and the turns before it superseded', () => {
+    expect(turns(true, [...firstTurn, msg('u2', 'user', 4_000, 4)])).toEqual([
+      'superseded',
+      'active'
+    ])
+  })
+
+  it('marks the latest turn ended once it stops', () => {
+    expect(
+      turns(false, [...firstTurn, msg('u2', 'user', 4_000, 4), msg('a2', 'agent', 6_000, 6)])
+    ).toEqual(['superseded', 'ended'])
+  })
+
+  const steered = (id: string, timestamp: number, seq: number): ChatMessage => ({
+    ...msg(id, 'user', timestamp, seq),
+    steered: true
+  })
+
+  it('keeps a running turn active on both sides of a steer', () => {
+    expect(turns(true, [...firstTurn, steered('s1', 4_000, 4)])).toEqual(['active', 'active'])
+  })
+
+  it('marks both sides of a steer ended once the turn stops', () => {
+    expect(
+      turns(false, [...firstTurn, steered('s1', 4_000, 4), msg('a2', 'agent', 6_000, 6)])
+    ).toEqual(['ended', 'ended'])
+  })
+
+  it('still supersedes a steered turn once a newer prompt follows', () => {
+    expect(
+      turns(true, [
+        ...firstTurn,
+        steered('s1', 4_000, 4),
+        msg('a2', 'agent', 6_000, 6),
+        msg('u3', 'user', 7_000, 7)
+      ])
+    ).toEqual(['superseded', 'superseded', 'active'])
+  })
+
+  it('supersedes every turn once a newer user message follows them', () => {
+    expect(
+      turns(false, [
+        ...firstTurn,
+        msg('u2', 'user', 4_000, 4),
+        msg('a2', 'agent', 6_000, 6),
+        msg('u3', 'user', 7_000, 7)
+      ])
+    ).toEqual(['superseded', 'superseded'])
+  })
+})

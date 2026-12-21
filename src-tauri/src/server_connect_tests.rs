@@ -149,3 +149,35 @@ async fn waiter_timeout_keeps_a_replacement_pending_request() {
     assert_eq!(code, ExitCode::from(1));
     assert_eq!(PendingHeadlessRequest::load(dir.path()), Some(replacement));
 }
+
+fn linked_status(link_lost: bool) -> ConnectLinkStatus {
+    ConnectLinkStatus {
+        linked: true,
+        connect_url: "https://connect.example".into(),
+        host_id: "host-1".into(),
+        display_name: "Cloud VPS".into(),
+        e2ee_only: false,
+        workspace_root: "/srv".into(),
+        relay_connected: false,
+        github_user_id: Some(7),
+        github_login: Some("octo".into()),
+        managed_hostname: None,
+        plan: None,
+        max_hosts: None,
+        active_hosts: None,
+        last_error: None,
+        link_lost,
+    }
+}
+
+#[test]
+fn status_text_says_a_lost_link_is_lost_and_how_to_relink() {
+    assert_eq!(
+        status_text(&linked_status(true)),
+        "Link lost: Troupe Connect (https://connect.example) no longer has this computer linked\n  Computer: Cloud VPS (host-1)\n  Workspace: /srv\n  Run `troupe-server connect` to link it again, or turn Share this computer off and on in Settings -> Remote access."
+    );
+    assert_eq!(
+        status_text(&linked_status(false)),
+        "Linked to Troupe Connect (https://connect.example)\n  Account: @octo\n  Computer: Cloud VPS (host-1)\n  Workspace: /srv"
+    );
+}

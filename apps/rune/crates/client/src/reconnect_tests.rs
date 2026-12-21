@@ -747,3 +747,47 @@ fn each_authenticate_reads_the_host_local_credential_again() {
     );
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }
+
+/// The types of the frames sent since `from`.
+fn sent_types(host: &Host, from: usize) -> Vec<String> {
+    host.sent[from..].iter().map(|f| f["type"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+#[test]
+fn a_hidden_page_keeps_the_background_ceiling_after_every_frame_it_sends() {
+    let mut host = Host::new();
+    host.connect();
+
+    let mark = host.sent.len();
+    host.command(Command::Visibility { hidden: true });
+    assert_eq!(sent_types(&host, mark), ["background"]);
+    assert_eq!(host.sent.last().unwrap(), &json!({ "type": "background" }));
+
+    // The keepalive ping is a normal frame, which ends the host's background ceiling.
+    host.now = 20.0;
+    host.frame(json!({ "type": "heartbeat" }));
+    host.now = crate::link::PING_EVERY_S + 0.5;
+    let mark = host.sent.len();
+    host.step(Event::Tick);
+    assert_eq!(sent_types(&host, mark), ["ping", "background"]);
+
+    let mark = host.sent.len();
+    host.command(Command::Call {
+        call: 1,
+        kind: troupe_protocol::ws::WsRequestType::ListPersistedSessions,
+        payload: json!({}),
+        ledgered: false,
+    });
+    assert_eq!(sent_types(&host, mark), ["list_persisted_sessions", "background"]);
+
+    let mark = host.sent.len();
+    host.command(Command::Visibility { hidden: false });
+    assert_eq!(sent_types(&host, mark), ["foreground", "ping"]);
+
+    host.now = 50.0;
+    host.frame(json!({ "type": "heartbeat" }));
+    host.now = 2.0 * crate::link::PING_EVERY_S + 1.0;
+    let mark = host.sent.len();
+    host.step(Event::Tick);
+    assert_eq!(sent_types(&host, mark), ["ping"]);
+}

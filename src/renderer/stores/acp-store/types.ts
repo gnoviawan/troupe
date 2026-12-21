@@ -64,7 +64,8 @@ import type {
   ToolCallEvent,
   ToolCallUpdateEvent,
   UsageUpdateEvent,
-  UserPromptEvent
+  UserPromptEvent,
+  UserSteerEvent
 } from '@/lib/acp-api'
 import type { AgentSwitchRecord, SessionIndexEntry } from '@/lib/acp-history-persistence'
 import type { StoredMcpServer } from '@/lib/acp-mcp-persistence'
@@ -172,6 +173,11 @@ export interface ChatMessage {
    * device that loads it.
    */
   readOnlyGuard?: string
+  /**
+   * Input the agent took into its running turn (`user_steer`). Renders as a
+   * user bubble marked "Steered"; it does not open a turn on the host.
+   */
+  steered?: boolean
   /**
    * Structured host wake payload recorded in the prompt block's ACP `_meta`.
    * Its presence means this user-role row is a sub-agent update event, not a
@@ -1163,6 +1169,7 @@ export interface AcpState {
   _onAgentSpawned: (e: AgentSpawnedEvent) => void
   _onSessionCreated: (e: SessionCreatedEvent) => void
   _onUserPrompt: (e: UserPromptEvent, eventSeq?: number) => void
+  _onUserSteer: (e: UserSteerEvent, eventSeq?: number) => void
   _onMessageChunk: (e: MessageChunkEvent, eventSeq?: number) => void
   _onToolCall: (e: ToolCallEvent, eventSeq?: number) => void
   _onToolCallUpdate: (e: ToolCallUpdateEvent, eventSeq?: number) => void

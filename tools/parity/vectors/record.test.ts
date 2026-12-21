@@ -260,6 +260,7 @@ const { accountsRecorder, accountsScenarios } = await import('./stores/accounts'
 const { browserSessionRecorder, browserSessionScenarios } = await import('./stores/browser-session')
 const { browserControlRecorder, browserControlScenarios } = await import('./stores/browser-control')
 const { selectorRecorder, selectorScenarios } = await import('./stores/selector')
+const { sidebarLayoutRecorder, sidebarLayoutScenarios } = await import('./stores/sidebar-layout')
 const {
   automationDraftRecorder,
   automationDraftScenarios,
@@ -306,7 +307,8 @@ const STORES: Array<[StoreRecorder, Scenario[]]> = [
   [accountsRecorder, accountsScenarios],
   [browserSessionRecorder, browserSessionScenarios],
   [browserControlRecorder, browserControlScenarios],
-  [selectorRecorder, selectorScenarios]
+  [selectorRecorder, selectorScenarios],
+  [sidebarLayoutRecorder, sidebarLayoutScenarios]
 ]
 
 const write = process.env.RECORD_VECTORS === '1'

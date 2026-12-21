@@ -127,6 +127,7 @@ import {
 } from '@/lib/agents/supported-acp-agents'
 import { dialogApi, persistenceApi } from '@/lib/api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { requestLaunchFocus } from '@/lib/composer/launch-focus'
 import { fileMentionBlocks } from '@/lib/composer/retry-wire'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { mergeRecoveredPrompt, onRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
@@ -988,6 +989,11 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
     const defaultAgent = isTauriContext()
       ? pickDefaultSupportedAgent(supportedAgents)
       : pickDefaultConfiguredAgent(supportedAgents, new Set(acpConfigs.map((config) => config.id)))
+    // Without a configured default, fall back to a launchable entry: the first
+    // catalog entry can be binary-only (install-required), which disables
+    // the composer.
+    const fallbackAgent =
+      supportedAgents.find((entry) => entry.status === 'ready') ?? supportedAgents[0]
     void (async () => {
       try {
         const savedId = await readLastSelectedAgentId()
@@ -1023,13 +1029,13 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           holdLastSelectedAgentId(savedId)
           return
         }
-        const next = (restoredOk ? restored : null) ?? defaultAgent ?? supportedAgents[0]
+        const next = (restoredOk ? restored : null) ?? defaultAgent ?? fallbackAgent
         if (next) {
           setSelectedConfigId(next.configId)
           rememberLastSelectedAgent(next.configId)
         }
       } catch {
-        const next = defaultAgent ?? supportedAgents[0]
+        const next = defaultAgent ?? fallbackAgent
         if (next) setSelectedConfigId(next.configId)
       }
     })()
@@ -1578,7 +1584,10 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
           configOptions: configOptionsSnapshot,
           initialUserBlocks: syncBlocks.length > 0 ? syncBlocks : undefined
         },
-        onOpened: resetComposer,
+        onOpened: (placeholderId) => {
+          requestLaunchFocus(placeholderId)
+          resetComposer()
+        },
         onWorktreeCreating: (creating) => {
           if (isCurrentLaunch()) setWorktreeCreating(creating)
         },
@@ -1616,6 +1625,7 @@ export function AgentLauncher({ target, className }: AgentLauncherProps): React.
 
     const seededOptimistic = syncBlocks.length > 0
     if (seededOptimistic) useAcpStore.getState().seedLaunchUserMessage(claimedId, syncBlocks)
+    requestLaunchFocus(claimedId)
     useWorkspaceStore.getState().addAgentChatTab(claimedId, paneSnapshot)
     resetComposer()
 

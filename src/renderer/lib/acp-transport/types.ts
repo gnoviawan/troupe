@@ -27,6 +27,7 @@ import type {
 import type {
   DeviceAccess,
   DevicePublic,
+  DevicesForgetReply,
   DevicesListReply,
   DevicesRejectReply,
   DevicesRequestChangesReply,
@@ -36,7 +37,8 @@ import type {
   PushSubscribePayload,
   PushSubscribeReply,
   PushUnsubscribePayload,
-  PushUnsubscribeReply
+  PushUnsubscribeReply,
+  SteerPromptReply
 } from '@shared/types/generated/protocol'
 import type {
   McpCatalogIconPayload,
@@ -739,6 +741,19 @@ export interface AcpTransport {
   ): Promise<PromptDispatchResult>
   cancelPrompt(agentId: AgentId, sessionId: SessionId): Promise<void>
   /**
+   * Send `content` into the session's running turn (`_session/steering`).
+   * `injected`: the agent took it and the host records a `user_steer` event.
+   * `promptRequired`: no turn was running; send it as a prompt instead.
+   * Rejects with `unsupported` for an agent without steering.
+   */
+  steerPrompt(
+    agentId: AgentId,
+    sessionId: SessionId,
+    content: ContentBlock[],
+    steerId: string,
+    options?: CommandCallOptions
+  ): Promise<SteerPromptReply>
+  /**
    * Stop one subagent of chat `rootSessionId`. Rejects with `not_found` (no
    * such agent or subagent) or `unsupported` (the agent offers no stop for it).
    */
@@ -829,6 +844,10 @@ export interface AcpTransport {
   ): Promise<DevicePublic>
   rejectDevice?(deviceId: string): Promise<DevicesRejectReply>
   revokeDevice?(deviceId: string): Promise<DevicesRevokeReply>
+  /** `devices.restore`: undo a removal; the device comes back view-only. */
+  restoreDevice?(deviceId: string): Promise<DevicePublic>
+  /** `devices.forget`: delete a removed or rejected device's record. */
+  forgetDevice?(deviceId: string): Promise<DevicesForgetReply>
   /** `devices.set_access`: change an approved device's access. */
   setDeviceAccess?(deviceId: string, access: DeviceAccess): Promise<DevicePublic>
   /**

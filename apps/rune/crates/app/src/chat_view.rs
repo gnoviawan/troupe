@@ -58,6 +58,7 @@ pub(crate) fn lenses() -> Lenses<State> {
         has_selection: |s: &State, session_id| s.session.chat.selection.held.as_ref().is_some_and(|h| h.session == session_id && !h.dragging && !h.cleared && s.selection_visible(h)),
         save_selection: |s: &mut State, tx| s.save_selection_note_written(tx),
         exit_select: |s: &mut State| s.close(crate::chat_select::MESSAGE_SELECT),
+        chat_scope: |s: &State, session_id| s.chat_scope(session_id),
     }
 }
 
@@ -542,7 +543,7 @@ impl State {
     /// [`ui::composer::retry_wire_blocks`].
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
         let messages = self.session.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m))?;
+        let last = messages.iter().rev().find(|m| model::acp::queries::opens_turn(m))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())
@@ -591,7 +592,7 @@ impl State {
             .acp
             .messages
             .get(session_id)
-            .and_then(|messages| messages.iter().rev().find(|m| model::acp::subagent_update::is_user_turn(m)))
+            .and_then(|messages| messages.iter().rev().find(|m| model::acp::queries::opens_turn(m)))
             .map(model::acp::queries::wire_skills)
             .unwrap_or_default();
         let skills = [kept.clone(), self.skill_paths(&crate::composer::Host::Chat(session_id.to_owned()))].concat();
@@ -616,7 +617,7 @@ impl State {
         self.acp_step(model::acp::Event::SendPromptBlocks(session_id.to_owned(), wire, Some(model::acp::prompt::SendOptions { display_blocks: Some(display) })));
         // The new bubble shows pathless chips: it keeps the restored paths for the next Retry.
         let last = self.session.chat.acp.messages.get_mut(session_id).and_then(|messages| {
-            messages.iter_mut().rev().find(|m| model::acp::subagent_update::is_user_turn(m))
+            messages.iter_mut().rev().find(|m| model::acp::queries::opens_turn(m))
         });
         if let (false, Some(last)) = (kept.is_empty(), last) {
             model::acp::turn::carry_wire_skills(last, kept);
@@ -905,7 +906,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.session.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
     crate::chat_diagrams::layer(s, t, layer);
-    crate::chat_lightbox::layer(s, t, layer);
+    crate::chat_lightbox::layer(s, t, phone, layer);
     table_download_menu(s, t, layer);
     mermaid_download_menu(s, t, layer);
     link_confirm(s, t, layer);

@@ -94,7 +94,7 @@ pub(crate) enum Held {
 }
 
 impl Held {
-    fn is_bare_health(&self) -> bool {
+    pub(crate) fn is_bare_health(&self) -> bool {
         match self {
             Held::Request(_, tag) | Held::Stream(_, tag) => bare_health(tag),
             Held::Media(_) | Held::WebImage(_) => false,
@@ -373,6 +373,8 @@ impl PlaintextGate {
 /// order of operations is written once.
 pub(crate) trait GatedHost {
     fn gate(&mut self) -> &mut PlaintextGate;
+    /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
+    fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait;
     fn send_request(&mut self, request: HttpRequest, tag: Fetch);
     fn send_stream(&mut self, request: HttpRequest, tag: Fetch);
     fn send_media(&mut self, path: String);
@@ -388,6 +390,9 @@ pub(crate) trait GatedHost {
 
 /// Send, hold or refuse one request.
 pub(crate) fn admit<H: GatedHost>(host: &mut H, held: Held) {
+    let Some(held) = host.session_wait().hold(held) else {
+        return;
+    };
     match host.gate().admit(held) {
         Admit::Send(Held::Request(request, tag)) => host.send_request(request, tag),
         Admit::Send(Held::Stream(request, tag)) => host.send_stream(request, tag),

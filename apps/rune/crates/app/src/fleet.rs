@@ -169,6 +169,13 @@ impl State {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn start_saved_hosts(&mut self, local_host_id: Option<String>) {
+        self.troupe_connect.orig_local_host_id = local_host_id;
+        self.load_background_sync();
+        self.connect_saved_hosts();
+    }
+
     /// Connects every saved computer that is not archived, shown or parked yet,
     /// parked, so its projects and chats load without it being shown.
     #[cfg(not(target_arch = "wasm32"))]
@@ -176,15 +183,12 @@ impl State {
         // A desktop's saved hosts can hold its own record, saved when it signed in
         // to itself. It is This computer, not a second one.
         let this = self.this_desktop_host_id();
-        let ids: Vec<String> = self
-            .remote_hosts
-            .hosts()
-            .into_iter()
-            .filter(|host| !host.archived && Some(&host.id) != this.as_ref())
-            .map(|host| host.id)
-            .collect();
-        for id in ids {
-            self.connect_parked(&id);
+        for host in self.remote_hosts.hosts().into_iter().filter(|host| !host.archived) {
+            if Some(&host.id) == this.as_ref() {
+                log::info!("[fleet] skipping this computer's saved remote entry at startup");
+                continue;
+            }
+            self.connect_parked(&host.id);
         }
     }
 

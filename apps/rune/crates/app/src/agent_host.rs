@@ -22,8 +22,13 @@ impl State {
                 WsRequestType::SpawnAgent,
                 json!({ "config": config, "projectId": project_id, "sessionId": session_id }),
             ),
-            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, .. } => {
+            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, session_kind, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "cwd": cwd, "mcpServers": mcp_servers, "ephemeral": ephemeral });
+                // A quick chat's agent switch: the host keeps the chat's folder (`cwd`), or
+                // mints one when it is empty.
+                if session_kind.as_deref() == Some("quick") {
+                    payload["kind"] = json!("quick");
+                }
                 if *promotable {
                     payload["promotable"] = json!(true);
                 }

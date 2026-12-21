@@ -21,9 +21,11 @@
 //! when the project is archived/removed/unresolvable (checked on a 1 s tick
 //! against the registry, so every registry mutation path is covered).
 //!
-//! Robustness: a watcher error is logged and retried after a backoff — a
-//! transient inotify exhaustion must not silently kill change events for the
-//! rest of the subscription. A moved project root re-arms at the new root.
+//! Robustness: a watcher error is retried after a backoff — a transient
+//! inotify exhaustion must not silently kill change events for the rest of
+//! the subscription. The backoff is kept per project across watcher runs, so a
+//! reconnecting client does not restart it, and it is logged once per state
+//! change. A moved project root re-arms at the new root.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -34,7 +36,7 @@ use std::time::Duration;
 use notify::{recommended_watcher, RecursiveMode, Result as NotifyResult, Watcher};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::web::project_registry::ProjectRegistry;
 use crate::web::watch::{WatchHub, WatchKind};
@@ -50,6 +52,11 @@ const BATCH_WINDOW: Duration = Duration::from_millis(200);
 /// away). Doubles up to the cap on consecutive failures.
 const RETRY_BASE: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Backoff after the OS file watch limit. Each attempt walks the whole tree
+/// and briefly takes every free watch on the host, so it backs off further.
+const LIMIT_RETRY_BASE: Duration = Duration::from_secs(5);
+const LIMIT_RETRY_MAX: Duration = Duration::from_secs(10 * 60);
 
 /// How often a running or backing-off watch re-resolves its project in the
 /// registry, so archive/remove/path changes take effect within a second.
@@ -154,12 +161,106 @@ struct ProjectWatch {
 
 type WatchMap = Arc<Mutex<HashMap<String, ProjectWatch>>>;
 
+/// Why arming a watcher failed. The kinds back off and log separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailureKind {
+    /// The OS file watch limit (inotify `max_user_watches`) was reached.
+    WatchLimit,
+    Other,
+}
+
+impl FailureKind {
+    fn of(error: &notify::Error) -> Self {
+        if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
+            Self::WatchLimit
+        } else {
+            Self::Other
+        }
+    }
+
+    fn base(self) -> Duration {
+        match self {
+            Self::WatchLimit => LIMIT_RETRY_BASE,
+            Self::Other => RETRY_BASE,
+        }
+    }
+
+    fn cap(self) -> Duration {
+        match self {
+            Self::WatchLimit => LIMIT_RETRY_MAX,
+            Self::Other => RETRY_MAX,
+        }
+    }
+}
+
+/// One failed arming attempt, as the retry book sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RetryStep {
+    /// Wait this long before the next attempt.
+    delay: Duration,
+    /// The failure state changed (first failure or another kind): log it.
+    changed: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ProjectRetry {
+    kind: FailureKind,
+    delay: Duration,
+    not_before: tokio::time::Instant,
+}
+
+/// Per-project retry state, kept across watcher runs: a client that
+/// reconnects re-arms the watch, and must not restart the backoff.
+#[derive(Default)]
+struct RetryBook {
+    projects: Mutex<HashMap<String, ProjectRetry>>,
+}
+
+impl RetryBook {
+    /// Record a failure: the same kind doubles the delay up to its cap, a new
+    /// kind starts at its base. A state idle for longer than the cap (nobody
+    /// watched the project meanwhile) starts over, and is logged again.
+    fn failed(&self, project_id: &str, kind: FailureKind) -> RetryStep {
+        let now = tokio::time::Instant::now();
+        let mut projects = self.projects.lock();
+        let previous = projects.get(project_id).copied();
+        let (delay, changed) = match previous {
+            Some(p) if p.kind == kind && now.saturating_duration_since(p.not_before) < kind.cap() => {
+                (std::cmp::min(p.delay * 2, kind.cap()), false)
+            }
+            _ => (kind.base(), true),
+        };
+        projects.insert(
+            project_id.to_string(),
+            ProjectRetry {
+                kind,
+                delay,
+                not_before: now + delay,
+            },
+        );
+        RetryStep { delay, changed }
+    }
+
+    /// The rest of the current backoff, when a new run must still wait.
+    fn remaining(&self, project_id: &str) -> Option<Duration> {
+        let not_before = self.projects.lock().get(project_id)?.not_before;
+        let left = not_before.saturating_duration_since(tokio::time::Instant::now());
+        (!left.is_zero()).then_some(left)
+    }
+
+    /// Forget the project's failures. Returns the kind it was failing with.
+    fn clear(&self, project_id: &str) -> Option<FailureKind> {
+        self.projects.lock().remove(project_id).map(|p| p.kind)
+    }
+}
+
 /// Refcounted per-`projectId` watch manager. Owned by the relay sink so every
 /// WS handler and the per-connection cleanup reach it through `relay`.
 #[derive(Default)]
 pub struct FsWatchHub {
     watches: WatchMap,
     next_generation: AtomicU64,
+    retries: Arc<RetryBook>,
 }
 
 impl FsWatchHub {
@@ -216,6 +317,7 @@ impl FsWatchHub {
             Arc::clone(registry),
             Arc::clone(hub),
             Arc::clone(&self.watches),
+            Arc::clone(&self.retries),
             cancel,
             armed_tx,
         ));
@@ -271,6 +373,9 @@ impl FsWatchHub {
             return 0;
         };
         watch.cancel.cancel();
+        // The cancelled run ends as Stopped and never clears its book; a
+        // re-added project must not wait out the old root's backoff.
+        self.retries.clear(project_id);
         info!(
             project_id,
             subscribers = watch.subscribers.len(),
@@ -362,23 +467,35 @@ enum WatchOutcome {
     /// The project was archived/removed/unresolvable — drop the watch.
     ProjectGone,
     /// The watcher errored — backoff and retry.
-    Failed,
+    Failed(FailureKind, String),
 }
 
 /// Own one project's watcher lifecycle: arm, re-arm on a moved root, retry
 /// with backoff on failure, and end (removing this generation's entry) when
 /// the project disappears.
+#[allow(clippy::too_many_arguments)]
 async fn run_project_watch(
     project_id: String,
     generation: u64,
     registry: Arc<ProjectRegistry>,
     hub: Arc<WatchHub>,
     watches: WatchMap,
+    retries: Arc<RetryBook>,
     cancel: CancellationToken,
     armed: tokio::sync::watch::Sender<bool>,
 ) {
-    let mut retry_delay = RETRY_BASE;
     while let Some(root) = registry.canonical_root(&project_id) {
+        if let Some(wait) = retries.remaining(&project_id) {
+            match backoff(&project_id, &root, wait, &registry, &cancel).await {
+                BackoffOutcome::Stopped => return,
+                BackoffOutcome::ProjectGone => break,
+                BackoffOutcome::RootChanged => {
+                    retries.clear(&project_id);
+                    continue;
+                }
+                BackoffOutcome::Elapsed => {}
+            }
+        }
         let outcome = watch_root(
             &project_id,
             generation,
@@ -386,6 +503,7 @@ async fn run_project_watch(
             &registry,
             &hub,
             &watches,
+            &retries,
             &cancel,
             &armed,
         )
@@ -395,27 +513,32 @@ async fn run_project_watch(
             WatchOutcome::Stopped => return,
             WatchOutcome::ProjectGone => break,
             WatchOutcome::RootChanged => {
-                retry_delay = RETRY_BASE;
+                retries.clear(&project_id);
                 info!(project_id = %project_id, "[fs-watch] project root changed; re-arming watcher");
             }
-            WatchOutcome::Failed => {
-                warn!(
-                    project_id = %project_id,
-                    "[fs-watch] watcher failed; retrying in {:?}", retry_delay
-                );
-                match backoff(&project_id, &root, retry_delay, &registry, &cancel).await {
-                    BackoffOutcome::Stopped => return,
-                    BackoffOutcome::ProjectGone => break,
-                    BackoffOutcome::RootChanged => {
-                        retry_delay = RETRY_BASE;
-                        continue;
-                    }
-                    BackoffOutcome::Elapsed => {}
+            WatchOutcome::Failed(kind, error) => {
+                // A run cancelled while the arming walk blocked is superseded.
+                if cancel.is_cancelled() {
+                    return;
                 }
-                retry_delay = std::cmp::min(retry_delay * 2, RETRY_MAX);
+                let step = retries.failed(&project_id, kind);
+                if step.changed {
+                    warn!(
+                        project_id = %project_id,
+                        "[fs-watch] {error}; retrying with backoff from {:?} up to {:?}, logged again only when this changes",
+                        step.delay,
+                        kind.cap()
+                    );
+                } else {
+                    debug!(
+                        project_id = %project_id,
+                        "[fs-watch] {error}; retrying in {:?}", step.delay
+                    );
+                }
             }
         }
     }
+    retries.clear(&project_id);
     let mut guard = watches.lock();
     if guard
         .get(&project_id)
@@ -493,16 +616,15 @@ async fn watch_root(
     registry: &Arc<ProjectRegistry>,
     hub: &WatchHub,
     watches: &WatchMap,
+    retries: &RetryBook,
     cancel: &CancellationToken,
     armed: &tokio::sync::watch::Sender<bool>,
 ) -> WatchOutcome {
     if !root.is_dir() {
-        warn!(
-            project_id,
-            "[fs-watch] project root is not a directory: {}",
-            root.display()
+        return WatchOutcome::Failed(
+            FailureKind::Other,
+            format!("project root is not a directory: {}", root.display()),
         );
-        return WatchOutcome::Failed;
     }
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<PathBuf>(256);
@@ -524,18 +646,28 @@ async fn watch_root(
     }) {
         Ok(watcher) => watcher,
         Err(error) => {
-            warn!(project_id, "[fs-watch] failed to create watcher: {error}");
-            return WatchOutcome::Failed;
+            return WatchOutcome::Failed(
+                FailureKind::of(&error),
+                format!("failed to create watcher: {error}"),
+            );
         }
     };
 
     if let Err(error) = watcher.watch(&root, RecursiveMode::Recursive) {
-        warn!(
-            project_id,
-            "[fs-watch] failed to watch {}: {error}",
-            root.display()
+        return WatchOutcome::Failed(
+            FailureKind::of(&error),
+            format!("failed to watch {}: {error}", root.display()),
         );
-        return WatchOutcome::Failed;
+    }
+    // A superseded run must not clear the book the newer run is backing off on.
+    if cancel.is_cancelled() {
+        return WatchOutcome::Stopped;
+    }
+    if let Some(kind) = retries.clear(project_id) {
+        info!(
+            project_id,
+            "[fs-watch] watcher armed again after {kind:?} failures"
+        );
     }
     info!(
         project_id,
@@ -557,7 +689,7 @@ async fn watch_root(
             maybe_path = event_rx.recv() => {
                 let Some(path) = maybe_path else {
                     // Sender dropped — only possible on watcher thread exit.
-                    return WatchOutcome::Failed;
+                    return WatchOutcome::Failed(FailureKind::Other, "watcher thread exited".into());
                 };
                 // Debounce: drain the burst for BATCH_WINDOW, then send one
                 // frame with every distinct reportable path.
@@ -570,7 +702,9 @@ async fn watch_root(
                     }
                     match tokio::time::timeout(wait, event_rx.recv()).await {
                         Ok(Some(path)) => pending.push(path),
-                        Ok(None) => return WatchOutcome::Failed,
+                        Ok(None) => {
+                            return WatchOutcome::Failed(FailureKind::Other, "watcher thread exited".into());
+                        }
                         Err(_) => break, // deadline
                     }
                 }

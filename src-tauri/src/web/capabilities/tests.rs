@@ -280,6 +280,7 @@ fn view_only_may_read_but_not_mutate() {
         "list_antigravity_accounts",
         "list_antigravity_usage",
         "subagent_settings_get",
+        "get_chat_mcp_servers",
         "store_read",
         "mark_chat_read",
     ] {
@@ -312,6 +313,7 @@ fn view_only_may_read_but_not_mutate() {
         "remove_project",
         "set_default_project",
         "subagent_settings_set",
+        "set_chat_mcp_servers",
         "set_default_claude_account",
         "set_project_claude_account",
         "set_chat_claude_account",

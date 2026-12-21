@@ -33,10 +33,6 @@ pub type Streamed = (Fetch, Value);
 /// A media file's path and its raw bytes (`GET /fs/raw`).
 pub type MediaFetched = (String, Result<Vec<u8>, HttpError>);
 
-pub(crate) fn raw_path(path: &str) -> String {
-    format!("/fs/raw?path={}", ui::composer::encode_query(path))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::collections::VecDeque;
@@ -121,6 +117,8 @@ mod imp {
         refused: (Sender<Refused>, Receiver<Refused>),
         /// Whether the `/ws` link is signed in.
         link_live: bool,
+        /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
+        session_wait: crate::host_session_wait::SessionWait,
     }
 
     impl Host {
@@ -226,6 +224,7 @@ mod imp {
                 lock(&(previews.0)).closed = true;
             }
             log::info!("[app] connecting to {url}");
+            let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
             Host {
                 commands,
                 outputs,
@@ -241,6 +240,7 @@ mod imp {
                 socket: Default::default(),
                 refused: mpsc::channel(),
                 link_live: false,
+                session_wait,
             }
         }
 
@@ -274,6 +274,7 @@ mod imp {
                 socket: Default::default(),
                 refused: mpsc::channel(),
                 link_live: false,
+                session_wait: Default::default(),
             }
         }
 
@@ -393,9 +394,15 @@ mod imp {
             }
         }
 
-        pub fn drain(&mut self, _now: f64) -> Vec<ws::Output> {
+        /// When requests held for the `/ws` sign-in go regardless (`host_session_wait`).
+        pub fn session_wait_due(&mut self, now: f64) -> Option<f64> {
+            self.session_wait.due(now)
+        }
+
+        pub fn drain(&mut self, now: f64) -> Vec<ws::Output> {
             let outputs: Vec<ws::Output> = self.outputs.try_iter().collect();
             crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
+            crate::host_session_wait::follow(self, &outputs, now);
             // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
             let (outputs, replies) = self.socket.intercept(outputs);
             for frame in replies.streamed {
@@ -407,6 +414,9 @@ mod imp {
             for media in replies.media {
                 let _ = self.media.0.send(media);
             }
+            for (call, payload) in replies.calls {
+                crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
+            }
             outputs
         }
     }
@@ -414,6 +424,9 @@ mod imp {
     impl crate::host_plaintext::GatedHost for Host {
         fn gate(&mut self) -> &mut crate::host_plaintext::PlaintextGate {
             &mut self.plaintext
+        }
+        fn session_wait(&mut self) -> &mut crate::host_session_wait::SessionWait {
+            &mut self.session_wait
         }
         fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
             if !self.live {
@@ -526,7 +539,9 @@ mod imp {
             let spawned = thread::Builder::new()
                 .name("troupe-media".into())
                 .spawn(move || {
-                    let result = client::native::http_get_bytes_with(&config, &raw_path(&path), &extra);
+                    let (path, result) = client::session::block_on(crate::media_read::read_windows(path, |window| {
+                        std::future::ready(client::native::http_get_window_with(&config, &window, &extra))
+                    }));
                     let held_path = path.clone();
                     crate::host_session_backstop::route(
                         &config,

@@ -49,20 +49,35 @@ pub enum ParentTurn {
 }
 
 /// `activityParentTurn` for the activity row at `at`: `Active` while its turn runs, `Ended` for
-/// the latest turn (no user message after it), else `Superseded`.
-pub fn parent_turn(rows: &[Row], at: usize) -> ParentTurn {
+/// the latest turn (no user message after it), else `Superseded`. A steered message joins the
+/// running turn rather than opening one: it splits the turn's activity into rows, and every row
+/// of that turn stands where its latest row does.
+pub fn parent_turn(rows: &[Row], messages: &[ChatMessage], at: usize) -> ParentTurn {
     let Some(RowKind::Activity(group)) = rows.get(at).map(|r| &r.kind) else { return ParentTurn::Superseded };
     if group.active {
         return ParentTurn::Active;
     }
+    // Whether the latest row of this turn (one after a steer) still runs.
+    let mut latest_active = None;
     for (n, row) in rows.iter().enumerate().rev() {
-        match row.kind {
-            RowKind::Activity(_) => return if n == at { ParentTurn::Ended } else { ParentTurn::Superseded },
-            RowKind::User(_) => return ParentTurn::Superseded,
-            _ => {}
+        match &row.kind {
+            RowKind::Activity(_) if n == at => {
+                return if latest_active == Some(true) { ParentTurn::Active } else { ParentTurn::Ended };
+            }
+            RowKind::Activity(a) => {
+                latest_active.get_or_insert(a.active);
+            }
+            RowKind::User(i) if messages.get(*i).is_some_and(is_steered) => {}
+            // A switch or worktree row flushes the turn like a user message.
+            RowKind::User(_) | RowKind::Switch(_) | RowKind::Worktree => return ParentTurn::Superseded,
+            RowKind::Reply { .. } => {}
         }
     }
     ParentTurn::Superseded
+}
+
+fn is_steered(message: &ChatMessage) -> bool {
+    message.rest.get("steered").and_then(Value::as_bool) == Some(true)
 }
 
 /// Each subagent dispatch in `rows`: its index in the session's tool calls, its parent turn
@@ -266,7 +281,7 @@ pub fn rows(messages: &[ChatMessage], tools: &[Object], switches: &[Value], acti
     }
     let mut out = Grouper { messages, tools, switches, out: Vec::new() }.group(items, active_turn);
     for n in 0..out.len() {
-        let turn = parent_turn(&out, n);
+        let turn = parent_turn(&out, messages, n);
         if let RowKind::Activity(a) = &mut out[n].kind {
             a.parent_turn = turn;
         }

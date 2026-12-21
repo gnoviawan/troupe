@@ -89,6 +89,7 @@ import { usePreventNativeContextMenu } from './hooks/use-prevent-native-context-
 import { useProjectRegistry } from './hooks/use-project-registry'
 import { usePushDeepLink } from './hooks/use-push-deep-link'
 import { useShellLayoutHydration } from './hooks/use-shell-layout-hydration'
+import { useSidebarLayoutSync } from './hooks/use-sidebar-layout-sync'
 import { useSmoothWheelScroll } from './hooks/use-smooth-wheel-scroll'
 import { useTranslucentRailSync } from './hooks/use-translucent-rail'
 import { useTroupeConnectBoot } from './hooks/use-troupe-connect-boot'
@@ -189,6 +190,7 @@ function AppEffects(): null {
   useTranslucentRailSync()
   useKeyboardShortcutsLoader()
   useProjectRegistry()
+  useSidebarLayoutSync()
   useShellLayoutHydration()
   useMenuUpdaterListener()
   useUpdateCheck()

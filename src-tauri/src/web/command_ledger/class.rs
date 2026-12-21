@@ -106,9 +106,24 @@ impl CommandClass {
 pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("send_prompt", CommandClass::command(Replay::Entity)),
     ("cancel_prompt", CommandClass::idempotent()),
+    // A resend of the same commandId must not inject the input twice.
+    ("steer_prompt", CommandClass::command(Replay::Payload)),
     ("stop_subagent", CommandClass::idempotent()),
     ("subagent_settings_get", CommandClass::read()),
     ("subagent_settings_set", CommandClass::idempotent()),
+    ("get_chat_mcp_servers", CommandClass::read()),
+    ("set_chat_mcp_servers", CommandClass::idempotent()),
+    ("crew_list", CommandClass::read()),
+    ("crew_member_upsert", CommandClass::idempotent()),
+    // The first run moves the home folder; a resend of the same commandId
+    // must replay that outcome, not answer `not_found`.
+    ("crew_member_let_go", CommandClass::command(Replay::Payload)),
+    ("crew_group_upsert", CommandClass::idempotent()),
+    ("crew_group_delete", CommandClass::idempotent()),
+    ("crew_set_paused", CommandClass::idempotent()),
+    // Answers the member's one home chat; a repeat finds the chat the first
+    // opened.
+    ("crew_member_open_chat", CommandClass::idempotent()),
     ("set_config_option", CommandClass::idempotent()),
     ("set_mode", CommandClass::idempotent()),
     ("set_model", CommandClass::idempotent()),
@@ -227,6 +242,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
     ("devices.set_access", CommandClass::idempotent()),
+    ("devices.restore", CommandClass::idempotent()),
+    ("devices.forget", CommandClass::idempotent()),
     // The reply carries the comparison code, so not even a receipt keeps it.
     ("devices.request_changes", CommandClass::command(Replay::Never)),
     (

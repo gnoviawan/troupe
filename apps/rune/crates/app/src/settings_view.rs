@@ -60,6 +60,12 @@ pub struct SettingsUi {
     pub shells_default: Option<String>,
     /// The undo toast on screen and what its Undo puts back.
     pub undo: Option<(u64, crate::settings_profiles::Undo)>,
+    /// Change theme closed Settings for the picker: the page to open again when the picker
+    /// closes, the computer Back returns to then, and the computer Settings was editing.
+    pub theme_return: Option<(Option<&'static str>, Option<(String, String)>, String)>,
+    /// A control to focus on the next poll: Change theme once Settings is back, so the
+    /// keyboard does not stay on the app behind it.
+    pub refocus: Option<&'static str>,
 }
 
 /// Which Settings window is open: App Preferences or a project's settings.
@@ -97,7 +103,7 @@ impl State {
         }
     }
 
-    fn window_page(&self, w: Window) -> &'static Page {
+    pub(crate) fn window_page(&self, w: Window) -> &'static Page {
         match w {
             Window::App => self.settings_page(),
             Window::Project => pages::find(&PROJECT_PAGES, self.session.project_ui.page.unwrap_or("general")),
@@ -132,6 +138,45 @@ impl State {
                 self.project_policy_page_opened();
             }
         }
+    }
+
+    /// A rail or strip press on a page: [`Self::pick_page`], and a new page opens at its top.
+    /// Every page shares one scroll viewport, so without this a tall page opened from the
+    /// bottom of another starts scrolled past its heading.
+    pub(crate) fn pick_page_at_top(&mut self, w: Window, id: &'static str, tx: &mut Tx) {
+        let before = self.window_page(w).id;
+        self.pick_page(w, id);
+        if self.window_page(w).id != before {
+            tx.scroll_to_y(crate::settings_search::PAGE_SCROLL, 0.0);
+        }
+    }
+
+    /// Preferences → Change theme. The picker previews on the whole app, so Settings gets out
+    /// of the way, as React's does; unlike React, Settings comes back on the same page when
+    /// the picker closes, whether it applied a theme or was dismissed.
+    pub(crate) fn change_theme_from_settings(&mut self) {
+        let page = self.settings_ui.page;
+        let back = self.fleet.settings_return.clone();
+        let host = self.host_switcher.active_host_id.clone();
+        log::info!("[settings] change theme from {}", page.unwrap_or("preferences"));
+        self.close_settings();
+        self.open_theme_picker();
+        self.settings_ui.theme_return = Some((page, back, host));
+    }
+
+    /// The theme picker closed: Settings opens again where Change theme left it, unless the
+    /// computer shown changed or Settings is already back.
+    pub(crate) fn theme_picker_returned(&mut self) {
+        let Some((page, back, host)) = self.settings_ui.theme_return.take() else {
+            return;
+        };
+        if self.host_switcher.active_host_id != host || self.settings_window().is_some() {
+            log::info!("[settings] theme picker closed; settings stay closed");
+            return;
+        }
+        self.open_settings_here(page);
+        self.fleet.settings_return = back;
+        self.settings_ui.refocus = Some("change-theme");
     }
 
     fn close_window(&mut self, w: Window) {
@@ -233,7 +278,7 @@ impl State {
     pub fn close_settings(&mut self) {
         self.stop_recording();
         self.settings_ui.custom_agent = Default::default();
-        self.remote_access_close_sheet();
+        self.remote_access_left();
         self.device_trust_close_settings();
         self.push_close_settings();
         self.close(crate::settings_agents_custom::ICON_PICKER);
@@ -364,6 +409,8 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         .w_full()
         .gap(1.0)
         .px(12.0)
+        // Room above the first row so its 2 px focus ring is not cut by the scroll area.
+        .pt(2.0)
         .pb(12.0);
     let mut last_group = None;
     let searching = s.settings_searching();
@@ -389,7 +436,7 @@ fn rail(s: &State, t: &'static Tokens, w: Window) -> El {
         nav = nav.child(
             rail_page_row(t, w, id, page.label, page.icon, id == active)
                 .w_full()
-                .on_press(move |s: &mut State| s.pick_page(w, id)),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
     let search = crate::settings_search::field(s, t, false);
@@ -502,7 +549,7 @@ fn phone_bar(s: &State, t: &'static Tokens, w: Window) -> El {
         strip = strip.child(
             rail_page_row(t, w, id, page.label, page.icon, id == active)
                 .h(44.0)
-                .on_press(move |s: &mut State| s.pick_page(w, id)),
+                .on_press(move |s: &mut State, tx: &mut Tx| s.pick_page_at_top(w, id, tx)),
         );
     }
     let mut title = col().key("words").grow(1.0).min_w(0.0).py(8.0).child(text(w.title()).font(sans(14.0, 600.0, 20.0)).color(c.foreground).truncate());
@@ -629,6 +676,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     crate::settings_browser::clear_confirm(s, t, layer);
     crate::device_trust_view::revoke_confirm(s, t, layer);
     crate::device_trust_view::access_confirm(s, t, layer);
+    crate::device_trust_removed::forget_confirm(s, t, layer);
     crate::settings_remote_access_devices_view::add_device_sheet(s, t, phone, layer);
     crate::push_view::move_confirm(s, t, layer);
     ConfirmDialog::new(
@@ -656,3 +704,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, (width, height): (f32, 
     .on_confirm(|s: &mut State| s.reset_all_shortcuts())
     .build(t, layer);
 }
+
+#[cfg(test)]
+#[path = "settings_view_tests.rs"]
+mod tests;

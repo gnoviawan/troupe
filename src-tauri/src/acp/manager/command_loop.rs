@@ -78,6 +78,7 @@ pub(super) async fn run_command_loop(
     if profile.native_subagents {
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
+    log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
@@ -85,11 +86,14 @@ pub(super) async fn run_command_loop(
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
-    let init_outcome =
-        tokio::time::timeout(profile.init_timeout, cx.send_request(init_message).block_task()).await;
+    let init_outcome = tokio::time::timeout(
+        profile.init_timeout,
+        cx.send_request(init_message).block_task(),
+    )
+    .await;
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
-            let response: InitializeResponse = match serde_json::from_value(value) {
+            let mut response: InitializeResponse = match serde_json::from_value(value) {
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
@@ -119,15 +123,21 @@ pub(super) async fn run_command_loop(
             let session_caps = &response.agent_capabilities.session_capabilities;
             let supports_session_close = session_caps.close.is_some();
             let supports_session_list = session_caps.list.is_some();
+            let supports_resume = session_caps.resume.is_some();
+            let steering = super::steer::merge_steering_meta(
+                &mut response.agent_capabilities,
+                response.meta.as_ref(),
+            );
             log::info!(
                 "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
-                 loadSession={} sessionCapabilities.list={} resume={} close={}",
+                 loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
                 response.protocol_version,
                 auth_method_ids,
                 response.agent_capabilities.load_session,
                 supports_session_list,
-                session_caps.resume.is_some(),
+                supports_resume,
                 supports_session_close,
+                steering,
             );
 
             let agent_name = response.agent_info.as_ref().map(|info| info.name.as_str());
@@ -144,7 +154,11 @@ pub(super) async fn run_command_loop(
                 capabilities: response.agent_capabilities,
                 auth_methods,
             }));
-            (supports_session_close, supports_session_list, api_key_shapes)
+            (
+                supports_session_close,
+                supports_session_list,
+                api_key_shapes,
+            )
         }
         Ok(Err(e)) => {
             let _ = init_tx.send(Err(e.to_string()));
@@ -197,6 +211,7 @@ pub(super) async fn run_command_loop(
                 command_id,
                 tool_allowlist,
                 quick_chat_id,
+                home_chat,
                 started_by,
                 reply,
             } => {
@@ -267,19 +282,30 @@ pub(super) async fn run_command_loop(
                             };
                             if !ephemeral {
                                 if let Some(persistence) = req_persistence {
-                                    let registered = match quick_chat_id.clone() {
-                                        Some(chat_id) => {
-                                            persistence
-                                                .register_quick_session(
-                                                    registration.clone(),
-                                                    chat_id,
-                                                )
-                                                .await
-                                        }
-                                        None => {
-                                            persistence.register_session(registration.clone()).await
-                                        }
-                                    };
+                                    let registered =
+                                        match (quick_chat_id.clone(), home_chat.clone()) {
+                                            (Some(chat_id), _) => {
+                                                persistence
+                                                    .register_quick_session(
+                                                        registration.clone(),
+                                                        chat_id,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, Some(home)) => {
+                                                persistence
+                                                    .register_home_session(
+                                                        registration.clone(),
+                                                        home,
+                                                    )
+                                                    .await
+                                            }
+                                            (None, None) => {
+                                                persistence
+                                                    .register_session(registration.clone())
+                                                    .await
+                                            }
+                                        };
                                     if let Err(error) = registered {
                                         let _ = close_cx
                                             .send_request(CloseSessionRequest::new(&session_id))
@@ -449,13 +475,18 @@ pub(super) async fn run_command_loop(
                     // non-fatal (unknown/ephemeral id surfaces SessionNotFound,
                     // logged + skipped). Orchestrated child sessions are
                     // ephemeral and skip durable writer reinstall.
+                    let mut writer_claim = None;
                     if child_origin.is_none() {
                         if let Some(persistence) = &req_persistence {
-                            if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                                log::warn!(
+                            match persistence
+                                .reopen_writer_for(&session_id.0, Some(req_agent_id.0.as_str()))
+                                .await
+                            {
+                                Ok(claim) => writer_claim = Some(claim),
+                                Err(error) => log::warn!(
                                     "[acp] session {} reopen_writer failed: {error} (continuing load)",
                                     crate::logging::redact_session_id(&session_id.0)
-                                );
+                                ),
                             }
                         }
                     }
@@ -484,6 +515,13 @@ pub(super) async fn run_command_loop(
                             "[acp] session {} load rejected: prompt turn active or history import open (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
@@ -570,6 +608,15 @@ pub(super) async fn run_command_loop(
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
+                    if result.is_err() {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_agent_id.0,
+                            writer_claim,
+                        )
+                        .await;
+                    }
                     send_reply(&task_slot, result);
                 });
             }
@@ -586,6 +633,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let req_owner = agent_id.0.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -615,12 +663,17 @@ pub(super) async fn run_command_loop(
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
                     // window below (story 3), never persisted.
+                    let mut writer_claim = None;
                     if let Some(persistence) = &req_persistence {
-                        if let Err(error) = persistence.reopen_writer(&session_id.0).await {
-                            log::warn!(
+                        match persistence
+                            .reopen_writer_for(&session_id.0, Some(req_owner.as_str()))
+                            .await
+                        {
+                            Ok(claim) => writer_claim = Some(claim),
+                            Err(error) => log::warn!(
                                 "[acp] session {} reopen_writer failed: {error} (continuing resume)",
                                 crate::logging::redact_session_id(&session_id.0)
-                            );
+                            ),
                         }
                     }
                     if answer_reopen_of_held_session(
@@ -642,6 +695,13 @@ pub(super) async fn run_command_loop(
                             "[acp] session {} resume rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
                             crate::logging::redact_session_id(&session_id.0)
                         );
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
                         send_reply(
                             &task_slot,
                             Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
@@ -686,6 +746,15 @@ pub(super) async fn run_command_loop(
                         persistence
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
+                    }
+                    if result.is_err() {
+                        release_failed_claim(
+                            req_persistence.as_ref(),
+                            &session_id.0,
+                            &req_owner,
+                            writer_claim,
+                        )
+                        .await;
                     }
                     send_reply(&task_slot, result);
                 });
@@ -745,7 +814,12 @@ pub(super) async fn run_command_loop(
                         // locally and the caller learns the close was not
                         // clean.
                         let (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
+                            close_session_locally(
+                                &req_state,
+                                &req_plan_server,
+                                &req_agent_id,
+                                &session_id.0,
+                            );
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -785,7 +859,12 @@ pub(super) async fn run_command_loop(
                         // host-plan auth only after the agent confirmed the
                         // close.
                         (was_ephemeral, cleared_commands) =
-                            close_session_locally(&req_state, &req_plan_server, &session_id.0);
+                            close_session_locally(
+                                &req_state,
+                                &req_plan_server,
+                                &req_agent_id,
+                                &session_id.0,
+                            );
                     }
                     let mut result = result;
                     if result.is_ok() {
@@ -1275,7 +1354,7 @@ pub(super) async fn run_command_loop(
                             );
                         }
                     }
-                    send_reply(&task_slot, result.map(|_| ()));
+                    send_reply(&task_slot, result.map(|outcome| outcome.promoted));
                 });
             }
 
@@ -1430,10 +1509,16 @@ pub(super) async fn run_command_loop(
                     // A promotable warm-pool session carries the injected plan
                     // server — drop its registration on dispose (no-op for
                     // non-promotable one-shots).
-                    dispose_plan_server.unregister_session(&session_id.0);
+                    dispose_plan_server.unregister_session(&dispose_agent_id.0, &session_id.0);
                     send_reply(&task_slot, Ok(()));
                 });
             }
+
+            AcpCommand::Steer {
+                session_id,
+                content,
+                reply,
+            } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
 
             AcpCommand::CancelPrompt { session_id, reply } => {
                 // Signal the active turn to wind down (bounding its wait) and
@@ -1970,7 +2055,7 @@ pub(super) async fn run_command_loop(
                         {
                             cancel_elicitation(elicitation);
                         }
-                        req_plan_server.unregister_session(&session_id.0);
+                        req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
                     }
                     send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
                 });
@@ -2070,7 +2155,8 @@ pub(super) fn send_reply<T>(slot: &ReplySlot<T>, value: Result<T, String>) {
 }
 
 /// Typed initialize plus the capabilities SDK 1.3 cannot set: Codex gateway
-/// auth, and (verified Claude and Codex adapters) native subagent sessions.
+/// auth, prompt suggestions, and (verified Claude and Codex adapters) native
+/// subagent sessions.
 pub(super) fn initialize_message(
     request: &InitializeRequest,
     native_subagents: bool,
@@ -2079,6 +2165,7 @@ pub(super) fn initialize_message(
     if native_subagents {
         super::native_subagents::advertise_subagents(&mut value);
     }
+    super::prompt_suggestions::advertise_prompt_suggestions(&mut value);
     if let Some(auth) = value
         .get_mut("clientCapabilities")
         .and_then(|caps| caps.get_mut("auth"))

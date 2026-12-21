@@ -21,6 +21,7 @@ import type {
   SessionModeState
 } from '@/lib/acp-api'
 import { registerSessionTempFiles } from '@/lib/attachment-temp-cleanup'
+import { takeLaunchFocus } from '@/lib/composer/launch-focus'
 import type { TermulToolId } from '@/lib/composer/termul-tools'
 import { isComposerOpensOnFocusEnabled } from '@/lib/composer-fold-flag'
 import { cn } from '@/lib/utils'
@@ -71,6 +72,7 @@ import { ComposerAddSheet } from './composer/ComposerAddSheet'
 import { ComposerConnectorsButton, ComposerFootRow, ComposerRaised } from './composer/ComposerFoot'
 import { ComposerHistoryHint } from './composer/ComposerHistoryHint'
 import { ComposerSendButton } from './composer/ComposerSendButton'
+import { ComposerSuggestionHint } from './composer/ComposerSuggestionHint'
 import { blurComposerEditor, insertComposerTrigger } from './composer/insert-composer-trigger'
 import { insertComposerTool } from './composer/insert-pill'
 import {
@@ -96,6 +98,7 @@ import { useComposerDraft } from './use-composer-draft'
 import { useComposerDraftStart } from './use-composer-draft-start'
 import { useComposerMentions } from './use-composer-mentions'
 import { useComposerPromptHistory } from './use-composer-prompt-history'
+import { useComposerPromptSuggestion } from './use-composer-prompt-suggestion'
 import { useComposerSendLock } from './use-composer-send-lock'
 import { useScrollEditorOnOsk } from './use-scroll-editor-on-osk'
 
@@ -174,6 +177,8 @@ interface ChatInputBarProps {
   disabledPlaceholder?: string
   onRemoveQueued?: (queueId: string) => void
   onSendQueuedNow?: (queueId: string) => void
+  /** The agent takes queued prompts into its running turn (Steer keeps it running). */
+  queueSteerJoinsTurn?: boolean
   /** Move a queued prompt to `toIndex`; gives each row a drag handle. */
   onMoveQueued?: (queueId: string, toIndex: number) => void
   /** Drop every queued prompt; gives the queue header a Clear action. */
@@ -238,6 +243,7 @@ export function ChatInputBar({
   disabledPlaceholder = 'Composer unavailable',
   onRemoveQueued,
   onSendQueuedNow,
+  queueSteerJoinsTurn = false,
   onMoveQueued,
   onClearQueued,
   isVisible = true,
@@ -404,6 +410,9 @@ export function ChatInputBar({
   const focusEditorEnd = useCallback(() => {
     editorRef.current?.commands.focus('end', { scrollIntoView: false })
   }, [])
+  // The chat the launcher just started takes focus once, on desktop only: on
+  // the phone it would raise the on-screen keyboard over the first reply.
+  const [launchFocus] = useState(() => !isMobileShell && takeLaunchFocus(session.id))
   const dockedFold = opensOnFocus && !isMobileShell && !startScreen
   const foldEnabled = dockedFold && toolbarMode === 'wide'
   const firstSendMorph = !startScreen && Boolean(morph.frame.layout)
@@ -450,6 +459,29 @@ export function ChatInputBar({
     onRecall: (text) => updateMentionsStable(text, text.length),
     menuOpen: slashOpen || mentionMenuOpen,
     enabled: !disabled && !sending && draftHydrated && !isMobileShell
+  })
+
+  const fillSuggestion = useCallback(
+    (text: string) => {
+      setValue(text)
+      updateMentionsStable(text, text.length)
+      scheduleRestoreCaret(text.length)
+    },
+    [setValue, updateMentionsStable, scheduleRestoreCaret]
+  )
+  const {
+    suggestion,
+    onSuggestionKeyDown,
+    accept: acceptSuggestion
+  } = useComposerPromptSuggestion({
+    session,
+    busy,
+    empty: value.length === 0 && attachments.length === 0,
+    menuOpen: slashOpen || mentionMenuOpen,
+    browsingHistory: historyPosition !== null,
+    enabled: !disabled && !sending && draftHydrated,
+    visible: isVisible,
+    fill: fillSuggestion
   })
 
   const canSend = !disabled && !sending && (value.trim().length > 0 || attachments.length > 0)
@@ -524,6 +556,7 @@ export function ChatInputBar({
       // accessibility baseline (parity with `AgentLauncher`).
       if (onHistoryKeyDown(event) === true) return true
       if (onSlashOrMentionKeyDown(event) === true) return true
+      if (onSuggestionKeyDown(event) === true) return true
       if (event.key === 'Escape' && busy) {
         event.preventDefault()
         onCancel()
@@ -555,7 +588,16 @@ export function ChatInputBar({
       }
       return undefined
     },
-    [onSlashOrMentionKeyDown, onHistoryKeyDown, busy, showStop, onCancel, submit, isMobileShell]
+    [
+      onSlashOrMentionKeyDown,
+      onHistoryKeyDown,
+      onSuggestionKeyDown,
+      busy,
+      showStop,
+      onCancel,
+      submit,
+      isMobileShell
+    ]
   )
 
   // Load externally-seeded text (edit a message, pick a starter prompt), then
@@ -762,6 +804,7 @@ export function ChatInputBar({
                     items={queue}
                     onRemove={onRemoveQueued}
                     onSendNow={onSendQueuedNow}
+                    steerJoinsTurn={queueSteerJoinsTurn}
                     onMove={onMoveQueued}
                     onClear={onClearQueued}
                     onEdit={disabled || sending || !draftHydrated ? undefined : editQueued}
@@ -827,46 +870,61 @@ export function ChatInputBar({
                   the shared model the wire builder + draft persistence +
                   timeline consume (byte-identical wire payload). */}
                     <SkillFilesProvider projectRoot={projectRoot ?? session.cwd}>
-                      <ChatComposerEditor
-                        className="min-w-0 flex-1"
-                        value={value}
-                        onValueChange={handleValueChange}
-                        onCaretChange={mentions.update}
-                        onBeforeEditorKeyDown={handleKeyDown}
-                        enterKeyHint={isMobileShell ? 'enter' : 'send'}
-                        onPasteAttachments={handleComposerPaste}
-                        getSkillPaths={() => skillPathsRef.current}
-                        editorRef={editorRef}
-                        inputRef={composerInputRef}
-                        disabled={disabled || sending}
-                        // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
-                        // opens on focus: up to 6 lines (14px × 1.625 × 6).
-                        minHeight={
-                          isMobileShell
-                            ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
-                            : startScreen
-                              ? CHAT_START_INPUT_MIN_HEIGHT
-                              : 26
-                        }
-                        maxHeight={
-                          isMobileShell
-                            ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
-                            : startScreen
-                              ? CHAT_START_INPUT_MAX_HEIGHT
-                              : dockedFold
-                                ? COMPOSER_FOLD_MAX_HEIGHT
-                                : 78
-                        }
-                        placeholder={
-                          disabled
-                            ? disabledPlaceholder
-                            : hasCommandToken
-                              ? 'Add a message (optional)…'
-                              : isMobileShell
-                                ? COMPOSER_PHONE_PLACEHOLDER
-                                : 'Ask anything… (/ for commands, @ for files and chats)'
-                        }
-                      />
+                      {/* The suggestion draws over the empty editor's first line, in the
+                        placeholder's place; out here its phone button's hit area is not
+                        clipped by the editor's overflow. */}
+                      <div className="relative min-w-0 flex-1">
+                        <ChatComposerEditor
+                          className="min-w-0 flex-1"
+                          value={value}
+                          onValueChange={handleValueChange}
+                          onCaretChange={mentions.update}
+                          onBeforeEditorKeyDown={handleKeyDown}
+                          enterKeyHint={isMobileShell ? 'enter' : 'send'}
+                          onPasteAttachments={handleComposerPaste}
+                          getSkillPaths={() => skillPathsRef.current}
+                          editorRef={editorRef}
+                          inputRef={composerInputRef}
+                          disabled={disabled || sending}
+                          autoFocus={launchFocus}
+                          // Working chat: 1 line (16px × 1.625) up to 3 lines, then scroll;
+                          // opens on focus: up to 6 lines (14px × 1.625 × 6).
+                          minHeight={
+                            isMobileShell
+                              ? COMPOSER_PHONE_INPUT_MIN_HEIGHT
+                              : startScreen
+                                ? CHAT_START_INPUT_MIN_HEIGHT
+                                : 26
+                          }
+                          maxHeight={
+                            isMobileShell
+                              ? COMPOSER_PHONE_INPUT_MAX_HEIGHT
+                              : startScreen
+                                ? CHAT_START_INPUT_MAX_HEIGHT
+                                : dockedFold
+                                  ? COMPOSER_FOLD_MAX_HEIGHT
+                                  : 78
+                          }
+                          placeholder={
+                            disabled
+                              ? disabledPlaceholder
+                              : suggestion
+                                ? ''
+                                : hasCommandToken
+                                  ? 'Add a message (optional)…'
+                                  : isMobileShell
+                                    ? COMPOSER_PHONE_PLACEHOLDER
+                                    : 'Ask anything… (/ for commands, @ for files and chats)'
+                          }
+                        />
+                        {suggestion && (
+                          <ComposerSuggestionHint
+                            suggestion={suggestion}
+                            phone={isMobileShell}
+                            onAccept={acceptSuggestion}
+                          />
+                        )}
+                      </div>
                     </SkillFilesProvider>
                     {/* Context usage ring: top right, centered on the first line.
                   The mobile row carries the ring in its toolbar instead. */}

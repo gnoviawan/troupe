@@ -1,7 +1,8 @@
 import { webcrypto } from 'node:crypto'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DeviceAuth,
+  deviceClientIdentity,
   deviceRefusalKind,
   isPairingCodeRefusal,
   isRouteRaceRefusal,
@@ -279,4 +280,31 @@ it('treats a spent pairing code as a re-pair refusal that clears the link (#2844
   } finally {
     vi.stubGlobal('location', undefined)
   }
+})
+
+describe('deviceClientIdentity', () => {
+  it('names the desktop app by its operating system, never web', () => {
+    const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15'
+    const linux = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'
+    expect(deviceClientIdentity(true, windows)).toEqual({
+      name: 'Troupe on Windows',
+      platform: 'windows'
+    })
+    expect(deviceClientIdentity(true, mac)).toEqual({ name: 'Troupe on Mac', platform: 'macos' })
+    expect(deviceClientIdentity(true, linux)).toEqual({
+      name: 'Troupe on Linux',
+      platform: 'linux'
+    })
+    expect(deviceClientIdentity(true, '')).toEqual({ name: 'Troupe', platform: 'desktop' })
+  })
+
+  it('names a browser by what it is, on platform web', () => {
+    const chrome =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    expect(deviceClientIdentity(false, chrome)).toEqual({
+      name: 'Chrome on Windows',
+      platform: 'web'
+    })
+  })
 })

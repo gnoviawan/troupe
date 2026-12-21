@@ -53,4 +53,7 @@ mod launch_registry_tests;
 mod merge_tests;
 
 #[cfg(test)]
+mod props_tests;
+
+#[cfg(test)]
 mod rename_tests;

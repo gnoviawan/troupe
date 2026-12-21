@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 063b4610465e2c6dfce55dc5e9a66263dea0256dfce63aa485eee8f96cdfe774 # shrinks to (picked_model, picked_mode, saved_model, saved_mode, listed_models, listed_modes) = (None, None, Some("m-old"), None, ["m-old"], [])
+cc fb03eb11497f1b210ea7e883dd5816565d016d5e4e3e2d8f46491f7c9775b8e1 # shrinks to (picked_model, picked_mode, saved_model, saved_mode, listed_models, listed_modes) = (None, None, Some("m-fast"), None, [], [])
+cc 4628a2bc8c8b9b4f660937a92bc31890848bc9e0a72a5e7e63c30686ff5899b5 # shrinks to (picked_model, picked_mode, saved_model, saved_mode, listed_models, listed_modes) = (Some("m-deep"), None, Some("m-fast"), None, ["m-fast"], [])

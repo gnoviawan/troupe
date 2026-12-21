@@ -7,8 +7,6 @@ pub enum Fetch {
     Skills(String),
     /// `/skills-index` for a project root (the chat bubble's skill chips).
     SkillIndex(String),
-    /// `/acp/catalog`: the agents the host can run or install (the selector's tabs).
-    AcpCatalog,
     /// `GET /acp/factory-key`: whether the host stores a Factory API key.
     FactoryKey,
     /// `POST /link/preview` for one bare chat URL.

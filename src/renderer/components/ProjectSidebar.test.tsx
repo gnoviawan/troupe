@@ -7,6 +7,8 @@ import { useGitStatusStore } from '@/stores/git-status-store'
 import { useProjectStore } from '@/stores/project-store'
 import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
+import { RailDensityProvider } from './shell/rail/rail-density'
+import { useRailFilterStore } from './shell/rail/rail-filter'
 
 const {
   mockSelectDirectory,
@@ -1218,9 +1220,124 @@ describe('ProjectSidebar: Mono-style alignment and groups', () => {
       for (const id of ['rail-section-groups', 'rail-section-projects']) {
         const header = screen.getByTestId(id)
         expect(header).not.toHaveAttribute('tabindex')
-        const button = within(header).getByRole('button')
-        expect(button).not.toHaveAttribute('tabindex', '-1')
+        for (const button of within(header).getAllByRole('button')) {
+          expect(button).not.toHaveAttribute('tabindex', '-1')
+        }
       }
     })
+  })
+})
+
+describe('ProjectSidebar inline filter', () => {
+  afterEach(() => useRailFilterStore.setState({ open: false, query: '' }))
+
+  it('narrows the projects to the query and clears on Escape', () => {
+    renderWithRouter()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))
+    const field = screen.getByRole('searchbox', { name: 'Filter projects and chats' })
+    expect(field).toHaveFocus()
+    fireEvent.change(field, { target: { value: 'two' } })
+    expect(screen.queryByText('Project One')).toBeNull()
+    expect(screen.getByText('Project Two')).toBeInTheDocument()
+    fireEvent.change(field, { target: { value: 'nothing like it' } })
+    expect(screen.getByRole('status')).toHaveTextContent('No matches')
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByText('Project One')).toBeInTheDocument()
+    expect(screen.getByText('Project Two')).toBeInTheDocument()
+  })
+
+  it('puts focus back on the toggle when Escape or the close button closes the field', () => {
+    renderWithRouter()
+    const toggle = screen.getByRole('button', { name: 'Filter projects and chats' })
+    fireEvent.click(toggle)
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Filter projects and chats' }), {
+      key: 'Escape'
+    })
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(toggle).toHaveFocus()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('searchbox')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Close the filter' }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(toggle).toHaveFocus()
+  })
+
+  it('offers no filter toggle without a project, keeping the add menu', () => {
+    renderWithRouter({ projects: [] })
+    expect(screen.queryByRole('button', { name: 'Filter projects and chats' })).toBeNull()
+    expect(screen.getByText('No projects yet')).toBeInTheDocument()
+  })
+
+  it('shows a folded group open while it filters, and saves no fold from its row', () => {
+    useProjectStore.setState({
+      groups: [{ id: 'g', name: 'Work', projectIds: ['2'], isCollapsed: true }]
+    })
+    renderWithRouter()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'two' } })
+    const groupRow = screen.getByRole('button', { name: 'Work' })
+    expect(groupRow).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(groupRow)
+    expect(useProjectStore.getState().groups?.[0].isCollapsed).toBe(true)
+    useProjectStore.setState({ groups: [] })
+  })
+})
+
+describe('ProjectSidebar keyboard', () => {
+  it('moves focus between project rows on Up and Down', () => {
+    renderWithRouter()
+    const one = screen.getByRole('button', { name: /^Project: Project One/ })
+    const two = screen.getByRole('button', { name: /^Project: Project Two/ })
+    one.focus()
+    fireEvent.keyDown(one, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowUp' })
+    expect(one).toHaveFocus()
+  })
+
+  it("skips a folding group's projects while they close", () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    renderWithRouter()
+    const group = screen.getByRole('button', { name: 'My Folder' })
+    group.focus()
+    fireEvent.keyDown(group, { key: 'ArrowLeft' })
+    expect(group).toHaveAttribute('aria-expanded', 'false')
+    // Project One may still be drawn on its way out; Down passes over it.
+    fireEvent.keyDown(group, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: /^Project: Project Two/ })).toHaveFocus()
+    useProjectStore.setState({ groups: [] })
+  })
+
+  it('moves between group and project icons on the collapsed Rail', () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    render(
+      <MemoryRouter>
+        <TooltipProvider>
+          <RailDensityProvider density="collapsed">
+            <ProjectSidebar {...defaultProps} />
+          </RailDensityProvider>
+        </TooltipProvider>
+      </MemoryRouter>
+    )
+    const group = screen.getByTestId('rail-group-row-group-1')
+    const one = screen.getByRole('button', { name: /^Project: Project One/ })
+    const two = screen.getByRole('button', { name: /^Project: Project Two/ })
+    group.focus()
+    fireEvent.keyDown(group, { key: 'ArrowDown' })
+    expect(one).toHaveFocus()
+    fireEvent.keyDown(one, { key: 'ArrowDown' })
+    expect(two).toHaveFocus()
+    fireEvent.keyDown(two, { key: 'ArrowUp' })
+    expect(one).toHaveFocus()
+    fireEvent.keyDown(one, { key: 'ArrowUp' })
+    expect(group).toHaveFocus()
+    useProjectStore.setState({ groups: [] })
   })
 })

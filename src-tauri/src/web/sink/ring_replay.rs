@@ -64,6 +64,23 @@ pub(super) fn ring_covering(
     )
 }
 
+/// Live events a replay never carries: an offer valid only at the moment it
+/// was made. A prompt suggestion that arrived while a client was away is
+/// stale by the time it reconnects (ACP RFD "Prompt Suggestions": not
+/// replayed). The ring keeps the event so its seq still counts toward the
+/// coverage check; the replay just skips it, as the durable log already does.
+const NOT_REPLAYED: &[&str] = &["prompt_suggestions"];
+
+/// `events` without the [`NOT_REPLAYED`] types.
+pub(super) fn without_offers(
+    events: BTreeMap<u64, SequencedEvent>,
+) -> BTreeMap<u64, SequencedEvent> {
+    events
+        .into_iter()
+        .filter(|(_, event)| !NOT_REPLAYED.contains(&event.type_.as_str()))
+        .collect()
+}
+
 /// Turn ids of the `prompt_complete` records among `events`, for the
 /// completed-turn watermark `claim_turn` checks.
 pub(super) fn completed_turn_ids<'a>(
@@ -162,6 +179,7 @@ impl WsRelaySink {
         // pace while live events keep arriving: room for what a long replay
         // can overlap, so a healthy phone catching up is not closed and
         // then replayed again forever. Bounded by the log capacity.
+        let by_seq = without_offers(by_seq);
         let (tx, rx) = mpsc::channel::<StreamItem>(
             self.client_queue_capacity + by_seq.len().min(self.event_log_capacity),
         );

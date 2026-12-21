@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d691c09c96a1ffc78060ec90fa9dd425b75cd6a459a40adb81ad1db1b960f873 # shrinks to fleet = [FleetHostRecord { host_id: "host-d", display_name: "host-d name", public_spki: "host-d-spki", e2ee_only: false, online: true, relay_connected: true, last_seen_at_ms: 0, managed_hostname: None, routes: [], repos: [] }], this = Some("host-d"), now = 0

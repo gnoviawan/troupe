@@ -424,7 +424,7 @@ fn form(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Opti
             interval,
         ));
     }
-    let advanced = crate::settings_pages::disclosure(s, t, ADVANCED, "Advanced", "", "Where the server keeps terminal data and the project list.", advanced);
+    let advanced = crate::settings_pages::disclosure_card(s, t, ADVANCED, "Advanced", "Where the server keeps terminal data and the project list.", advanced);
     let mut foot = row().key("server-save-row").w_full().gap(12.0).items_center().justify_end();
     if let Some(problem) = &w.form_error {
         foot = foot.child(text(problem.clone()).font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).role("alert").wrap().grow(1.0).min_w(0.0));

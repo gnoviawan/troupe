@@ -49,7 +49,7 @@ pub fn selector_chip<S: 'static>(
             .items_center()
             .min_w(0.0)
             .radius(10.0)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
             .child(
@@ -91,7 +91,7 @@ pub fn selector_chip<S: 'static>(
             .min_w(0.0)
             .max_w(240.0)
             .radius(8.0)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(13.0))
             .child(
@@ -268,7 +268,7 @@ pub(super) fn tab_strip<S: 'static>(
             .items_center()
             .justify_center()
             .radius(6.0)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(!spec.disabled)
             .disabled(spec.disabled)
             .child(agent_glyph(
@@ -308,7 +308,7 @@ pub(super) fn tab_strip<S: 'static>(
             .items_center()
             .justify_center()
             .radius(6.0)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(!spec.disabled)
             .disabled(spec.disabled)
             .child(

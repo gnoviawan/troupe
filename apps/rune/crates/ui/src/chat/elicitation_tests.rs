@@ -132,6 +132,7 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
             keeps_notes: |_, _| false,
             has_selection: |_, _| false,
             save_selection: |_, _| false,
+            chat_scope: |_, _| None,
             exit_select: |_| {},
         };
         let hooks = Hooks {
@@ -162,7 +163,9 @@ fn long_enum_and_multi_enum_options_wrap_within_narrow_width() {
 
     let trigger = rect_of(&rt, "elicitation-field-strategy-trigger");
     let listbox = rect_of(&rt, "elicitation-field-strategy-listbox");
-    let long_option = rect_of(&rt, "option2");
+    // A required select lists its options alone (no "Select" row), so the long one is second.
+    let long_option = rect_of(&rt, "option1");
+    assert!(rt.elements().iter().all(|e| e.key.as_deref() != Some("option2")), "no placeholder row in the list");
     let multi_row = rect_of(&rt, "elicitation-field-checks-0");
     let question = rt
         .elements()

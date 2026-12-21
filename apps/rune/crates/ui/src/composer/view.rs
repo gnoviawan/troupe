@@ -226,8 +226,14 @@ pub struct Spec<'a> {
     pub queue_open: bool,
     /// The queue's last reorder, said through its polite live region ("Moved to place 2 of 3").
     pub queue_announcement: String,
+    /// The chat's agent takes queued prompts into its running turn (Steer keeps it running).
+    pub queue_steer_joins_turn: bool,
     /// The recalled prompt's place and the history's length, while one shows ("History 2/6").
     pub history: Option<(usize, usize)>,
+    /// The agent's predicted next prompt, drawn on the empty field's first line in the
+    /// placeholder's place with the key that takes it: `[suggestion …] [Tab]` (`[Use]`, a
+    /// button, on the phone). The placeholder is empty while it shows.
+    pub suggestion: Option<String>,
     /// The approval the chat waits on (`PermissionPrompt`), drawn under the queue.
     pub prompt: Option<El>,
     /// A chat's modes, for the chip right of `+`.
@@ -370,6 +376,55 @@ fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
         .child(text(format!("History {index}/{total}")).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
 }
 
+/// `ComposerSuggestionHint`: the agent's predicted next prompt over the empty field's first
+/// line, in the placeholder's place, then the key that takes it: `[suggestion …] [Tab]`. One
+/// line: a long suggestion ends in an ellipsis and the key stays in view. The phone has no Tab
+/// key: there the key is a `Use` button that takes the suggestion through the host's Tab, so
+/// both fill the field the same way and neither sends. Out of flow, it never moves the caret
+/// or grows the field; screen readers hear it once, as a sentence.
+fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>, text_value: &str, font: rune::TextStyle) -> El {
+    let c = &t.colors;
+    let phone = spec.place == Place::Phone;
+    let spoken = format!("Suggestion: {text_value}. {}", if phone { "Use it with the Use button." } else { "Press Tab to use it." });
+    // On the phone the row is the Use button's 44 points tall, centred on the 24-point line.
+    let (top, min_h) = if phone { (-10.0, 44.0) } else { (0.0, 0.0) };
+    let line = row()
+        .key(format!("{}-suggestion", spec.key))
+        .absolute(0.0, top)
+        .min_h(min_h)
+        .w_full()
+        .items_center()
+        .gap(6.0)
+        .live_region(rune::LiveRegion::Polite)
+        .label(spoken)
+        .child(text(text_value.to_owned()).font(font).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0));
+    if !phone {
+        return line.child(crate::base::kbd::kbd(t, "Tab"));
+    }
+    let key = hooks.key.clone();
+    let tab = KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() };
+    // Phone floor (DESIGN.md): 15px text and a 44-point tap target. The chip stays small; the
+    // pressable box around it is 44 by 44, centred on the field's line (the overlay is out of
+    // flow, so the field does not grow).
+    let chip = pad(row(), [0.0, 8.0, 0.0, 8.0])
+        .radius(6.0)
+        .border(1.0, c.border)
+        .child(text("Use").font(sans(15.0, 500.0, 24.0)).color(c.foreground));
+    let use_button = row()
+        .key(format!("{}-suggestion-use", spec.key))
+        .min_h(44.0)
+        .min_w(44.0)
+        .center()
+        .child(chip)
+        .role("button")
+        .label("Use suggestion")
+        .focusable(!spec.disabled)
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| {
+            key(s, &tab, tx);
+        });
+    line.child(use_button)
+}
+
 fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hooks: &Hooks<S>) -> El {
     let phone = spec.place == Place::Phone;
     let size = if phone { 36.0 } else { 32.0 };
@@ -410,7 +465,12 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
             .role("button")
             .label("Add to chat")
             .focusable(!spec.disabled)
-            .child(icon(&i::PLUS, 20.0).color(c.muted_foreground))
+            // The ghost button's wash (`secondary` is the card's own fill in dark themes): one on
+            // hover, a second stacked under a press.
+            .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
+            .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+            .hover_group()
+            .child(icon(&i::PLUS, 20.0).color(c.muted_foreground).group_color(c.foreground))
             .on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     let open = hooks.add_menu.clone();
@@ -419,10 +479,14 @@ fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
         .w(32.0)
         .h(32.0)
         .center()
+        .radius(8.0)
         .role("button")
         .label("Add to chat")
         .focusable(!spec.disabled)
-        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground))
+        .hover(c.foreground.alpha(crate::base::button::GHOST_HOVER))
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        .hover_group()
+        .child(icon(&i::PLUS, 16.0).color(c.muted_foreground).group_color(c.foreground))
         .on_press(move |s: &mut S| open(s, true));
     let pick = |id: &'static str| {
         let add = hooks.add.clone();
@@ -767,9 +831,17 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         (Place::Phone, _) => ([11.0, 14.0, 2.0, 16.0], [0.0, 6.0, 6.0, 4.0]),
     };
     let input_row = pad(row().key(format!("{}-row", spec.key)).gap(4.0).items_start(), row_pad)
-        .child(col().grow(1.0).min_w(0.0).child(field(t, &spec, hooks)));
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(field(t, &spec, hooks))
+                .children(spec.suggestion.as_deref().map(|s| suggestion_hint(t, &spec, hooks, s, field_font(&spec)))),
+        );
     // At rest the row is the toolbar's middle, between its two groups.
     let input_row = if rest { input_row.grow(1.0).min_w(0.0) } else { input_row.w_full() };
+    // The row around the field reads as the field: a press there types, so the I-beam, not a hand.
+    let input_row = input_row.cursor(rune::Cursor::Text);
     let input_row = if spec.fold == Fold::Off {
         let field_key = format!("{}-field", spec.key);
         input_row.on_press(move |_: &mut S, tx: &mut rune::Tx| tx.focus(field_key.clone(), false))
@@ -865,7 +937,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let (toolbar, input_row) = if rest {
         // The body's empty area (between and around the groups) opens it too.
         let open = hooks.open.clone();
-        let toolbar = toolbar.gap(6.0).child(input_row).on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx));
+        let toolbar = toolbar.gap(6.0).child(input_row).cursor(rune::Cursor::Text).on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, tx));
         (toolbar, None)
     } else {
         (toolbar, Some(input_row))
@@ -879,7 +951,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         let key = if spec.place == Place::Phone { spec.key.to_string() } else { format!("{}-card", spec.key) };
         card = card.child(super::beam::beam(t, &key, 20.0, c.popover));
     }
-    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement };
+    let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement, steer_joins_turn: spec.queue_steer_joins_turn };
     if let Some(queue) = super::queue::queue_panel(t, &queue, &hooks.queue) {
         card = card.child(queue);
     }
@@ -889,7 +961,10 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     if let Some(row) = attachments(t, &spec, hooks, layer) {
         card = card.child(row);
     }
-    card = card.children(spec.history.map(|h| history_hint(t, &spec.key, h))).children(input_row).child(toolbar);
+    card = card
+        .children(spec.history.map(|h| history_hint(t, &spec.key, h)))
+        .children(input_row)
+        .child(toolbar);
     let tray = if spec.place == Place::Phone {
         let card = shadows(card.radius(20.0).fill(c.popover), &t.shadows.shadow_control);
         match &spec.foot {
@@ -950,4 +1025,13 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
     }
     host.child(tray).children(std::mem::take(layer))
+}
+
+/// The field's text style: the suggestion overlay draws in it so it sits where the placeholder
+/// would.
+fn field_font(spec: &Spec) -> rune::TextStyle {
+    match spec.place {
+        Place::Phone => sans(16.0, 400.0, 24.0),
+        _ => chat_field_style(),
+    }
 }

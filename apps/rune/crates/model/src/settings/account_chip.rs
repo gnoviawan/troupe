@@ -393,3 +393,7 @@ pub fn chip_aria(provider: Provider, chat_only: bool, name: &str, readings: &[Re
 #[cfg(test)]
 #[path = "account_chip_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "account_chip_props_tests.rs"]
+mod props_tests;

@@ -43,6 +43,11 @@ pub(crate) enum DeviceTrustCall {
     Reject(String),
     Revoke(String),
     SetAccess(String),
+    /// [`State::allow_device`]'s approve step, then its raise to full control.
+    Allow { id: String, access: DeviceAccess },
+    AllowFull(String),
+    Restore(String),
+    Forget(String),
     /// THIS device's `devices.request_changes`.
     RequestChanges,
 }
@@ -63,6 +68,10 @@ pub struct DeviceTrustUi {
     pub manual_codes: BTreeMap<String, TextEdit>,
     /// The approved device awaiting revoke confirmation before `devices.revoke` sends.
     pub revoke_target: Option<DevicePublic>,
+    /// The removed device awaiting delete confirmation before `devices.forget` sends.
+    pub forget_target: Option<DevicePublic>,
+    /// Remote access → Devices shows its Removed devices rows.
+    pub removed_open: bool,
     /// THIS device awaiting confirmation before it lowers itself to view-only.
     pub access_confirm_target: Option<DevicePublic>,
     /// Full-screen gate for THIS device when pending approval or rejected.
@@ -376,6 +385,8 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.device_trust.forget_target = None;
+        self.close(crate::device_trust_removed::FORGET_CONFIRM);
         self.dismiss_device_access_confirm();
     }
 
@@ -385,6 +396,8 @@ impl State {
         self.device_trust_unmount_pairing();
         self.device_trust.revoke_target = None;
         self.close(REVOKE_CONFIRM);
+        self.device_trust.forget_target = None;
+        self.close(crate::device_trust_removed::FORGET_CONFIRM);
         self.dismiss_device_access_confirm();
     }
 
@@ -675,6 +688,10 @@ impl State {
                 }
             },
             DeviceTrustCall::SetAccess(id) => self.device_access_replied(&id, result),
+            DeviceTrustCall::Allow { id, access } => self.device_allow_replied(&id, access, result),
+            DeviceTrustCall::AllowFull(id) => self.device_allow_raised(&id, result),
+            DeviceTrustCall::Restore(id) => self.device_restore_replied(&id, result),
+            DeviceTrustCall::Forget(id) => self.device_forget_replied(&id, result),
             DeviceTrustCall::RequestChanges => self.device_changes_replied(result),
             DeviceTrustCall::Revoke(id) => match decode_devices_revoke_reply(result) {
                 Ok(_) => {
@@ -743,7 +760,12 @@ impl State {
             }
             return;
         }
-        if code == "DEVICE_AUTH_UNAVAILABLE" {
+        // A saved computer whose refused key is already gone: its offline screen offers Pair
+        // again, which the unavailable screen's access token cannot do (#2983 review).
+        let key_gone = code == crate::host_switcher::DEVICE_AUTH_UNAVAILABLE
+            && self.host_switcher.active_host_id != model::remote_cache::LOCAL_HOST_ID
+            && self.device_lacks_key(&self.host_switcher.active_host_id);
+        if code == "DEVICE_AUTH_UNAVAILABLE" && !key_gone {
             log::warn!("[device-trust] device authentication unavailable; showing recovery screen");
             self.device_trust.gate.enter_auth_unavailable();
             if self.first_run.gate != Gate::Off {
@@ -819,7 +841,8 @@ impl State {
     }
 
     /// Apply live `device.paired`, `device.approved`, `device.revoked`, and `device.enrolled`
-    /// events.
+    /// events, and read the list again wherever it shows (React reloads it on every device
+    /// event), so the Remote button, popover and setup see a device that asks at once.
     pub(crate) fn device_trust_event(&mut self, event: &WsEvent) {
         let Some(trust_event) = decode_device_trust_event(event) else {
             return;
@@ -830,7 +853,7 @@ impl State {
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
             DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
-        if self.remote_access_open() {
+        if self.remote_access_open() || self.remote_manages_devices() {
             self.refresh_devices();
         }
     }

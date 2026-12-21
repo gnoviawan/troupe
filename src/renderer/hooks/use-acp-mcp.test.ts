@@ -7,7 +7,13 @@ import { useProjectStore } from '@/stores/project-store'
 const mocks = vi.hoisted(() => ({
   loadMcpServers: vi.fn(),
   probeMcpServer: vi.fn(),
-  logFrontendError: vi.fn()
+  logFrontendError: vi.fn(),
+  lobby: { current: false }
+}))
+
+vi.mock('@/lib/troupe-connect/hosted-mode', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/troupe-connect/hosted-mode')>()),
+  isHostedFleetLobbyActive: () => mocks.lobby.current
 }))
 
 // Mutable store state the mocked `useAcpStore` selector reads — tests drive
@@ -53,6 +59,7 @@ describe('useAcpMcp — auto-probe pass', () => {
     state.mcpServers = []
     state.mcpServersLoaded = false
     deletions.clear()
+    mocks.lobby.current = false
     mocks.loadMcpServers.mockResolvedValue(undefined)
     mocks.probeMcpServer.mockResolvedValue(undefined)
     mocks.logFrontendError.mockResolvedValue(undefined)
@@ -66,6 +73,18 @@ describe('useAcpMcp — auto-probe pass', () => {
     renderHook(() => useAcpMcp())
     expect(mocks.loadMcpServers).toHaveBeenCalledTimes(1)
     expect(mocks.probeMcpServer).not.toHaveBeenCalled()
+  })
+
+  // #2983: the hosted Connect home toasted "Could not load MCP servers" with no computer open.
+  it('does not read the registry on the hosted Connect home, where no computer is open', () => {
+    mocks.lobby.current = true
+    renderHook(() => useAcpMcp())
+    expect(mocks.loadMcpServers).not.toHaveBeenCalled()
+    expect(mocks.logFrontendError).toHaveBeenCalledWith({
+      level: 'info',
+      source: 'acp.useAcpMcp',
+      message: 'MCP registry not read: no computer is open on the Troupe Connect home'
+    })
   })
 
   it('does not reload the registry when the active project changes', () => {
