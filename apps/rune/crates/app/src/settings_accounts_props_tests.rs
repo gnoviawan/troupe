@@ -48,8 +48,10 @@ fn react_followers(snapshot: Option<&Value>, target: &str) -> Vec<String> {
 }
 
 proptest! {
-    /// Making `target` the default renews, before the host write, the credentials of exactly
-    /// the projects React restarts, and of no other project.
+    /// Making `target` the default renews the credentials of exactly the projects React
+    /// restarts, and of no other project, by the time `accounts_make_default` returns. Whether
+    /// that happens before the host request goes out is not observable here: the renewal sends
+    /// nothing a test can order against the request.
     #[test]
     fn a_new_default_reaches_exactly_the_projects_that_follow_it(
         default in select(&ACCOUNTS[..]),
