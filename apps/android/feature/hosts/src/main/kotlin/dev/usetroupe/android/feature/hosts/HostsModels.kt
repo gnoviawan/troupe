@@ -437,6 +437,11 @@ data class DeviceChangesBannerUi(
     val code: String? = null,
     val hostName: String? = null,
     val refusal: ChangesRefusal? = null,
+    /**
+     * "Ask to make changes" is offered: nothing is open, or the refusal may lift (every one but
+     * the two view-only switches; `device-changes-request.ts` `canAskAgain`).
+     */
+    val canAsk: Boolean = false,
 )
 
 sealed interface DeviceChangesEvent {

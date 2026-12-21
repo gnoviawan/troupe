@@ -51,7 +51,25 @@ data class AuthenticatedSession(
     val historyMode: HistoryMode?,
     val runtimePolicy: AcpRuntimePolicy?,
     val routes: List<Route>,
+    val changes: ChangesRequestAuth = ChangesRequestAuth.None,
 )
+
+/**
+ * THIS device's request to make changes as one signed `authenticate` reply states it
+ * (`payloads.rs` `DeviceAuthenticateReply`): [requested] is `changes_requested` (an approved
+ * view-only device waits for the owner), [canRequest] is `can_request_changes` (a view-only
+ * Troupe Connect device with no open request may send `devices.request_changes`). [code] is
+ * `approval_code`, set only on the reply that created or renewed the request. It is a
+ * comparison code the owner checks, so it stays out of toString like every other code.
+ */
+data class ChangesRequestAuth(val requested: Boolean, val canRequest: Boolean, val code: String?) {
+    override fun toString(): String =
+        "ChangesRequestAuth(requested=$requested, canRequest=$canRequest, code=${code?.let { "<set>" }})"
+
+    companion object {
+        val None = ChangesRequestAuth(requested = false, canRequest = false, code = null)
+    }
+}
 
 /** Why a socket ended in a way that is retried. */
 sealed interface DisconnectReason {

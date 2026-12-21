@@ -191,4 +191,16 @@ object WsMethods {
         SetDefaultProjectPayload.serializer(),
         Empty.serializer(),
     )
+
+    /**
+     * A view-only Troupe Connect device asks the owner to let it make changes
+     * (`src-tauri/src/web/ws/devices.rs` `handle_devices_request_changes`). The payload is
+     * `{}` (`payloads.rs` `DevicesRequestChangesPayload`). Not ledgered (`command_ledger/class.rs`
+     * `Replay::Never`), so it carries no command id.
+     */
+    val DevicesRequestChanges = WsMethod(
+        WsRequestType.DevicesRequestChanges,
+        Empty.serializer(),
+        DevicesRequestChangesReply.serializer(),
+    )
 }

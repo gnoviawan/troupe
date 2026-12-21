@@ -112,6 +112,11 @@ class DeviceSignIn(
                     historyMode = body.historyMode,
                     runtimePolicy = body.runtimePolicy,
                     routes = body.routes.orEmpty(),
+                    changes = ChangesRequestAuth(
+                        requested = body.changesRequested,
+                        canRequest = body.canRequestChanges,
+                        code = body.approvalCode?.takeIf { it.isNotEmpty() },
+                    ),
                 ),
             )
             DeviceApproval.Pending -> Outcome.Pending(body.approvalCode?.takeIf { it.isNotEmpty() })
