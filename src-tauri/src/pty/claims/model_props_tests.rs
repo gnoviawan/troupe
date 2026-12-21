@@ -187,7 +187,11 @@ proptest! {
                         (_, None) | (None, _) => true,
                         (Some(captured), Some(current)) => captured == current,
                     };
-                    prop_assert_eq!(registry.with_matching_generation(TERMINALS[*t], captured, || ()).is_some(), holds, "{:?}", op);
+                    // The write runs only when the generation holds, not run and then discarded.
+                    let mut ran = false;
+                    let answer = registry.with_matching_generation(TERMINALS[*t], captured, || ran = true);
+                    prop_assert_eq!(answer.is_some(), holds, "{:?}", op);
+                    prop_assert_eq!(ran, holds, "the write ran: {:?}", op);
                 }
             }
             for (t, terminal) in TERMINALS.iter().enumerate() {
