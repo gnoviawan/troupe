@@ -72,11 +72,11 @@ appId: ${APP_ID}
     env:
       PROMPT: "[DOCK][DURATION:4] C1 dock then rest"
 - extendedWaitUntil:
-    visible: "Cancel turn"
-    timeout: 15000
+    visible: "(?s).*DONE after .* chunks.*"
+    timeout: 30000
 - extendedWaitUntil:
     notVisible: "Cancel turn"
-    timeout: 30000
+    timeout: 15000
 - extendedWaitUntil:
     visible: "Changes, .*"
     timeout: 10000
