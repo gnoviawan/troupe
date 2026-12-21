@@ -62,8 +62,10 @@ proptest! {
         })?;
     }
 
+    /// Dropped after 0 to 4 chunks: every partial-consumption boundary of a body of up to four
+    /// chunks.
     #[test]
-    fn a_body_dropped_part_way_frees_its_slot(len in length(), taken in 0usize..3) {
+    fn a_body_dropped_part_way_frees_its_slot(len in length(), taken in 0usize..5) {
         let payload = vec![7u8; len];
         runtime().block_on(async {
             let permits = Arc::new(Semaphore::new(1));
