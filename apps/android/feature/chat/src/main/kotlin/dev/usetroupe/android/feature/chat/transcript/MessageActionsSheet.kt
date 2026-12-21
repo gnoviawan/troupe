@@ -169,7 +169,7 @@ private fun MessageQuote(row: TranscriptRow, agent: TranscriptAgent?) {
     val logo = agent?.logo?.takeIf { row is TranscriptRow.Assistant }
     val annotated = buildAnnotatedString {
         if (logo != null) {
-            appendInlineContent(QUOTE_LOGO, "")
+            appendInlineContent(QUOTE_LOGO)
             append(" ")
         }
         append(text)
