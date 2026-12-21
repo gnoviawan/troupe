@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use crate::settings_troupe_connect_oauth_route::{
-    OAuthSignInRoute, oauth_redirect_returns_to, oauth_sign_in_route,
+    DEFAULT_APP_PUBLIC_URL, OAuthSignInRoute, oauth_redirect_returns_to, oauth_sign_in_route,
 };
 
 #[derive(Deserialize)]
@@ -92,16 +92,20 @@ fn rune_allows_exactly_the_returns_the_connect_worker_allows() {
     );
 }
 
+/// Every app value is checked, blank and invalid ones included.
 #[test]
 fn a_web_page_redirects_exactly_where_the_worker_returns_and_native_always_polls() {
     let v = vectors();
     let allowed: BTreeSet<&(String, String, bool)> = v.allowed.iter().collect();
-    for case in combinations(&v)
-        .iter()
-        .filter(|(_, app, _)| app.starts_with("http"))
-    {
-        let (page, app, dev) = case;
-        let expected = if allowed.contains(case) {
+    for (page, app, dev) in &combinations(&v) {
+        // The route puts the default app in for a blank one, so the worker's answer for a blank
+        // app is its answer for the default app; any other app, valid or not, passes as is.
+        let worker_app = if app.trim().is_empty() {
+            DEFAULT_APP_PUBLIC_URL
+        } else {
+            app.as_str()
+        };
+        let expected = if allowed.contains(&(page.clone(), worker_app.to_owned(), *dev)) {
             OAuthSignInRoute::Redirect
         } else {
             OAuthSignInRoute::Poll
