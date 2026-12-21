@@ -18,6 +18,9 @@ sealed interface ModelPickerEvent {
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
     data class ToggleOption(val optionId: String, val checked: Boolean) : ModelPickerEvent
 
+    /** A risky mode was tapped: the sheet asks first, and only its confirm sends [SetOption]. */
+    data class RequestBypass(val optionId: String, val value: String) : ModelPickerEvent
+
     /** A button on the failed-list card (`Try again`, `Use {agent}`, `Sign in to {agent}`). */
     data class ListAction(val label: String) : ModelPickerEvent
 }
@@ -113,8 +116,9 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     is ModelPickerEvent.SelectModel -> copy(sheetOpen = false, path = emptyList())
     is ModelPickerEvent.SetOption -> copy(
         options = options.map { if (it is AgentOption.Choice && it.id == event.optionId) it.copy(value = event.value) else it },
-        path = path.dropLast(1),
+        path = path.dropLastWhile { it is ModelSheetRoute.Option || it is ModelSheetRoute.ConfirmBypass },
     )
+    is ModelPickerEvent.RequestBypass -> copy(path = path + ModelSheetRoute.ConfirmBypass(event.optionId, event.value))
     is ModelPickerEvent.ToggleOption -> copy(
         options = options.map { if (it is AgentOption.Toggle && it.id == event.optionId) it.copy(checked = event.checked) else it },
     )

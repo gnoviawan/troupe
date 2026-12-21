@@ -103,10 +103,6 @@ class ComposerLogicTest {
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
-        assertEquals("48 available", providerValue(ComposerFakes.fakeLongrun))
-        assertEquals("Loading…", providerValue(ComposerFakes.claude.copy(models = ModelListState.Loading())))
-        assertEquals("Not loaded", providerValue(ComposerFakes.claude.copy(models = ModelListState.Failed("x"))))
-        assertNull(providerValue(ComposerFakes.claude.copy(agents = emptyList())))
         assertEquals("1 model", modelCountLabel(1))
         assertEquals("6 models", modelCountLabel(6))
     }

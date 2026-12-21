@@ -230,6 +230,7 @@ fun TroupeApp(
                 when (nav) {
                     LauncherNav.Close -> if (onLauncher) edit(BackStack::pop) else onExit()
                     is LauncherNav.Started -> openChat(nav.chatId)
+                    is LauncherNav.OpenChat -> openChat(nav.chatId)
                     // Home's composer sent it: New chat shows the banner that says why it failed.
                     LauncherNav.Failed -> if (!onLauncher) {
                         val target = vms.shell.state.value.composerTarget.projectId

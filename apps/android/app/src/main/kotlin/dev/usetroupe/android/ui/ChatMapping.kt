@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.parseAgentBrand
 import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
@@ -49,6 +50,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /**
@@ -264,8 +266,12 @@ object ChatMapping {
     }
 
     /**
-     * The chat's picker: the live controls (models, mode, effort) of [controls] on the agent the
-     * chat runs. Navigation fields stay at their defaults; the ViewModel keeps its own.
+     * The chat's picker: the live controls of [controls] on the agent the chat runs, and that
+     * agent's logo for the chip. Options, in the agent's own ids and values: Mode (the host's
+     * `modes`), Effort (the `thought_level` config option) and every `boolean` config option as a
+     * switch, the fast one labelled `Fast replies` (`SessionConfigOption`, `core/model/Acp.kt`;
+     * `config_options_update`, protocol.md §3.5). Navigation fields stay at their defaults; the
+     * ViewModel keeps its own.
      */
     fun picker(
         agentKey: String,
@@ -299,9 +305,18 @@ object ChatMapping {
                 add(
                     AgentOption.Choice(
                         id = option.id,
-                        label = option.name,
+                        label = EFFORT_LABEL,
                         value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(),
                         choices = option.flatOptions.map { OptionChoice(it.value, it.name, it.description) },
+                    ),
+                )
+            }
+            controls.configOptions.filter { it.type == SessionConfigOption.TYPE_BOOLEAN }.forEach { option ->
+                add(
+                    AgentOption.Toggle(
+                        id = option.id,
+                        label = if (isFastOption(option)) FAST_LABEL else option.name,
+                        checked = (option.currentValue as? JsonPrimitive)?.booleanOrNull == true,
                     ),
                 )
             }
@@ -313,6 +328,7 @@ object ChatMapping {
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
+            agentLogo = entries.firstOrNull { it.configId == agentKey }?.let(::logo),
             label = label,
             effortLabel = effort,
             modeId = controls.currentModeId,
@@ -323,6 +339,13 @@ object ChatMapping {
             emptyChat = emptyChat,
         )
     }
+
+    private const val EFFORT_LABEL = "Effort"
+    private const val FAST_LABEL = "Fast replies"
+
+    /** `isFastModeOption` (`chat-input-bar-config.ts`): the id, name or category holds "fast". */
+    private fun isFastOption(option: SessionConfigOption): Boolean =
+        "${option.id} ${option.name} ${option.category?.value.orEmpty()}".contains("fast", ignoreCase = true)
 
     /**
      * The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). This client
