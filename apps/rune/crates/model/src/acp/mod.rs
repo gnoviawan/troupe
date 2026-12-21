@@ -80,6 +80,8 @@ mod older_chat_tests;
 mod older_band;
 #[cfg(test)]
 mod older_tests;
+#[cfg(test)]
+mod older_props_tests;
 mod oneshot;
 mod oneshot_reply;
 #[cfg(test)]

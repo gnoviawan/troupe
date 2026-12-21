@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 50, tested 20, todo 791.
+Progress on rows that aren't skipped: no property 2, partial 53, tested 20, todo 788.
 
 ## Rows
 
@@ -252,7 +252,7 @@ Progress on rows that aren't skipped: no property 2, partial 50, tested 20, todo
 | `5d3c2bc59` | 2026-12-02 | #2291 | rune | in scope | partial | merging Rune's terminal changes into the shared layout keeps every entry React wrote in order (and its scrollback), drops only terminals Rune closed, writes only fields Rune changed, and never duplicates an id (tested). Worktree commits, the phone Git sheet and launch feedback: P1.2 | `entries_react_wrote_survive_in_order`, `only_the_fields_rune_changed_are_written` in `apps/rune/crates/model/src/persistence/terminal_layout_props_tests.rs` | fix(rune): follow-ups D (R15) — terminal names, worktree commits, phone Git sheet folder, working-copy terminals (#2291) |
 | `fd01450c4` | 2026-12-02 | #2297 | rune | in scope | todo |  |  | fix(rune): pin the chat status rail at the top right and open its panels to the left (#2297) |
 | `32fe809f5` | 2026-12-02 | #2294 | mobile | needs Rune check | todo |  |  | fix(mobile): pin subagent sheet with inset-0 to prevent top cutoff and improve touch ergonomics (#2294) |
-| `e985e0f46` | 2026-12-01 | #2279 | rune | in scope | todo |  |  | fix(rune): follow-ups C (R15) — lifecycle, paging, notification and new-project review nits (#2279) |
+| `e985e0f46` | 2026-12-01 | #2279 | rune | in scope | partial | Rune's older-message paging, over random scroll-ups, whole-payload answers and streamed rows: a scroll-up reads only with no read in flight and the head not known to be the oldest, an answer prepends the asked-for rows before the head or, with none left, marks the head as the oldest, and once the host's first row is the head no scroll-up reads again, streamed rows or not (tested). Spliced bands, seq anchoring, trims, and the lifecycle, notification and new-project fixes in the same commit: not covered | `scrolling_up_reads_until_the_oldest_row_and_then_stops` in `apps/rune/crates/model/src/acp/older_props_tests.rs` | fix(rune): follow-ups C (R15) — lifecycle, paging, notification and new-project review nits (#2279) |
 | `f152fe8b7` | 2026-12-01 | #2268 | rune | in scope | partial | Rune's Compact request, over random presses (in states the button allows) and ticks with changing chat signals: a press while pending sends nothing, a disconnect clears it, it gives up within 60 s unless compaction shows running, it completes once a changed tick shows the turn ended after activity and only then, it fails only on a timeout or on signals that changed after the press, and an error clears on the next usage report (tested). The model sheet counts and the launch and sub-agent prepare fixes in the same commit: not covered | `the_request_follows_its_rules_after_every_step`, `a_failure_clears_on_the_next_usage_report` in `apps/rune/crates/model/src/compact_props_tests.rs` | fix(rune): model sheet Compact and counts, launch and sub-agent prepare fixes, scoped vector locale pin (#2268) |
 | `fdf372f49` | 2026-12-01 | #2260 | server | in scope | todo |  |  | fix(server): bound the chat tail read instead of parsing the whole tool log (#2251) (#2260) |
 | `ce663101c` | 2026-12-01 | #2255 | rune | in scope | todo |  |  | fix(rune): picker agent logos and loading a never-run agent's model list (#2255) |
