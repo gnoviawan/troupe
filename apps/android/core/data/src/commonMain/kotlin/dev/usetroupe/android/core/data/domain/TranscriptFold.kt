@@ -223,11 +223,7 @@ object TranscriptFold {
     fun settleQuestion(model: TranscriptModel, questionId: String): TranscriptModel = model.withoutQuestion(questionId).recompute()
 
     private fun TranscriptModel.withoutQuestion(questionId: String): TranscriptModel =
-        if (pendingQuestions.none { it.questionId == questionId }) {
-            this
-        } else {
-            copy(pendingQuestions = pendingQuestions.filter { it.questionId != questionId })
-        }
+        copy(pendingQuestions = pendingQuestions.filter { it.questionId != questionId })
 
     private fun questionCard(event: SessionEvent.QuestionRequested, seq: Long) = QuestionCard(
         questionId = event.questionId,
