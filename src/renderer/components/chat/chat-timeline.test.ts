@@ -4,6 +4,7 @@ import type { AgentSwitchRecord } from '@/lib/acp-history-persistence'
 import { subagentToolCall } from '@/lib/test-utils/subagent'
 import type { ChatMessage } from '@/stores/acp-store'
 import {
+  activityParentTurn,
   buildTimeline,
   consolidateThoughtGroups,
   groupTurnActivity,
