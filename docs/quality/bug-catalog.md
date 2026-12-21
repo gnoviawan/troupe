@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo 779.
+Progress on rows that aren't skipped: no property 3, partial 62, tested 20, todo 778.
 
 ## Rows
 
@@ -242,7 +242,7 @@ Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo
 | `cc2755179` | 2026-12-03 | #2320 | rune | in scope | todo |  |  | fix(rune): launch\_from claims the launcher's warm session (#2320) |
 | `f32bb3652` | 2026-12-03 | #2311 | browser | in scope | todo |  |  | fix(browser): live address bar on SPA navigation, Copy-first annotate toolbar, copyable rulers (#2311) |
 | `1d18e1aaa` | 2026-12-03 | #2319 | rune | in scope | todo |  |  | fix(rune): turn the composer border beam (#2319) |
-| `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | todo |  |  | fix(server): a desktop server starts when a project folder was deleted (#2318) |
+| `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | partial | Loading projects.json with real folders, missing paths, files and empty paths, archived or not, schema 1 to 4: Lenient keeps every root as stored, Strict fails on the first root that is not an existing folder (naming it) and otherwise canonicalizes every root in order, the default project survives only for a loaded unarchived root with a path, a lenient registry saved and reloaded is unchanged, and a newer schema (even reshaped) is refused without a corrupt backup (tested in a harness of the production code and in CI). LaunchFlags::project_roots choosing Lenient for --desktop: example test only | `strict_and_lenient_loads_follow_the_roots`, `a_newer_schema_is_refused_and_not_backed_up` in `src-tauri/src/acp/project_registry/props_tests.rs` | fix(server): a desktop server starts when a project folder was deleted (#2318) |
 | `179cdbcc3` | 2026-12-02 | #2269 | github | in scope | todo |  |  | fix(github): resolve gh CLI from refreshed PATH and fallback directories (#2269) |
 | `46d0ad057` | 2026-12-02 | #2304 | rune | in scope | todo |  |  | fix(rune): launcher composer shows the agent's effort and other options (#2304) |
 | `c957f94c9` | 2026-12-02 | #2308 | rune | skipped | no files |  |  | fix(rune): give the tab-scroll test's Slots the caption field (#2308) |
