@@ -236,6 +236,7 @@ object V1 {
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
         "set_default_project" to WsMethods.SetDefaultProject,
+        "devices.request_changes" to WsMethods.DevicesRequestChanges,
     )
 
     /** Second replies to a v1 request, labelled `<request>.<case>`. */

@@ -437,7 +437,19 @@ data class DeviceChangesBannerUi(
     val code: String? = null,
     val hostName: String? = null,
     val refusal: ChangesRefusal? = null,
-)
+) {
+    /**
+     * "Ask to make changes" is offered: nothing is open, or the refusal may lift (every one but
+     * the two view-only switches; `device-changes-request.ts` `canAskAgain`).
+     */
+    val canAsk: Boolean
+        get() = status == ChangesRequestStatus.Available ||
+            (status == ChangesRequestStatus.Refused && refusal != ChangesRefusal.HostViewOnly && refusal != ChangesRefusal.AdminViewOnly)
+
+    /** [code] is a comparison code the owner checks; it stays out of logs. */
+    override fun toString(): String =
+        "DeviceChangesBannerUi(status=$status, code=${code?.let { "<redacted>" }}, hostName=$hostName, refusal=$refusal)"
+}
 
 sealed interface DeviceChangesEvent {
     data object Ask : DeviceChangesEvent

@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.session.ConnectionSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.hosts.Account
 import dev.usetroupe.android.hosts.FleetSnapshot
@@ -70,6 +71,13 @@ private class BenchSessions(workspace: HostWorkspace) : SessionPort {
     override val workspace: StateFlow<HostWorkspace?> = MutableStateFlow<HostWorkspace?>(workspace)
 
     override fun setVisibleChats(hostId: String, chatIds: List<SessionId>) = Unit
+
+    override val deviceChanges: StateFlow<Map<String, DeviceChangesBannerUi>> =
+        MutableStateFlow<Map<String, DeviceChangesBannerUi>>(emptyMap())
+
+    override fun askToMakeChanges(hostId: String) = Unit
+
+    override fun acknowledgeChangesApproved(hostId: String) = Unit
 }
 
 private class BenchHosts : HostsPort {
