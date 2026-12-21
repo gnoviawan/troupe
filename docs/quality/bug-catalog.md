@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 2, partial 56, tested 20, todo 785.
+Progress on rows that aren't skipped: no property 2, partial 58, tested 20, todo 783.
 
 ## Rows
 
@@ -524,7 +524,7 @@ Progress on rows that aren't skipped: no property 2, partial 56, tested 20, todo
 | `f36ee5d13` | 2026-10-17 | #1253 | chat | needs Rune check | todo |  |  | fix(chat): fold a finished tool-call group once activity moves past it (#1253) |
 | `439872b72` | 2026-10-17 | #1243 | web | in scope | partial | The embedded assets' validators follow RFC 9110: an entity-tag list reads back as its tags' opaque parts in order (weak markers, commas inside tags, any optional whitespace), If-None-Match names a resource exactly on * or a listed tag equal to its own by weak comparison across header lines, Vite-hashed /assets/ paths are pinned and everything else revalidates (tested in a harness of the production code and in CI). The remote log-line acceptance in the same commit: not covered | `an_entity_tag_list_reads_back_as_its_opaque_parts`, `if_none_match_names_the_resource_by_weak_comparison`, `hashed_assets_are_pinned_and_everything_else_revalidates` in `src-tauri/src/web/assets/props_tests.rs` | fix(web): revalidate embedded shell files and log verified remote errors (#1243) |
 | `923f0121f` | 2026-10-17 | #1234 | acp | needs Rune check | todo |  |  | fix(acp): re-authenticate on mid-session auth expiry for prompts, option setters and session/list (#1234) |
-| `bddb5f3a8` | 2026-10-17 | #1236 | web | in scope | todo |  |  | fix(web): answer /git and /worktree routes that outlive a deadline (#1236) |
+| `bddb5f3a8` | 2026-10-17 | #1236 | web | in scope | partial | The command receipt ledger behind a write that outlives its deadline follows a model through random first sights, resends, completions, dropped and released guards and clock advances: only an id the ledger does not hold runs, a different request under the same id is a conflict, a resend gets the recorded outcome while kept and Unknown once only the bare id is left or the guard was dropped, waits exactly while the run it found is in flight, and both stores age and stay bounded oldest-first (tested in a harness of the production code and in CI). The route deadline middleware itself: example tests only | `the_ledger_follows_its_model` in `src-tauri/src/web/command_ledger/model_props_tests.rs` | fix(web): answer /git and /worktree routes that outlive a deadline (#1236) |
 | `8d3577f14` | 2026-10-17 | #1237 | acp | in scope | todo |  |  | fix(acp): serve the last slash-command list in session payloads and snapshot recovery (#1237) |
 | `5cc717a57` | 2026-10-17 | #1231 | - | in scope | todo |  |  | fix: kill Windows process trees on timeout and bound the exit cleanup (#1231) |
 | `b70014c67` | 2026-10-17 | #1232 | acp | needs Rune check | todo |  |  | fix(acp): keep late-advertised options and scope the armed composer to the target (#1232) |
