@@ -31,6 +31,7 @@ class WatchGoldenTest {
             TroupeJson.encodeToJsonElement(ListSerializer(WsAgentSummary.serializer()), update.agents)
         is WatchUpdate.AgentsChanged -> TroupeJson.encodeToJsonElement(AgentsDelta.serializer(), update.delta)
         is WatchUpdate.Store -> TroupeJson.encodeToJsonElement(StoreWatchState.serializer(), update.state)
+        is WatchUpdate.Terminals -> TroupeJson.encodeToJsonElement(TerminalsWatchState.serializer(), update.state)
         else -> error("not a typed watch body: $update")
     }
 
@@ -63,6 +64,16 @@ class WatchGoldenTest {
         val delta = (frame("projects.delta").decode() as WatchUpdate.Projects).list
         assertEquals(3, delta.projects.size)
         assertEquals(2L, frame("projects.delta").revision.n)
+    }
+
+    @Test
+    fun terminalsCarryTheProjectsWholeSet() {
+        assertEquals(WatchUpdate.Terminals(TerminalsWatchState(emptyList())), frame("terminals.state").decode())
+        val delta = (frame("terminals.delta").decode() as WatchUpdate.Terminals).state
+        assertEquals(
+            listOf(TerminalSetEntry("terminal-1795449248103-0", "fixture-proj-a", "/fixture/work/proj-w", attached = false)),
+            delta.terminals,
+        )
     }
 
     @Test

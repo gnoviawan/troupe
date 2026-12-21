@@ -76,6 +76,7 @@ androidComponents {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:net"))
+    implementation(project(":core:terminal"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":feature:hosts"))

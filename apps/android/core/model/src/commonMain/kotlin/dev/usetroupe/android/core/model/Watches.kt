@@ -129,6 +129,9 @@ sealed interface WatchUpdate {
 
     data class Store(val state: StoreWatchState) : WatchUpdate
 
+    /** `terminals` state or delta; both carry the project's whole set. */
+    data class Terminals(val state: TerminalsWatchState) : WatchUpdate
+
     /** `{"resync": true}`: the host could not queue the previous delta; re-send `watch` (`watch.rs` `WatchResyncDelta`). */
     data object Resync : WatchUpdate
 
@@ -138,6 +141,20 @@ sealed interface WatchUpdate {
     /** A covered watch whose body does not decode. */
     data class Malformed(val watch: WsWatchName, val body: JsonElement, val reason: String) : WatchUpdate
 }
+
+/** One terminal of the `terminals` watch (`watch.rs` `WsTerminalSetEntry`). It never carries a claim. */
+@Serializable
+data class TerminalSetEntry(
+    val terminalId: String,
+    val projectId: String,
+    val cwd: String,
+    /** A web connection holds a live attachment. */
+    val attached: Boolean,
+)
+
+/** `terminals` state and delta: the project's terminals as they are now (`watch.rs` `TerminalsWatchState`). */
+@Serializable
+data class TerminalsWatchState(val terminals: List<TerminalSetEntry>)
 
 /** Types watch frame bodies. */
 object WatchUpdates {
@@ -168,6 +185,7 @@ object WatchUpdates {
                     WatchUpdate.AgentsChanged(parse(AgentsDelta.serializer(), body))
                 }
                 WsWatchName.Store -> WatchUpdate.Store(parse(StoreWatchState.serializer(), body))
+                WsWatchName.Terminals -> WatchUpdate.Terminals(parse(TerminalsWatchState.serializer(), body))
                 else -> WatchUpdate.Unknown(frame.watch, body)
             }
         }.getOrElse { WatchUpdate.Malformed(frame.watch, body, it.message ?: it.toString()) }

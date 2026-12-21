@@ -37,6 +37,10 @@ import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.PendingEnrollments
+import dev.usetroupe.android.terminal.DataStoreTerminalNotes
+import dev.usetroupe.android.terminal.HostTerminals
+import dev.usetroupe.android.terminal.TerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -116,6 +120,10 @@ class AppContainer(context: Context) : AppGraph {
         },
         allowCleartextDirect = settings.allowCleartextDirect,
     )
+
+    override val terminals: TerminalPort = HostTerminals(manager, foreground, appScope)
+
+    override val terminalNotes: TerminalNotes = DataStoreTerminalNotes.create(app)
 
     private val gateway = ClientConnectGateway(ConnectClient(http = OkHttpTransport(http)))
 

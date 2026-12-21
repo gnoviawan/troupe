@@ -31,6 +31,7 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
                     },
                     files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
+                    terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm

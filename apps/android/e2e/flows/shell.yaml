@@ -2,7 +2,7 @@
 # avatar, the project chips, one chat list across projects, the one-line composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
-# - shell-home; tab-terminal (the stub tab says "Terminal is coming to the phone app"),
+# - shell-home; tab-terminal (the Terminal tab, U07b, with its New terminal button),
 #   tab-files (the Files tab, U08), tab-github (the GitHub tab, U09); tab-chats (the Chats
 #   tab is Home again);
 # - settings-avatar (the avatar opens Settings);
@@ -74,12 +74,12 @@ appId: ${APP_ID}
 - startRecording: U02-review
 - takeScreenshot: shell-home
 
-# Tabs: Terminal and GitHub are stubs that name what they will show, under the active
-# project's chip; Files is the Files tab (files-git covers it). Chats is Home again.
+# Tabs: Terminal, Files and GitHub each open their own tab under the active project's chip
+# (terminal, files-git and github cover them). Chats is Home again.
 - tapOn: "Terminal"
 - extendedWaitUntil:
-    visible: "Terminal is coming to the phone app"
-    timeout: 10000
+    visible: "New terminal"
+    timeout: 15000
 - assertVisible: "Project .*, switch project"
 - takeScreenshot: tab-terminal
 - tapOn: "Files"
