@@ -132,6 +132,7 @@ impl State {
             }
         };
         let found = matches!(outcome, Ok(Some(_)));
+        let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
         // Pages and full tails carry only a slice of the session (never a full snapshot);
         // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
         // A tail shorter than its limit is the whole conversation.
@@ -153,7 +154,7 @@ impl State {
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
         if let Some(session_id) = opened.filter(|id| found && !self.reading_whole_history(id)) {
-            self.follow_history(&session_id);
+            self.follow_history(&session_id, epoch);
         }
     }
 
@@ -166,16 +167,24 @@ impl State {
         })
     }
 
-    fn follow_history(&mut self, session_id: &str) {
+    /// Follows the chat's log from the end of the history it installed. Without the
+    /// payload's log epoch the client cannot check that cursor, so it recovers a snapshot:
+    /// the whole durable log, folded again over the installed history.
+    fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
         self.session.chat.requested.insert(session_id.to_owned());
         if !self.session.chat.loaded.insert(session_id.to_owned()) {
             return;
         }
         let seq = self.session.chat.acp.book.history_watermarks.get(session_id).copied().unwrap_or(0.0) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
-        let cursor = Cursor { last_seq: seq, head_seq: seq, ..Cursor::default() };
+        let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
+}
+
+/// The log incarnation a history payload's seqs belong to.
+pub(crate) fn log_epoch(payload: &Value) -> Option<String> {
+    payload.pointer("/metadata/logEpoch").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A page reply that means this host has no page route.

@@ -557,3 +557,22 @@ fn a_switched_chat_follows_live_only_from_its_whole_history() {
     assert_eq!(subscribes(&rt.state), before, "nothing follows before the whole history installs");
     assert!(!rt.state.session.chat.loaded.contains("chat-1"));
 }
+
+#[test]
+fn an_opened_chat_follows_its_log_under_the_history_epoch() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let tail = json!({
+        "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "logEpoch": "epoch-1" },
+        "messages": [{ "id": "m1", "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": 7 }]
+    });
+    answer(&mut rt, read_of(&rt.state, "chat-1").expect("the tail read"), &Ok(Some(tail)));
+    let cursors: Vec<_> = rt.state.session.sync.sent.iter().filter_map(|c| match c {
+        Command::Subscribe { session_id, cursor } if session_id == "chat-1" => Some((cursor.log_epoch.clone(), cursor.last_seq)),
+        _ => None,
+    }).collect();
+    assert_eq!(cursors, [(Some("epoch-1".to_owned()), 7)], "a cursor the client can check, so no snapshot recovery");
+}
