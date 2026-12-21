@@ -159,7 +159,7 @@ pub fn paused_scene(s: &mut State) {
 }
 pub fn about_scene(s: &mut State) {
     simple_scene(s);
-    s.crew_ui.about = true;
+    s.open_crew_about("mia");
 }
 pub fn let_go_scene(s: &mut State) {
     about_scene(s);

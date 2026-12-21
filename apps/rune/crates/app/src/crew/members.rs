@@ -37,6 +37,11 @@ fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
 pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
+    pub about_tab: super::about_state::AboutTab,
+    pub role: super::about_state::RoleEdit,
+    pub memory: super::about_state::MemoryUi,
+    /// The MCP registry shape Abilities last probed (`loading` while the registry read runs).
+    pub abilities_probed: Option<String>,
     pub pause_all: bool,
     /// The hire form's "More options" disclosure (Title and model).
     pub more_open: bool,
@@ -107,6 +112,11 @@ pub(crate) enum Call {
     /// Pause (true) or resume (false) the whole crew.
     Pause(bool),
     LetGo(String),
+    /// A Job-tab ROLE.md save, with the text accepted once the host answers.
+    Role { id: String, role: String },
+    MemoryRead(String),
+    MemoryAdd(String),
+    MemoryRemove(String),
 }
 
 impl State {
@@ -128,6 +138,9 @@ impl State {
                 .watch_failed("The host sent a crew this app cannot read.");
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
+        }
+        if let Some(id) = self.about_member_id() {
+            self.ensure_about_role(&id);
         }
         if self.crew.mode != model::crew::WorkspaceMode::Crew {
             return;
@@ -383,6 +396,49 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        match &call {
+            Call::MemoryRead(id) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, result);
+                return;
+            }
+            Call::MemoryAdd(id) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, result);
+                return;
+            }
+            Call::MemoryRemove(id) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, result);
+                return;
+            }
+            _ => {}
+        }
+        if let Call::Role { id, role } = call {
+            self.crew_ui.mutation_pending = false;
+            match result {
+                Ok(value) => {
+                    if let Some(value) = value {
+                        self.crew_watched(value);
+                    }
+                    if self.crew_ui.role.member.as_deref() == Some(id.as_str()) {
+                        self.crew_ui.role.opened = role;
+                    }
+                    log::info!("[crew.about] ROLE.md saved");
+                }
+                Err(e) if e.code == CLOSED => {
+                    log::warn!("[crew.about] ROLE.md save unanswered: the link closed");
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Warning,
+                        UNFINISHED,
+                        Some(UNFINISHED_DETAIL),
+                    );
+                }
+                Err(e) => {
+                    log::warn!("[crew.about] ROLE.md save refused: {}", e.code);
+                    self.toast_error("Could not save the job", &e.message);
+                }
+            }
+            return;
+        }
         if let Call::Collapse(previous) = call {
             self.crew_ui.collapse_pending = false;
             if let Err(e) = result {

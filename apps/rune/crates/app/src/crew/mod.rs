@@ -3,6 +3,7 @@
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
 mod about;
+pub(crate) mod about_state;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;

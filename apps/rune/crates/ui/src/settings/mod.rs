@@ -12,7 +12,7 @@ mod notice_tests;
 mod filter_tests;
 pub mod pages;
 
-pub use group::{COLUMN, Heading, Layout, SPLIT_FROM, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
+pub use group::{COLUMN, HEADING, Heading, Layout, SPLIT_FROM, SPLIT_GAP, after_lead, column_width, described, group, group_with_meta, is_target, mark, marking, page, section, split, split_heading, split_row};
 
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;

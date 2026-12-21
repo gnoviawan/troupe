@@ -1,0 +1,301 @@
+//! The About tabs: the Job role saves once on blur with the whole member, the Abilities
+//! toggles upsert id lists, and the memory commands settle every list state — including the
+//! fallback for a host that does not know them yet.
+
+use client::ws::{Command, Output};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType};
+
+use crate::State;
+use crate::crew::about_state::{AboutTab, MemoryStatus};
+
+/// Mia on her member page with About open, the role seeded from the host watch.
+fn about() -> State {
+    let mut s = State::default();
+    crate::crew::simple_scene(&mut s);
+    s.open_crew_about("mia");
+    s
+}
+
+fn upserts(s: &State) -> Vec<Value> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call {
+                kind: WsRequestType::CrewMemberUpsert,
+                payload,
+                ..
+            } => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value)> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::RawCall { call, kind, payload } if kind == want => Some((*call, payload.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Settle the last CrewMemberUpsert the state sent.
+fn settle_last_upsert(s: &mut State) {
+    let call = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call {
+                call,
+                kind: WsRequestType::CrewMemberUpsert,
+                ..
+            } => Some(*call),
+            _ => None,
+        })
+        .expect("an upsert is in flight");
+    s.apply(Output::Reply { call, result: Ok(None) });
+}
+
+#[test]
+fn the_role_saves_on_blur_with_the_whole_member() {
+    let mut s = about();
+    assert_eq!(
+        s.crew_ui.role.edit.text, "Help customers. Ask before sending replies.",
+        "the field starts from the host role"
+    );
+    s.crew_ui.role.edit = rune::TextEdit::new("Help customers. Always be kind.");
+    s.crew_about_tick(Some("crew-about-role"));
+    assert!(s.crew_ui.role.focused);
+    s.crew_about_tick(Some("crew-about-tab-brain"));
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 1, "the blur saves once");
+    assert_eq!(sent[0]["role"], json!("Help customers. Always be kind."));
+    assert_eq!(sent[0]["member"]["id"], json!("mia"));
+    assert_eq!(sent[0]["member"]["brain"]["agentId"], json!("assistant"));
+    settle_last_upsert(&mut s);
+    assert!(!s.crew_ui.mutation_pending);
+    assert_eq!(s.crew_ui.role.opened, "Help customers. Always be kind.");
+    // A second blur of the same text writes nothing more.
+    s.crew_about_tick(Some("crew-about-role"));
+    s.crew_about_tick(None);
+    assert_eq!(upserts(&s).len(), 1);
+}
+
+#[test]
+fn a_pristine_role_never_writes() {
+    let mut s = about();
+    s.crew_about_tick(Some("crew-about-role"));
+    s.crew_about_tick(None);
+    assert!(upserts(&s).is_empty(), "focus alone is not an edit");
+}
+
+#[test]
+fn leaving_the_job_tab_saves_a_dirty_role() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("Own the inbox.");
+    s.select_about_tab(AboutTab::Abilities);
+    assert_eq!(upserts(&s).len(), 1, "the tab switch flushes the draft");
+}
+
+#[test]
+fn the_app_toggle_sends_the_member_id_list() {
+    let mut s = about();
+    s.crew
+        .apply_watch(json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"},"mcpServers":["email"],"future":{"keep":1}}]}))
+        .unwrap();
+    s.toggle_member_list("mia", "mcpServers", "calendar", true);
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["member"]["mcpServers"], json!(["email", "calendar"]));
+    assert_eq!(sent[0]["member"]["future"], json!({"keep":1}), "unknown fields ride along");
+    assert_eq!(sent[0].get("role"), None, "a preference save carries no role");
+    settle_last_upsert(&mut s);
+    s.toggle_member_list("mia", "mcpServers", "email", false);
+    let sent = upserts(&s);
+    assert_eq!(sent[1]["member"]["mcpServers"], json!(["calendar"]));
+}
+
+#[test]
+fn the_teammate_toggle_edits_can_ask() {
+    let mut s = about();
+    s.crew
+        .apply_watch(json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"},"canAsk":["leo"]}]}))
+        .unwrap();
+    s.toggle_member_list("mia", "canAsk", "leo", false);
+    let sent = upserts(&s);
+    assert_eq!(sent[0]["member"]["canAsk"], json!([]), "the empty list reaches the host");
+}
+
+#[test]
+fn the_thinking_pick_preserves_the_rest_of_the_brain() {
+    let mut s = about();
+    s.crew
+        .apply_watch(json!({"members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant","model":"big","configOptions":{"thought_level":"low"}}}]}))
+        .unwrap();
+    s.set_member_brain_config("mia", "thought_level", "high");
+    let sent = upserts(&s);
+    assert_eq!(sent[0]["member"]["brain"]["configOptions"]["thought_level"], json!("high"));
+    assert_eq!(sent[0]["member"]["brain"]["agentId"], json!("assistant"));
+    assert_eq!(sent[0]["member"]["brain"]["model"], json!("big"));
+}
+
+#[test]
+fn the_notify_pick_is_a_one_field_upsert() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    let sent = upserts(&s);
+    assert_eq!(sent[0]["member"]["notify"], json!("quiet"));
+    assert_eq!(sent[0]["member"]["brain"]["agentId"], json!("assistant"));
+}
+
+/// The memory tab's first read for Mia, still unanswered.
+fn memory_reading() -> (State, u64) {
+    let mut s = about();
+    s.select_about_tab(AboutTab::Memory);
+    s.crew_about_tick(None);
+    let reads = raw_calls(&s, "crew_member_memory");
+    assert_eq!(reads.len(), 1, "opening the tab reads the memory once");
+    assert_eq!(reads[0].1["memberId"], json!("mia"));
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Loading));
+    (s, reads[0].0)
+}
+
+fn memory_payload() -> Value {
+    json!({"notes":[
+        {"id":"a","text":"Likes concise replies","addedAt":10.0},
+        {"id":"b","text":"Never promise a date"}
+    ],"file":"MEMORY.md","truncated":false})
+}
+
+#[test]
+fn the_memory_read_settles_into_the_note_list() {
+    let (mut s, call) = memory_reading();
+    // The poll does not re-send while the first read is in flight.
+    s.crew_about_tick(None);
+    assert_eq!(raw_calls(&s, "crew_member_memory").len(), 1);
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    match &s.crew_ui.memory.status {
+        MemoryStatus::Ready(view) => {
+            assert_eq!(view.notes.len(), 2);
+            assert_eq!(view.notes[0].added_at, Some(10.0));
+        }
+        other => panic!("the memory is ready, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_host_without_the_memory_commands_marks_memory_unsupported() {
+    for code in ["not_implemented", "unknown_command"] {
+        let (mut s, call) = memory_reading();
+        s.apply(Output::Reply {
+            call,
+            result: Err(WsError { code: code.into(), message: "Unknown command".into(), details: None }),
+        });
+        assert!(
+            matches!(s.crew_ui.memory.status, MemoryStatus::Unsupported),
+            "{code} means the host is too old"
+        );
+        let sent = raw_calls(&s, "crew_member_memory").len();
+        s.crew_about_tick(None);
+        assert_eq!(raw_calls(&s, "crew_member_memory").len(), sent, "an unsupported host is not retried every frame");
+    }
+}
+
+#[test]
+fn a_memory_error_waits_for_the_retry_button() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError { code: "io".into(), message: "The file could not be read.".into(), details: None }),
+    });
+    match &s.crew_ui.memory.status {
+        MemoryStatus::Error(message) => assert_eq!(message, "The file could not be read."),
+        other => panic!("the error shows, got {other:?}"),
+    }
+    s.retry_about_memory();
+    assert_eq!(raw_calls(&s, "crew_member_memory").len(), 2, "retry reads again");
+}
+
+#[test]
+fn adding_a_note_validates_then_round_trips() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+
+    s.crew_ui.memory.add = rune::TextEdit::new("   ");
+    s.add_about_memory("mia");
+    assert_eq!(s.crew_ui.memory.add_error.as_deref(), Some("Write something first."));
+    assert!(raw_calls(&s, "crew_member_memory_add").is_empty(), "nothing invalid goes on the wire");
+
+    s.crew_ui.memory.add = rune::TextEdit::new("one\ntwo");
+    s.add_about_memory("mia");
+    assert_eq!(s.crew_ui.memory.add_error.as_deref(), Some("Keep it to one line."));
+
+    s.crew_ui.memory.add = rune::TextEdit::new(&"n".repeat(501));
+    s.add_about_memory("mia");
+    assert_eq!(s.crew_ui.memory.add_error.as_deref(), Some("Keep it to 500 characters or fewer."));
+
+    s.crew_ui.memory.add = rune::TextEdit::new("  Prefers morning stand-ups  ");
+    s.add_about_memory("mia");
+    let adds = raw_calls(&s, "crew_member_memory_add");
+    assert_eq!(adds.len(), 1);
+    assert_eq!(adds[0].1["text"], json!("Prefers morning stand-ups"), "the note is trimmed");
+    assert_eq!(s.crew_ui.memory.add_error, None);
+
+    s.apply(Output::Reply {
+        call: adds[0].0,
+        result: Ok(Some(json!({"notes":[
+            {"id":"a","text":"Likes concise replies"},
+            {"id":"b","text":"Never promise a date"},
+            {"id":"c","text":"Prefers morning stand-ups"}
+        ],"file":"MEMORY.md"}))),
+    });
+    assert!(s.crew_ui.memory.add.text.is_empty(), "an accepted add clears the field");
+    match &s.crew_ui.memory.status {
+        MemoryStatus::Ready(view) => assert_eq!(view.notes.len(), 3),
+        other => panic!("the memory is ready, got {other:?}"),
+    }
+}
+
+#[test]
+fn removing_a_note_sends_its_id() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    s.remove_about_memory("mia", "a");
+    let removes = raw_calls(&s, "crew_member_memory_remove");
+    assert_eq!(removes.len(), 1);
+    assert_eq!(removes[0].1["noteId"], json!("a"));
+    assert_eq!(removes[0].1["memberId"], json!("mia"));
+}
+
+#[test]
+fn a_late_reply_for_a_member_the_user_left_is_ignored() {
+    let (mut s, mia_call) = memory_reading();
+    // The user moves to Leo before Mia's read lands: the state starts over for Leo.
+    s.crew.open_page(model::crew::CrewPage::Member { id: "leo".into() });
+    s.crew_about_tick(None);
+    assert_eq!(raw_calls(&s, "crew_member_memory").len(), 2, "Leo gets his own read");
+    s.apply(Output::Reply { call: mia_call, result: Ok(Some(memory_payload())) });
+    assert!(
+        matches!(s.crew_ui.memory.status, MemoryStatus::Loading),
+        "Mia's late reply does not fill Leo's list"
+    );
+}
+
+#[test]
+fn switching_members_starts_the_memory_over() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    s.crew.open_page(model::crew::CrewPage::Member { id: "leo".into() });
+    s.crew_about_tick(None);
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Loading));
+    assert!(s.crew_ui.memory.add.text.is_empty() && !s.crew_ui.memory.show_all);
+}
