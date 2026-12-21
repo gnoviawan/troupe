@@ -195,10 +195,14 @@ describe('ShellRail', () => {
           commandPalette: { ...shortcuts.commandPalette, customKey: 'ctrl+p' }
         }
       })
-      renderRail()
-      fireEvent.focus(screen.getByRole('button', { name: 'Search' }))
-      expect(await screen.findByRole('tooltip')).toHaveTextContent('Control P')
-      useKeyboardShortcutsStore.getState().resetShortcut('commandPalette')
+      try {
+        renderRail()
+        fireEvent.focus(screen.getByRole('button', { name: 'Search' }))
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('Control P')
+      } finally {
+        // Reset even when the assertion fails, so the binding never leaks into later tests.
+        useKeyboardShortcutsStore.getState().resetShortcut('commandPalette')
+      }
     })
 
     it('opens a new empty chat from New chat and logs it once from the Rail', () => {
