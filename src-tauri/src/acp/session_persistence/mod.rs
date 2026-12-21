@@ -2085,8 +2085,30 @@ impl SessionPersistence {
     /// `toolCalls` (file-change summaries) always cover the WHOLE session:
     /// the tail path folds them from the full `tool-calls.jsonl`, and the
     /// fallback keeps every summary of the full payload (never trimmed to the
-    /// kept message slice, unlike `switches`).
+    /// kept message slice, unlike `switches`). They are then cut to what a
+    /// client keeps ([`crate::acp::session_payload::trim_to_client_bound`]):
+    /// every file change and subagent dispatch, and the newest other calls.
     pub async fn session_payload_tail_async(
+        self: &Arc<Self>,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
+        let mut payload = self.session_payload_tail_whole_async(session_id, limit).await?;
+        let summaries = payload.tool_calls.len();
+        crate::acp::session_payload::trim_to_client_bound(&mut payload.tool_calls);
+        if payload.tool_calls.len() < summaries {
+            log::info!(
+                "[acp-history] session_payload_tail session_id={} tool_summaries={} \
+                 kept={} (client bound)",
+                crate::logging::redact_session_id(session_id),
+                summaries,
+                payload.tool_calls.len()
+            );
+        }
+        Ok(payload)
+    }
+
+    async fn session_payload_tail_whole_async(
         self: &Arc<Self>,
         session_id: &str,
         limit: usize,
