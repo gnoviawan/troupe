@@ -8,7 +8,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Save"
     timeout: 10000
-- hideKeyboard
+# The field does not take focus, so there is no keyboard to hide (hideKeyboard would press Back).
 - setOrientation: LANDSCAPE_LEFT
 - waitForAnimationToEnd
 - takeScreenshot: rotate-landscape-first-frame

@@ -91,12 +91,10 @@ fun ComputersScreen(state: HostPickerUiState, onBack: () -> Unit, onEvent: (Host
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(
                     start = insets.calculateLeftPadding(LayoutDirection.Ltr),
                     end = insets.calculateRightPadding(LayoutDirection.Ltr),
                     top = insets.calculateTopPadding(),
-                    bottom = 24.dp + insets.calculateBottomPadding(),
                 ),
         ) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,7 +115,14 @@ fun ComputersScreen(state: HostPickerUiState, onBack: () -> Unit, onEvent: (Host
                     modifier = Modifier.padding(start = 4.dp).semantics { heading() },
                 )
             }
-            Column(Modifier.fillMaxWidth().widthIn(max = 640.dp).padding(top = 4.dp)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 4.dp, bottom = 24.dp + insets.calculateBottomPadding())
+                    .widthIn(max = 640.dp),
+            ) {
                 state.error?.let { FormError(it, Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) }
                 if (state.hosts.isEmpty() && state.archived.isEmpty() && !state.loading) {
                     Text(

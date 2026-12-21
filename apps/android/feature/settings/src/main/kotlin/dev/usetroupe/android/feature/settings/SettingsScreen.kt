@@ -88,16 +88,21 @@ fun SettingsScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(
                     start = insets.calculateLeftPadding(LayoutDirection.Ltr),
                     end = insets.calculateRightPadding(LayoutDirection.Ltr),
                     top = insets.calculateTopPadding(),
-                    bottom = 24.dp + insets.calculateBottomPadding(),
                 ),
         ) {
             SettingsTopBar(SettingsCopy.TITLE, onBack = { onEvent(SettingsEvent.Back) })
-            Column(Modifier.fillMaxWidth().widthIn(max = 640.dp)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp + insets.calculateBottomPadding())
+                    .widthIn(max = 640.dp),
+            ) {
                 Section(SettingsCopy.ACCOUNT, first = true)
                 Group { AccountRow(state, onSignOut = { confirmingSignOut = true }) }
 
