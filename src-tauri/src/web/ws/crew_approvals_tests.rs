@@ -55,6 +55,12 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     };
     store.requests.insert(entry).unwrap();
     rendezvous.register_event(&json!({"requestId":"edit-test-request", "agentId":"edit-agent", "sessionId":"edit-chat", "toolCall":{"toolCallId":"draft", "title":"Draft"}, "options":[{"optionId":"reject", "name":"Reject", "kind":"reject_once"}]}));
+    for text in [String::new(), "ü".repeat(4097)] {
+        let reply = handle_crew_approvals("invalid-edit".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":text}), &env).await;
+        assert_eq!(reply.err.unwrap().code, "VALIDATION_ERROR");
+        assert!(capture.lock().is_empty());
+        assert!(store.requests.pending("edit-test-request").is_ok());
+    }
     let reply = handle_crew_approvals("edit".into(), "crew_request_edit", &json!({"requestId":"edit-test-request", "text":"Updated draft"}), &env).await;
     assert!(reply.ok, "{reply:?}");
     tokio::time::timeout(std::time::Duration::from_secs(3), async {

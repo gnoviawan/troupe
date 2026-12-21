@@ -356,3 +356,17 @@ fn a_sub_agent_is_refused_without_agents_even_when_think_is_allowed() {
         Some("allow-once".into())
     );
 }
+
+#[test]
+fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
+    let mut policies = ToolPolicies::default();
+    policies.note_call("crew-chat", "draft", Some(ToolKind::Delete), None, Some("mcp__mail__delete"));
+    policies.note_call("crew-chat", "draft", None, None, None);
+    let call = tool_call("draft", None, &[]);
+    let (kind, name) = policies.details("crew-chat", &call);
+    assert_eq!(kind, Some(ToolKind::Delete));
+    assert_eq!(name.as_deref(), Some("mcp__mail__delete"));
+    assert_eq!(policies.details("other-chat", &call), (None, None));
+    policies.forget("crew-chat");
+    assert_eq!(policies.details("crew-chat", &call), (None, None));
+}
