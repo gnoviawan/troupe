@@ -5,7 +5,7 @@
 #   terminal-new (the New terminal sheet, Shell picked);
 # - terminal-hello (Open terminal spawns a shell and opens "Terminal 1" full screen with no tab
 #   bar; a tap on the output raises the keyboard and the extra keys; `echo hello` prints
-#   `hello` on its own row);
+#   `hello` on its own row; `pwd` then prints alpha-app's folder);
 # - terminal-ctrl-c (Ctrl then c interrupts `sleep 300`: the tty echoes ^C and the next command
 #   runs, long before the sleep could end on its own);
 # - terminal-flood (`seq 1 40000` reaches its last line; gfxinfo-flood.txt and perf.jsonl in the
@@ -73,6 +73,12 @@ appId: ${APP_ID}
     visible: "(.*\\n)?hello *(\\n.*)?"
     timeout: 30000
 - takeScreenshot: terminal-hello
+# The shell starts in the project's folder, not the host's home folder.
+- inputText: "pwd"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(.*\\n)?/.*/alpha-app *(\\n.*)?"
+    timeout: 15000
 
 # A sleep far longer than every wait below, so only Ctrl-C can bring the shell back in time.
 - inputText: "sleep 300"

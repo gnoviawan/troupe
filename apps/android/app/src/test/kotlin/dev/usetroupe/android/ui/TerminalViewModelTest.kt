@@ -3,6 +3,9 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
 import dev.usetroupe.android.core.terminal.TerminalStatus
+import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.projects.shell.HostEntry
@@ -107,6 +110,23 @@ class TerminalViewModelTest {
         assertEquals(listOf("bun test\r"), hub.handle("terminal-1").sent)
         assertEquals(listOf("bun test"), notes.load(sessions.activeHostId.value!!, project.id).history.map { it.command })
         assertEquals(null, hub.spawned.single().second)
+    }
+
+    @Test
+    fun newTerminalStartsInTheProjectsFolder() = runTest(main.dispatcher) {
+        workspace.projects.value = ProjectsState(
+            projects = listOf(Project(ProjectId(project.id), project.name, color = "blue", path = "/work/alpha-app")),
+            loaded = true,
+        )
+        hub.sets.value = mapOf(project.id to emptyList())
+        val vm = vm()
+
+        vm.onList(TerminalListEvent.NewTerminal)
+        assertEquals("/work/alpha-app", vm.list.value.newTerminal?.folder)
+        vm.onList(TerminalListEvent.NewOpen)
+        runCurrent()
+
+        assertEquals("/work/alpha-app", hub.spawned.single().second)
     }
 
     @Test

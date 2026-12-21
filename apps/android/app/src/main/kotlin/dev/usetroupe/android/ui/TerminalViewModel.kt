@@ -257,8 +257,10 @@ class TerminalViewModel(
         // Numbered before the spawn: the host's set may list the new terminal before it answers.
         val fallbackName = "Terminal ${list.value.rows.size + 1}"
         editNew { it.copy(opening = true) }
+        // Without a cwd the host starts the shell in its home folder (`terminal_ws/commands.rs` spawn).
+        val cwd = projectPath()
         viewModelScope.launch {
-            when (val result = h.spawn(project, lastSize.first, lastSize.second)) {
+            when (val result = h.spawn(project, lastSize.first, lastSize.second, cwd)) {
                 is OpenResult.Opened -> {
                     val terminal = result.terminal
                     val name = pending.name.trim().ifEmpty { fallbackName }
@@ -628,10 +630,12 @@ class TerminalViewModel(
         }
     }
 
-    private fun projectFolder(): String? {
+    private fun projectFolder(): String? = projectPath() ?: shell.value.project?.name
+
+    /** The project chip's folder on the host; null when the host gave the project none. */
+    private fun projectPath(): String? {
         val id = shell.value.project?.id ?: return null
-        val path = sessions.workspace.value?.projects?.value?.projects.orEmpty().firstOrNull { it.id.value == id }?.path
-        return path ?: shell.value.project?.name
+        return sessions.workspace.value?.projects?.value?.projects.orEmpty().firstOrNull { it.id.value == id }?.path
     }
 
     private companion object {
