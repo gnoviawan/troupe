@@ -57,6 +57,16 @@ class ConnectMappingTest {
     }
 
     @Test
+    fun unreachableWithPlainRoutesSkippedSaysHowToTryThem() {
+        val link = LinkState.Reconnecting(5, detail = "Relay refused (503 computer offline)", plainRoutesOff = listOf("Tailnet", "LAN"))
+        val cover = ConnectMapping.cover(shown(link, Stage.Offline, rows = listOf(laptopRow))) as HostCover.Offline
+
+        val reason = (cover.state.why as OfflineWhy.CantReach).reason.orEmpty()
+        assertTrue(reason, reason.startsWith("Relay refused (503 computer offline)"))
+        assertTrue(reason, "Tailnet, LAN" in reason && "Allow plain LAN connections" in reason)
+    }
+
+    @Test
     fun aComputerConnectSaysIsOfflineReadsOfflineWithItsLastSeenAndOffersAnOnlineOne() {
         val studioRow = HostRowUi(id = Fixtures.HOST_A, name = "Studio", status = HostStatusWord.Offline, lastSeenLabel = "2m")
         val cover = ConnectMapping.cover(shown(LinkState.Reconnecting(5), Stage.Offline, rows = listOf(studioRow, laptopRow))) as HostCover.Offline

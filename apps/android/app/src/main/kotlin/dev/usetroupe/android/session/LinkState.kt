@@ -24,8 +24,10 @@ sealed interface LinkState {
     /**
      * Retrying on its own after a drop; shown quietly. [detail] is why the last attempt failed
      * and on which route ("Relay refused (503 computer offline)"), for the host row's status line.
+     * [plainRoutesOff] names the kinds of plain http route ("Tailnet", "LAN") this phone skips
+     * because Allow plain LAN connections is off.
      */
-    data class Reconnecting(val attempt: Int, val detail: String? = null) : LinkState
+    data class Reconnecting(val attempt: Int, val detail: String? = null, val plainRoutesOff: List<String> = emptyList()) : LinkState
 
     /** Signed in. [write] is the host's `capabilities.write`. */
     data class Connected(val write: Boolean) : LinkState
@@ -52,6 +54,7 @@ sealed interface LinkState {
             is HostStatus.Reconnecting -> Reconnecting(
                 attempt = status.attempt,
                 detail = status.reason?.let { ConnectionText.reason(it, via = state.route?.let(::routeName)) },
+                plainRoutesOff = state.plainRoutesOff.map(::routeName).distinct(),
             )
             is HostStatus.Connected -> Connected(state.write)
             is HostStatus.PendingApproval -> Pending(status.approvalCode ?: state.approvalCode)
