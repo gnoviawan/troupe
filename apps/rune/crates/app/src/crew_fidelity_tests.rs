@@ -226,6 +226,75 @@ fn about_is_a_page_with_only_routines_and_initiative_disabled() {
 }
 
 #[test]
+fn notifications_disable_read_only_and_while_a_save_is_in_flight() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    let option = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.role == "radio" && e.label.as_deref() == Some("Everything") && !e.exiting)
+            .map(|e| (e.disabled, e.focusable))
+    };
+    assert_eq!(option(&rt), Some((false, true)));
+
+    rt.update(|s, _| s.crew.read_only = true);
+    rt.frame(0.05);
+    assert_eq!(option(&rt), Some((true, false)), "read-only disables Notifications");
+
+    rt.update(|s, _| {
+        s.crew.read_only = false;
+        s.crew_ui.mutation_pending = true;
+    });
+    rt.frame(0.05);
+    assert_eq!(option(&rt), Some((true, false)), "a save in flight disables Notifications");
+}
+
+#[test]
+fn truncated_memory_says_the_newest_end_is_shown_and_disables_writes() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    s.crew_ui.about_tab = crew::about_state::AboutTab::Memory;
+    s.crew_ui.memory.member = Some("mia".into());
+    s.crew_ui.memory.status = crew::about_state::MemoryStatus::Ready(model::crew::MemoryView {
+        notes: vec![model::crew::MemoryNote {
+            id: "note-1".into(),
+            text: "The newest note".into(),
+            added_at: None,
+        }],
+        file: "MEMORY.md".into(),
+        truncated: true,
+    });
+    s.crew_ui.memory.stale = false;
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(shows_text(&rt, "Showing the newest part of MEMORY.md. Open it in Code to trim it."));
+    for key in ["crew-memory-add", "crew-memory-remove-note-1"] {
+        let element = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("{key} is on screen"));
+        assert!(element.disabled, "{key} is disabled while MEMORY.md is truncated");
+    }
+}
+
+#[test]
+fn a_failed_apps_read_shows_an_error_and_retry_reads_again() {
+    let mut s = State::default();
+    crew::about_scene(&mut s);
+    s.crew_ui.about_tab = crew::about_state::AboutTab::Abilities;
+    s.crew_ui.abilities_requested = true;
+    s.session.chat.acp.mcp_servers_loaded = false;
+    s.session.chat.acp.mcp_read_pending = false;
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-about-apps-error"));
+    assert!(shows_text(&rt, "Could not load the apps"));
+
+    tap(&mut rt, "crew-about-apps-retry");
+    assert!(rt.state.session.chat.acp.mcp_read_pending, "Retry reads the registry again");
+}
+
+#[test]
 fn let_go_offers_a_pause_instead() {
     let mut s = State::default();
     crew::let_go_scene(&mut s);

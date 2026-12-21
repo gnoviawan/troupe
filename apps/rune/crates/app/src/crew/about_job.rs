@@ -250,6 +250,7 @@ fn tell_card(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
     let id = m.id.clone();
     let notify = settings::segmented(t, "crew-about-notify-segmented", "Notifications", &options, chosen, false, move |i, e| {
         let id = id.clone();
+        let e = if locked { e.disabled(true).focusable(false) } else { e };
         e.on_press(move |s: &mut State| {
             if i != chosen {
                 s.set_member_field(&id, "notify", json!(values[i]));

@@ -74,6 +74,7 @@ fn inputs(s: &State) -> Vec<(u64, String)> {
                 call,
                 kind,
                 payload,
+                ..
             } if kind == "browser_tab_input" => {
                 let event = &payload["event"];
                 let action = event["action"]

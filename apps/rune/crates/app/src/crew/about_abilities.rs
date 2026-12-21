@@ -68,18 +68,58 @@ fn apps_card(s: &State, t: &'static Tokens, m: &CrewMemberView, member_apps: &[S
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let mut rows: Vec<El> = Vec::new();
     if !s.session.chat.acp.mcp_servers_loaded {
-        rows.push(
-            row()
-                .key("crew-about-apps-loading")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(
-                    text("Loading the apps…")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground),
-                ),
-        );
+        let failed = s.crew_ui.abilities_requested && !s.session.chat.acp.mcp_read_pending;
+        if failed {
+            rows.push(
+                row()
+                    .key("crew-about-apps-error")
+                    .w_full()
+                    .px(16.0)
+                    .py(12.0)
+                    .gap(12.0)
+                    .items_center()
+                    .child(
+                        col()
+                            .key("words")
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                text("Could not load the apps")
+                                    .font(sans(12.0, 500.0, 16.0))
+                                    .color(t.colors.foreground),
+                            )
+                            .child(
+                                text("The app catalog did not answer. Try again.")
+                                    .font(sans(12.0, 400.0, 16.0))
+                                    .color(t.colors.muted_foreground)
+                                    .wrap(),
+                            ),
+                    )
+                    .child(
+                        Button::new("Try again")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Xs)
+                            .build(t)
+                            .key("crew-about-apps-retry")
+                            .min_h(28.0)
+                            .on_press(|s: &mut State| s.retry_about_abilities()),
+                    ),
+            );
+        } else {
+            rows.push(
+                row()
+                    .key("crew-about-apps-loading")
+                    .w_full()
+                    .px(16.0)
+                    .py(12.0)
+                    .child(
+                        text("Loading the apps…")
+                            .font(sans(12.0, 400.0, 16.0))
+                            .color(t.colors.muted_foreground),
+                    ),
+            );
+        }
     } else if s.session.chat.acp.mcp_servers.is_empty() {
         rows.push(
             row()

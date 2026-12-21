@@ -85,7 +85,8 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
 }
 
 fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::MemoryView, phone: bool) -> El {
-    let pending = s.crew.read_only || s.crew_ui.memory.pending.is_some();
+    // The host refuses every memory edit while the file is truncated, so do not offer one.
+    let pending = s.crew.read_only || s.crew_ui.memory.pending.is_some() || view.truncated;
     let now_ms = crate::ids::now_ms();
     let (shown, hidden) = crew::visible_memory_notes(&view.notes, s.crew_ui.memory.show_all);
     let mut rows: Vec<El> = Vec::new();
@@ -132,7 +133,7 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::Mem
                 .px(16.0)
                 .py(8.0)
                 .child(
-                    text("The host sent only the start of MEMORY.md.")
+                    text("Showing the newest part of MEMORY.md. Open it in Code to trim it.")
                         .font(sans(11.0, 400.0, 16.0))
                         .color(t.colors.warning)
                         .wrap(),

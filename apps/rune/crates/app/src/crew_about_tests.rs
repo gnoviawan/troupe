@@ -33,13 +33,19 @@ fn upserts(s: &State) -> Vec<Value> {
         .collect()
 }
 
-fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value)> {
+fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
     s.session
         .sync
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::RawCall { call, kind, payload } if kind == want => Some((*call, payload.clone())),
+            Command::RawCall {
+                call,
+                kind,
+                payload,
+                command_id,
+                ..
+            } if kind == want => Some((*call, payload.clone(), command_id.clone())),
             _ => None,
         })
         .collect()
@@ -133,6 +139,25 @@ fn the_role_saves_on_blur_with_the_whole_member() {
     s.crew_about_tick(Some("crew-about-role"));
     s.crew_about_tick(None);
     assert_eq!(upserts(&s).len(), 1);
+}
+
+#[test]
+fn a_reconnect_keeps_about_and_a_dirty_role_draft() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("A draft typed before the link dropped.");
+    s.crew_ui.about_tab = AboutTab::Brain;
+    let host = s.host_switcher.active_host_id.clone();
+    s.crew.host = Some(host);
+
+    s.begin();
+    assert!(s.crew_ui.about, "About stays open across the reconnect");
+    assert!(
+        matches!(&s.crew.crew_page, model::crew::CrewPage::Member { id } if id.as_str() == "mia"),
+        "the same member page survives the same-host reconnect"
+    );
+    assert_eq!(s.crew_ui.about_tab, AboutTab::Brain);
+    assert_eq!(s.crew_ui.role.edit.text, "A draft typed before the link dropped.");
+    assert_eq!(s.crew_ui.role.opened, "Help customers. Ask before sending replies.");
 }
 
 #[test]
@@ -289,12 +314,49 @@ fn the_thinking_pick_preserves_the_rest_of_the_brain() {
 }
 
 #[test]
+fn abilities_retry_reads_the_app_catalog_again() {
+    let reads = |s: &State| {
+        s.session
+            .sync
+            .sent
+            .iter()
+            .filter(|c| matches!(c, Command::Call { kind: WsRequestType::StoreRead, .. }))
+            .count()
+    };
+    let mut s = about();
+    s.select_about_tab(AboutTab::Abilities);
+    s.crew_about_tick(None);
+    assert!(s.crew_ui.abilities_requested);
+    assert_eq!(reads(&s), 1, "opening Abilities reads the registry");
+
+    // The model clears `mcp_read_pending` when that read fails; Retry starts it over.
+    s.session.chat.acp.mcp_read_pending = false;
+    s.retry_about_abilities();
+    assert!(s.crew_ui.abilities_requested);
+    assert!(s.session.chat.acp.mcp_read_pending);
+    assert_eq!(reads(&s), 2);
+}
+
+#[test]
 fn the_notify_pick_is_a_one_field_upsert() {
     let mut s = about();
     s.set_member_field("mia", "notify", json!("quiet"));
     let sent = upserts(&s);
     assert_eq!(sent[0]["member"]["notify"], json!("quiet"));
     assert_eq!(sent[0]["member"]["brain"]["agentId"], json!("assistant"));
+}
+
+#[test]
+fn saving_the_editor_from_brain_keeps_about_open() {
+    let mut s = about();
+    s.select_about_tab(AboutTab::Brain);
+    s.edit_crew_member(Some("mia"));
+    assert!(s.crew_ui.editor.is_some());
+    s.save_crew_member(false);
+    settle_last_upsert(&mut s);
+    assert!(s.crew_ui.editor.is_none(), "the editor closes after its save");
+    assert!(s.crew_ui.about, "About does not close behind the editor");
+    assert_eq!(s.crew_ui.about_tab, AboutTab::Brain);
 }
 
 /// The memory tab's first read for Mia, still unanswered.
@@ -305,8 +367,19 @@ fn memory_reading() -> (State, u64) {
     let reads = raw_calls(&s, "crew_member_memory");
     assert_eq!(reads.len(), 1, "opening the tab reads the memory once");
     assert_eq!(reads[0].1["memberId"], json!("mia"));
+    assert_eq!(reads[0].2, None, "the memory read stays unledgered");
     assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Loading));
     (s, reads[0].0)
+}
+
+fn valid_command_id(id: &Option<String>) -> &str {
+    let id = id.as_deref().expect("a write carries a commandId");
+    assert!((1..=128).contains(&id.len()), "commandId length is 1..=128");
+    assert!(
+        id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')),
+        "commandId uses the host's alphabet"
+    );
+    id
 }
 
 fn memory_payload() -> Value {
@@ -388,6 +461,7 @@ fn adding_a_note_validates_then_round_trips() {
     let adds = raw_calls(&s, "crew_member_memory_add");
     assert_eq!(adds.len(), 1);
     assert_eq!(adds[0].1["text"], json!("Prefers morning stand-ups"), "the note is trimmed");
+    valid_command_id(&adds[0].2);
     assert_eq!(s.crew_ui.memory.add_error, None);
 
     s.apply(Output::Reply {
@@ -414,6 +488,7 @@ fn removing_a_note_sends_its_id() {
     assert_eq!(removes.len(), 1);
     assert_eq!(removes[0].1["noteId"], json!("a"));
     assert_eq!(removes[0].1["memberId"], json!("mia"));
+    valid_command_id(&removes[0].2);
 }
 
 #[test]
@@ -431,6 +506,99 @@ fn a_failed_memory_write_keeps_the_loaded_list() {
         other => panic!("the list stays ready, got {other:?}"),
     }
     assert_eq!(s.crew_ui.memory.add_error.as_deref(), Some("The note could not be removed."));
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        2,
+        "a failed write re-reads the list behind the error"
+    );
+}
+
+#[test]
+fn reselecting_memory_rereads_while_the_old_list_stays_visible() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+
+    s.select_about_tab(AboutTab::Job);
+    s.select_about_tab(AboutTab::Memory);
+    s.crew_about_tick(None);
+    let reads = raw_calls(&s, "crew_member_memory");
+    assert_eq!(reads.len(), 2, "selecting the tab again reads it again");
+    match &s.crew_ui.memory.status {
+        MemoryStatus::Ready(view) => assert_eq!(view.notes.len(), 2, "the old list stays visible"),
+        other => panic!("the reread does not flash back to loading, got {other:?}"),
+    }
+    s.apply(Output::Reply { call: reads[1].0, result: Ok(Some(memory_payload())) });
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Ready(_)));
+}
+
+#[test]
+fn closing_and_reopening_about_rereads_memory() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+
+    s.close_crew_about();
+    s.open_crew_about("mia");
+    s.select_about_tab(AboutTab::Memory);
+    s.crew_about_tick(None);
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        2,
+        "the reopened Memory tab reads again"
+    );
+    assert!(
+        matches!(s.crew_ui.memory.status, MemoryStatus::Ready(_)),
+        "the previous notes stay visible through the reread"
+    );
+}
+
+#[test]
+fn a_memory_write_retried_after_a_reconnect_reuses_its_command_id() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    s.crew_ui.memory.add = rune::TextEdit::new("Prefers morning stand-ups");
+    s.add_about_memory("mia");
+    let first_add = raw_calls(&s, "crew_member_memory_add")[0].clone();
+    valid_command_id(&first_add.2);
+
+    // Replacing the link keeps the write pending until its orphaned call settles `closed`.
+    let host = s.host_switcher.active_host_id.clone();
+    s.crew.host = Some(host);
+    s.begin();
+    assert!(s.crew_ui.memory.pending.is_some(), "the write survives long enough to settle");
+    s.apply(Output::Reply {
+        call: first_add.0,
+        result: Err(WsError { code: "closed".into(), message: "the link closed".into(), details: None }),
+    });
+    assert_eq!(
+        raw_calls(&s, "crew_member_memory").len(),
+        1,
+        "no memory read goes out before the new link is live"
+    );
+
+    s.session.status = client::link::Status::Live;
+    s.crew_about_tick(None);
+    let reads = raw_calls(&s, "crew_member_memory");
+    assert_eq!(reads.len(), 2, "the uncertain write re-reads first");
+    s.apply(Output::Reply { call: reads[1].0, result: Ok(Some(memory_payload())) });
+
+    s.add_about_memory("mia");
+    let adds = raw_calls(&s, "crew_member_memory_add");
+    assert_eq!(adds.len(), 2, "the user can try the same note again");
+    assert_eq!(adds[0].2, adds[1].2, "the retry reuses the first commandId");
+}
+
+#[test]
+fn truncated_memory_refuses_writes_before_the_wire() {
+    let (mut s, call) = memory_reading();
+    let mut full = memory_payload();
+    full["truncated"] = json!(true);
+    s.apply(Output::Reply { call, result: Ok(Some(full)) });
+
+    s.crew_ui.memory.add = rune::TextEdit::new("One more note");
+    s.add_about_memory("mia");
+    s.remove_about_memory("mia", "a");
+    assert!(raw_calls(&s, "crew_member_memory_add").is_empty(), "add is off while the host has only the newest end");
+    assert!(raw_calls(&s, "crew_member_memory_remove").is_empty(), "remove is off while the host has only the newest end");
 }
 
 #[test]

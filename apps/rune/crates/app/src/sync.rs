@@ -427,8 +427,33 @@ impl State {
         // The host's Crew view and pending edits are read again on every link. This
         // device's place survives a reconnect to the same host, so the screen keeps it.
         let kept = self.crew.relink(&self.host_switcher.active_host_id);
+        // About and its unsaved ROLE.md drafts are screen state, not link state: a host
+        // replacement must not throw away text the user typed before the blur save can run
+        // again. Memory and the mutation flags do re-read or settle on the new link.
+        let role = std::mem::take(&mut self.crew_ui.role);
+        let about = self.crew_ui.about;
+        let about_tab = self.crew_ui.about_tab;
+        let mut memory = std::mem::take(&mut self.crew_ui.memory);
+        // A read orphaned with the old link never settles; drop its handle so the fresh link
+        // reads again. A write stays pending until `settle_orphaned_calls` answers it `closed`,
+        // which keeps its command id available for the user's retry.
+        if memory
+            .pending
+            .as_ref()
+            .is_some_and(|(_, pending, _)| *pending == crate::crew::about_state::MemoryPending::Read)
+        {
+            memory.pending = None;
+            if matches!(&memory.status, crate::crew::about_state::MemoryStatus::Loading) {
+                memory.status = crate::crew::about_state::MemoryStatus::Idle;
+            }
+        }
+        memory.stale = true;
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
+            about,
+            about_tab,
+            role,
+            memory,
             ..Default::default()
         };
         self.session.sync.pre_auth_device = Some(Vec::new());
@@ -675,13 +700,39 @@ impl State {
         payload: Value,
         pending: impl FnOnce(CallId) -> Pending,
     ) -> CallId {
+        self.raw_call_inner(kind, payload, None, pending)
+    }
+
+    /// A raw request the host ledgers: the frame carries this client-minted `commandId`,
+    /// and a replaced app link settles it like a typed command.
+    pub(crate) fn raw_call_with_command_id(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        command_id: String,
+        pending: impl FnOnce(CallId) -> Pending,
+    ) -> CallId {
+        self.raw_call_inner(kind, payload, Some(command_id), pending)
+    }
+
+    fn raw_call_inner(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        command_id: Option<String>,
+        pending: impl FnOnce(CallId) -> Pending,
+    ) -> CallId {
         self.session.sync.next_call += 1;
         let call = self.session.sync.next_call;
         self.session.sync.pending.insert(call, pending(call));
+        if command_id.is_some() {
+            self.session.sync.ledgered.insert(call);
+        }
         self.send(Command::RawCall {
             call,
             kind: kind.into(),
             payload,
+            command_id,
         });
         call
     }

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
-use crate::sync::Pending;
+use crate::sync::{CLOSED, Pending};
 
 use super::members::Call;
 
@@ -116,6 +116,12 @@ pub(crate) struct MemoryUi {
     pub add: TextEdit,
     pub add_error: Option<String>,
     pub show_all: bool,
+    /// Set when the tab is entered again or a write's outcome is uncertain: the list re-reads.
+    pub stale: bool,
+    /// The cleaned note text and command id of the latest add. A retry after `closed` reuses it.
+    pub add_command: Option<(String, String)>,
+    /// The note id and command id of the latest remove. A retry after `closed` reuses it.
+    pub remove_command: Option<(String, String)>,
 }
 
 impl Default for MemoryUi {
@@ -127,6 +133,9 @@ impl Default for MemoryUi {
             add: TextEdit::default(),
             add_error: None,
             show_all: false,
+            stale: false,
+            add_command: None,
+            remove_command: None,
         }
     }
 }
@@ -164,6 +173,9 @@ impl State {
         }
         self.crew_ui.about = true;
         self.crew_ui.about_tab = AboutTab::Job;
+        // The host sends no memory-change frame, so entering About makes the next Memory
+        // read fresh even when this member's tab was already read on this link.
+        self.crew_ui.memory.stale = true;
         self.ensure_about_role(id);
     }
 
@@ -179,7 +191,15 @@ impl State {
         if self.crew_ui.about_tab == AboutTab::Job && tab != AboutTab::Job {
             self.save_about_role();
         }
+        let was = self.crew_ui.about_tab;
         self.crew_ui.about_tab = tab;
+        if tab == AboutTab::Memory
+            && was != AboutTab::Memory
+            && let Some(id) = self.about_member_id()
+        {
+            self.crew_ui.memory.stale = true;
+            self.open_about_memory(&id);
+        }
     }
 
     /// Seed the Job tab's editor from the role the Crew watch already carries.
@@ -419,6 +439,12 @@ impl State {
         true
     }
 
+    /// A failed registry read leaves `abilities_requested` set; the visible Retry clears it.
+    pub(crate) fn retry_about_abilities(&mut self) {
+        self.crew_ui.abilities_requested = false;
+        self.load_about_abilities();
+    }
+
     fn reset_memory_for(&mut self, id: &str) {
         if self.crew_ui.memory.member.as_deref() == Some(id) {
             return;
@@ -429,23 +455,38 @@ impl State {
         self.crew_ui.memory.add = TextEdit::default();
         self.crew_ui.memory.add_error = None;
         self.crew_ui.memory.show_all = false;
+        self.crew_ui.memory.stale = false;
+        self.crew_ui.memory.add_command = None;
+        self.crew_ui.memory.remove_command = None;
     }
 
-    /// Read memory once for the member while its tab is open. An error waits for Retry rather
-    /// than retrying every frame.
+    /// Read memory for the member while its tab is open. `Ready` stays on screen during a
+    /// fresh read, while an error waits for Retry rather than retrying every frame.
     pub(crate) fn open_about_memory(&mut self, id: &str) {
         self.reset_memory_for(id);
         if self.crew_ui.memory.pending.is_some()
-            || !matches!(self.crew_ui.memory.status, MemoryStatus::Idle)
+            || matches!(self.crew_ui.memory.status, MemoryStatus::Unsupported)
         {
             return;
         }
-        self.crew_ui.memory.status = MemoryStatus::Loading;
+        let stale = self.crew_ui.memory.stale;
+        if !stale && !matches!(self.crew_ui.memory.status, MemoryStatus::Idle) {
+            return;
+        }
+        // A one-off raw read fails `closed` when the link is down; it is not ledgered.
+        if self.session.status != client::link::Status::Live {
+            return;
+        }
+        self.crew_ui.memory.stale = false;
+        if !matches!(self.crew_ui.memory.status, MemoryStatus::Ready(_)) {
+            self.crew_ui.memory.status = MemoryStatus::Loading;
+        }
         self.memory_call(
             "crew_member_memory",
             json!({"memberId": id}),
             id,
             MemoryPending::Read,
+            None,
         );
     }
 
@@ -457,7 +498,10 @@ impl State {
     }
 
     pub(crate) fn add_about_memory(&mut self, id: &str) {
-        if self.crew.read_only || self.crew_ui.memory.pending.is_some() {
+        if self.crew.read_only
+            || self.crew_ui.memory.pending.is_some()
+            || matches!(&self.crew_ui.memory.status, MemoryStatus::Ready(view) if view.truncated)
+        {
             return;
         }
         let text = self.crew_ui.memory.add.text.clone();
@@ -477,38 +521,70 @@ impl State {
             }
         };
         self.crew_ui.memory.add_error = None;
+        let command_id = match &self.crew_ui.memory.add_command {
+            Some((command_text, command_id)) if command_text == &note => command_id.clone(),
+            _ => crate::ids::uuid(),
+        };
+        self.crew_ui.memory.add_command = Some((note.clone(), command_id.clone()));
         self.memory_call(
             "crew_member_memory_add",
             json!({"memberId": id, "text": note}),
             id,
             MemoryPending::Add,
+            Some(command_id),
         );
     }
 
     pub(crate) fn remove_about_memory(&mut self, id: &str, note_id: &str) {
-        if self.crew.read_only || self.crew_ui.memory.pending.is_some() {
+        if self.crew.read_only
+            || self.crew_ui.memory.pending.is_some()
+            || matches!(&self.crew_ui.memory.status, MemoryStatus::Ready(view) if view.truncated)
+        {
             return;
         }
+        let command_id = match &self.crew_ui.memory.remove_command {
+            Some((command_note, command_id)) if command_note == note_id => command_id.clone(),
+            _ => crate::ids::uuid(),
+        };
+        self.crew_ui.memory.remove_command = Some((note_id.to_owned(), command_id.clone()));
         self.memory_call(
             "crew_member_memory_remove",
             json!({"memberId": id, "noteId": note_id}),
             id,
             MemoryPending::Remove,
+            Some(command_id),
         );
     }
 
-    fn memory_call(&mut self, kind: &'static str, payload: Value, id: &str, pending: MemoryPending) {
+    fn memory_call(
+        &mut self,
+        kind: &'static str,
+        payload: Value,
+        id: &str,
+        pending: MemoryPending,
+        command_id: Option<String>,
+    ) {
         if pending != MemoryPending::Read {
             self.crew_ui.memory.add_error = None;
         }
         log::info!("[crew.about] memory command {kind}");
-        let call = self.raw_call_with(kind, payload, |call| {
-            Pending::Crew(match pending {
-                MemoryPending::Read => Call::MemoryRead(id.into(), call),
-                MemoryPending::Add => Call::MemoryAdd(id.into(), call),
-                MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
+        let call = if let Some(command_id) = command_id {
+            self.raw_call_with_command_id(kind, payload, command_id, |call| {
+                Pending::Crew(match pending {
+                    MemoryPending::Read => Call::MemoryRead(id.into(), call),
+                    MemoryPending::Add => Call::MemoryAdd(id.into(), call),
+                    MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
+                })
             })
-        });
+        } else {
+            self.raw_call_with(kind, payload, |call| {
+                Pending::Crew(match pending {
+                    MemoryPending::Read => Call::MemoryRead(id.into(), call),
+                    MemoryPending::Add => Call::MemoryAdd(id.into(), call),
+                    MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
+                })
+            })
+        };
         self.crew_ui.memory.pending = Some((id.to_owned(), pending, call));
     }
 
@@ -525,14 +601,31 @@ impl State {
             return;
         }
         self.crew_ui.memory.pending = None;
-        match result.and_then(|v| v.ok_or_else(|| WsError {
+        let outcome = result.and_then(|v| v.ok_or_else(|| WsError {
             code: "empty".into(),
             message: "The host returned no memory.".into(),
             details: None,
-        })) {
+        }));
+
+        // A `closed` write may still have reached the host's ledger, so its next try reuses
+        // the command id for replay protection. A definite answer ends that command.
+        match (&outcome, pending) {
+            (Ok(_), MemoryPending::Add) => self.crew_ui.memory.add_command = None,
+            (Ok(_), MemoryPending::Remove) => self.crew_ui.memory.remove_command = None,
+            (Err(error), MemoryPending::Add) if error.code != CLOSED => {
+                self.crew_ui.memory.add_command = None;
+            }
+            (Err(error), MemoryPending::Remove) if error.code != CLOSED => {
+                self.crew_ui.memory.remove_command = None;
+            }
+            _ => {}
+        }
+
+        match outcome {
             Ok(value) => match crew::parse_memory(&value) {
                 Ok(view) => {
                     log::info!("[crew.about] memory list updated");
+                    self.crew_ui.memory.stale = false;
                     if pending != MemoryPending::Read {
                         self.crew_ui.memory.add_error = None;
                     }
@@ -563,6 +656,10 @@ impl State {
                         MemoryStatus::Error(message) => message,
                         _ => error.code.clone(),
                     });
+                    // Agent file edits carry no push frame, so the visible list may be the
+                    // stale cause of this refusal. Re-read while keeping it on screen.
+                    self.crew_ui.memory.stale = true;
+                    self.open_about_memory(&id);
                 } else {
                     self.crew_ui.memory.status = failure;
                 }
