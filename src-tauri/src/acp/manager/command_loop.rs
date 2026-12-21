@@ -86,11 +86,14 @@ pub(super) async fn run_command_loop(
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
+    // #2950: cold-start boundary timing (initialize round trip).
+    let init_started = std::time::Instant::now();
     let init_outcome = tokio::time::timeout(
         profile.init_timeout,
         cx.send_request(init_message).block_task(),
     )
     .await;
+    let init_ms = init_started.elapsed().as_millis();
     let (supports_session_close, supports_session_list, api_key_shapes) = match init_outcome {
         Ok(Ok(value)) => {
             let mut response: InitializeResponse = match serde_json::from_value(value) {
@@ -129,7 +132,7 @@ pub(super) async fn run_command_loop(
                 response.meta.as_ref(),
             );
             log::info!(
-                "[acp] agent {agent_id} initialized: protocol={:?} auth_methods={:?} \
+                "[acp] agent {agent_id} initialized in {init_ms}ms: protocol={:?} auth_methods={:?} \
                  loadSession={} sessionCapabilities.list={} resume={} close={} steering={}",
                 response.protocol_version,
                 auth_method_ids,
@@ -224,6 +227,9 @@ pub(super) async fn run_command_loop(
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
                 spawn_request(&cx, slot, async move {
+                    // #2950: cold-start boundary timing for session/new.
+                    let new_started = std::time::Instant::now();
+                    let mcp_server_count = mcp_servers.len();
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
@@ -242,6 +248,7 @@ pub(super) async fn run_command_loop(
                         .await
                     {
                         Ok(Ok(sent)) => {
+                            let agent_ms = new_started.elapsed().as_millis();
                             // Issue #822: `response` is the typed result parsed from
                             // the raw JSON-RPC value; `legacy` is the top-level
                             // `models` field the typed schema drops.
@@ -372,6 +379,14 @@ pub(super) async fn run_command_loop(
                                     .mark_legacy_models(session_id.0.clone(), models);
                             }
 
+                            log::info!(
+                                "[acp] {req_agent_id} session/new ready in {}ms \
+                                 (agent {agent_ms}ms, host {}ms) ephemeral={ephemeral} \
+                                 mcp_servers={mcp_server_count} config_options={}",
+                                new_started.elapsed().as_millis(),
+                                new_started.elapsed().as_millis().saturating_sub(agent_ms),
+                                response.config_options.as_ref().map_or(0, Vec::len),
+                            );
                             let event = SessionCreatedEvent {
                                 agent_id: req_agent_id,
                                 session_id: session_id.clone(),

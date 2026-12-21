@@ -81,6 +81,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let mut moves = Menu::new(MOVE_MENU)
         .width(192.0)
         .open(s.overlays.is_open(MOVE_MENU))
+        // Resting on another row of the project menu closes it (one submenu at a time).
+        .on_close(|s: &mut State| s.close(MOVE_MENU))
         .item({
             let id = id.clone();
             MenuItem::new("No group (root)")
@@ -149,7 +151,8 @@ fn project_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     let shell_item = (!shells.is_empty()).then(|| {
         let mut detected = Menu::new(SHELL_MENU)
             .width(192.0)
-            .open(s.overlays.is_open(SHELL_MENU));
+            .open(s.overlays.is_open(SHELL_MENU))
+            .on_close(|s: &mut State| s.close(SHELL_MENU));
         for shell in shells {
             let path = shell.path.clone();
             let project_id = id.clone();
@@ -273,7 +276,8 @@ fn group_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     // checkbox, and Import project picks a folder straight away.
     let mut add = Menu::new(GROUP_ADD_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(GROUP_ADD_MENU));
+        .open(s.overlays.is_open(GROUP_ADD_MENU))
+        .on_close(|s: &mut State| s.close(GROUP_ADD_MENU));
     for project in s.session.projects.store.projects.iter().filter(|p| p.is_archived != Some(true)) {
         let project_id = project.id.clone();
         let target = gid.clone();
@@ -441,10 +445,22 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 },
             ));
         if arrange.placed && !arrange.pinned {
-            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).on_select(move |s: &mut State| {
-                s.close(CHAT_MENU);
-                s.reset_chat_position(&reset_p, &reset_c);
-            }));
+            menu = menu.item(MenuItem::new("Reset position").icon(glyph("RotateCcw")).disabled(arrange.sort_locked).on_select(
+                move |s: &mut State| {
+                    s.close(CHAT_MENU);
+                    s.reset_chat_position(&reset_p, &reset_c);
+                },
+            ));
+        }
+        if arrange.sort_locked {
+            menu = menu.custom(
+                text("Switch to Recent activity to reorder")
+                    .key("rail-chat-sort-hint")
+                    .font(sans(12.0, 400.0, 16.0))
+                    .color(t.colors.muted_foreground)
+                    .px(8.0)
+                    .pb(6.0),
+            );
         }
         menu = menu.item(move_to_folder(
             s,
@@ -561,7 +577,8 @@ fn move_to_folder(
 ) -> MenuItem {
     let mut moves = Menu::new(CHAT_FOLDER_MOVE_MENU)
         .width(192.0)
-        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU));
+        .open(s.overlays.is_open(CHAT_FOLDER_MOVE_MENU))
+        .on_close(|s: &mut State| s.close(CHAT_FOLDER_MOVE_MENU));
     if !arrange.folders.is_empty() {
         let none = chat_id.to_owned();
         moves = moves.item(
@@ -851,34 +868,6 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
     }
 }
 
-/// The Projects header's fold menu (`RailFoldMenu`): Collapse all, Expand all and Focus mode,
-/// on the shared sidebar layout; `None` before that record is read.
-pub fn fold_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> Option<El> {
-    let focus = s.session.sidebar.shown()?.focus_mode;
-    let menu = Menu::new(crate::rail::FOLD_MENU)
-        .width(160.0)
-        .placement(ui::overlay::Placement::BottomEnd)
-        .open(s.overlays.is_open(crate::rail::FOLD_MENU))
-        .item(MenuItem::new("Collapse all").icon(glyph("ChevronsDownUp")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(true);
-        }))
-        .item(MenuItem::new("Expand all").icon(glyph("Eye")).on_select(|s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.fold_all_projects(false);
-        }))
-        .separator()
-        .item(MenuItem::new("Focus mode").checked(focus).on_select(move |s: &mut State| {
-            s.close(crate::rail::FOLD_MENU);
-            s.set_focus_mode(!focus);
-        }));
-    Some(menu.on_close(|s: &mut State| s.close(crate::rail::FOLD_MENU)).build(
-        t,
-        layer,
-        trigger.on_press(|s: &mut State| s.overlays.open(crate::rail::FOLD_MENU)),
-    ))
-}
-
 /// The `+` in the Projects header and its menu (`AddProjectMenu`), anchored under it.
 pub fn add_menu(s: &State, t: &Tokens, layer: &mut Vec<El>, trigger: El) -> El {
     let import = s.import_target().is_some();
@@ -988,6 +977,10 @@ impl State {
 #[cfg(test)]
 #[path = "rail_menus_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rail_submenus_tests.rs"]
+mod submenu_tests;
 
 impl State {
     /// A group's projects, in its order (empty when the group is gone).

@@ -505,7 +505,12 @@ fn the_wizard_has_no_writes_switch_and_the_card_draws_in_its_place() {
     rt.frame(0.016);
     assert!(crate::tests::present(&rt, "first-run-phone-card"));
     let painted: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
-    for words in ["Open Troupe from your phone", "Takes a minute. You can do it later in Settings.", "Set up", "Not now"] {
+    for words in [
+        "Open Troupe from your phone",
+        "Sign in with GitHub, scan a code on your phone, and allow it. Takes about a minute, or do it later in Settings.",
+        "Set up",
+        "Not now",
+    ] {
         assert!(painted.iter().any(|t| t == words), "{words}");
     }
     crate::tests::tap(&mut rt, "first-run-phone-set-up");

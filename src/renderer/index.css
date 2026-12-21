@@ -380,6 +380,32 @@
     --project-orange: 0.706 0.186 48.1;
     --project-gray: 0.551 0.023 264.4; /* #6b7280 */
 
+    /* Project avatar (ProjectIcon) tile: per project color, a fill and the
+       0.5px inset ring drawn over it, on the hue of --project-*. Dark themes
+       take a deep, muted fill under a bright ring so the tile sits quietly in
+       the Rail; light themes override both below (a saturated fill under a
+       slightly darker ring). The letter is --project-avatar-foreground under a
+       16% sheen of the same ink, fading top to bottom. */
+    --project-avatar-foreground: 1 0 0;
+    --project-avatar-blue: 0.42 0.15 259.7;
+    --project-avatar-blue-ring: 0.7 0.15 259.7;
+    --project-avatar-purple: 0.36 0.15 301.9;
+    --project-avatar-purple-ring: 0.6 0.22 301.9;
+    --project-avatar-green: 0.43 0.1 149.5;
+    --project-avatar-green-ring: 0.74 0.17 149.5;
+    --project-avatar-yellow: 0.46 0.065 85.7;
+    --project-avatar-yellow-ring: 0.79 0.15 85.7;
+    --project-avatar-red: 0.39 0.12 25.4;
+    --project-avatar-red-ring: 0.6 0.2 25.4;
+    --project-avatar-cyan: 0.43 0.075 209.6;
+    --project-avatar-cyan-ring: 0.68 0.12 209.6;
+    --project-avatar-pink: 0.45 0.13 354.1;
+    --project-avatar-pink-ring: 0.65 0.21 354.1;
+    --project-avatar-orange: 0.42 0.085 48.1;
+    --project-avatar-orange-ring: 0.74 0.16 48.1;
+    --project-avatar-gray: 0.45 0.01 264.4;
+    --project-avatar-gray-ring: 0.74 0.01 264.4;
+
     /* Chrome-bar fills. Same hue as --project-*; L dropped to ~0.47 so
        primary-foreground (near-white) meets WCAG AA. applyColorTheme overwrites. */
     --status-bar-blue: 0.471 0.187 259.7;
@@ -476,10 +502,140 @@
   }
 }
 
-/* Light themes: the Rail keycap steps 6% toward the ink (see --rail-keycap). */
+/* Light themes: the Rail keycap steps 6% toward the ink (see --rail-keycap),
+   and project avatars take a saturated fill under a slightly darker ring. */
 @layer base {
   :root:not(.dark) {
     --rail-keycap: color-mix(in oklab, oklch(var(--muted)), oklch(var(--foreground)) 6%);
+    --project-avatar-blue: 0.56 0.19 259.7;
+    --project-avatar-blue-ring: 0.49 0.18 259.7;
+    --project-avatar-purple: 0.52 0.22 301.9;
+    --project-avatar-purple-ring: 0.46 0.2 301.9;
+    --project-avatar-green: 0.64 0.16 149.5;
+    --project-avatar-green-ring: 0.56 0.145 149.5;
+    --project-avatar-yellow: 0.76 0.15 85.7;
+    --project-avatar-yellow-ring: 0.69 0.13 85.7;
+    --project-avatar-red: 0.59 0.2 25.4;
+    --project-avatar-red-ring: 0.52 0.175 25.4;
+    --project-avatar-cyan: 0.63 0.12 209.6;
+    --project-avatar-cyan-ring: 0.55 0.1 209.6;
+    --project-avatar-pink: 0.63 0.21 354.1;
+    --project-avatar-pink-ring: 0.57 0.19 354.1;
+    --project-avatar-orange: 0.68 0.17 48.1;
+    --project-avatar-orange-ring: 0.62 0.155 48.1;
+    --project-avatar-gray: 0.47 0.015 264.4;
+    --project-avatar-gray-ring: 0.36 0.015 264.4;
+  }
+}
+
+/* ProjectIcon's tile (spec-project-icon): fixed square, 4px corners, a top-down
+   16% sheen of the letter ink over the project fill, and a 0.5px inset ring.
+   An image (custom or resolved) sits on the neutral muted surface instead, so
+   transparent corners never show the project colour, with the same ring drawn
+   over it; the media group is clipped once by the rounded tile so no fringe
+   shows at the corners. Decorative: never a hit target, never selectable. */
+@layer components {
+  .project-avatar {
+    --avatar-fill: var(--project-avatar-gray);
+    --avatar-ring: var(--project-avatar-gray-ring);
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 4px;
+    background:
+      linear-gradient(
+        180deg,
+        oklch(var(--project-avatar-foreground) / 0.16) 0%,
+        oklch(var(--project-avatar-foreground) / 0) 100%
+      ),
+      oklch(var(--avatar-fill));
+    box-shadow: inset 0 0 0 0.5px oklch(var(--avatar-ring));
+    color: oklch(var(--project-avatar-foreground));
+    font-weight: 530;
+    line-height: 1;
+    letter-spacing: 0.05px;
+    font-variant-numeric: tabular-nums;
+    text-transform: uppercase;
+    text-shadow: 0 0 4px oklch(var(--overlay) / 0.2);
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .project-avatar[data-project-color="blue"] {
+    --avatar-fill: var(--project-avatar-blue);
+    --avatar-ring: var(--project-avatar-blue-ring);
+  }
+  .project-avatar[data-project-color="purple"] {
+    --avatar-fill: var(--project-avatar-purple);
+    --avatar-ring: var(--project-avatar-purple-ring);
+  }
+  .project-avatar[data-project-color="green"] {
+    --avatar-fill: var(--project-avatar-green);
+    --avatar-ring: var(--project-avatar-green-ring);
+  }
+  .project-avatar[data-project-color="yellow"] {
+    --avatar-fill: var(--project-avatar-yellow);
+    --avatar-ring: var(--project-avatar-yellow-ring);
+  }
+  .project-avatar[data-project-color="red"] {
+    --avatar-fill: var(--project-avatar-red);
+    --avatar-ring: var(--project-avatar-red-ring);
+  }
+  .project-avatar[data-project-color="cyan"] {
+    --avatar-fill: var(--project-avatar-cyan);
+    --avatar-ring: var(--project-avatar-cyan-ring);
+  }
+  .project-avatar[data-project-color="pink"] {
+    --avatar-fill: var(--project-avatar-pink);
+    --avatar-ring: var(--project-avatar-pink-ring);
+  }
+  .project-avatar[data-project-color="orange"] {
+    --avatar-fill: var(--project-avatar-orange);
+    --avatar-ring: var(--project-avatar-orange-ring);
+  }
+  .project-avatar[data-has-image] {
+    background: none;
+    box-shadow: none;
+  }
+  /* The backing, the image and the ring composite as one group (the opaque
+     mask), so the tile's rounded clip cuts them once. */
+  .project-avatar-media {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    -webkit-mask-image: linear-gradient(#000, #000);
+    mask-image: linear-gradient(#000, #000);
+  }
+  .project-avatar-media::before,
+  .project-avatar-media::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .project-avatar-media::before {
+    background: oklch(var(--muted));
+  }
+  .project-avatar-media::after {
+    z-index: 2;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 0.5px oklch(var(--avatar-ring));
+  }
+  .project-avatar-image {
+    position: relative;
+    z-index: 1;
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-user-drag: none;
   }
 }
 

@@ -4,6 +4,7 @@ import type {
   SidebarOp
 } from '@shared/types/sidebar-layout.types'
 import { isOrderKey, keyBetween, spreadKeys } from './order-key'
+import { nextSidebarView } from './view-options'
 
 /** The one id no table holds: in JavaScript it would set a table's prototype. */
 export const RESERVED_ID = '__proto__'
@@ -404,6 +405,13 @@ export function applySidebarOp(input: SidebarLayoutRecord, op: SidebarOp): Sideb
         // An entry that held only a fold holds nothing now.
         if (entry.key === undefined) delete layout.projects[id]
       }
+      return layout
+    }
+    case 'setView': {
+      const view = nextSidebarView(layout.view, op)
+      if (JSON.stringify(view) === JSON.stringify(layout.view)) return input
+      if (view === undefined) delete layout.view
+      else layout.view = view
       return layout
     }
   }

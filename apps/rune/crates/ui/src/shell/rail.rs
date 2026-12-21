@@ -95,31 +95,80 @@ pub fn project_color(t: &Tokens, name: &str) -> Color {
     }
 }
 
-/// `ProjectIcon`'s letter badge: the project's first letter on its colour, 16 px, 4 px corners.
-pub fn project_badge(t: &Tokens, name: &str, color: &str) -> El {
-    let letter: String = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
+/// The project avatar's fill and 0.5 px ring for a project colour name (`--project-avatar-<c>`
+/// and `--project-avatar-<c>-ring`); an unknown name is gray.
+pub fn project_avatar_colors(t: &Tokens, name: &str) -> (Color, Color) {
+    let c = &t.colors;
+    match name {
+        "blue" => (c.project_avatar_blue, c.project_avatar_blue_ring),
+        "cyan" => (c.project_avatar_cyan, c.project_avatar_cyan_ring),
+        "green" => (c.project_avatar_green, c.project_avatar_green_ring),
+        "orange" => (c.project_avatar_orange, c.project_avatar_orange_ring),
+        "pink" => (c.project_avatar_pink, c.project_avatar_pink_ring),
+        "purple" => (c.project_avatar_purple, c.project_avatar_purple_ring),
+        "red" => (c.project_avatar_red, c.project_avatar_red_ring),
+        "yellow" => (c.project_avatar_yellow, c.project_avatar_yellow_ring),
+        _ => (c.project_avatar_gray, c.project_avatar_gray_ring),
+    }
+}
+
+/// `projectMonogram`: the name's first grapheme, upper-cased; `?` for a blank name.
+pub fn project_monogram(name: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    name.trim().graphemes(true).next().map(str::to_uppercase).filter(|g| !g.is_empty()).unwrap_or_else(|| "?".to_owned())
+}
+
+/// The monogram's size on a `size` px tile: 11 px on the 16 px tile, never below 8 px.
+pub fn project_monogram_size(size: f32) -> f32 {
+    (size * 11.0 / 16.0).round().max(8.0)
+}
+
+/// The 0.5 px inset ring `.project-avatar` draws (`box-shadow: inset 0 0 0 0.5px`).
+pub fn project_avatar_ring(ring: Color) -> rune::Shadow {
+    rune::Shadow { spread: 0.5, color: ring, inset: true, ..rune::Shadow::default() }
+}
+
+/// `ProjectIcon`'s tile without an image (`.project-avatar`): a `size` px square with 4 px
+/// corners, the project-avatar fill under a top-down 16% sheen of the letter ink, the 0.5 px
+/// inset ring, and the first grapheme of the name (weight 530, a soft 4 px shadow).
+pub fn project_badge(t: &Tokens, name: &str, color: &str, size: f32) -> El {
+    let (fill, ring) = project_avatar_colors(t, color);
+    let ink = t.colors.project_avatar_foreground;
+    let letter = project_monogram_size(size);
     row()
-        .w(16.0)
-        .h(16.0)
+        .w(size)
+        .h(size)
+        .shrink()
         .center()
         .radius(4.0)
-        .fill(project_color(t, color))
+        .fill(fill)
+        .linear_gradient(std::f32::consts::PI, [(0.0, ink.alpha(0.16)), (1.0, ink.alpha(0.0))])
+        .box_shadow(project_avatar_ring(ring))
         .a11y_hidden()
         .child(
-            text(letter)
-                .font(sans(10.0, 600.0, 10.0))
-                .color(t.colors.primary_foreground),
+            text(project_monogram(name))
+                .font(sans(letter, 530.0, letter))
+                .color(ink)
+                .text_shadow(0.0, 0.0, 4.0, t.colors.overlay.alpha(0.2)),
         )
 }
 
-/// A project row: `lead` (the 16 px project icon, or its chats chevron) and name, then
+/// How far before the name box's end the hover actions start (`fade-before-row-actions`):
+/// two 20 px buttons and a 4 px gap, plus 4 px of air.
+pub const ROW_ACTIONS_CLEAR: f32 = 48.0;
+/// The fade's length before [`ROW_ACTIONS_CLEAR`].
+const ROW_ACTIONS_FADE: f32 = 20.0;
+
+/// A project row: `lead` (the 16 px project icon, or the icon toggle that turns into its chats
+/// chevron on hover) and name, then
 /// `trailing` (the row's actions). The collapsed rail shows the lead alone, plain whether or
 /// not it is `active`. A press on the picked worktree's branch runs `on_branch` (the
 /// worktree switcher).
+///
+/// `actions`: the row draws hover actions over the name box's end (`Some`, with whether they
+/// show at rest: keyboard focus or an open menu). The name then fades out
+/// [`ROW_ACTIONS_CLEAR`] points before the box's end while they show, as React's
+/// `group-hover:fade-before-row-actions`, so the actions need no backdrop of their own.
 #[allow(clippy::too_many_arguments)]
 pub fn project_row<S: 'static>(
     t: &Tokens,
@@ -129,6 +178,7 @@ pub fn project_row<S: 'static>(
     collapsed: bool,
     trailing: Option<El>,
     worktree: Option<&str>,
+    actions: Option<bool>,
     on_branch: impl Fn(&mut S) + 'static,
 ) -> El {
     let c = &t.colors;
@@ -152,45 +202,91 @@ pub fn project_row<S: 'static>(
         // `ProjectIconItem`: the open project is plain on the collapsed rail too (Paper 1BU1).
         return e;
     }
-    let e = match worktree {
-        // `RailWorktreeBranch`: the name keeps its own width (it shrinks only when the two
-        // together overflow), and the branch takes what is left. `label_text` grows from a
-        // zero basis, so the name needs a plain, content-sized text here or it collapses to 0.
-        Some(branch) => e
-            .child(
-                text(name.to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(c.secondary_foreground)
-                    .single_line()
-                    .truncate()
-                    .min_w(0.0),
-            )
-            .child(
+    let e = match actions {
+        None => e.children(name_parts(t, name, worktree, Some(on_branch), true, false)),
+        Some(shown) => {
+            // The name as it rests (cut with "…"), and the same name faded out before the
+            // actions, crossfaded by the row's hover. The faded copy is drawn only.
+            let rest = row().key("rail-project-name").grow(1.0).min_w(0.0).gap(8.0).items_center();
+            let faded = row()
+                .key("rail-project-name-faded")
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .items_center()
+                .a11y_hidden()
+                .group_opacity(if shown { 1.0 } else { 0.0 }, 1.0)
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .mr(ROW_ACTIONS_CLEAR)
+                        .gap(8.0)
+                        .items_center()
+                        .clip_fade_x_edges(0.0, ROW_ACTIONS_FADE)
+                        .children(name_parts(t, name, worktree, None::<fn(&mut S)>, false, true)),
+                );
+            e.child(
                 row()
-                    .key("worktree-branch")
-                    .role("button")
+                    .key("rail-project-name-box")
                     .grow(1.0)
                     .min_w(0.0)
-                    .gap(4.0)
+                    .h_full()
                     .items_center()
-                    .label(format!("Worktree: {branch}. Switch worktree"))
-                    .on_press(on_branch)
-                    .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
                     .child(
-                        text(branch.to_owned())
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(c.muted_foreground)
-                            .single_line()
-                            .truncate()
-                            .min_w(0.0),
-                    ),
-            ),
-        None => e.child(label_text(t, name, 500.0)),
+                        rest.group_opacity(if shown { 0.0 } else { 1.0 }, 0.0)
+                            .children(name_parts(t, name, worktree, Some(on_branch), true, true)),
+                    )
+                    .child(faded),
+            )
+        }
     };
     match trailing {
         Some(trailing) => e.child(trailing),
         None => e,
     }
+}
+
+/// The project name, and after it the picked worktree's branch (`RailWorktreeBranch`): the
+/// name keeps its own width (it shrinks only when the two together overflow), and the branch
+/// takes what is left. `label_text` grows from a zero basis, so beside a branch the name is a
+/// plain, content-sized text or it collapses to 0. `cut`: end a long text with "…"; otherwise
+/// it runs on for a fade to clip. A branch with no `on_branch` is drawn only. `lit`: the name
+/// turns to the foreground ink while the row is hovered (`group-hover:text-foreground`).
+fn name_parts<S: 'static, F: Fn(&mut S) + 'static>(
+    t: &Tokens,
+    name: &str,
+    worktree: Option<&str>,
+    on_branch: Option<F>,
+    cut: bool,
+    lit: bool,
+) -> Vec<El> {
+    let c = &t.colors;
+    let ink = |e: El| if lit { e.group_color(c.foreground) } else { e };
+    let line = |e: El| {
+        let e = e.single_line().min_w(0.0);
+        if cut { e.truncate() } else { e }
+    };
+    let Some(branch) = worktree else {
+        let name = ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground));
+        return vec![line(name).grow(1.0)];
+    };
+    let mut pick = row()
+        .key(if on_branch.is_some() { "worktree-branch" } else { "worktree-branch-faded" })
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(4.0)
+        .items_center()
+        .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
+        .child(line(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)));
+    if let Some(on_branch) = on_branch {
+        pick = pick.role("button").label(format!("Worktree: {branch}. Switch worktree")).on_press(on_branch);
+    }
+    vec![
+        line(ink(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground))),
+        pick,
+    ]
 }
 
 /// A square rail action: `side` 28 (`sm`) or 32 (`base`) with a 14 px glyph, or 20 for a
@@ -315,4 +411,65 @@ pub fn section_header(t: &Tokens, title: &str, action: Option<El>) -> El {
         Some(action) => header.child(action),
         None => header,
     }
+}
+
+/// A folding section's header (`RailSectionHeader` with `fold`): `lead` (the
+/// [`section_toggle`], then the folded count and marks) on the left, the action on the right.
+/// A hover group, so the toggle's chevron shows under the pointer or keyboard focus.
+pub fn section_fold_header(lead: El, action: Option<El>) -> El {
+    let header = row()
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .pl(20.0)
+        .pr(20.0)
+        .gap(8.0)
+        .hover_group()
+        .child(lead.grow(1.0).min_w(0.0));
+    match action {
+        Some(action) => header.child(action),
+        None => header,
+    }
+}
+
+/// The title of a folding section as its disclosure button: the 12 px medium muted title, then
+/// a 12 px chevron that shows while the header is hovered or focused, and always while folded;
+/// it points right folded and turns down open. The caller adds the press and keys. It shrinks,
+/// cutting the title with "…", only once a folded section's count and spinner after it gave way.
+pub fn section_toggle(t: &Tokens, key: &str, title: &str, open: bool) -> El {
+    let c = &t.colors;
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .expanded(open)
+        .h(20.0)
+        .mx(-4.0)
+        .px(4.0)
+        .gap(4.0)
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .radius(4.0)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            text(title.to_owned())
+                .font(sans(12.0, 500.0, 16.8))
+                .color(c.muted_foreground)
+                .group_color(c.foreground)
+                .single_line()
+                .truncate()
+                .shrink()
+                .min_w(0.0)
+                .a11y_hidden(),
+        )
+        .child(
+            icon(theme::icons::named("ChevronRight").unwrap_or(&theme::icons::X), 12.0)
+                .key(format!("{key}-chevron"))
+                .color(c.muted_foreground)
+                .icon_rotation(if open { std::f32::consts::FRAC_PI_2 } else { 0.0 })
+                .group_opacity(if open { 0.0 } else { 1.0 }, 1.0)
+                .a11y_hidden(),
+        )
 }

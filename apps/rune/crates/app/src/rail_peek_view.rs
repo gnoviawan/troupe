@@ -73,6 +73,36 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
     list
 }
 
+/// The Quick chats on the collapsed rail (`QuickChatsGroup` collapsed, `ChatList` in a
+/// `RailChatGroup`): an agent icon per shown chat, then "···" when some do not fit. `key` is
+/// the list's Show more key, which the expanded list shares. No peek opens from it.
+pub(crate) fn collapsed_quick_chats(ix: &RailIndex, t: &'static Tokens, key: &'static str, chats: &[&Chat], still: bool) -> El {
+    let s = ix.s;
+    let open = crate::view::active_chat_session(s);
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
+    let all = s.rail.shown_all.contains(key);
+    let hidden = hidden_count(chats.len(), pinned);
+    let mut list = col().key(format!("rail-chats-{key}")).role("list").label("Quick chats").w_full().gap(1.0).pb(4.0);
+    for (i, chat) in chats.iter().enumerate().filter(|(i, _)| row_shown(*i, pinned, all)) {
+        list = list.child(chat_icon_row(ix, t, chat, Some(i) == pinned, still));
+    }
+    if hidden > 0 || all {
+        list = list.child(
+            square(t)
+                .key(format!("rail-show-more-{key}"))
+                .label(if all { "Show fewer chats".to_owned() } else { format!("Show {hidden} more chats") })
+                .expanded(all)
+                .child(text("···").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).a11y_hidden())
+                .on_press(move |s: &mut State| {
+                    if !s.rail.shown_all.remove(key) {
+                        s.rail.shown_all.insert(key.to_owned());
+                    }
+                }),
+        );
+    }
+    list
+}
+
 /// One chat on the collapsed rail: its agent icon with the status dot on its corner; the title,
 /// agents, started-by and state stay in the accessible name.
 fn chat_icon_row(ix: &RailIndex, t: &'static Tokens, chat: &Chat, open: bool, still: bool) -> El {

@@ -114,6 +114,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("get_chat_mcp_servers", CommandClass::read()),
     ("set_chat_mcp_servers", CommandClass::idempotent()),
     ("crew_list", CommandClass::read()),
+    ("crew_member_memory", CommandClass::read()),
+    ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
+    ("crew_member_memory_remove", CommandClass::command(Replay::Payload)),
     ("crew_member_upsert", CommandClass::idempotent()),
     // The first run moves the home folder; a resend of the same commandId
     // must replay that outcome, not answer `not_found`.

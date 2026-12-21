@@ -811,10 +811,19 @@ impl WsClient {
             let Some(c) = self.ledger.get(call) else {
                 continue;
             };
-            let (kind, payload, command_id) = (c.kind.clone(), c.payload.clone(), c.command_id.clone());
+            let (kind, payload, command_id) = (
+                c.kind.clone(),
+                c.payload.clone(),
+                c.command_id.clone(),
+            );
             let request = match kind {
-                WsLedgerKind::Typed(kind) => self.send(socket, Purpose::Call(call), kind, payload, command_id, fx),
-                WsLedgerKind::Raw(kind) => self.send_raw(socket, Purpose::Call(call), kind, payload, command_id, fx),
+                WsLedgerKind::Typed(kind) => {
+                    let payload = cas_payload(kind, payload, command_id.as_deref());
+                    self.send(socket, Purpose::Call(call), kind, payload, command_id, fx)
+                }
+                WsLedgerKind::Raw(kind) => {
+                    self.send_raw(socket, Purpose::Call(call), kind, payload, command_id, fx)
+                }
             };
             self.ledger.mark_sent(call, request);
         }
@@ -1476,4 +1485,19 @@ fn prompt_command_id(kind: WsRequestType, payload: &Value, ledgered: bool) -> Op
         return None;
     }
     payload.get("turnId").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A `shared/cas` write or delete carries its `commandId` in the payload, where the host's store
+/// reads it (`StoreWritePayload.commandId`) and where the React client puts it; the envelope's
+/// id alone is refused with `VALIDATION_ERROR`. The ledger's id is copied in, so a resend after
+/// a dropped socket carries the same one. A payload that names its own id keeps it.
+fn cas_payload(kind: WsRequestType, mut payload: Value, command_id: Option<&str>) -> Value {
+    if !matches!(kind, WsRequestType::StoreWrite | WsRequestType::StoreDelete) {
+        return payload;
+    }
+    let cas = payload.get("key").and_then(Value::as_str).is_some_and(|key| key.starts_with("shared/cas/"));
+    if let (true, Some(id), Some(fields)) = (cas, command_id, payload.as_object_mut()) {
+        fields.entry("commandId").or_insert_with(|| Value::from(id));
+    }
+    payload
 }

@@ -74,6 +74,12 @@ pub struct ProjectSettingsUi {
     pub autofilled: Option<String>,
     /// The Accounts page's choices, saved with the footer Save.
     pub accounts: crate::project_accounts::ProjectAccountsUi,
+    /// The Icon field's inline error (`ProjectIconField`).
+    pub icon_error: Option<String>,
+    /// An icon file is being read or resized.
+    pub icon_busy: bool,
+    /// What the web picker read (`project_icon_upload`), drained by the poll.
+    pub icon_inbox: crate::project_icon_upload::Inbox,
 }
 
 impl State {
@@ -137,6 +143,8 @@ impl State {
         ui.import_request += 1;
         ui.import_error = None;
         ui.import_warning = None;
+        ui.icon_error = None;
+        ui.icon_busy = false;
         ui.base = draft;
     }
 

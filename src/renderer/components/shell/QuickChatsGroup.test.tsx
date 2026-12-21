@@ -2,10 +2,13 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
+import { resetChatActivity, seedChatActivity } from '@/lib/test-utils/chat-activity'
 import { useAcpStore } from '@/stores/acp-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import { QuickChatsGroup } from './QuickChatsGroup'
 import { RailDensityProvider } from './rail/rail-density'
+import { useLocalSectionFolds } from './rail/rail-folds'
 
 const rename = vi.hoisted(() => vi.fn())
 const openHistory = vi.fn()
@@ -56,6 +59,9 @@ describe('QuickChatsGroup', () => {
     newQuickChat.mockReset()
     toastError.mockReset()
     useQuickChatStore.setState({ view: { mode: 'closed' } })
+    useLocalSectionFolds.setState({ folded: {} })
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+    resetChatActivity()
     useAcpStore.setState({
       sessionIndex: [
         chat('old', 'Older notes', 10, 'quick'),
@@ -207,5 +213,26 @@ describe('QuickChatsGroup', () => {
     expect(
       screen.getByTestId('rail-section-quick chats').querySelector('[data-rail-section-divider]')
     ).toBeTruthy()
+  })
+
+  it('folds its list from the header and keeps the count and needs-you there', async () => {
+    seedChatActivity({ old: { needsYou: true }, new: { busy: true } })
+    renderGroup()
+    const header = screen.getByRole('button', { name: 'Quick chats' })
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(header).toHaveAttribute('aria-controls', 'quick-chats-group-list')
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() =>
+      expect(screen.queryByRole('list', { name: 'Quick chats' })).not.toBeInTheDocument()
+    )
+    expect(useLocalSectionFolds.getState().folded).toEqual({ 'quick-chats': true })
+    expect(screen.getByTestId('rail-section-count-quick chats')).toHaveTextContent('2')
+    expect(screen.getByRole('status', { name: 'Section activity' })).toBeInTheDocument()
+    // The waiting chat is one press away, folded or not.
+    fireEvent.click(screen.getByRole('button', { name: '1 needs you' }))
+    await waitFor(() => expect(openHistory).toHaveBeenCalledWith('old'))
+    fireEvent.click(header)
+    expect(await screen.findByRole('list', { name: 'Quick chats' })).toBeInTheDocument()
   })
 })

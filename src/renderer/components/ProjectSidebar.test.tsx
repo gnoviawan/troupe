@@ -1,14 +1,21 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { SidebarLayoutRecord } from '@shared/types/sidebar-layout.types'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
+import { mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { resetChatActivity, seedChatActivity } from '@/lib/test-utils/chat-activity'
+import { useAcpStore } from '@/stores/acp-store'
 import { useGitStatusStore } from '@/stores/git-status-store'
 import { useProjectStore } from '@/stores/project-store'
+import { useSidebarLayoutStore } from '@/stores/sidebar-layout-store'
 import type { Project } from '@/types/project'
 import { ProjectSidebar } from './ProjectSidebar'
 import { RailDensityProvider } from './shell/rail/rail-density'
 import { useRailFilterStore } from './shell/rail/rail-filter'
+import { useLocalSectionFolds } from './shell/rail/rail-folds'
+import { useRailOrderHold } from './shell/rail/rail-view'
 
 const {
   mockSelectDirectory,
@@ -66,6 +73,7 @@ vi.mock('@/components/ui/context-menu', () => import('@/lib/test-utils/context-m
 // Setup mock data
 beforeEach(() => {
   useProjectStore.setState(useProjectStore.getInitialState(), true)
+  useLocalSectionFolds.setState({ folded: {} })
   mockGetAvailableShells.mockReset()
   mockGetAvailableShells.mockResolvedValue({
     success: true,
@@ -513,7 +521,8 @@ describe('ProjectSidebar Project Icons', () => {
 
     const projectRow = screen.getByTestId('project-item-1')
     const tile = projectRow.querySelector('[data-project-color="blue"]')
-    expect(tile).toHaveClass('rounded', 'bg-project-blue')
+    // `.project-avatar` paints the tile from `data-project-color` (fill, ring, sheen).
+    expect(tile).toHaveClass('project-avatar')
     expect(projectRow.querySelector('[data-project-row]')).not.toHaveClass('border-l-2')
   })
 
@@ -1339,5 +1348,232 @@ describe('ProjectSidebar keyboard', () => {
     fireEvent.keyDown(one, { key: 'ArrowUp' })
     expect(group).toHaveFocus()
     useProjectStore.setState({ groups: [] })
+  })
+})
+
+describe('ProjectSidebar section folds', () => {
+  const projects: Project[] = [
+    { id: '1', name: 'Project One', color: 'blue' },
+    { id: '2', name: 'Project Two', color: 'green' },
+    { id: '3', name: 'Project Three', color: 'red' }
+  ]
+
+  beforeEach(() => {
+    useProjectStore.setState({ groups: [] })
+    useLocalSectionFolds.setState({ folded: {} })
+    useRailFilterStore.setState({ open: false, query: '' })
+  })
+
+  it('folds the whole project list from the Projects header and keeps needs-you on it', async () => {
+    seedChatActivity({ waiting: { needsYou: true, projectId: '2' } })
+    renderWithRouter({ projects })
+    const header = screen.getByRole('button', { name: 'Projects' })
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() =>
+      expect(screen.queryByTestId('ungrouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId('rail-section-count-projects')).toHaveTextContent('3')
+    // Folding never hides an agent waiting on the user.
+    expect(
+      within(screen.getByTestId('rail-section-projects')).getByRole('button', {
+        name: '1 needs you'
+      })
+    ).toBeInTheDocument()
+  })
+
+  it('folds Groups and Projects apart when there are groups', async () => {
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    renderWithRouter({ projects })
+    fireEvent.click(screen.getByRole('button', { name: 'Groups' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('grouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(screen.getByTestId('ungrouped-projects-container')).toBeInTheDocument()
+    expect(screen.getByTestId('rail-section-count-groups')).toHaveTextContent('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('ungrouped-projects-container')).not.toBeInTheDocument()
+    )
+    expect(useLocalSectionFolds.getState().folded).toEqual({ groups: true, projects: true })
+  })
+
+  it('shows folded sections while the filter is open', () => {
+    useLocalSectionFolds.setState({ folded: { projects: true } })
+    useRailFilterStore.setState({ open: true, query: '' })
+    renderWithRouter({ projects })
+    expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    )
+  })
+})
+
+describe('ProjectSidebar view options', () => {
+  const projects: Project[] = [
+    { id: '1', name: 'beta', color: 'blue' },
+    { id: '2', name: 'Alpha 10', color: 'green' },
+    { id: '3', name: 'alpha 9', color: 'red' }
+  ]
+  const chat = (id: string, projectId: string, lastActivityAt: number) =>
+    mockSessionIndexEntry({ id, title: `Chat ${id}`, projectId, status: 'active', lastActivityAt })
+
+  /** A read shared layout with `view`, whose dispatch applies ops at once. */
+  const withView = (view: SidebarLayoutRecord['view']) =>
+    useSidebarLayoutStore.setState({
+      layout: { ...emptySidebarLayout(), ...(view ? { view } : {}) },
+      dispatch: (op) => {
+        const layout = useSidebarLayoutStore.getState().layout
+        if (!layout) return false
+        useSidebarLayoutStore.setState({ layout: applySidebarOp(layout, op) })
+        return true
+      }
+    })
+  const order = () =>
+    screen
+      .getAllByTestId(/^project-item-/)
+      .map((row) => row.getAttribute('data-testid')?.replace('project-item-', ''))
+
+  beforeEach(() => {
+    useProjectStore.setState({ groups: [] })
+    useRailFilterStore.setState({ open: false, query: '' })
+    useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false })
+    useAcpStore.setState({
+      sessionIndex: [chat('c1', '1', 100), chat('c2', '2', 300), chat('c3', '3', 200)]
+    })
+  })
+  afterEach(() => {
+    useSidebarLayoutStore.setState({ layout: null, dispatch: () => false })
+    useAcpStore.setState({ sessionIndex: [] })
+    useRailFilterStore.setState({ open: false, query: '' })
+    useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false })
+  })
+
+  it('swaps the fold menu for View options', () => {
+    withView(undefined)
+    renderWithRouter({ projects })
+    expect(screen.getByRole('button', { name: 'View options' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Fold project chats' })).toBeNull()
+  })
+
+  it('sorts projects by name (numbers by value) and by recent activity', () => {
+    withView({ projectSort: 'name' })
+    const { unmount } = renderWithRouter({ projects })
+    expect(order()).toEqual(['3', '2', '1'])
+    unmount()
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+  })
+
+  it('refuses a project drag under a sort with a hint to switch to Manual', () => {
+    withView({ projectSort: 'name' })
+    renderWithRouter({ projects })
+    const row = screen.getByTestId('project-item-1')
+    fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(window, { clientX: 10, clientY: 30 })
+    expect(screen.getByTestId('rail-reorder-hint')).toHaveTextContent('Switch to Manual to reorder')
+  })
+
+  it('lists only the projects with chats Show only keeps', () => {
+    seedChatActivity({ c3: { needsYou: true, projectId: '3' } })
+    withView({ show: 'needs-you' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['3'])
+    expect(screen.getByRole('button', { name: 'View options (filtered)' })).toBeInTheDocument()
+  })
+
+  it('ANDs Show only with the text filter', () => {
+    seedChatActivity({ c2: { busy: true }, c3: { busy: true } })
+    withView({ show: 'running' })
+    useRailFilterStore.setState({ open: true, query: 'alpha 9' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['3'])
+  })
+
+  it('says nothing matches, with Show all to drop the filter', () => {
+    withView({ show: 'running' })
+    renderWithRouter({ projects })
+    expect(screen.getByTestId('rail-view-empty')).toHaveTextContent('Nothing running')
+    expect(screen.queryAllByTestId(/^project-item-/)).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(useSidebarLayoutStore.getState().layout?.view).toBeUndefined()
+    expect(order()).toEqual(['1', '2', '3'])
+  })
+
+  it('filters Quick chats too, and says nothing matches under the Projects header', () => {
+    const quick = (id: string) =>
+      mockSessionIndexEntry({
+        id,
+        title: `Quick ${id}`,
+        projectId: '__unassigned__',
+        kind: 'quick'
+      })
+    useProjectStore.setState({
+      groups: [{ id: 'group-1', name: 'My Folder', projectIds: ['1'], isCollapsed: false }]
+    })
+    useAcpStore.setState({
+      sessionIndex: [chat('c1', '1', 100), chat('c2', '2', 300), quick('q1'), quick('q2')]
+    })
+    seedChatActivity({ q1: { needsYou: true } })
+    withView({ show: 'needs-you' })
+    const { unmount } = renderWithRouter({ projects })
+    const quickRows = () =>
+      within(screen.getByTestId('quick-chats-group'))
+        .queryAllByRole('listitem')
+        .map((row) => row.textContent ?? '')
+        .filter((text) => text.includes('Quick'))
+    expect(quickRows()).toHaveLength(1)
+    expect(quickRows()[0]).toContain('Quick q1')
+    expect(screen.queryAllByTestId(/^project-item-/)).toHaveLength(0)
+    // A quick chat matches, so something does: no empty state.
+    expect(screen.queryByTestId('rail-view-empty')).toBeNull()
+    unmount()
+
+    withView({ show: 'running' })
+    renderWithRouter({ projects })
+    // No quick chat runs: the section keeps its header and shows nothing extra.
+    expect(quickRows()).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'New quick chat' })).toBeInTheDocument()
+    const empty = screen.getByTestId('rail-view-empty')
+    const header = screen.getByRole('heading', { name: 'Projects' })
+    expect(header.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Show all: a quiet ghost button, as Rune's.
+    expect(screen.getByRole('button', { name: 'Show all' })).toHaveClass(
+      'hover:bg-secondary',
+      'h-7'
+    )
+  })
+
+  it('holds the activity order while the pointer is on the list', () => {
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+    fireEvent.pointerEnter(screen.getByTestId('active-projects-container').parentElement!)
+    act(() => {
+      useAcpStore.setState({
+        sessionIndex: [chat('c1', '1', 900), chat('c2', '2', 300), chat('c3', '3', 200)]
+      })
+    })
+    expect(order()).toEqual(['2', '3', '1'])
+    // Once the hold lets go, the newest activity leads.
+    act(() => useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false }))
+    expect(order()).toEqual(['1', '2', '3'])
+  })
+
+  it('re-sorts at once on new activity while the pointer is off the list', () => {
+    withView({ projectSort: 'activity' })
+    renderWithRouter({ projects })
+    expect(order()).toEqual(['2', '3', '1'])
+    // The host's index refetch (a `chat_history` delta) brings chat c1's new turn.
+    act(() => {
+      useAcpStore.setState({
+        sessionIndex: [chat('c1', '1', 900), chat('c2', '2', 300), chat('c3', '3', 200)]
+      })
+    })
+    expect(order()).toEqual(['1', '2', '3'])
   })
 })

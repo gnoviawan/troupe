@@ -33,9 +33,11 @@ import {
   type ChatDropEdge,
   chatDropEdge,
   chatMoveKey,
+  type RailChatListRow,
   railChatListRows,
   useChatArrange
 } from './rail-chat-arrange'
+import { RailChatCollapse } from './rail-chat-collapse'
 import { RailChatFolderRow, useRailFolderRename } from './rail-chat-folders'
 import { RailChatMenu } from './rail-chat-menu'
 import {
@@ -78,6 +80,7 @@ import {
   RAIL_ROW_PROJECT_ATTR,
   railRowKey
 } from './rail-keys'
+import { useHeldOrder, useRailView } from './rail-view'
 import { RailWorktreeBranch } from './worktree-switcher'
 
 /**
@@ -342,45 +345,9 @@ function RailProjectChatRow({
   )
 }
 
-/**
- * Collapses or expands the chat list under the project row. The grid row
- * goes 0fr ↔ 1fr (the rows below follow it), and the chats fade with a 4px
- * lift: 200ms open, 150ms close, on the strong ease-out. Transitions, so a
- * quick second toggle reverses from where it is. Nothing moves on first
- * paint, and nothing moves with reduced motion. A closed list is `inert`.
- */
-function RailChatCollapse({
-  hidden,
-  children
-}: {
-  hidden: boolean
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div
-      data-rail-chats-collapse={hidden ? 'closed' : 'open'}
-      // React 18 has no boolean `inert`; an empty string sets the attribute.
-      {...(hidden ? { inert: '' } : {})}
-      className={cn(
-        'grid transition-[grid-template-rows] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-        hidden ? 'grid-rows-[0fr] duration-150' : 'grid-rows-[1fr] duration-200'
-      )}
-    >
-      <div className="min-h-0 overflow-hidden">
-        <div
-          className={cn(
-            'transition-[opacity,translate] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
-            hidden
-              ? '-translate-y-1 opacity-0 duration-150'
-              : 'translate-y-0 opacity-100 duration-200'
-          )}
-        >
-          {children}
-        </div>
-      </div>
-    </div>
-  )
-}
+/** A list row's key: its chat's id, or its folder's. */
+const listRowKey = (row: RailChatListRow): string =>
+  row.kind === 'folder' ? `folder:${row.id}` : row.card.entry.id
 
 interface RailProjectChatsProps {
   project: Project
@@ -496,7 +463,8 @@ export function RailProjectChats({
   const rename = renameProp ?? ownRename
   // The collapsed Rail draws no folder rows: its chats stand in a flat column.
   // The chat being renamed stays under a folded folder, so its field shows.
-  const rows = useMemo(
+  const { chatSort } = useRailView()
+  const sortedRows = useMemo(
     () =>
       railChatListRows(
         cards,
@@ -504,10 +472,17 @@ export function RailProjectChats({
         project.id,
         collapsed && !peek,
         keptFolders,
-        rename.editingId
+        rename.editingId,
+        chatSort
       ),
-    [cards, layout, project.id, collapsed, peek, keptFolders, rename.editingId]
+    [cards, layout, project.id, collapsed, peek, keptFolders, rename.editingId, chatSort]
   )
+  // While the pointer is on the Rail, activity does not move rows under it (the order hold).
+  const heldKeys = useHeldOrder(sortedRows.map(listRowKey), [layout, chatSort, collapsed, peek])
+  const rows = useMemo(() => {
+    const byKey = new Map(sortedRows.map((row) => [listRowKey(row), row]))
+    return heldKeys.flatMap((key) => byKey.get(key) ?? [])
+  }, [sortedRows, heldKeys])
   // The folder being named stays past the row limit, so its field shows.
   const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.

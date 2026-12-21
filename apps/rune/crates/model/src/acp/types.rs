@@ -55,25 +55,89 @@ pub enum Compaction {
 }
 
 /// The live OpenCode compaction and retry line. `null` fields are cleared.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpencodeNotice {
     pub compaction: Option<Compaction>,
     pub retry_attempt: Option<f64>,
+    /// Epoch ms of OpenCode's next retry (`nextRetryAt`), when it sent one that parses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<f64>,
+    /// The provider error that caused the retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_error: Option<String>,
+    /// `auto` or `manual`, while a compaction runs or after it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_reason: Option<String>,
+    /// Why the compaction failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_error: Option<String>,
+}
+
+/// `OPENCODE_DETAIL_MAX`: the longest provider error the status line shows, in characters.
+pub const OPENCODE_DETAIL_MAX: usize = 120;
+
+/// `opencodeDetail`: one line of a provider error, whitespace collapsed, clipped with an
+/// ellipsis.
+#[must_use]
+pub fn opencode_detail(text: Option<&str>) -> Option<String> {
+    let line = text.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    if line.chars().count() > OPENCODE_DETAIL_MAX {
+        let head: String = line.chars().take(OPENCODE_DETAIL_MAX - 1).collect();
+        return Some(format!("{head}\u{2026}"));
+    }
+    Some(line)
+}
+
+fn with_detail(head: String, detail: Option<&str>) -> String {
+    match opencode_detail(detail) {
+        Some(line) => format!("{head} \u{b7} {line}"),
+        None => head,
+    }
 }
 
 impl OpencodeNotice {
-    /// `opencodeStatusLine`: the line a running turn shows in place of "Working…".
+    /// `opencodeStatusLine`: the line a running turn shows in place of "Working…". A retry
+    /// with a known time counts down to it at `now_ms` (whole seconds, rounded up); the
+    /// provider's error follows after a middle dot (#2951).
     #[must_use]
-    pub fn status_line(&self) -> Option<String> {
+    pub fn status_line(&self, now_ms: f64) -> Option<String> {
         if let Some(attempt) = self.retry_attempt {
-            return Some(format!("Retrying, attempt {}", crate::js_number(attempt)));
+            let wait = self.retry_at.map_or(0.0, |at| ((at - now_ms) / 1000.0).ceil());
+            let attempt = crate::js_number(attempt);
+            let head = if wait > 0.0 {
+                format!("Retrying in {}s, attempt {attempt}", crate::js_number(wait))
+            } else {
+                format!("Retrying, attempt {attempt}")
+            };
+            return Some(with_detail(head, self.retry_error.as_deref()));
         }
         match self.compaction {
+            Some(Compaction::Started) if self.compaction_reason.as_deref() == Some("auto") => {
+                Some("Compacting context automatically".to_owned())
+            }
             Some(Compaction::Started) => Some("Compacting context".to_owned()),
-            Some(Compaction::Failed) => Some("Compaction failed".to_owned()),
+            Some(Compaction::Failed) => {
+                Some(with_detail("Compaction failed".to_owned(), self.compaction_error.as_deref()))
+            }
             None => None,
         }
+    }
+
+    /// When the countdown shows another number: the ms from `now_ms` to the next whole
+    /// second before the retry time. `None` without a future retry time.
+    #[must_use]
+    pub fn next_tick_ms(&self, now_ms: f64) -> Option<f64> {
+        let at = self.retry_at.filter(|_| self.retry_attempt.is_some())?;
+        let left = at - now_ms;
+        if left <= 0.0 {
+            return None;
+        }
+        let step = left % 1000.0;
+        Some(if step == 0.0 { 1000.0 } else { step })
     }
 }
 

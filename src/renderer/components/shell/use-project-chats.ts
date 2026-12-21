@@ -4,6 +4,7 @@ import {
   type AgentChatStatusSignals,
   useAgentChatStatusSignals
 } from '@/components/workspace/tabs/agent-chat-status'
+import { railView } from '@/lib/sidebar-layout'
 import { useWorkspaceRouteStore } from '@/lib/workspace-route'
 import { useAcpStore } from '@/stores/acp-store'
 import { useQuickChatOpen } from '@/stores/quick-chat-store'
@@ -27,7 +28,7 @@ const CHAT_STATUS_WORD: Record<ProjectChatLiveState, string | null> = {
  * while a quick chat is open (it covers the pane tree) or on a routed page
  * such as Snapshots: no project chat is on screen then.
  */
-function useOpenChatSessionId(): string | null {
+export function useOpenChatSessionId(): string | null {
   const quickOpen = useQuickChatOpen()
   const onWorkspaceRoute = useWorkspaceRouteStore((s) => s.onWorkspaceRoute)
   const paneChat = useWorkspaceStore((s) => {
@@ -66,10 +67,11 @@ export interface ProjectChats {
 export function useProjectChats(project: Project): ProjectChats {
   const pick = useShellLayoutStore((s) => s.worktreePickByProject[project.id])
   const byActivity = useProjectChatCards(project, pick)
-  // Pinned chats first, then the rest by their manual place or activity (issue #2957).
+  // Pinned chats first, then the rest by their manual place or activity (issue #2957), or by
+  // the chat sort (Created, Name) of the Rail's view options.
   const layout = useSidebarLayout()
   const cards = useMemo(
-    () => orderChatCards(byActivity, layout, project.id),
+    () => orderChatCards(byActivity, layout, project.id, railView(layout).chatSort),
     [byActivity, layout, project.id]
   )
   const archived = useMemo(

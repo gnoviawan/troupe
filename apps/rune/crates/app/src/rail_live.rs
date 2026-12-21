@@ -470,6 +470,11 @@ impl<'a> RailIndex<'a> {
         self.s.project_status_in(project_id, &self.needs_you, &self.working)
     }
 
+    /// [`State::chat_turn_busy`].
+    pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
+        self.s.chat_turn_busy(session_id)
+    }
+
     /// [`State::needs_you_chats`].
     pub(crate) fn needs_you(&self) -> &BTreeMap<String, String> {
         &self.needs_you

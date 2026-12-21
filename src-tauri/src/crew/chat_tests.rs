@@ -233,3 +233,72 @@ async fn an_open_that_loses_its_hire_to_a_let_go_and_rehire_is_deleted() {
     );
     kill_all(&host).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_apps_reach_the_recipe_and_only_ids_are_saved() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let registry = crate::automation::mcp::parse_registry(&serde_json::json!({
+        "_version": 1,
+        "data": [{"id": "notes-app", "name": "notes", "command": "notes-mcp",
+            "env": [{"name": "TOKEN", "value": "fixture-memory-token"}]},
+            {"id": "disabled-app", "name": "disabled", "command": "disabled", "enabled": false}]
+    }));
+    host.acp.set_mcp_registry(Arc::new(move |_| registry.clone()));
+    let store = crate::crew::installed_for_test();
+    let mut member = test_member("apps-memory-test");
+    member.mcp_servers = vec!["notes-app".into(), "disabled-app".into(), "missing-app".into()];
+    store.upsert_member(member.clone(), None).unwrap();
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();
+    assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(member.mcp_servers.clone()));
+    let recipe = host.acp.launch_recipe(&SessionId(chat.clone())).unwrap();
+    let configs = serde_json::to_value(recipe.mcp_servers.unwrap()).unwrap();
+    assert_eq!(configs.as_array().unwrap().len(), 1);
+    assert_eq!(configs[0]["name"], "notes");
+    let stored = serde_json::to_string(&host.persistence.metadata(&chat).unwrap()).unwrap();
+    assert!(!stored.contains("fixture-memory-token"));
+    assert!(!stored.contains("notes-mcp"));
+    fn check_disk(path: &std::path::Path) {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                check_disk(&path);
+            } else if path.file_name().is_some_and(|name| name == "metadata.json") {
+                let text = std::fs::read_to_string(path).unwrap();
+                assert!(!text.contains("fixture-memory-token"));
+                assert!(!text.contains("notes-mcp"));
+            }
+        }
+    }
+    check_disk(host.persistence.root());
+    member.mcp_servers.clear();
+    store.upsert_member(member.clone(), None).unwrap();
+    open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();
+    assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(vec![]));
+    assert!(host.acp.mcp_servers_for_chat(&chat, None).await.unwrap().is_empty());
+    kill_all(&host).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_chat_opens_and_reuses_without_durable_history() {
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    hire(&store, "ana");
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let acp = AcpManager::new(vec![]);
+    let chat = open_member_chat(&acp, &store, "ana", &resolve).await.unwrap();
+    assert!(acp.persistence().is_none());
+    assert_eq!(open_member_chat(&acp, &store, "ana", &resolve).await.unwrap(), chat);
+    assert_eq!(store.state().member("ana").unwrap().chat_id.as_deref(), Some(chat.as_str()));
+    for agent in acp.list_agents() {
+        let _ = acp.kill(&agent).await;
+    }
+    kill_all(&host).await;
+}

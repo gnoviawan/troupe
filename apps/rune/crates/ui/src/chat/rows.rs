@@ -317,7 +317,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .active
         .then(|| (ctx.lenses.acp)(s).sessions.get(&ctx.session).and_then(|session| session.opencode_notice.as_ref()))
         .flatten()
-        .and_then(model::acp::types::OpencodeNotice::status_line);
+        .and_then(|notice| notice.status_line(super::subagents::now_ms()));
     let label = match status_line {
         Some(line) => line,
         None if a.active => "Working…".to_owned(),

@@ -4244,7 +4244,7 @@ describe('Remote access copy and status parity (React, Rune)', () => {
           key.startsWith('picker.') ||
           key.startsWith('popover.')
       )
-      expect(added).toHaveLength(37)
+      expect(added).toHaveLength(38)
       const rune = [
         'remote_access_setup_view.rs',
         'host_switcher_view.rs',
