@@ -83,7 +83,7 @@ fn many_recipients(raw: &Value) -> bool {
 }
 
 pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
-    if !context.known || matches!(request.kind.as_deref(), None | Some("delete" | "switch_mode")) || request.option("allow_once").is_none() {
+    if !context.known || request.title.trim().is_empty() || matches!(request.kind.as_deref(), None | Some("delete" | "switch_mode")) || request.option("allow_once").is_none() {
         return true;
     }
     if request.mcp_server.as_ref().is_some_and(|name| !member.mcp_servers.iter().any(|id| {

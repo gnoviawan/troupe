@@ -895,6 +895,7 @@ pub(super) async fn drive_connection(
                 };
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
+                crew_request.resolved_at = None;
                 if let Some(store) = &crew {
                     if store.requests.insert(crew_request).is_err() {
                         log::warn!("[crew-approvals] request not delivered because persistence failed");
