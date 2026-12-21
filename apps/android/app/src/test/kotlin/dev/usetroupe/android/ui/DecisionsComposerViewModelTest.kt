@@ -2,11 +2,13 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.QuestionOption
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.fakes.FakeSessions
@@ -14,6 +16,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
+import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.SendMode
 import dev.usetroupe.android.feature.chat.composer.decisionLayout
 import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
@@ -155,5 +158,43 @@ class DecisionsComposerViewModelTest {
         assertEquals(SendMode.SendDisabled, composer.sendMode)
         // A viewer cannot answer, so the header does not ask it to.
         assertNull(vm.status.value)
+    }
+
+    @Test
+    fun aQuestionKeepsItsPickAndSendsItOnce() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val question = QuestionCard(
+            questionId = "q-1",
+            sessionId = SessionId("c1"),
+            agentId = AgentId("agent-1"),
+            question = "Which test suite should run?",
+            options = listOf(QuestionOption("unit", "Unit tests", "Fast, no network"), QuestionOption("e2e", "End-to-end tests")),
+        )
+        ws.transcript("c1", ws.transcriptOf("c1").value.copy(pendingQuestions = listOf(question)))
+        val vm = open(ws)
+        assertEquals("q-1", vm.composer.value.question?.requestId)
+        assertEquals(ChatStatusWord.WaitingForYou, vm.status.value)
+
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("unit")))
+        runCurrent()
+        // The pick survives the next rebuild from the wire.
+        assertEquals(setOf("unit"), vm.composer.value.question?.steps?.single()?.selected)
+
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Submit))
+        runCurrent()
+        assertEquals(listOf("q-1" to listOf("unit")), ws.questionAnswers)
+        assertTrue(vm.composer.value.question?.submitting == true)
+    }
+
+    @Test
+    fun skippingTheOnlyQuestionCancelsIt() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val question = QuestionCard("q-2", SessionId("c1"), AgentId("agent-1"), "Ship it?", listOf(QuestionOption("yes", "Yes")))
+        ws.transcript("c1", ws.transcriptOf("c1").value.copy(pendingQuestions = listOf(question)))
+        val vm = open(ws)
+
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Cancel))
+        runCurrent()
+        assertEquals(listOf<Pair<String, List<String>?>>("q-2" to null), ws.questionAnswers)
     }
 }

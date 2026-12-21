@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -14,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
@@ -23,7 +25,9 @@ import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
+import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -118,6 +122,8 @@ private data class ComposerLocal(
     val errorDetailsOpen: Boolean = false,
     val localError: String? = null,
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
+    /** The open question's picks, paging and submit state; the wire card only says what was asked. */
+    val question: AgentQuestion? = null,
 )
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -475,6 +481,7 @@ class ChatViewModel(
                     else -> l.errorDetailsOpen
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
+                question = next.question ?: l.question,
             )
         }
         val ws = sessions.workspace.value ?: return
@@ -502,11 +509,35 @@ class ChatViewModel(
                 val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == event.requestId }
                 ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
             }
+            is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             ComposerEvent.RetryTurn -> retryLastTurn()
             ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat)
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)
             else -> Unit
+        }
+    }
+
+    /** Submit sends every step's answers in one `answer_question`; Cancel sends none (`questions.rs`). */
+    private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent) {
+        val values = when (event) {
+            QuestionEvent.Submit -> question.steps.flatMap { it.answers() }
+            QuestionEvent.Cancel -> null
+            else -> return
+        }
+        local.update { it.copy(question = question.copy(submitting = true)) }
+        viewModelScope.launch {
+            val card = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
+            val result = ws.answerQuestion(question.requestId, card?.agentId ?: ws.agentFor(id), values)
+            if (result is QuestionResult.Failed) {
+                local.update { l ->
+                    l.copy(
+                        question = l.question?.takeIf { it.requestId == question.requestId }?.copy(submitting = false),
+                        localError = result.message ?: QUESTION_FAILED,
+                        localErrorTitle = QUESTION_FAILED,
+                    )
+                }
+            }
         }
     }
 
@@ -628,6 +659,9 @@ class ChatViewModel(
             sending = l.sending,
             queue = ChatMapping.queue(i.prompt),
             permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
+            question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
+                l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
+            },
             notice = notice,
             sheet = l.sheet,
             agentName = agentName,
@@ -647,6 +681,7 @@ class ChatViewModel(
         const val VIEW_ONLY_HOST = "this computer"
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
         const val SEND_FAILED = "The message was not sent."
+        const val QUESTION_FAILED = "The answer was not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
         const val PARENT_AGENT = "the parent agent"

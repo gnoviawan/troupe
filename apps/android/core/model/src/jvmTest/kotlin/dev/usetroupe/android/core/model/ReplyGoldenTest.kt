@@ -36,6 +36,7 @@ class ReplyGoldenTest {
         assertEquals(WsErrorCode.Unsupported, resume.error.code)
         assertEquals("agent does not support session/resume", resume.error.message)
         assertEquals(WsErrorCode.AlreadyResolved, (reply("respond_permission") as WsReply.Err).error.code)
+        assertEquals(WsErrorCode.AlreadyResolved, (reply("answer_question") as WsReply.Err).error.code)
     }
 
     @Test

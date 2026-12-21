@@ -77,7 +77,7 @@ data class SessionSubscribeReply(
     val logEpoch: String,
     val headSeq: Long,
     val pendingPermissions: List<SessionEvent.PermissionRequested>? = null,
-    val pendingQuestions: List<JsonElement>? = null,
+    val pendingQuestions: List<SessionEvent.QuestionRequested>? = null,
     val pendingElicitations: List<JsonElement>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
@@ -96,7 +96,7 @@ data class SessionSnapshot(
     val logEpoch: String,
     val events: List<WsEvent>,
     val pendingPermissions: List<SessionEvent.PermissionRequested>? = null,
-    val pendingQuestions: List<JsonElement>? = null,
+    val pendingQuestions: List<SessionEvent.QuestionRequested>? = null,
     val pendingElicitations: List<JsonElement>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
@@ -300,6 +300,19 @@ data class RespondPermissionPayload(
     val agentId: AgentId? = null,
     val requestId: String,
     val optionId: String? = null,
+)
+
+/**
+ * `answer_question` request (`src-tauri/src/web/ws/subscribe.rs` `AnswerQuestionPayload`). [values]
+ * are the picked option values, plus at most one free-text answer where the question allows it
+ * (`web/permissions/questions.rs` `try_respond`). Omit [values] to cancel; an empty list is refused.
+ * Keyed by ticket like `respond_permission`, and ledgered (`web/command_ledger/class.rs`).
+ */
+@Serializable
+data class AnswerQuestionPayload(
+    val agentId: AgentId? = null,
+    val questionId: String,
+    val values: List<String>? = null,
 )
 
 /** `set_model` request (`prompts.rs` `SetModelPayload`). */

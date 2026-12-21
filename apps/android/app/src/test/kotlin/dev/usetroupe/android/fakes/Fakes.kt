@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -411,6 +412,9 @@ class FakeWorkspace(
     val newChats = mutableListOf<Pair<Project?, String>>()
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
+    /** `answerQuestion` calls as (question id, values); null values is a cancel. */
+    val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
+    var questionResult: QuestionResult = QuestionResult.Answered
     val read = mutableListOf<String>()
     val subagentStops = mutableListOf<Triple<String, String, String>>()
     var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
@@ -487,6 +491,11 @@ class FakeWorkspace(
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {
         answers += requestId to optionId
         return PermissionResult.Answered
+    }
+
+    override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
+        questionAnswers += questionId to values
+        return questionResult
     }
 
     override suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult {

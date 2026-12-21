@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.AnswerQuestionPayload
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionPayload
@@ -117,6 +118,21 @@ sealed interface PermissionResult {
     data class Failed(val code: String?, val message: String?) : PermissionResult
 }
 
+/** The result of [ChatActions.answerQuestion]. */
+sealed interface QuestionResult {
+    /** The host took the answer or the cancel and passed it to the agent. */
+    data object Answered : QuestionResult
+
+    /**
+     * The host no longer holds the question: another device answered first, its turn ended, or it
+     * was withdrawn (`already_resolved`, `stale`, `duplicate`, `web/permissions/questions.rs`).
+     */
+    data object AlreadyResolved : QuestionResult
+
+    /** Refused or unsent; the question stays so the user can answer again. */
+    data class Failed(val code: String?, val message: String?) : QuestionResult
+}
+
 /** The result of [ChatActions.rename]. */
 sealed interface RenameResult {
     /** The host stored [title], its own trimmed and bounded form of the one typed. */
@@ -164,6 +180,9 @@ sealed interface CloseResult {
  *   do neither leaves the chat read-only over its history.
  * - **Permissions** are answered by ticket, so this device need not be subscribed; the card is
  *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ * - **Questions** are answered by ticket too, but the host sends no event for an answer, so the
+ *   question leaves the transcript through [onQuestionSettled] once the host takes it or no longer
+ *   holds it.
  * - **Rename, delete and close** follow `lib/chat-rename.ts`, `deleteHistorySession` and
  *   `closeSession` (`stores/acp-store/slices/session.ts`). A rename shows at once in [chats] and
  *   goes back on a refusal; a delete leaves [chats] when the host confirms; a close ends the
@@ -181,6 +200,8 @@ class ChatActions(
     private val hostBusy: (SessionId) -> Boolean = { false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
+    /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */
+    private val onQuestionSettled: (questionId: String) -> Unit = {},
 ) {
     private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
 
@@ -277,6 +298,29 @@ class ChatActions(
         } else {
             PermissionResult.Failed(error.code.value, error.message)
         }
+    }
+
+    /**
+     * Answers an agent question with the picked option [values], plus at most one typed answer
+     * where the question allows it. Null or empty [values] cancels, as the web composer's dismiss
+     * does (`AskUserQuestion.tsx`); the host refuses an empty list. Ledgered like a permission
+     * answer, so a resend after a reconnect replays the first outcome (`web/command_ledger/class.rs`).
+     */
+    suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
+        val reply = link.command(
+            WsMethods.AnswerQuestion,
+            AnswerQuestionPayload(agentId = agentId, questionId = questionId, values = values?.takeIf { it.isNotEmpty() }),
+            CommandId(idFactory()),
+        )
+        val error = reply.errOrNull()
+        val result = when {
+            reply.okOrNull() != null -> QuestionResult.Answered
+            error == null -> QuestionResult.Failed(null, reply.failureText())
+            error.code.value in UNANSWERABLE -> QuestionResult.AlreadyResolved
+            else -> QuestionResult.Failed(error.code.value, error.message)
+        }
+        if (result !is QuestionResult.Failed) onQuestionSettled(questionId)
+        return result
     }
 
     /**
@@ -607,5 +651,8 @@ class ChatActions(
 
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
+
+        /** `answer_question` refusals that mean the host no longer holds the question (`QuestionRespondError::wire_code`). */
+        private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")
     }
 }

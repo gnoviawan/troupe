@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PlanEntry
+import dev.usetroupe.android.core.model.QuestionOption
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallLocation
@@ -51,6 +52,8 @@ data class TranscriptModel(
     val agentWorking: Boolean = false,
     /** The newest `background_commands` list heard live. */
     val backgroundCommands: HeldBackgroundCommands? = null,
+    /** Agent questions waiting for an answer, oldest first. Not drawn in the timeline. */
+    val pendingQuestions: List<QuestionCard> = emptyList(),
 ) {
     /** The transcript split at each user message; items before the first prompt form a leading turn. */
     val turns: List<Turn>
@@ -277,6 +280,27 @@ data class PermissionCard(
         get() = options.firstOrNull { it.kind.value == "reject_once" }
             ?: options.firstOrNull { it.kind.value.startsWith("reject") }
 }
+
+/**
+ * One agent question waiting for an answer, the shape both `question_request` and the
+ * `pendingQuestions` lists give (`events.rs` `AskUserQuestionEvent`). It leaves when its agent
+ * withdraws it (`question_cancelled`), when that agent's turn ends (`prompt_complete`, which
+ * releases the host ticket, `web/sink/tickets.rs`), when this device's answer lands, or when a
+ * later pending list leaves it out. [seq] is the log seq it arrived at, `0` when it came from a
+ * pending list.
+ */
+data class QuestionCard(
+    val questionId: String,
+    val sessionId: SessionId,
+    val agentId: AgentId,
+    val question: String,
+    val options: List<QuestionOption>,
+    /** One typed answer is allowed next to the options (`ask_user` only). */
+    val allowFreeText: Boolean = false,
+    /** More than one option may be picked. */
+    val multiSelect: Boolean = false,
+    val seq: Long = 0,
+)
 
 /** A status line under the working row. */
 data class Notice(val kind: NoticeKind, val text: String)
