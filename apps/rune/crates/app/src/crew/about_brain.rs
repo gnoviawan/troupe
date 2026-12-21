@@ -178,7 +178,7 @@ fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El>
         .iter()
         .map(|v| {
             let name = model::js_trim(&v.name);
-            if name.is_empty() { v.value.clone() } else { name }
+            if name.is_empty() { v.value.clone() } else { name.to_owned() }
         })
         .collect();
     let refs: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (l.as_str(), None)).collect();
@@ -230,7 +230,7 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, layer: &mu
 }
 
 /// Mode: whether tool permission prompts wait for the user (`approvals`).
-fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -> El {
+fn mode_card(_s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -> El {
     let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
     let chosen = usize::from(allow);
     let id = m.id.clone();
