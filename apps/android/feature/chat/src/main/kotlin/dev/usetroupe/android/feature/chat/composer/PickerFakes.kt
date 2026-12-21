@@ -1,0 +1,96 @@
+package dev.usetroupe.android.feature.chat.composer
+
+import dev.usetroupe.android.core.design.AgentLogoSpec
+
+/** States for the new chat and agent picker screenshots, modelled on `c-new-chat` and `c-agent-picker`. */
+object PickerFakes {
+    private val claudeLogo = AgentLogoSpec(templateId = "claude-acp")
+    private val geminiLogo = AgentLogoSpec(templateId = "gemini")
+
+    val agents: List<AgentChoice> = listOf(
+        AgentChoice("claude", "Claude Code", logo = claudeLogo),
+        AgentChoice("codex", "Codex", logo = AgentLogoSpec(templateId = "codex-acp")),
+        AgentChoice("gemini", "Gemini CLI", logo = geminiLogo),
+        AgentChoice("opencode", "OpenCode", group = AgentGroup.Install, logo = AgentLogoSpec(templateId = "opencode")),
+    )
+
+    private val effort = AgentOption.Choice(
+        id = "thought_level",
+        label = "Effort",
+        value = "high",
+        choices = listOf(OptionChoice("low", "Low"), OptionChoice("medium", "Medium"), OptionChoice("high", "High")),
+    )
+
+    private val mode = AgentOption.Choice(
+        id = "mode",
+        label = "Mode",
+        value = "default",
+        isMode = true,
+        choices = listOf(
+            OptionChoice("default", "Default", "Ask before edits and commands"),
+            OptionChoice("acceptEdits", "Accept edits", "Edit files without asking"),
+            OptionChoice("plan", "Plan only", "Read and plan, change nothing"),
+            OptionChoice("bypassPermissions", "Bypass permissions", "Run everything without asking"),
+        ),
+    )
+
+    /** The chat's picker on Claude Code: three models, Effort, Mode with Bypass split out, Fast replies. */
+    val chat = ModelPickerState(
+        agentId = "claude",
+        agentName = "Claude Code",
+        agentLogo = claudeLogo,
+        label = "Sonnet 4.5",
+        agents = agents,
+        models = ModelListState.Loaded(
+            listOf(
+                ModelChoice("sonnet", "Sonnet 4.5", "Best for everyday tasks"),
+                ModelChoice("opus", "Opus 4.5", "Most capable for complex work"),
+                ModelChoice("haiku", "Haiku 4.5", "Fastest for quick answers"),
+            ),
+            currentModelId = "sonnet",
+        ),
+        options = listOf(effort, mode, AgentOption.Toggle("fast", "Fast replies", checked = false)),
+    )
+
+    /** New chat before Send: the host has no model list yet, so the chip reads `Default model`. */
+    val beforeStart = chat.copy(label = DEFAULT_MODEL_LABEL, models = ModelListState.UntilStart, options = emptyList(), emptyChat = true)
+
+    private val recent = listOf(
+        LauncherRecentChat("c1", "Fix the flaky login test", "Claude Code", claudeLogo, RecentStatus.Working),
+        LauncherRecentChat("c2", "Write the release notes", "Gemini CLI", geminiLogo, RecentStatus.Done, time = "6:02 PM"),
+    )
+
+    /** `c-new-chat`: two recent chats, a typed draft, the project chip with its workspace and branch. */
+    val newChat = LauncherUiState(
+        projectName = "troupe-web",
+        picker = beforeStart,
+        draft = ComposerDraft("Add a retry to the upload client when the network drops for a moment"),
+        workspace = LauncherWorkspace(disabledReasons = mapOf(WorkspaceMode.Existing to "No worktrees yet")),
+        projects = listOf(LauncherProject("p1", "troupe-web"), LauncherProject("p2", "billing-api")),
+        projectId = "p1",
+        recent = recent,
+    )
+
+    /** `c-agent-picker`: the sheet with models and settings, as a chat on Claude Code shows it. */
+    val agentPicker = newChat.copy(picker = chat.copy(sheetOpen = true))
+
+    /** New chat's own sheet before Send: the agents, and the default model note. */
+    val agentPickerBeforeStart = newChat.copy(picker = beforeStart.copy(sheetOpen = true))
+
+    /** OpenCode picked but not installed: the download badge and the hint under the row. */
+    val agentPickerInstall = newChat.copy(
+        agentReady = false,
+        picker = beforeStart.copy(
+            agentId = "opencode",
+            viewingAgentId = "opencode",
+            agentName = "OpenCode",
+            agentLogo = AgentLogoSpec(templateId = "opencode"),
+            sheetOpen = true,
+        ),
+    )
+
+    /** Bypass tapped: the sheet asks before it is applied. */
+    val agentPickerConfirm = newChat.copy(
+        picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions"))),
+    )
+}
