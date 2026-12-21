@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,9 +40,10 @@ private val StripShape = RoundedCornerShape(14.dp)
 private val SegmentShape = RoundedCornerShape(9.dp)
 
 /**
- * The live strip above the composer (mockup `.live`): what runs now on the left, then the Plan,
- * Changes and Subagents segments on keycaps, and Parent on a subagent's screen. A segment opens its
- * Work sheet tab, the status opens the tab that explains it, Parent goes back to the parent chat.
+ * The live strip above the composer (mockup `.live`, 44dp): what runs now on the left, then the
+ * Plan, Changes and Subagents segments on keycaps, and Parent on a subagent's screen. A segment
+ * opens its Work sheet tab, the status opens the tab that explains it, Parent goes back to the
+ * parent chat. With no status (an idle turn) the strip shrinks to its segments at the right.
  */
 @Composable
 fun LiveStripBar(strip: LiveStrip, onTap: (StripTap) -> Unit, onParent: () -> Unit, modifier: Modifier = Modifier) {
@@ -51,33 +52,34 @@ fun LiveStripBar(strip: LiveStrip, onTap: (StripTap) -> Unit, onParent: () -> Un
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .then(if (status == null) Modifier.wrapContentWidth(Alignment.End) else Modifier)
+            .height(44.dp)
             .troupeShadow(TroupeTheme.shadows.control, StripShape, fill = colors.secondary)
             .clip(StripShape)
             .padding(start = 4.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .clip(SegmentShape)
-                .clickable(role = Role.Button, onClickLabel = "Open work") { onTap(StripTap.Status) }
-                .semantics(mergeDescendants = true) {
-                    contentDescription = strip.label
-                    liveRegion = LiveRegionMode.Polite
+        if (status != null) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(SegmentShape)
+                    .clickable(role = Role.Button, onClickLabel = "Open work") { onTap(StripTap.Status) }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = strip.label
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when (strip.status) {
+                    is StripStatus.Working -> CometSpinner(size = 14.dp)
+                    is StripStatus.Failed -> Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
+                    StripStatus.Idle -> if (strip.backgroundRunning > 0) CometSpinner(size = 14.dp)
                 }
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when (strip.status) {
-                is StripStatus.Working -> CometSpinner(size = 14.dp)
-                is StripStatus.Failed -> Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-                StripStatus.Idle -> if (strip.backgroundRunning > 0) CometSpinner(size = 14.dp)
-            }
-            if (status != null) {
                 Text(
                     text = status,
                     style = TroupeTheme.typography.row,
@@ -112,13 +114,13 @@ fun LiveStripBar(strip: LiveStrip, onTap: (StripTap) -> Unit, onParent: () -> Un
     }
 }
 
-/** One keycap segment: 48dp tall to the touch, 36dp of keycap drawn. */
+/** One keycap segment: the strip's 44dp tall to the touch (Compose widens it to 48dp), 36dp of keycap drawn. */
 @Composable
 private fun StripSegment(icon: ImageVector, label: String, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .heightIn(min = 48.dp)
+            .fillMaxHeight()
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = label },
         contentAlignment = Alignment.Center,
