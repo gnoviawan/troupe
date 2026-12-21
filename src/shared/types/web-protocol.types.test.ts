@@ -216,6 +216,9 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_group_delete',
       'crew_set_paused',
       'crew_member_open_chat',
+      'crew_member_memory',
+      'crew_member_memory_add',
+      'crew_member_memory_remove',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',
