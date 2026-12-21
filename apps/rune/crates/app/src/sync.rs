@@ -665,14 +665,25 @@ impl State {
 
     /// Sends a raw `/ws` request type outside `WsRequestType` (e.g. `browser_tab_*`).
     pub(crate) fn raw_call(&mut self, kind: impl Into<String>, payload: Value, pending: Pending) {
+        self.raw_call_with(kind, payload, |_| pending);
+    }
+
+    /// A `raw_call` whose pending entry names its own call id.
+    pub(crate) fn raw_call_with(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        pending: impl FnOnce(CallId) -> Pending,
+    ) -> CallId {
         self.session.sync.next_call += 1;
         let call = self.session.sync.next_call;
-        self.session.sync.pending.insert(call, pending);
+        self.session.sync.pending.insert(call, pending(call));
         self.send(Command::RawCall {
             call,
             kind: kind.into(),
             payload,
         });
+        call
     }
 
     /// A mutating request the host ledgers: it carries a command id and survives a reconnect.
@@ -775,10 +786,7 @@ impl State {
         let outputs = host.drain(now);
         let fetched = host.fetched();
         let streamed = host.streamed();
-        let changed = !outputs.is_empty() || !fetched.is_empty() || !streamed.is_empty();
-        for output in outputs {
-            self.apply(output);
-        }
+        let changed = self.apply_all(outputs) || !fetched.is_empty() || !streamed.is_empty();
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -854,6 +862,23 @@ impl State {
 
     /// One `/ws` output.
     pub fn apply(&mut self, output: Output) {
+        self.apply_all([output]);
+    }
+
+    /// A batch of `/ws` outputs, such as one pump's; true when one may change
+    /// what the view shows. Screencast frames a newer frame of the same tab
+    /// replaced within the batch are never decoded.
+    pub fn apply_all(&mut self, outputs: impl IntoIterator<Item = Output>) -> bool {
+        let mut changed = false;
+        for output in outputs {
+            changed |= !self.browser_reply_is_quiet(&output);
+            self.apply_one(output);
+        }
+        self.browser_decode_pending_frames();
+        changed
+    }
+
+    fn apply_one(&mut self, output: Output) {
         match output {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {
@@ -933,7 +958,7 @@ impl State {
                 watch: WsWatchName::BrowserScreencast,
                 scope,
                 delta: state,
-            } => self.browser_screencast_frame(&scope, &state),
+            } => self.browser_screencast_frame(&scope, state),
             Output::WatchState {
                 watch: WsWatchName::ChatActivity,
                 state,

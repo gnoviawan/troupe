@@ -181,6 +181,78 @@ async fn stopping_the_primary_listener_moves_the_relay_to_the_remaining_one() {
     assert_eq!(active_daemon_refs_for_test(dir.path()), 0);
 }
 
+/// A Connect stand-in whose relay endpoint accepts the host socket and then
+/// never reads or writes it, like a relay that lost the socket without
+/// closing the TCP connection. Never reading also means it never answers a
+/// Ping.
+async fn start_silent_relay() -> MockRelay {
+    let sessions = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route("/v1/hosts/heartbeat", post(|| async { Json(serde_json::json!({})) }))
+        .route(
+            "/v1/relay/{host_id}/host",
+            get(
+                |ws: WebSocketUpgrade, State(sessions): State<Arc<AtomicUsize>>| async move {
+                    ws.on_upgrade(move |socket| async move {
+                        sessions.fetch_add(1, Ordering::SeqCst);
+                        let _held = socket;
+                        std::future::pending::<()>().await;
+                    })
+                },
+            ),
+        )
+        .with_state(Arc::clone(&sessions));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    MockRelay {
+        url: format!("http://127.0.0.1:{}", addr.port()),
+        sessions,
+    }
+}
+
+const FAST_KEEPALIVE: RelayKeepalive = RelayKeepalive {
+    ping_every: Duration::from_millis(100),
+    idle_timeout: Duration::from_millis(400),
+};
+
+#[tokio::test]
+async fn a_relay_socket_that_goes_silent_is_dropped_and_redialed() {
+    let mock = start_silent_relay().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &mock.url);
+    let lease = ConnectDaemonLease::start_with(
+        dir.path(),
+        "127.0.0.1:18451".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+        FAST_KEEPALIVE,
+    );
+    wait_for_sessions(&mock, 2).await;
+
+    lease.stop().await;
+}
+
+#[tokio::test]
+async fn a_relay_that_answers_pings_keeps_one_session() {
+    let mock = start_mock_relay().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &mock.url);
+    let lease = ConnectDaemonLease::start_with(
+        dir.path(),
+        "127.0.0.1:18452".parse().unwrap(),
+        Arc::new(ProjectRegistry::new()),
+        FAST_KEEPALIVE,
+    );
+    wait_for_sessions(&mock, 1).await;
+    tokio::time::sleep(FAST_KEEPALIVE.idle_timeout * 5).await;
+    assert_eq!(mock.sessions.load(Ordering::SeqCst), 1, "an answered ping keeps the session");
+    assert!(runtime_for_dir(dir.path()).relay_connected.load(Ordering::Relaxed));
+
+    lease.stop().await;
+}
+
 /// A local `/ws` stand-in: records the relay channel tag header and answers
 /// `authenticate` with `ok: answer_auth`.
 async fn start_mock_local_ws(answer_auth: bool) -> (u16, Arc<std::sync::Mutex<Vec<Option<String>>>>) {

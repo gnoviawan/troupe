@@ -136,6 +136,8 @@ pub mod types;
 mod warm;
 #[cfg(test)]
 mod wire_display_tests;
+#[cfg(test)]
+mod tool_chips_props_tests;
 mod wire_display;
 #[cfg(test)]
 mod wire_echo_tests;
