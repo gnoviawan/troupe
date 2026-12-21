@@ -196,6 +196,13 @@ export function useSelectorPanelState(
      */
     stableTabCapacity?: number
     favorites?: readonly FavoriteModel[]
+    /**
+     * False while the picker UI is closed. The phone sheet stays mounted when
+     * closed (unlike the desktop popover, which unmounts), so without this gate
+     * a mere composer mount would re-read stale catalogs in the background and
+     * cancel the launcher's warm session before the user ever opens the picker.
+     */
+    active?: boolean
   }
 ): SelectorPanelState {
   const { source: sw, modelOption, onClose, escapeRef } = props
@@ -271,8 +278,13 @@ export function useSelectorPanelState(
   // A live chat session owns its own advertised list; refreshing its cache cannot
   // change that process. The launcher and other agents read the cache/warm pool,
   // so those views may re-check the provider.
+  const active = options.active !== false
   const refreshTarget =
-    !searching && !showingMore && viewReady && (viewKind === 'other' || sw.kind === 'draft')
+    active &&
+    !searching &&
+    !showingMore &&
+    viewReady &&
+    (viewKind === 'other' || sw.kind === 'draft')
       ? viewId
       : null
   const catalogRefresh = useCatalogRefresh(sw.workspace, refreshTarget, view?.reason === 'focus')

@@ -145,7 +145,8 @@ export function MobileModelSheet(props: MobileModelSheetProps): React.JSX.Elemen
   const state = useSelectorPanelState(props, {
     reserveMoreTab: false,
     stableTabCapacity: Number.POSITIVE_INFINITY,
-    favorites
+    favorites,
+    active: props.open
   })
   const { view, effectiveId, tabOf, nameOf } = state
   const nav = useSheetStack<SheetRoute>(props.overlayId, props.open, routeKey)

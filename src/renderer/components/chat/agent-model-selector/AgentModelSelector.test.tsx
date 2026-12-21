@@ -1651,6 +1651,38 @@ describe('phone Select model sheet', () => {
     }
   }
 
+  it('a closed phone sheet does not refresh the catalog in the background', async () => {
+    acpStateRef.current.agentOptionsCache = {
+      [CURSOR.id]: { ...CLAUDE_MODELS, updatedAt: 1 }
+    }
+    const source: SelectorSource = {
+      kind: 'draft',
+      key: 'launcher-closed-test',
+      agentConfigs: [CURSOR],
+      entries: [readyEntry(CURSOR)],
+      currentConfigId: CURSOR.id,
+      armedConfigId: null,
+      emptyChat: false,
+      blocked: false,
+      turnBusy: false,
+      installingConfigId: null,
+      install: vi.fn(),
+      workspace: { cwd: '/work', projectId: 'p1' },
+      liveCatalog: null,
+      pickCurrentModel: vi.fn(),
+      pickOtherModel: vi.fn(),
+      cancelThenSwitch: vi.fn(async () => {}),
+      selectAgent: vi.fn(),
+      modelStatus: null,
+      updateAgentIds: null
+    }
+    renderSelector({ draft: { source, agentName: 'Cursor' } })
+
+    await act(async () => {})
+    expect(mockCancelPreparedChat).not.toHaveBeenCalled()
+    expect(mockPrepareChat).not.toHaveBeenCalled()
+  })
+
   it('refresh button forces the launcher provider to read its models again', () => {
     acpStateRef.current.agentOptionsCache = {
       [CURSOR.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
