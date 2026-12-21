@@ -10,6 +10,13 @@ use ui::{Button, ButtonVariant, Input, Textarea};
 /// Overlay key of the "Runs on" agent menu.
 pub const RUNS_MENU: &str = "crew-runs-on-menu";
 
+/// Close the member editor and every popover its form can open.
+pub(crate) fn close_editor(s: &mut State) {
+    s.crew_ui.editor = None;
+    s.close(RUNS_MENU);
+    s.close(super::face_picker::FACE_POPOVER);
+}
+
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(e) = &s.crew_ui.editor
         && e.id.is_some()
@@ -26,13 +33,16 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .open(true)
             .on_close(|s: &mut State| {
                 if !s.crew_ui.editor.as_ref().is_some_and(|e| e.saving) {
-                    s.crew_ui.editor = None;
+                    close_editor(s);
                 }
             })
             .build(t, layer);
     }
     if s.overlays.is_open(RUNS_MENU) {
         runs_menu(s, t, layer);
+    }
+    if s.crew_ui.editor.is_some() && s.overlays.is_open(super::face_picker::FACE_POPOVER) {
+        super::face_picker::overlay(s, t, phone, layer);
     }
     if s.crew_ui.pause_all {
         Dialog::new("crew-pause-all", "Pause everyone")
@@ -84,8 +94,7 @@ fn runs_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 if let Some(e) = &mut s.crew_ui.editor
                     && !e.saving
                 {
-                    e.agent = id.clone();
-                    e.model = rune::TextEdit::new("");
+                    e.pick_agent(&id);
                 }
                 s.close(RUNS_MENU);
             });
@@ -100,10 +109,7 @@ fn runs_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
     let e = s.crew_ui.editor.as_ref().expect("open editor");
     let locked = e.saving || s.crew.read_only;
-    let role_locked = e.role_locked
-        || e.id
-            .as_ref()
-            .is_some_and(|id| s.crew.truncated_roles.contains(id));
+    let role_locked = e.role_locked;
     let size = if phone { 15.0 } else { 14.0 };
     let label = |title: &str| {
         text(title.to_owned())
@@ -147,15 +153,13 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         })
         .child(super::face_picker::header(
             s,
-            t,
             phone,
             col()
                 .w_full()
                 .gap(6.0)
                 .child(label("Name"))
                 .child(name_input),
-        ))
-        .child(super::face_picker::controls(s, t, phone));
+        ));
     body = body.child(label(&format!("What {shown} will do")).pt(8.0));
     if role_locked {
         body = body.child(
@@ -175,8 +179,14 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                 .disabled(locked || role_locked)
                 .build(t)
                 .key("crew-hire-role")
+                .max_len(model::crew::MAX_ROLE_BYTES)
                 .on_edit_menu(|s: &mut State| {
                     &mut s.crew_ui.editor.as_mut().expect("open editor").role
+                })
+                .on_input_change(|s: &mut State, _| {
+                    if let Some(e) = &mut s.crew_ui.editor {
+                        e.clip_role();
+                    }
                 })
                 .on_input_key(|s: &mut State, key, _| {
                     if key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd) {
@@ -185,6 +195,18 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                     }
                     false
                 }),
+        )
+        .child(
+            row().w_full().justify_end().child(
+                text(model::crew::role_bytes_counter(&e.role.text))
+                    .key("crew-hire-role-counter")
+                    .font(sans(if phone { 13.0 } else { 11.0 }, 400.0, 16.0))
+                    .color(if e.role.text.len() >= model::crew::MAX_ROLE_BYTES {
+                        t.colors.warning
+                    } else {
+                        t.colors.muted_foreground
+                    }),
+            ),
         )
         .child(label("Runs on").pt(8.0))
         .child(runs_on(s, t, phone, locked));
@@ -297,10 +319,7 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                 .disabled(e.saving)
                 .build(t)
                 .min_h(44.0)
-                .on_press(|s: &mut State| {
-                    s.crew_ui.editor = None;
-                    s.close(RUNS_MENU);
-                }),
+                .on_press(close_editor),
         )
         .child(
             Button::new(save)
@@ -363,6 +382,7 @@ fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
             if s.overlays.is_open(RUNS_MENU) {
                 s.close(RUNS_MENU);
             } else if s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
+                s.close(super::face_picker::FACE_POPOVER);
                 s.overlays.open(RUNS_MENU);
             }
         })

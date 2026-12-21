@@ -1,15 +1,20 @@
-//! The hire and edit sheet's face: the live preview beside Name, Shuffle, and compact pickers
-//! for character, colour, expression, markings and accessory.
+//! The hire and edit sheet's face: the live preview beside Name, and the anchored picker's
+//! character, colour, expression, markings and accessory choices.
 use crate::State;
 use model::crew_face::{FaceState, Part};
 use rune::{El, col, el, row, text};
 use theme::Tokens;
 use ui::crew_face::Motion;
+use ui::overlay::{Placement, Popover};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-/// The live face, large and animated, beside the Name field. Tapping it says hello.
-pub(super) fn header(s: &State, t: &'static Tokens, phone: bool, name: El) -> El {
+/// Overlay key of the face picker.
+pub const FACE_POPOVER: &str = "crew-face-popover";
+
+/// The live face, large and animated, beside the Name field. The face is the picker's only
+/// visible control: a press opens the picker and gives a hello as it does.
+pub(super) fn header(s: &State, phone: bool, name: El) -> El {
     let e = s.crew_ui.editor.as_ref().expect("open editor");
     let side = if phone { 96.0 } else { 112.0 };
     let preview = el()
@@ -24,33 +29,80 @@ pub(super) fn header(s: &State, t: &'static Tokens, phone: bool, name: El) -> El
         ))
         .key("crew-face-preview")
         .role("button")
-        .label(format!("{}, say hello", e.face.label()))
+        .label(format!("{}, change face", e.face.label()))
+        .expanded(s.overlays.is_open(FACE_POPOVER))
         .focusable(true)
-        .on_press(|s: &mut State| s.crew_ui.face_taps = s.crew_ui.face_taps.wrapping_add(1).max(1));
+        .on_press(|s: &mut State| s.toggle_crew_face_picker());
     row()
         .w_full()
         .gap(16.0)
         .items_center()
         .child(preview)
-        .child(
-            col().grow(1.0).min_w(0.0).gap(8.0).child(name).child(
-                Button::new("Shuffle")
-                    .variant(ButtonVariant::Outline)
-                    .size(if phone {
-                        ButtonSize::Touch
-                    } else {
-                        ButtonSize::Sm
-                    })
-                    .disabled(locked(s))
-                    .build(t)
-                    .key("crew-face-shuffle")
-                    .on_press(|s: &mut State| s.shuffle_crew_face()),
-            ),
-        )
+        .child(col().grow(1.0).min_w(0.0).child(name))
 }
 
 fn locked(s: &State) -> bool {
     s.crew.read_only || s.crew_ui.editor.as_ref().is_none_or(|e| e.saving)
+}
+
+/// The face picker in its popover, anchored to the face that opened it. The character row
+/// scrolls with the rest on a small screen rather than leaving the form tall.
+pub(super) fn overlay(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    if s.crew_ui.editor.is_none() {
+        return;
+    }
+    let locked = locked(s);
+    let picker = col()
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .gap(10.0)
+        .directional_focus()
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(
+                    text("Face")
+                        .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+                        .color(t.colors.foreground),
+                )
+                .child(
+                    Button::new("Shuffle")
+                        .variant(ButtonVariant::Outline)
+                        .size(if phone {
+                            ButtonSize::Touch
+                        } else {
+                            ButtonSize::Sm
+                        })
+                        .disabled(locked)
+                        .build(t)
+                        .key("crew-face-shuffle")
+                        .on_press(|s: &mut State| s.shuffle_crew_face()),
+                ),
+        )
+        .child(
+            col()
+                .key("crew-face-picker-scroll")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .max_h(if phone { 400.0 } else { 480.0 })
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(controls(s, t, phone)),
+        );
+    Popover::new(FACE_POPOVER, rune::el())
+        .label("Choose a face")
+        .width(320.0)
+        .padding(12.0)
+        .placement(Placement::BottomStart)
+        .open(true)
+        .on_close(|s: &mut State| s.close(FACE_POPOVER))
+        .child(picker)
+        .overlay(t, layer, "crew-face-preview");
 }
 
 /// One labelled row of choices, with the current pick named beside its title.
@@ -76,7 +128,7 @@ fn group(t: &Tokens, phone: bool, part: Part, picked: u8, choices: El) -> El {
 }
 
 fn tile(t: &Tokens, side: f32, picked: bool, locked: bool, part: Part, n: u8, body: El) -> El {
-    el().size(side, side)
+    let tile = el().size(side, side)
         .center()
         .radius(side / 2.0)
         .border(
@@ -93,11 +145,12 @@ fn tile(t: &Tokens, side: f32, picked: bool, locked: bool, part: Part, n: u8, bo
         .label(part.names()[usize::from(n)])
         .focusable(!locked)
         .child(body)
-        .on_press(move |s: &mut State| s.set_crew_face(part, n))
+        .on_press(move |s: &mut State| s.set_crew_face(part, n));
+    if part == Part::Kind && n == 0 { tile.autofocus() } else { tile }
 }
 
 /// Character and colour as face and swatch tiles; the rest as small chips.
-pub(super) fn controls(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn controls(s: &State, t: &'static Tokens, phone: bool) -> El {
     let e = s.crew_ui.editor.as_ref().expect("open editor");
     let locked = locked(s);
     let side = if phone { 44.0 } else { 36.0 };
@@ -154,6 +207,21 @@ pub(super) fn controls(s: &State, t: &'static Tokens, phone: bool) -> El {
 }
 
 impl State {
+    /// Open the face picker over the form's face, or close it when the face is pressed again.
+    pub fn toggle_crew_face_picker(&mut self) {
+        if self.crew_ui.editor.is_none() {
+            return;
+        }
+        if self.overlays.is_open(FACE_POPOVER) {
+            self.close(FACE_POPOVER);
+            return;
+        }
+        self.close(super::editor::RUNS_MENU);
+        self.crew_ui.face_taps = self.crew_ui.face_taps.wrapping_add(1).max(1);
+        self.overlays.open(FACE_POPOVER);
+        log::info!("[crew] opened the face picker");
+    }
+
     pub fn set_crew_face(&mut self, part: Part, value: u8) {
         if let Some(e) = &mut self.crew_ui.editor
             && !e.saving

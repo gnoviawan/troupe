@@ -142,16 +142,16 @@ pub fn view(
         session,
         &tools[next_tool..].iter().collect::<Vec<_>>(),
     ));
-    if s.session
+    let busy = s.session
         .chat
         .acp
         .sessions
         .get(session)
-        .is_some_and(model::acp::types::Session::turn_busy)
-    {
+        .is_some_and(model::acp::types::Session::turn_busy);
+    if busy {
         content = content.child(working(s, t, member, session, phone));
     }
-    if messages.is_empty() {
+    if messages.is_empty() && !busy {
         content = content.child(
             text(format!("Message {} to get started.", member.name))
                 .font(sans(16.0, 400.0, 24.0))

@@ -89,8 +89,7 @@ impl State {
             .is_some_and(|e| e.id.is_none() && !e.saving)
         {
             log::info!("[crew] left the hire page");
-            self.crew_ui.editor = None;
-            self.close(editor::RUNS_MENU);
+            editor::close_editor(self);
         }
         self.show_crew_page(page);
     }

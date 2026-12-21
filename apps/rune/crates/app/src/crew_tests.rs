@@ -290,7 +290,7 @@ fn reselecting_a_member_while_opening_navigates_without_a_duplicate_request() {
 }
 
 #[test]
-fn a_role_edit_cannot_be_saved_once_the_role_becomes_truncated() {
+fn a_role_edit_saves_after_the_host_role_becomes_truncated_mid_edit() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);
     s.edit_crew_member(Some("mia"));
@@ -298,17 +298,12 @@ fn a_role_edit_cannot_be_saved_once_the_role_becomes_truncated() {
     s.crew.truncated_roles.push("mia".into());
     let before = s.session.sync.last_call();
     s.save_crew_member(false);
-    assert_eq!(s.session.sync.last_call(), before);
     assert!(
-        s.crew_ui
-            .editor
-            .as_ref()
-            .unwrap()
-            .error
-            .as_ref()
-            .unwrap()
-            .contains("too long")
+        s.session.sync.last_call() > before,
+        "the complete role in the editor is not blocked by the file's later truncation"
     );
+    assert_eq!(last_upsert(&s)["role"], json!("Help everyone."));
+    assert_eq!(s.crew_ui.editor.as_ref().unwrap().error, None);
 }
 
 #[test]
@@ -462,6 +457,22 @@ fn member_composer_keeps_folder_and_hides_code_context() {
 }
 
 #[test]
+fn a_busy_empty_member_chat_shows_the_working_row_not_the_start_prompt() {
+    let mut s = State::default();
+    crate::crew::working_scene(&mut s);
+    s.session.chat.acp.messages.insert("crew-mia".into(), Vec::new());
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-working-crew-mia"));
+    assert!(
+        !rt.elements()
+            .iter()
+            .filter_map(|e| e.text.as_deref())
+            .any(|text| text.contains("Message Mia to get started")),
+        "the empty prompt never sits beside the working row"
+    );
+}
+
+#[test]
 fn stopped_member_uses_friendly_copy() {
     let mut s = State::default();
     crate::crew::stopped_scene(&mut s);
@@ -482,11 +493,28 @@ fn stopped_member_uses_friendly_copy() {
 }
 
 #[test]
-fn the_face_pickers_change_the_saved_face() {
+fn the_face_picker_opens_from_the_face_and_changes_the_saved_face() {
     let mut s = State::default();
     crate::crew::hire_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-face-preview"));
+    assert!(
+        !present(&rt, "crew-face-picker"),
+        "the choices do not keep the closed form tall"
+    );
+    crate::tests::tap(&mut rt, "crew-face-preview");
+    assert!(present(&rt, "crew-face-picker"));
+    rt.pointer_down(700.0, 820.0);
+    rt.pointer_up(700.0, 820.0);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    assert!(!present(&rt, "crew-face-picker"), "a press outside closes the picker");
+    crate::tests::tap(&mut rt, "crew-face-preview");
+    assert!(present(&rt, "crew-face-picker"));
+    crate::tests::tap(&mut rt, "crew-face-preview");
+    assert!(!present(&rt, "crew-face-picker"), "pressing the face again closes the picker");
+    crate::tests::tap(&mut rt, "crew-face-preview");
+    assert!(present(&rt, "crew-face-picker"));
     crate::tests::tap(&mut rt, "crew-face-character-4");
     crate::tests::tap(&mut rt, "crew-face-color-6");
     crate::tests::tap(&mut rt, "crew-face-expression-2");
@@ -496,11 +524,17 @@ fn the_face_pickers_change_the_saved_face() {
         rt.state.crew_ui.editor.as_ref().unwrap().face,
         model::crew_face::Face::new(4, 6, 2, 1, 5)
     );
-    crate::tests::tap(&mut rt, "crew-face-preview");
     assert_eq!(
-        rt.state.crew_ui.face_taps, 1,
-        "a tap plays the loved reaction"
+        rt.state.crew_ui.face_taps, 3,
+        "each opening plays the loved reaction"
     );
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+    assert!(!present(&rt, "crew-face-picker"), "Escape closes the picker");
     rt.state.save_crew_member(false);
     assert_eq!(
         last_upsert(&rt.state)["member"]["avatar"],

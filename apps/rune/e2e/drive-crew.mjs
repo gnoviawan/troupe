@@ -346,7 +346,7 @@ async function run() {
   await poll('the first painted window', {}, 30_000)
 
   await step('grow the window so the whole hire form is on screen', async () => {
-    // The hire form is tall (face picker, then the fields) and a scroll-clipped
+    // The hire form can still outgrow a short viewport, and a scroll-clipped
     // element's centre hits whatever is painted there instead: input injection
     // is positional. 1200×1050 keeps every field inside the viewport. The phone
     // pass resizes again at the end.
@@ -376,6 +376,15 @@ async function run() {
     await poll('the Hire page', { key: 'crew-hire-dialog' })
     await poll('the job picker prompt', { text: 'Who do you need?' })
     return await snap('hire-page')
+  })
+
+  await step('open the face picker from the avatar and close it with Escape', async () => {
+    await clickKey('crew-face-preview')
+    await poll('the face picker', { key: 'crew-face-picker' }, 10_000)
+    const opened = await snap('face-picker')
+    await keyPress('Escape')
+    await pollGone('the face picker', { key: 'crew-face-picker' }, 10_000)
+    return opened
   })
 
   await step('fill name, title, role, and the fake agent', async () => {
