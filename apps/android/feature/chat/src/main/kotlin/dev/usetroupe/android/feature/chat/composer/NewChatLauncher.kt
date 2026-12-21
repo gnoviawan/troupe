@@ -82,7 +82,7 @@ fun NewChatLauncherScreen(
             LauncherTopRow(state, onEvent, Modifier.padding(top = statusTop + 8.dp))
             Hero(state.heroText, Modifier.weight(1f))
             Column(Modifier.fillMaxWidth().widthIn(max = 680.dp)) {
-                ComposerCard(busy = false) {
+                ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }
                     ComposerInput(
                         draft = state.draft,
