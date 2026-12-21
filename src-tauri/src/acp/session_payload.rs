@@ -425,6 +425,41 @@ pub(crate) struct ToolSummaryFields<'a> {
 /// Newest restored tool calls kept per subagent.
 pub(crate) const MAX_RESTORED_CHILD_CALLS: usize = 100;
 
+/// The live tool calls a client keeps per session (`MAX_LIVE_TOOL_CALLS` in
+/// the React and the Rune store).
+pub(crate) const CLIENT_LIVE_TOOL_CALLS: usize = 500;
+
+/// `trimLiveToolCalls`, as both clients run it on an installed payload: over
+/// the bound, the oldest finished calls that are not subagent dispatches go,
+/// and a file-changing one leaves its summary. A tail runs it on the host, so a
+/// chat with hundreds of subagents does not ship tens of thousands of calls
+/// that the client drops as soon as it parses them.
+pub(crate) fn trim_to_client_bound(calls: &mut Vec<MaterializedToolCallSummary>) {
+    let live = calls.iter().filter(|call| !call.restored_summary).count();
+    let mut drop = live.saturating_sub(CLIENT_LIVE_TOOL_CALLS);
+    calls.retain_mut(|call| {
+        let dispatch = call
+            .meta
+            .as_ref()
+            .is_some_and(|meta| meta.get(SUBAGENT_META_KEY).is_some());
+        let finished = matches!(call.status.as_deref(), Some("completed" | "failed"));
+        if drop == 0 || call.restored_summary || dispatch || !finished {
+            return true;
+        }
+        drop -= 1;
+        let file_change =
+            matches!(call.kind.as_str(), "edit" | "delete" | "move") && !call.locations.is_empty();
+        if file_change {
+            call.restored_summary = true;
+            call.title = None;
+            call.content = None;
+            call.subagent_messages.clear();
+            call.meta = None;
+        }
+        file_change
+    });
+}
+
 /// Incremental form of [`fold_tool_call_summaries`]: feed seq-sorted records
 /// (or light-parsed tool fields) one at a time, then [`Self::finish`].
 #[derive(Default)]
