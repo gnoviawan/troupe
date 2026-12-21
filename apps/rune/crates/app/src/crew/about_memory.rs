@@ -107,7 +107,7 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::Mem
     for note in shown {
         rows.push(note_row(t, m, note, pending, now_ms));
     }
-    rows.push(add_row(s, t, m, pending, phone));
+    rows.push(add_row(s, t, m, pending, phone, hidden));
     if let Some(error) = &s.crew_ui.memory.add_error {
         rows.push(
             row()
@@ -122,25 +122,6 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::Mem
                         .color(t.colors.destructive)
                         .wrap(),
                 ),
-        );
-    }
-    if hidden > 0 {
-        rows.push(
-            row()
-                .key("crew-memory-more")
-                .role("button")
-                .label(format!("Show {hidden} more"))
-                .focusable(true)
-                .w_full()
-                .px(16.0)
-                .py(10.0)
-                .hover(t.colors.row_hover)
-                .child(
-                    text(format!("Show {hidden} more"))
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground),
-                )
-                .on_press(|s: &mut State| s.crew_ui.memory.show_all = true),
         );
     }
     if view.truncated {
@@ -217,7 +198,7 @@ fn note_date(added_at: Option<f64>, now_ms: f64) -> String {
 }
 
 /// The add row: one line in, Enter or the button adds it through the host.
-fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, phone: bool) -> El {
+fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, phone: bool, hidden: usize) -> El {
     let id = m.id.clone();
     let field = Input::new(&s.crew_ui.memory.add)
         .label(format!("Tell {} something to remember", m.name))
@@ -229,7 +210,7 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, pho
         .w_full()
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.memory.add)
         .on_submit(move |s: &mut State, _tx: &mut rune::Tx| s.add_about_memory(&id));
-    row()
+    let mut out = row()
         .key("crew-memory-add-row")
         .w_full()
         .px(16.0)
@@ -237,7 +218,28 @@ fn add_row(s: &State, t: &'static Tokens, m: &CrewMemberView, pending: bool, pho
         .gap(10.0)
         .items_center()
         .child(rune::icon(&i::PLUS, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(field.grow(1.0).min_w(0.0))
+        .child(field.grow(1.0).min_w(0.0));
+    if hidden > 0 {
+        out = out.child(
+            row()
+                .key("crew-memory-more")
+                .role("button")
+                .label(format!("Show {hidden} more"))
+                .focusable(true)
+                .min_h(if phone { 44.0 } else { 28.0 })
+                .px(4.0)
+                .items_center()
+                .hover(t.colors.row_hover)
+                .child(
+                    text(format!("Show {hidden} more"))
+                        .font(sans(12.0, 400.0, 16.0))
+                        .color(t.colors.muted_foreground)
+                        .single_line(),
+                )
+                .on_press(|s: &mut State| s.crew_ui.memory.show_all = true),
+        );
+    }
+    out
 }
 
 /// One pressable file row of the folder card; the press opens the file in a Code editor tab.
@@ -317,27 +319,36 @@ fn folder_card(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
             memory_path,
         ),
     ];
+    let mut actions = row()
+        .key("crew-memory-folder-actions")
+        .w_full()
+        .px(16.0)
+        .py(10.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end();
     if let (Some(home), true) = (&home, folder_actions_offered(s)) {
         let path = home.clone();
-        rows.push(
-            row()
-                .key("crew-memory-folder-actions")
-                .w_full()
-                .px(16.0)
-                .py(10.0)
-                .gap(8.0)
-                .items_center()
-                .justify_end()
-                .child(
-                    Button::new(folder_label())
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("crew-memory-show-folder")
-                        .min_h(28.0)
-                        .on_press(move |s: &mut State| crate::explorer_host::reveal(s, &path)),
-                ),
+        actions = actions.child(
+            Button::new(folder_label())
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .key("crew-memory-show-folder")
+                .min_h(28.0)
+                .on_press(move |s: &mut State| crate::explorer_host::reveal(s, &path)),
         );
     }
+    let member = m.id.clone();
+    rows.push(actions.child(
+        Button::new("Open in Code")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .icon(&i::FILE_CODE)
+            .build(t)
+            .key("crew-memory-open-in-code")
+            .min_h(28.0)
+            .on_press(move |s: &mut State| super::open_member_in_code(s, &member)),
+    ));
     card(t, "crew-memory-folder-card", rows)
 }

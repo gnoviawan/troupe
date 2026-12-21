@@ -105,10 +105,19 @@ pub(super) fn folder_actions_offered(s: &State) -> bool {
 
 /// Open `path` in a Code editor tab, leaving Crew mode as the file-link rows do.
 pub(super) fn open_path_in_code(s: &mut State, path: &str) {
+    s.save_about_role();
     if s.crew.mode == model::crew::WorkspaceMode::Crew {
         s.switch_workspace(model::crew::WorkspaceMode::Code);
     }
     s.open_file(path);
+}
+
+pub(super) fn open_member_in_code(s: &mut State, id: &str) {
+    s.save_about_role();
+    if s.crew.mode == model::crew::WorkspaceMode::Crew {
+        s.switch_workspace(model::crew::WorkspaceMode::Code);
+    }
+    s.open_code_crew_member(id);
 }
 
 pub fn page(
