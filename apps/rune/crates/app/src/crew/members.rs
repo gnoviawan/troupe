@@ -114,9 +114,9 @@ pub(crate) enum Call {
     LetGo(String),
     /// A Job-tab ROLE.md save, with the text accepted once the host answers.
     Role { id: String, role: String },
-    MemoryRead(String),
-    MemoryAdd(String),
-    MemoryRemove(String),
+    MemoryRead(String, u64),
+    MemoryAdd(String, u64),
+    MemoryRemove(String, u64),
 }
 
 impl State {
@@ -397,30 +397,34 @@ impl State {
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
         match &call {
-            Call::MemoryRead(id) => {
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, result);
+            Call::MemoryRead(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;
             }
-            Call::MemoryAdd(id) => {
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, result);
+            Call::MemoryAdd(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
                 return;
             }
-            Call::MemoryRemove(id) => {
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, result);
+            Call::MemoryRemove(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
                 return;
             }
             _ => {}
         }
         if let Call::Role { id, role } = call {
             self.crew_ui.mutation_pending = false;
+            if self.crew_ui.role.sending.as_ref().is_some_and(|(member, _)| member == &id) {
+                self.crew_ui.role.sending = None;
+            }
             match result {
                 Ok(value) => {
                     if let Some(value) = value {
                         self.crew_watched(value);
                     }
                     if self.crew_ui.role.member.as_deref() == Some(id.as_str()) {
-                        self.crew_ui.role.opened = role;
+                        self.crew_ui.role.opened = role.clone();
                     }
+                    self.settle_about_role_draft(&id, &role);
                     log::info!("[crew.about] ROLE.md saved");
                 }
                 Err(e) if e.code == CLOSED => {
@@ -437,6 +441,7 @@ impl State {
                     self.toast_error("Could not save the job", &e.message);
                 }
             }
+            self.flush_queued_about_role();
             return;
         }
         if let Call::Collapse(previous) = call {
@@ -538,5 +543,6 @@ impl State {
                 }
             }
         }
+        self.flush_queued_about_role();
     }
 }

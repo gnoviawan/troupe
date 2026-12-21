@@ -97,6 +97,7 @@ impl State {
 
     /// Put a Crew page on screen without closing what the user has open.
     pub(crate) fn show_crew_page(&mut self, page: CrewPage) {
+        self.save_about_role();
         log::info!("[crew] open page {page:?}");
         if let CrewPage::Settings = page {
             self.crew.open_page(CrewPage::Settings);

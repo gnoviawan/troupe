@@ -85,7 +85,7 @@ fn memory_body(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
 }
 
 fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: crew::MemoryView, phone: bool) -> El {
-    let pending = s.crew_ui.memory.pending.is_some();
+    let pending = s.crew.read_only || s.crew_ui.memory.pending.is_some();
     let now_ms = crate::ids::now_ms();
     let (shown, hidden) = crew::visible_memory_notes(&view.notes, s.crew_ui.memory.show_all);
     let mut rows: Vec<El> = Vec::new();
@@ -206,9 +206,10 @@ fn note_date(added_at: Option<f64>, now_ms: f64) -> String {
     let Some(ms) = added_at.filter(|ms| ms.is_finite() && *ms > 0.0) else {
         return String::new();
     };
-    if ms >= crate::ids::day_start(now_ms) {
+    let days = crate::ids::days(now_ms);
+    if ms >= days.today {
         "Today".to_owned()
-    } else if ms >= crate::ids::day_start(now_ms - 86_400_000.0) {
+    } else if ms >= days.yesterday {
         "Yesterday".to_owned()
     } else {
         crate::ids::short_date(ms, now_ms)

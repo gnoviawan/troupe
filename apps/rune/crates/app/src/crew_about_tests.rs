@@ -45,6 +45,23 @@ fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value)> {
         .collect()
 }
 
+fn last_upsert_call(s: &State) -> u64 {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Command::Call {
+                call,
+                kind: WsRequestType::CrewMemberUpsert,
+                ..
+            } => Some(*call),
+            _ => None,
+        })
+        .expect("an upsert is in flight")
+}
+
 /// Settle the last CrewMemberUpsert the state sent with the view the host would answer:
 /// the upserted member replacing its row, and a sent role replacing that member's ROLE.md.
 fn settle_last_upsert(s: &mut State) {
@@ -132,6 +149,48 @@ fn leaving_the_job_tab_saves_a_dirty_role() {
     s.crew_ui.role.edit = rune::TextEdit::new("Own the inbox.");
     s.select_about_tab(AboutTab::Abilities);
     assert_eq!(upserts(&s).len(), 1, "the tab switch flushes the draft");
+}
+
+#[test]
+fn opening_another_member_saves_the_role_first() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("Own the inbox.");
+    s.open_crew_member("leo");
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 1, "sidebar navigation flushes the draft");
+    assert_eq!(sent[0]["role"], json!("Own the inbox."));
+    assert_eq!(sent[0]["member"]["id"], json!("mia"));
+}
+
+#[test]
+fn a_blur_during_another_save_queues_the_role() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    assert_eq!(upserts(&s).len(), 1);
+    s.crew_ui.role.edit = rune::TextEdit::new("Own the inbox.");
+    s.select_about_tab(AboutTab::Abilities);
+    assert_eq!(upserts(&s).len(), 1, "one member mutation stays in flight at a time");
+    settle_last_upsert(&mut s);
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 2, "the queued role save follows the settled mutation");
+    assert_eq!(sent[1]["role"], json!("Own the inbox."));
+}
+
+#[test]
+fn an_unacknowledged_role_draft_survives_visiting_another_member() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("Keep this draft.");
+    s.open_crew_member("leo");
+    let save = last_upsert_call(&s);
+    s.open_crew_about("leo");
+    assert_eq!(s.crew_ui.role.edit.text, "", "Leo's empty role is on screen");
+    s.apply(Output::Reply {
+        call: save,
+        result: Err(WsError { code: "io".into(), message: "The file could not be written.".into(), details: None }),
+    });
+    s.open_crew_member("mia");
+    s.open_crew_about("mia");
+    assert_eq!(s.crew_ui.role.edit.text, "Keep this draft.", "the refused text is still there to save again");
 }
 
 #[test]
@@ -305,6 +364,18 @@ fn removing_a_note_sends_its_id() {
 }
 
 #[test]
+fn memory_writes_stop_when_the_crew_is_read_only() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    s.crew.read_only = true;
+    s.crew_ui.memory.add = rune::TextEdit::new("Prefers morning stand-ups");
+    s.add_about_memory("mia");
+    s.remove_about_memory("mia", "a");
+    assert!(raw_calls(&s, "crew_member_memory_add").is_empty());
+    assert!(raw_calls(&s, "crew_member_memory_remove").is_empty());
+}
+
+#[test]
 fn a_late_reply_for_a_member_the_user_left_is_ignored() {
     let (mut s, mia_call) = memory_reading();
     // The user moves to Leo before Mia's read lands: the state starts over for Leo.
@@ -316,6 +387,25 @@ fn a_late_reply_for_a_member_the_user_left_is_ignored() {
         matches!(s.crew_ui.memory.status, MemoryStatus::Loading),
         "Mia's late reply does not fill Leo's list"
     );
+}
+
+#[test]
+fn a_same_member_read_started_again_ignores_the_older_reply() {
+    let (mut s, first_mia) = memory_reading();
+    s.crew.open_page(model::crew::CrewPage::Member { id: "leo".into() });
+    s.crew_about_tick(None);
+    s.crew.open_page(model::crew::CrewPage::Member { id: "mia".into() });
+    s.crew_about_tick(None);
+    let reads = raw_calls(&s, "crew_member_memory");
+    assert_eq!(reads.len(), 3, "Mia, Leo, then Mia each read once");
+    let second_mia = reads[2].0;
+    s.apply(Output::Reply { call: first_mia, result: Ok(Some(memory_payload())) });
+    assert!(
+        matches!(s.crew_ui.memory.status, MemoryStatus::Loading),
+        "the first Mia reply does not settle the newer Mia read"
+    );
+    s.apply(Output::Reply { call: second_mia, result: Ok(Some(memory_payload())) });
+    assert!(matches!(s.crew_ui.memory.status, MemoryStatus::Ready(_)));
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! About page state and host calls: the selected tab, the ROLE.md editor's blur save, MCP
 //! probes for Abilities, and the member-memory commands of the host Crew contract.
 
+use std::collections::BTreeMap;
+
 use model::acp::Event;
 use model::crew::{self, CrewPage};
 use rune::TextEdit;
@@ -55,12 +57,21 @@ impl AboutTab {
 
 /// The ROLE.md draft shown on the Job tab. `opened` is the host text the draft started from,
 /// so blur only writes when the user changed it.
+pub(crate) struct RoleDraft {
+    edit: TextEdit,
+    opened: String,
+    locked: bool,
+}
+
 pub(crate) struct RoleEdit {
     pub member: Option<String>,
     pub edit: TextEdit,
     pub opened: String,
     pub locked: bool,
     pub focused: bool,
+    pub drafts: BTreeMap<String, RoleDraft>,
+    pub queued: Option<(String, String)>,
+    pub sending: Option<(String, String)>,
 }
 
 impl Default for RoleEdit {
@@ -71,6 +82,9 @@ impl Default for RoleEdit {
             opened: String::new(),
             locked: false,
             focused: false,
+            drafts: BTreeMap::new(),
+            queued: None,
+            sending: None,
         }
     }
 }
@@ -98,7 +112,7 @@ pub(crate) struct MemoryUi {
     /// The member this state belongs to. Switching members starts it over.
     pub member: Option<String>,
     pub status: MemoryStatus,
-    pub pending: Option<(String, MemoryPending)>,
+    pub pending: Option<(String, MemoryPending, u64)>,
     pub add: TextEdit,
     pub add_error: Option<String>,
     pub show_all: bool,
@@ -145,6 +159,9 @@ impl State {
     }
 
     pub(crate) fn open_crew_about(&mut self, id: &str) {
+        if self.crew_ui.role.member.as_deref() != Some(id) {
+            self.save_about_role();
+        }
         self.crew_ui.about = true;
         self.crew_ui.about_tab = AboutTab::Job;
         self.ensure_about_role(id);
@@ -171,12 +188,37 @@ impl State {
         let host = self.crew.roles.get(id).cloned().unwrap_or_default();
         let locked = self.crew.truncated_roles.iter().any(|x| x == id);
         if self.crew_ui.role.member.as_deref() != Some(id) {
+            if let Some(old) = self.crew_ui.role.member.clone() {
+                if self.crew_ui.role.edit.text == self.crew_ui.role.opened {
+                    self.crew_ui.role.drafts.remove(&old);
+                } else {
+                    self.crew_ui.role.drafts.insert(
+                        old,
+                        RoleDraft {
+                            edit: self.crew_ui.role.edit.clone(),
+                            opened: self.crew_ui.role.opened.clone(),
+                            locked: self.crew_ui.role.locked,
+                        },
+                    );
+                }
+            }
+            let queued = self.crew_ui.role.queued.take();
+            let sending = self.crew_ui.role.sending.take();
+            let mut drafts = std::mem::take(&mut self.crew_ui.role.drafts);
+            let restored = drafts.remove(id);
+            let (edit, opened, locked) = match restored {
+                Some(draft) => (draft.edit, draft.opened, draft.locked),
+                None => (TextEdit::new(&host), host, locked),
+            };
             self.crew_ui.role = RoleEdit {
                 member: Some(id.to_owned()),
-                edit: TextEdit::new(&host),
-                opened: host,
+                edit,
+                opened,
                 locked,
                 focused: false,
+                drafts,
+                queued,
+                sending,
             };
             return true;
         }
@@ -229,13 +271,24 @@ impl State {
         if self.crew_ui.role.locked
             || self.crew_ui.role.edit.text == self.crew_ui.role.opened
             || self.crew.read_only
-            || self.crew_ui.mutation_pending
         {
             return;
         }
+        let role = self.crew_ui.role.edit.text.clone();
+        if self.crew_ui.role.sending.as_ref() == Some(&(id.clone(), role.clone())) {
+            return;
+        }
+        if self.crew_ui.mutation_pending {
+            self.crew_ui.role.queued = Some((id, role));
+            return;
+        }
+        self.send_about_role(id, role);
+    }
+
+    fn send_about_role(&mut self, id: String, role: String) {
         let Some(member) = self.crew.members.iter().find(|m| m.id == id) else { return };
         let value = crew::member_json(member);
-        let role = self.crew_ui.role.edit.text.clone();
+        self.crew_ui.role.sending = Some((id.clone(), role.clone()));
         self.crew_ui.mutation_pending = true;
         log::info!("[crew.about] saving ROLE.md from the Job tab");
         self.call(
@@ -243,6 +296,26 @@ impl State {
             json!({"member": value, "role": role.clone()}),
             Pending::Crew(Call::Role { id, role }),
         );
+    }
+
+    pub(crate) fn flush_queued_about_role(&mut self) {
+        if self.crew_ui.mutation_pending || self.crew.read_only {
+            return;
+        }
+        let Some((id, role)) = self.crew_ui.role.queued.take() else { return };
+        self.send_about_role(id, role);
+    }
+
+    pub(crate) fn settle_about_role_draft(&mut self, id: &str, role: &str) {
+        if self
+            .crew_ui
+            .role
+            .drafts
+            .get(id)
+            .is_some_and(|draft| draft.edit.text == role)
+        {
+            self.crew_ui.role.drafts.remove(id);
+        }
     }
 
     /// Full-member scalar edit (`notify`, `approvals`) through the existing upsert.
@@ -378,7 +451,7 @@ impl State {
     }
 
     pub(crate) fn add_about_memory(&mut self, id: &str) {
-        if self.crew_ui.memory.pending.is_some() {
+        if self.crew.read_only || self.crew_ui.memory.pending.is_some() {
             return;
         }
         let text = self.crew_ui.memory.add.text.clone();
@@ -407,7 +480,7 @@ impl State {
     }
 
     pub(crate) fn remove_about_memory(&mut self, id: &str, note_id: &str) {
-        if self.crew_ui.memory.pending.is_some() {
+        if self.crew.read_only || self.crew_ui.memory.pending.is_some() {
             return;
         }
         self.memory_call(
@@ -419,14 +492,15 @@ impl State {
     }
 
     fn memory_call(&mut self, kind: &'static str, payload: Value, id: &str, pending: MemoryPending) {
-        self.crew_ui.memory.pending = Some((id.to_owned(), pending));
         log::info!("[crew.about] memory command {kind}");
-        let call = match pending {
-            MemoryPending::Read => Call::MemoryRead(id.into()),
-            MemoryPending::Add => Call::MemoryAdd(id.into()),
-            MemoryPending::Remove => Call::MemoryRemove(id.into()),
-        };
-        self.raw_call(kind, payload, Pending::Crew(call));
+        let call = self.raw_call_with(kind, payload, |call| {
+            Pending::Crew(match pending {
+                MemoryPending::Read => Call::MemoryRead(id.into(), call),
+                MemoryPending::Add => Call::MemoryAdd(id.into(), call),
+                MemoryPending::Remove => Call::MemoryRemove(id.into(), call),
+            })
+        });
+        self.crew_ui.memory.pending = Some((id.to_owned(), pending, call));
     }
 
     /// Settle one memory command. Replies for a member or request the user has since left are
@@ -435,9 +509,10 @@ impl State {
         &mut self,
         id: String,
         pending: MemoryPending,
+        call: u64,
         result: Result<Option<Value>, WsError>,
     ) {
-        if self.crew_ui.memory.pending != Some((id.clone(), pending)) {
+        if self.crew_ui.memory.pending != Some((id.clone(), pending, call)) {
             return;
         }
         self.crew_ui.memory.pending = None;

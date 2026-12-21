@@ -67,6 +67,7 @@ fn model_label(s: &State, m: &CrewMemberView) -> String {
         return "Agent default".to_owned();
     }
     if let Some(chat) = member_chat_id(s, m)
+        && s.chat_config_id(&chat).as_deref() == Some(brain_agent(m))
         && let Some(session) = s.session.chat.acp.sessions.get(&chat)
         && let Some(list) = session
             .rest
@@ -140,6 +141,7 @@ fn runs_card(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
 /// cache a picker or warm session filled.
 fn brain_options(s: &State, m: &CrewMemberView) -> Vec<Value> {
     if let Some(chat) = member_chat_id(s, m)
+        && s.chat_config_id(&chat).as_deref() == Some(brain_agent(m))
         && let Some(session) = s.session.chat.acp.sessions.get(&chat)
         && let Some(list) = session.rest.get("configOptions").and_then(Value::as_array)
         && !list.is_empty()
@@ -182,11 +184,13 @@ fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El>
         })
         .collect();
     let refs: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (l.as_str(), None)).collect();
+    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let id = m.id.clone();
     let control = settings::segmented(t, "crew-brain-thinking-segmented", "Thinking", &refs, chosen, false, move |i, e| {
         let id = id.clone();
         let option_id = option_id.clone();
         let values = values.clone();
+        let e = if locked { e.disabled(true).focusable(false) } else { e };
         e.on_press(move |s: &mut State| {
             if i != chosen {
                 s.set_member_brain_config(&id, &option_id, &values[i].value);
@@ -230,9 +234,10 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, layer: &mu
 }
 
 /// Mode: whether tool permission prompts wait for the user (`approvals`).
-fn mode_card(_s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -> El {
+fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -> El {
     let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
     let chosen = usize::from(allow);
+    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let id = m.id.clone();
     let control = settings::segmented(
         t,
@@ -243,6 +248,7 @@ fn mode_card(_s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -
         false,
         move |i, e| {
             let id = id.clone();
+            let e = if locked { e.disabled(true).focusable(false) } else { e };
             e.on_press(move |s: &mut State| {
                 if (i == 1) != allow {
                     s.set_member_field(&id, "approvals", json!(if i == 1 { "allowAll" } else { "ask" }));
