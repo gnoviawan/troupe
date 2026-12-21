@@ -116,6 +116,26 @@ async function poll(description, match, timeoutMs = 15_000) {
   }
 }
 
+async function pollAny(description, matches, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  let lastCount = 0
+  for (;;) {
+    try {
+      const elements = await tree()
+      lastCount = elements.length
+      for (const match of matches) {
+        const found = findElement(elements, match)
+        if (found) return found
+      }
+    } catch (error) {
+      log(`pollAny ${description}: tree not ready: ${error.message}`)
+    }
+    if (Date.now() >= deadline)
+      throw new Error(`timed out waiting for ${description} (${lastCount} elements in last tree)`)
+    await sleep(150)
+  }
+}
+
 async function pollGone(description, match, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -151,6 +171,11 @@ async function snap(name) {
   const file = `${String(++sequence).padStart(2, '0')}-${name}.png`
   await cmd({ cmd: 'snap', path: join(out, file) })
   return file
+}
+
+async function snapSettled(name) {
+  await sleep(500)
+  return snap(name)
 }
 
 async function xdotool(args) {
@@ -424,17 +449,48 @@ async function run() {
     return `${detailed}, ${simple}`
   })
 
-  await step('pause Ana and show the paused mark', async () => {
-    // Pause lives on the About page, behind the member header's About button.
+  await step('walk the About tabs and shoot each', async () => {
     await clickKey('crew-member-about')
     await poll('the About page', { key: 'crew-about-page' }, 10_000)
-    await clickKey('crew-member-pause')
+    await poll('the Job tab role editor', { key: 'crew-about-role' }, 10_000)
+    const job = await snapSettled('about-job')
+    await clickKey('crew-about-tab-brain')
+    await poll('the Brain tab card', { key: 'crew-brain-runs-card' }, 10_000)
+    const brain = await snapSettled('about-brain')
+    await clickKey('crew-about-tab-abilities')
+    await poll('the Abilities apps card', { key: 'crew-about-apps-card' }, 10_000)
+    const abilities = await snapSettled('about-abilities')
+    await clickKey('crew-about-tab-memory-and-files')
+    await poll('the Memory tab folder card', { key: 'crew-memory-folder-card' }, 10_000)
+    // Wait for the host round trip before shooting: either the memory list or
+    // this fixture's newer-server fallback, never the transient loading card.
+    await pollAny(
+      'the Memory tab result',
+      [
+        { key: 'crew-memory-card' },
+        { key: 'crew-memory-unsupported' },
+        { key: 'crew-memory-error' }
+      ],
+      10_000
+    )
+    const memory = await snapSettled('about-memory')
+    // The fixture's host pre-dates the memory commands, so the list falls back
+    // to its newer-server state; the pause steps return to the Job tab.
+    await clickKey('crew-about-tab-job')
+    await poll('the Job tab again', { key: 'crew-about-role' }, 10_000)
+    return `${job}, ${brain}, ${abilities}, ${memory}`
+  })
+
+  await step('pause Ana and show the paused mark', async () => {
+    // The Working switch lives on the About page's Job tab, which the tab walk
+    // left open.
+    await clickKey('crew-member-pause-switch')
     await poll('the paused mark in the rail', { key: 'crew-member-ana-paused' }, 10_000)
     return await snap('member-paused')
   })
 
   await step('resume Ana', async () => {
-    await clickKey('crew-member-pause')
+    await clickKey('crew-member-pause-switch')
     await pollGone('the paused mark in the rail', { key: 'crew-member-ana-paused' }, 10_000)
     return await snap('member-resumed')
   })

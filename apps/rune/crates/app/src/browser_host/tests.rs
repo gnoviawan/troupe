@@ -89,6 +89,7 @@ fn opening_browser_tab_and_navigating_sends_open_watch_and_decodes_frame() {
             call,
             kind,
             payload,
+            ..
         } if kind == "browser_tab_open" => Some((*call, payload.clone())),
         _ => None,
     });
@@ -459,7 +460,7 @@ fn raw_calls(s: &State, want: &str) -> Vec<(u64, serde_json::Value)> {
         .sent
         .iter()
         .filter_map(|c| match c {
-            Command::RawCall { call, kind, payload } if kind == want => Some((*call, payload.clone())),
+            Command::RawCall { call, kind, payload, .. } if kind == want => Some((*call, payload.clone())),
             _ => None,
         })
         .collect()

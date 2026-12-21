@@ -37,6 +37,11 @@ fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
 pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
+    pub about_tab: super::about_state::AboutTab,
+    pub role: super::about_state::RoleEdit,
+    pub memory: super::about_state::MemoryUi,
+    /// Whether Abilities has asked for the MCP registry on this link.
+    pub abilities_requested: bool,
     pub pause_all: bool,
     /// The hire form's "More options" disclosure (Title and model).
     pub more_open: bool,
@@ -107,6 +112,11 @@ pub(crate) enum Call {
     /// Pause (true) or resume (false) the whole crew.
     Pause(bool),
     LetGo(String),
+    /// A Job-tab ROLE.md save, with the text accepted once the host answers.
+    Role { id: String, role: String },
+    MemoryRead(String, u64),
+    MemoryAdd(String, u64),
+    MemoryRemove(String, u64),
 }
 
 impl State {
@@ -128,6 +138,20 @@ impl State {
                 .watch_failed("The host sent a crew this app cannot read.");
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
+        }
+        if let Some(id) = self.about_member_id() {
+            self.ensure_about_role(&id);
+        }
+
+        // A reconnect requeues an unanswered role save here, not before the watch: sending it
+        // needs the fresh member row, and its conflict check needs the fresh host role.
+        if self.crew_ui.role.flush_queued_after_watch {
+            if self.crew_ui.role.queued.is_none() {
+                self.crew_ui.role.flush_queued_after_watch = false;
+            } else if !self.crew_ui.mutation_pending {
+                self.crew_ui.role.flush_queued_after_watch = false;
+                self.flush_queued_about_role();
+            }
         }
         if self.crew.mode != model::crew::WorkspaceMode::Crew {
             return;
@@ -383,6 +407,54 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        match &call {
+            Call::MemoryRead(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
+                return;
+            }
+            Call::MemoryAdd(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
+                return;
+            }
+            Call::MemoryRemove(id, call) => {
+                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+                return;
+            }
+            _ => {}
+        }
+        if let Call::Role { id, role } = call {
+            self.crew_ui.mutation_pending = false;
+            if self.crew_ui.role.sending.as_ref().is_some_and(|(member, _)| member == &id) {
+                self.crew_ui.role.sending = None;
+            }
+            match result {
+                Ok(value) => {
+                    if let Some(value) = value {
+                        self.crew_watched(value);
+                    }
+                    if self.crew_ui.role.member.as_deref() == Some(id.as_str()) {
+                        self.crew_ui.role.opened = role.clone();
+                    }
+                    self.settle_about_role_draft(&id, &role);
+                    log::info!("[crew.about] ROLE.md saved");
+                }
+                Err(e) if e.code == CLOSED => {
+                    log::warn!("[crew.about] ROLE.md save unanswered: the link closed");
+                    self.toasts.push(
+                        self.now,
+                        ui::overlay::ToastKind::Warning,
+                        UNFINISHED,
+                        Some(UNFINISHED_DETAIL),
+                    );
+                }
+                Err(e) => {
+                    log::warn!("[crew.about] ROLE.md save refused: {}", e.code);
+                    self.toast_error("Could not save the job", &e.message);
+                }
+            }
+            self.flush_queued_about_role();
+            return;
+        }
         if let Call::Collapse(previous) = call {
             self.crew_ui.collapse_pending = false;
             if let Err(e) = result {
@@ -438,8 +510,20 @@ impl State {
                 }
                 match call {
                     Call::Save { id, editor: true } => {
+                        // Brain's Change opens this editor over About. A save returns to the
+                        // member, but not out of the tab the user was editing from.
+                        let was_about = self.crew_ui.about
+                            && matches!(
+                                &self.crew.crew_page,
+                                CrewPage::Member { id: open } if open == &id
+                            );
                         super::editor::close_editor(self);
                         self.open_crew_member(&id);
+                        if was_about
+                            && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
+                        {
+                            self.crew_ui.about = true;
+                        }
                     }
                     Call::LetGo(_) => {
                         self.crew.member_chat = MemberChat::Idle;
@@ -482,5 +566,6 @@ impl State {
                 }
             }
         }
+        self.flush_queued_about_role();
     }
 }

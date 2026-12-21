@@ -356,3 +356,85 @@ fn the_today_heading_agrees_with_its_count() {
     assert_eq!(needs_you_title(1), "1 thing needs you");
     assert_eq!(needs_you_title(3), "3 things need you");
 }
+
+
+#[test]
+fn member_list_toggles_edit_only_ids_and_keep_unknown_fields() {
+    let member: CrewMemberView = serde_json::from_value(json!({
+        "id":"mia",
+        "name":"Mia",
+        "title":"Care",
+        "brain":{"agentId":"assistant","configOptions":{"mode":"ask"}},
+        "mcpServers":["shopify",42,"email"],
+        "canAsk":["leo"],
+        "futureField":{"keep":true}
+    }))
+    .unwrap();
+
+    let on = upsert_member_list(&member, "mcpServers", "calendar", true);
+    assert_eq!(on["mcpServers"], json!(["shopify", "email", "calendar"]));
+    assert_eq!(on["futureField"], json!({"keep":true}));
+    assert_eq!(on["brain"]["configOptions"]["mode"], json!("ask"));
+
+    let off = upsert_member_list(&member, "canAsk", "leo", false);
+    assert_eq!(off["canAsk"], json!([]));
+    assert_eq!(off["futureField"], json!({"keep":true}));
+}
+
+#[test]
+fn member_field_and_brain_config_edits_preserve_the_round_trip() {
+    let member: CrewMemberView = serde_json::from_value(json!({
+        "id":"mia",
+        "name":"Mia",
+        "brain":{"agentId":"assistant","configOptions":{"thought_level":"low"},"extra":1},
+        "notify":"all"
+    }))
+    .unwrap();
+    let quiet = set_member_field(&member, "notify", json!("quiet"));
+    assert_eq!(quiet["notify"], json!("quiet"));
+    assert_eq!(quiet["brain"]["extra"], json!(1));
+
+    let high = set_brain_config(&member, "thought_level", "high");
+    assert_eq!(high["brain"]["agentId"], json!("assistant"));
+    assert_eq!(high["brain"]["configOptions"]["thought_level"], json!("high"));
+    assert_eq!(brain_config_value(&member, "thought_level"), Some("low"));
+}
+
+#[test]
+fn memory_notes_validate_as_one_line_up_to_500_characters() {
+    assert_eq!(clean_memory_note("  remember this  ").unwrap(), "remember this");
+    assert_eq!(clean_memory_note(" \t ").unwrap_err(), "empty");
+    assert_eq!(clean_memory_note("one\ntwo").unwrap_err(), "multiline");
+    assert_eq!(clean_memory_note(&"n".repeat(500)).unwrap().chars().count(), 500);
+    assert_eq!(clean_memory_note(&"é".repeat(501)).unwrap_err(), "too long");
+}
+
+#[test]
+fn memory_responses_parse_notes_and_the_collapsed_count() {
+    let view = parse_memory(&json!({
+        "notes":[
+            {"id":"a","text":"First","addedAt":10.0},
+            {"id":"b","text":"Second"},
+            {"id":"c","text":"Third"},
+            {"id":"d","text":"Fourth"},
+            {"id":"e","text":"Fifth"},
+            {"id":"f","text":"Sixth"}
+        ],
+        "file":"MEMORY.md",
+        "truncated":true
+    }))
+    .unwrap();
+    assert_eq!(view.notes.len(), 6);
+    assert_eq!(view.notes[0].added_at, Some(10_000.0));
+    assert!(view.truncated);
+    let (shown, hidden) = visible_memory_notes(&view.notes, false);
+    assert_eq!(shown.len(), 5);
+    assert_eq!(hidden, 1);
+    let (shown, hidden) = visible_memory_notes(&view.notes, true);
+    assert_eq!(shown.len(), 6);
+    assert_eq!(hidden, 0);
+
+    let enveloped = parse_memory(&json!({"memory":{"notes":[],"file":"MEMORY.md"}})).unwrap();
+    assert!(enveloped.notes.is_empty());
+    assert!(parse_memory(&json!({"notes":[{"text":"missing id"}]})).is_err());
+}

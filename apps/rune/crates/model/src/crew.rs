@@ -493,6 +493,177 @@ pub fn today_board(activity: &ChatActivity, mut title: impl FnMut(&str) -> Strin
     TodayBoard { needs_you, working }
 }
 
+
+/// `member` as one `crew_member_upsert` value. Unknown host fields ride in `rest`, so a
+/// partial edit never drops a field another client wrote.
+#[must_use]
+pub fn member_json(member: &CrewMemberView) -> Value {
+    serde_json::to_value(member).expect("crew member serializes")
+}
+
+/// One string-list member field (`mcpServers`, `canAsk`, `worksIn`). Anything that is not a
+/// string is ignored rather than echoed back as an id.
+#[must_use]
+pub fn member_string_list(member: &CrewMemberView, key: &str) -> Vec<String> {
+    member
+        .rest
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `member` with `entry` present in or absent from the string-list field `key`. The list is
+/// always sent, including the empty list, so removing the last entry reaches the host.
+#[must_use]
+pub fn upsert_member_list(
+    member: &CrewMemberView,
+    key: &str,
+    entry: &str,
+    on: bool,
+) -> Value {
+    let mut value = member_json(member);
+    let mut list = member_string_list(member, key);
+    list.retain(|item| item != entry);
+    if on {
+        list.push(entry.to_owned());
+    }
+    value[key] = Value::from(list);
+    value
+}
+
+/// `member` with one scalar or object field changed, every unknown field preserved.
+#[must_use]
+pub fn set_member_field(member: &CrewMemberView, key: &str, field: Value) -> Value {
+    let mut value = member_json(member);
+    value[key] = field;
+    value
+}
+
+/// A string brain config option (`brain.configOptions.<key>`).
+#[must_use]
+pub fn brain_config_value<'a>(member: &'a CrewMemberView, key: &str) -> Option<&'a str> {
+    member
+        .rest
+        .get("brain")?
+        .get("configOptions")?
+        .get(key)?
+        .as_str()
+}
+
+/// `member` with one string brain config option changed, preserving its agent id and every
+/// option the About page does not know.
+#[must_use]
+pub fn set_brain_config(member: &CrewMemberView, key: &str, pick: &str) -> Value {
+    let mut value = member_json(member);
+    let mut brain = value
+        .get("brain")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    brain["configOptions"][key] = Value::from(pick);
+    value["brain"] = brain;
+    value
+}
+
+/// The longest memory note the host accepts, in Unicode characters.
+pub const MAX_MEMORY_NOTE_CHARS: usize = 500;
+/// How many notes the Memory tab shows before its "Show more" row.
+pub const MEMORY_NOTES_SHOWN: usize = 5;
+
+/// One note in a member's MEMORY.md.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MemoryNote {
+    pub id: String,
+    pub text: String,
+    pub added_at: Option<f64>,
+}
+
+/// The memory list a host memory command returns.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MemoryView {
+    pub notes: Vec<MemoryNote>,
+    pub file: String,
+    pub truncated: bool,
+}
+
+/// `text` as a single memory note, or why the host would refuse it.
+pub fn clean_memory_note(text: &str) -> Result<String, &'static str> {
+    let note = text.trim();
+    if note.is_empty() {
+        return Err("empty");
+    }
+    if note.contains(['\n', '\r']) {
+        return Err("multiline");
+    }
+    if note.chars().count() > MAX_MEMORY_NOTE_CHARS {
+        return Err("too long");
+    }
+    Ok(note.to_owned())
+}
+
+/// Parse the direct response of `crew_member_memory*`; a `{ "memory": ... }` envelope is
+/// accepted too so the client does not depend on an implementation detail of the pending host PR.
+pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
+    let value = value
+        .get("memory")
+        .filter(|v| v.is_object())
+        .unwrap_or(value);
+    let object = value
+        .as_object()
+        .ok_or_else(|| "The host returned memory in a shape this client does not know.".to_owned())?;
+    let notes = object
+        .get("notes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "The host returned memory without its notes.".to_owned())?
+        .iter()
+        .map(|note| {
+            Ok(MemoryNote {
+                id: note
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "A memory note has no id.".to_owned())?
+                    .to_owned(),
+                text: note
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "A memory note has no text.".to_owned())?
+                    .to_owned(),
+                added_at: note
+                    .get("addedAt")
+                    .and_then(Value::as_f64)
+                    .map(|seconds| seconds * 1000.0),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(MemoryView {
+        notes,
+        file: object
+            .get("file")
+            .and_then(Value::as_str)
+            .unwrap_or("MEMORY.md")
+            .to_owned(),
+        truncated: object
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+/// The notes on screen and how many the collapsed list hides.
+#[must_use]
+pub fn visible_memory_notes(notes: &[MemoryNote], show_all: bool) -> (&[MemoryNote], usize) {
+    let shown = if show_all {
+        notes.len()
+    } else {
+        notes.len().min(MEMORY_NOTES_SHOWN)
+    };
+    (&notes[..shown], notes.len() - shown)
+}
+
 #[cfg(test)]
 #[path = "crew_tests.rs"]
 mod tests;

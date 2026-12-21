@@ -3,6 +3,7 @@
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
 mod about;
+pub(crate) mod about_state;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
@@ -96,12 +97,17 @@ impl State {
 
     /// Put a Crew page on screen without closing what the user has open.
     pub(crate) fn show_crew_page(&mut self, page: CrewPage) {
+        let close_about = !matches!(page, CrewPage::Member { .. });
+        self.save_about_role();
         log::info!("[crew] open page {page:?}");
         if let CrewPage::Settings = page {
             self.crew.open_page(CrewPage::Settings);
             self.open_settings(None);
         } else {
             self.crew.open_page(page);
+        }
+        if close_about {
+            self.close_crew_about();
         }
         self.close_drawer_raw();
         self.persist_crew();

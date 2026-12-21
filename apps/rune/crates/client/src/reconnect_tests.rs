@@ -657,11 +657,13 @@ fn raw_call_forwards_type_replies_and_fails_with_closed_on_drop() {
         call: 11,
         kind: "browser_tab_open".into(),
         payload: json!({ "projectId": "p1", "url": "http://127.0.0.1:8199/" }),
+        command_id: None,
     });
     assert_eq!(
         host.request("browser_tab_open")["payload"],
         json!({ "projectId": "p1", "url": "http://127.0.0.1:8199/" })
     );
+    assert!(host.request("browser_tab_open").get("command_id").is_none(), "an unledgered raw call carries no id");
     assert_eq!(
         host.reply("browser_tab_open", json!({ "tabId": "tab-1" })),
         vec![Output::Reply {
@@ -674,6 +676,7 @@ fn raw_call_forwards_type_replies_and_fails_with_closed_on_drop() {
         call: 12,
         kind: "browser_tab_navigate".into(),
         payload: json!({ "tabId": "tab-1", "url": "https://example.com/" }),
+        command_id: None,
     });
     let out = host.reconnect();
     assert!(out.iter().any(|o| matches!(
@@ -683,6 +686,38 @@ fn raw_call_forwards_type_replies_and_fails_with_closed_on_drop() {
             result: Err(e)
         } if e.code == "closed"
     )));
+}
+
+#[test]
+fn a_raw_call_with_a_command_id_is_ledgered_and_resent_with_it() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(Command::RawCall {
+        call: 13,
+        kind: "crew_member_memory_remove".into(),
+        payload: json!({ "memberId": "mia", "noteId": "note-1" }),
+        command_id: Some("mem-remove-1".into()),
+    });
+    let first = host.request("crew_member_memory_remove");
+    assert_eq!(first["command_id"], json!("mem-remove-1"));
+    assert_eq!(first["payload"], json!({ "memberId": "mia", "noteId": "note-1" }));
+
+    let out = host.reconnect();
+    assert!(
+        !out.iter().any(|o| matches!(o, Output::Reply { call: 13, .. })),
+        "the ledgered raw command is retried rather than failed closed"
+    );
+    let sent = host.requests("crew_member_memory_remove");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["command_id"], json!("mem-remove-1"));
+    assert_ne!(sent[0]["id"], sent[1]["id"], "the retry is a new frame carrying the same command id");
+    assert_eq!(
+        host.reply("crew_member_memory_remove", json!({ "notes": [], "file": "MEMORY.md", "truncated": false })),
+        vec![Output::Reply {
+            call: 13,
+            result: Ok(Some(json!({ "notes": [], "file": "MEMORY.md", "truncated": false })))
+        }]
+    );
 }
 
 #[test]

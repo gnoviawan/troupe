@@ -182,6 +182,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         s.persist_crew();
     });
     // A phone has no room for "About <name>" beside the modes, so it gets the icon.
+    let about_id = m.id.clone();
     let about = if phone {
         Button::icon_only(
             &i::INFO,
@@ -201,7 +202,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         about
             .min_h(if phone { 44.0 } else { 28.0 })
             .key("crew-member-about")
-            .on_press(|s: &mut State| s.crew_ui.about = true),
+            .on_press(move |s: &mut State| s.open_crew_about(&about_id)),
     )
 }
 
@@ -225,8 +226,17 @@ pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
         )
 }
 
-pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
+pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
+    let place = if s.crew_ui.about {
+        format!("about-{:?}", s.crew_ui.about_tab)
+    } else {
+        "chat".to_owned()
+    };
+    let swap = ui::workspace::swapped("crew-member-pane", format!("{id}:{place}"));
     let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
+    if swap {
+        out = out.instant_changes();
+    }
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
@@ -241,7 +251,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool) -> El {
         );
     };
     if s.crew_ui.about {
-        return out.child(super::about::page(s, t, m, phone));
+        return out.child(super::about::page(s, t, m, phone, layer));
     }
     let button = |label: &str| {
         Button::new(label)

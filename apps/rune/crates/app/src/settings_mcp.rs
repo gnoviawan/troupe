@@ -233,7 +233,7 @@ impl State {
         }
     }
 
-    fn connect_mcp(&mut self, id: &str) {
+    pub(crate) fn connect_mcp(&mut self, id: &str) {
         let project = self.mcp_project();
         self.acp_step(Event::ConnectMcpOAuth(project, id.to_owned()));
     }

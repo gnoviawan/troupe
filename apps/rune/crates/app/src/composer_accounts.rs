@@ -630,6 +630,12 @@ impl State {
         let mut hosts: Vec<Host> = self.session.chat.acp.book.open_chat_tabs.iter().map(|id| Host::Chat(id.clone())).collect();
         hosts.extend(self.session.workspace.project().map(|p| Host::Launcher(p.to_owned())));
         hosts.extend(self.session.composer.drafts.keys().cloned());
+        if self.crew_ui.about
+            && self.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain
+            && let model::crew::MemberChat::Open { chat_id, .. } = &self.crew.member_chat
+        {
+            hosts.push(Host::Chat(chat_id.clone()));
+        }
         for host in hosts {
             if let Some((provider, _, _)) = self.chip_scope(&host, Place::Chat)
                 && self.session.composer.account_chips.asked.insert(provider.id())

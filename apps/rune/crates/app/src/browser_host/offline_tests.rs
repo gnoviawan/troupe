@@ -17,6 +17,7 @@ fn probe_calls(s: &State) -> Vec<(u64, serde_json::Value)> {
                 call,
                 kind,
                 payload,
+                ..
             } if kind == "browser_check_local_port" => Some((*call, payload.clone())),
             _ => None,
         })

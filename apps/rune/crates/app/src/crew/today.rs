@@ -20,14 +20,14 @@ pub fn chat_tab(session_id: &str) -> Tab {
 }
 
 /// Today, a chat, or the Settings placeholder.
-pub fn main_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     if s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
         return super::hire::page(s, t, phone);
     }
     match &s.crew.crew_page {
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
         CrewPage::Settings => settings_pane(t, phone),
-        CrewPage::Member { id } => super::member_view::pane(s, t, id, phone),
+        CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
         CrewPage::Group { id } => placeholder(
             t,
             phone,

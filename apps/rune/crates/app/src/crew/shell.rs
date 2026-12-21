@@ -57,7 +57,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec
         .h_full()
         .min_w(0.0)
         .child(super::member_view::banner(s, t, false))
-        .child(today::main_pane(s, t, false));
+        .child(today::main_pane(s, t, false, layer));
     let shell_row = row()
         .key("crew-shell-row")
         .grow(1.0)
@@ -104,7 +104,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         .h_full()
         .child(header)
         .child(super::member_view::banner(s, t, true))
-        .child(today::main_pane(s, t, true))
+        .child(today::main_pane(s, t, true, layer))
         .child(
             row()
                 .w_full()
