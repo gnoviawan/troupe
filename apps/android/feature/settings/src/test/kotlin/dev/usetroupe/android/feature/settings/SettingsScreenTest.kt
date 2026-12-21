@@ -174,7 +174,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithText(SettingsCopy.COPIED).performScrollTo()
         composeRule.onNodeWithText(SettingsCopy.COPY_CONNECTION_LOG).performClick()
         composeRule.onNodeWithText(SettingsCopy.REPORT_BUG).performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performClick()
 
         assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.OpenBugReport, SettingsEvent.Back), events)
     }
