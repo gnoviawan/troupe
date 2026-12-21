@@ -256,7 +256,7 @@ fn hero(s: &State, t: &'static Tokens, phone: bool) -> El {
         words = words.child(
             text(copy("hero.shared.lifetime"))
                 .key("remote-access-status-lifetime")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         );
