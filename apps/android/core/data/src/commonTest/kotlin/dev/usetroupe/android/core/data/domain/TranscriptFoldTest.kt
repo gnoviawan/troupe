@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.ChunkRole
@@ -25,6 +26,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Golden folds over recorded frames. Each test names the fixture it feeds, and asserts the
@@ -482,6 +486,23 @@ class TranscriptFoldTest : PlatformTest() {
         model = TranscriptFold.apply(model, 4, update("a2", 1, "watch"))
         assertEquals(AgentId("a2"), model.backgroundCommands?.agentId)
         assertEquals(listOf("watch"), model.backgroundCommands?.commands?.map { it.toolCallId })
+    }
+
+    @Test
+    fun `the slash commands come from the restored page and the newest commands_update replaces them`() {
+        val page = MaterializedSessionPayload(
+            metadata = SessionPayloadMetadata(id = chat, messageCount = 0, lastSeq = 4),
+            messages = emptyList(),
+            commands = buildJsonArray {
+                add(buildJsonObject { put("name", "review"); put("description", "Review the changes so far") })
+            },
+        )
+        var model = TranscriptFold.fromHistory(chat, page)
+        assertEquals(listOf("review"), model.commands?.map { it.name })
+        val update = SessionEvent.CommandsUpdated(AgentId("a1"), chat, listOf(AvailableCommand("compact", "Shorten the chat")))
+        model = TranscriptFold.apply(model, 5, update)
+        assertEquals(listOf(AvailableCommand("compact", "Shorten the chat")), model.commands)
+        assertNull(TranscriptFold.fromHistory(chat, page.copy(commands = null)).commands)
     }
 
     private fun TranscriptItem.stamp(): Long = when (this) {
