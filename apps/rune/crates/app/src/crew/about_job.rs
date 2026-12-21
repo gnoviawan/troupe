@@ -6,6 +6,7 @@ use rune::{El, col, el, icon, row, text};
 use serde_json::json;
 use theme::Tokens;
 use theme::icons as i;
+use ui::overlay::FieldMenu;
 use ui::settings::{self, card, switch_row_with};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};

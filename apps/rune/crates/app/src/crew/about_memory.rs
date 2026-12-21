@@ -5,6 +5,7 @@ use model::crew::{self, CrewMemberView};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::overlay::FieldMenu;
 use ui::settings::{card, empty_state};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
