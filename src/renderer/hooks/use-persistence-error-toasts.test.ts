@@ -71,7 +71,8 @@ describe('persistenceErrorText', () => {
     ['settings/app', 'the settings'],
     ['settings/recent-commands', 'the recent commands'],
     ['ssh/profiles', 'the SSH profiles'],
-    ['sessions/auto-save', 'the session backup']
+    ['sessions/auto-save', 'the session backup'],
+    ['sidebar/layout', 'the sidebar layout']
   ])('names %s as %s', (key, label) => {
     expect(persistenceErrorText({ key, code: 'STORE_PARTITION_FULL', message: '' })).toContain(
       label

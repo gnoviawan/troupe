@@ -70,7 +70,7 @@ fn part(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
 }
 
 /// How many named parts the stamp has.
-const PARTS: usize = 19;
+const PARTS: usize = 20;
 
 /// The lists' inputs: the window and theme they draw in, the rail's own state, and every
 /// model value a project row, chat row or status mark reads.
@@ -106,7 +106,7 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("rename", part(|h| r.rename.as_ref().map(|r| (&r.target, &r.edit)).hash(h))),
         (
             "rail",
-            part(|h| (&r.project, &r.chat, &r.folder, r.filter.as_ref().map(|f| f.text.as_str()), r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, r.show_archived).hash(h)),
+            part(|h| (&r.project, &r.chat, &r.folder, r.filter.as_ref().map(|f| f.text.as_str()), r.at.is_none(), &r.hovered_chat, &r.focused_chat, &r.focused_project, &r.shown_all, &r.folded_sections, r.show_archived).hash(h)),
         ),
         (
             "drag",
@@ -174,6 +174,9 @@ pub(crate) fn parts(s: &State, t: &'static Tokens, collapsed: bool, still: bool,
         ("agent_icons", s.agent_icons.revision()),
         ("project_icons", part(|h| project_icons(s, collapsed, h))),
         ("computers", part(|h| computers(s, h))),
+        // The order hold (`rail_view_options`): its end re-sorts what activity moved, and a
+        // refused drag's hint shows on its row. Entering the rail changes neither.
+        ("hold", part(|h| (r.hold.releases, r.hold.hint.as_ref().map(|(id, _)| id)).hash(h))),
     ]
 }
 

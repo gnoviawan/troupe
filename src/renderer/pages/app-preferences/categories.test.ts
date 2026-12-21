@@ -106,6 +106,7 @@ describe('APP_PREF_SEARCH_INDEX remote access', () => {
       'remote-access-reachable',
       'remote-access-device-writes',
       'remote-access-devices',
+      'remote-access-device-approval',
       'remote-access-devices',
       'remote-access-computers',
       'remote-access-e2ee-only',

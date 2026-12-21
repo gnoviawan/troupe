@@ -10,7 +10,7 @@
 //! folder whose real path sits directly in the crew root (or its
 //! `.let-go/`), and every write, launch and reopen goes through them.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::model::{MemberId, MAX_PARKED_NAME_BYTES, MAX_ROLE_BYTES};
@@ -25,7 +25,7 @@ pub const LET_GO_DIR: &str = ".let-go";
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoleText {
     pub text: String,
-    /// The file is longer than [`MAX_ROLE_BYTES`]; `text` is its start.
+    /// The file is longer than the reader's cap; `text` holds only part of it.
     pub truncated: bool,
 }
 
@@ -291,7 +291,7 @@ fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
     Ok(real)
 }
 
-fn read_capped(path: &Path) -> io::Result<RoleText> {
+pub(super) fn read_capped(path: &Path) -> io::Result<RoleText> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
@@ -314,6 +314,34 @@ fn read_capped(path: &Path) -> io::Result<RoleText> {
     Ok(RoleText { text, truncated })
 }
 
+/// `path` as its last `cap` bytes rather than its start, with the same
+/// regular-file and no-link-open checks as [`read_capped`]. When the cut
+/// starts inside a UTF-8 character, the partial character is dropped.
+pub(super) fn read_capped_tail(path: &Path, cap: usize) -> io::Result<RoleText> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut file = open_regular(path)?;
+    let len = file.metadata()?.len();
+    let cap = cap as u64;
+    let start = len.saturating_sub(cap);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    let truncated = start > 0 || bytes.len() as u64 > cap;
+    bytes.truncate(cap as usize);
+    if start > 0 {
+        let boundary = bytes
+            .iter()
+            .position(|byte| (*byte & 0xC0) != 0x80)
+            .unwrap_or(bytes.len());
+        bytes.drain(..boundary);
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(RoleText { text, truncated })
+}
+
 /// Open `path` for reading without following a link or waiting on a pipe,
 /// and refuse anything but a regular file: the check before the open can be
 /// raced.
@@ -325,8 +353,13 @@ fn open_regular(path: &Path) -> io::Result<std::fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    if !file.metadata()?.is_file() || file.metadata()?.file_type().is_symlink() {
         return Err(io::Error::other("not a regular file"));
     }
     Ok(file)

@@ -2,7 +2,7 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "06869db2dc224a6554ccfeda0830524149f3787a",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "e9f13971304464c05ba264e21f21e108530c1eb7",
         "src/renderer/stores/acp-store/helpers.ts": "1080bf478bbfbb06fb24dc4d338680e316adec8e",
         "src/renderer/stores/acp-store/shared-state.ts": "1d235b78a289e36dd62974f3ee69ecc8b1d1f471",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
@@ -32,7 +32,7 @@
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
         "src/renderer/lib/acp-api.ts": "751d5d409bac92e4f187091e68dfe94fbe06ab68",
-        "src/shared/types/web-protocol.types.ts": "6c986d828bd05ba8245c91da33ccb1a7f59679e2",
+        "src/shared/types/web-protocol.types.ts": "cd774ab5fbbd3b6ad1b46a244cc061bb48d53602",
         "src/renderer/stores/acp-store/composer-options.ts": "22aecb176e00687de1ee4fbeb06d05edc15246ee",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
         "src/renderer/lib/acp-history-persistence.ts": "5bb1a847ef2000106056ac4031b1998b67326a9b",
@@ -644,7 +644,8 @@
         "a_steer_drops_its_queued_copy",
         "a_remote_prompt_repeating_an_older_one_after_a_steer_is_kept",
         "an_echo_of_the_same_turn_after_a_steer_adds_nothing",
-        "a_steer_for_an_unknown_session_is_dropped"
+        "a_steer_for_an_unknown_session_is_dropped",
+        "session_info_notice_details"
       ]
     }
   }

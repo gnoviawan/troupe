@@ -34,6 +34,7 @@ pub mod explorer;
 pub mod file_links;
 pub mod git;
 pub mod github;
+pub mod image_zoom;
 pub mod import_chats;
 pub mod link_previews;
 pub mod login_terminal;

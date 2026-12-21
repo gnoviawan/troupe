@@ -104,7 +104,11 @@ fn landed_role_sync_failure_is_announced_even_for_role_only_edits() {
     store.on_change(move |view| {
         sink.lock().push(view.clone());
     });
-    sync_fault::during(&store.homes().root().join("ana"), || {
+    // ROLE.md is written below the home's real path (see `checked_home`),
+    // which differs from the root as given on macOS (/private/var) and
+    // Windows (\\?\ prefix), so the fault must name the real path.
+    let home = std::fs::canonicalize(store.homes().root().join("ana")).unwrap();
+    sync_fault::during(&home, || {
         assert_eq!(
             store
                 .upsert_member(member("ana"), Some("new".into()))

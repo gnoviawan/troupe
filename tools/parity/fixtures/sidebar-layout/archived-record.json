@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "groups": { "g1": { "name": "Team A", "color": "blue", "key": "V", "collapsed": true } },
+  "projects": {
+    "alpha": { "groupId": null, "key": "V" },
+    "delta": { "groupId": "g1", "key": "W", "collapsed": true }
+  },
+  "folders": { "f1": { "projectId": "alpha", "name": "Ideas", "key": "V" } },
+  "chats": {
+    "chat-archived": { "archivedAt": 1797780454787 },
+    "chat-pinned": { "pinKey": "V", "folderId": "f1", "folderKey": "W" }
+  },
+  "sections": { "quick": { "collapsed": true } },
+  "focusMode": false,
+  "view": { "projectSort": "activity", "chatSort": "name", "show": "unread" }
+}

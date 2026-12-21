@@ -12,11 +12,12 @@ fn code(reply: &WsReply) -> String {
         .unwrap_or_default()
 }
 
-#[test]
-fn a_malformed_payload_is_a_validation_error() {
+#[tokio::test]
+async fn a_malformed_payload_is_a_validation_error() {
+    let acp = AcpManager::new(vec![]);
     let cases = [
-        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } })),
-        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 })),
+        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp).await,
+        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp).await,
         handle_crew_member_let_go("c3".into(), &json!({ "id": "ana" })),
         handle_crew_group_upsert("c4".into(), &json!({})),
         handle_crew_group_delete("c5".into(), &json!({ "groupId": 7 })),
@@ -43,4 +44,62 @@ fn the_payloads_parse_with_only_their_required_fields() {
     assert_eq!(group.group.hop_cap, crate::crew::model::DEFAULT_HOP_CAP);
     let resume: SetPausedPayload = serde_json::from_value(json!({ "pausedUntil": null })).unwrap();
     assert_eq!(resume.paused_until, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn upsert_changes_the_member_chats_saved_apps() {
+    use crate::acp::claude_limit::real_loop_tests::Host;
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("ws-apps-memory-test");
+    store.upsert_member(member.clone(), None).unwrap();
+    let config = host.mock_agent_config(&[("MOCK_SESSION_IDS", "unique")]);
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = crate::crew::chat::open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();
+    member.mcp_servers = vec!["registry-id-only".into()];
+    let reply = handle_crew_member_upsert("apps-update".into(), &json!({"member": member}), &host.acp).await;
+    assert!(reply.ok);
+    assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(vec!["registry-id-only".into()]));
+    host.acp.delete_persisted_session(&host.persistence, &chat).await.unwrap();
+    member.mcp_servers = vec!["updated-without-history".into()];
+    let reply = handle_crew_member_upsert("missing-history".into(), &json!({"member": member}), &host.acp).await;
+    assert!(reply.ok, "a missing chat record does not undo a member upsert");
+    assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}
+
+#[test]
+fn memory_commands_round_trip_and_refuse_unknown_notes() {
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("ws-memory-roundtrip"), None).unwrap();
+    let reply = handle_crew_member_memory("add".into(), "crew_member_memory_add", &json!({"memberId": "ws-memory-roundtrip", "text": "  Hello  "}));
+    assert!(reply.ok);
+    let payload = reply.payload.unwrap();
+    assert_eq!(payload["file"], "MEMORY.md");
+    assert_eq!(payload["notes"][0]["text"], "Hello");
+    let note_id = payload["notes"][0]["id"].as_str().unwrap();
+    let removed = handle_crew_member_memory("remove".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    assert!(removed.ok);
+    assert_eq!(removed.payload.unwrap()["notes"], json!([]));
+    let unknown = handle_crew_member_memory("unknown".into(), "crew_member_memory_remove", &json!({"memberId": "ws-memory-roundtrip", "noteId": note_id}));
+    assert_eq!(code(&unknown), "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn upsert_succeeds_when_the_member_chat_has_no_history() {
+    let store = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("ws-apps-no-history");
+    store.upsert_member(member.clone(), None).unwrap();
+    let hire = store.state().member(&member.id).unwrap().created_at;
+    store.set_member_chat(&crate::crew::MemberId::parse(&member.id).unwrap(), hire, Some("missing-history")).unwrap();
+    let acp = AcpManager::new(vec![]);
+    let mut member = member;
+    member.mcp_servers = vec!["registry-id-only".into()];
+    let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp).await;
+    assert!(reply.ok, "a committed upsert still returns its view");
+    assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
 }

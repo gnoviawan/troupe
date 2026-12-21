@@ -265,7 +265,7 @@ async fn assert_matches_legacy_or_fails_alike(
     healthy: bool,
 ) {
     for limit in limits {
-        let bounded = persistence.session_payload_tail_async(session_id, limit).await;
+        let bounded = persistence.session_payload_tail_whole_async(session_id, limit).await;
         let legacy = persistence
             .session_payload_tail_legacy_async(session_id, limit)
             .await;

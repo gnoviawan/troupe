@@ -1572,3 +1572,75 @@ fn controls_come_from_config_updates_when_the_log_has_no_session_created() {
     assert!(!payload.contains_key("modes"));
     assert_eq!(payload["controlsSeq"], json!(6));
 }
+
+fn restored_call(seq: u64, kind: &str, status: Option<&str>) -> MaterializedToolCallSummary {
+    MaterializedToolCallSummary {
+        tool_call_id: format!("call-{seq}"),
+        kind: kind.to_string(),
+        status: status.map(str::to_string),
+        locations: Vec::new(),
+        diff_stat: None,
+        title: Some(format!("run {seq}")),
+        content: None,
+        subagent_messages: Vec::new(),
+        seq,
+        timestamp: seq,
+        meta: None,
+        restored_summary: false,
+    }
+}
+
+#[test]
+fn a_tail_keeps_the_tool_calls_a_client_keeps() {
+    let over = 3;
+    let mut calls: Vec<MaterializedToolCallSummary> = (0..CLIENT_LIVE_TOOL_CALLS + over)
+        .map(|seq| restored_call(seq as u64, "execute", Some("completed")))
+        .collect();
+    calls[0].meta = Some(json!({ SUBAGENT_META_KEY: { "id": "a1" } }));
+    calls[1].status = Some("in_progress".to_string());
+    calls[2].kind = "edit".to_string();
+    calls[2].locations = vec![MaterializedToolCallLocation {
+        path: "/w/a.ts".to_string(),
+    }];
+    let summary = MaterializedToolCallSummary {
+        restored_summary: true,
+        ..restored_call(9_000, "edit", Some("completed"))
+    };
+    calls.insert(3, summary.clone());
+
+    trim_to_client_bound(&mut calls);
+
+    let ids: Vec<&str> = calls
+        .iter()
+        .map(|call| call.tool_call_id.as_str())
+        .collect();
+    assert_eq!(
+        &ids[..5],
+        ["call-0", "call-1", "call-2", "call-9000", "call-5"],
+        "the dispatch, the running call, the edit and the summary stay; the oldest runs go"
+    );
+    assert_eq!(
+        calls.iter().filter(|call| !call.restored_summary).count(),
+        CLIENT_LIVE_TOOL_CALLS
+    );
+    assert_eq!(
+        calls.last().map(|call| call.seq),
+        Some((CLIENT_LIVE_TOOL_CALLS + over - 1) as u64)
+    );
+    let edit = &calls[2];
+    assert!(
+        edit.restored_summary && edit.title.is_none(),
+        "a dropped edit leaves its summary: {edit:?}"
+    );
+    assert_eq!(calls[3], summary);
+}
+
+#[test]
+fn a_tail_within_the_client_bound_is_untouched() {
+    let mut calls: Vec<MaterializedToolCallSummary> = (0..CLIENT_LIVE_TOOL_CALLS)
+        .map(|seq| restored_call(seq as u64, "execute", Some("completed")))
+        .collect();
+    let before = calls.clone();
+    trim_to_client_bound(&mut calls);
+    assert_eq!(calls, before);
+}
