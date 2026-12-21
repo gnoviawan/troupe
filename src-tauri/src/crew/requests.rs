@@ -26,6 +26,18 @@ pub struct RequestAnswer {
     pub device_id: Option<String>,
     pub device_name: Option<String>,
     pub edited: bool,
+    /// Only for an edit: whether its replacement prompt reached the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<FollowUp>,
+}
+
+/// What became of an edit's replacement prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowUp {
+    Queued,
+    Delivered,
+    NotDelivered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,26 +85,62 @@ pub struct RequestStore {
     ledger: Mutex<Ledger>,
     writer: Mutex<()>,
     listeners: Mutex<Vec<Listener>>,
-    read_only: bool,
+}
+
+const LEDGER_VERSION: u32 = 1;
+
+fn empty() -> Ledger {
+    Ledger { version: LEDGER_VERSION, requests: vec![] }
+}
+
+/// Load the ledger. It is history only, so it never blocks delivery: a file
+/// that cannot be read, parsed or understood is set aside and a fresh,
+/// writable ledger starts.
+fn load(path: &Path) -> Ledger {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty(),
+        Err(_) => {
+            let aside = path.with_file_name(format!("crew-requests.json.unreadable-{}", now_ms()));
+            if std::fs::rename(path, &aside).is_ok() {
+                log::warn!("[crew-approvals] unreadable ledger moved aside; starting fresh");
+            } else {
+                log::warn!("[crew-approvals] unreadable ledger could not be moved aside; starting fresh");
+            }
+            return empty();
+        }
+    };
+    match serde_json::from_slice::<Ledger>(&bytes) {
+        Ok(ledger) if ledger.version == LEDGER_VERSION => ledger,
+        _ => {
+            if atomic_file::backup_corrupt(path, &bytes).is_ok() {
+                log::warn!("[crew-approvals] corrupt or unknown-version ledger backed up; starting fresh");
+            } else {
+                log::warn!("[crew-approvals] corrupt or unknown-version ledger could not be backed up; starting fresh");
+            }
+            empty()
+        }
+    }
+}
+
+/// Keep all pending and the newest 500 resolved entries for at most seven days.
+fn prune(ledger: &mut Ledger) {
+    let mut resolved = 0;
+    let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
+    ledger.requests.sort_by_key(ApprovalRequest::resolved_at);
+    ledger.requests.reverse();
+    ledger.requests.retain(|r| {
+        if r.state == RequestState::Pending { return true; }
+        resolved += 1;
+        resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
+    });
+    ledger.requests.reverse();
 }
 
 impl RequestStore {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("crew-requests.json");
-        let (mut ledger, read_only) = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Ledger>(&bytes) {
-                Ok(ledger) if ledger.version == 1 => (ledger, false),
-                _ => {
-                    log::warn!("[crew-approvals] unreadable or newer ledger kept read-only");
-                    (Ledger { version: 1, requests: vec![] }, true)
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Ledger { version: 1, requests: vec![] }, false),
-            Err(_) => {
-                log::warn!("[crew-approvals] ledger cannot be read; refusing writes");
-                (Ledger { version: 1, requests: vec![] }, true)
-            }
-        };
+        let mut ledger = load(&path);
         let mut expired = 0;
         for entry in &mut ledger.requests {
             if entry.state == RequestState::Pending {
@@ -101,7 +149,7 @@ impl RequestStore {
                 expired += 1;
             }
         }
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), read_only };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]) };
         if expired > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -150,11 +198,49 @@ impl RequestStore {
         self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.state == RequestState::Expired)
     }
 
+    /// Add an entry. A failed write still keeps it in memory and tells
+    /// watchers, so a disk problem never hides a request from the user.
     pub fn insert(&self, request: ApprovalRequest) -> Result<(), CrewError> {
-        self.change(|ledger| {
+        let id = request.request_id.clone();
+        let live = request.clone();
+        let result = self.change(|ledger| {
             ledger.requests.push(request);
             Ok(())
-        })
+        });
+        if result.is_err() {
+            // A landed-but-unsynced write already holds the entry.
+            self.apply_live(|ledger| {
+                if !ledger.requests.iter().any(|r| r.request_id == id) { ledger.requests.push(live); }
+            });
+        }
+        result
+    }
+
+    /// Record a request the user is about to see. Never fails: delivery must
+    /// not depend on this ledger. `still_pending` re-checks, after the write,
+    /// that the responder was not drained meanwhile; a drain that ran before
+    /// the entry existed could not expire it, so it is expired here.
+    pub fn record_delivery(&self, request: ApprovalRequest, still_pending: impl FnOnce() -> bool) {
+        let id = request.request_id.clone();
+        if self.insert(request).is_err() {
+            log::warn!("[crew-approvals] request kept in memory only; ledger write failed");
+        }
+        if !still_pending() && self.expire(std::slice::from_ref(&id)).is_err() {
+            log::warn!("[crew-approvals] drained request expiry could not be saved");
+        }
+    }
+
+    /// Note what became of an edit's replacement prompt.
+    pub fn set_follow_up(&self, id: &str, state: FollowUp) {
+        let update = |ledger: &mut Ledger| {
+            if let Some(answer) = ledger.requests.iter_mut().find(|r| r.request_id == id).and_then(|r| r.answer.as_mut()) {
+                answer.follow_up = Some(state);
+            }
+        };
+        if self.change(|ledger| { update(ledger); Ok(()) }).is_err() {
+            self.apply_live(update);
+            log::warn!("[crew-approvals] follow-up state could not be saved");
+        }
     }
 
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edited: bool) -> Result<(), CrewError> {
@@ -165,14 +251,17 @@ impl RequestStore {
                     let at = now_ms();
                     request.state = RequestState::Answered;
                     request.resolved_at = Some(at);
-                    request.answer = Some(RequestAnswer { option_id: option.clone(), at, device_id: None, device_name: None, edited });
+                    request.answer = Some(RequestAnswer { option_id: option.clone(), at, device_id: None, device_name: None, edited, follow_up: None });
                 }
                 if let Some(answer) = &mut request.answer {
                     if let Some((id, name)) = &device {
                         answer.device_id = Some(id.clone());
                         answer.device_name = name.clone();
                     }
-                    answer.edited |= edited;
+                    if edited {
+                        answer.edited = true;
+                        answer.follow_up.get_or_insert(FollowUp::Queued);
+                    }
                 }
             }
         };
@@ -187,7 +276,7 @@ impl RequestStore {
         {
             let mut ledger = self.ledger.lock();
             update(&mut ledger);
-            ledger.requests.sort_by_key(ApprovalRequest::resolved_at);
+            prune(&mut ledger);
         }
         let view = self.view();
         for listener in self.listeners.lock().iter() { listener(&view); }
@@ -195,20 +284,9 @@ impl RequestStore {
 
     fn change(&self, change: impl FnOnce(&mut Ledger) -> Result<(), CrewError>) -> Result<(), CrewError> {
         let _writer = self.writer.lock();
-        if self.read_only { return Err(CrewError::Io("approval ledger is read-only".into())); }
         let mut next = self.ledger.lock().clone();
         change(&mut next)?;
-        // Keep all pending and the newest 500 resolved entries for at most seven days.
-        let mut resolved = 0;
-        let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
-        next.requests.sort_by_key(ApprovalRequest::resolved_at);
-        next.requests.reverse();
-        next.requests.retain(|r| {
-            if r.state == RequestState::Pending { return true; }
-            resolved += 1;
-            resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
-        });
-        next.requests.reverse();
+        prune(&mut next);
         let bytes = serde_json::to_vec(&next).map_err(|_| CrewError::Io("encoding approvals failed".into()))?;
         let durable = match atomic_file::replace_tracked(&self.path, &bytes) {
             Ok(()) => true,

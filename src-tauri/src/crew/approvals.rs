@@ -60,26 +60,155 @@ pub fn mcp_server(name: &str) -> Option<String> {
 pub struct GuardContext {
     pub known: bool,
     pub many_recipients: bool,
+    /// The unredacted title named a payment; the stored title may not.
+    pub payment_title: bool,
     pub preview: String,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), preview: super::requests::preview(raw) }
+        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw) }
     }
 }
 
+/// Conservative: a false positive only costs one extra ask.
+const PAYMENT_WORDS: [&str; 12] = [
+    "pay", "payment", "payout", "refund", "charge", "invoice", "checkout",
+    "subscription", "transfer", "purchase", "billing", "send_money",
+];
+
+pub fn mentions_payment(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    PAYMENT_WORDS.iter().any(|word| text.contains(word))
+}
+
+/// More recipients than this in one call is mass messaging.
+const MAX_RECIPIENTS: usize = 10;
+
+fn recipient_key(key: &str) -> bool {
+    let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    key.contains("recipient") || matches!(key.as_str(),
+        "to" | "cc" | "bcc" | "emails" | "emailaddresses" | "addresses" | "phonenumbers" | "phones"
+        | "numbers" | "users" | "userids" | "members" | "memberids" | "contacts" | "attendees"
+        | "participants" | "channels" | "channelids")
+}
+
+fn listed(text: &str) -> usize {
+    text.split([',', ';']).filter(|part| !part.trim().is_empty()).count()
+}
+
+fn recipient_count(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.iter()
+            .map(|item| item.as_str().map_or(1, listed))
+            .fold(0, usize::saturating_add),
+        Value::String(text) => listed(text),
+        _ => 0,
+    }
+}
+
+/// Recipients are counted across every list-like field of one object
+/// (`to` + `cc` + `bcc` + …), and nested objects are checked on their own.
 fn many_recipients(raw: &Value) -> bool {
     match raw {
         Value::Object(map) => {
-            let count = map.iter().filter(|(key, _)| key.to_ascii_lowercase().contains("recipient"))
-                .filter_map(|(_, value)| value.as_array().map(Vec::len))
+            let count = map.iter().filter(|(key, _)| recipient_key(key))
+                .map(|(_, value)| recipient_count(value))
                 .fold(0usize, usize::saturating_add);
-            count > 10 || map.values().any(many_recipients)
+            count > MAX_RECIPIENTS || map.values().any(many_recipients)
         }
         Value::Array(values) => values.iter().any(many_recipients),
         _ => false,
     }
+}
+
+/// Longest stored title, in characters.
+pub const MAX_TITLE_CHARS: usize = 200;
+
+/// The title as it may be stored and shown: secrets removed and capped at
+/// [`MAX_TITLE_CHARS`]. A command keeps only its leading command words.
+pub fn redact_title(title: &str, tool_name: Option<&str>, kind: Option<&str>) -> String {
+    let title = title.trim();
+    if title.is_empty() { return String::new(); }
+    let text = if tool_name == Some("Bash") || kind == Some("execute") {
+        command_words(title)
+    } else {
+        let mut previous = "";
+        title.split_whitespace().map(|word| {
+            let scheme = previous.trim_end_matches(':').to_ascii_lowercase();
+            previous = word;
+            if matches!(scheme.as_str(), "bearer" | "basic" | "token") { "[redacted]".to_string() } else { redact_word(word) }
+        }).collect::<Vec<_>>().join(" ")
+    };
+    let mut chars = text.chars();
+    let capped: String = chars.by_ref().take(MAX_TITLE_CHARS).collect();
+    if chars.next().is_none() { return capped; }
+    let mut capped: String = capped.chars().take(MAX_TITLE_CHARS - 1).collect();
+    capped.push('…');
+    capped
+}
+
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
+/// `git push origin main` → `git push …`; arguments, flags and leading
+/// `NAME=value` assignments are dropped.
+fn command_words(command: &str) -> String {
+    let command = command.trim_matches('`').trim();
+    let mut cut = command.split_whitespace().next().is_some_and(is_assignment);
+    let mut kept: Vec<&str> = Vec::new();
+    for word in command.split_whitespace().skip_while(|word| is_assignment(word)) {
+        let keep = if kept.is_empty() {
+            !word.starts_with('-') && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        } else {
+            kept.len() < 2 && word.len() <= 24 && word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        };
+        if !keep { cut = true; break; }
+        let word = if kept.is_empty() { word.rsplit('/').next().unwrap_or(word) } else { word };
+        kept.push(word);
+    }
+    if kept.is_empty() { return "Run a command".into(); }
+    let mut text = kept.join(" ");
+    if cut { text.push_str(" …"); }
+    text
+}
+
+fn secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["token", "secret", "password", "passwd", "key", "auth", "credential", "signature", "session"].iter().any(|s| name.contains(s))
+}
+
+fn looks_like_token(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'));
+    const PREFIXES: [&str; 14] = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xox", "glpat-", "AKIA", "AIza", "eyJ"];
+    if word.len() >= 12 && PREFIXES.iter().any(|prefix| word.starts_with(prefix)) { return true; }
+    word.len() >= 24
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+fn redact_word(word: &str) -> String {
+    if let Some(at) = word.find("://") {
+        let (scheme, rest) = (&word[..at], &word[at + 3..]);
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..end];
+        let host = authority.rsplit('@').next().unwrap_or(authority);
+        let tail = &rest[end..];
+        let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
+        let path = tail[..path_end].split('/')
+            .map(|segment| if looks_like_token(segment) { "[redacted]" } else { segment })
+            .collect::<Vec<_>>().join("/");
+        let credentials = if authority.contains('@') { "[redacted]@" } else { "" };
+        let query = if path_end < tail.len() { "?[redacted]" } else { "" };
+        return format!("{scheme}://{credentials}{host}{path}{query}");
+    }
+    if let Some((name, value)) = word.split_once(['=', ':']) {
+        if !value.is_empty() && secret_name(name) { return format!("{name}=[redacted]"); }
+    }
+    if looks_like_token(word) { "[redacted]".into() } else { word.into() }
 }
 
 pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
@@ -94,14 +223,19 @@ pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardC
     })) {
         return true;
     }
-    let name = format!("{} {}", request.tool_name.as_deref().unwrap_or_default(), request.title).to_ascii_lowercase();
-    if ["pay", "refund", "charge", "payment", "invoice"].iter().any(|word| name.contains(word)) {
+    if context.payment_title || mentions_payment(&format!("{} {}", request.tool_name.as_deref().unwrap_or_default(), request.title)) {
         return true;
     }
     context.many_recipients
 }
 
 impl CrewStore {
+    /// The member the first of `chats` that is a member's chat belongs to.
+    #[must_use]
+    pub fn member_for_chats(&self, chats: &[String]) -> Option<super::MemberId> {
+        chats.iter().find_map(|chat| self.member_of_chat(chat))
+    }
+
     pub fn change_rule(&self, id: &str, enabled: Option<bool>) -> Result<(), CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
@@ -146,7 +280,11 @@ impl CrewStore {
         let Some(member) = request.member_id.as_deref().and_then(|id| next.member(id)) else { return Ok(None); };
         if must_ask(member, request, context, registry) { return Ok(None); }
         let allow_all = member.approvals == SubagentApprovals::AllowAll;
-        let matched = next.rules.iter_mut().find(|r| r.matches(request));
+        // `other` says nothing about what the tool does: only a rule made for
+        // that exact kind, or AllowAll, covers it.
+        let other = request.kind.as_deref() == Some("other");
+        let matched = next.rules.iter_mut()
+            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")));
         if let Some(rule) = matched {
             rule.uses = rule.uses.saturating_add(1);
             rule.last_used_at = Some(now_ms());

@@ -63,26 +63,38 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         let Some(option) = entry.option("allow_once") else { return invalid(id, "request has no allow_once option"); };
         (Some(option), false)
     };
+    let device = approval_device(env);
+    // The rule must be saved before the tool is allowed: a rule that cannot
+    // be saved (read-only crew.json, rule cap, write failure) answers nothing.
+    let rule = if edited { None } else {
+        match store.rule_from_request(&entry, parsed.label.as_deref(), device.as_ref().map(|(id, _)| id.clone())) {
+            Ok(rule) => Some(rule),
+            Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
+        }
+    };
     let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
     if !reply.ok { return reply; }
     if store.requests.is_expired(request_id) {
         return invalid(id, "request expired before its response could be handed off");
     }
-    let device = approval_device(env);
-    if store.requests.answer(request_id, option, device.clone(), edited).is_err() {
+    if store.requests.answer(request_id, option, device, edited).is_err() {
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
-    if edited {
-        crate::crew::follow_up::queue_edit(Arc::clone(&env.acp), Arc::clone(&env.relay), entry, parsed.text.unwrap_or_default());
-        WsReply::ok(id, Some(store.requests.view()))
-    } else {
-        match store.rule_from_request(&entry, parsed.label.as_deref(), device.map(|(id, _)| id)) {
-            Ok(rule) => WsReply::ok(id, Some(json!({"rule": rule}))),
-            Err(error) => WsReply::err_with_code(id, error.code(), error.to_string()),
-        }
+    if let Some(rule) = rule { return WsReply::ok(id, Some(json!({"rule": rule}))); }
+    let session_id = crate::acp::SessionId(entry.session_id.clone());
+    if crate::acp::chat_turn::live_owner(&env.acp, &session_id).await.is_none() {
+        store.requests.set_follow_up(request_id, crate::crew::requests::FollowUp::NotDelivered);
+        log::warn!("[crew-approvals] edited follow-up has no live chat owner");
+        return WsReply::err_with_code(id, FOLLOW_UP_NOT_DELIVERED, "the tool was rejected, but the chat's agent is not running, so the edited text was not sent");
     }
+    crate::crew::follow_up::queue_edit(Arc::clone(&env.acp), Arc::clone(&env.relay), Arc::clone(&store), entry, parsed.text.unwrap_or_default());
+    WsReply::ok(id, Some(store.requests.view()))
 }
+
+/// The edit was answered (the tool rejected) but its replacement prompt
+/// could not be sent; the request shows `followUp: "not_delivered"`.
+pub(super) const FOLLOW_UP_NOT_DELIVERED: &str = "CREW_FOLLOW_UP_NOT_DELIVERED";
 
 fn invalid(id: String, message: &str) -> WsReply {
     WsReply::err_with_code(id, "VALIDATION_ERROR", message)

@@ -385,6 +385,11 @@ impl DriverState {
     }
 
     /// Remove and return a pending permission by its correlation id.
+    /// Whether `request_id` still waits for an answer (not drained, not taken).
+    pub(crate) fn has_pending_permission(&self, request_id: &str) -> bool {
+        self.pending_permissions.contains_key(request_id)
+    }
+
     pub(crate) fn take_permission(&mut self, request_id: &str) -> Option<PendingPermission> {
         self.last_active.touch();
         self.pending_permissions.remove(request_id)

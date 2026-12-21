@@ -154,3 +154,36 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
     assert_eq!(request["answer"], Value::Null);
 }
+
+#[tokio::test]
+async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    // The agent still holds the permission but owns no live chat for it.
+    let capture = acp.install_approval_test_agent(crate::acp::AgentId("orphan-edit-agent".into()), "some-other-chat");
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let entry = ApprovalRequest {
+        request_id:"orphan-edit-request".into(), agent_id:"orphan-edit-agent".into(), session_id:"orphan-edit-chat".into(),
+        member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
+        tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
+        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+    };
+    store.requests.insert(entry.clone()).unwrap();
+    rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
+    let reply = handle_crew_approvals("orphan".into(), "crew_request_edit", &json!({"requestId":entry.request_id, "text":"Replacement"}), &env).await;
+    assert_eq!(reply.err.unwrap().code, FOLLOW_UP_NOT_DELIVERED);
+    assert_eq!(capture.lock().len(), 1, "the tool was rejected and no prompt was sent");
+    assert_eq!(capture.lock()[0]["permission"]["optionId"], "reject");
+    let view = store.requests.view();
+    let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
+    assert_eq!(request["answer"]["edited"], true);
+    assert_eq!(request["answer"]["followUp"], "not_delivered");
+}

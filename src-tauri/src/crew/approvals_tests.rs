@@ -281,3 +281,163 @@ fn unsynced_automatic_history_expires_before_manual_fallback() {
     });
     assert_eq!(store.requests.view()["requests"][0]["state"], "expired");
 }
+
+fn backups(dir: &std::path::Path, tag: &str) -> usize {
+    std::fs::read_dir(dir).unwrap().filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&format!("crew-requests.json.{tag}"))).count()
+}
+
+#[test]
+fn a_ledger_write_failure_still_delivers_the_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    let path = dir.path().join("crew-requests.json");
+    std::fs::create_dir(&path).unwrap();
+    // Never fails, never gates: the entry stays pending in memory for the card.
+    store.record_delivery(request(), || true);
+    assert!(store.pending("permission-one").is_ok());
+    assert_eq!(store.view()["requests"][0]["state"], "pending");
+    assert!(store.insert({ let mut r = request(); r.request_id = "second".into(); r }).is_err());
+    assert!(store.pending("second").is_ok());
+}
+
+#[test]
+fn corrupt_or_newer_ledgers_are_backed_up_and_the_store_stays_writable() {
+    for bytes in [&b"{not json"[..], &br#"{"version":2,"requests":[]}"#[..]] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("crew-requests.json"), bytes).unwrap();
+        let store = RequestStore::open(dir.path());
+        assert_eq!(backups(dir.path(), "corrupt"), 1);
+        store.insert(request()).unwrap();
+        let reopened = RequestStore::open(dir.path());
+        assert_eq!(reopened.view()["requests"][0]["requestId"], "permission-one");
+        assert_eq!(backups(dir.path(), "corrupt"), 1);
+    }
+}
+
+#[test]
+fn an_unreadable_ledger_is_moved_aside_and_the_store_stays_writable() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder in the ledger's place cannot be read as a file.
+    std::fs::create_dir(dir.path().join("crew-requests.json")).unwrap();
+    let store = RequestStore::open(dir.path());
+    assert_eq!(backups(dir.path(), "unreadable"), 1);
+    store.insert(request()).unwrap();
+    assert_eq!(RequestStore::open(dir.path()).view()["requests"][0]["requestId"], "permission-one");
+}
+
+#[test]
+fn a_request_drained_before_it_was_recorded_ends_expired() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    // The turn ended between register_permission and the ledger write: the
+    // drain expired an id the ledger did not hold yet.
+    store.expire(&["permission-one".into()]).unwrap();
+    store.record_delivery(request(), || false);
+    assert!(store.is_expired("permission-one"));
+    assert!(store.pending("permission-one").is_err());
+    let mut live = request(); live.request_id = "live".into();
+    store.record_delivery(live, || true);
+    assert!(store.pending("live").is_ok());
+}
+
+#[test]
+fn titles_are_redacted_and_capped() {
+    let bash = |t: &str| redact_title(t, Some("Bash"), Some("execute"));
+    assert_eq!(bash(r#"curl -H "Authorization: Bearer sk-live-abcdef0123456789" https://api.example.com"#), "curl …");
+    assert_eq!(bash("git push origin main"), "git push …");
+    assert_eq!(bash("API_TOKEN=hunter2secret npm run deploy"), "npm run …");
+    assert_eq!(bash("/usr/bin/ls"), "ls");
+    assert_eq!(redact_title("rm -rf build", None, Some("execute")), "rm …");
+    let other = |t: &str| redact_title(t, Some("WebFetch"), Some("fetch"));
+    let url = other("Fetch https://user:pa55word@api.example.com/v1/items?token=abc123&x=1");
+    assert_eq!(url, "Fetch https://[redacted]@api.example.com/v1/items?[redacted]");
+    assert!(!url.contains("pa55word") && !url.contains("abc123"));
+    assert_eq!(other("Fetch https://example.com/docs/page"), "Fetch https://example.com/docs/page");
+    let hook = other("Post https://hooks.example.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX1");
+    assert!(!hook.contains("XXXXXXXXXXXXXXXXXXXXXXXX1"), "{hook}");
+    for secret in ["ghp_0123456789abcdefABCDEF", "sk-ant-0123456789", "eyJhbGciOiJIUzI1NiJ9.payload", "a1B2c3D4e5F6g7H8i9J0k1L2m3"] {
+        let text = redact_title(&format!("Use {secret} now"), Some("mcp__mail__reply"), Some("edit"));
+        assert!(!text.contains(secret), "{text}");
+        assert_eq!(text, "Use [redacted] now");
+    }
+    assert_eq!(redact_title("Login password=hunter2", None, Some("edit")), "Login password=[redacted]");
+    assert_eq!(redact_title("Call with Bearer opaque", None, Some("edit")), "Call with Bearer [redacted]");
+    assert_eq!(redact_title("Reply in thread", Some("mcp__mail__reply"), Some("edit")), "Reply in thread");
+    assert_eq!(redact_title("   ", None, None), "");
+    let long = redact_title(&"ü".repeat(500), None, Some("edit"));
+    assert_eq!(long.chars().count(), MAX_TITLE_CHARS);
+    assert!(long.ends_with('…'));
+    assert_eq!(redact_title(&"a".repeat(MAX_TITLE_CHARS), None, Some("edit")).chars().count(), MAX_TITLE_CHARS);
+}
+
+#[test]
+fn payment_words_and_spread_recipients_always_ask() {
+    let member = member();
+    let entry = request();
+    for word in ["create_checkout_session", "create_subscription", "bank_transfer", "purchase", "send_invoice", "create_payout", "update_billing", "send_money"] {
+        let mut payment = entry.clone(); payment.tool_name = Some(format!("mcp__mail__{word}"));
+        assert!(guarded(&member, &payment, None), "{word}");
+    }
+    // The stored title of a command is redacted; the guard reads the original.
+    let mut context = GuardContext::from_raw(Some(&json!({})));
+    assert!(!super::must_ask(&member, &entry, &context, &registry()));
+    context.payment_title = true;
+    assert!(super::must_ask(&member, &entry, &context, &registry()));
+    let many = |raw: Value| guarded(&member, &entry, Some(&raw));
+    assert!(many(json!({"to": vec!["a@x"; 4], "cc": vec!["b@x"; 4], "bcc": vec!["c@x"; 3]})));
+    assert!(!many(json!({"to": vec!["a@x"; 4], "cc": vec!["b@x"; 3], "bcc": vec!["c@x"; 3]})));
+    assert!(many(json!({"to": "a@x, b@x, c@x, d@x, e@x, f@x", "cc": "g@x; h@x; i@x; j@x; k@x"})));
+    assert!(many(json!({"emails": vec!["a"; 11]})));
+    assert!(many(json!({"phone_numbers": vec!["1"; 11]})));
+    assert!(many(json!({"phoneNumbers": vec!["1"; 6], "recipientIds": vec!["2"; 5]})));
+    assert!(many(json!({"message": {"toRecipients": vec![json!({"emailAddress": {}}); 11]}})));
+    assert!(!many(json!({"to": "a@x", "subject": "Hi, all; welcome"})));
+}
+
+#[test]
+fn kind_other_needs_a_rule_for_that_kind_or_allow_all() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    store.upsert_member(member(), None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({})));
+    let mut edit_rule_request = request();
+    store.rule_from_request(&request(), Some("Reply"), None).unwrap();
+    assert_eq!(store.approve_request(&mut edit_rule_request, &context, &registry()).unwrap().as_deref(), Some("once"));
+    // A rule without a kind would otherwise cover every kind of this tool.
+    let mut kindless = request(); kindless.kind = None;
+    store.rule_from_request(&kindless, Some("Any reply"), None).unwrap();
+    let mut other = request(); other.request_id = "other".into(); other.kind = Some("other".into());
+    assert_eq!(store.approve_request(&mut other, &context, &registry()).unwrap(), None);
+    store.rule_from_request(&other, Some("Other reply"), None).unwrap();
+    let mut again = other.clone(); again.request_id = "other-again".into();
+    assert_eq!(store.approve_request(&mut again, &context, &registry()).unwrap().as_deref(), Some("once"));
+}
+
+#[test]
+fn a_members_subagent_start_children_stay_under_its_guard() {
+    use crate::acp::session::DriverState;
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let hired = store.state().member("ana").unwrap().created_at;
+    store.set_member_chat(&crate::crew::MemberId::parse("ana").unwrap(), hired, Some("chat-ana")).unwrap();
+    let origin = |root: &str, parent: &str| crate::acp::manager::ChildOrigin {
+        root_session_id: root.into(), parent_session_id: parent.into(), parent_dispatch_id: None,
+        dispatch_id: "termul-subagent:run".into(), depth: 1, auto_approve: true,
+    };
+    // Each orchestrated child runs on its own private agent connection.
+    let mut child_state = DriverState::new();
+    child_state.seed_child_route(&origin("chat-ana", "chat-ana"), "orchestrated-child");
+    let mut nested_state = DriverState::new();
+    nested_state.seed_child_route(&origin("chat-ana", "orchestrated-child"), "nested-child");
+    for (state, session) in [(&child_state, "orchestrated-child"), (&nested_state, "nested-child")] {
+        let chats = state.crew_chat_candidates(session);
+        assert!(chats.contains(&"chat-ana".to_string()), "{chats:?}");
+        let found = store.member_for_chats(&chats).map(|id| id.to_string());
+        assert_eq!(found.as_deref(), Some("ana"));
+        let mut delete = request(); delete.session_id = "chat-ana".into(); delete.member_id = found;
+        delete.request_id = format!("delete-{session}"); delete.kind = Some("delete".into());
+        assert_eq!(store.approve_request(&mut delete, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+    }
+    assert_eq!(store.member_for_chats(&DriverState::new().crew_chat_candidates("stranger")), None);
+}

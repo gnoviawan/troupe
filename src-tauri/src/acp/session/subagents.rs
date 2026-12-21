@@ -288,6 +288,21 @@ impl super::DriverState {
         self.subagents.root_of(session_id).to_string()
     }
 
+    /// The chats whose Crew member `session_id` may act for, nearest first:
+    /// its chat, then, for a native or orchestrated (`subagent_start`)
+    /// child, its parent session and root chat, then the session itself. A
+    /// member's delegates so stay under the member's always-asks guard.
+    pub(crate) fn crew_chat_candidates(&self, session_id: &str) -> Vec<String> {
+        let mut chats = vec![self.chat_session_for(session_id)];
+        if let Some(route) = self.subagents.route(session_id) {
+            for chat in [&route.parent_session_id, &route.root_session_id] {
+                if !chats.contains(chat) { chats.push(chat.clone()); }
+            }
+        }
+        if !chats.iter().any(|chat| chat == session_id) { chats.push(session_id.to_string()); }
+        chats
+    }
+
     /// Whether a prompt parked under `parked` belongs to `session_id`. An
     /// orchestrated child's prompts are parked under its chat, which lives
     /// on another connection; on its own private connection that chat key

@@ -799,8 +799,19 @@ pub(super) async fn drive_connection(
                 } = request;
                 let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 let crew = crate::crew::installed();
-                let member_id = crew.as_ref().and_then(|store| store.member_of_chat(&session_string)).map(|id| id.to_string());
-                let (kind, tool_name, title, guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                // A member's `subagent_start` children resolve through their
+                // parent and root chat, so the always-asks guard holds for them.
+                let member_id = crew.as_ref().and_then(|store| {
+                    let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
+                    store.member_for_chats(&chats)
+                }).map(|id| id.to_string());
+                let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
+                let raw_title = title.unwrap_or_default();
+                // The ledger and default rule labels keep only a redacted title;
+                // the guard still reads the original.
+                guard_context.payment_title = crate::crew::approvals::mentions_payment(&raw_title);
+                let title = crate::crew::approvals::redact_title(&raw_title, tool_name.as_deref(), kind.as_deref());
                 let mut crew_request = crate::crew::requests::ApprovalRequest {
                     request_id: format!("perm-{}", uuid::Uuid::new_v4()),
                     agent_id: perm_agent_id.0.clone(),
@@ -808,8 +819,8 @@ pub(super) async fn drive_connection(
                     member_id,
                     created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
-                    kind: kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string)),
-                    title: title.unwrap_or_default(),
+                    kind,
+                    title,
                     mcp_server: tool_name.as_deref().and_then(crate::crew::approvals::mcp_server),
                     tool_name,
                     options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
@@ -835,9 +846,10 @@ pub(super) async fn drive_connection(
                 };
                 if let Some(outcome) = approved {
                     log::info!(
-                        "[acp] {perm_agent_id} sub-agent session {}: tool call {} allowed once by its profile",
+                        "[acp] {perm_agent_id} session {}: tool call {} allowed once by {}",
                         crate::logging::redact_session_id(session_id.0.as_ref()),
-                        tool_call.tool_call_id.0
+                        tool_call.tool_call_id.0,
+                        if crew_request.member_id.is_some() { "Crew host policy" } else { "its sub-agent profile" }
                     );
                     if responder.respond(RequestPermissionResponse::new(outcome)).is_err() {
                         if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some()) {
@@ -896,17 +908,11 @@ pub(super) async fn drive_connection(
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
                 crew_request.resolved_at = None;
+                // History only: a ledger failure never keeps the card from the
+                // user. A turn that ended between registering and recording
+                // drained an id the ledger did not hold yet; expire it now.
                 if let Some(store) = &crew {
-                    if store.requests.insert(crew_request).is_err() {
-                        log::warn!("[crew-approvals] request not delivered because persistence failed");
-                        if store.requests.expire(std::slice::from_ref(&request_id)).is_err() {
-                            log::warn!("[crew-approvals] cancelled request expiry could not be saved");
-                        }
-                        if let Some(pending) = perm_state.lock().take_permission(&request_id) {
-                            let _ = pending.responder.respond(RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled));
-                        }
-                        return Ok(());
-                    }
+                    store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
                 }
                 let event = events::PermissionRequestEvent {
                     agent_id: perm_agent_id.clone(),

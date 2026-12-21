@@ -595,10 +595,10 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_requests` | read | `{requests}`: pending first, then the last 50 resolved; see Crew approvals below. |
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
-| `crew_request_edit` | command | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. Returns `{requests}`. |
+| `crew_request_edit` | command | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
-| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` answers allow-once and creates or enables the host rule. Returns `{rule}`. |
+| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. Returns `{rule}`. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -1103,10 +1103,6 @@ no wildcard credentialed CORS access is introduced. Challenge issuance stores no
 only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
 limited to 16 KiB and a five-second read deadline.
 
----
-
-_Generated using BMAD Method `document-project` workflow_
-
 ### Crew approvals (B9)
 
 These host commands use the existing `/ws` request/reply envelopes on both
@@ -1135,11 +1131,25 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
-edited: boolean}`. Device identity comes from the authenticated principal and
+edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
+is present only on edits.
+`title` is redacted before it is stored and capped at 200 characters: a
+command (`Bash` or kind `execute`) keeps only its leading command words
+(`git push …`); elsewhere URL credentials, URL query strings, token-like
+words, `name=value` pairs with secret-like names and the word after
+`Bearer`/`Basic`/`Token` become `[redacted]`. A rule created without a label
+uses this redacted title. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
 newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
-replacement and prunes old resolved entries; boot expires pending responders. Turn cancellation, completion and driver shutdown
+replacement and prunes old resolved entries; boot expires pending responders.
+The ledger is history only and never gates a permission card: when a write
+fails the entry is kept in memory, still published to watchers, and the card is
+delivered. A ledger file that cannot be parsed or has an unknown version is
+copied to `crew-requests.json.corrupt-<ms>-<n>.bak`, and one that cannot be read
+is moved to `crew-requests.json.unreadable-<ms>`; a fresh, writable ledger then
+starts. A request whose turn ended before its entry was written is expired
+right after the write. Turn cancellation, completion and driver shutdown
 also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
 obvious secret fields, and is bounded to 2048 UTF-8 bytes.
@@ -1148,20 +1158,35 @@ obvious secret fields, and is bounded to 2048 UTF-8 bytes.
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
 and `enabled`. At least one of toolName or mcpServer is required. All supplied
 match fields and the member must match. Labels contain 1–512 UTF-8 bytes.
-Rule creation from a pending request answers only `allow_once`; it never sends
-`allow_always`. Existing matching rules are re-enabled.
+Rule creation from a pending request saves the rule first (or re-enables an
+existing matching one) and only then answers `allow_once`; it never sends
+`allow_always`. If the rule cannot be saved (`CREW_READ_ONLY`, the 1000-rule
+cap, `CREW_WRITE_FAILED`) the request is not answered.
 
 Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
 It answers `reject_once` (or cancel), records `edited:true`, then queues a user
 follow-up through shared prompt admission on the same chat with the exact prefix
-`Use this version instead of what you drafted:\n\n`. Busy turns retain the
-follow-up until admission; a stopped agent fails with a boundary log. Unknown or
+`Use this version instead of what you drafted:\n\n`, with `followUp:"queued"`.
+A busy chat is retried for at most two minutes. The outcome is recorded as
+`followUp:"delivered"` or `"not_delivered"` (chat stayed busy, its agent stopped,
+or admission failed). If the chat has no running agent when the edit is answered,
+the reply is `CREW_FOLLOW_UP_NOT_DELIVERED` and the request records
+`edited:true, followUp:"not_delivered"`; the tool was still rejected. Unknown or
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
-Deletes, unassigned MCP apps, recognizable payment/refund/charge tools or titles,
-more than ten recipients (including split recipient arrays), missing tool, input or title context,
-unknown kinds, mode switches, and missing allow-once options always reach the user.
+Deletes, unassigned MCP apps, payment tools or titles (tool name or original,
+unredacted title containing pay, payment, payout, refund, charge, invoice,
+checkout, subscription, transfer, purchase, billing or send_money), more than
+ten recipients, missing tool, input, title or kind, mode switches, and missing
+allow-once options always reach the user. Recipients are summed across the
+list fields of one object (`to`, `cc`, `bcc`, `recipients*`, `emails`,
+`phone_numbers`, `users`, `members`, `contacts`, `attendees`, `participants`,
+`channels` and similar, any case), counting array items and comma- or
+semicolon-separated entries. Kind `other` is auto-allowed only by a rule whose
+`match.kind` is `other`, or by member AllowAll. The guard also applies to a
+member's sub-agent children (native or `subagent_start`): the member is resolved
+through the child's chat, its parent session and its root chat.
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and
 redacted preview from this cache. Context is released with child routes and
@@ -1172,3 +1197,7 @@ The public-posting category is role guidance; its general semantics cannot be
 recognized reliably by the host. `crew_always_asks` exposes the five fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
+
+---
+
+_Generated using BMAD Method `document-project` workflow_
