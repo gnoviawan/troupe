@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 165 request types, including Crew memory commands', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(165)
+  it('exports exactly 166 request types, including Crew memory commands', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(166)
     const expected = [
       'connect.status',
       'connect.link',
@@ -117,6 +117,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'answer_question',
       // Chat approval of an MCP install.
       'answer_mcp_install',
+      'answer_secret',
       // Stop agent browsing for a session (desktop parity with browser_stop).
       'browser_stop',
       'create_session',

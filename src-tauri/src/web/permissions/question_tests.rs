@@ -332,3 +332,16 @@ fn pending_questions_list_their_published_payloads_until_answered() {
     );
     assert!(rdz.pending_requests("sess-unknown").is_empty());
 }
+
+#[test]
+fn credential_cards_can_reconnect_but_cannot_answer_through_the_agent_route() {
+    let rdz = test_question_rendezvous();
+    rdz.register_event(&json!({
+        "agentId": "a1", "sessionId": "chat", "questionId": "secret:FOO:id",
+        "question": "API access", "options": [], "allowFreeText": false,
+    }));
+    assert_eq!(rdz.pending_requests("chat").len(), 1);
+    let answer = block_on(rdz.try_respond(ClientId::new(), "secret:FOO:id", Some(&["private-value".into()])));
+    assert_eq!(answer, Err(QuestionRespondError::InvalidOption));
+    assert!(rdz.is_outstanding("secret:FOO:id"));
+}

@@ -672,9 +672,12 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 30] = [
+const HOST_TOOLS: [&str; 33] = [
     "ask_user",
     "mcp_install",
+    "secret_request",
+    "secret_exec",
+    "secret_list",
     "message_parent",
     "subagent_answer",
     "automation_apply_ops",

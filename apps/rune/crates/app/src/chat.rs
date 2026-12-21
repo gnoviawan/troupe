@@ -116,6 +116,8 @@ pub struct ChatUi {
     pub notes: crate::notes::NotesUi,
     /// Resumes, the reload confirm and the reconnect graces.
     pub lifecycle: crate::chat_lifecycle::Lifecycle,
+    /// Each credential card's secure field and status, by question.
+    pub secret_cards: std::collections::BTreeMap<String, crate::secret_card::Form>,
     /// What the user typed into each agent MCP install card, by request.
     pub mcp_cards: std::collections::BTreeMap<String, crate::mcp_card::CardForm>,
     /// Turn ends the model asked for, run after the events already delivered.
@@ -579,6 +581,7 @@ impl State {
         self.agent_auth_prune();
         self.arm_when_turn_cleared();
         self.mcp_cards_sync();
+        self.session.chat.secret_cards.retain(|id, _| self.session.chat.acp.pending_questions.contains_key(id));
     }
 
     /// The prompt command's reply: the receipt, a busy host, or a refusal.

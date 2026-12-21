@@ -65,6 +65,7 @@ use crate::web::EventSink;
 mod chat_mcp;
 mod command_loop;
 mod driver;
+mod secrets;
 mod gates;
 
 mod activity;

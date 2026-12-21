@@ -512,6 +512,9 @@ export function createInvokeAcpTransport(): AcpTransport {
     answerQuestion: async (agentId, questionId, values) => {
       await invoke('acp_answer_question', { agentId, questionId, values })
     },
+    answerSecret: async () => {
+      throw new Error('Use the server transport for credential answers')
+    },
     answerMcpInstall: async (request) => {
       await invoke('acp_answer_mcp_install', request)
     },

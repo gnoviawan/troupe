@@ -213,6 +213,9 @@ impl QuestionRendezvous {
         question_id: &str,
         values: Option<&[String]>,
     ) -> Result<QuestionRespondOutcome, QuestionRespondError> {
+        if question_id.starts_with("secret:") {
+            return Err(QuestionRespondError::InvalidOption);
+        }
         let agent_id = {
             let mut tickets = self.tickets.lock();
             let Some(ticket) = tickets.get_mut(question_id) else {

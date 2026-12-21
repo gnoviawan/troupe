@@ -2829,5 +2829,31 @@
         "truncated": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "answer_secret",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/subscribe.rs credential card, cancellation carries no value",
+    "frame": {
+      "id": "secret-answer",
+      "type": "answer_secret",
+      "payload": {
+        "questionId": "secret:FOO:fixture",
+        "sessionId": "chat",
+        "value": null
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "answer_secret",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/subscribe.rs credential answer acknowledgement",
+    "frame": {
+      "id": "secret-answer",
+      "ok": true,
+      "payload": {}
+    }
   }
 ]

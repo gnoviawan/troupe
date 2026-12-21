@@ -2270,6 +2270,10 @@ export class WsAcpTransport implements AcpTransport {
     await this.request('answer_question', { agentId, questionId, values }, undefined, options)
   }
 
+  async answerSecret(questionId: string, sessionId: string, value: string | null): Promise<void> {
+    await this.request('answer_secret', { questionId, sessionId, value })
+  }
+
   async answerMcpInstall(request: {
     requestId: string
     sessionId: string

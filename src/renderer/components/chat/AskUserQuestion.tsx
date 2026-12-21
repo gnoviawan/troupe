@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { type PendingQuestion, useAcpStore } from '@/stores/acp-store'
 import { CHAT_GUTTER_X, COMPOSER_PHONE_GUTTER_X, PROMPT_PANEL_CLASS } from './chat-layout'
 import { QuestionStepper } from './QuestionStepper'
+import { SecretCard } from './SecretCard'
 
 interface AskUserQuestionProps {
   question: PendingQuestion
@@ -34,7 +35,15 @@ function isMulti(question: PendingQuestion): boolean {
  * `answerQuestion(questionId, values)` exactly once (optimistic delete; a
  * racing second answer is a no-op).
  */
-export function AskUserQuestion({
+export function AskUserQuestion(props: AskUserQuestionProps): React.JSX.Element {
+  return props.question.questionId.startsWith('secret:') ? (
+    <SecretCard key={props.question.questionId} question={props.question} />
+  ) : (
+    <QuestionCard {...props} />
+  )
+}
+
+function QuestionCard({
   question,
   autoFocusFirstOption = false
 }: AskUserQuestionProps): React.JSX.Element {

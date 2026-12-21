@@ -1711,6 +1711,7 @@ export type WsRequestType =
   | 'respond_permission'
   | 'answer_question'
   | 'answer_mcp_install'
+  | 'answer_secret'
   | 'browser_stop'
   | 'create_session'
   | 'load_session'
@@ -1878,6 +1879,7 @@ export const WsRequestTypeValues = [
   'respond_permission',
   'answer_question',
   'answer_mcp_install',
+  'answer_secret',
   'browser_stop',
   'create_session',
   'load_session',

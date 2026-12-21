@@ -136,6 +136,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("answer_question", CommandClass::command(Replay::Payload)),
     // The payload carries secret field values. Nothing is ledgered.
     ("answer_mcp_install", CommandClass::command(Replay::Never)),
+    ("answer_secret", CommandClass::command(Replay::Never)),
     ("browser_stop", CommandClass::idempotent()),
     ("create_session", CommandClass::create()),
     ("load_session", CommandClass::command(Replay::Payload)),
