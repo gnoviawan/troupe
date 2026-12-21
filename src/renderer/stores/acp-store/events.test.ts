@@ -1317,7 +1317,8 @@ describe('acp-store', () => {
     expect(useAcpStore.getState().sessions['s1'].title).toBe('Keep me')
     expect(useAcpStore.getState().sessions['s1'].opencodeNotice).toEqual({
       compaction: 'started',
-      retryAttempt: null
+      retryAttempt: null,
+      compactionReason: 'auto'
     })
     useAcpStore.getState()._onSessionInfoUpdate({
       agentId: 'agent-1',
@@ -1327,7 +1328,8 @@ describe('acp-store', () => {
     })
     expect(useAcpStore.getState().sessions['s1'].opencodeNotice).toEqual({
       compaction: null,
-      retryAttempt: 1
+      retryAttempt: 1,
+      retryError: 'slow down'
     })
     useAcpStore.getState()._onSessionInfoUpdate({
       agentId: 'agent-1',

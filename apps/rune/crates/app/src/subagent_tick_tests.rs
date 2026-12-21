@@ -288,3 +288,37 @@ fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
         .needs_gpu();
     assert_eq!(refused, None, "the CPU canvas would leave the frame before Send up");
 }
+
+/// #2951: an OpenCode retry counting down on the "Working…" line wakes the app at each second
+/// turnover until the retry time, then stops.
+#[test]
+fn an_opencode_retry_countdown_wakes_each_second_until_the_retry() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, prompt("chat-1"));
+    rt.frame(0.2);
+    assert_eq!(rt.state.drawn_chats(), ["chat-1"]);
+    assert_eq!(rt.state.subagent_clock_tick(1.0, true).1, None, "no countdown, no wake");
+
+    let at = ui::chat::subagents::now_ms() + 3_500.0;
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+        session.opencode_notice = Some(model::acp::types::OpencodeNotice {
+            retry_attempt: Some(1.0),
+            retry_at: Some(at),
+            ..Default::default()
+        });
+        true
+    });
+    let (changed, wake) = rt.state.subagent_clock_tick(1.0, true);
+    assert!(changed, "the countdown appeared: the view rebuilds");
+    let wake = wake.expect("a wake at the next turnover");
+    assert!(wake > 1.0 && wake <= 2.01, "the wake lands within the next second: {wake}");
+    assert!(!rt.state.subagent_clock_tick(1.0, true).0, "the same second: no rebuild");
+
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+        session.opencode_notice = Some(model::acp::types::OpencodeNotice { retry_attempt: Some(1.0), retry_at: Some(1.0), ..Default::default() });
+        true
+    });
+    assert_eq!(rt.state.subagent_clock_tick(2.0, true).1, None, "a past retry time does not wake the app");
+}
