@@ -229,12 +229,21 @@ impl State {
 
     /// The open panels, for a reply that may unblock their lists.
     pub(crate) fn open_selector_hosts(&self) -> Vec<Host> {
-        self.session.composer
+        let mut hosts: Vec<Host> = self
+            .session
+            .composer
             .drafts
             .iter()
             .filter(|(_, d)| d.agent_open)
             .map(|(h, _)| h.clone())
-            .collect()
+            .collect();
+        // The phone sheet reads the same panel without setting `agent_open`.
+        if let Some(sheet) = &self.session.composer.sheet_host {
+            if !hosts.contains(sheet) {
+                hosts.push(sheet.clone());
+            }
+        }
+        hosts
     }
 
     /// One press, key or edit in a composer's selector.

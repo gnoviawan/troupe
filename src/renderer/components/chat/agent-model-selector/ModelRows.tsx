@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { AGENT_TRACK, spacingPx } from './selector-model'
 import { PICKER_ROW } from './selector-tokens'
 
@@ -13,7 +13,10 @@ interface ModelRowsProps {
 }
 
 export function ModelRows(props: ModelRowsProps & { touch: boolean }): ReactNode {
-  if (props.touch || props.count <= VISIBLE * 2) {
+  // Non-touch lists always keep the same windowed structure: crossing a count
+  // threshold must not swap the subtree, because swapping unmounts the focused
+  // row even when its model is unchanged. Small counts mount every row anyway.
+  if (props.touch) {
     return Array.from({ length: props.count }, (_, i) => props.row(i))
   }
   return <WindowedRows {...props} />
@@ -55,16 +58,23 @@ function WindowedRows({ count, selected, row }: ModelRowsProps): ReactNode {
       {[...indexes]
         .filter((i) => i >= 0 && i < count)
         .sort((a, b) => a - b)
-        .map((i) => (
-          <div
-            key={i}
-            className="absolute inset-x-0"
-            style={{ top: `${(i * HEIGHT) / 16}rem` }}
-            onFocusCapture={() => setFocused(i)}
-          >
-            {row(i)}
-          </div>
-        ))}
+        .map((i) => {
+          const node = row(i)
+          // Key by the row's model identity, never its position: a refresh that
+          // reorders the catalog moves the wrapper with its model, so the focused
+          // button stays mounted instead of being replaced at its old position.
+          const key = (node as ReactElement | null)?.key ?? i
+          return (
+            <div
+              key={key}
+              className="absolute inset-x-0"
+              style={{ top: `${(i * HEIGHT) / 16}rem` }}
+              onFocusCapture={() => setFocused(i)}
+            >
+              {node}
+            </div>
+          )
+        })}
     </div>
   )
 }

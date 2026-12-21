@@ -107,6 +107,7 @@ const autoRefreshRequested = new Set<string>()
 /** Test seam: forget which catalogs already received one background refresh. */
 export function resetModelCatalogRefreshForTests(): void {
   autoRefreshRequested.clear()
+  manualRefreshKeys.clear()
 }
 
 /**
@@ -134,6 +135,32 @@ function prepareCatalogFresh(
 }
 
 /**
+ * Keys of manual refreshes still in flight. Tracked at module scope — not in
+ * the panel's hook — because the picker's close animation unmounts the hook
+ * while the warm prepare keeps running, and a non-spawn failure must still
+ * toast (`prepareChat` itself only toasts spawn failures). Rune parity: the
+ * same settle lives in the persistent app state (`settle_manual_catalog_refreshes`).
+ */
+const manualRefreshKeys = new Set<string>()
+let watchingManualRefreshes = false
+
+function watchManualRefreshes(): void {
+  if (watchingManualRefreshes) return
+  watchingManualRefreshes = true
+  useAcpStore.subscribe((s) => {
+    for (const key of [...manualRefreshKeys]) {
+      if (s.preparingChatKeys?.[key]) continue
+      manualRefreshKeys.delete(key)
+      const error = s.prepareChatErrors?.[key]
+      // A spawn failure already toasted in `prepareChat` for this non-silent manual run.
+      if (error && error.category !== 'spawn') {
+        toast.error(error.detail || error.label)
+      }
+    }
+  })
+}
+
+/**
  * Refresh state for the provider tab on screen. A known stale list is shown
  * immediately and re-read once in the background; `refresh` is the manual
  * force. `waitForFocusToSettle` keeps arrow-key traversal from starting every
@@ -155,14 +182,13 @@ export function useCatalogRefresh(
   )
   const saved = usePersistedCatalogs((s) => (configId ? s.byConfig[configId] : undefined))
   const updatedAt = cacheUpdatedAt ?? saved?.updatedAt ?? null
-  const manualKeys = useRef(new Set<string>())
-  const preparingChatKeys = useAcpStore((s) => s.preparingChatKeys)
-  const prepareChatErrors = useAcpStore((s) => s.prepareChatErrors)
-
   const startRefresh = useCallback(
     (isManual: boolean): void => {
       if (!configId || !cwd || !key) return
-      if (isManual) manualKeys.current.add(key)
+      if (isManual) {
+        manualRefreshKeys.add(key)
+        watchManualRefreshes()
+      }
       prepareCatalogFresh(configId, cwd, projectId, !isManual)
     },
     [configId, cwd, projectId, key]
@@ -172,18 +198,6 @@ export function useCatalogRefresh(
   useEffect(() => {
     if (configId) loadPersistedCatalog(configId)
   }, [configId])
-
-  useEffect(() => {
-    for (const manualKey of [...manualKeys.current]) {
-      if (preparingChatKeys?.[manualKey]) continue
-      manualKeys.current.delete(manualKey)
-      const manualError = prepareChatErrors?.[manualKey]
-      // A spawn failure already toasted in `prepareChat` for this non-silent manual run.
-      if (manualError && manualError.category !== 'spawn') {
-        toast.error(manualError.detail || manualError.label)
-      }
-    }
-  }, [preparingChatKeys, prepareChatErrors])
 
   useEffect(() => {
     if (!configId || !key || !known || refreshing || error) return
