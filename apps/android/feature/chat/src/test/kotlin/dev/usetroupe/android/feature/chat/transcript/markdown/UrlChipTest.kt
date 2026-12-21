@@ -45,7 +45,7 @@ class UrlChipTest {
         val text = prose().text.text
         assertTrue("full URL in \"$text\"", text.contains(url))
         assertFalse("no ellipsis in \"$text\"", text.contains('…'))
-        assertTrue("globe joined by a no-break space in \"$text\"", text.contains("🌐 $url"))
+        assertTrue("globe joined by a narrow no-break space in \"$text\"", text.contains("🌐\u202F$url"))
     }
 
     @Test
