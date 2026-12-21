@@ -90,6 +90,44 @@ fn role_editor(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
                 false
             }),
     );
+    if s.about_role_conflict() {
+        out = out.child(
+            row()
+                .key("crew-about-role-conflict")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(
+                    text("Someone else changed this job while you were editing.")
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                        .color(t.colors.warning)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(180.0),
+                )
+                .child(
+                    Button::new("Use saved")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .disabled(locked || role.locked)
+                        .build(t)
+                        .key("crew-about-role-use-saved")
+                        .min_h(if phone { 44.0 } else { 28.0 })
+                        .on_press(|s: &mut State| s.use_saved_about_role()),
+                )
+                .child(
+                    Button::new("Keep mine")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
+                        .disabled(locked || role.locked)
+                        .build(t)
+                        .key("crew-about-role-keep-mine")
+                        .min_h(if phone { 44.0 } else { 28.0 })
+                        .on_press(|s: &mut State| s.overwrite_about_role()),
+                ),
+        );
+    }
     out.child(
         row().w_full().justify_end().child(
             text(model::crew::role_bytes_counter(&role.edit.text))

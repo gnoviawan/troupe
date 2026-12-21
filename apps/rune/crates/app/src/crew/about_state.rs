@@ -1,5 +1,5 @@
 //! About page state and host calls: the selected tab, the ROLE.md editor's blur save, MCP
-//! probes for Abilities, and the member-memory commands of the host Crew contract.
+//! registry for Abilities, and the member-memory commands of the host Crew contract.
 
 use std::collections::BTreeMap;
 
@@ -257,11 +257,53 @@ impl State {
             self.save_about_role();
         }
         match self.crew_ui.about_tab {
-            AboutTab::Abilities => changed |= self.probe_about_abilities(),
+            AboutTab::Abilities => changed |= self.load_about_abilities(),
             AboutTab::Memory => self.open_about_memory(&id),
             _ => {}
         }
         changed
+    }
+
+    fn role_write_conflicted(&self, id: &str, text: &str) -> bool {
+        let opened = if self.crew_ui.role.member.as_deref() == Some(id) {
+            Some(self.crew_ui.role.opened.as_str())
+        } else {
+            self.crew_ui.role.drafts.get(id).map(|draft| draft.opened.as_str())
+        };
+        let Some(opened) = opened else { return false };
+        if text == opened {
+            return false;
+        }
+        let host = self.crew.roles.get(id).map(String::as_str).unwrap_or("");
+        host != opened && host != text
+    }
+
+    pub(crate) fn about_role_conflict(&self) -> bool {
+        let Some(id) = self.crew_ui.role.member.as_deref() else { return false };
+        self.role_write_conflicted(id, &self.crew_ui.role.edit.text)
+    }
+
+    pub(crate) fn use_saved_about_role(&mut self) {
+        let Some(id) = self.crew_ui.role.member.clone() else { return };
+        let host = self.crew.roles.get(&id).cloned().unwrap_or_default();
+        self.crew_ui.role.edit = TextEdit::new(&host);
+        self.crew_ui.role.opened = host;
+        self.crew_ui.role.drafts.remove(&id);
+        if matches!(&self.crew_ui.role.queued, Some((queued, _)) if queued == &id) {
+            self.crew_ui.role.queued = None;
+        }
+    }
+
+    pub(crate) fn overwrite_about_role(&mut self) {
+        if self.crew_ui.role.locked || self.crew.read_only || self.crew_ui.mutation_pending {
+            return;
+        }
+        let Some(id) = self.crew_ui.role.member.clone() else { return };
+        if matches!(&self.crew_ui.role.queued, Some((queued, _)) if queued == &id) {
+            self.crew_ui.role.queued = None;
+        }
+        let role = self.crew_ui.role.edit.text.clone();
+        self.send_about_role(id, role);
     }
 
     /// Save the Job tab role if it differs. The host call carries the full member plus the
@@ -271,6 +313,7 @@ impl State {
         if self.crew_ui.role.locked
             || self.crew_ui.role.edit.text == self.crew_ui.role.opened
             || self.crew.read_only
+            || self.about_role_conflict()
         {
             return;
         }
@@ -303,6 +346,9 @@ impl State {
             return;
         }
         let Some((id, role)) = self.crew_ui.role.queued.take() else { return };
+        if self.role_write_conflicted(&id, &role) {
+            return;
+        }
         self.send_about_role(id, role);
     }
 
@@ -361,55 +407,15 @@ impl State {
         );
     }
 
-    /// Load and probe the MCP registry while Abilities is open. The shape key keeps this to
-    /// one probe round per registry shape, like the MCP settings page.
-    fn probe_about_abilities(&mut self) -> bool {
-        let loaded = self.session.chat.acp.mcp_servers_loaded;
-        let shape = if loaded {
-            self.session
-                .chat
-                .acp
-                .mcp_servers
-                .iter()
-                .map(|server| crate::settings_mcp::id_of(server))
-                .collect::<Vec<_>>()
-                .join("|")
-        } else {
-            "loading".to_owned()
-        };
-        if self.crew_ui.abilities_probed.as_deref() == Some(shape.as_str()) {
+    /// Load the MCP registry while Abilities is open. Unlike MCP Settings, viewing a member
+    /// does not start probes: the rows use only status the host already reported.
+    fn load_about_abilities(&mut self) -> bool {
+        if self.session.chat.acp.mcp_servers_loaded || self.crew_ui.abilities_requested {
             return false;
         }
-        self.crew_ui.abilities_probed = Some(shape);
-        if !loaded {
-            log::info!("[crew.about] reading the MCP registry for Abilities");
-            self.acp_step(Event::LoadMcpServers(Vec::new()));
-            return true;
-        }
-        log::info!("[crew.about] probing MCP servers for Abilities");
-        let project = self.mcp_project();
-        let servers: Vec<(String, bool, bool)> = self
-            .session
-            .chat
-            .acp
-            .mcp_servers
-            .iter()
-            .map(|server| {
-                (
-                    crate::settings_mcp::id_of(server).to_owned(),
-                    crate::settings_mcp::enabled(server),
-                    model::settings::mcp::is_remote(server),
-                )
-            })
-            .collect();
-        for (id, enabled, remote) in servers {
-            if enabled {
-                self.acp_step(Event::ProbeMcpServer(id.clone()));
-            }
-            if remote {
-                self.acp_step(Event::CheckMcpOAuthStatus(project.clone(), id));
-            }
-        }
+        self.crew_ui.abilities_requested = true;
+        log::info!("[crew.about] reading the MCP registry for Abilities");
+        self.acp_step(Event::LoadMcpServers(Vec::new()));
         true
     }
 
@@ -492,6 +498,9 @@ impl State {
     }
 
     fn memory_call(&mut self, kind: &'static str, payload: Value, id: &str, pending: MemoryPending) {
+        if pending != MemoryPending::Read {
+            self.crew_ui.memory.add_error = None;
+        }
         log::info!("[crew.about] memory command {kind}");
         let call = self.raw_call_with(kind, payload, |call| {
             Pending::Crew(match pending {
@@ -524,6 +533,9 @@ impl State {
             Ok(value) => match crew::parse_memory(&value) {
                 Ok(view) => {
                     log::info!("[crew.about] memory list updated");
+                    if pending != MemoryPending::Read {
+                        self.crew_ui.memory.add_error = None;
+                    }
                     if pending == MemoryPending::Add {
                         self.crew_ui.memory.add = TextEdit::default();
                     }
@@ -531,12 +543,29 @@ impl State {
                 }
                 Err(message) => {
                     log::warn!("[crew.about] memory reply could not be read");
-                    self.crew_ui.memory.status = MemoryStatus::Error(message);
+                    if pending != MemoryPending::Read
+                        && matches!(self.crew_ui.memory.status, MemoryStatus::Ready(_))
+                    {
+                        self.crew_ui.memory.add_error = Some(message);
+                    } else {
+                        self.crew_ui.memory.status = MemoryStatus::Error(message);
+                    }
                 }
             },
             Err(error) => {
                 log::warn!("[crew.about] memory command refused: {}", error.code);
-                self.crew_ui.memory.status = memory_failure(&error);
+                let failure = memory_failure(&error);
+                if pending != MemoryPending::Read
+                    && matches!(self.crew_ui.memory.status, MemoryStatus::Ready(_))
+                    && !matches!(failure, MemoryStatus::Unsupported)
+                {
+                    self.crew_ui.memory.add_error = Some(match failure {
+                        MemoryStatus::Error(message) => message,
+                        _ => error.code.clone(),
+                    });
+                } else {
+                    self.crew_ui.memory.status = failure;
+                }
             }
         }
     }

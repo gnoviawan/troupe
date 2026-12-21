@@ -40,8 +40,8 @@ pub struct Ui {
     pub about_tab: super::about_state::AboutTab,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
-    /// The MCP registry shape Abilities last probed (`loading` while the registry read runs).
-    pub abilities_probed: Option<String>,
+    /// Whether Abilities has asked for the MCP registry on this link.
+    pub abilities_requested: bool,
     pub pause_all: bool,
     /// The hire form's "More options" disclosure (Title and model).
     pub more_open: bool,

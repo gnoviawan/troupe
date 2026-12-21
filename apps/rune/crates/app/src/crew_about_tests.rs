@@ -194,6 +194,59 @@ fn an_unacknowledged_role_draft_survives_visiting_another_member() {
 }
 
 #[test]
+fn an_external_role_change_cancels_a_queued_autosave() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    s.crew_ui.role.edit = rune::TextEdit::new("Mine.");
+    s.select_about_tab(AboutTab::Abilities);
+    s.crew
+        .apply_watch(json!({
+            "members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}],
+            "roles":{"mia":"Their saved job."}
+        }))
+        .unwrap();
+    settle_last_upsert(&mut s);
+    assert_eq!(upserts(&s).len(), 1, "the conflicted queued text is not sent");
+    assert!(s.about_role_conflict());
+}
+
+#[test]
+fn an_external_role_change_waits_for_the_operators_choice() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("Mine.");
+    s.crew
+        .apply_watch(json!({
+            "members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}],
+            "roles":{"mia":"Their saved job."}
+        }))
+        .unwrap();
+    s.select_about_tab(AboutTab::Abilities);
+    assert!(upserts(&s).is_empty(), "a newer host role is not overwritten on blur");
+    assert!(s.about_role_conflict());
+
+    s.use_saved_about_role();
+    assert_eq!(s.crew_ui.role.edit.text, "Their saved job.");
+    assert!(!s.about_role_conflict());
+}
+
+#[test]
+fn keeping_a_conflicted_role_sends_it_explicitly() {
+    let mut s = about();
+    s.crew_ui.role.edit = rune::TextEdit::new("Mine.");
+    s.crew
+        .apply_watch(json!({
+            "members":[{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}],
+            "roles":{"mia":"Their saved job."}
+        }))
+        .unwrap();
+    assert!(s.about_role_conflict());
+    s.overwrite_about_role();
+    let sent = upserts(&s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["role"], json!("Mine."));
+}
+
+#[test]
 fn the_app_toggle_sends_the_member_id_list() {
     let mut s = about();
     s.crew
@@ -361,6 +414,23 @@ fn removing_a_note_sends_its_id() {
     assert_eq!(removes.len(), 1);
     assert_eq!(removes[0].1["noteId"], json!("a"));
     assert_eq!(removes[0].1["memberId"], json!("mia"));
+}
+
+#[test]
+fn a_failed_memory_write_keeps_the_loaded_list() {
+    let (mut s, call) = memory_reading();
+    s.apply(Output::Reply { call, result: Ok(Some(memory_payload())) });
+    s.remove_about_memory("mia", "a");
+    let removes = raw_calls(&s, "crew_member_memory_remove");
+    s.apply(Output::Reply {
+        call: removes[0].0,
+        result: Err(WsError { code: "io".into(), message: "The note could not be removed.".into(), details: None }),
+    });
+    match &s.crew_ui.memory.status {
+        MemoryStatus::Ready(view) => assert_eq!(view.notes.len(), 2, "the loaded notes stay visible"),
+        other => panic!("the list stays ready, got {other:?}"),
+    }
+    assert_eq!(s.crew_ui.memory.add_error.as_deref(), Some("The note could not be removed."));
 }
 
 #[test]
