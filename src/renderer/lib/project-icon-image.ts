@@ -67,20 +67,75 @@ function viewBoxAspect(value: string | null): number | null {
  * (`svg_with_size` in `project_icon_upload.rs`).
  */
 export function svgWithIntrinsicSize(markup: string): string | null {
-  const document = new DOMParser().parseFromString(markup, 'image/svg+xml')
-  const root = document.documentElement
-  if (root.localName !== 'svg' || document.getElementsByTagName('parsererror').length > 0) {
-    return null
-  }
-  if (pxLength(root.getAttribute('width')) && pxLength(root.getAttribute('height'))) return null
-  const aspect = viewBoxAspect(root.getAttribute('viewBox')) ?? 1
+  // A text rewrite of the root start tag, as Rune's `svg_with_size`: the
+  // markup is never parsed into a document, so nothing in it is interpreted.
+  const tag = svgRootTag(markup)
+  if (!tag) return null
+  const [start, end] = tag
+  // Between `<svg` and `>` (a self-closing root keeps its `/`).
+  const body = markup.slice(start + 4, end - 1)
+  const attrs = tagAttributes(body)
+  const attr = (name: string): string | null => attrs.find((a) => a.name === name)?.value ?? null
+  if (pxLength(attr('width')) && pxLength(attr('height'))) return null
+  const aspect = viewBoxAspect(attr('viewBox')) ?? 1
   const [width, height] =
     aspect >= 1
       ? [CUSTOM_ICON_PX * aspect, CUSTOM_ICON_PX]
       : [CUSTOM_ICON_PX, CUSTOM_ICON_PX / aspect]
-  root.setAttribute('width', String(width))
-  root.setAttribute('height', String(height))
-  return new XMLSerializer().serializeToString(document)
+  // The root's own width and height go; the size goes first.
+  let kept = ''
+  let at = 0
+  for (const a of attrs) {
+    if (a.name !== 'width' && a.name !== 'height') continue
+    kept += body.slice(at, a.from).trimEnd()
+    at = a.to
+  }
+  kept += body.slice(at)
+  return `${markup.slice(0, start)}<svg width="${width}" height="${height}"${kept}>${markup.slice(end)}`
+}
+
+/** The `[start, end)` range of the root `<svg …>` start tag, past a prolog, comments and a doctype. */
+function svgRootTag(markup: string): [number, number] | null {
+  let at = 0
+  for (;;) {
+    const lt = markup.indexOf('<', at)
+    if (lt < 0) return null
+    const rest = markup.slice(lt)
+    const skip = (close: string): number | null => {
+      const i = rest.indexOf(close)
+      return i < 0 ? null : lt + i + close.length
+    }
+    let next: number | null
+    if (rest.startsWith('<?')) next = skip('?>')
+    else if (rest.startsWith('<!--')) next = skip('-->')
+    else if (rest.startsWith('<!')) next = skip('>')
+    else {
+      if (!/^<svg[\s>/]/.test(rest)) return null
+      // The tag ends at the first `>` outside a quoted value.
+      let quote: string | null = null
+      for (let i = 4; i < rest.length; i++) {
+        const c = rest[i]
+        if (quote) {
+          if (c === quote) quote = null
+        } else if (c === '"' || c === "'") quote = c
+        else if (c === '>') return [lt, lt + i + 1]
+      }
+      return null
+    }
+    if (next === null) return null
+    at = next
+  }
+}
+
+/** A start tag's attributes: name, unquoted value and the `[from, to)` range of `name="value"`. */
+function tagAttributes(body: string): { name: string; value: string; from: number; to: number }[] {
+  const out: { name: string; value: string; from: number; to: number }[] = []
+  const re = /([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)'|[^\s>]+)/g
+  for (const m of body.matchAll(re)) {
+    const from = m.index ?? 0
+    out.push({ name: m[1], value: m[3] ?? m[4] ?? m[2], from, to: from + m[0].length })
+  }
+  return out
 }
 
 const isSvg = (file: Pick<File, 'name' | 'type'>): boolean =>

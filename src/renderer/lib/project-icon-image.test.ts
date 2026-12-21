@@ -43,4 +43,20 @@ describe('svgWithIntrinsicSize', () => {
     expect(svgWithIntrinsicSize('<html/>')).toBeNull()
     expect(svgWithIntrinsicSize('not markup')).toBeNull()
   })
+
+  it('rewrites the root tag as text, past a prolog, comments and quoted ">" (as Rune)', () => {
+    const markup =
+      '<?xml version="1.0"?>\n<!-- a > b -->\n<!DOCTYPE svg>\n' +
+      '<svg xmlns=\'http://www.w3.org/2000/svg\' data-x="a>b" width="100%" viewBox=\'0 0 20 10\'><g/></svg>'
+    const sized = svgWithIntrinsicSize(markup)!
+    expect(rootSize(sized)).toEqual(['256', '128'])
+    expect(
+      sized.startsWith(
+        '<?xml version="1.0"?>\n<!-- a > b -->\n<!DOCTYPE svg>\n<svg width="256" height="128"'
+      )
+    ).toBe(true)
+    expect(sized).toContain('data-x="a>b"')
+    expect(sized).not.toContain('100%')
+    expect(sized.endsWith('<g/></svg>')).toBe(true)
+  })
 })
