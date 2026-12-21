@@ -1,6 +1,7 @@
 # U07b: the Terminal tab against the fixture's real shell in alpha-app's folder.
 # Pass screenshots:
 # - terminal-list (the Terminal tab lists the project's terminals under New terminal),
+#   terminal-snapshots (the Snapshots row opens the project's snapshots on this phone),
 #   terminal-new (the New terminal sheet, Shell picked);
 # - terminal-hello (Open terminal spawns a shell and opens "Terminal 1" full screen with no tab
 #   bar; a tap on the output raises the keyboard and the extra keys; `echo hello` prints
@@ -10,6 +11,7 @@
 # - terminal-flood (`seq 1 40000` reaches its last line; gfxinfo-flood.txt and perf.jsonl in the
 #   logs artifact hold the frame stats from the command to the last line);
 # - terminal-exited (`exit` ends the shell with code 0: Exited and Restart, keyboard closed),
+#   terminal-actions (its actions sheet offers Restart, not Stop process),
 #   terminal-list-after (back returns to the list, which still lists Terminal 1).
 # The review videos (U07b-review.mp4 up to Ctrl-C, U07b-review-exit.mp4 from exit to the list,
 # in the logs artifact) leave out the flood: screenrecord encodes on the emulator's CPU and would
@@ -17,7 +19,7 @@
 # The fixture's shell shows no prompt, and each typed line shows twice (tty echo, then
 # readline), so a command's output is matched as a whole row: the output node's text is the
 # visible rows joined with newlines.
-# Ends on Home. The exited terminal stays listed: no other flow reads the Terminal tab.
+# Ends on Home. The exited terminal stays listed: shell.yaml only waits for New terminal.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -33,6 +35,16 @@ appId: ${APP_ID}
     timeout: 30000
 - waitForAnimationToEnd
 - takeScreenshot: terminal-list
+
+- tapOn: "(?s)Snapshots\\b.*saved.*"
+- extendedWaitUntil:
+    visible: "Save snapshot"
+    timeout: 10000
+- takeScreenshot: terminal-snapshots
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 10000
 
 - tapOn: "New terminal"
 - extendedWaitUntil:
@@ -114,6 +126,15 @@ appId: ${APP_ID}
       id: "android:id/input_method_nav_back"
     timeout: 10000
 - takeScreenshot: terminal-exited
+- tapOn: "Terminal actions"
+- extendedWaitUntil:
+    visible: "(?s)Copy all output.*"
+    timeout: 10000
+- takeScreenshot: terminal-actions
+- back
+- extendedWaitUntil:
+    notVisible: "(?s)Copy all output.*"
+    timeout: 10000
 
 - tapOn: "Back"
 - extendedWaitUntil:

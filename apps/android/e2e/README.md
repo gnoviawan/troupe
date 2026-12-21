@@ -109,7 +109,7 @@ Flows after the lanes:
 | -------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `chat-actions` | A chat row's Rename, Close and Delete; host default (M4)  | see the flow's header comment                                                                   |
 | `dead-ui`      | U01: a changed file opens its diff, a subagent opens as a chat, no row that does nothing | `diff`, `diff-next`, `subagent`, `subagent-back`, `more-sheet`, `switcher`, `drawer`; video `U01-review.mp4` in the logs artifact |
-| `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
+| `terminal`     | U07b: the Terminal tab opens a real shell in alpha-app's folder, takes keys, Ctrl-C, an output flood and the exit | `terminal-list`, `terminal-snapshots`, `terminal-new`, `terminal-hello`, `terminal-ctrl-c`, `terminal-flood`, `terminal-exited`, `terminal-actions`, `terminal-list-after`; videos `U07b-review.mp4` and `U07b-review-exit.mp4` and `terminal/gfxinfo-flood.txt` in the logs artifact |
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 
 ### Terminal flow
@@ -117,6 +117,7 @@ Flows after the lanes:
 Each screenshot proves one step:
 
 - `terminal-list` shows that the Terminal tab lists the project's terminals under "New terminal".
+- `terminal-snapshots` shows that the Snapshots row opens the project's snapshots on this phone.
 - `terminal-new` shows the New terminal sheet with Shell picked.
 - `terminal-hello` shows that "Open terminal" spawned a shell and opened "Terminal 1" full screen
   with no tab bar. A tap on the output raised the keyboard and the extra keys, and `echo hello`
@@ -124,7 +125,9 @@ Each screenshot proves one step:
 - `terminal-ctrl-c` shows that "Ctrl" then `c` interrupted `sleep 300`. The tty echoed `^C`
   and the next command ran long before the sleep could end on its own.
 - `terminal-flood` shows that `seq 1 40000` reached its last line.
-- `terminal-exited` shows that `exit` ended the shell with code 0, with "Exited" and "Restart".
+- `terminal-exited` shows that `exit` ended the shell with code 0, with "Exited" and "Restart",
+  and closed the keyboard.
+- `terminal-actions` shows the exited terminal's actions sheet, with Restart and no Stop process.
 - `terminal-list-after` shows that back returned to the list, which still lists Terminal 1.
 
 The output node's text is the visible rows joined with newlines. The fixture's shell shows no
