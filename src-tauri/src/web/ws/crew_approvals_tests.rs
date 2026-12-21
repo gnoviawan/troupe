@@ -60,10 +60,11 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         while capture.lock().len() < 2 { tokio::task::yield_now().await; }
     }).await.unwrap();
-    let events = capture.lock();
-    assert_eq!(events[0]["permission"]["optionId"], "reject");
-    assert_eq!(events[1]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nUpdated draft");
-    drop(events);
+    {
+        let events = capture.lock();
+        assert_eq!(events[0]["permission"]["optionId"], "reject");
+        assert_eq!(events[1]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nUpdated draft");
+    }
     let view = store.requests.view();
     let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == "edit-test-request").unwrap();
     assert_eq!(request["answer"]["edited"], true);
