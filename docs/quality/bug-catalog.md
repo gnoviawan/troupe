@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo 775.
+Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo 774.
 
 ## Rows
 
@@ -407,7 +407,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
 | `663064240` | 2026-10-31 | #1602 | claude-accounts | needs Rune check | todo |  |  | fix(claude-accounts): switch accounts on a rejected turn and restart reopening chats (#1602) |
-| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | todo |  |  | fix(acp): bound agent stdout line length before buffering (#1598) |
+| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | tested | For any agent stdout (text, CR, LF, CRLF, invalid UTF-8) read through buffers of 1 to 8 bytes, the bounded reader yields exactly what futures' AsyncBufReadExt::lines yields while every line is within the cap, and a line over the cap ends the stream with one InvalidData error after exactly the lines before it, nothing of the long line yielded (differential against lines(), in a harness of the production code and in CI). Wiring it into the agent connection is one call, not separately tested | `under_the_cap_the_reader_splits_lines_like_async_lines`, `a_line_over_the_cap_ends_the_stream_after_the_lines_before_it` in `src-tauri/src/acp/agent_process/bounded_lines_props_tests.rs` | fix(acp): bound agent stdout line length before buffering (#1598) |
 | `e90a25b23` | 2026-10-30 | #1576 | linux | in scope | todo |  |  | fix(linux): install bundled ripgrep outside /usr/bin (#1576) |
 | `41f057c7e` | 2026-10-29 | #1562 | chat | needs Rune check | todo |  |  | fix(chat): keep the Add to context button opaque on hover (#1562) |
 | `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | todo |  |  | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |

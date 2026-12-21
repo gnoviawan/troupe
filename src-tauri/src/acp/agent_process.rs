@@ -765,6 +765,8 @@ async fn connect(
 }
 
 #[cfg(test)]
+mod bounded_lines_props_tests;
+#[cfg(test)]
 mod bounded_lines_tests;
 
 #[cfg(test)]
