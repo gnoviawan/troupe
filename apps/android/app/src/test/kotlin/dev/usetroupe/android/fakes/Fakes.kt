@@ -397,6 +397,7 @@ class FakeWorkspace(
     chats: List<ChatSummary> = Fixtures.chats,
     entries: List<ComposerAgentEntry> = listOf(Fixtures.claude, Fixtures.codex),
     override val files: FakeWorkspaceApi = FakeWorkspaceApi(),
+    override val github: FakeGithubApi = FakeGithubApi(),
 ) : HostWorkspace {
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
