@@ -104,8 +104,12 @@ fun NewChatLauncherScreen(
                 RecentChats(state, onEvent, Modifier.weight(1f))
             }
             Column(Modifier.fillMaxWidth().widthIn(max = 680.dp).padding(composerRootPadding(DockGutter, top = 6.dp))) {
+                state.menu?.let { menu ->
+                    InlineMenuPanel(menu, state.assist, onAssist = { onEvent(LauncherEvent.Assist(it)) }, modifier = Modifier.padding(bottom = 8.dp))
+                }
                 ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }
+                    AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(LauncherEvent.Assist(it)) }
                     ComposerInput(
                         draft = state.draft,
                         placeholder = state.placeholder,
@@ -477,9 +481,19 @@ private fun workspaceIcon(mode: WorkspaceMode): ImageVector = when (mode) {
 @Composable
 private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val close = { onEvent(LauncherEvent.CloseSheet) }
-    TroupeMobileSheet(visible = state.sheet == LauncherSheet.Add, onDismissRequest = close, title = "Add to chat") {
-        AddSheetRows(enabled = state.enabled, onTrigger = { onEvent(LauncherEvent.InsertTrigger(it)) })
-    }
+    val onAssist: (AssistEvent) -> Unit = { onEvent(LauncherEvent.Assist(it)) }
+    val pick = rememberAttachmentPickers(onAssist)
+    AddToChatSheet(
+        visible = state.sheet == LauncherSheet.Add,
+        enabled = state.enabled,
+        assist = state.assist,
+        onDismiss = close,
+        onPick = { source ->
+            close()
+            pick(source)
+        },
+        onAssist = onAssist,
+    )
     val ws = state.workspace
     TroupeMobileSheet(
         visible = state.sheet == LauncherSheet.Projects || (state.sheet == LauncherSheet.Workspace && ws != null),

@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.OlderResult
@@ -13,14 +14,18 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.AssistLocal
+import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
@@ -130,6 +135,7 @@ private data class ComposerLocal(
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
     /** The open question's picks, paging and submit state; the wire card only says what was asked. */
     val question: AgentQuestion? = null,
+    val assist: AssistLocal = AssistLocal(),
 )
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -245,7 +251,11 @@ class ChatViewModel(
         )
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView) { i, l, view -> composerOf(i, l, view) }
+    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
+
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.skills, assistSource.files) { i, l, view, skills, files ->
+        composerOf(i, l, view, skills, files)
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
     /** The status word in the chat's top bar: a failed restore, else a decision waiting on the user. */
@@ -505,12 +515,13 @@ class ChatViewModel(
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
                 question = next.question ?: l.question,
+                assist = next.assist.local,
             )
         }
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         when (event) {
-            ComposerEvent.Send -> send(ws, id, current.draft.sendableText)
+            ComposerEvent.Send -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
             // Steer: with a turn running, put this prompt at the head of the queue and stop the turn;
             // the queue sends its head when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
@@ -521,7 +532,7 @@ class ChatViewModel(
                     viewModelScope.launch { ws.stop(id) }
                 } else {
                     ws.cancelQueued(id, queued.id)
-                    send(ws, id, queued.text)
+                    send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = ComposerDraft(queued.text))
                 }
             }
             is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
@@ -583,18 +594,18 @@ class ChatViewModel(
         }
     }
 
-    private fun send(ws: HostWorkspace, id: SessionId, text: String) {
-        if (text.isBlank()) return
+    /** Sends [prompt]; when it does not go out, [restore] comes back into the composer. */
+    private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
         viewModelScope.launch {
             val agent = ensureAgent(ws, id)
             if (agent == null) {
-                local.update { it.copy(draft = ComposerDraft(text), sending = false) }
+                local.update { it.copy(draft = restore, sending = false) }
                 return@launch
             }
-            when (val result = ws.submit(id, agent, text)) {
+            when (val result = ws.submit(id, agent, prompt.text, prompt.blocks)) {
                 is SubmitResult.Rejected -> local.update {
-                    it.copy(draft = ComposerDraft(text), sending = false, localError = result.message ?: "The message was not sent.", localErrorTitle = SEND_FAILED)
+                    it.copy(draft = restore, sending = false, localError = result.message ?: "The message was not sent.", localErrorTitle = SEND_FAILED)
                 }
                 else -> local.update { it.copy(sending = false) }
             }
@@ -627,8 +638,8 @@ class ChatViewModel(
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage }
-            ?.let { (it as TranscriptItem.UserMessage).text } ?: return
-        send(ws, id, text)
+            ?.let { (it as TranscriptItem.UserMessage).text }?.takeIf { it.isNotBlank() } ?: return
+        send(ws, id, OutgoingPrompt(text), restore = ComposerDraft(text))
     }
 
     private fun loadOlder() {
@@ -650,7 +661,16 @@ class ChatViewModel(
     private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =
         i.chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView): ComposerUiState {
+    /** The chat's folder for `@` and its project for skills (`ChatInputBar.tsx` `rootPath: session.cwd`). */
+    private fun assistTarget(i: ChatInputs): AssistTarget {
+        val projectPath = projectOf(i)?.path
+        val cwd = i.chat?.cwd?.takeIf { it.isNotBlank() }
+        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd)
+    }
+
+    private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
+
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, skills: List<AgentSkill>, files: FileSearch): ComposerUiState {
         val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
@@ -691,6 +711,14 @@ class ChatViewModel(
             sheet = l.sheet,
             agentName = agentName,
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
+            assist = ComposerAssist(
+                projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
+                canMention = assistTarget(i).searchRoot != null,
+                commands = i.model?.commands.orEmpty(),
+                skills = skills,
+                files = files,
+                local = l.assist,
+            ),
         )
     }
 

@@ -5,6 +5,7 @@ import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
@@ -484,8 +485,12 @@ class FakeWorkspace(
 
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = background[chatId.value]
 
-    override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult {
+    /** The blocks of each submit that carried any, in [submitted]'s order (null for plain text). */
+    val submittedBlocks = mutableListOf<PromptBlocks?>()
+
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult {
         submitted += Triple(chatId.value, agentId, text)
+        submittedBlocks += blocks
         return SubmitResult.Sent(TurnId("t-${submitted.size}"))
     }
 
@@ -518,8 +523,12 @@ class FakeWorkspace(
         return questionResult
     }
 
-    override suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult {
+    /** The blocks each [newChat] carried, in [newChats]'s order. */
+    val newChatBlocks = mutableListOf<PromptBlocks?>()
+
+    override suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks?): NewChatResult {
         newChats += project to draft
+        newChatBlocks += blocks
         return newChatResult
     }
 

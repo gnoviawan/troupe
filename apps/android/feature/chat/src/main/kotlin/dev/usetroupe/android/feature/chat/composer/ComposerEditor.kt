@@ -82,7 +82,7 @@ object PlainTextComposerEditor : ComposerEditor {
             value = shown,
             onValueChange = {
                 local = it
-                params.onDraftChange(ComposerDraft(it.text, it.selection.start, it.selection.end))
+                params.onDraftChange(draft.withText(it.text, it.selection.start, it.selection.end))
             },
             enabled = params.enabled && !params.dimmed,
             textStyle = style,

@@ -3,6 +3,7 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
@@ -73,7 +74,8 @@ interface HostWorkspace {
     /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
     fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
 
-    fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult
+    /** [blocks] carry the composer's attachments, mentions and skills when the prompt has any. */
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
 
@@ -90,7 +92,7 @@ interface HostWorkspace {
      */
     suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult
 
-    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?): NewChatResult
+    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks? = null): NewChatResult
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -163,8 +165,8 @@ class DomainWorkspace(
 
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
-    override fun submit(chatId: SessionId, agentId: AgentId, text: String): SubmitResult =
-        domain.actions.submit(chatId, agentId, text)
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult =
+        domain.actions.submit(chatId, agentId, text, blocks)
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
 
@@ -183,7 +185,8 @@ class DomainWorkspace(
         entry: ComposerAgentEntry,
         draft: String,
         modelId: String?,
-    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId)
+        blocks: PromptBlocks?,
+    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks)
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 
