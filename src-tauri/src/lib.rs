@@ -1454,6 +1454,7 @@ pub fn run() {
             tauri::async_runtime::spawn(
                 telemetry::start(&app_data_dir, telemetry::catalog::Surface::Desktop, false).run(),
             );
+            telemetry::crash::test_panic_if_requested();
             // The ONE desktop web store (AD-14/AD-18), opened inside the
             // locked `app_data_dir`. Shared-live receives this instance on
             // every start and never opens its own, so stop/start cycles reuse

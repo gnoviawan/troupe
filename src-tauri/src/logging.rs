@@ -5,7 +5,6 @@
 //! banner, and exposes a per-run correlation id used to correlate user-attached
 //! log slices with a single run.
 
-use std::panic;
 use std::sync::LazyLock;
 
 use log::LevelFilter;
@@ -180,36 +179,12 @@ pub fn build_log_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 /// Install a global panic hook that routes panic payloads + a captured
 /// backtrace to the `log` facade, so panics land in the file sink instead of a
-/// discarded stderr. Chains to the previously installed hook.
+/// discarded stderr, and writes a crash record for error reports. Chains to
+/// the previously installed hook.
 pub fn install_panic_hook() {
-    let previous = panic::take_hook();
-    panic::set_hook(Box::new(move |info| {
-        let location = info
-            .location()
-            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-            .unwrap_or_else(|| "<unknown location>".to_string());
-
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "<non-string panic payload>".to_string());
-
-        let backtrace = std::backtrace::Backtrace::force_capture();
-
-        log::error!(
-            "[PANIC] [run {}] thread '{}' panicked at {}: {}\n{}",
-            run_id(),
-            std::thread::current().name().unwrap_or("<unnamed>"),
-            location,
-            message,
-            backtrace
-        );
-
-        // Preserve default behavior (prints to stderr in debug, aborts flow).
-        previous(info);
-    }));
+    crate::telemetry::crash::install_panic_hook(|panic| {
+        log::error!("[PANIC] [run {}] {}", run_id(), panic.log_line());
+    });
 }
 
 /// Resolve the absolute path of the active log file (`<app_log_dir>/termul.log`).
