@@ -16,7 +16,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:20] U04 approval"
+      PROMPT: "[ASK:permission][DURATION:60] U04 approval"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
