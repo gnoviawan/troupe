@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
@@ -42,6 +43,9 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
+import dev.usetroupe.android.feature.chat.transcript.Thinking
+import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,6 +68,11 @@ object ChatMapping {
         data object Open : Opening
     }
 
+    /**
+     * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
+     * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
+     * as a running turn does; [chatTitle] seeds the error screen's new-chat draft.
+     */
     fun transcript(
         model: TranscriptModel?,
         opening: Opening,
@@ -71,6 +80,9 @@ object ChatMapping {
         projectName: String?,
         quick: Boolean,
         projection: WorkProjection? = null,
+        agent: TranscriptAgent? = null,
+        canWrite: Boolean = false,
+        chatTitle: String? = null,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -79,16 +91,73 @@ object ChatMapping {
             model.gone -> ChatPhase.SessionGone
             else -> ChatPhase.Ready
         }
-        if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero)
+        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage } as? TranscriptItem.UserMessage
+        val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
+        if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
+        val thinking = thinking(model)
+        val writable = canWrite && !model.busy
+        val retryable = writable && lastPrompt?.text?.isNotBlank() == true
+        val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model))
+        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
+        // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
+        val shown = if (thinking != null && lastPromptRow >= 0) all.take(lastPromptRow + 1) else all
+        // Retry sends the last prompt again, so only a reply to that prompt offers it.
+        val rows = shown.mapIndexed { index, row ->
+            if (row is TranscriptRow.Assistant && row.lastReply) row.copy(retryOffered = retryable && index > lastPromptRow) else row
+        }
         return ChatTranscriptUiState(
             phase = phase,
-            rows = WorkMapping.rows(model, projection ?: WorkMapping.project(model)),
+            rows = rows,
             runningIndicator = model.busy,
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.hasOlder),
             hero = hero,
             notesEnabled = false,
             filePathLinks = false,
+            editEnabled = writable,
+            agent = agent,
+            thinking = thinking,
+            newChatDraft = draft,
         )
+    }
+
+    /**
+     * The thinking row (mockup `c-thinking`): the open turn has its prompt (`user_prompt`) and
+     * nothing after it yet but empty text. The first reply text, thought, tool call or permission
+     * ends it. Its time counts from the prompt's arrival.
+     */
+    fun thinking(model: TranscriptModel): Thinking? {
+        if (model.runState != RunState.Running) return null
+        val turn = model.lastTurn ?: return null
+        val prompt = turn.items.firstOrNull() as? TranscriptItem.UserMessage ?: return null
+        val answered = turn.items.drop(1).any { item ->
+            when (item) {
+                is TranscriptItem.AssistantText -> item.text.isNotBlank()
+                is TranscriptItem.Thought -> item.text.isNotBlank()
+                else -> true
+            }
+        }
+        return if (answered) null else Thinking(prompt.atMs.takeIf { it > 0 })
+    }
+
+    /**
+     * What "Start a new chat with this context" opens New chat with. Nothing on the wire carries a
+     * chat's context into another, so the draft quotes this chat's title and its last prompt for
+     * the user to send or edit.
+     */
+    fun newChatDraft(title: String?, lastPrompt: String?): String? {
+        val name = title?.trim()?.ifEmpty { null }
+        val prompt = lastPrompt?.trim()?.ifEmpty { null }
+        if (name == null && prompt == null) return null
+        return buildString {
+            append("Pick up from the chat")
+            if (name != null) append(" \"").append(name).append('"')
+            append('.')
+            if (prompt != null) {
+                append(" Its last prompt was:\n\n")
+                append(prompt.lines().joinToString("\n") { "> $it" })
+            }
+            append("\n\n")
+        }
     }
 
     fun permissionKind(kind: PermissionOptionKind): PermissionKind = when (kind.value) {

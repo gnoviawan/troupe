@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
+import dev.usetroupe.android.core.design.AgentLogoSpec
+
 /** Realistic transcript states for previews and screenshot tests. */
 object TranscriptFakes {
     /** The reply of screenshot 06: a `ts` fence, a blockquote with inline code and a table. */
@@ -142,4 +144,50 @@ object TranscriptFakes {
         olderHistory = OlderHistory(phase = phase, atHead = atHead),
         hero = EmptyHero(ProjectName),
     )
+
+    val ClaudeCode = TranscriptAgent("Claude Code", AgentLogoSpec(templateId = "claude-acp"))
+
+    /** When the thinking fixture's prompt arrived; screenshots pin the clock 3 s later. */
+    const val THINKING_STARTED_AT = 1_766_300_000_000L
+
+    /** Mockup `c-thinking`: the prompt, then "Claude Code is thinking · 3s". */
+    val ThinkingTurn = ChatTranscriptUiState(
+        rows = listOf(
+            TranscriptRow.User(key = "u1", messageId = "t1", text = "Add a retry to the upload client when the network drops for a moment"),
+        ),
+        runningIndicator = true,
+        hero = EmptyHero("troupe-web"),
+        editEnabled = false,
+        agent = ClaudeCode,
+        thinking = Thinking(startedAtMs = THINKING_STARTED_AT),
+    )
+
+    /** Mockup `c-message-actions`: a settled reply the user long-presses. */
+    val LoginTestReply = ChatTranscriptUiState(
+        rows = listOf(
+            TranscriptRow.User(key = "u1", messageId = "t1", text = "The login test fails one run in five. Can you find out why?"),
+            TranscriptRow.Assistant(
+                key = "a1",
+                messageId = "a1",
+                markdown = "The test waits for the redirect with a fixed 500 ms sleep. On a slow run the session cookie lands later, so the assertion reads the old page.\n\n" +
+                    "I replaced the sleep with `waitForSession()`, which waits for the cookie. The test passed ten runs in a row.",
+                lastReply = true,
+                retryOffered = true,
+            ),
+        ),
+        hero = EmptyHero("troupe-web"),
+        agent = ClaudeCode,
+    )
+
+    /** Mockup `c-chat-error`: the restore failed with the host's raw error behind "Show details". */
+    val RestoreFailed = ChatTranscriptUiState(
+        phase = ChatPhase.RestoreFailed("""{"code":-32603,"message":"session/load failed","data":{"reason":"connection closed"}}"""),
+        hero = EmptyHero("troupe-web"),
+        agent = ClaudeCode,
+        newChatDraft = "Pick up from the chat \"Fix the flaky login test\".\n\n",
+        hostName = "Studio",
+    )
+
+    /** The chat no longer exists on the host. */
+    val SessionGone = RestoreFailed.copy(phase = ChatPhase.SessionGone)
 }
