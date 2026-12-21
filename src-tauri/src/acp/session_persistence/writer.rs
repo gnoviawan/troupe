@@ -99,7 +99,7 @@ pub(super) fn writer_loop(
             }
         };
         if let Err(error) = result {
-            *unhealthy.lock() = Some(error.to_string());
+            latch_unhealthy(&unhealthy, &error);
         } else if let Some(message) = mark_unsaved.take() {
             // Retry once per command: the disk may have recovered.
             let snapshot = metadata.lock().clone();
@@ -148,7 +148,52 @@ fn close_writer(
         .and_then(|()| sync_session_files(&inner.root, metadata));
     let _ = reply.send(result.clone_for_reply());
     if let Err(error) = result {
-        *unhealthy.lock() = Some(error.to_string());
+        latch_unhealthy(unhealthy, &error);
+    }
+}
+
+/// Marks the writer unhealthy. The first mark of a healthy writer also
+/// reports `writer_unhealthy`, once per reason per process, since one full
+/// disk latches every open chat.
+pub(super) fn latch_unhealthy(
+    unhealthy: &Arc<Mutex<Option<String>>>,
+    error: &SessionPersistenceError,
+) {
+    use crate::telemetry::catalog::{TelemetryEvent, WriterFailure};
+    static REPORTED: [std::sync::atomic::AtomicBool; 3] = [
+        std::sync::atomic::AtomicBool::new(false),
+        std::sync::atomic::AtomicBool::new(false),
+        std::sync::atomic::AtomicBool::new(false),
+    ];
+    let mut slot = unhealthy.lock();
+    if slot.is_none() {
+        let reason = writer_failure(error);
+        if !REPORTED[reason as usize].swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::telemetry::record(TelemetryEvent::WriterUnhealthy { reason });
+        }
+    }
+    *slot = Some(error.to_string());
+}
+
+pub(super) fn writer_failure(
+    error: &SessionPersistenceError,
+) -> crate::telemetry::catalog::WriterFailure {
+    use crate::telemetry::catalog::WriterFailure;
+    #[cfg(windows)]
+    const DISK_FULL_CODES: &[i32] = &[39, 112];
+    #[cfg(not(windows))]
+    const DISK_FULL_CODES: &[i32] = &[28];
+    match error {
+        SessionPersistenceError::Io(io)
+            if io.kind() == std::io::ErrorKind::StorageFull
+                || io
+                    .raw_os_error()
+                    .is_some_and(|code| DISK_FULL_CODES.contains(&code)) =>
+        {
+            WriterFailure::DiskFull
+        }
+        SessionPersistenceError::Io(_) => WriterFailure::Io,
+        _ => WriterFailure::Other,
     }
 }
 

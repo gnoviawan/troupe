@@ -245,6 +245,11 @@ pub(super) fn run_agent(
                     logged,
                     &stderr_ring,
                 );
+                crate::telemetry::record_agent_failure(
+                    profile.telemetry_agent,
+                    crate::telemetry::catalog::AgentFailureClass::Crashed,
+                    crate::telemetry::catalog::AgentStage::Running,
+                );
                 // Story 1.9 FR26: emit the typed `AgentCrashed` event BEFORE
                 // `agent_error` (back-compat) + the session/agent close events.
                 // The renderer distinguishes "crash" (→ `status: 'error'` +

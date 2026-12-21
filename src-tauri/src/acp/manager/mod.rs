@@ -111,6 +111,7 @@ mod turn;
 mod wire;
 mod worktree_branch;
 
+use crate::telemetry::catalog::{AgentFailureClass, AgentKind, AgentStage};
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -1427,6 +1428,15 @@ impl AcpManager {
                     Some(detail) => format!("agent failed to start: {detail}"),
                     None => "agent failed to start (process did not initialize)".to_string(),
                 };
+                crate::telemetry::record_agent_failure(
+                    AgentKind::of_config_id(config.config_id.as_deref()),
+                    if definite {
+                        AgentFailureClass::Unavailable
+                    } else {
+                        AgentFailureClass::StartFailed
+                    },
+                    AgentStage::Spawn,
+                );
                 if crate::acp::factory_key::is_factory_droid(&config) {
                     // Same redaction convention as the initialize path: generic
                     // toward the renderer, specific detail in the host log.
@@ -1494,6 +1504,11 @@ impl AcpManager {
                 drop(agents);
                 join_thread_bounded(join_handle).await;
                 let reason = "agent exited before it could be registered";
+                crate::telemetry::record_agent_failure(
+                    AgentKind::of_config_id(config.config_id.as_deref()),
+                    AgentFailureClass::Crashed,
+                    AgentStage::Initialize,
+                );
                 let diagnostic = stderr_ring.tail();
                 let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
                 log_agent_failure(

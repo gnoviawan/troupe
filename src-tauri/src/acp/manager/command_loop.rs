@@ -11,6 +11,7 @@ use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::PendingElicitation;
+use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
 /// Delay before resending a prompt the agent rejected with the transient
 /// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
@@ -100,6 +101,7 @@ pub(super) async fn run_command_loop(
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
+                    report_init_failure(&profile, AgentFailureClass::Protocol);
                     let _ = init_tx.send(Err(message.clone()));
                     return Err(agent_client_protocol::Error::internal_error().data(message));
                 }
@@ -110,6 +112,7 @@ pub(super) async fn run_command_loop(
                     response.protocol_version
                 );
                 log::warn!("[acp] agent {agent_id} {message}");
+                report_init_failure(&profile, AgentFailureClass::Protocol);
                 let _ = init_tx.send(Err(message.clone()));
                 return Err(agent_client_protocol::Error::internal_error().data(message));
             }
@@ -164,10 +167,12 @@ pub(super) async fn run_command_loop(
             )
         }
         Ok(Err(e)) => {
+            report_init_failure(&profile, AgentFailureClass::Error);
             let _ = init_tx.send(Err(e.to_string()));
             return Err(e);
         }
         Err(_) => {
+            report_init_failure(&profile, AgentFailureClass::Timeout);
             let message = format!("initialize timed out after {:?}", profile.init_timeout);
             let _ = init_tx.send(Err(message.clone()));
             return Err(agent_client_protocol::Error::internal_error().data(message));
@@ -420,6 +425,11 @@ pub(super) async fn run_command_loop(
                             log::warn!(
                                 "[acp] {req_agent_id} session/new timed out after {timeout:?}; \
                                  check agent stderr in RUST_LOG=debug"
+                            );
+                            crate::telemetry::record_agent_failure(
+                                profile.telemetry_agent,
+                                AgentFailureClass::Timeout,
+                                AgentStage::SessionNew,
                             );
                             send_reply(
                                 &task_slot,
@@ -2309,4 +2319,8 @@ pub(crate) fn elicitation_response(
         "decline" => CreateElicitationResponse::new(ElicitationAction::Decline),
         _ => CreateElicitationResponse::new(ElicitationAction::Cancel),
     }
+}
+
+fn report_init_failure(profile: &AgentRuntimeProfile, class: AgentFailureClass) {
+    crate::telemetry::record_agent_failure(profile.telemetry_agent, class, AgentStage::Initialize);
 }
