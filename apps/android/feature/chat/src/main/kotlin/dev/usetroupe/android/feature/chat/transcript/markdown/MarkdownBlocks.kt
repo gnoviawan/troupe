@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
@@ -98,38 +99,26 @@ internal fun rememberThrottledText(text: String, streaming: Boolean, intervalMs:
     return if (streaming) shown else text
 }
 
-/** Root text: `text-sm leading-normal` = 15/22.5 on a phone (`chat-agent-prose.tsx:378`). */
+/** Reply prose at 15/24 (mockup v2 `.ar`). */
 @Composable
-internal fun proseStyle(): TextStyle = TroupeTheme.typography.body.copy(lineHeight = 22.5.sp)
+internal fun proseStyle(): TextStyle = TroupeTheme.typography.body.copy(lineHeight = 24.sp)
 
-/** `hN` sizes and leadings (Streamdown `MarkdownH1..H6`, the effective values in the spec). */
+/** Heading sizes for a phone column: v2 sets `h3` at 17/24 semibold; the others step around it. */
 @Composable
 private fun headingStyle(level: Int): TextStyle {
     val (size, line) = when (level) {
-        1 -> 30 to 36
-        2 -> 24 to 32
-        3 -> 20 to 28
-        4 -> 18 to 28
-        5 -> 16 to 24
+        1 -> 20 to 28
+        2 -> 18 to 26
+        3 -> 17 to 24
         else -> 15 to 24
     }
     return TroupeTheme.typography.body.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight.SemiBold)
 }
 
-/**
- * Space between two sibling blocks. Spacing follows what renders in screenshot 06: 16dp by default
- * (Streamdown root `space-y-4`); headings 24dp above and 8dp below; a rule 24dp each side; a code
- * block keeps 16dp margins of its own on top of the gap; a table's `my-1` pulls it to 4dp under
- * a blockquote.
- */
+/** Space between two sibling blocks: v2's 10dp column gap, plus `h3`'s 4dp top margin. */
 internal fun blockGap(previous: MdBlock, next: MdBlock): Dp = when {
-    next is MdHeading -> 24.dp
-    previous is MdHeading -> 8.dp
-    previous is MdThematicBreak || next is MdThematicBreak -> 24.dp
-    previous is MdCodeBlock -> 32.dp
-    next is MdCodeBlock -> 16.dp
-    next is MdTable && previous is MdBlockquote -> 4.dp
-    else -> 16.dp
+    next is MdHeading && previous !is MdHeading -> 14.dp
+    else -> 10.dp
 }
 
 /** A run of blocks. [caret] goes on the last block, [animate] fades new words. */
@@ -186,12 +175,12 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
         }
         is MdList -> MarkdownList(block, caret, animate, prefix)
         is MdBlockquote -> {
-            val bar = colors.border
+            val bar = colors.popoverEdge
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .drawBehind { drawRect(bar, size = Size(4.dp.toPx(), size.height)) }
-                    .padding(start = 20.dp),
+                    .drawBehind { drawRect(bar, size = Size(2.dp.toPx(), size.height)) }
+                    .padding(start = 14.dp),
             ) {
                 CompositionLocalProvider(LocalProseColor provides colors.mutedForeground) {
                     MarkdownBlocks(block.blocks, caret = caret, animate = animate, firstPrefix = prefix)
@@ -206,60 +195,50 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
 }
 
 /**
- * `ul`/`ol` with `list-inside`: the marker sits in the first line's flow, 20dp padding (24dp when
- * nested), `li` `py-1` (Streamdown `MarkdownUl/Ol/Li`).
+ * `ul`/`ol` per v2: a 20dp hanging marker lane in muted, 4dp between items, so wrapped lines align
+ * with the item text rather than the marker.
  */
 @Composable
 private fun MarkdownList(list: MdList, caret: Boolean, animate: Boolean, prefix: AnnotatedString?) {
-    Column(Modifier.fillMaxWidth()) {
+    val colors = TroupeTheme.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (prefix != null) {
             // A list that opens a list item: the outer marker gets its own line.
-            ProseText(ProseString(prefix, emptyList()), proseStyle(), LocalProseColor.current, TroupeTheme.colors)
+            ProseText(ProseString(prefix, emptyList()), proseStyle(), LocalProseColor.current, colors)
         }
         list.items.forEachIndexed { index, item ->
             val marker = AnnotatedString.Builder().apply {
-                if (list.ordered) append("${list.start + index}. ") else append("• ")
                 when (item.task) {
-                    null -> Unit
-                    true -> {
-                        appendInlineContent(INLINE_TASK_DONE, "\u2611")
-                        append(" ")
-                    }
-                    false -> {
-                        appendInlineContent(INLINE_TASK_OPEN, "\u2610")
-                        append(" ")
-                    }
+                    true -> appendInlineContent(INLINE_TASK_DONE, "\u2611")
+                    false -> appendInlineContent(INLINE_TASK_OPEN, "\u2610")
+                    null -> append(listMarker(list, index))
                 }
             }.toAnnotatedString()
             val lastItem = index == list.items.lastIndex
-            Box(Modifier.fillMaxWidth().padding(start = 20.dp, top = 4.dp, bottom = 4.dp)) {
-                if (item.blocks.isEmpty()) {
-                    ProseText(ProseString(marker, emptyList()), proseStyle(), LocalProseColor.current, TroupeTheme.colors)
-                } else {
-                    val first = item.blocks.first()
-                    val inlineMarker = first is MdParagraph || first is MdHeading
-                    if (!inlineMarker) {
-                        Column {
-                            ProseText(ProseString(marker, emptyList()), proseStyle(), LocalProseColor.current, TroupeTheme.colors)
-                            MarkdownBlocks(item.blocks, caret = caret && lastItem, animate = animate, gap = ::listItemGap)
-                        }
-                    } else {
-                        MarkdownBlocks(
-                            item.blocks,
-                            caret = caret && lastItem,
-                            animate = animate,
-                            gap = ::listItemGap,
-                            firstPrefix = marker,
-                        )
-                    }
+            Row(Modifier.fillMaxWidth()) {
+                Box(Modifier.widthIn(min = ListMarkerLane).padding(end = 4.dp)) {
+                    ProseText(ProseString(marker, emptyList()), proseStyle(), colors.mutedForeground, colors, softWrap = false)
                 }
+                MarkdownBlocks(
+                    item.blocks,
+                    caret = caret && lastItem,
+                    animate = animate,
+                    gap = ::listItemGap,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
 }
 
+/** The marker lane with its 4dp gap: v2's `padding-left: 20px`; "10." widens it. */
+private val ListMarkerLane = 16.dp
+
+/** "•" for a bullet, "3." for the fourth item of a list starting at 0. */
+internal fun listMarker(list: MdList, index: Int): String = if (list.ordered) "${list.start + index}." else "•"
+
 /** Blocks inside one list item: a nested list follows its line directly; other blocks keep 8dp. */
-private fun listItemGap(previous: MdBlock, next: MdBlock): Dp = if (next is MdList) 0.dp else 8.dp
+private fun listItemGap(previous: MdBlock, next: MdBlock): Dp = if (next is MdList) 4.dp else 8.dp
 
 /** A lone image paragraph: the image slot, tappable to the viewer. */
 @Composable

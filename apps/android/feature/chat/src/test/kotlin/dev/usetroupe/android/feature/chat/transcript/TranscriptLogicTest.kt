@@ -4,9 +4,7 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MdBlockquote
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdCodeBlock
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdHeading
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdParagraph
-import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdText
-import dev.usetroupe.android.feature.chat.transcript.markdown.MdThematicBreak
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableLayout
 import dev.usetroupe.android.feature.chat.transcript.markdown.WordFade
 import dev.usetroupe.android.feature.chat.transcript.markdown.blockGap
@@ -144,18 +142,16 @@ class TranscriptLogicTest {
     }
 
     @Test
-    fun blockGapsFollowScreenshot06() {
+    fun blockGapsFollowMockupV2() {
         val p = MdParagraph(listOf(MdText("a")))
-        val h = MdHeading(2, listOf(MdText("h")), "h")
+        val h = MdHeading(3, listOf(MdText("h")), "h")
         val code = MdCodeBlock("ts", "x", closed = true)
         val quote = MdBlockquote(listOf(p))
-        val table = MdTable(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-        assertEquals(16.dp, blockGap(p, p))
-        assertEquals(24.dp, blockGap(p, h))
-        assertEquals(8.dp, blockGap(h, p))
-        assertEquals(24.dp, blockGap(p, MdThematicBreak))
-        assertEquals(32.dp, blockGap(code, quote))
-        assertEquals(4.dp, blockGap(quote, table))
+        assertEquals(10.dp, blockGap(p, p))
+        assertEquals(14.dp, blockGap(p, h))
+        assertEquals(10.dp, blockGap(h, p))
+        assertEquals(10.dp, blockGap(h, h))
+        assertEquals(10.dp, blockGap(code, quote))
     }
 
     @Test
