@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, classify};
-use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
 
 fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
@@ -304,6 +304,11 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
     out
 }
 
+/// A line of a turn that a press unfolds: its height, its font and its leading font.
+pub(super) fn line_size(phone: bool) -> (f32, rune::TextStyle, rune::TextStyle) {
+    if phone { (crate::pointer::TOUCH_TARGET, TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (28.0, TEXT_XS, TEXT_XS_MEDIUM) }
+}
+
 /// `TurnActivity`: the chevron and "Worked for 12s" (or "Working…", or the live compaction or
 /// retry line), and when open, the turn's steps: thought groups and tool call cards, narration
 /// as prose. The reader can fold it while it runs; a press glides it open or shut.
@@ -324,30 +329,38 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         None => a.duration_ms.map_or_else(|| "Worked".to_owned(), |ms| format!("Worked for {}", duration(ms))),
     };
     let ink = if a.attention && !a.active { c.destructive } else { c.muted_foreground };
+    let (height, font, strong) = line_size(ctx.phone);
     let mut header = row()
         .key(format!("activity-toggle-{key}"))
         .role("button")
         .label(label.clone())
         .w_full()
-        .min_h(28.0)
+        .min_h(height)
         .gap(6.0)
         .items_center()
         .child(turn::chevron(open, 13.0, ink).key(format!("activity-chevron-{key}")))
-        .child(super::thought::thinking_status(t, &label, a.active, TEXT_XS_MEDIUM, ink));
+        .child(super::thought::thinking_status(t, &label, a.active, strong, ink));
     let tools = ctx.tools(s);
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
-        header = header.child(super::diff::stat(t, added, removed, false, TEXT_XS));
+        header = header.child(super::diff::stat(t, added, removed, false, font));
     }
     if a.attention && !a.active {
-        header = header.child(text("· needs attention").font(TEXT_XS).color(ink));
+        header = header.child(text("· needs attention").font(font).color(ink));
     }
     let (reader_mut, row_key, toggled) = (ctx.lenses.reader_mut, key.to_owned(), a.clone());
     let header = header.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader_mut(s).toggle(&row_key, &toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
-    let mut frame = col().w_full().my(4.0).min_w(0.0).child(header);
+    // The phone's taller header reaches into the space around it, so a folded turn stays as long
+    // as on the desktop; open, its last line needs that space.
+    let (above, below) = match (ctx.phone, open) {
+        (false, _) => (4.0, 4.0),
+        (true, false) => (-4.0, -4.0),
+        (true, true) => (-4.0, 0.0),
+    };
+    let mut frame = col().w_full().mt(above).mb(below).min_w(0.0).child(header);
     if open {
         let units = units(&a.items, |n| is_dispatch(tools, n), |calls| ctx.past(s).lists(calls));
         let body = col()
@@ -356,7 +369,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
             .min_w(0.0)
             .pl(16.0)
             .pb(4.0)
-            .gap(4.0)
+            .gap(if ctx.phone { 0.0 } else { 4.0 })
             .transition(turn::fold_body(still))
             .children(steps(ctx, s, key, a, units, still));
         frame = frame.child(body);
@@ -473,6 +486,8 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Sl
                 let id = ctx.tools(s).get(calls[0]).map_or("", |t| tool_id(t));
                 reveal(id, super::past_agents::group(ctx, s, id, &calls, a.parent_turn))
             }
+            // The phone's lines stand apart by their own height; narration has none to spare.
+            Slot::Step(item) if ctx.phone => step(ctx, s, item, a.active, false).py(2.0),
             Slot::Step(item) => step(ctx, s, item, a.active, false),
         });
     }
@@ -484,16 +499,17 @@ fn show_earlier<S: 'static>(ctx: &Ctx<S>, key: &str, hidden: usize) -> El {
     let c = &ctx.t.colors;
     let label = turn::show_earlier_label(hidden);
     let (reader, turn_key) = (ctx.lenses.reader_mut, key.to_owned());
+    let (height, font, _) = line_size(ctx.phone);
     row()
         .key(format!("activity-earlier-{key}"))
         .role("button")
         .label(label.clone())
         .w_full()
-        .min_h(28.0)
+        .min_h(height)
         .items_center()
         .focusable(true)
         .hover_group()
-        .child(text(label).font(TEXT_XS).color(c.muted_foreground).group_color(c.foreground).single_line())
+        .child(text(label).font(font).color(c.muted_foreground).group_color(c.foreground).single_line())
         .on_press(move |s: &mut S| reader(s).show_earlier(&turn_key))
 }
 
@@ -515,7 +531,7 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
     let key = &format!("run-{}", calls.first().map_or("", |t| tool_id(t)));
     let open = (ctx.lenses.reader)(s).is_tool_open(key);
     let ink = if failed { c.destructive } else { c.muted_foreground };
-    let line = Fold { key, label, ink, open, live, stat: (added, removed), touch: false };
+    let line = Fold { key, label, ink, open, live, stat: (added, removed) };
     fold(ctx, line, || {
         let still = crate::base::shimmer_text::reduced_motion();
         // `RowReveal` around each member: one that arrived live rises in.
@@ -540,15 +556,13 @@ pub(super) struct Fold<'a> {
     pub live: bool,
     /// The summed `+N −M`, shown when either counts.
     pub stat: (usize, usize),
-    /// A 44-point line at the phone's text size.
-    pub touch: bool,
 }
 
 /// The rollup: its chevron, label and diff stat in one button, with `members` under it while open.
 pub(super) fn fold<S: 'static>(ctx: &Ctx<S>, line: Fold<'_>, members: impl FnOnce() -> Vec<El>) -> El {
     let t = ctx.t;
-    let Fold { key, label, ink, open, live, stat: (added, removed), touch } = line;
-    let (font, height) = if touch { (TEXT_TOUCH, 44.0) } else { (TEXT_XS, 28.0) };
+    let Fold { key, label, ink, open, live, stat: (added, removed) } = line;
+    let (height, font, _) = line_size(ctx.phone);
     let mut trigger = row()
         .key(format!("{key}-toggle"))
         .role("button")

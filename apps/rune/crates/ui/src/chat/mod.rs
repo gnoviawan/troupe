@@ -87,6 +87,8 @@ mod older_status_tests;
 #[cfg(test)]
 mod past_agents_tests;
 #[cfg(test)]
+mod phone_lines_tests;
+#[cfg(test)]
 mod prompt_card_tests;
 #[cfg(test)]
 mod row_cache_tests;

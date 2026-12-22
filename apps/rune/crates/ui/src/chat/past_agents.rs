@@ -18,12 +18,11 @@ use rune::{El, row, text};
 use super::agents_tray::{self, Nest, TrayRow, nest};
 use super::agents_tray_parts::{ROW_HOVER, ROW_PRESS, glyph, named, nest_words};
 use super::agents_tray_view::status_word;
-use super::rows::{Fold, fold, is_dispatch};
+use super::rows::{Fold, fold, is_dispatch, line_size};
 use super::subagents::{ParentTurn, Status, duration_ms, now_ms, parent_id, status, title, tool_id};
 use super::subagent_update::opens;
 use super::tool_results::subagent_dispatch_id;
 use super::{Ctx, background, tool_call};
-use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// How far one level of nesting steps in.
 const INDENT: f32 = 16.0;
@@ -83,7 +82,6 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, calls: &[usize], 
         open: (ctx.lenses.reader)(s).is_tool_open(key),
         live: false,
         stat: (added, removed),
-        touch: ctx.phone,
     };
     fold(ctx, line, || {
         let runs: Vec<String> = agents.iter().map(|r| tool_id(r.tool)).collect();
@@ -96,7 +94,7 @@ fn agent_row<S: 'static>(ctx: &Ctx<S>, s: &S, agent: &TrayRow<'_>, runs: &[Strin
     let t = ctx.t;
     let c = &t.colors;
     let (id, name) = (tool_id(agent.tool), title(agent.tool));
-    let (height, font, strong) = if ctx.phone { (44.0, TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (28.0, TEXT_XS, TEXT_XS_MEDIUM) };
+    let (height, font, strong) = line_size(ctx.phone);
     let key = format!("past-agent-{id}");
     let mut line = row()
         .key(key.clone())

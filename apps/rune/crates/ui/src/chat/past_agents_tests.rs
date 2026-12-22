@@ -11,20 +11,20 @@ use crate::markdown::Hooks;
 
 type Object = model::acp::types::Object;
 
-fn desktop(s: &S, _cx: &mut Cx<S>) -> El {
+pub(super) fn desktop(s: &S, _cx: &mut Cx<S>) -> El {
     transcript_on(theme::tokens("termul", true), s, "c1", lenses(), Hooks::default(), false)
 }
 
-fn phone(s: &S, _cx: &mut Cx<S>) -> El {
+pub(super) fn phone(s: &S, _cx: &mut Cx<S>) -> El {
     transcript_on(theme::tokens("termul", true), s, "c1", lenses(), Hooks::default(), true)
 }
 
-fn message(id: &str, role: &str, seq: f64) -> Value {
+pub(super) fn message(id: &str, role: &str, seq: f64) -> Value {
     json!({ "id": id, "role": role, "streaming": false, "timestamp": seq * 1000.0, "seq": seq, "blocks": [{ "type": "text", "text": id }] })
 }
 
 /// A turn that made `tools` and ended without a reply, so its steps show; `later` is what follows.
-fn chat(tools: Vec<Object>, later: Vec<Value>) -> S {
+pub(super) fn chat(tools: Vec<Object>, later: Vec<Value>) -> S {
     let mut s = S::default();
     let session = json!({ "id": "c1", "agentId": "agent-1", "cwd": "/w", "status": "active", "activeTurn": false });
     s.acp.sessions.insert("c1".into(), serde_json::from_value(session).unwrap());
@@ -43,7 +43,7 @@ fn run(s: S) -> Runtime<S> {
     run_as(s, desktop, 800.0)
 }
 
-fn run_as(s: S, view: fn(&S, &mut Cx<S>) -> El, width: f32) -> Runtime<S> {
+pub(super) fn run_as(s: S, view: fn(&S, &mut Cx<S>) -> El, width: f32) -> Runtime<S> {
     let mut rt = Runtime::new(s, view, (width, 900.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
@@ -55,15 +55,15 @@ fn settle(rt: &mut Runtime<S>) {
     }
 }
 
-fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+pub(super) fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
-fn at(rt: &Runtime<S>, key: &str) -> rune::ElementInfo {
+pub(super) fn at(rt: &Runtime<S>, key: &str) -> rune::ElementInfo {
     find(rt, key).unwrap_or_else(|| panic!("no {key}"))
 }
 
-fn press(rt: &mut Runtime<S>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<S>, key: &str) {
     let [x, y, w, h] = at(rt, key).rect;
     rt.pointer_down(x + w / 2.0, y + h / 2.0);
     rt.pointer_up(x + w / 2.0, y + h / 2.0);
