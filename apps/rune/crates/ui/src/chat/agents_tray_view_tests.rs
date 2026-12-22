@@ -530,3 +530,31 @@ fn the_header_rows_and_stop_show_the_hand_and_a_stopping_one_the_arrow() {
     let mut rt = running_chat_stopping(true, true);
     assert_eq!(cursor_over(&mut rt, "agents-tray-stop-a"), rune::Cursor::Default, "a stop already on its way is disabled");
 }
+
+#[test]
+fn return_opens_the_tray_its_rows_and_its_commands_as_space_does() {
+    let commands = json!([{ "toolCallId": "k1", "title": "Dev", "command": "bun dev", "startedAtMs": 0, "state": "running" }]);
+    let focus_and = |rt: &mut Runtime<S>, key: &str, press: rune::Key| {
+        for _ in 0..40 {
+            rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+            settle(rt);
+            if find(rt, key).is_some_and(|e| e.focused) {
+                rt.key(rune::KeyEvent { key: press.clone(), mods: rune::Mods::default() });
+                settle(rt);
+                return;
+            }
+        }
+        panic!("Tab never reaches {key}: {:?}", rt.elements().into_iter().filter(|e| e.focusable).map(|e| e.key).collect::<Vec<_>>());
+    };
+    for press in [rune::Key::Enter, rune::Key::Text(" ".into())] {
+        let s = S { acp: acp_with(vec![dispatch("a", 2.0, json!({}))], commands.clone(), true), ..S::default() };
+        let mut rt = Runtime::new(s, view_fn, (816.0, 700.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        focus_and(&mut rt, "agents-tray-c1-toggle", press.clone());
+        assert!(rt.state.open, "{press:?} opens the tray");
+        focus_and(&mut rt, "subagent-row-a", press.clone());
+        assert_eq!(rt.state.opened, ["a"], "{press:?} opens the agent");
+        focus_and(&mut rt, "agents-tray-command-k1", press.clone());
+        assert_eq!(rt.state.revealed, ["k1"], "{press:?} shows the command");
+    }
+}

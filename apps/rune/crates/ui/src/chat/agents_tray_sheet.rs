@@ -59,7 +59,7 @@ fn detail_text(t: &Tokens, key: String, word: Option<(&'static str, rune::Color)
 
 /// One row of a card: the open button over its words, then whatever sits beside it (Stop).
 fn card_row(key: String, label: String, guides: Vec<El>, open: El, side: Option<El>) -> El {
-    row().key(format!("{key}-item")).w_full().min_w(0.0).gap(12.0).items_center().pr(8.0).children(guides).child(open.key(key).role("button").label(label)).children(side)
+    row().key(format!("{key}-item")).w_full().min_w(0.0).gap(12.0).items_center().pr(8.0).children(guides).child(open.key(key).role("button").label(label).press_on_return()).children(side)
 }
 
 fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &TrayRow<'_>, lenses: Lenses<S>, actions: &Actions<S>) -> El {

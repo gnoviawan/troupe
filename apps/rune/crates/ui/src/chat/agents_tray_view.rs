@@ -144,7 +144,7 @@ fn stop_slot() -> El {
 fn tray_row(t: &Tokens, key: String, label: String, selected: bool, guides: Vec<El>, open: El, stop: Option<El>) -> El {
     let c = &t.colors;
     // The wash under the pointer is the whole row's; a press lands on the open part, which is the button.
-    let open = open.key(key.clone()).role("button").label(label).press(c.foreground.alpha(ROW_PRESS));
+    let open = open.key(key.clone()).role("button").label(label).press_on_return().press(c.foreground.alpha(ROW_PRESS));
     let mut outer = row().key(format!("{key}-item")).w_full().min_w(0.0).items_center().pr(4.0).radius(8.0).children(guides).child(open);
     outer = if selected { outer.fill(c.foreground.alpha(0.10)) } else { outer.hover(c.foreground.alpha(ROW_HOVER)) };
     outer.child(stop.unwrap_or_else(stop_slot))
@@ -373,7 +373,7 @@ fn strip<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Len
     let toggle = row().size(24.0, 24.0).center().radius(6.0).child(chevron(expanded, c.muted_foreground, spec.still));
     strip = strip.child(toggle);
     let (act, open) = (actions.toggle.clone(), spec.open);
-    strip.on_press(move |s: &mut S, tx: &mut Tx| act(s, tx, !open))
+    strip.press_on_return().on_press(move |s: &mut S, tx: &mut Tx| act(s, tx, !open))
 }
 
 /// The tray in its 38-point slot, or None while the chat has no subagent and no command. The
