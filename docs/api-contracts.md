@@ -1133,8 +1133,8 @@ A signed full-control device whose approving is off keeps write access, but the 
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` | every other edit |
-| `devices.forget` | a removed or rejected device whose approving is explicitly off | every other removed or rejected device |
 | `connect.link`, `POST /connect/link` | always | `connect.unlink`, `connect.settings` |
+| `devices.forget` | a removed or rejected device whose approving is explicitly off | every other removed or rejected device |
 | `POST /host/troupe-mcp/settings` | `allowApprovals` turned on; `enabled` turned on while `allowApprovals` is saved on | turning either off, `port` |
 | `POST /host/browser-policy/*`, `POST /host/comu/policy/*` | `add_origin`, `add_preapproval`, `add_app`; `set_ask_before_*` with `enabled: false`; Computer Use `set_enabled` with `enabled: true` | every other operation |
 | `POST /api/automations/{id}/approve`, `POST /api/automation-runs/{run_id}/approval` | always | the other automation routes |
