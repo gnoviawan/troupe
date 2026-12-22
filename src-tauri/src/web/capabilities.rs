@@ -581,6 +581,8 @@ pub fn terminal_request_is_view(request_type: &str) -> bool {
 }
 
 #[cfg(test)]
+mod peer_props_tests;
+#[cfg(test)]
 mod tests;
 
 /// Classify forwarded loopback traffic conservatively without trusting a claimed IP.
