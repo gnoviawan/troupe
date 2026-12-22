@@ -24,7 +24,7 @@ import {
 } from '@/lib/telemetry-api'
 import { cn } from '@/lib/utils'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
-import { useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
+import { type NoticePress, useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
 import { PRIVACY_COPY as C, PRIVACY_PAGE_ID } from './privacy-copy'
 
 function useWritesAdmitted(): boolean {
@@ -79,63 +79,72 @@ export function PrivacyNoticeCard(): null {
   return null
 }
 
+async function saveNotice(change: TelemetryConsentChange): Promise<boolean> {
+  const result = await useTelemetryConsentStore.getState().change(change)
+  if (!result.success) {
+    log('warn', `notice not recorded (${result.code})`)
+    return false
+  }
+  unsavedOnboardingAnswers.clear()
+  log('info', `notice recorded${change.usage ? ' with usage' : ''}`)
+  return true
+}
+
+/** Saves the usage answer alone: the press answers nothing about error reports. */
+function saveUsagePress(usage: boolean): void {
+  const press: NoticePress = { usage, failed: false }
+  useTelemetryConsentStore.setState({ noticePress: press })
+  void saveNotice({ noticed: true, usage: answered(usage) }).then((saved) => {
+    if (useTelemetryConsentStore.getState().noticePress !== press) return
+    useTelemetryConsentStore.setState({ noticePress: saved ? null : { usage, failed: true } })
+  })
+}
+
 function PrivacyNotice(): React.JSX.Element {
   const view = useTelemetryConsentStore((s) => s.view)
   const noticedNow = view !== null && view.noticed_at_ms !== null
   const [seed] = useState(() => unsavedOnboardingAnswers.read())
   const seedPendingNow = seed !== null && !noticedNow
-  const [saving, setSaving] = useState<PrivacyAnswers | null>(null)
-  const answers =
-    saving ?? (seedPendingNow ? seed : view ? recordedAnswers(view) : DEFAULT_PRIVACY_ANSWERS)
-  const [error, setError] = useState<string | null>(null)
+  const press = useTelemetryConsentStore((s) => s.noticePress)
+  const known = seedPendingNow ? seed : view ? recordedAnswers(view) : DEFAULT_PRIVACY_ANSWERS
+  const answers = press && !press.failed ? { ...known, usage: press.usage } : known
+  const [recordFailed, setRecordFailed] = useState(false)
   const latest = useRef(answers)
   latest.current = answers
   const seedPending = useRef(seedPendingNow)
   seedPending.current = seedPendingNow
   const noticed = useRef(noticedNow)
   noticed.current = noticedNow
-  const latestRequest = useRef(0)
   const ref = useRef<HTMLElement>(null)
   const isMobileShell = useMobileWebShell()
   useNativeWebviewOcclusion(true, 'docked')
 
-  const record = useCallback((next: PrivacyAnswers, usageChanged = false) => {
-    const change: TelemetryConsentChange = seedPending.current
-      ? answersChange(next)
-      : usageChanged
-        ? { noticed: true, usage: answered(next.usage) }
-        : { noticed: true }
-    const request = ++latestRequest.current
-    setError(null)
-    void useTelemetryConsentStore
-      .getState()
-      .change(change)
-      .then((result) => {
-        if (request === latestRequest.current) setSaving(null)
-        if (result.success) {
-          unsavedOnboardingAnswers.clear()
-          log('info', `notice recorded${usageChanged ? ' with usage' : ''}`)
-          return
-        }
-        log('warn', `notice not recorded (${result.code})`)
-        setError(C['error.save'])
-      })
+  const record = useCallback((next: PrivacyAnswers) => {
+    setRecordFailed(false)
+    void saveNotice(seedPending.current ? answersChange(next) : { noticed: true }).then((saved) => {
+      if (!saved) setRecordFailed(true)
+    })
   }, [])
 
   useEffect(() => {
     let seenMs = 0
     const timer = window.setInterval(() => {
       seenMs = isFrontToastOnScreen(ref.current) ? seenMs + SEEN_TICK_MS : 0
-      if (!noticed.current && seenMs < NOTICE_SEEN_AFTER_MS) return
+      const pressed = useTelemetryConsentStore.getState().noticePress !== null
+      if (!noticed.current && !pressed && seenMs < NOTICE_SEEN_AFTER_MS) return
       window.clearInterval(timer)
-      if (!noticed.current) record(latest.current)
+      if (!noticed.current && !pressed) record(latest.current)
     }, SEEN_TICK_MS)
     return () => window.clearInterval(timer)
   }, [record])
 
   const close = (reason: string): void => {
-    if (!noticedNow) record(answers)
-    log('info', `${reason}: usage=${answers.usage ? 'on' : 'off'}`)
+    if (!noticedNow) {
+      if (press) saveUsagePress(press.usage)
+      else record(answers)
+    }
+    const usage = !noticedNow && press ? press.usage : answers.usage
+    log('info', `${reason}: usage=${usage ? 'on' : 'off'}`)
     toast.dismiss(PRIVACY_NOTICE_TOAST_ID)
   }
 
@@ -160,16 +169,12 @@ function PrivacyNotice(): React.JSX.Element {
           id="privacy-notice-usage"
           size={isMobileShell ? 'ios' : 'sm'}
           checked={answers.usage}
-          onCheckedChange={(usage) => {
-            const next = { ...answers, usage }
-            setSaving(next)
-            record(next, true)
-          }}
+          onCheckedChange={saveUsagePress}
         />
       </div>
-      {error && (
+      {(recordFailed || press?.failed) && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {C['error.save']}
         </p>
       )}
       <div className="flex items-center justify-between gap-3">

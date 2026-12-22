@@ -3,8 +3,16 @@ import type { TelemetryConsentChange, TelemetryView } from '@shared/types/teleme
 import { create } from 'zustand'
 import { telemetryApi } from '@/lib/telemetry-api'
 
+/** The last press of the notice's usage switch, until its save succeeds. */
+export interface NoticePress {
+  usage: boolean
+  failed: boolean
+}
+
 interface TelemetryConsentStore {
   view: TelemetryView | null
+  /** Kept here because the notice unmounts while the connection is down. */
+  noticePress: NoticePress | null
   load(): Promise<IpcResult<TelemetryView>>
   change(change: TelemetryConsentChange): Promise<IpcResult<TelemetryView>>
 }
@@ -42,6 +50,7 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set) => {
   }
   return {
     view: null,
+    noticePress: null,
     load: () => oneAtATime(() => telemetryApi.get()),
     change: (change) => oneAtATime(() => telemetryApi.set(change))
   }
