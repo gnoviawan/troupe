@@ -14,6 +14,8 @@ use super::Editors;
 /// One file's property editor.
 #[derive(Default)]
 pub struct File {
+    /// The rows show. A file opens folded.
+    pub open: bool,
     pub adding: bool,
     pub key: TextEdit,
     pub error: Option<String>,
@@ -504,6 +506,18 @@ fn serialize(entries: &[Entry]) -> String {
     body
 }
 
+/// The folded header's line: the values of `status`, `type` and `created` that are set.
+#[must_use]
+pub fn summary(entries: &[Entry]) -> String {
+    let value = |key: &str| {
+        entries.iter().find(|e| e.key == key).and_then(|e| match &e.value {
+            Value::Scalar { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+            _ => None,
+        })
+    };
+    ["status", "type", "created"].into_iter().filter_map(value).collect::<Vec<_>>().join(" · ")
+}
+
 impl Editors {
     /// Refresh the property fields of `path` from its buffer.
     pub fn sync_frontmatter_path(&mut self, path: &str) {
@@ -606,6 +620,13 @@ impl Editors {
             changed = true;
         }
         changed
+    }
+
+    /// Shows or folds the rows of `path`.
+    pub fn toggle_frontmatter(&mut self, path: &str) {
+        let file = self.fm.entry(path.to_owned()).or_default();
+        file.open = !file.open;
+        log::info!("[editor] front matter properties {}", if file.open { "opened" } else { "folded" });
     }
 
     pub fn start_add(&mut self, path: &str) {

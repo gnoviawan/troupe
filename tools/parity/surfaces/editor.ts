@@ -50,7 +50,10 @@ export const EDITOR: Surface[] = [
     area: 'editor',
     title: 'Markdown editor',
     source: { journey: 'starter' },
-    steps: OPEN_GUIDE
+    steps: [
+      ...OPEN_GUIDE,
+      step('d-full', [click(label('Full width')), wait(400)], see('Alpha guide'))
+    ]
   },
   {
     id: 'editor.frontmatter',
@@ -60,7 +63,12 @@ export const EDITOR: Surface[] = [
     steps: [
       DASHBOARD,
       step('b-tree', [openExplorer, click(txt('docs'))], see('meta.md')),
-      step('c-open', [click(txt('meta.md'))], see('Properties', 'title', 'status', 'Add property')),
+      step('c-open', [click(txt('meta.md'))], [...see('Properties'), gone('Add property')]),
+      step(
+        'c-unfold',
+        [click(txt('Properties')), wait(400)],
+        see('title', 'status', 'Add property')
+      ),
       step(
         'd-empty',
         [click(label('Add property')), click(label('Add'))],

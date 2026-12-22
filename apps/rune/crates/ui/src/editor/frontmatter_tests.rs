@@ -35,6 +35,13 @@ fn tap(rt: &mut Runtime<Editors>, key: &str) {
     rt.frame(0.032);
 }
 
+/// [`open`], with the properties unfolded.
+fn open_rows(disk: &str) -> Runtime<Editors> {
+    let mut rt = open(disk);
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    rt
+}
+
 fn shows(rt: &Runtime<Editors>, text: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(text))
 }
@@ -54,9 +61,31 @@ fn parse_keeps_scalars_lists_and_nested_values() {
 }
 
 #[test]
+fn the_panel_opens_folded_and_its_header_says_what_the_file_is() {
+    let mut rt = open("---\n# note\ntitle: Doc\ncreated: 2026-12-22\nstatus: draft\ntype: ''\n---\n\n# Meta\n");
+    let row = "fm-row-/p/docs/meta.md-title";
+    assert!(shows(&rt, "Properties"));
+    assert!(shows(&rt, "4"), "a comment is not a property");
+    assert!(shows(&rt, "draft · 2026-12-22"), "status, type, created, without the empty one");
+    assert!(rt.find(row).is_none());
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    assert!(rt.find(row).is_some());
+    assert!(!shows(&rt, "draft · 2026-12-22"), "the rows say it now");
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    assert!(!rt.state.fm["/p/docs/meta.md"].open);
+}
+
+#[test]
+fn a_nested_value_shows_a_line_for_each_of_its_keys() {
+    let rt = open_rows("---\nlinks:\n  pr: 3306\n  spec: docs/a.md\n---\n");
+    assert!(shows(&rt, "pr: 3306"));
+    assert!(shows(&rt, "spec: docs/a.md"));
+}
+
+#[test]
 fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
     let path = "/p/docs/meta.md";
-    let mut rt = open(DOC);
+    let mut rt = open_rows(DOC);
     assert!(shows(&rt, "Properties"));
     assert!(shows(&rt, "Doc"));
     tap(&mut rt, &format!("fm-add-{path}"));
@@ -269,7 +298,7 @@ fn a_key_with_a_space_or_a_colon_stays_a_property() {
     }
     let quoted = frontmatter::parse("---\n'my key': hi\n---\n");
     assert!(quoted.iter().any(|e| e.key == "my key" && matches!(e.value, Value::Scalar { ref text, .. } if text == "hi")));
-    let mut rt = open(DOC);
+    let mut rt = open_rows(DOC);
     tap(&mut rt, &format!("fm-add-{path}"));
     rt.update(|e, _| {
         e.fm.get_mut(path).expect("file").key = rune::TextEdit::new("my key");

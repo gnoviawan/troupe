@@ -12,6 +12,7 @@ import {
   type FrontmatterMap,
   splitFrontmatter
 } from '@/lib/markdown-frontmatter'
+import { useMarkdownFullWidth } from '@/stores/app-settings-store'
 import { EditorTocLayout } from './EditorTocLayout'
 import { TocPanel } from './TocPanel'
 import '@blocknote/react/style.css'
@@ -157,6 +158,7 @@ export function MarkdownEditor({
   }, [])
 
   const isDark = useIsDark()
+  const fullWidth = useMarkdownFullWidth()
   // Callback ref: the outline observes the scroll root once it mounts.
   const [blockNoteContainer, setBlockNoteContainer] = useState<HTMLDivElement | null>(null)
 
@@ -200,6 +202,7 @@ export function MarkdownEditor({
     >
       <div
         ref={setBlockNoteContainer}
+        data-full-width={fullWidth || undefined}
         className="markdown-editor flex h-full min-w-0 flex-1 flex-col overflow-auto"
       >
         <div className="markdown-editor-document flex min-h-full w-full flex-col">

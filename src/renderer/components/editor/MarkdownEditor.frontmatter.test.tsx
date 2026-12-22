@@ -1,7 +1,8 @@
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBlockNote } from '@/hooks/use-blocknote'
 import { flushEditorContent } from '@/lib/editor-content-flush'
+import { useAppSettingsStore } from '@/stores/app-settings-store'
 import { MarkdownEditor } from './MarkdownEditor'
 
 vi.mock('@blocknote/react', () => ({
@@ -39,6 +40,11 @@ status: draft
 
 Body text.
 `
+
+/** Opens the Properties rows, which start folded. */
+function unfold(): void {
+  fireEvent.click(screen.getByText('Properties'))
+}
 
 describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
   let capturedOptions: BlockNoteOptions
@@ -81,6 +87,18 @@ describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
     expect(documentShell?.classList.contains('flex')).toBe(true)
     expect(documentShell?.classList.contains('flex-col')).toBe(true)
     expect(documentShell?.contains(getByLabelText('Properties'))).toBe(true)
+  })
+
+  it('marks the document full width while the setting is on', () => {
+    const { getByTestId } = render(
+      <MarkdownEditor filePath="/docs/spec.md" content={FM_CONTENT} isVisible onChange={vi.fn()} />
+    )
+    const root = getByTestId('blocknote-view').closest('.markdown-editor')
+    expect(root?.hasAttribute('data-full-width')).toBe(false)
+
+    act(() => useAppSettingsStore.getState().updateSetting('markdownFullWidth', true))
+    expect(root?.hasAttribute('data-full-width')).toBe(true)
+    act(() => useAppSettingsStore.getState().updateSetting('markdownFullWidth', false))
   })
 
   it('passes body-only into useBlockNote and rejoins FM on body onChange', () => {
@@ -133,6 +151,7 @@ describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
       />
     )
 
+    unfold()
     const wrapper = getByLabelText('title').closest('[aria-disabled]')
     expect(wrapper).toBeTruthy()
     expect(wrapper?.getAttribute('aria-disabled')).toBe('true')
@@ -157,6 +176,7 @@ describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
       <MarkdownEditor filePath="/docs/spec.md" content={FM_CONTENT} isVisible onChange={vi.fn()} />
     )
 
+    unfold()
     expect(getByLabelText('title').closest('[inert]')).toBeNull()
     expect(getByLabelText('title').closest('[aria-disabled]')).toBeNull()
   })
@@ -167,6 +187,7 @@ describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
       <MarkdownEditor filePath="/docs/spec.md" content={FM_CONTENT} isVisible onChange={onChange} />
     )
 
+    unfold()
     const titleInput = getByLabelText('title')
     await act(async () => {
       titleInput.focus()

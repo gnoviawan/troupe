@@ -1,22 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import {
-  Calendar,
-  CircleDot,
-  type FileText,
-  FolderOpen,
-  GitCommitHorizontal,
-  Hash,
-  List,
-  Plus,
-  RefreshCw,
-  Tag,
-  Trash2,
-  Type,
-  X
-} from '@/components/icons'
-import { Badge } from '@/components/ui/badge'
+import { ChevronRight, Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { Input } from '@/components/ui/input'
+import { FOCUS_RING_CLASS } from '@/components/ui/panel-styles'
 import {
   type FrontmatterMap,
   type FrontmatterValue,
@@ -31,18 +18,42 @@ interface FrontmatterPropertiesProps {
   onChange: (next: FrontmatterMap) => void
 }
 
-const KEY_ICONS: Record<string, typeof FileText> = {
-  title: Type,
-  type: Tag,
-  created: Calendar,
-  status: CircleDot,
-  context: FolderOpen,
-  baseline_commit: GitCommitHorizontal,
-  review_loop_iteration: RefreshCw
+/** The folded header's line: the values of `status`, `type` and `created` that are set. */
+function summarize(data: FrontmatterMap): string {
+  return ['status', 'type', 'created']
+    .map((key) => {
+      const value = Object.hasOwn(data, key) ? data[key] : null
+      if (value === null || Array.isArray(value) || isFrontmatterNested(value)) return ''
+      return formatFrontmatterValue(value).trim()
+    })
+    .filter(Boolean)
+    .join(' · ')
 }
 
-function iconForKey(key: string): typeof FileText {
-  return KEY_ICONS[key] ?? Hash
+interface RemoveButtonProps {
+  label: string
+  onClick: () => void
+  className?: string
+}
+
+/** A row's or a chip's remove button. With a mouse it shows on hover or focus. */
+function RemoveButton({ label, onClick, className }: RemoveButtonProps): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        'flex size-5 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground transition-[opacity,background-color] duration-150 ease-out hover:bg-foreground/[0.06]',
+        'opacity-0 focus-visible:opacity-100 pointer-coarse:w-7 pointer-coarse:opacity-100',
+        FOCUS_RING_CLASS,
+        className
+      )}
+    >
+      <X className="size-3" aria-hidden="true" />
+    </button>
+  )
 }
 
 export function FrontmatterProperties({
@@ -53,6 +64,7 @@ export function FrontmatterProperties({
   const dataRef = useRef(data)
   dataRef.current = data
 
+  const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const [draftKey, setDraftKey] = useState('')
   const [draftError, setDraftError] = useState<string | null>(null)
@@ -135,73 +147,90 @@ export function FrontmatterProperties({
     [draftScalars, updateKey]
   )
 
-  return (
-    <section className="frontmatter-properties border-b border-border/70" aria-label="Properties">
-      <div className="frontmatter-properties-inner py-5">
-        <div className="label-section mb-2.5 text-muted-foreground">Properties</div>
+  const summary = open ? '' : summarize(data)
 
-        <div className="frontmatter-properties-grid flex flex-col gap-1">
+  return (
+    <section className="frontmatter-properties" aria-label="Properties">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((shown) => !shown)}
+        className={cn(
+          'flex h-9 w-full items-center gap-2 rounded-lg bg-foreground/[0.03] px-3 text-left text-xs text-muted-foreground transition-colors duration-150 ease-out hover:bg-foreground/[0.06] pointer-coarse:h-11 pointer-coarse:text-[15px]',
+          FOCUS_RING_CLASS
+        )}
+      >
+        <ChevronRight
+          size={12}
+          aria-hidden="true"
+          className={cn(
+            'shrink-0 transition-transform duration-[250ms] ease-out motion-reduce:transition-none',
+            open && 'rotate-90'
+          )}
+        />
+        <span className="font-medium text-foreground">Properties</span>
+        <span className="tabular-nums">{entries.length}</span>
+        {summary && <span className="ml-auto min-w-0 truncate">{summary}</span>}
+      </button>
+
+      <CollapseExpandMotion open={open} motion="chat" clipOnlyWhileMoving>
+        <div className="px-1 pt-2">
           {entries.map(([key, value]) => {
-            const Icon = iconForKey(key)
             const fieldId = `${baseId}-${key}`
             const labelId = `${fieldId}-label`
             return (
-              <div key={key} className="group flex min-w-0 items-start gap-2 rounded-md py-0.5">
-                <Icon className="mt-2 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <div
+                key={key}
+                className="frontmatter-row group/row flex min-h-7 min-w-0 items-start gap-2 rounded-md pr-1 pl-2 text-xs transition-colors duration-150 ease-out hover:bg-foreground/[0.03] pointer-coarse:min-h-11 pointer-coarse:text-[15px]"
+              >
                 <label
                   id={labelId}
                   htmlFor={isFrontmatterNested(value) || Array.isArray(value) ? undefined : fieldId}
-                  className="mt-1.5 w-24 shrink-0 truncate text-xs text-muted-foreground"
+                  className="frontmatter-key shrink-0 truncate leading-7 text-muted-foreground pointer-coarse:leading-[44px]"
                   title={key}
                 >
                   {key}
                 </label>
-                <div className="min-w-0 flex-1">
+                <div className="flex min-h-7 min-w-0 flex-1 items-center pointer-coarse:min-h-11">
                   {isFrontmatterNested(value) ? (
+                    // biome-ignore lint/a11y/useSemanticElements: a labelled read-only value, not a form fieldset
                     <div
                       id={fieldId}
                       role="group"
                       aria-labelledby={labelId}
-                      className="min-w-0 max-w-full break-words rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                      className="min-w-0 max-w-full whitespace-pre-wrap py-1.5 font-mono [overflow-wrap:anywhere]"
                       title="Nested value (read-only)"
                     >
                       {value.display}
                     </div>
                   ) : Array.isArray(value) ? (
+                    // biome-ignore lint/a11y/useSemanticElements: a labelled list of chips, not a form fieldset
                     <div
                       id={fieldId}
                       role="group"
                       aria-labelledby={labelId}
-                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 py-0.5"
+                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-[3px]"
                     >
                       {value.map((item, index) => (
-                        <Badge
+                        <span
                           key={`${key}-${item}-${index}`}
-                          variant="secondary"
-                          className="min-w-0 max-w-full gap-1 pr-1 font-normal"
+                          className="group/chip relative inline-flex h-[22px] min-w-0 max-w-full items-center rounded-md bg-muted px-2 font-medium text-secondary-foreground pointer-coarse:h-7 pointer-coarse:pr-0"
                         >
-                          <List className="size-3 shrink-0 opacity-60" aria-hidden="true" />
-                          <span className="min-w-0 break-words [overflow-wrap:anywhere]">
-                            {item}
-                          </span>
-                          <button
-                            type="button"
-                            className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-destructive/10 hover:text-destructive focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
-                            aria-label={`Remove ${item} from ${key}`}
+                          <span className="min-w-0 truncate">{item}</span>
+                          {/* Over the chip's end, so the chip keeps its width under the pointer. */}
+                          <RemoveButton
+                            label={`Remove ${item} from ${key}`}
                             onClick={() => removeArrayItem(key, index)}
-                          >
-                            <X className="size-3" />
-                          </button>
-                        </Badge>
+                            className="absolute top-px right-px bg-muted hover:bg-muted group-hover/chip:opacity-100 pointer-coarse:static"
+                          />
+                        </span>
                       ))}
-                      {value.length === 0 && (
-                        <span className="text-xs text-muted-foreground">[]</span>
-                      )}
+                      {value.length === 0 && <span className="text-muted-foreground">[]</span>}
                     </div>
                   ) : (
                     <Input
                       id={fieldId}
-                      className="h-8 border-transparent bg-transparent px-2 shadow-none hover:border-input"
+                      className="h-7 rounded-sm border-0 bg-transparent p-0 focus-visible:ring-1 focus-visible:ring-focus-ring md:text-xs pointer-coarse:text-base"
                       value={
                         draftScalars[key] !== undefined
                           ? draftScalars[key]
@@ -226,73 +255,69 @@ export function FrontmatterProperties({
                     />
                   )}
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  className={cn(
-                    'mt-1 shrink-0 text-muted-foreground transition-opacity',
-                    // Touch / no-hover: always visible. Fine pointer: reveal on row hover/focus.
-                    'opacity-50 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100',
-                    'focus-visible:opacity-100'
-                  )}
-                  aria-label={`Remove ${key}`}
+                <RemoveButton
+                  label={`Remove ${key}`}
                   onClick={() => removeKey(key)}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
+                  className="mt-1 group-hover/row:opacity-100 pointer-coarse:mt-0 pointer-coarse:h-11"
+                />
               </div>
             )
           })}
-        </div>
 
-        {adding ? (
-          <div className="mt-2 flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
-              <Input
-                className="h-8"
-                placeholder="Property key"
-                aria-label="Property key"
-                value={draftKey}
-                autoFocus
-                aria-invalid={draftError !== null}
-                onChange={(event) => {
-                  setDraftKey(event.target.value)
-                  setDraftError(null)
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    commitAdd()
-                  }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    cancelAdd()
-                  }
-                }}
-              />
-              <Button type="button" size="xs" onClick={commitAdd}>
-                Add
-              </Button>
-              <Button type="button" size="xs" variant="ghost" onClick={cancelAdd}>
-                Cancel
-              </Button>
+          {adding ? (
+            <div className="flex flex-col gap-1 px-2 pt-1">
+              <div className="flex items-center gap-2">
+                <Input
+                  className="h-7 rounded-md px-2 py-0 md:text-xs pointer-coarse:text-base"
+                  placeholder="Property key"
+                  aria-label="Property key"
+                  value={draftKey}
+                  autoFocus
+                  aria-invalid={draftError !== null}
+                  onChange={(event) => {
+                    setDraftKey(event.target.value)
+                    setDraftError(null)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      commitAdd()
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      cancelAdd()
+                    }
+                  }}
+                />
+                <Button type="button" size="xs" className="pointer-coarse:h-11" onClick={commitAdd}>
+                  Add
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="pointer-coarse:h-11"
+                  onClick={cancelAdd}
+                >
+                  Cancel
+                </Button>
+              </div>
+              {draftError && <p className="text-xs text-destructive">{draftError}</p>}
             </div>
-            {draftError && <p className="text-xs text-destructive">{draftError}</p>}
-          </div>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="mt-2 text-muted-foreground"
-            onClick={() => setAdding(true)}
-          >
-            <Plus className="size-3.5" />
-            Add property
-          </Button>
-        )}
-      </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="text-muted-foreground pointer-coarse:h-11"
+              onClick={() => setAdding(true)}
+            >
+              <Plus className="size-3.5" />
+              Add property
+            </Button>
+          )}
+        </div>
+      </CollapseExpandMotion>
     </section>
   )
 }

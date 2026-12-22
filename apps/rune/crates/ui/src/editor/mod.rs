@@ -6,6 +6,7 @@
 //! tab's view state. Its methods are the user's actions; [`Editors::effects`] collects what
 //! needs the server (reads and writes), which the app drains. [`view`] draws one file.
 
+mod document;
 mod frontmatter;
 mod keys;
 mod markdown;
@@ -17,6 +18,8 @@ mod unavailable;
 mod view;
 mod view_find;
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
