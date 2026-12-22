@@ -1083,7 +1083,7 @@ On its first start with no stored list, `troupe-server` merges the legacy `<proj
 
 A dropped entry with a taken name and the same launch but its own id (two projects that each added the same server) leaves an automation `mcp_tool` step that names that id. The import records each such id as an alias of the kept entry in the host store key `shared/lww/acp/mcp-server-aliases`, a `{droppedId: keptId}` object in the `{_version, data}` envelope, both ids trimmed. The import replaces that key on each attempt before it inserts the list, so the map that stays is the one merged with the stored list; clients never write it. Automation validation, run policy and runs resolve a `server_id` to the entry with that id first, then to an enabled entry that holds it as an alias. An alias of an entry that is deleted or disabled resolves to nothing: validation reports the issue `unknown_mcp_server` and a run fails the step with `mcp_server_unknown:<server_id>`. An id that any stored entry has, enabled or not, is never an alias: it names that entry, and nothing while that entry is disabled.
 
-OAuth requests still name the project they act for, resolved through `ProjectRegistry::canonical_root`: an unknown, archived or pathless project (or one whose folder is gone) is refused `NOT_FOUND`.
+Every OAuth request carries a required `projectId` string. An empty string means the host itself, so a user with no project can sign in to an app. A non-empty id is resolved through `ProjectRegistry::canonical_root`: an unknown, archived or pathless project (or one whose folder is gone) is refused `NOT_FOUND`. The other checks are the same with and without a project: the write guard on every route, and the host list on `start`.
 
 | Operation | HTTP | Request | Reply |
 | --- | --- | --- | --- |
@@ -1093,7 +1093,7 @@ OAuth requests still name the project they act for, resolved through `ProjectReg
 | OAuth disconnect | `POST /mcp-servers/oauth/disconnect` | `{projectId, serverUrl}` | `{}` |
 
 - The web redirect URI is always `http://127.0.0.1:{port}/oauth/callback`, because authorization servers accept plain http only on loopback. When the server listens on all interfaces or on loopback, a browser on the host reaches `GET /oauth/callback` directly. A browser on another device lands on a page that does not load, and the user pastes that address into `complete`. Both paths exchange the code with the session kept from `start` (same PKCE verifier and client id). Pending flows expire after 5 minutes.
-- OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate the project but read and delete the one URL-keyed token.
+- OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate a non-empty `projectId` but read and delete the one URL-keyed token.
 - Automation `mcp_tool` steps read the same host list on every host. The desktop OAuth/probe commands (`acp_mcp_oauth_*`, `acp_probe_mcp_server`) read no server list and write none: they take the server URL / config only (a successful OAuth start still stores the token and a disconnect deletes it, in the host token store). `POST /mcp-servers/probe` is unchanged.
 
 #### MCP server icons (gh-2533)
