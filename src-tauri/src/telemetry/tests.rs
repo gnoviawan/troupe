@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 
-use super::catalog::{AcquisitionSource, AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
+use super::catalog::{
+    AcquisitionSource, AgentFailure, AgentFailureClass, AgentKind, AgentStage, Os, OwnerHash,
+    Surface, TelemetryEvent, UpdateStage, Version, WriterFailure,
+};
 use super::heartbeat::{self, Tick};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
 use super::state::{self, Choice};
@@ -22,6 +25,17 @@ fn open_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
 
 pub(crate) fn open_without_off_switch(dir: &Path) -> Telemetry {
     open_beside(dir, &dir.join("no-saved-chats"))
+}
+
+/// The properties of each queued event, as they go out.
+pub(crate) fn queued_properties(telemetry: &Telemetry) -> Vec<serde_json::Value> {
+    telemetry
+        .pending
+        .lock()
+        .queue
+        .iter()
+        .map(|queued| queued.to_wire()["properties"].clone())
+        .collect()
 }
 
 pub(crate) fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
@@ -466,7 +480,7 @@ fn chat_opened() -> TelemetryEvent {
     }
 }
 
-fn a_panic() -> super::crash::Panic {
+pub(crate) fn a_panic() -> super::crash::Panic {
     super::crash::Panic {
         thread: "main".into(),
         location: "src/app.rs:1:1".into(),
@@ -485,13 +499,79 @@ fn crash_files(dir: &Path) -> usize {
     })
 }
 
-fn grant_errors(telemetry: &Telemetry) {
+pub(crate) fn grant_errors(telemetry: &Telemetry) {
     telemetry
         .update(&ConsentChange {
             errors: Some(Choice::Granted),
             ..ConsentChange::default()
         })
         .unwrap();
+}
+
+#[test]
+fn a_failure_in_this_process_names_its_version_os_and_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    for event in [
+        TelemetryEvent::AgentFailed(AgentFailure {
+            agent: AgentKind::ClaudeAcp,
+            class: AgentFailureClass::Timeout,
+            stage: AgentStage::Initialize,
+        }),
+        TelemetryEvent::WriterUnhealthy {
+            reason: WriterFailure::Io,
+        },
+        TelemetryEvent::UpdateFailed {
+            stage: UpdateStage::Check,
+        },
+    ] {
+        assert!(telemetry.record(event));
+    }
+
+    let sent = queued_properties(&telemetry);
+    assert_eq!(sent.len(), 3);
+    for properties in sent {
+        assert_eq!(properties["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(properties["os"], Os::current().as_str());
+        assert_eq!(properties["surface"], "server");
+    }
+}
+
+#[test]
+fn a_start_says_whether_error_reports_are_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    assert!(telemetry.record_app_started(420));
+    grant_errors(&telemetry);
+    assert!(telemetry.record_app_started(420));
+
+    let start = |error_reports| {
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": Os::current().as_str(),
+            "surface": "server",
+            "startup_ms": 420,
+            "error_reports": error_reports,
+        })
+    };
+    assert_eq!(queued_properties(&telemetry), [start(false), start(true)]);
+}
+
+#[test]
+fn a_start_is_not_sent_while_usage_stats_are_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    grant_errors(&telemetry);
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+
+    assert!(!telemetry.record_app_started(420));
+    assert_eq!(queued_names(&telemetry), ["telemetry_opted_out"]);
 }
 
 #[test]
@@ -574,7 +654,7 @@ fn a_host_that_wakes_after_the_spread_window_pings_at_once() {
     assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
 }
 
-fn noticed(dir: &Path) -> Telemetry {
+pub(crate) fn noticed(dir: &Path) -> Telemetry {
     noticed_beside(dir, &dir.join("no-saved-chats"))
 }
 

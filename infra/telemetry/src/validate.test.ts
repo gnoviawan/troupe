@@ -460,6 +460,34 @@ describe('exception_list properties', () => {
   })
 })
 
+describe('the program an event is about', () => {
+  const program = { version: '0.8.0', os: 'linux', surface: 'server' }
+  const events: Record<string, Record<string, unknown>> = {
+    $exception: { $exception_list: [{ type: 'panic', value: 'boom' }] },
+    agent_failed: { agent: 'claude-acp', class: 'timeout', stage: 'initialize' },
+    writer_unhealthy: { reason: 'io' },
+    update_failed: { stage: 'check' },
+    app_started: { startup_ms: 420, error_reports: true },
+    chat_opened: { latency_ms: 150, client: 'rune-desktop' }
+  }
+  const accepts = (event: string, properties: Record<string, unknown>) =>
+    parseBatch(body(ping({ event, properties })), NOW).ok
+
+  test.each(Object.entries(events))('%s takes it, whole or in part', (event, properties) => {
+    expect(accepts(event, { ...properties, ...program })).toBe(true)
+    expect(accepts(event, properties)).toBe(true)
+    for (const [key, value] of Object.entries(program)) {
+      expect(accepts(event, { ...properties, [key]: value })).toBe(true)
+      expect(accepts(event, { ...properties, ...program, [key]: '/home/me' })).toBe(false)
+    }
+  })
+
+  test('error_reports is true or false', () => {
+    expect(accepts('app_started', { error_reports: false })).toBe(true)
+    expect(accepts('app_started', { error_reports: 'granted' })).toBe(false)
+  })
+})
+
 describe('frames that PostHog symbolicates', () => {
   const native = {
     platform: 'native',

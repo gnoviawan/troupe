@@ -34,8 +34,8 @@ pub fn telemetry_onboarding_step(report: OnboardingStepReport) -> IpcResult<()> 
 
 #[tauri::command]
 pub fn telemetry_chats_opened(report: ChatsOpenedReport) -> IpcResult<()> {
-    for event in report.events() {
-        crate::telemetry::record(event);
+    if let Some(telemetry) = crate::telemetry::installed() {
+        telemetry.record_chats_opened(&report);
     }
     IpcResult::success(())
 }

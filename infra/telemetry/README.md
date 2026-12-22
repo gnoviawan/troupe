@@ -50,6 +50,8 @@ CORS is not access control. It only lets the landing site read responses in a br
 - `"debug_images"`: a PostHog `$debug_images` list with exactly one entry, the program that crashed. The entry has `debug_id` (a GUID, lower case for ELF and upper case for Mach-O), `image_addr` (hex) and `image_size` (bytes), and nothing else. A path, a second image or any other key is `invalid_property`.
 - `{ "list": [...] }`: a comma-separated string whose every item is one of the listed values. An empty string is an empty list.
 
+`version`, `os` and `surface` on the health events (`$exception`, `agent_failed`, `writer_unhealthy`, `update_failed`, `app_started`, `chat_opened`) describe the program that failed or was measured, with the types of `daily_ping`. A host leaves out the ones it does not know.
+
 Properties are optional. Any event, key or `$` property missing from the catalog is rejected. The host telemetry module generates this file from its Rust event catalog.
 
 Every event needs a `timestamp` in strict ISO 8601 with a time zone, between 30 days before and 1 day after the Worker's clock. Outside that window the batch gets `timestamp_out_of_range`. The Worker forwards it in UTC. `uuid` must be a UUID. `distinct_id` must be a UUID, except in the events Troupe Connect sends (`OWNER_KEYED_EVENTS` in `src/validate.ts`), where it must be a 64-character lowercase hex owner hash. Both are lowercased, so letter case never splits one install or one event. PostHog deduplicates a retried event by its `uuid` and timestamp, so a host resends an event with both unchanged.

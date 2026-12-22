@@ -140,9 +140,7 @@ async fn post_chats_opened(
             "INVALID_CHATS_OPENED",
         ));
     };
-    for event in report.events() {
-        telemetry.record(event);
-    }
+    telemetry.record_chats_opened(&report);
     Json(IpcBody::ok(()))
 }
 

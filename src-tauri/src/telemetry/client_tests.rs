@@ -4,11 +4,12 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::catalog::TelemetryEvent;
+use super::catalog::{Os, TelemetryEvent};
 use super::client::{ChatsOpenedReport, ClientKind, Occurrence, MAX_CHAT_OPENS};
 use super::exception::FrontendError;
+use super::program::ClientBuild;
 use super::state::{self, Choice};
-use super::tests::{open_without_off_switch, queued_names};
+use super::tests::{noticed, open_without_off_switch, queued_names, queued_properties};
 use super::{ConsentChange, Telemetry};
 
 fn errors(choice: Choice) -> ConsentChange {
@@ -198,6 +199,62 @@ fn a_report_of_chat_open_times_names_a_known_client_and_nothing_else() {
     let many = vec![10.0; MAX_CHAT_OPENS + 10];
     let many = report(json!({ "client": "rune-web", "latencies_ms": many })).unwrap();
     assert_eq!(many.events().count(), MAX_CHAT_OPENS);
+}
+
+#[test]
+fn chat_open_times_name_the_app_that_measured_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    for body in [
+        json!({ "client": "rune-desktop", "latencies_ms": [100.0], "version": "0.0.9", "os": "macos" }),
+        json!({ "client": "rune-web", "latencies_ms": [100.0], "page_age_ms": null }),
+        json!({ "client": "react-desktop", "latencies_ms": [100.0] }),
+    ] {
+        telemetry.record_chats_opened(&report(body).unwrap());
+    }
+
+    assert_eq!(
+        queued_properties(&telemetry),
+        [
+            json!({
+                "client": "rune-desktop", "latency_ms": 100,
+                "version": "0.0.9", "os": "macos", "surface": "desktop",
+            }),
+            json!({ "client": "rune-web", "latency_ms": 100 }),
+            json!({
+                "client": "react-desktop", "latency_ms": 100,
+                "version": env!("CARGO_PKG_VERSION"),
+                "os": Os::current().as_str(),
+                "surface": "server",
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_rune_desktop_crash_names_the_version_from_its_crash_file_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = granted_for(dir.path(), Duration::hours(1));
+    for version in [Some("0.0.9"), Some("unknown build"), None] {
+        let crash = FrontendError {
+            build: ClientBuild {
+                version,
+                os: Some("windows"),
+                ..ClientBuild::default()
+            },
+            ..rune_panic()
+        };
+        assert!(telemetry.record_frontend(&crash, at(Utc::now())));
+    }
+
+    let sent = queued_properties(&telemetry);
+    let versions: Vec<_> = sent.iter().map(|props| props.get("version")).collect();
+    assert_eq!(versions, [Some(&json!("0.0.9")), None, None]);
+    for props in &sent {
+        assert_eq!(props["os"], "windows");
+        assert_eq!(props["surface"], "desktop");
+        assert_eq!(props["$exception_list"], sent[0]["$exception_list"]);
+    }
 }
 
 #[test]

@@ -32,7 +32,7 @@ describe('gen-docs-table', () => {
       '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
     )
     expect(rows).toContain(
-      '| `chat_opened` | Usage stats | Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |'
+      '| `chat_opened` | Usage stats | Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms`, `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
       '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
@@ -47,16 +47,16 @@ describe('gen-docs-table', () => {
       '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
     )
     expect(rows).toContain(
-      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |'
+      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
-      '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |'
+      '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `os` (`macos`, `windows`, `linux` or `other`), `stage` (`spawn`, `initialize`, `session_new` or `running`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
-      '| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |'
+      '| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `os` (`macos`, `windows`, `linux` or `other`), `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
-      '| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |'
+      '| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `os` (`macos`, `windows`, `linux` or `other`), `reason` (`disk_full`, `io` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
       '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |'

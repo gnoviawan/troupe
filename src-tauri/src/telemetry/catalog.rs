@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -100,6 +102,17 @@ pub struct EventSpec {
     pub properties: &'static [(&'static str, PropType)],
 }
 
+impl EventSpec {
+    pub fn allows(&self, key: &str) -> bool {
+        self.properties.iter().any(|(name, _)| *name == key)
+    }
+}
+
+// Which build an event is about, see `Program`.
+const VERSION: (&str, PropType) = ("version", PropType::Semver);
+const OS: (&str, PropType) = ("os", PropType::OneOf(Os::VALUES));
+const SURFACE: (&str, PropType) = ("surface", PropType::OneOf(Surface::VALUES));
+
 const DAILY_PING: EventSpec = EventSpec {
     name: "daily_ping",
     tier: Tier::Anonymous,
@@ -107,11 +120,11 @@ const DAILY_PING: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: true,
     properties: &[
-        ("version", PropType::Semver),
-        ("os", PropType::OneOf(Os::VALUES)),
+        VERSION,
+        OS,
         ("arch", PropType::OneOf(Arch::VALUES)),
         ("channel", PropType::OneOf(Channel::VALUES)),
-        ("surface", PropType::OneOf(Surface::VALUES)),
+        SURFACE,
     ],
 };
 
@@ -131,6 +144,9 @@ const EXCEPTION: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("$debug_images", PropType::DebugImages),
         ("$exception_list", PropType::ExceptionList),
         // Absent for the host's own panics.
@@ -145,6 +161,9 @@ const AGENT_FAILED: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("agent", PropType::OneOf(AgentKind::VALUES)),
         ("class", PropType::OneOf(AgentFailureClass::VALUES)),
         ("stage", PropType::OneOf(AgentStage::VALUES)),
@@ -158,7 +177,12 @@ const WRITER_UNHEALTHY: EventSpec = EventSpec {
     sent_when: "When Troupe can no longer save a chat to disk",
     sample_rate: 1.0,
     milestone: false,
-    properties: &[("reason", PropType::OneOf(WriterFailure::VALUES))],
+    properties: &[
+        VERSION,
+        OS,
+        SURFACE,
+        ("reason", PropType::OneOf(WriterFailure::VALUES)),
+    ],
 };
 
 const UPDATE_FAILED: EventSpec = EventSpec {
@@ -168,8 +192,10 @@ const UPDATE_FAILED: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("stage", PropType::OneOf(UpdateStage::VALUES)),
-        ("surface", PropType::OneOf(Surface::VALUES)),
     ],
 };
 
@@ -193,7 +219,13 @@ const APP_STARTED: EventSpec = usage(
     "app_started",
     "Each time Troupe starts",
     false,
-    &[("startup_ms", PropType::Integer)],
+    &[
+        VERSION,
+        OS,
+        SURFACE,
+        ("startup_ms", PropType::Integer),
+        ("error_reports", PropType::Boolean),
+    ],
 );
 const INSTALL_FIRST_SEEN: EventSpec = usage(
     "install_first_seen",
@@ -230,6 +262,9 @@ const CHAT_OPENED: EventSpec = usage(
     "Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms",
     false,
     &[
+        VERSION,
+        OS,
+        SURFACE,
         ("latency_ms", PropType::Integer),
         ("client", PropType::OneOf(ClientKind::VALUES)),
     ],
@@ -406,9 +441,13 @@ pub enum TelemetryEvent {
     },
     UpdateFailed {
         stage: UpdateStage,
-        surface: Surface,
     },
-    AppStarted { startup_ms: u32 },
+    AppStarted {
+        startup_ms: u32,
+        /// Whether error reports are on at this start, so that crashes can be
+        /// counted against the installs that would report one.
+        error_reports: bool,
+    },
     InstallFirstSeen { first_version: Version },
     FirstChat,
     FirstTurn,
@@ -473,7 +512,7 @@ impl TelemetryEvent {
         let mut props = Map::new();
         match self {
             Self::DailyPing(ping) => {
-                props.insert("version".into(), ping.version.0.into());
+                props.insert("version".into(), ping.version.as_str().into());
                 props.insert("os".into(), ping.os.as_str().into());
                 props.insert("arch".into(), ping.arch.as_str().into());
                 props.insert("channel".into(), ping.channel.as_str().into());
@@ -507,15 +546,18 @@ impl TelemetryEvent {
             Self::WriterUnhealthy { reason } => {
                 props.insert("reason".into(), reason.as_str().into());
             }
-            Self::UpdateFailed { stage, surface } => {
+            Self::UpdateFailed { stage } => {
                 props.insert("stage".into(), stage.as_str().into());
-                props.insert("surface".into(), surface.as_str().into());
             }
-            Self::AppStarted { startup_ms } => {
+            Self::AppStarted {
+                startup_ms,
+                error_reports,
+            } => {
                 props.insert("startup_ms".into(), (*startup_ms).into());
+                props.insert("error_reports".into(), (*error_reports).into());
             }
             Self::InstallFirstSeen { first_version } => {
-                props.insert("first_version".into(), first_version.0.into());
+                props.insert("first_version".into(), first_version.as_str().into());
             }
             Self::ChatStarted { agent } => {
                 props.insert("agent".into(), agent.as_str().into());
@@ -729,7 +771,7 @@ impl AgentFailure {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DailyPing {
     pub version: Version,
     pub os: Os,
@@ -742,10 +784,10 @@ impl DailyPing {
     pub fn current(surface: Surface) -> Self {
         let version = Version::current();
         Self {
+            channel: Channel::of(&version),
             version,
             os: Os::current(),
             arch: Arch::current(),
-            channel: Channel::of(version),
             surface,
         }
     }
@@ -771,12 +813,28 @@ impl OwnerHash {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Version(&'static str);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version(String);
+
+/// What the ingest Worker takes as a `semver`.
+static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.[0-9]{1,8})?)?$",
+    )
+    .expect("version pattern")
+});
 
 impl Version {
     pub fn current() -> Self {
-        Self(env!("CARGO_PKG_VERSION"))
+        Self(env!("CARGO_PKG_VERSION").to_string())
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        VERSION_RE.is_match(raw).then(|| Self(raw.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -789,7 +847,12 @@ wire_enum!(Os {
 
 impl Os {
     pub fn current() -> Self {
-        match std::env::consts::OS {
+        Self::named(std::env::consts::OS)
+    }
+
+    /// By its name in `std::env::consts::OS`.
+    pub fn named(name: &str) -> Self {
+        match name {
             "macos" => Self::Macos,
             "windows" => Self::Windows,
             "linux" => Self::Linux,
@@ -820,8 +883,8 @@ wire_enum!(Channel {
 });
 
 impl Channel {
-    pub fn of(version: Version) -> Self {
-        if crate::rune_handoff::is_nightly(version.0) {
+    pub fn of(version: &Version) -> Self {
+        if crate::rune_handoff::is_nightly(version.as_str()) {
             Self::Nightly
         } else {
             Self::Stable

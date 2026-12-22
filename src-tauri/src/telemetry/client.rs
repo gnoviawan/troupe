@@ -7,6 +7,7 @@ use uuid::Uuid;
 use super::catalog::{wire_enum, TelemetryEvent, Tier};
 use super::crash;
 use super::exception::{self, ExceptionReport, FrontendError};
+use super::program::{ClientBuild, Program};
 use super::state::TelemetryState;
 use super::Telemetry;
 
@@ -77,6 +78,15 @@ fn latency_step(latency_ms: f64) -> u32 {
 pub struct ChatsOpenedReport {
     pub client: ClientKind,
     pub latencies_ms: Vec<f64>,
+    /// The version of the app, from an app that is no page of this host.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The operating system of the app, as Rust names it.
+    #[serde(default)]
+    pub os: Option<String>,
+    /// How long ago this host served the page that reports.
+    #[serde(default)]
+    pub page_age_ms: Option<f64>,
 }
 
 impl ChatsOpenedReport {
@@ -89,9 +99,28 @@ impl ChatsOpenedReport {
                 client: self.client,
             })
     }
+
+    fn build(&self) -> ClientBuild<'_> {
+        ClientBuild {
+            version: self.version.as_deref(),
+            os: self.os.as_deref(),
+            page_age_ms: self.page_age_ms,
+        }
+    }
 }
 
 impl Telemetry {
+    fn program_of(&self, client: Option<ClientKind>, build: &ClientBuild<'_>) -> Program {
+        build.program(client, self.program(), super::uptime())
+    }
+
+    pub fn record_chats_opened(&self, report: &ChatsOpenedReport) {
+        let program = self.program_of(Some(report.client), &report.build());
+        for event in report.events() {
+            self.record_about(program.clone(), event, None);
+        }
+    }
+
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(
         &self,
@@ -103,7 +132,11 @@ impl Telemetry {
                 .is_some_and(|report| {
                     // A stored crash without its age could be from any time.
                     (occurrence.is_some() || !report.is_panic())
-                        && self.record_occurrence(TelemetryEvent::Exception(report), occurrence)
+                        && self.record_about(
+                            self.program_of(error.client, &error.build),
+                            TelemetryEvent::Exception(report),
+                            occurrence,
+                        )
                 })
     }
 }
