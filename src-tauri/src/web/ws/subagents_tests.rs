@@ -471,3 +471,28 @@ async fn a_device_that_may_not_approve_cannot_bring_back_a_disabled_allowance() 
     set_without_approving(&engine, strict).unwrap();
     assert!(engine.settings_view().enabled);
 }
+
+#[tokio::test]
+async fn a_profile_mode_may_reach_the_agents_start_mode_but_not_past_it() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = codex_engine(data.path());
+    // Codex chats start in `agent`, so an unset mode already gives it.
+    for mode in ["read-only", "agent"] {
+        set_without_approving(&engine, codex_default(json!({ "mode": mode }))).unwrap();
+    }
+    let before = settings_view(&engine);
+    for fields in [
+        json!({ "mode": "agent-full-access" }),
+        json!({ "configOptions": { "approval_policy": "never" } }),
+    ] {
+        let refused = set_without_approving(&engine, codex_default(fields.clone()));
+        assert_eq!(refused.unwrap_err(), SettingsRefusal::ApproveNotAllowed, "{fields}");
+        assert_eq!(settings_view(&engine), before, "{fields} saved nothing");
+    }
+    set(&engine, codex_default(json!({ "mode": "agent-full-access" }))).unwrap();
+    set_without_approving(&engine, json!({ "enabled": false })).unwrap();
+    assert_eq!(
+        set_without_approving(&engine, json!({ "enabled": true })).unwrap_err(),
+        SettingsRefusal::ApproveNotAllowed
+    );
+}

@@ -2035,6 +2035,14 @@ impl AcpManager {
         outcome
     }
 
+    /// The running agent's saved config id, such as `acp-registry:codex-acp`.
+    pub(crate) fn agent_config_id(&self, agent_id: &AgentId) -> Option<String> {
+        self.agents
+            .lock()
+            .get(agent_id)
+            .and_then(|entry| entry.config_id.clone())
+    }
+
     /// Display name of a live agent, if registered.
     pub(crate) fn agent_name(&self, agent_id: &AgentId) -> Option<String> {
         self.agents
