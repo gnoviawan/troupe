@@ -258,11 +258,15 @@ private fun TextFieldBox(field: FormFieldUi, text: String, error: String?, onTex
                     else -> KeyboardType.Text
                 },
             ),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = field.label },
+            // Distinct from the label text above so a screen reader and a test both find the input.
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = fieldDescription(field) },
         )
     }
     error?.let { Text(it, style = TroupeTheme.typography.caption, color = colors.destructive, modifier = Modifier.padding(top = 4.dp)) }
 }
+
+/** The input's accessibility name: "<label> field". */
+internal fun fieldDescription(field: FormFieldUi): String = "${field.label} field"
 
 @Composable
 private fun PickRow(option: QuestionOption, picked: Boolean, multi: Boolean, onClick: () -> Unit) {
