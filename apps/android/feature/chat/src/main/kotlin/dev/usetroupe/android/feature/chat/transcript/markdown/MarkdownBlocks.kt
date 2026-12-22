@@ -1,7 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.markdown
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -37,6 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.ContentMemo
+import dev.usetroupe.android.feature.chat.transcript.media.FileChip
+import dev.usetroupe.android.feature.chat.transcript.media.HtmlPreviewCard
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaBlock
+import dev.usetroupe.android.feature.chat.transcript.media.lightboxItems
+import dev.usetroupe.android.feature.chat.transcript.media.replyMediaItem
 import kotlinx.coroutines.delay
 
 /**
@@ -156,7 +158,9 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
             val single = block.inlines.singleOrNull()
             val link = if (prefix == null) standaloneLink(block) else null
             if (single is MdImage && prefix == null) {
-                SingleImage(single)
+                ReplyMedia(listOf(single))
+            } else if (single is MdFilePath && prefix == null) {
+                LoneFile(single)
             } else if (link != null) {
                 LinkCard(link)
             } else {
@@ -193,7 +197,7 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
         MdThematicBreak -> Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))
         is MdCodeBlock -> CodeBlockView(block)
         is MdTable -> MarkdownTableView(block)
-        is MdGallery -> GalleryStrip(block.images)
+        is MdGallery -> ReplyMedia(block.images)
     }
 }
 
@@ -243,35 +247,27 @@ internal fun listMarker(list: MdList, index: Int): String = if (list.ordered) "$
 /** Blocks inside one list item: a nested list follows its line directly; other blocks keep 8dp. */
 private fun listItemGap(previous: MdBlock, next: MdBlock): Dp = if (next is MdList) 4.dp else 8.dp
 
-/** A lone image paragraph: the image slot, tappable to the viewer. */
+/**
+ * A reply's images, videos and audio (v2 E3, [ReplyMediaBlock]): a tap opens the lightbox on the
+ * run's loadable items.
+ */
 @Composable
-private fun SingleImage(image: MdImage) {
+private fun ReplyMedia(images: List<MdImage>) {
     val actions = LocalMarkdownActions.current
-    val slot = LocalMarkdownImage.current
-    slot(image) { if (image.url.isNotEmpty()) actions.onImage(listOf(image.url), 0) }
+    val items = remember(images) { images.map { replyMediaItem(it.url, it.alt) } }
+    ReplyMediaBlock(items, onOpen = { index -> actions.onMedia(lightboxItems(items), index) })
 }
 
 /**
- * Two or more images in a row (`ChatMedia.tsx:290-324`): a horizontal strip of 112dp tiles, 8dp
- * apart, 8dp above and below.
+ * A paragraph that is one local file link (v2 E3/E4): an HTML page reads as the preview card, any
+ * other file as a file chip. Both open the file viewer; the wire carries no size.
  */
 @Composable
-private fun GalleryStrip(images: List<MdImage>) {
+private fun LoneFile(file: MdFilePath) {
     val actions = LocalMarkdownActions.current
-    val urls = images.map { it.url }.filter { it.isNotEmpty() }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .horizontalScroll(rememberScrollState())
-            .semantics { contentDescription = "${images.size} images" },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        images.forEach { image ->
-            GalleryTile(image) {
-                val index = urls.indexOf(image.url)
-                if (index >= 0) actions.onImage(urls, index)
-            }
-        }
-    }
+    val name = file.label.ifBlank { file.path }.substringAfterLast('/')
+    val open = { actions.onFilePath(file.path, file.line) }
+    if (isHtmlFile(file.path)) HtmlPreviewCard(name, onOpen = open) else FileChip(name, sizeBytes = null, onClick = open)
 }
+
+internal fun isHtmlFile(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in setOf("html", "htm")

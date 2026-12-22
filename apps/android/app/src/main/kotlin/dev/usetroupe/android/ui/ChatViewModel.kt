@@ -41,6 +41,7 @@ import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
@@ -104,6 +105,12 @@ sealed interface ChatNav {
 
     /** A file path or file chip in a reply: the file viewer at [line] when set. */
     data class OpenFile(val path: String, val line: Int?) : ChatNav
+
+    /** The lightbox's Save: the reply's image, video or audio into the device's media. */
+    data class SaveMedia(val item: ReplyMediaItem) : ChatNav
+
+    /** The lightbox's Share: the reply's media file to the system share sheet. */
+    data class ShareMedia(val item: ReplyMediaItem) : ChatNav
 }
 
 /**
@@ -245,6 +252,9 @@ class ChatViewModel(
 
     /** The transcript's link cards ask the shown host (`POST /link/preview`). */
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
+
+    /** Reply images, posters and durations, cached across chats; built on first draw. */
+    val mediaLoader: ReplyMediaLoader by lazy { ReplyMediaLoader() }
 
     private val editing = local.map { it.editing }.distinctUntilChanged()
 
@@ -473,10 +483,8 @@ class ChatViewModel(
             TranscriptEvent.CloseChat -> _nav.tryEmit(ChatNav.CloseChat)
             is TranscriptEvent.Share -> _nav.tryEmit(ChatNav.Share(event.text))
             is TranscriptEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat(event.draft))
-            // A web image opens in the browser, as a link does; this client has no image viewer.
-            is TranscriptEvent.OpenImage -> event.urls.getOrNull(event.index)
-                ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                ?.let { _nav.tryEmit(ChatNav.OpenUrl(it)) }
+            is TranscriptEvent.SaveMedia -> _nav.tryEmit(ChatNav.SaveMedia(event.item))
+            is TranscriptEvent.ShareMedia -> _nav.tryEmit(ChatNav.ShareMedia(event.item))
             is TranscriptEvent.OpenFilePath -> {
                 val id = chatId.value ?: return
                 val cwd = sessions.workspace.value?.chats?.value?.firstOrNull { it.id.value == id }?.cwd.orEmpty()

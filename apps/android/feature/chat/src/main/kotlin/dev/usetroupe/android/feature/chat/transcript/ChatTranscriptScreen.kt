@@ -46,6 +46,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableGrid
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableToolbar
+import dev.usetroupe.android.feature.chat.transcript.media.MediaLightbox
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 
 /**
  * The chat transcript (`AgentChatPanel` + `ChatTimelineStage` on the phone): the restore states,
@@ -72,8 +74,9 @@ fun ChatTranscriptScreen(
     var selectingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingLink by remember { mutableStateOf<String?>(null) }
     var fullscreenTable by remember { mutableStateOf<MdTable?>(null) }
+    var lightbox by remember { mutableStateOf<LightboxTarget?>(null) }
 
-    BackHandler(enabled = selectingKey != null && menuTarget == null && fullscreenTable == null && pendingLink == null) {
+    BackHandler(enabled = selectingKey != null && menuTarget == null && fullscreenTable == null && pendingLink == null && lightbox == null) {
         selectingKey = null
     }
 
@@ -82,7 +85,7 @@ fun ChatTranscriptScreen(
             onCopy = { onEvent(TranscriptEvent.Copy(it)) },
             onExternalLink = { pendingLink = it },
             onFilePath = { path, line -> onEvent(TranscriptEvent.OpenFilePath(path, line)) },
-            onImage = { urls, index -> onEvent(TranscriptEvent.OpenImage(urls, index)) },
+            onMedia = { items, index -> lightbox = LightboxTarget(items, index) },
             onFullscreenTable = { fullscreenTable = it },
         )
     }
@@ -146,6 +149,18 @@ fun ChatTranscriptScreen(
 
             fullscreenTable?.let { table ->
                 FullscreenTable(table, onExit = { fullscreenTable = null })
+            }
+
+            lightbox?.let { target ->
+                AboveHeader {
+                    MediaLightbox(
+                        items = target.items,
+                        startIndex = target.index,
+                        onDismiss = { lightbox = null },
+                        onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
+                        onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
+                    )
+                }
             }
 
             val link = pendingLink
@@ -249,3 +264,6 @@ private fun FullscreenTable(table: MdTable, onExit: () -> Unit) {
         }
     }
 }
+
+/** The lightbox's items (`lightboxItems` of one media run) and the one it opened on. */
+private data class LightboxTarget(val items: List<ReplyMediaItem>, val index: Int)

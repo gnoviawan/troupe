@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -346,13 +347,17 @@ private fun AudioRow(item: ReplyMediaItem) {
         }
     }
     val total = playback.durationMs ?: info?.durationMs
-    val showElapsed = phase == AudioPhase.Playing || playback.positionMs > 0
-    val time = when {
-        phase == AudioPhase.Failed -> "Can't play"
-        showElapsed -> formatDuration(playback.positionMs)
-        else -> total?.let(::formatDuration)
+    // The position ticks every 100ms; only a change of the shown second recomposes the row.
+    val time by remember(playback, total) {
+        derivedStateOf {
+            when {
+                playback.phase == AudioPhase.Failed -> "Can't play"
+                playback.phase == AudioPhase.Playing || playback.positionMs > 0 -> formatDuration(playback.positionMs)
+                else -> total?.let(::formatDuration)
+            }
+        }
     }
-    val progress = if (total != null && total > 0) (playback.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val progress = { if (total != null && total > 0) (playback.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f }
     val label = item.alt.ifEmpty { "audio" }
     val shape = RoundedCornerShape(26.dp)
     Row(
@@ -382,8 +387,8 @@ private fun AudioRow(item: ReplyMediaItem) {
             }
         }
         Waveform(item.url.hashCode(), progress, Modifier.weight(1f).height(26.dp))
-        if (time != null) {
-            Text(time, style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
+        time?.let {
+            Text(it, style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
         }
     }
 }
@@ -392,7 +397,7 @@ private const val WAVE_LEVELS = 128
 
 /** `.wave`: 2.5dp bars 2dp apart, as many as fit. */
 @Composable
-private fun Waveform(seed: Int, progress: Float, modifier: Modifier) {
+private fun Waveform(seed: Int, progress: () -> Float, modifier: Modifier) {
     val colors = TroupeTheme.colors
     val levels = remember(seed) { waveformLevels(seed, WAVE_LEVELS) }
     val played = colors.foreground
@@ -401,7 +406,7 @@ private fun Waveform(seed: Int, progress: Float, modifier: Modifier) {
         val bar = 2.5.dp.toPx()
         val step = bar + 2.dp.toPx()
         val count = ((size.width + 2.dp.toPx()) / step).toInt().coerceAtMost(levels.size)
-        val playedCount = (count * progress).toInt()
+        val playedCount = (count * progress()).toInt()
         val radius = CornerRadius(bar / 2, bar / 2)
         for (i in 0 until count) {
             val h = size.height * levels[i]

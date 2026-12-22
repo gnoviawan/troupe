@@ -134,8 +134,11 @@ class TranscriptScreenshotTest {
 
     @Test
     fun fullscreenTableDark() {
-        screen(TranscriptFakes.MarkdownCode)
-        composeRule.onNodeWithContentDescription("View fullscreen").performClick()
+        val wide = TranscriptFakes.KitchenSink.copy(
+            rows = listOf(TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = WIDE_TABLE, lastReply = true)),
+        )
+        screen(wide)
+        composeRule.onNodeWithContentDescription("Markdown table").performClick()
         capture("transcript_table_fullscreen_dark")
     }
 
@@ -242,3 +245,12 @@ private fun StandInComposer() {
         }
     }
 }
+
+/** Wider than the phone: the inline table scrolls and a tap opens it fullscreen. */
+private val WIDE_TABLE = """
+| Endpoint | Region | p50 latency | p95 latency | Error rate | Requests per minute |
+|---|---|---|---|---|---|
+| /session/refresh | eu-west-1 | 41 ms | 212 ms | 0.4% | 12,400 |
+| /session/create | us-east-1 | 58 ms | 340 ms | 1.2% | 3,100 |
+| /token/rotate | ap-south-1 | 77 ms | 510 ms | 2.9% | 860 |
+""".trimIndent()

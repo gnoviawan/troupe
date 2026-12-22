@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 
 /**
  * Everything the chat transcript draws. Plain immutable data: the wiring unit maps the session
@@ -185,8 +186,11 @@ sealed interface TranscriptEvent {
     /** A file-path link was tapped: open it in the editor. */
     data class OpenFilePath(val path: String, val line: Int?) : TranscriptEvent
 
-    /** An image in a reply was tapped: open the viewer at [index]. */
-    data class OpenImage(val urls: List<String>, val index: Int) : TranscriptEvent
+    /** The lightbox's Save: keep [item] in the device's Pictures or Movies. */
+    data class SaveMedia(val item: ReplyMediaItem) : TranscriptEvent
+
+    /** The lightbox's Share: hand [item]'s file to the system share sheet. */
+    data class ShareMedia(val item: ReplyMediaItem) : TranscriptEvent
 
     /** Hand [text] to the system share sheet. */
     data class Share(val text: String) : TranscriptEvent
