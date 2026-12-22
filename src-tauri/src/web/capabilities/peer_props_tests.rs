@@ -4,20 +4,36 @@
 //! local user. `effective_peer` now reads a loopback peer that carries any proxy header as
 //! unspecified, so write and enrollment decisions treat it as remote.
 //!
-//! Peers are generated as IPv4 or IPv6, loopback or not, on any port; headers as any subset
-//! of [`PROXY_HEADERS`] in random letter case, mixed with unrelated headers. The oracle is
-//! the documented rule: a peer is local only when it is loopback and names no proxy; then the
-//! write predicate's order applies (shared-live deny, administrator policy unless a local peer
-//! proved the host-local credential, then local or the remote opt-in). In tests the live
-//! remote-writes choice is per thread and unset, so the opt-in is the startup flag.
+//! Peers are generated as IPv4 or IPv6, loopback or not, on any port; headers as any subset of
+//! the forwarding headers listed below in random letter case, mixed with unrelated headers. The
+//! oracle is the documented rule: a peer is local only when it is loopback and names no proxy;
+//! then the write predicate's order applies (shared-live deny, administrator policy unless a
+//! local peer proved the host-local credential, then local or the remote opt-in). In tests the
+//! live remote-writes choice is per thread and unset, so the opt-in is the startup flag.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use proptest::prelude::*;
 
-use super::{effective_peer, write_decision_with_policy, WriteDecision, WriteFlags, PROXY_HEADERS};
+use super::{effective_peer, write_decision_with_policy, WriteDecision, WriteFlags};
 use crate::web::host_policy::RemotePolicy;
+
+/// The forwarding headers the host must recognize, written out here rather than read from
+/// `PROXY_HEADERS`, so a header dropped from that list fails the property.
+const FORWARDING_HEADERS: [&str; 11] = [
+    "forwarded",
+    "via",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "x-client-ip",
+    "true-client-ip",
+    "cf-connecting-ip",
+    "cf-ray",
+    "tailscale-user-login",
+];
 
 fn ip() -> impl Strategy<Value = IpAddr> {
     prop_oneof![
@@ -40,7 +56,7 @@ fn any_case(name: &'static str) -> impl Strategy<Value = String> {
 }
 
 fn headers() -> impl Strategy<Value = (HeaderMap, bool)> {
-    let proxy = proptest::sample::select(&PROXY_HEADERS[..]).prop_flat_map(any_case);
+    let proxy = proptest::sample::select(&FORWARDING_HEADERS[..]).prop_flat_map(any_case);
     let other = proptest::sample::select(
         &[
             "accept",
