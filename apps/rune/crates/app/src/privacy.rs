@@ -115,6 +115,8 @@ pub struct PrivacyUi {
     stalled: Vec<Out>,
     /// Fields that a save granted after its stall and no save has set since.
     late_grants: Vec<Field>,
+    /// An unsaved No that this device's storage did not take. It lasts until the app closes.
+    refusal_in_memory: bool,
     #[cfg(test)]
     pub sent: Vec<HttpRequest>,
 }
@@ -149,7 +151,7 @@ impl PrivacyUi {
         if !late {
             return Vec::new();
         }
-        let granted: Vec<Field> = Field::ALL.into_iter().filter(|field| change.refuses(*field) == Some(false)).collect();
+        let granted: Vec<Field> = Field::ALL.into_iter().filter(|field| change.starts(*field)).collect();
         self.late_grants.extend(&granted);
         granted.into_iter().filter(|field| self.last_words.refused_after(asked, *field)).collect()
     }
@@ -195,10 +197,10 @@ impl State {
     /// `unsavedUsageRefusal`: the user's last usage answer was No and the host has not
     /// confirmed it. Kept on this device, so it survives a restart.
     fn usage_refusal_unsaved(&self) -> bool {
-        self.push.store.get_item(&self.usage_refusal_key()).is_some()
+        self.session.privacy.refusal_in_memory || self.push.store.get_item(&self.usage_refusal_key()).is_some()
     }
 
-    fn keep_usage_refusal(&self, keep: bool) {
+    fn keep_usage_refusal(&mut self, keep: bool) {
         if keep == self.usage_refusal_unsaved() {
             return;
         }
@@ -207,9 +209,10 @@ impl State {
         if let Err(e) = written {
             log::warn!("[privacy-notice] could not note the unsaved usage answer on this device: {e}");
         }
+        self.session.privacy.refusal_in_memory = keep && self.push.store.get_item(&key).is_none();
     }
 
-    fn remember_usage_answer(&self, change: &Change) {
+    fn remember_usage_answer(&mut self, change: &Change) {
         if let Some(refused) = change.refuses(Field::Usage) {
             self.keep_usage_refusal(refused);
         }

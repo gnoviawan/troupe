@@ -55,6 +55,12 @@ function grantedFields(change: TelemetryConsentChange): ConsentField[] {
   return answeredFields(change).filter((field) => change[field] !== REFUSAL[field])
 }
 
+/** Recording the notice alone starts usage sharing by default, so it counts as a grant. */
+function fieldsStarted(change: TelemetryConsentChange): ConsentField[] {
+  const granted = grantedFields(change)
+  return change.noticed && change.usage === undefined ? [...granted, 'usage'] : granted
+}
+
 /**
  * A grant tells the host which count it acted on, so the host can ignore it after a newer refusal.
  * This client's own saves in between do not make it older.
@@ -179,7 +185,7 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get)
       (ticket, late) => {
         for (const field of answeredFields(change)) lateGrants.delete(field)
         if (!late) return
-        const granted = grantedFields(change)
+        const granted = fieldsStarted(change)
         for (const field of granted) lateGrants.add(field)
         refuseAgain(granted.filter((field) => refusedAfter(ticket, field)))
       }

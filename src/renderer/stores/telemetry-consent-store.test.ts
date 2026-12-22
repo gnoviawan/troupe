@@ -350,6 +350,24 @@ describe('useTelemetryConsentStore', () => {
       expect(sent()).toEqual([{ usage: 'granted' }, { usage: 'denied' }, { usage: 'denied' }])
     })
 
+    it('is refused when it recorded the notice after a newer refusal that failed', async () => {
+      const host = heldHost({ ...VIEW, usage: 'granted' })
+      const { change } = useTelemetryConsentStore.getState()
+      void change({ noticed: true })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      void change({ usage: 'denied', noticed: true })
+      await host.fail(1)
+
+      await host.serve(0)
+      await host.serve(2)
+      expect(host.state).toMatchObject({ usage: 'denied', noticed_at_ms: 1 })
+      expect(sent()).toEqual([
+        { noticed: true },
+        { usage: 'denied', noticed: true },
+        { usage: 'denied' }
+      ])
+    })
+
     it('keeps its refusal, because a grant is never sent again', async () => {
       const host = heldHost(VIEW)
       const { change } = useTelemetryConsentStore.getState()

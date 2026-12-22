@@ -160,6 +160,13 @@ impl Change {
         }
     }
 
+    /// `fieldsStarted`: recording the notice alone starts usage sharing by default, so it counts
+    /// as a grant.
+    #[must_use]
+    pub fn starts(&self, field: Field) -> bool {
+        self.refuses(field) == Some(false) || (field == Field::Usage && self.noticed == Some(true) && self.usage.is_none())
+    }
+
     /// `withCount`: a grant tells the host which count it acted on, so the host can ignore it
     /// after a newer refusal. This client's own saves in between do not make it older.
     #[must_use]
