@@ -105,7 +105,7 @@ fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
         .children(prompt.then(|| text("$").font(font).color(c.success).a11y_hidden()))
         .child(text(words).font(font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0));
     let scroll = col().key("permission-command").w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0));
-    col().w_full().px(INSET).pb(16.0).child(inset(t, 12.0).child(scroll))
+    col().w_full().px(INSET).child(inset(t, 12.0).child(scroll))
 }
 
 /// `PermissionPrompt`, the card above the composer: "Approval needed" and what the agent wants
@@ -200,20 +200,20 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .items_start()
         .px(INSET)
         .pt(16.0)
-        .pb(12.0)
         .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
-    // In a window too short for the card what is asked scrolls, and the answers stay.
-    let mut asked = col().key("permission-asked").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
+    // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
+    let answers_gap = if block.is_some() { 16.0 } else { 12.0 };
+    let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
         asked = asked.child(terminal(t, words, prompt, phone));
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
-        asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET).pb(12.0));
+        asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(asked).child(col().w_full().px(INSET).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    card = card.child(asked).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
     if has_reject {
         card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }

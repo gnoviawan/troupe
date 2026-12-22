@@ -32,6 +32,8 @@ fn an_agent_update_is_a_plain_button_that_waits_while_it_runs() {
     let (rt, cta) = pressed(false, false);
     assert_eq!((cta.role, cta.label.as_deref(), rt.state.pressed), ("button", Some("Update Codex to v0.18"), 1));
     assert!(cta.radius <= 8.0, "a rounded rectangle, not a pill: {}", cta.radius);
+    let label = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Update to v0.18")).expect("its words");
+    assert!(label.rect[0] - cta.rect[0] <= 32.0, "one glyph before the words, and no empty slot: {:?} in {:?}", label.rect, cta.rect);
     assert_ne!(cta.fill, c.connection.alpha(0.15));
     let (rt, cta) = pressed(true, false);
     assert_eq!((cta.disabled, rt.state.pressed), (true, 0), "one update at a time");

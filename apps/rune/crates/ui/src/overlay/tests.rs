@@ -890,10 +890,12 @@ fn a_popover_has_one_thin_edge() {
     rt.frame(1.0);
     rt.frame(2.0);
     assert_eq!(edges(&rt, "menu-menu", 2.0), [0.5]);
-    for dark in [true, false] {
-        let lines: Vec<_> = theme::tokens("termul", dark).shadows.rail_hover_panel_shadow.iter().filter(|s| s.blur == 0.0).collect();
-        assert!(lines.is_empty(), "the shadow draws no second line: {lines:?}");
+    let line = |t: &Tokens| popover_shadow(t).iter().any(|s| s.blur == 0.0);
+    for (family, dark) in [("termul", true), ("termul", false), ("ayu", true)] {
+        assert!(!line(theme::tokens(family, dark)), "{family}: no second line in the shadow");
     }
+    let light = popover_shadow(theme::tokens("termul", false));
+    assert!(light.iter().all(|s| s.color.a < 0.3), "a light theme keeps a light shadow: {light:?}");
 }
 
 #[test]

@@ -184,6 +184,7 @@ fn a_permission_on_a_short_phone_leaves_the_composer_on_screen() {
     }
     let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("permission-asked")).expect("what is asked");
     assert!(asked.scroll_axes[1], "the rest scrolls");
+    assert!(rect(&rt, "permission-option-once")[1] >= bottom(asked.rect) + 12.0, "and keeps off the answers");
 }
 
 #[test]

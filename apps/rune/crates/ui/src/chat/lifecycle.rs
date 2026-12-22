@@ -142,7 +142,7 @@ pub fn update_cta<S: 'static>(t: &'static Tokens, key: String, label: &str, a11y
     let button = Button::new(label)
         .variant(ButtonVariant::Secondary)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        .icon(&i::DOWNLOAD)
+        .leading(icon(&i::DOWNLOAD, 16.0).color(t.colors.secondary_foreground))
         .loading(busy)
         .disabled(busy)
         .build(t)

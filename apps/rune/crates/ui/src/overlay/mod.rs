@@ -276,9 +276,14 @@ pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
     }
 }
 
-/// The popover surface at `radius`: a 0.5 edge and a shadow without a line of its own.
+/// The theme's popover shadow without the 1px line some themes put in it: a popover draws its edge.
+fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
+    t.shadows.elevation_md.iter().filter(|s| s.blur > 0.0).copied().collect()
+}
+
+/// The popover surface at `radius`, with a 0.5 edge.
 pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
-    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &t.shadows.rail_hover_panel_shadow)
+    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
 }
 
 /// Every tooltip: a small popover, 28 high on one line.
@@ -291,7 +296,7 @@ pub fn help_look(t: &Tokens) -> HelpLook {
         .radius(8.0)
         .padding(8.0, 6.0)
         .font(TEXT_XS)
-        .shadows(t.shadows.rail_hover_panel_shadow.iter().copied())
+        .shadows(popover_shadow(t))
 }
 
 /// A close request in the two places a surface takes it: as its modal's dismissal (Escape and
