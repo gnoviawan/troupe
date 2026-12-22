@@ -7,11 +7,15 @@
 //! - `AgentUpdateCta`: the launcher's Update → Updating… → Restart pill.
 //! - The "Reconnecting…" / "Host offline" pill over the transcript.
 
-use rune::{El, el, row, text};
+use rune::{El, el, icon, row, text};
 use theme::Tokens;
+use theme::icons as i;
 
-use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
-use crate::{Button, ButtonSize, ButtonVariant};
+use crate::composer::dock::{self, Dock, Tone};
+use crate::composer::glyphs::CIRCLE_PAUSE;
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use super::strips::{strip_bar, strip_text};
+use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
 /// What an `AgentConnectionLamp` shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,57 +70,23 @@ pub struct Stopped {
 
 /// `ChatStoppedNotice`: "This chat stopped." and its reason, then New chat and the action.
 pub fn stopped_notice<S: 'static>(t: &'static Tokens, spec: Stopped, on_action: impl Fn(&mut S) + 'static, on_new_chat: impl Fn(&mut S) + 'static) -> El {
-    let c = &t.colors;
-    let title = "This chat stopped.";
-    let reason = spec.reason.unwrap_or_else(|| "Resume it to go on where it left off.".to_owned());
-    let words = format!("{title} {reason}");
-    // The notice wraps a sentence, so desktop reads it at the relaxed 12 px leading.
-    let font = if spec.phone { TEXT_TOUCH } else { TEXT_XS_RELAXED };
-    let message = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(10.0)
-        .items_start()
-        .child(row().h(font.line_px()).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.warning)).a11y_hidden())
-        .child(
-            text(words)
-                .font(font)
-                .color(c.muted_foreground)
-                .spans(vec![rune::Span::new(0, title.len()).color(c.foreground).weight(500.0)])
-                .wrap()
-                .min_w(0.0)
-                .grow(1.0),
-        );
-    let size = if spec.phone { ButtonSize::Touch } else { ButtonSize::Xs };
-    let mut buttons = row().gap(6.0).items_center();
-    if spec.new_chat {
-        buttons = buttons.child(
-            Button::new("New chat")
-                .variant(ButtonVariant::Ghost)
-                .size(size)
-                .ink(c.muted_foreground)
-                .build(t)
-                .key(format!("{}-new-chat", spec.key))
-                .on_press(on_new_chat),
-        );
+    let phone = spec.phone;
+    let new_chat = spec.new_chat.then(|| dock::ghost(phone, "New chat").build(t).key(format!("{}-new-chat", spec.key)).on_press(on_new_chat));
+    Dock {
+        role: "status",
+        tone: Tone::Warning,
+        icon: &CIRCLE_PAUSE,
+        title: "This chat stopped.",
+        text: Some(spec.reason.as_deref().unwrap_or("Resume it to go on where it left off.")),
+        phone,
+        secondary: new_chat.into_iter().collect(),
+        hang: dock::size(phone).1,
+        primary: Some(dock::primary(phone, spec.action).build(t).key(format!("{}-action", spec.key)).on_press(on_action)),
+        dismiss: None,
+        below: None,
+        key: spec.key,
     }
-    buttons = buttons.child(
-        Button::new(spec.action)
-            .size(size)
-            .build(t)
-            .key(format!("{}-action", spec.key))
-            .on_press(on_action),
-    );
-    rune::col()
-        .key(spec.key)
-        .role("status")
-        .w_full()
-        .gap(10.0)
-        .py(10.0)
-        .pl(16.0)
-        .pr(10.0)
-        .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-        .child(row().w_full().gap(10.0).items_center().flex_wrap().child(message).child(buttons))
+    .build(t)
 }
 
 /// `PromptReconcileNotice`: "Waiting to confirm…" while the same turn is resent, "Outcome
@@ -130,27 +100,20 @@ pub fn reconcile_notice<S: 'static>(t: &'static Tokens, key: String, checking: b
     } else {
         "Waiting to confirm…"
     };
-    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let button = Button::new(if outcome_unknown { "Re-check" } else { "Check now" })
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Secondary)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .disabled(checking)
         .build(t)
         .key(format!("{key}-recheck"))
         .on_press(on_recheck);
-    row()
-        .key(key)
-        .role("status")
-        .gap(6.0)
-        .px(10.0)
-        .py(4.0)
-        .items_center()
-        .radius(9999.0)
-        .border(1.0, c.border.alpha(0.6))
-        .fill(c.muted.alpha(0.4))
-        .child(lamp(t, Lamp::Reconnecting, 8.0, true))
-        .child(text(words).font(font).color(c.muted_foreground))
-        .child(button)
+    let unknown = outcome_unknown && !checking;
+    let (mark, ink) = if unknown {
+        (icon(&i::HELP_CIRCLE, 14.0).color(c.foreground).a11y_hidden(), c.foreground)
+    } else {
+        (Spinner::new().size(13.0).decorative().build(c.muted_foreground, false), c.muted_foreground)
+    };
+    strip_bar(t, phone).key(key).child(mark).child(strip_text(words, phone).color(ink)).child(button)
 }
 
 /// `PendingRestartBanner`: this chat keeps the old version; the next chat with the agent takes
@@ -172,11 +135,11 @@ pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, versi
         .w_full()
         .gap(8.0)
         .px(12.0)
-        .py(6.0)
+        .py(8.0)
         .items_center()
         .radius(6.0)
-        .border(1.0, c.connection.alpha(0.3))
-        .fill(c.connection.alpha(0.1))
+        .border(1.0, c.primary.alpha(0.3))
+        .fill(c.primary.alpha(0.1))
         .child(text(words).font(font).color(c.foreground).wrap().min_w(0.0).grow(1.0))
         .child(open)
 }
@@ -214,11 +177,11 @@ pub fn transport_pill(t: &Tokens, key: String, host_offline: bool, phone: bool) 
     row()
         .key(key)
         .role("status")
-        .gap(6.0)
+        .gap(8.0)
         .px(8.0)
         .py(4.0)
         .items_center()
-        .radius(9999.0)
+        .radius(8.0)
         .border(1.0, c.border.alpha(0.6))
         .fill(c.background.alpha(0.8))
         .child(lamp(t, state, 8.0, true))

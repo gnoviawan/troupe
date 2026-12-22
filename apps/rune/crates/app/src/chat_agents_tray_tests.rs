@@ -22,7 +22,7 @@ fn texts(rt: &Runtime<State>) -> Vec<String> {
 
 /// Gives `rt`'s chat a user turn that launched subagent `a` (running) and `b` (failed), and a
 /// background command left running.
-fn launch_agents(rt: &mut Runtime<State>) {
+pub(crate) fn launch_agents(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         let user = json!({ "id": "u-1", "role": "user", "blocks": [{ "type": "text", "text": "go" }], "streaming": false, "timestamp": 1000.0, "seq": 1.0 });
         s.session.chat.acp.messages.entry(CHAT.into()).or_default().push(serde_json::from_value(user).expect("message"));
@@ -47,7 +47,7 @@ fn launch_agents(rt: &mut Runtime<State>) {
     }
 }
 
-fn busy_chat() -> Runtime<State> {
+pub(crate) fn busy_chat() -> Runtime<State> {
     let mut rt = claude_chat();
     launch_agents(&mut rt);
     rt

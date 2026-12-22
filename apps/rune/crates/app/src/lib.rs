@@ -70,6 +70,9 @@ mod cards_tests;
 mod chat;
 mod chat_chips;
 mod chat_diagrams;
+mod chat_docks;
+#[cfg(test)]
+mod chat_docks_tests;
 mod chat_clips;
 mod pending_prompts;
 #[cfg(test)]
@@ -83,6 +86,7 @@ mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_lightbox;
+mod chat_notices;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
