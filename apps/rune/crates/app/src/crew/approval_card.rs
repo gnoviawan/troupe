@@ -7,6 +7,7 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
+use ui::overlay::FieldMenu as _;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
 use crate::State;
