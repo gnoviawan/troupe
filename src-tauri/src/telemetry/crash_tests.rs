@@ -43,9 +43,8 @@ async fn ingest(status: u16) -> (Ingest, Transport) {
     (ingest, Transport::new(url).unwrap())
 }
 
-fn record(allowed_at_capture: bool, age_ms: i64, tag: &str) -> CrashRecord {
+fn record(age_ms: i64, tag: &str) -> CrashRecord {
     CrashRecord {
-        allowed_at_capture,
         captured_at_ms: Utc::now().timestamp_millis() - age_ms,
         event: json!({ "event": "$exception", "tag": tag }),
     }
@@ -62,7 +61,7 @@ fn crash_files(dir: &std::path::Path) -> usize {
 #[tokio::test]
 async fn a_crash_captured_with_consent_is_sent_once_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(true, 0, "granted")).unwrap();
+    crash::write(dir.path(), &record(0, "granted")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
     let first = crash::drain(dir.path(), &transport, || true).await;
@@ -85,22 +84,9 @@ async fn a_crash_captured_with_consent_is_sent_once_and_deleted() {
 }
 
 #[tokio::test]
-async fn a_crash_captured_before_consent_is_never_sent_even_after_a_grant() {
-    let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(false, 0, "undecided")).unwrap();
-    let (ingest, transport) = ingest(200).await;
-
-    let drained = crash::drain(dir.path(), &transport, || true).await;
-
-    assert_eq!(drained, CrashDrain::default());
-    assert!(ingest.bodies.lock().is_empty());
-    assert_eq!(crash_files(dir.path()), 1, "kept on disk until it ages out");
-}
-
-#[tokio::test]
 async fn a_crash_waits_on_disk_while_error_reports_are_off() {
     let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(true, 0, "granted")).unwrap();
+    crash::write(dir.path(), &record(0, "granted")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
     let drained = crash::drain(dir.path(), &transport, || false).await;
@@ -113,8 +99,8 @@ async fn a_crash_waits_on_disk_while_error_reports_are_off() {
 #[tokio::test]
 async fn turning_error_reports_off_mid_drain_stops_sending() {
     let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(true, 2_000, "first")).unwrap();
-    crash::write(dir.path(), &record(true, 1_000, "second")).unwrap();
+    crash::write(dir.path(), &record(2_000, "first")).unwrap();
+    crash::write(dir.path(), &record(1_000, "second")).unwrap();
     let (ingest, transport) = ingest(200).await;
     let checks = std::cell::Cell::new(0);
 
@@ -133,13 +119,12 @@ async fn turning_error_reports_off_mid_drain_stops_sending() {
 async fn a_crash_older_than_seven_days_is_deleted_unsent() {
     let dir = tempfile::tempdir().unwrap();
     let week_ms = i64::try_from(MAX_AGE.as_millis()).unwrap();
-    crash::write(dir.path(), &record(true, week_ms + 1_000, "old")).unwrap();
-    crash::write(dir.path(), &record(false, week_ms + 1_000, "old-denied")).unwrap();
+    crash::write(dir.path(), &record(week_ms + 1_000, "old")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
     let drained = crash::drain(dir.path(), &transport, || true).await;
 
-    assert_eq!(drained.removed, 2);
+    assert_eq!(drained.removed, 1);
     assert_eq!(drained.delivered, 0);
     assert!(ingest.bodies.lock().is_empty());
     assert_eq!(crash_files(dir.path()), 0);
@@ -150,11 +135,11 @@ async fn only_the_newest_crashes_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     for age in 0..MAX_FILES + 5 {
         let age = i64::try_from(age).unwrap() * 1_000;
-        crash::write(dir.path(), &record(false, age, "many")).unwrap();
+        crash::write(dir.path(), &record(age, "many")).unwrap();
     }
     let (_ingest, transport) = ingest(200).await;
 
-    let drained = crash::drain(dir.path(), &transport, || true).await;
+    let drained = crash::drain(dir.path(), &transport, || false).await;
 
     assert_eq!(drained.removed, 5);
     assert_eq!(crash_files(dir.path()), MAX_FILES);
@@ -163,7 +148,7 @@ async fn only_the_newest_crashes_are_kept() {
 #[tokio::test]
 async fn a_crash_is_kept_when_the_ingest_fails_and_sent_when_it_recovers() {
     let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(true, 0, "retry")).unwrap();
+    crash::write(dir.path(), &record(0, "retry")).unwrap();
     let (ingest, transport) = ingest(503).await;
 
     let failed = crash::drain(dir.path(), &transport, || true).await;
@@ -179,7 +164,7 @@ async fn a_crash_is_kept_when_the_ingest_fails_and_sent_when_it_recovers() {
 #[test]
 fn the_batch_spool_never_picks_up_a_crash_record() {
     let dir = tempfile::tempdir().unwrap();
-    crash::write(dir.path(), &record(true, 0, "crash")).unwrap();
+    crash::write(dir.path(), &record(0, "crash")).unwrap();
     let batch = spool::write(dir.path(), br#"{"batch":[]}"#).unwrap();
 
     assert_eq!(spool::pending(dir.path()), vec![batch]);
@@ -190,7 +175,7 @@ fn the_batch_spool_never_picks_up_a_crash_record() {
 fn a_crash_record_is_readable_only_by_its_owner() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    let path = crash::write(dir.path(), &record(true, 0, "mode")).unwrap();
+    let path = crash::write(dir.path(), &record(0, "mode")).unwrap();
 
     let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);

@@ -252,7 +252,10 @@ fn error_reports_are_recorded_only_after_they_are_granted() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open_without_off_switch(dir.path());
     telemetry.record(an_exception());
-    assert!(queued_names(&telemetry).is_empty(), "undecided records nothing");
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "undecided records nothing"
+    );
 
     telemetry
         .update(&ConsentChange {
@@ -284,33 +287,60 @@ fn the_limiter_caps_each_error_event_per_minute() {
     assert!(limiter.admit(spec, 180), "a new minute admits again");
 }
 
-#[test]
-fn a_crash_is_stamped_with_the_error_consent_at_capture() {
-    let dir = tempfile::tempdir().unwrap();
-    let telemetry = open_without_off_switch(dir.path());
-    let install_id = telemetry.state.lock().install_id;
-    assert_eq!(telemetry.crash_stamp(), Some((install_id, false)));
+fn a_panic() -> super::crash::Panic {
+    super::crash::Panic {
+        thread: "main".into(),
+        location: "src/app.rs:1:1".into(),
+        message: "boom".into(),
+        backtrace: String::new(),
+    }
+}
 
+fn crash_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir.join("spool")).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| super::crash::is_crash_file(&entry.path()))
+            .count()
+    })
+}
+
+fn grant_errors(telemetry: &Telemetry) {
     telemetry
         .update(&ConsentChange {
             errors: Some(Choice::Granted),
             ..ConsentChange::default()
         })
         .unwrap();
-    assert_eq!(telemetry.crash_stamp(), Some((install_id, true)));
+}
+
+#[test]
+fn a_panic_writes_a_crash_record_only_while_error_reports_are_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 0, "undecided");
+
+    grant_errors(&telemetry);
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 1, "granted");
 
     *telemetry.env.lock() = EnvSwitches {
         off: Some(OffSwitch::DoNotTrack),
     };
-    assert_eq!(telemetry.crash_stamp(), Some((install_id, false)));
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 1, "off switch set");
 }
 
 #[test]
 fn a_panic_while_the_state_lock_is_held_writes_no_crash_record() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open_without_off_switch(dir.path());
-    let _held = telemetry.state.lock();
-    assert_eq!(telemetry.crash_stamp(), None);
+    grant_errors(&telemetry);
+    let held = telemetry.state.lock();
+    super::crash::record(&telemetry, &a_panic());
+    drop(held);
+    assert_eq!(crash_files(dir.path()), 0);
 }
 
 #[test]
@@ -325,7 +355,6 @@ fn turning_error_reports_off_deletes_saved_crashes() {
     let saved = super::crash::write(
         &dir.path().join("spool"),
         &super::crash::CrashRecord {
-            allowed_at_capture: true,
             captured_at_ms: Utc::now().timestamp_millis(),
             event: serde_json::json!({ "event": "$exception" }),
         },

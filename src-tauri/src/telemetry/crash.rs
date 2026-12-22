@@ -18,11 +18,10 @@ pub const TEST_PANIC_ENV: &str = "TROUPE_TELEMETRY_TEST_PANIC";
 
 static WRITTEN_THIS_RUN: AtomicUsize = AtomicUsize::new(0);
 
-/// A crash captured before error reports were granted is never sent, even
-/// after a later grant.
+/// Written only while error reports are granted, so a crash captured before a
+/// grant never exists to be sent after it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrashRecord {
-    pub allowed_at_capture: bool,
     pub captured_at_ms: i64,
     pub event: Value,
 }
@@ -69,26 +68,24 @@ pub fn install_panic_hook(log: fn(&Panic)) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let panic = Panic::capture(info);
-        record(&panic);
+        if let Some(telemetry) = super::installed() {
+            record(&telemetry, &panic);
+        }
         log(&panic);
         previous(info);
     }));
 }
 
-fn record(panic: &Panic) {
-    let Some(telemetry) = super::installed() else {
+pub(super) fn record(telemetry: &super::Telemetry, panic: &Panic) {
+    let Some(install_id) = telemetry.crash_install_id() else {
         return;
     };
     if WRITTEN_THIS_RUN.fetch_add(1, Ordering::Relaxed) >= MAX_FILES {
         return;
     }
-    let Some((install_id, allowed)) = telemetry.crash_stamp() else {
-        return;
-    };
     let report = ExceptionReport::panic(&panic.message, &panic.location, &panic.backtrace);
     let now = Utc::now();
     let record = CrashRecord {
-        allowed_at_capture: allowed,
         captured_at_ms: now.timestamp_millis(),
         event: Queued::new(TelemetryEvent::Exception(report), install_id, now).to_wire(),
     };
@@ -173,9 +170,6 @@ pub async fn drain(
         drained.removed += 1;
     }
     for (path, record) in kept.into_iter().rev() {
-        if !record.allowed_at_capture {
-            continue;
-        }
         if !errors_allowed() {
             break;
         }

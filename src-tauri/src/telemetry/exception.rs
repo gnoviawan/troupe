@@ -113,11 +113,17 @@ fn outermost_first(mut innermost_first: Vec<Frame>) -> Vec<Frame> {
     innermost_first
 }
 
-/// Rust's string-index panics end with `` of `<the string>` `` and V8's
-/// `JSON.parse` errors quote the input; both can be chat or terminal text.
+/// Rust's string-index panics quote the string after one of these markers,
+/// and the char-boundary panic also quotes one char of it.
+const RUST_QUOTED_INPUT: &[&str] = &["; it is inside ", " of `", " when slicing `"];
+
+/// The quoted string can be chat or terminal text, as can the input V8's
+/// `JSON.parse` errors quote.
 fn without_quoted_input(message: &str) -> &str {
-    let cut = message
-        .find(" of `")
+    let cut = RUST_QUOTED_INPUT
+        .iter()
+        .filter_map(|marker| message.find(marker))
+        .min()
         .or_else(|| message.find('"').filter(|_| message.contains("JSON")));
     cut.map_or(message, |index| {
         message[..index].trim_end_matches([',', ' '])

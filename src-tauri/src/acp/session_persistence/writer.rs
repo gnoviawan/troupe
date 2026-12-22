@@ -163,8 +163,11 @@ pub(super) fn latch_unhealthy(
     let mut slot = unhealthy.lock();
     if slot.is_none() {
         let reason = writer_failure(error);
-        if !REPORTED[reason as usize].swap(true, std::sync::atomic::Ordering::Relaxed) {
-            crate::telemetry::record(TelemetryEvent::WriterUnhealthy { reason });
+        let reported = &REPORTED[reason as usize];
+        if !reported.swap(true, std::sync::atomic::Ordering::Relaxed)
+            && !crate::telemetry::record(TelemetryEvent::WriterUnhealthy { reason })
+        {
+            reported.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     }
     *slot = Some(error.to_string());

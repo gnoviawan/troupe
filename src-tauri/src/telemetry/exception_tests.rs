@@ -203,3 +203,25 @@ fn messages_that_quote_user_input_lose_the_quote() {
     );
     assert_eq!(parse.exception_list()[0]["value"], "Unexpected token 'm'");
 }
+
+#[test]
+fn every_rust_string_slice_panic_loses_the_quoted_string() {
+    let value_of = |message: &str| {
+        ExceptionReport::panic(message, "src/app.rs:1:1", "").exception_list()[0]["value"].clone()
+    };
+
+    assert_eq!(
+        value_of("begin <= end (4 <= 2) when slicing `my secret prompt`"),
+        "begin <= end (4 <= 2)"
+    );
+    assert_eq!(
+        value_of(
+            "byte index 2 is not a char boundary; it is inside 'é' (bytes 1..3) of `héllo secret`"
+        ),
+        "byte index 2 is not a char boundary"
+    );
+    assert_eq!(
+        value_of("byte index 9 is out of bounds of `my secret`[...]"),
+        "byte index 9 is out of bounds"
+    );
+}

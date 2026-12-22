@@ -109,10 +109,9 @@ pub fn installed() -> Option<Arc<Telemetry>> {
     INSTALLED.get().cloned()
 }
 
-pub fn record(event: TelemetryEvent) {
-    if let Some(telemetry) = installed() {
-        telemetry.record(event);
-    }
+/// `true` when the event was queued to send.
+pub fn record(event: TelemetryEvent) -> bool {
+    installed().is_some_and(|telemetry| telemetry.record(event))
 }
 
 pub fn record_agent_failure(
@@ -185,15 +184,13 @@ impl Telemetry {
         }
     }
 
-    /// `try_lock`: the panic may have struck while this thread held a lock;
-    /// blocking in the hook would hang the process.
-    fn crash_stamp(&self) -> Option<(InstallId, bool)> {
+    /// `None` unless error reports are granted. `try_lock`: the panic may have
+    /// struck while this thread held a lock; blocking in the hook would hang
+    /// the process.
+    fn crash_install_id(&self) -> Option<InstallId> {
         let state = self.state.try_lock()?;
         let env = self.env.try_lock()?;
-        Some((
-            state.install_id,
-            policy::allowed(Tier::Errors, &state, &env),
-        ))
+        policy::allowed(Tier::Errors, &state, &env).then_some(state.install_id)
     }
 
     fn errors_allowed(&self) -> bool {
@@ -207,23 +204,24 @@ impl Telemetry {
             .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
     }
 
-    pub fn record(&self, event: TelemetryEvent) {
+    pub fn record(&self, event: TelemetryEvent) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
-            return;
+            return false;
         }
         let install_id = state.install_id;
         drop(state);
         let spec = event.spec();
         let mut pending = self.pending.lock();
         if !pending.limiter.admit(spec, now.timestamp().max(0) as u64) || !sender::sampled(spec) {
-            return;
+            return false;
         }
         pending.queue.push(Queued::new(event, install_id, now));
         if pending.queue.len() >= sender::BATCH_FLUSH_AT {
             self.wake.notify_one();
         }
+        true
     }
 
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
@@ -265,9 +263,6 @@ impl Telemetry {
         if dropped_ping {
             pending.ping_queued_for = None;
         }
-        if errors_before && !policy::allowed(Tier::Errors, &next, &env) {
-            crash::clear(&self.spool_dir());
-        }
         if usage_before && !policy::allowed(Tier::Usage, &next, &env) {
             pending.queue.push(Queued::new(
                 TelemetryEvent::TelemetryOptedOut,
@@ -277,6 +272,9 @@ impl Telemetry {
             self.wake.notify_one();
         }
         drop(pending);
+        if errors_before && !policy::allowed(Tier::Errors, &next, &env) {
+            crash::clear(&self.spool_dir());
+        }
         Ok(self.view())
     }
 
