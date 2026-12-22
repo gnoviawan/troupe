@@ -49,25 +49,21 @@ data class ComposerDraft(
         withText(if (text.isBlank()) extra else text.trimEnd() + "\n" + extra)
 }
 
-/** One agent the picker can show (`AgentTab`). */
+/** One agent row of the sheet (B1). */
 @Immutable
 data class AgentChoice(
     val id: String,
     val name: String,
     val group: AgentGroup = AgentGroup.Ready,
-    /** Models the agent offers, when known (the Providers row subtitle). */
-    val modelCount: Int? = null,
-    /** A short badge in the row's value slot (`badgeOf`). */
-    val badge: String? = null,
     /** The row's logo; with none to draw, the row shows the name's first letter. */
     val logo: AgentLogoSpec = AgentLogoSpec(templateId = null),
 )
 
-/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`). */
-enum class AgentGroup(val label: String) {
-    Ready("Ready"),
+/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`); [status] is the row's subtitle. */
+enum class AgentGroup(val status: String?) {
+    Ready(null),
     Setup("Needs setup"),
-    Install("Install"),
+    Install("Not installed"),
 }
 
 @Immutable
@@ -136,15 +132,17 @@ sealed interface ModelListState {
     ) : ModelListState
 }
 
-/** A pushed view of the model sheet. */
+/** A pushed view of the agent sheet (chat spec v2 flow B). */
 @Immutable
 sealed interface ModelSheetRoute {
     val key: String
 
-    data object Providers : ModelSheetRoute {
-        override val key = "providers"
+    /** B2: the agent's models, with search. */
+    data object Models : ModelSheetRoute {
+        override val key = "models"
     }
 
+    /** B3 for the mode, or the full list of any option too long for a segment. */
     @Immutable
     data class Option(val optionId: String) : ModelSheetRoute {
         override val key = "option:$optionId"
@@ -158,13 +156,13 @@ sealed interface ModelSheetRoute {
 }
 
 /**
- * The agent and model picker: the model chip in the toolbar and its sheet (`c-agent-picker`).
+ * The agent and model picker: the pill in the toolbar and its sheet (chat spec v2 flow B).
  */
 @Immutable
 data class ModelPickerState(
     val agentId: String,
     val agentName: String,
-    /** The chip's logo; null falls back to [agentId]'s row in [agents]. */
+    /** The pill's logo; null falls back to [agentId]'s row in [agents]. */
     val agentLogo: AgentLogoSpec? = null,
     /** The pill label: the model name, `Loading model…`, `→ {armed}` or an error. */
     val label: String,
@@ -173,21 +171,22 @@ data class ModelPickerState(
     val modeId: String? = null,
     val pending: Boolean = false,
     val enabled: Boolean = true,
+    /** Every agent the host lists, installed or not. */
     val agents: List<AgentChoice> = emptyList(),
-    /** The agent whose models the sheet lists (another agent when browsing). */
-    val viewingAgentId: String = agentId,
     val models: ModelListState = ModelListState.NoChoice,
     val options: List<AgentOption> = emptyList(),
     val query: String = "",
-    val providerQuery: String = "",
     val sheetOpen: Boolean = false,
     val path: List<ModelSheetRoute> = emptyList(),
-    /** No message sent yet: browsing another agent "starts this chat" on it, else it switches. */
+    /** No message sent yet. */
     val emptyChat: Boolean = false,
 ) {
-    val viewingAgent: AgentChoice? get() = agents.firstOrNull { it.id == viewingAgentId }
-    val viewingName: String get() = viewingAgent?.name ?: agentName
-    val logo: AgentLogoSpec? get() = agentLogo ?: agents.firstOrNull { it.id == agentId }?.logo
+    val agent: AgentChoice? get() = agents.firstOrNull { it.id == agentId }
+    val logo: AgentLogoSpec? get() = agentLogo ?: agent?.logo
+
+    /** The current model's name, or null while no model is known. */
+    val modelName: String?
+        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId }?.name }
 }
 
 /** One queued prompt (`QueuedPrompt`). */
@@ -341,7 +340,7 @@ data class ComposerUiState(
     val notice: ComposerNotice? = null,
     val question: AgentQuestion? = null,
     val sheet: ComposerSheet? = null,
-    /** The chat's agent, named by the idle placeholder. */
+    /** The chat's agent, named by the Always allow confirm. */
     val agentName: String = "Agent",
     /** Set on a view-only link: this card replaces the composer, the queue and the decisions. */
     val viewOnly: ViewOnlyCard? = null,
@@ -352,7 +351,7 @@ data class ComposerUiState(
         !enabled -> disabledPlaceholder
         permission != null -> DECIDING_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
-        else -> "Message $agentName…"
+        else -> PLACEHOLDER
     }
     val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
 
@@ -361,7 +360,7 @@ data class ComposerUiState(
 
     companion object {
         const val PLACEHOLDER = "Ask anything…"
-        const val QUEUE_PLACEHOLDER = "Add to the queue…"
+        const val QUEUE_PLACEHOLDER = "Steer or queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead…"
     }
 }

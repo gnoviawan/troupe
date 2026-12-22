@@ -9,10 +9,13 @@ sealed interface ModelPickerEvent {
     data object Open : ModelPickerEvent
     data object Close : ModelPickerEvent
     data object Back : ModelPickerEvent
-    data object OpenProviders : ModelPickerEvent
+
+    /** The current agent's row: its model list (B2). */
+    data object OpenModels : ModelPickerEvent
     data class OpenOption(val optionId: String) : ModelPickerEvent
     data class QueryChanged(val query: String) : ModelPickerEvent
-    data class ProviderQueryChanged(val query: String) : ModelPickerEvent
+
+    /** Another agent's row. New chat starts on it; a running chat hands over on the next message. */
     data class PickAgent(val agentId: String) : ModelPickerEvent
     data class SelectModel(val modelId: String) : ModelPickerEvent
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
@@ -105,17 +108,13 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
 }
 
 fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (event) {
-    ModelPickerEvent.Open -> if (enabled) copy(sheetOpen = true, path = emptyList(), query = "", providerQuery = "") else this
+    ModelPickerEvent.Open -> if (enabled) copy(sheetOpen = true, path = emptyList(), query = "") else this
     ModelPickerEvent.Close -> copy(sheetOpen = false, path = emptyList())
     ModelPickerEvent.Back -> copy(path = path.dropLast(1))
-    ModelPickerEvent.OpenProviders -> copy(path = path + ModelSheetRoute.Providers, providerQuery = "")
+    ModelPickerEvent.OpenModels -> copy(path = path + ModelSheetRoute.Models, query = "")
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))
     is ModelPickerEvent.QueryChanged -> copy(query = event.query)
-    is ModelPickerEvent.ProviderQueryChanged -> copy(providerQuery = event.query)
-    is ModelPickerEvent.PickAgent -> {
-        val agent = agents.firstOrNull { it.id == event.agentId }
-        if (agent?.group == AgentGroup.Ready) copy(viewingAgentId = agent.id, path = emptyList(), query = "") else this
-    }
+    is ModelPickerEvent.PickAgent -> copy(path = emptyList(), query = "")
     is ModelPickerEvent.SelectModel -> copy(sheetOpen = false, path = emptyList())
     is ModelPickerEvent.SetOption -> copy(
         options = options.map { if (it is AgentOption.Choice && it.id == event.optionId) it.copy(value = event.value) else it },

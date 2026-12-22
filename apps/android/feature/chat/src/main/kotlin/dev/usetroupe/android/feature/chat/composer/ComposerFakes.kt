@@ -4,8 +4,8 @@ package dev.usetroupe.android.feature.chat.composer
 object ComposerFakes {
     private val manyAgents: List<AgentChoice> = buildList {
         add(AgentChoice("fake-longrun", "Fake Longrun"))
-        add(AgentChoice("claude", "Claude Agent", modelCount = 4, badge = "Pro"))
-        add(AgentChoice("codex", "Codex", modelCount = 6))
+        add(AgentChoice("claude", "Claude Agent"))
+        add(AgentChoice("codex", "Codex"))
         add(AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup))
         add(AgentChoice("goose", "Goose", group = AgentGroup.Install))
         repeat(43) { add(AgentChoice("agent-$it", "Registry agent ${it + 1}", group = AgentGroup.Install)) }
@@ -162,7 +162,7 @@ object ComposerFakes {
 
     val composerModelSheet = composerEmpty.copy(picker = claude.copy(sheetOpen = true))
     val composerModeChoice = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Option("mode"))))
-    val composerProviders = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Providers)))
+    val composerModels = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Models)))
     val composerModelsLoading = composerEmpty.copy(picker = claude.copy(sheetOpen = true, models = ModelListState.Loading()))
     val composerModelsFailed = composerEmpty.copy(
         picker = claude.copy(
