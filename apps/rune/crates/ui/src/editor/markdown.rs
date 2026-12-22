@@ -259,13 +259,14 @@ fn bar<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, switch: El, sh
     let c = &t.colors;
     let mut parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     let name = parts.pop().unwrap_or(path).to_owned();
-    let mut crumbs = row().gap(6.0).items_center().min_w(0.0);
+    // The path gives way first, so a phone's Save stays on the screen.
+    let mut crumbs = row().gap(6.0).items_center().min_w(0.0).shrink();
     if let Some(folder) = parts.pop() {
         crumbs = crumbs
-            .child(text(folder.to_owned()).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)))
+            .child(text(folder.to_owned()).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)).truncate().min_w(0.0).shrink())
             .child(rune::icon(&theme::icons::CHEVRON_RIGHT, 12.0).color(c.muted_foreground.alpha(0.7)));
     }
-    crumbs = crumbs.child(text(name).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
+    crumbs = crumbs.child(text(name).font(TEXT_XS_MEDIUM).color(c.muted_foreground).truncate().min_w(0.0).shrink());
     if let Some(stats) = stats {
         crumbs = crumbs
             .child(el().key(format!("editor-doc-stats-dot-{path}")).w(3.0).h(3.0).radius(1.5).fill(c.muted_foreground.alpha(0.4)).a11y_hidden())

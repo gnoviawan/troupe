@@ -2,6 +2,7 @@ import { BlockNoteEditor } from '@blocknote/core'
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownEditorSchema } from '@/hooks/use-blocknote'
+import { applyColorTheme } from '@/lib/themes/apply-color-theme'
 
 const { copyText } = vi.hoisted(() => ({ copyText: vi.fn(async () => true) }))
 vi.mock('@/lib/copy-text', () => ({ copyText }))
@@ -34,6 +35,23 @@ describe('codeBlockSpec', () => {
     const menu = host.querySelector('select')
     expect(menu?.selectedOptions[0]?.text).toBe(word)
     expect(editor.document[0].props.language).toBe(word)
+    await act(async () => editor.unmount())
+  })
+
+  it('colours the code from the app theme, light or dark', async () => {
+    const editor = await mount('typescript', 'const a = 1')
+    const keyword = await waitFor(() => {
+      const token = [...host.querySelectorAll<HTMLElement>('.shiki')].find((el) =>
+        el.textContent?.startsWith('const')
+      )
+      if (!token) throw new Error('not highlighted yet')
+      return token
+    })
+    expect(keyword.getAttribute('style')).toContain('var(--syntax-keyword)')
+    applyColorTheme('termul-light')
+    const light = document.documentElement.style.getPropertyValue('--syntax-keyword')
+    applyColorTheme('termul')
+    expect(document.documentElement.style.getPropertyValue('--syntax-keyword')).not.toBe(light)
     await act(async () => editor.unmount())
   })
 

@@ -500,6 +500,25 @@
     --popover-edge: color-mix(in oklab, oklch(var(--popover)), oklch(var(--foreground)) 19.5%);
     --rail-hover-panel-shadow: 0 1px 2px #00000099, 0 4px 8px -4px #00000080;
     --focus-ring: oklch(0.571 0.003 228.8);
+
+    /* Code in the Markdown editor (`syntaxVariablesTheme`). */
+    --syntax-keyword: #f75f8f;
+    --syntax-comment: #8f8f8f;
+    --syntax-string: #62c073;
+    --syntax-number: #57c0e6;
+    --syntax-bool: #57c0e6;
+    --syntax-variable: #ededed;
+    --syntax-definition: #8f9fff;
+    --syntax-function: #bf7af0;
+    --syntax-type: #bf7af0;
+    --syntax-property: #ff990a;
+    --syntax-operator: #a1a1a1;
+    --syntax-punctuation: #a1a1a1;
+    --syntax-tag: #0ac7b4;
+    --syntax-attribute-name: #ff990a;
+    --syntax-attribute-value: #62c073;
+    --syntax-heading: #bf7af0;
+    --syntax-link: #3b9eff;
   }
 }
 
@@ -2488,6 +2507,11 @@
   border-collapse: collapse;
   font-size: 0.875rem;
   line-height: 1.25rem;
+}
+
+.markdown-editor .bn-editor [data-content-type="table"] col {
+  /* biome-ignore lint/complexity/noImportantStyles: BlockNote gives every column 120px inline, which pushes a table that fits past its frame */
+  min-width: 0 !important;
 }
 
 .markdown-editor .bn-editor [data-content-type="table"] th,

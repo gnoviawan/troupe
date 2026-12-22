@@ -67,6 +67,7 @@ pub fn panel<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, p
                     .variant(ButtonVariant::Ghost)
                     .size(if look.touch { ButtonSize::Touch } else { ButtonSize::Xs })
                     .icon(&i::PLUS)
+                    .rest_ink(t.colors.muted_foreground)
                     .build(t)
                     .key(format!("fm-add-{path}"))
                     .on_press(move |s: &mut S| lens(s).start_add(&picked)),

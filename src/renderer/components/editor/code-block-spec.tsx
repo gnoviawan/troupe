@@ -3,8 +3,18 @@ import { createCodeBlockSpec } from '@blocknote/core'
 import { createRoot } from 'react-dom/client'
 import { CopyAction } from '@/components/ui/copy-action'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { syntaxVariablesTheme } from '@/lib/themes/syntax-shiki'
 
-const base = createCodeBlockSpec(codeBlockOptions)
+const base = createCodeBlockSpec({
+  ...codeBlockOptions,
+  // BlockNote colours with the first loaded theme only, which is GitHub's dark one.
+  createHighlighter: async () => {
+    const highlighter = await codeBlockOptions.createHighlighter()
+    const theme = syntaxVariablesTheme()
+    await highlighter.loadTheme(theme)
+    return { ...highlighter, getLoadedThemes: () => [theme.name] }
+  }
+})
 
 /** BlockNote's code block, with Copy beside its language menu. */
 export const codeBlockSpec: typeof base = {
