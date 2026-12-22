@@ -348,7 +348,7 @@ fn drawn_before_and_while_making(size: (f32, f32), keys: [&str; 3]) -> [[Option<
     let mut s = ready(None);
     base_known(&mut s);
     let mut rt = rune::Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
-    let mut rects = |rt: &mut rune::Runtime<State>| {
+    let rects = |rt: &mut rune::Runtime<State>| {
         for _ in 0..60 {
             rt.frame(1.0 / 60.0);
         }
