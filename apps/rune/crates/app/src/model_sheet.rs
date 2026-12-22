@@ -102,7 +102,7 @@ impl State {
         }
     }
 
-    fn selector_act_plain(&mut self, host: &Host, act: SelectorAct) {
+    pub(crate) fn selector_act_plain(&mut self, host: &Host, act: SelectorAct) {
         let mut tx = Tx::default();
         self.selector_act(host, act, &mut tx);
     }

@@ -415,6 +415,64 @@ fn queued() -> Runtime<State> {
     rt
 }
 
+fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}")).opacity
+}
+
+/// Issue 3335: an agent that steers mid-turn shows Steer without a hover; Edit and Remove, and
+/// Steer on an agent it would stop, still wait for one.
+#[test]
+fn steer_shows_at_rest_when_the_agent_joins_the_running_turn() {
+    let steer = "composer-chat-chat-1-queue-steer-0";
+    let remove = "composer-chat-chat-1-queue-remove-0";
+    let mut rt = queued();
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (0.0, 0.0), "a Steer that stops the turn waits for a hover");
+
+    rt.update_if(|s, _| {
+        let agent = s.session.chat.acp.sessions["chat-1"].agent_id.clone();
+        s.session.chat.acp.agents.insert(agent.clone(), json!({ "id": agent, "capabilities": { "_meta": { "steering": { "supported": true } } } }));
+        true
+    });
+    rt.frame(0.2);
+    rt.settle_all();
+    assert!(rt.state.session.chat.acp.session_can_steer("chat-1"));
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 0.0));
+
+    let (x, y) = rt.find(steer).expect("Steer");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 1.0), "the row's hover shows the rest");
+}
+
+/// The handle waits with Edit and Remove: for the row's hover, or for keyboard focus.
+#[test]
+fn a_queue_handle_shows_on_the_rows_hover_or_its_own_focus() {
+    let mut rt = queued();
+    let grip = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("composer-chat-chat-1-queue-grip-")).expect("a handle");
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 0.0);
+
+    let (x, y) = rt.find("composer-chat-chat-1-queue-steer-0").expect("the row");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0);
+
+    rt.pointer_move(1.0, 1.0);
+    let to = grip.clone();
+    rt.update_if(|_, tx| {
+        tx.focus(to, true);
+        true
+    });
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0, "keyboard focus shows it too");
+}
+
 #[test]
 fn a_queue_move_reorders_the_prompts_and_ignores_no_ops() {
     let mut rt = queued();

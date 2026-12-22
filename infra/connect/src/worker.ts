@@ -23,6 +23,7 @@ import {
 } from './relay-client-auth'
 import { HostRelayRoom, NULL_BODY_STATUSES, RelayRoomHub } from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
+import { recordRelayOpened } from './telemetry'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
 import {
   type ConnectConfig,
@@ -45,6 +46,7 @@ interface DoSqlStorage {
 
 interface DoState {
   id: { toString(): string }
+  waitUntil?(work: Promise<unknown>): void
   storage: {
     sql: DoSqlStorage
     transactionSync<T>(closure: () => T): T
@@ -75,6 +77,8 @@ export interface WorkerEnv {
   CLOUDFLARE_ACCOUNT_ID?: string
   CLOUDFLARE_TUNNEL_ZONE_ID?: string
   CLOUDFLARE_TUNNEL_DOMAIN?: string
+  OWNER_HASH_SECRET?: string
+  TELEMETRY_ENDPOINT?: string
   CONTROL_PLANE: DoNamespace
   RELAY_ROOMS: DoNamespace
 }
@@ -136,7 +140,9 @@ export function buildConfigFromEnv(env: WorkerEnv, requestOrigin: string): Conne
     cloudflareApiToken: env.CLOUDFLARE_API_TOKEN,
     cloudflareAccountId: env.CLOUDFLARE_ACCOUNT_ID,
     cloudflareTunnelZoneId: env.CLOUDFLARE_TUNNEL_ZONE_ID,
-    cloudflareTunnelDomain: env.CLOUDFLARE_TUNNEL_DOMAIN
+    cloudflareTunnelDomain: env.CLOUDFLARE_TUNNEL_DOMAIN,
+    ownerHashSecret: env.OWNER_HASH_SECRET,
+    telemetryEndpoint: env.TELEMETRY_ENDPOINT
   }
 }
 
@@ -165,6 +171,7 @@ export class ControlPlaneRoom {
         store: this.store,
         tunnels,
         relayHub,
+        waitUntil: (work) => this.state.waitUntil?.(work),
         isHostRelayOnline: async (hostId: string, expectedPublicSpki?: string) => {
           try {
             const stub = this.env.RELAY_ROOMS.get(this.env.RELAY_ROOMS.idFromName(hostId))
@@ -248,6 +255,23 @@ export class ControlPlaneRoom {
         nowMs: Date.now()
       })
       return Response.json({ ok })
+    }
+
+    if (request.method === 'POST' && url.pathname.startsWith('/__internal/relay-opened/')) {
+      const hostId = decodeURIComponent(url.pathname.slice('/__internal/relay-opened/'.length))
+      const host = this.store.getHost(hostId)
+      if (host) {
+        recordRelayOpened(
+          {
+            store: this.store,
+            config: buildConfigFromEnv(this.env, url.origin),
+            waitUntil: (work) => this.state.waitUntil?.(work)
+          },
+          host,
+          Date.now()
+        )
+      }
+      return Response.json({ ok: host !== null })
     }
 
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
@@ -395,7 +419,11 @@ export class RelayHostRoom {
 }
 
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx?: { waitUntil(work: Promise<unknown>): void }
+  ): Promise<Response> {
     const url = new URL(request.url)
     // Never expose Durable Object internal RPC paths to external callers.
     if (url.pathname.startsWith('/__internal/')) {
@@ -426,6 +454,7 @@ export default {
         roomHeaders.delete(INTERNAL_EXPECTED_SPKI_HEADER)
         roomHeaders.delete(INTERNAL_CLIENT_CLASS_HEADER)
         roomHeaders.delete(INTERNAL_CLIENT_ADDRESS_HEADER)
+        let ownerSession = false
 
         if (suffix === '/host') {
           const ts = Number(url.searchParams.get('ts') ?? '0')
@@ -485,7 +514,8 @@ export default {
               )
               .then((r) => r.json() as Promise<{ ok?: boolean }>)
               .catch(() => ({ ok: false }))
-            if (verdict.ok === true) clientClass = 'session'
+            ownerSession = verdict.ok === true
+            if (ownerSession) clientClass = 'session'
           }
           stampRelayClientOrigin(roomHeaders, {
             clientClass,
@@ -495,7 +525,21 @@ export default {
           return new Response('Invalid relay websocket target', { status: 404 })
         }
         const roomStub = env.RELAY_ROOMS.get(env.RELAY_ROOMS.idFromName(hostId))
-        return roomStub.fetch(new Request(request, { headers: roomHeaders }))
+        const res = await roomStub.fetch(new Request(request, { headers: roomHeaders }))
+        if (res.status === 101 && suffix === '/ws' && ownerSession) {
+          const counted = cpStub
+            .fetch(
+              new Request(
+                `https://cp.internal/__internal/relay-opened/${encodeURIComponent(hostId)}`,
+                {
+                  method: 'POST'
+                }
+              )
+            )
+            .catch((err) => console.warn(`relay session not counted: ${err}`))
+          ctx?.waitUntil(counted)
+        }
+        return res
       }
 
       // Non-WebSocket relayed HTTP: verify account ownership & E2EE policy at edge before touching RelayHostRoom

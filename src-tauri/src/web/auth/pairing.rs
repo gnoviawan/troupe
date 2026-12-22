@@ -597,6 +597,7 @@ impl RemoteAuth {
             },
         );
         log::info!("Remote device paired");
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::DevicePaired);
         Ok(PairingRedemption {
             device,
             credential: credential.expose().to_string(),

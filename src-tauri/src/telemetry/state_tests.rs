@@ -5,7 +5,7 @@ const INSTALL_ID: &str = "6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11";
 fn load(text: &str) -> (TelemetryState, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(state::state_path(dir.path()), text).unwrap();
-    (state::load_or_create(dir.path()), dir)
+    (state::load_or_create(dir.path()).state, dir)
 }
 
 fn consent(state: &TelemetryState) -> (bool, Choice, Choice, Option<i64>, Option<i64>) {
@@ -18,7 +18,7 @@ fn consent(state: &TelemetryState) -> (bool, Choice, Choice, Option<i64>, Option
     )
 }
 
-fn corrupt_copies(dir: &std::path::Path) -> Vec<String> {
+fn corrupt_copies(dir: &std::path::Path) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir)
         .unwrap()
         .filter_map(Result::ok)
@@ -28,15 +28,15 @@ fn corrupt_copies(dir: &std::path::Path) -> Vec<String> {
                 .to_string_lossy()
                 .starts_with("state.json.corrupt-")
         })
-        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+        .map(|entry| std::fs::read(entry.path()).unwrap())
         .collect()
 }
 
 #[test]
 fn a_fresh_host_mints_and_keeps_one_install_id() {
     let dir = tempfile::tempdir().unwrap();
-    let first = state::load_or_create(dir.path());
-    let second = state::load_or_create(dir.path());
+    let first = state::load_or_create(dir.path()).state;
+    let second = state::load_or_create(dir.path()).state;
     assert_eq!(first.install_id, second.install_id);
     assert_eq!(
         consent(&first),
@@ -51,7 +51,7 @@ fn a_state_file_that_is_not_json_turns_everything_off_and_is_kept_aside() {
         consent(&state),
         (false, Choice::Denied, Choice::Undecided, None, None)
     );
-    assert_eq!(corrupt_copies(dir.path()), vec!["{not json".to_string()]);
+    assert_eq!(corrupt_copies(dir.path()), vec![b"{not json".to_vec()]);
     let rewritten: TelemetryState =
         serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap())
             .unwrap();
@@ -65,7 +65,7 @@ fn an_empty_state_file_turns_everything_off() {
         consent(&state),
         (false, Choice::Denied, Choice::Undecided, None, None)
     );
-    assert_eq!(corrupt_copies(dir.path()), vec![String::new()]);
+    assert_eq!(corrupt_copies(dir.path()), vec![Vec::<u8>::new()]);
 }
 
 #[test]
@@ -97,8 +97,58 @@ fn a_file_from_a_later_build_keeps_every_field_that_parses() {
         )
     );
     assert_eq!(
-        state::load_or_create(dir.path()),
+        state::load_or_create(dir.path()).state,
         state,
         "rewritten file reloads as is"
     );
+}
+
+#[test]
+fn a_truncated_file_keeps_an_earlier_no_and_the_notice() {
+    let (state, _dir) = load(&format!(
+        r#"{{"install_id":"{INSTALL_ID}","anonymous":true,"usage":"granted","noticed_at_ms":1766000000000,"errors":"denied","last_ping_day":20442,"reached":{{"first_chat":true}},"last_act"#
+    ));
+    assert_eq!(state.install_id.to_wire(), INSTALL_ID);
+    assert_eq!(
+        consent(&state),
+        (
+            true,
+            Choice::Granted,
+            Choice::Denied,
+            Some(1_766_000_000_000),
+            Some(20442)
+        )
+    );
+    assert!(state.reached.is_some_and(|reached| reached.first_chat));
+}
+
+#[test]
+fn a_trailing_comma_keeps_errors_denied_and_the_notice() {
+    let (state, _dir) = load(&format!(
+        r#"{{"install_id":"{INSTALL_ID}","usage":"denied","noticed_at_ms":1766000000000,"errors":"denied",}}"#
+    ));
+    assert_eq!(
+        consent(&state),
+        (
+            false,
+            Choice::Denied,
+            Choice::Denied,
+            Some(1_766_000_000_000),
+            None
+        )
+    );
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_kept_aside_with_its_install_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = format!(r#"{{"install_id":"{INSTALL_ID}","errors":"denied","#).into_bytes();
+    bytes.extend([0xff, 0xfe, b'}']);
+    std::fs::write(state::state_path(dir.path()), &bytes).unwrap();
+
+    let state = state::load_or_create(dir.path()).state;
+
+    assert_eq!(state.install_id.to_wire(), INSTALL_ID);
+    assert_eq!(state.errors, Choice::Denied);
+    assert_eq!(corrupt_copies(dir.path()), vec![bytes]);
 }

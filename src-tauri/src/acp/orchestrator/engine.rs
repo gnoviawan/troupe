@@ -309,6 +309,8 @@ impl OrchestratorEngine {
                 RunEnd::Failed(bounded(&error.to_string(), 512))
             };
             self.abort_start(&run, &progress, end).await;
+        } else {
+            crate::telemetry::count(crate::telemetry::heartbeat::Tick::SubagentStarted);
         }
         drop(reservation);
         outcome

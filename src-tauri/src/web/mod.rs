@@ -568,6 +568,7 @@ pub async fn serve_router(
     // pages (and nothing else) from this own port (`perimeter::Policy`).
     let preview_port = crate::html_preview::ServingPort::claim(addr.port());
     info!("ACP web server listening on http://{}", addr);
+    crate::telemetry::app_ready();
 
     // Only warn when NEITHER the on-disk `dist-web/` (dev) NOR the embedded
     // bundle (release binary) can serve the UI — a shipped binary embeds the UI

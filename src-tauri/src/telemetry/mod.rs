@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod crash;
 pub mod exception;
+pub mod heartbeat;
 pub mod policy;
 pub mod scrub;
 pub mod sender;
@@ -14,6 +15,8 @@ mod crash_tests;
 #[cfg(test)]
 mod exception_tests;
 #[cfg(test)]
+mod heartbeat_tests;
+#[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
 mod scrub_tests;
@@ -22,22 +25,27 @@ mod spool_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use catalog::{DailyPing, EventSpec, Surface, TelemetryEvent, Tier};
+use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
+use heartbeat::{Tally, Tick};
 use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
-use state::{Choice, InstallId, TelemetryState};
+use state::{Choice, InstallId, Reached, TelemetryState};
 
 static INSTALLED: OnceLock<Arc<Telemetry>> = OnceLock::new();
+static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+static APP_STARTED: AtomicBool = AtomicBool::new(false);
 
 pub struct Telemetry {
     dir: PathBuf,
@@ -46,7 +54,50 @@ pub struct Telemetry {
     state: Mutex<TelemetryState>,
     env: Mutex<EnvSwitches>,
     pending: Mutex<Pending>,
+    tally: Mutex<Tally>,
+    tally_dirty: AtomicBool,
+    heartbeat_forced: AtomicBool,
     wake: Notify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Once {
+    InstallFirstSeen,
+    FirstChat,
+    FirstTurn,
+    ActiveDay(i64),
+}
+
+impl Once {
+    fn of(queued: &Queued) -> Option<Self> {
+        match queued.event {
+            TelemetryEvent::InstallFirstSeen { .. } => Some(Self::InstallFirstSeen),
+            TelemetryEvent::FirstChat => Some(Self::FirstChat),
+            TelemetryEvent::FirstTurn => Some(Self::FirstTurn),
+            TelemetryEvent::ActiveDay => Some(Self::ActiveDay(utc_day(queued.timestamp))),
+            _ => None,
+        }
+    }
+
+    fn sent(self, state: &TelemetryState) -> bool {
+        let reached = state.reached.unwrap_or_default();
+        match self {
+            Self::InstallFirstSeen => reached.install_first_seen,
+            Self::FirstChat => reached.first_chat,
+            Self::FirstTurn => reached.first_turn,
+            Self::ActiveDay(day) => state.last_active_day == Some(day),
+        }
+    }
+
+    fn mark_sent(self, state: &mut TelemetryState) {
+        let reached = state.reached.get_or_insert_with(Reached::default);
+        match self {
+            Self::InstallFirstSeen => reached.install_first_seen = true,
+            Self::FirstChat => reached.first_chat = true,
+            Self::FirstTurn => reached.first_turn = true,
+            Self::ActiveDay(day) => state.last_active_day = Some(day),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +112,7 @@ struct Pending {
     queue: Vec<Queued>,
     limiter: Limiter,
     ping_queued_for: Option<i64>,
+    once_queued: Vec<Once>,
     /// The UTC day this process last saw and when its ping may be queued.
     ping_due: Option<(i64, DateTime<Utc>)>,
 }
@@ -93,11 +145,17 @@ pub struct ConsentChange {
     pub noticed: Option<bool>,
 }
 
-pub fn start(state_dir: &Path, surface: Surface, config_off: bool) -> Arc<Telemetry> {
+pub fn start(
+    state_dir: &Path,
+    sessions_dir: &Path,
+    surface: Surface,
+    config_off: bool,
+) -> Arc<Telemetry> {
     INSTALLED
         .get_or_init(|| {
             Arc::new(Telemetry::open(
                 state_dir.join("telemetry"),
+                sessions_dir,
                 surface,
                 config_off,
             ))
@@ -136,6 +194,42 @@ pub fn record_agent_failure(
     }));
 }
 
+pub fn chat_started(agent: AgentKind) {
+    if let Some(telemetry) = installed() {
+        telemetry.record(TelemetryEvent::ChatStarted { agent });
+        telemetry.record(TelemetryEvent::FirstChat);
+        telemetry.count(Tick::ChatStarted(agent));
+    }
+}
+
+pub fn user_turn() {
+    if let Some(telemetry) = installed() {
+        telemetry.record(TelemetryEvent::ActiveDay);
+        telemetry.record(TelemetryEvent::FirstTurn);
+    }
+}
+
+pub fn count(tick: Tick) {
+    if let Some(telemetry) = installed() {
+        telemetry.count(tick);
+    }
+}
+
+pub fn mark_process_start() {
+    PROCESS_START.get_or_init(Instant::now);
+}
+
+pub fn app_ready() {
+    let Some(start) = PROCESS_START.get() else {
+        return;
+    };
+    if APP_STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let startup_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
+    record(TelemetryEvent::AppStarted { startup_ms });
+}
+
 fn utc_day(now: DateTime<Utc>) -> i64 {
     now.timestamp().div_euclid(86_400)
 }
@@ -146,13 +240,27 @@ const DAY_BOUNDARY_SPREAD_MS: u64 = 60 * 60 * 1000;
 
 fn day_boundary_delay() -> chrono::Duration {
     let roll = (uuid::Uuid::new_v4().as_u128() >> 64) as u64;
-    chrono::Duration::milliseconds((roll % (DAY_BOUNDARY_SPREAD_MS + 1)) as i64)
+    chrono::Duration::milliseconds((roll % DAY_BOUNDARY_SPREAD_MS + 1) as i64)
+}
+
+fn start_of_utc_day(day: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(day * 86_400, 0).unwrap_or_default()
 }
 
 /// Whether a queued or spooled event may still leave after a consent change.
 /// The final `telemetry_opted_out` always may; it exists because a tier went off.
 fn may_still_leave(spec: &EventSpec, state: &TelemetryState, env: &EnvSwitches) -> bool {
     spec.name == TelemetryEvent::TelemetryOptedOut.name() || policy::allowed(spec.tier, state, env)
+}
+
+/// Chat history keeps one directory per chat, named by a UUID.
+fn has_saved_chats(sessions_dir: &Path) -> bool {
+    std::fs::read_dir(sessions_dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
+        })
+    })
 }
 
 fn process_var(name: &str) -> Option<String> {
@@ -162,8 +270,20 @@ fn process_var(name: &str) -> Option<String> {
 }
 
 impl Telemetry {
-    pub fn open(dir: PathBuf, surface: Surface, config_off: bool) -> Self {
-        let state = state::load_or_create(&dir);
+    pub fn open(dir: PathBuf, sessions_dir: &Path, surface: Surface, config_off: bool) -> Self {
+        let state::Loaded {
+            mut state,
+            writable,
+        } = state::load_or_create(&dir);
+        if state.reached.is_none() {
+            state.reached = Some(Reached::at_first_open(has_saved_chats(sessions_dir)));
+            if writable {
+                if let Err(error) = state::save(&dir, &state) {
+                    tracing::warn!(target: "telemetry", %error, "could not write state.json");
+                }
+            }
+        }
+        let tally = heartbeat::load(&dir);
         Self {
             dir,
             surface,
@@ -171,6 +291,9 @@ impl Telemetry {
             state: Mutex::new(state),
             env: Mutex::new(EnvSwitches::resolve(process_var, config_off)),
             pending: Mutex::new(Pending::default()),
+            tally: Mutex::new(tally),
+            tally_dirty: AtomicBool::new(false),
+            heartbeat_forced: AtomicBool::new(process_var(heartbeat::FORCE_ENV).is_some()),
             wake: Notify::new(),
         }
     }
@@ -214,20 +337,35 @@ impl Telemetry {
             .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
     }
 
+    /// Whether an event of this tier may leave now.
+    pub fn allows(&self, tier: Tier) -> bool {
+        policy::allowed(tier, &self.state.lock(), &self.env.lock())
+    }
+
     pub fn record(&self, event: TelemetryEvent) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
             return false;
         }
-        let install_id = state.install_id;
-        drop(state);
-        let spec = event.spec();
+        let queued = Queued::new(event, state.install_id, now);
+        let once = Once::of(&queued);
+        if once.is_some_and(|once| once.sent(&state)) {
+            return false;
+        }
+        // Taken before the state lock goes, so `mark_sent` cannot mark this
+        // milestone sent and clear `once_queued` between the two checks.
         let mut pending = self.pending.lock();
+        drop(state);
+        let spec = queued.event.spec();
+        if once.is_some_and(|once| pending.once_queued.contains(&once)) {
+            return false;
+        }
         if !pending.limiter.admit(spec, now.timestamp().max(0) as u64) || !sender::sampled(spec) {
             return false;
         }
-        pending.queue.push(Queued::new(event, install_id, now));
+        pending.once_queued.extend(once);
+        pending.queue.push(queued);
         if pending.queue.len() >= sender::BATCH_FLUSH_AT {
             self.wake.notify_one();
         }
@@ -239,6 +377,20 @@ impl Telemetry {
         self.errors_allowed()
             && exception::ExceptionReport::frontend(error)
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
+    }
+
+    pub fn count(&self, tick: Tick) {
+        if !policy::allowed(Tier::Usage, &self.state.lock(), &self.env.lock()) {
+            return;
+        }
+        self.tally.lock().note(tick);
+        self.tally_dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Sends what is queued now, so an event that is never recorded again is not
+    /// lost when the app quits before the next batch.
+    pub fn send_soon(&self) {
+        self.wake.notify_one();
     }
 
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
@@ -272,11 +424,18 @@ impl Telemetry {
         );
         let mut pending = self.pending.lock();
         let mut dropped_ping = false;
+        let mut dropped_once = Vec::new();
         pending.queue.retain(|queued| {
             let keep = may_still_leave(queued.event.spec(), &next, &env);
             dropped_ping |= !keep && matches!(queued.event, TelemetryEvent::DailyPing(_));
+            if !keep {
+                dropped_once.extend(Once::of(queued));
+            }
             keep
         });
+        pending
+            .once_queued
+            .retain(|once| !dropped_once.contains(once));
         if dropped_ping {
             pending.ping_queued_for = None;
         }
@@ -323,7 +482,12 @@ impl Telemetry {
         let mut backoff = Backoff::default();
         let mut next_spool_try = tokio::time::Instant::now();
         loop {
-            self.queue_daily_ping(Utc::now());
+            let at = Utc::now();
+            self.queue_daily_ping(at);
+            self.record(TelemetryEvent::InstallFirstSeen {
+                first_version: Version::current(),
+            });
+            self.tick_heartbeat(at);
             let now = tokio::time::Instant::now();
             match self.flush(&transport).await {
                 Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
@@ -350,8 +514,6 @@ impl Telemetry {
         }
     }
 
-    /// The first check in a process queues at once; a later UTC day waits a
-    /// random delay of up to an hour.
     fn queue_daily_ping(&self, now: DateTime<Utc>) {
         let today = utc_day(now);
         let state = self.state.lock();
@@ -362,7 +524,7 @@ impl Telemetry {
         let mut pending = self.pending.lock();
         let due = match pending.ping_due {
             Some((day, due)) if day == today => due,
-            Some(_) => now + day_boundary_delay(),
+            Some(_) => start_of_utc_day(today) + day_boundary_delay(),
             None => now,
         };
         pending.ping_due = Some((today, due));
@@ -404,7 +566,7 @@ impl Telemetry {
                     true
                 }
             };
-            self.mark_pinged(&batch);
+            self.mark_sent(&batch);
             if !ok {
                 return Flushed::Spooled;
             }
@@ -412,18 +574,51 @@ impl Telemetry {
         }
     }
 
-    fn mark_pinged(&self, batch: &[Queued]) {
-        let Some(day) = batch
+    fn tick_heartbeat(&self, now: DateTime<Utc>) {
+        let today = utc_day(now);
+        let forced = self.heartbeat_forced.swap(false, Ordering::Relaxed);
+        let mut tally = self.tally.lock();
+        let mut changed = tally.start_week(today);
+        let totals = tally
+            .due(today, forced)
+            .then(|| tally.close(today, heartbeat::idle_rss_mb()));
+        drop(tally);
+        if let Some(totals) = totals {
+            changed = true;
+            self.record(TelemetryEvent::Heartbeat(totals));
+        }
+        if !(self.tally_dirty.swap(false, Ordering::Relaxed) || changed) {
+            return;
+        }
+        let tally = self.tally.lock().clone();
+        if let Err(error) = heartbeat::save(&self.dir, &tally) {
+            tracing::warn!(target: "telemetry", %error, "could not write heartbeat.json");
+        }
+    }
+
+    fn mark_sent(&self, batch: &[Queued]) {
+        let ping_day = batch
             .iter()
             .find(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
-            .map(|queued| utc_day(queued.timestamp))
-        else {
+            .map(|queued| utc_day(queued.timestamp));
+        let once: Vec<Once> = batch.iter().filter_map(Once::of).collect();
+        if ping_day.is_none() && once.is_empty() {
             return;
-        };
+        }
         let mut state = self.state.lock();
-        state.last_ping_day = Some(day);
+        if ping_day.is_some() {
+            state.last_ping_day = ping_day;
+        }
+        for sent in &once {
+            sent.mark_sent(&mut state);
+        }
         if let Err(error) = state::save(&self.dir, &state) {
             tracing::warn!(target: "telemetry", %error, "could not write state.json");
         }
+        drop(state);
+        self.pending
+            .lock()
+            .once_queued
+            .retain(|queued| !once.contains(queued));
     }
 }
