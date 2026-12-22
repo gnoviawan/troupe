@@ -7,7 +7,8 @@ use model::remote_access::shown_device_access;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
-use ui::settings::{card, letter_tile, segmented};
+use ui::paint::shadows;
+use ui::settings::{card, letter_tile};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
@@ -31,7 +32,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     if !phone {
         page = page.child(
             text("Approvals")
-                .font(sans(22.0, 500.0, 28.0))
+                .font(sans(22.0, 500.0, 28.0).tracking(-0.2))
                 .color(c.foreground)
                 .role("heading")
                 .pb(12.0),
@@ -89,7 +90,7 @@ fn section(t: &Tokens, phone: bool, title: &str, count: Option<usize>, note: &st
     );
     if let Some(n) = count {
         heading = heading.child(
-            text(n.to_string()).key("crew-approvals-count").font(words(phone, 400.0)).color(c.muted_foreground),
+            text(n.to_string()).key("crew-approvals-count").font(ui::base::diff_stat_counts::tabular(words(phone, 400.0))).color(c.muted_foreground),
         );
     }
     let intro = col()
@@ -334,25 +335,50 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
     }
     let fixed = control != DeviceControl::Choice;
     let chosen = usize::from(ui.can_approve(id));
-    let choice = segmented(
-        t,
-        &format!("crew-approver-{id}-choice"),
-        &format!("What {} may do", device.name),
-        &[("Watch only", None), ("Can approve", None)],
-        chosen,
-        false,
-        |i, option| {
-            let option = option.key(format!("crew-approver-{id}-{}", if i == 1 { "approve" } else { "watch" }));
-            let option = if i == chosen { option.fill(t.colors.keycap_fill) } else { option };
-            if fixed {
-                return option.disabled(true);
-            }
+    let mut choice = row()
+        .key(format!("crew-approver-{id}-choice"))
+        .role("radiogroup")
+        .label(format!("What {} may do", device.name))
+        .h(if phone { 44.0 } else { 28.0 })
+        .padding(2.0)
+        .gap(2.0)
+        .items_center()
+        .radius(8.0)
+        .fill(t.colors.muted);
+    for (i, (name, part)) in [("Watch only", "watch"), ("Can approve", "approve")].into_iter().enumerate() {
+        let option = choice_option(t, phone, name, i == chosen).key(format!("crew-approver-{id}-{part}"));
+        choice = choice.child(if fixed {
+            option.disabled(true)
+        } else {
             let id = id.clone();
-            option.on_press(move |s: &mut State| s.device_set_can_approve(&id, i == 1))
-        },
-    );
-    let choice = choice.h(if phone { 44.0 } else { 28.0 }).radius(8.0).fill(t.colors.muted).border(0.0, t.colors.border);
+            option.focusable(true).on_press(move |s: &mut State| s.device_set_can_approve(&id, i == 1))
+        });
+    }
     shell.child(if fixed { choice.opacity(0.5) } else { choice })
+}
+
+/// One side of a device's choice: a keycap when chosen, quiet words when not.
+fn choice_option(t: &Tokens, phone: bool, name: &str, on: bool) -> El {
+    let c = &t.colors;
+    let option = row()
+        .role("radio")
+        .label(name.to_owned())
+        .checked(on)
+        .h_full()
+        .px(10.0)
+        .items_center()
+        .radius(6.0)
+        .focus_ring(2.0, -2.0, c.focus_ring)
+        .child(
+            text(name.to_owned())
+                .font(words(phone, 400.0))
+                .color(if on { c.foreground } else { c.muted_foreground }),
+        );
+    if on {
+        shadows(option.fill(c.keycap_fill), &t.shadows.keycap_shadow)
+    } else {
+        option.hover(c.foreground.alpha(0.03)).press(c.foreground.alpha(0.06))
+    }
 }
 
 /// "12 Dec", with the year when it is not this one. None for a time the platform cannot read.
