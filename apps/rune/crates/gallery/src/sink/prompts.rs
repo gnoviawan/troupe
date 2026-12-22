@@ -9,7 +9,7 @@ use model::acp::asking::AskingChild;
 use rune::{El, TextEdit, col, row};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::agent_icon::{AgentIconInput, AgentIcons};
+use ui::agent_icon::AgentIconInput;
 use ui::chat::approvals::{Asking, permission_prompt, question_card};
 use ui::chat::elicitation::{Form, Hooks, prompt};
 use ui::chat::suggestion::Answers;
@@ -51,7 +51,6 @@ pub struct Demo {
     acp: acp::State,
     reader: Reader,
     pub forms: BTreeMap<String, Form>,
-    pub icons: AgentIcons,
 }
 
 impl Default for Demo {
@@ -72,7 +71,7 @@ impl Default for Demo {
             ("form phone", Form { error: Some(("build".into(), "Build number must be a whole number.".into())), ..form() }),
             ("form multi", Form { picks: pick(&[("Platforms", &["mac", "windows"])]), ..Form::default() }),
         ];
-        Demo { acp: acp::State::default(), reader, forms: forms.map(|(k, f)| (k.to_owned(), f)).into(), icons: AgentIcons::default() }
+        Demo { acp: acp::State::default(), reader, forms: forms.map(|(k, f)| (k.to_owned(), f)).into() }
     }
 }
 
@@ -109,7 +108,7 @@ fn lenses() -> Lenses<State> {
 
 fn glyph(s: &State, t: &Tokens, id: &str, name: Option<&str>, size: f32) -> El {
     let input = AgentIconInput { agent_id: Some(id), name, ..AgentIconInput::default() };
-    s.prompts.icons.view_or_bot(t, input, size, 2.0, t.colors.foreground, t.dark)
+    s.icons.view_or_bot(t, input, size, 2.0, t.colors.foreground, t.dark)
 }
 
 fn permission(s: &State, t: &'static Tokens, name: &str) -> El {

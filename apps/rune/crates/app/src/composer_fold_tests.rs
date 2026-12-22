@@ -65,7 +65,7 @@ fn content_gives_the_prompt_its_own_row_and_focus_does_not() {
     let mut t = 10.0;
     let mut rt = docked(&mut t);
     assert!(one_line(&rt), "empty, the field sits between Add and Send: {:?}", rows(&rt));
-    assert!(rt.find(&format!("{KEY}-account-claude")).is_some(), "the account chip stays");
+    assert!(rt.find(&format!("{KEY}-agent")).is_some(), "the model chip stays");
 
     crate::tests::tap(&mut rt, &format!("{KEY}-field"));
     step(&mut rt, &mut t);

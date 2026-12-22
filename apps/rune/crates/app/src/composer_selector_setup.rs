@@ -12,7 +12,7 @@ use model::settings::agents::{
 };
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+use ui::composer::selector::{AuthMethodView, SelectorAct, SetupView, SignInView};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -636,7 +636,8 @@ impl State {
         let phase = sel::setup_phase(
             stored,
             &draft.selector.setup_save,
-            known || status.prepared,
+            // A list from the last session is no answer to a sign-in the agent asks for now.
+            status.prepared || (known && error.is_none()),
             error.as_ref(),
         );
         let command = tab
@@ -661,7 +662,28 @@ impl State {
         })
     }
 
-    fn sign_in_view<'a>(
+    /// An agent set up in an open panel leaves its setup for its models. The phone sheet moves on
+    /// by its own routes.
+    pub(crate) fn selector_setup_tick(&mut self) {
+        let ready: Vec<(Host, String)> = self
+            .session
+            .composer
+            .drafts
+            .iter()
+            .filter(|(_, d)| d.agent_open)
+            .filter_map(|(host, draft)| {
+                let setup = self.selector_setup_view(host, draft)?;
+                (setup.phase == SetupPhase::Ready).then(|| (host.clone(), setup.tab.config_id))
+            })
+            .collect();
+        for (host, config_id) in ready {
+            log::info!("[composer] the panel's agent is set up; showing its models");
+            self.selector_act(&host, SelectorAct::SetupBack, &mut rune::Tx::default());
+            self.selector_act(&host, SelectorAct::SelectTab(config_id), &mut rune::Tx::default());
+        }
+    }
+
+    pub(crate) fn sign_in_view<'a>(
         &self,
         host: &Host,
         config_id: &str,

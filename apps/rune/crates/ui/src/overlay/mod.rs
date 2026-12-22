@@ -51,7 +51,7 @@ mod reach_tests;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, Curve, Edge, El, Side, Transition, Vec2, el};
+use rune::{Align, Anim, Color, Curve, Edge, El, OverlayTarget, Side, Transition, Vec2, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
@@ -69,10 +69,15 @@ pub use toast::{Hold, Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;
 
+/// Where a surface built deep inside a clipped pane mounts (`El::portal`): over the whole window's
+/// content and under what [`root`]'s layer holds.
+pub const PANELS: OverlayTarget = OverlayTarget::new("panels");
+
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
     let point = el().key(CORNER_POINT).pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)).a11y_hidden();
-    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).children(layer)
+    let panels = el().key("overlay-panels").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).overlay_target(PANELS);
+    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).child(panels).children(layer)
 }
 
 /// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).

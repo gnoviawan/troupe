@@ -23,6 +23,7 @@ pub(super) struct App {
     removed: Vec<usize>,
     /// The slash or mention menu `menu_view_tests` draws on its own.
     pub(super) menu: Option<super::view::MenuView>,
+    accounts: Vec<crate::composer::account_chip::AccountChipView>,
 }
 
 impl Default for App {
@@ -38,6 +39,7 @@ impl Default for App {
             prompt: false,
             removed: Vec::new(),
             menu: None,
+            accounts: Vec::new(),
         }
     }
 }
@@ -111,7 +113,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         agent_open: false,
         switch: None,
         selector: None,
-        accounts: Vec::new(),
+        accounts: s.accounts.clone(),
         foot: Foot::Chat { worktree: Some("charming".into()), branch: Some("claude/charming".into()) },
         connectors: Connectors { rows: (0..3).map(connector).collect(), ..Connectors::default() },
         attachments: &s.attachments,
@@ -285,4 +287,25 @@ fn the_slash_menu_is_as_wide_as_the_card_and_clears_it() {
     let (menu, card) = (rect(&rt, "c-menu"), rect(&rt, "c-card"));
     assert_eq!((menu[0], menu[2]), (card[0], card[2]));
     assert_eq!(menu[1] + menu[3] + 12.0, card[1]);
+}
+
+#[test]
+fn the_phones_foot_holds_its_account_chip_as_a_touch_target() {
+    use crate::composer::account_chip::{AccountChipView, ChipDot};
+    let chip = AccountChipView {
+        provider: "codex",
+        name: "Work".into(),
+        chat_only: false,
+        readings: Vec::new(),
+        dot: ChipDot::Ok,
+        aria: "Codex account: Work".into(),
+        switching: false,
+        open: false,
+        heading: "Account for this chat".into(),
+        rows: Vec::new(),
+    };
+    let rt = draw(App { place: Place::Phone, narrow: true, accounts: vec![chip], ..App::default() });
+    assert_eq!(label(&rt, "c-account-codex").as_deref(), Some("Codex account: Work"));
+    assert_eq!(rect(&rt, "c-account-codex")[3], 44.0);
+    assert!(rect(&rt, "c-account-codex")[1] > rect(&rt, "c-card")[1], "in the row under the card");
 }

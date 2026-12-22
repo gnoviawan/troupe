@@ -108,8 +108,8 @@ pub fn state(t: &'static Tokens, s: &State, name: &str) -> El {
         _ => "@",
     });
     let open = |part: &str| s.overlays.is_open(&open_key(name, part));
-    composer::draw(t, &s.prompts.icons, "empty", &edit, &hooks(name), |spec| {
-        spec.key = format!("sink-menu-{}", name.replace(' ', "-"));
+    let key = format!("sink-menu-{}", name.replace(' ', "-"));
+    composer::draw(t, &s.icons, &key, "empty", &edit, &hooks(name), |spec| {
         spec.menu = menu;
         spec.add_open = open("add");
         spec.tools_open = open("tools");

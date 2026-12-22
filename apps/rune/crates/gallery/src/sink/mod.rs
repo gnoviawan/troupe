@@ -11,6 +11,7 @@ pub(crate) mod composer;
 pub(crate) mod menus;
 mod motion;
 pub(crate) mod prompts;
+mod selector;
 mod shape;
 mod together;
 mod type_;
@@ -47,6 +48,7 @@ pub fn page(c: &Ctx) -> El {
                 .child(section(t, "Motion", "One tile per duration and easing. Press a tile to play it; nothing loops.", motion::section(c)))
                 .child(section(t, "Icons", "Every icon of components/icons at the 16 px the product draws.", icons(c)))
                 .child(section(t, "Components", "Every primitive in ui/src/base and ui/src/overlay with the states it has. Triggers open their surfaces.", components::section(c)))
+                .child(section(t, "Agent and model panel", "The composer's selector in each of its states, on sample data. Presses do nothing here.", selector::section(c)))
                 .child(section(t, "Agents tray", "Subagents and the ones they started, as the chat shows them above its composer and in the phone's sheet.", agents::section(c)))
                 .child(section(t, "Composer", "The chat composer in the states of its shell: one line while it is empty, two with content.", composer::section(c)))
                 .child(section(t, "Composer menus", "What opens over the composer: slash commands, mentions and their panels, then the Add, mode and connectors menus, which a press opens.", menus::section(c)))

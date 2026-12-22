@@ -1,152 +1,116 @@
-//! The `SelectorPanelV2` surface and its list body (`SelectorPanelV2.tsx`).
+//! The selector's panel: search, agent tabs, one list of models, the active model's options, the
+//! context bar and the account.
 
 use model::selector::{
-    AgentGroup, AgentTab, PanelView, agent_tab_selected, entry_disable_reason, favorite_id,
+    AgentGroup, AgentTab, CatalogModel, FavoriteHit, PanelView, agent_tab_selected, entry_disable_reason, favorite_id,
     favorite_key, favorite_row_name,
 };
-use rune::{El, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Tx, col};
 use theme::Tokens;
+use theme::icons as i;
 
-use super::chip::{search_bar, tab_strip};
-use super::options::session_options;
-use super::rows::{
-    Glyphs,
-    DenseRowArgs, agent_row, context_summary, dense_model_row, divider, hint_row, inset_divider,
-    list_message, section_label,
-};
-use super::setup::{busy_block, install_state, setup_view, sign_in_actions, status_actions};
+use super::account::{account_list, account_row};
+use super::chip::search_bar;
+use super::flyout::flyout_focus_keys;
+use super::options::{EFFORT, session_options};
+use super::rows::{Glyphs, ModelRow, PANEL_PAD, agent_row, context_summary, divider, hint_row, model_row, section_label};
+use super::setup::setup_view;
+use super::states::{Lead, busy, install, message, other_error, own_error};
+use super::tabs::tab_strip;
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
-use crate::type_::TEXT_XS;
-use crate::{Button, ButtonSize, ButtonVariant};
 
-/// The `SelectorPanelV2` surface: search bar, horizontal agent tab strip, scrollable body,
-/// context summary, pinned current model row (when active model is not in list), footer
-/// session options, and other-agent hint.
-pub fn selector_panel<S: 'static>(
-    t: &'static Tokens,
-    spec: &SelectorSpec<'_>,
-    hooks: &SelectorHooks<S>,
-    layer: &mut Vec<El>,
-) -> El {
-    let c = &t.colors;
+pub(super) const PANEL_WIDTH: f32 = 340.0;
+/// How tall the list grows before it scrolls.
+const LIST_MAX: f32 = 288.0;
+/// What a short window leaves of it: three rows. Below that the whole middle scrolls.
+const LIST_MIN: f32 = 160.0;
+
+/// The panel. Only the list scrolls while the window has the room for three of its rows; in a
+/// shorter one everything under the search field scrolls with it.
+pub fn selector_panel<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>, layer: &mut Vec<El>) -> El {
     let p = &spec.projection;
     let key = &spec.key;
-    let glyphs = Glyphs { icons: spec.agent_icons, tabs: &p.all_tabs };
+    let panel = col().key(format!("{key}-selector-panel")).w_full().min_h(0.0).shrink().padding(PANEL_PAD);
 
-    let search_band = search_bar(t, spec, hooks);
-    let tab_strip = tab_strip(t, spec, hooks);
-    let body = panel_body(t, spec, hooks, layer);
+    if let Some(account) = spec.account.as_ref().filter(|a| a.open) {
+        return panel.child(account_list(t, key, account, spec.touch, hooks));
+    }
 
-    let list = col()
-        .key(format!("{key}-selector-list"))
+    let Body { rows, height, below } = panel_body(t, spec, hooks);
+    let mut middle = col()
+        .key(format!("{key}-selector-middle"))
         .w_full()
-        .max_h(288.0)
-        .px(if spec.touch { 12.0 } else { 4.0 })
-        .py(4.0)
+        .min_h(0.0)
+        .shrink()
+        .pt(4.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(body);
-
-    let mut panel = col()
-        .key(format!("{key}-selector-panel"))
-        .w_full()
-        .child(search_band);
-
-    if let Some(tabs) = tab_strip {
-        panel = panel.child(tabs);
-    }
-    panel = panel.child(list);
-
-    if !p.searching
-        && let Some(usage) = &spec.context_summary
-    {
-        panel = panel
-            .child(divider(t))
-            .child(context_summary(t, usage, spec.touch));
-    }
-
-    let active_shown = spec.model_value.as_deref().is_some_and(|mv| match &p.view {
-        PanelView::Effective { catalog: Some(cat), .. } => {
-            cat.options.iter().any(|m| m.value == mv)
-        }
-        PanelView::Search { own, .. } => own.iter().any(|m| m.value == mv),
-        _ => false,
-    });
-    if p.own_footer && !active_shown && !spec.edit_sections.is_empty() {
-        let pinned = col()
-            .key(format!("{key}-selector-pinned"))
-            .w_full()
-            .px(if spec.touch { 12.0 } else { 4.0 })
-            .pb(4.0)
-            .child(section_label(t, "Current model"))
-            .child(dense_model_row(
-                t,
-                glyphs,
-                DenseRowArgs {
-                    key: format!("{key}-pinned-row"),
-                    name: spec.pinned_name.clone(),
-                    agent_name: None,
-                    selected: true,
-                    highlighted: false,
-                    disabled: spec.disabled,
-                    touch: spec.touch,
-                    in_favorites: false,
-                    favorite_key: None,
-                    starred: false,
-                    edit_sections: Some(&spec.edit_sections),
-                    open_flyout: spec.open_flyout.as_deref(),
-                    pick_config: p.effective_id.clone(),
-                    pick_model: spec.model_value.clone().unwrap_or_default(),
-                    pick_values: None,
-                },
-                hooks,
-                layer,
-            ));
-        panel = panel.child(pinned);
-    }
-
-    if p.own_footer
-        && let Some(opts) = session_options(
-            t,
-            key,
-            &spec.rest_sections,
-            spec.open_flyout.as_deref(),
-            spec.disabled,
-            spec.touch,
-            hooks,
-            layer,
-        )
-    {
-        panel = panel.child(opts);
-    }
-
-    if let Some(other) = &p.other_hint_tab {
-        panel = panel.child(divider(t)).child(
-            row()
+        .children(tab_strip(t, spec, hooks));
+    if !rows.is_empty() {
+        middle = middle.child(
+            col()
+                .key(format!("{key}-selector-list"))
                 .w_full()
-                .min_h(if spec.touch { 48.0 } else { 36.0 })
-                .px(if spec.touch { 20.0 } else { 12.0 })
-                .items_center()
-                .child(
-                    text(format!(
-                        "Choose a model to set Thinking and Fast mode for {}.",
-                        other.name
-                    ))
-                    .font(TEXT_XS)
-                    .color(c.muted_foreground)
-                    .wrap(),
-                ),
+                .max_h(LIST_MAX)
+                .min_h(height.min(LIST_MIN))
+                .shrink()
+                .gap(1.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(rows),
         );
     }
+    middle = middle.children(below);
 
+    // Everything under the list is about the composer's own agent and its active model.
+    let own = p.own_footer && !p.searching && spec.setup.is_none();
+    if own && !active_shown(spec) && !spec.edit_sections.is_empty() {
+        let pinned = ModelRow {
+            key: format!("{key}-pinned-row"),
+            name: spec.pinned_name.clone(),
+            agent_name: None,
+            description: None,
+            selected: true,
+            highlighted: false,
+            in_favorites: false,
+            favorite: None,
+            starred: false,
+            pick_config: p.effective_id.clone(),
+            pick_model: spec.model_value.clone().unwrap_or_default(),
+            pick_values: None,
+        };
+        middle = middle.child(
+            col()
+                .key(format!("{key}-selector-pinned"))
+                .w_full()
+                .child(section_label(t, "Current model"))
+                .child(model_row(t, glyphs(spec), pinned, spec.disabled, spec.touch, hooks)),
+        );
+    }
+    if own {
+        let sections: Vec<_> = spec.edit_sections.iter().chain(&spec.rest_sections).collect();
+        let options = session_options(t, key, &sections, spec.open_flyout.as_deref(), spec.disabled, spec.touch, hooks, layer);
+        let usage = spec.context_summary.as_ref().map(|usage| context_summary(t, usage));
+        if options.is_some() || usage.is_some() {
+            middle = middle.child(divider(t)).children(options).children(usage);
+        }
+        // The account belongs to the agent that runs the chat now, not to an armed one.
+        if let Some(account) = spec.account.as_ref().filter(|_| !spec.armed) {
+            middle = middle.child(divider(t)).child(account_row(t, key, account, spec.disabled, hooks));
+        }
+    }
+    // Not while a busy chat asks its question, nor for an agent without models.
+    let nothing_to_choose = matches!(p.view, PanelView::Other { confirming: true, .. } | PanelView::Current { catalog: None });
+    if let Some(other) = p.other_hint_tab.as_ref().filter(|_| spec.setup.is_none() && !nothing_to_choose) {
+        middle = middle.child(hint_row(t, None, format!("Choose a model to set {EFFORT} and Fast mode for {}.", other.name)));
+    }
+
+    let mut panel = panel.child(search_bar(t, spec, hooks)).child(middle);
     // Escape closes an open flyout first and leaves the panel open, wherever focus is in the
-    // panel: on its trigger after a Shift+Tab out of it too (Radix hands Escape to the top
-    // dismissable layer, not the focused one). The flyout's own handler takes it inside it.
-    // Focus goes to the flyout's row, as from inside it (`onEscapeKeyDown={focusRow}`).
+    // panel; focus goes to the flyout's row, as from inside it.
     if let Some(open) = spec.open_flyout.as_deref() {
         let close = hooks.act.clone();
-        let back_to = flyout_row_key(key, open);
-        panel = panel.on_key(move |s: &mut S, k: &rune::KeyEvent, tx: &mut Tx| {
-            if k.key != rune::Key::Escape {
+        let (_, back_to) = flyout_focus_keys(key, open);
+        panel = panel.on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
+            if k.key != Key::Escape {
                 return false;
             }
             close(s, SelectorAct::ToggleFlyout(None), tx);
@@ -154,487 +118,223 @@ pub fn selector_panel<S: 'static>(
             true
         });
     }
-
     panel
 }
 
-/// The row focus goes back to when the flyout `id` closes: an Edit flyout's model row, or a
-/// footer option's own row (the `back_to` of its `FlyoutList`).
-fn flyout_row_key(panel_key: &str, id: &str) -> String {
-    match id.strip_prefix("edit:") {
-        Some(row_key) => format!("{row_key}-btn"),
-        None => format!("{panel_key}-opt-{id}"),
-    }
+fn glyphs<'a>(spec: &'a SelectorSpec<'_>) -> Glyphs<'a> {
+    Glyphs { icons: spec.agent_icons, tabs: &spec.projection.all_tabs }
+}
+
+/// Whether the active model is one of the rows of the list.
+fn active_shown(spec: &SelectorSpec<'_>) -> bool {
+    matches!(&spec.projection.view, PanelView::Effective { catalog: Some(cat), .. }
+        if cat.options.iter().any(|m| spec.model_value.as_deref() == Some(m.value.as_str())))
 }
 
 fn tab_of<'a>(all: &'a [AgentTab], config_id: Option<&str>) -> Option<&'a AgentTab> {
     let cid = config_id?;
-    all.iter()
-        .find(|t| t.config_id == cid)
-        .or_else(|| all.iter().find(|t| agent_tab_selected(t, Some(cid))))
+    all.iter().find(|t| t.config_id == cid).or_else(|| all.iter().find(|t| agent_tab_selected(t, Some(cid))))
 }
 
 fn name_of(all: &[AgentTab], config_id: Option<&str>) -> String {
-    tab_of(all, config_id)
-        .map(|t| t.name.clone())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "this agent".to_owned())
+    tab_of(all, config_id).map(|t| t.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "this agent".to_owned())
 }
 
-fn panel_body<S: 'static>(
-    t: &'static Tokens,
-    spec: &SelectorSpec<'_>,
-    hooks: &SelectorHooks<S>,
-    layer: &mut Vec<El>,
-) -> El {
-    let key = &spec.key;
-    if let Some(setup) = &spec.setup {
-        return setup_view(t, spec.agent_icons, key, setup, spec.disabled, spec.touch, hooks);
+/// What the viewed agent, the search or "More agents" shows.
+#[derive(Default)]
+struct Body {
+    /// The list's rows, which scroll.
+    rows: Vec<El>,
+    /// The rows' height with a mouse.
+    height: f32,
+    /// What must stay in sight under them: a hint, a busy chat's question, an error.
+    below: Option<El>,
+}
+
+impl Body {
+    fn push(&mut self, row: El, height: f32) {
+        self.rows.push(row);
+        self.height += height + 1.0;
     }
 
-    let p = &spec.projection;
-    let glyphs = Glyphs { icons: spec.agent_icons, tabs: &p.all_tabs };
-    let mut out = col().w_full().gap(1.0);
+    fn only(below: El) -> Self {
+        Self { below: Some(below), ..Self::default() }
+    }
+}
 
-    let agent_row_el = |tab: &AgentTab,
-                        row_key: String,
-                        badge: Option<&str>,
-                        highlighted: bool,
-                        clear_query: bool|
-     -> El {
+/// A model of `config_id`'s own catalog as a row keyed `key`.
+fn catalog_row(spec: &SelectorSpec<'_>, key: String, config_id: Option<&str>, model: &CatalogModel) -> ModelRow {
+    let favorite = config_id.map(|cid| (cid.to_owned(), model.value.clone(), None));
+    let starred = config_id
+        .is_some_and(|cid| spec.starred_ids.contains(&favorite_id(&favorite_key(cid.to_owned(), model.value.clone(), None))));
+    ModelRow {
+        key,
+        name: model.name.clone(),
+        agent_name: None,
+        description: model.description.clone(),
+        selected: false,
+        highlighted: false,
+        in_favorites: false,
+        favorite,
+        starred,
+        pick_config: config_id.map(str::to_owned),
+        pick_model: model.value.clone(),
+        pick_values: None,
+    }
+}
+
+fn favorite_row(spec: &SelectorSpec<'_>, fav: &FavoriteHit) -> ModelRow {
+    let p = &spec.projection;
+    let own = p.effective_id.as_deref() == Some(fav.config_id.as_str());
+    ModelRow {
+        key: format!("{}-fav-{}", spec.key, favorite_id(&fav.favorite)),
+        name: favorite_row_name(&fav.model.name, fav.label.as_deref()),
+        agent_name: if own { None } else { tab_of(&p.all_tabs, Some(&fav.config_id)).map(|t| t.name.clone()) },
+        description: fav.model.description.clone(),
+        selected: fav.active,
+        highlighted: false,
+        in_favorites: true,
+        favorite: Some((fav.favorite.config_id.clone(), fav.favorite.model_id.clone(), fav.favorite.options.clone())),
+        starred: true,
+        pick_config: Some(fav.config_id.clone()),
+        pick_model: fav.model.value.clone(),
+        pick_values: fav.favorite.options.clone(),
+    }
+}
+
+fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>) -> Body {
+    const LABEL: f32 = 28.0;
+    let key = &spec.key;
+    if let Some(setup) = &spec.setup {
+        return Body::only(setup_view(t, spec.agent_icons, key, setup, spec.disabled, spec.touch, hooks));
+    }
+    let p = &spec.projection;
+    let mut out = Body::default();
+    let model = |row: ModelRow, out: &mut Body| {
+        let h = row.height();
+        out.push(model_row(t, glyphs(spec), row, spec.disabled, spec.touch, hooks), h);
+    };
+    let agent = |tab: &AgentTab, row_key: String, badge: Option<&str>, highlighted: bool, out: &mut Body| {
         let on = hooks.act.clone();
         let cid = tab.config_id.clone();
-        let is_setup = spec.not_set_up.contains(&tab.config_id);
-        agent_row(
-            t,
-            spec.agent_icons,
-            row_key,
-            tab,
-            badge,
-            highlighted,
-            spec.disabled,
-            spec.touch,
-            move |s: &mut S, tx: &mut Tx| {
-                let _ = clear_query;
-                if is_setup {
-                    on(s, SelectorAct::OpenSetup(cid.clone()), tx);
-                } else {
-                    on(s, SelectorAct::SelectTab(cid.clone()), tx);
-                }
-            },
-        )
+        let act = if spec.not_set_up.contains(&cid) { SelectorAct::OpenSetup(cid) } else { SelectorAct::SelectTab(cid) };
+        let row = agent_row(t, spec.agent_icons, row_key, tab, badge, highlighted, spec.disabled, spec.touch, move |s: &mut S, tx: &mut Tx| {
+            on(s, act.clone(), tx);
+        });
+        out.push(row, 28.0);
     };
+    let badge_of = |tab: &AgentTab| spec.badges.get(&tab.config_id).map(String::as_str);
 
     match &p.view {
-        PanelView::Search {
-            own,
-            others,
-            agents,
-            count,
-        } => {
-            if *count == 0 {
-                return list_message(
-                    t,
-                    "No models or agents match.".to_owned(),
-                    Some("Try another name."),
-                    false,
-                );
-            }
-            let mut idx = 0usize;
-            for model in own {
-                let selected = spec.model_value.as_deref() == Some(model.value.as_str());
-                let fk = p
-                    .effective_id
-                    .as_ref()
-                    .map(|cid| (cid.clone(), model.value.clone(), None));
-                let starred = fk.as_ref().is_some_and(|(cid, mid, opts)| {
-                    spec.starred_ids
-                        .contains(&favorite_id(&favorite_key(cid.clone(), mid.clone(), opts.clone())))
-                });
-                out = out.child(dense_model_row(
-                    t,
-                    glyphs,
-                    DenseRowArgs {
-                        key: format!("{key}-search-own-{}", model.value),
-                        name: model.name.clone(),
-                        agent_name: None,
-                        selected,
-                        highlighted: idx == spec.highlight,
-                        disabled: spec.disabled,
-                        touch: spec.touch,
-                        in_favorites: false,
-                        favorite_key: fk,
-                        starred,
-                        edit_sections: selected.then_some(spec.edit_sections.as_slice()),
-                        open_flyout: spec.open_flyout.as_deref(),
-                        pick_config: p.effective_id.clone(),
-                        pick_model: model.value.clone(),
-                        pick_values: None,
-                    },
-                    hooks,
-                    layer,
-                ));
-                idx += 1;
-            }
-            for hit in others {
-                let agent_name = tab_of(&p.all_tabs, Some(&hit.config_id)).map(|t| t.name.clone());
-                let fk = Some((hit.config_id.clone(), hit.model.value.clone(), None));
-                let starred = spec.starred_ids.contains(&favorite_id(&favorite_key(
-                    hit.config_id.clone(),
-                    hit.model.value.clone(),
-                    None,
-                )));
-                out = out.child(dense_model_row(
-                    t,
-                    glyphs,
-                    DenseRowArgs {
-                        key: format!("{key}-search-other-{}-{}", hit.config_id, hit.model.value),
-                        name: hit.model.name.clone(),
-                        agent_name,
-                        selected: false,
-                        highlighted: idx == spec.highlight,
-                        disabled: spec.disabled,
-                        touch: spec.touch,
-                        in_favorites: false,
-                        favorite_key: fk,
-                        starred,
-                        edit_sections: None,
-                        open_flyout: spec.open_flyout.as_deref(),
-                        pick_config: Some(hit.config_id.clone()),
-                        pick_model: hit.model.value.clone(),
-                        pick_values: None,
-                    },
-                    hooks,
-                    layer,
-                ));
-                idx += 1;
+        PanelView::Search { count: 0, .. } => {
+            return Body::only(message(t, "No models or agents match.", Some("Try another name."), Lead::None));
+        }
+        PanelView::Search { own, others, agents, .. } => {
+            let effective = p.effective_id.as_deref();
+            let own = own.iter().map(|m| {
+                let mut row = catalog_row(spec, format!("{key}-search-own-{}", m.value), effective, m);
+                row.selected = spec.model_value.as_deref() == Some(m.value.as_str());
+                (effective, row)
+            });
+            let others = others.iter().map(|hit| {
+                let cid = hit.config_id.as_str();
+                (Some(cid), catalog_row(spec, format!("{key}-search-other-{cid}-{}", hit.model.value), Some(cid), &hit.model))
+            });
+            let mut at = 0;
+            for (cid, mut row) in own.chain(others) {
+                row.agent_name = tab_of(&p.all_tabs, cid).map(|t| t.name.clone());
+                row.highlighted = at == spec.highlight;
+                model(row, &mut out);
+                at += 1;
             }
             for tab in agents {
-                let badge = spec.badges.get(&tab.config_id).map(String::as_str);
-                out = out.child(agent_row_el(
-                    tab,
-                    format!("{key}-search-agent-{}", tab.config_id),
-                    badge,
-                    idx == spec.highlight,
-                    true,
-                ));
-                idx += 1;
+                agent(tab, format!("{key}-search-agent-{}", tab.config_id), badge_of(tab), at == spec.highlight, &mut out);
+                at += 1;
             }
         }
         PanelView::More { groups } => {
-            for (g_idx, group) in groups.iter().enumerate() {
-                if g_idx > 0 {
-                    out = out.child(inset_divider(t));
+            for (n, group) in groups.iter().enumerate() {
+                if n > 0 {
+                    out.push(divider(t), 8.5);
                 }
                 if group.group != AgentGroup::Ready {
-                    out = out.child(section_label(t, group.label.clone()));
+                    out.push(section_label(t, group.label.clone()), LABEL);
                 }
                 for tab in &group.tabs {
-                    let badge = if group.group == AgentGroup::Setup {
-                        None
-                    } else {
-                        spec.badges.get(&tab.config_id).map(String::as_str)
-                    };
-                    out = out.child(agent_row_el(
-                        tab,
-                        format!("{key}-more-{}", tab.config_id),
-                        badge,
-                        false,
-                        false,
-                    ));
+                    // The group's own label says "Not set up".
+                    let badge = if group.group == AgentGroup::Setup { None } else { badge_of(tab) };
+                    agent(tab, format!("{key}-more-{}", tab.config_id), badge, false, &mut out);
                 }
             }
         }
-        PanelView::Install {
-            tab,
-            entry,
-            installing,
-            install_blocked,
-            can_install,
-        } => {
-            return install_state(
-                t,
-                key,
-                tab,
-                tab.config_id.clone(),
-                entry_disable_reason(entry),
-                *installing,
-                *install_blocked,
-                *can_install,
-                hooks,
-            );
+        PanelView::Install { tab, entry, installing, install_blocked, can_install } => {
+            let reason = entry_disable_reason(entry);
+            return Body::only(install(t, key, tab, reason, *installing, *install_blocked, *can_install, hooks));
         }
-        PanelView::Effective {
-            catalog,
-            favorites,
-            stale,
-        } => {
-            if let Some(cat) = catalog {
-                if !favorites.is_empty() {
-                    out = out.child(section_label(t, "Favorites"));
-                    for fav in favorites {
-                        let same_eff = p.effective_id.as_deref() == Some(fav.config_id.as_str());
-                        let agent_name = (!same_eff)
-                            .then(|| tab_of(&p.all_tabs, Some(&fav.config_id)).map(|t| t.name.clone()))
-                            .flatten();
-                        let selected = fav.active;
-                        out = out.child(dense_model_row(
-                            t,
-                            glyphs,
-                            DenseRowArgs {
-                                key: format!("{key}-fav-{}", favorite_id(&fav.favorite)),
-                                name: favorite_row_name(&fav.model.name, fav.label.as_deref()),
-                                agent_name,
-                                selected,
-                                highlighted: false,
-                                disabled: spec.disabled,
-                                touch: spec.touch,
-                                in_favorites: true,
-                                favorite_key: Some((
-                                    fav.favorite.config_id.clone(),
-                                    fav.favorite.model_id.clone(),
-                                    fav.favorite.options.clone(),
-                                )),
-                                starred: true,
-                                edit_sections: (same_eff && selected)
-                                    .then_some(spec.edit_sections.as_slice()),
-                                open_flyout: spec.open_flyout.as_deref(),
-                                pick_config: Some(fav.config_id.clone()),
-                                pick_model: fav.model.value.clone(),
-                                pick_values: fav.favorite.options.clone(),
-                            },
-                            hooks,
-                            layer,
-                        ));
-                    }
-                    let heading = p
-                        .view_tab
-                        .as_ref()
-                        .map_or_else(|| "Models".to_owned(), |tab| tab.name.clone());
-                    out = out.child(section_label(t, heading));
-                }
-                for model in &cat.options {
-                    let selected = spec.model_value.as_deref() == Some(model.value.as_str());
-                    let fk = p
-                        .effective_id
-                        .as_ref()
-                        .map(|cid| (cid.clone(), model.value.clone(), None));
-                    let starred = fk.as_ref().is_some_and(|(cid, mid, opts)| {
-                        spec.starred_ids.contains(&favorite_id(&favorite_key(
-                            cid.clone(),
-                            mid.clone(),
-                            opts.clone(),
-                        )))
-                    });
-                    out = out.child(dense_model_row(
-                        t,
-                        glyphs,
-                        DenseRowArgs {
-                            key: format!("{key}-model-{}", model.value),
-                            name: model.name.clone(),
-                            agent_name: None,
-                            selected,
-                            highlighted: false,
-                            disabled: spec.disabled,
-                            touch: spec.touch,
-                            in_favorites: false,
-                            favorite_key: fk,
-                            starred,
-                            edit_sections: selected.then_some(spec.edit_sections.as_slice()),
-                            open_flyout: spec.open_flyout.as_deref(),
-                            pick_config: p.effective_id.clone(),
-                            pick_model: model.value.clone(),
-                            pick_values: None,
-                        },
-                        hooks,
-                        layer,
-                    ));
-                }
-                if let Some(st) = stale
-                    && let Some(err) = &st.error
-                {
-                    out = out.child(status_actions(
-                        t,
-                        key,
-                        format!("{}. These models are from the last session.", err.label),
-                        Some(&err.detail),
-                        st,
-                        true,
-                        hooks,
-                    ));
-                }
+        PanelView::Effective { catalog: None, .. } => {
+            return Body::only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None));
+        }
+        PanelView::Effective { catalog: Some(cat), favorites, stale } => {
+            let heading = if favorites.is_empty() {
+                "Model".to_owned()
             } else {
-                out = out.child(list_message(
-                    t,
-                    "This agent gives no model choice.".to_owned(),
-                    spec.capabilities.as_deref(),
-                    false,
-                ));
+                out.push(section_label(t, "Favorites"), LABEL);
+                for fav in favorites {
+                    model(favorite_row(spec, fav), &mut out);
+                }
+                p.view_tab.as_ref().map_or_else(|| "Models".to_owned(), |tab| tab.name.clone())
+            };
+            out.push(section_label(t, heading), LABEL);
+            for m in &cat.options {
+                let mut row = catalog_row(spec, format!("{key}-model-{}", m.value), p.effective_id.as_deref(), m);
+                row.selected = spec.model_value.as_deref() == Some(m.value.as_str());
+                model(row, &mut out);
+            }
+            if let Some((status, err)) = stale.as_ref().and_then(|s| Some((s, s.error.as_ref()?))) {
+                let title = format!("{}. These models are from the last session.", err.label);
+                out.below = Some(own_error(t, key, title, Some(&err.detail), status, true, hooks));
             }
         }
         PanelView::Current { catalog } => {
-            if let Some(cat) = catalog {
-                for model in &cat.options {
-                    let fk = p
-                        .view_id
-                        .as_ref()
-                        .map(|cid| (cid.clone(), model.value.clone(), None));
-                    let starred = fk.as_ref().is_some_and(|(cid, mid, opts)| {
-                        spec.starred_ids.contains(&favorite_id(&favorite_key(
-                            cid.clone(),
-                            mid.clone(),
-                            opts.clone(),
-                        )))
-                    });
-                    out = out.child(dense_model_row(
-                        t,
-                        glyphs,
-                        DenseRowArgs {
-                            key: format!("{key}-cur-{}", model.value),
-                            name: model.name.clone(),
-                            agent_name: None,
-                            selected: false,
-                            highlighted: false,
-                            disabled: spec.disabled,
-                            touch: spec.touch,
-                            in_favorites: false,
-                            favorite_key: fk,
-                            starred,
-                            edit_sections: None,
-                            open_flyout: spec.open_flyout.as_deref(),
-                            pick_config: p.view_id.clone(),
-                            pick_model: model.value.clone(),
-                            pick_values: None,
-                        },
-                        hooks,
-                        layer,
-                    ));
-                }
-            } else {
-                out = out.child(list_message(
-                    t,
-                    format!("{} gives no model choice.", name_of(&p.all_tabs, p.view_id.as_deref())),
-                    spec.capabilities.as_deref(),
-                    false,
-                ));
+            let viewed = name_of(&p.all_tabs, p.view_id.as_deref());
+            let keeps = format!("Keeps {viewed} and cancels the switch to {}.", name_of(&p.all_tabs, p.effective_id.as_deref()));
+            let hint = hint_row(t, Some(&i::UNDO2), keeps);
+            let Some(cat) = catalog else {
+                let none = message(t, format!("{viewed} gives no model choice."), spec.capabilities.as_deref(), Lead::None);
+                return Body::only(col().w_full().child(none).child(hint));
+            };
+            out.push(section_label(t, format!("{viewed} models")), LABEL);
+            for m in &cat.options {
+                model(catalog_row(spec, format!("{key}-cur-{}", m.value), p.view_id.as_deref(), m), &mut out);
             }
-            out = out.child(hint_row(
-                t,
-                format!(
-                    "Keeps {} and cancels the switch to {}.",
-                    name_of(&p.all_tabs, p.view_id.as_deref()),
-                    name_of(&p.all_tabs, p.effective_id.as_deref())
-                ),
-            ));
+            out.below = Some(hint);
         }
-        PanelView::Other {
-            catalog,
-            confirming,
-        } => {
-            for model in &catalog.options {
-                let fk = p
-                    .view_id
-                    .as_ref()
-                    .map(|cid| (cid.clone(), model.value.clone(), None));
-                let starred = fk.as_ref().is_some_and(|(cid, mid, opts)| {
-                    spec.starred_ids.contains(&favorite_id(&favorite_key(
-                        cid.clone(),
-                        mid.clone(),
-                        opts.clone(),
-                    )))
-                });
-                out = out.child(dense_model_row(
-                    t,
-                    glyphs,
-                    DenseRowArgs {
-                        key: format!("{key}-other-{}", model.value),
-                        name: model.name.clone(),
-                        agent_name: None,
-                        selected: false,
-                        highlighted: false,
-                        disabled: spec.disabled,
-                        touch: spec.touch,
-                        in_favorites: false,
-                        favorite_key: fk,
-                        starred,
-                        edit_sections: None,
-                        open_flyout: spec.open_flyout.as_deref(),
-                        pick_config: p.view_id.clone(),
-                        pick_model: model.value.clone(),
-                        pick_values: None,
-                    },
-                    hooks,
-                    layer,
-                ));
+        PanelView::Other { catalog, confirming } => {
+            let target = name_of(&p.all_tabs, p.view_id.as_deref());
+            out.push(section_label(t, format!("{target} models")), LABEL);
+            for m in &catalog.options {
+                let mut row = catalog_row(spec, format!("{key}-other-{}", m.value), p.view_id.as_deref(), m);
+                row.selected = *confirming && spec.confirm_model.as_deref() == Some(m.value.as_str());
+                model(row, &mut out);
             }
-            if *confirming {
-                out = out.child(busy_block(
-                    t,
-                    key,
-                    &spec.current_agent_name,
-                    spec.turn_busy,
-                    hooks,
-                ));
+            out.below = Some(if *confirming {
+                busy(t, key, &spec.current_agent_name, spec.turn_busy, hooks)
             } else {
-                let target = name_of(&p.all_tabs, p.view_id.as_deref());
                 let words = if spec.empty_chat {
                     format!("Starts this chat on {target}.")
                 } else {
                     format!("Switches to {target} on the next send.")
                 };
-                out = out.child(hint_row(t, words));
-            }
+                hint_row(t, Some(&i::ARROW_RIGHT_LEFT), words)
+            });
         }
-        PanelView::Error {
-            title,
-            detail,
-            status,
-            can_retry,
-            ..
-        } => {
-            if let Some(st) = status {
-                out = out.child(status_actions(
-                    t,
-                    key,
-                    title.clone(),
-                    detail.as_deref(),
-                    st,
-                    false,
-                    hooks,
-                ));
-            } else {
-                out = out.child(list_message(t, title.clone(), detail.as_deref(), false));
-                if let Some(sign) = &spec.other_sign_in {
-                    out = out.child(col().w_full().px(4.0).pb(4.0).child(sign_in_actions(
-                        t,
-                        &format!("{key}-other"),
-                        sign,
-                        spec.disabled,
-                        SelectorAct::RetryModels,
-                        hooks,
-                    )));
-                } else if *can_retry {
-                    let on = hooks.act.clone();
-                    out = out.child(
-                        row().w_full().px(4.0).pb(4.0).child(
-                            Button::new("Try again")
-                                .variant(ButtonVariant::Secondary)
-                                .size(ButtonSize::Xs)
-                                .build(t)
-                                .key(format!("{key}-retry"))
-                                .w_full()
-                                .on_press(move |s: &mut S, tx: &mut Tx| {
-                                    on(s, SelectorAct::RetryModels, tx);
-                                }),
-                        ),
-                    );
-                }
-            }
+        PanelView::Error { title, detail, status: Some(status), .. } => {
+            return Body::only(own_error(t, key, title.clone(), detail.as_deref(), status, false, hooks));
         }
-        PanelView::Loading { title } => {
-            out = out.child(list_message(t, title.clone(), None, true));
+        PanelView::Error { title, detail, can_retry, .. } => {
+            return Body::only(other_error(t, key, title, detail.as_deref(), *can_retry, spec.other_sign_in.as_ref(), hooks));
         }
+        PanelView::Loading { title } => return Body::only(message(t, title.clone(), None, Lead::Loading)),
     }
-
     out
 }
