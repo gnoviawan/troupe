@@ -198,7 +198,7 @@ export function planChanges(desired: Desired, existing: Existing): Change[] {
       spec.key,
       insight && { ...insight, dashboards: shownOn },
       { ...insightFields(spec), dashboards: shownOn.includes(home) ? shownOn : [...shownOn, home] },
-      { saved: true, tags: [tagOf('insight', spec.key)] }
+      { tags: [tagOf('insight', spec.key)] }
     )
   })
   const alerts = desired.alerts.map((spec) => {
