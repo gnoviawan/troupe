@@ -1001,7 +1001,7 @@ async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_
     assert_eq!(claims.host_id, auth.host().id);
     assert_eq!(claims.request_id, "perm-actions");
     assert_eq!(claims.device_id, "approve-phone");
-    assert_eq!(claims.allow_option_id, "allow-1");
+    assert_eq!(claims.allow_option_id.as_deref(), Some("allow-1"));
     assert_eq!(claims.reject_option_id.as_deref(), Some("reject-1"));
 
     for device_id in ["watch-phone", "off-phone"] {
@@ -1160,5 +1160,9 @@ async fn hidden_content_offers_reject_without_approve() {
     assert_eq!(payload["body"], "An agent needs you");
     assert_eq!(payload["actions"].as_array().unwrap().len(), 1);
     assert_eq!(payload["actions"][0]["action"], "reject");
-    assert!(payload.get("answerToken").is_some());
+    let claims = auth
+        .push_answers
+        .verify_at(payload["answerToken"].as_str().unwrap(), 10_001)
+        .unwrap();
+    assert_eq!(claims.allow_option_id, None, "a Reject-only token cannot approve");
 }

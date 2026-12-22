@@ -49,7 +49,8 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         Ok(entry) => entry,
         Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
     };
-    if let Some(reply) = approve_refusal(&id, env) {
+    // Before a rule is saved or the permission is answered.
+    if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
         return reply;
     }
     let (option, edited) = if request == "crew_request_edit" {
@@ -101,24 +102,6 @@ pub(super) const FOLLOW_UP_NOT_DELIVERED: &str = "CREW_FOLLOW_UP_NOT_DELIVERED";
 
 fn invalid(id: String, message: &str) -> WsReply {
     WsReply::err_with_code(id, "VALIDATION_ERROR", message)
-}
-
-/// Signed devices must currently be allowed to approve. Host-local and legacy
-/// principals keep the write check they already passed. This runs before a
-/// rule is saved or the permission is answered.
-fn approve_refusal(id: &str, env: &HandlerEnv) -> Option<WsReply> {
-    let principal = env.principal.get()?.clone();
-    principal.signed_device()?;
-    let Some(auth) = env.remote_auth() else {
-        return Some(WsReply::err_with_code(
-            id,
-            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
-            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
-        ));
-    };
-    crate::web::auth::devices::ensure_can_approve(&principal, &auth)
-        .err()
-        .map(|error| WsReply::err_with_code(id, error.code, error.message))
 }
 
 #[cfg(test)]

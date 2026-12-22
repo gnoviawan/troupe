@@ -494,6 +494,39 @@ describe('public/sw.js Web Push handlers', () => {
     })
   })
 
+  it('keeps a Reject-only action, and drops actions that offer Approve alone', async () => {
+    const worker = loadPushWorker()
+    const push = {
+      v: 1,
+      eventId: 'perm-hidden',
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      kind: 'permission-needed',
+      title: 'Troupe',
+      body: 'An agent needs you',
+      answerToken: 'token-1'
+    }
+
+    await worker.firePush({ ...push, actions: [{ action: 'reject', title: 'Reject' }] })
+    expect(worker.showNotification).toHaveBeenLastCalledWith(
+      'Troupe',
+      expect.objectContaining({
+        actions: [{ action: 'reject', title: 'Reject' }],
+        data: expect.objectContaining({ answerToken: 'token-1' })
+      })
+    )
+
+    await worker.firePush({
+      ...push,
+      eventId: 'perm-approve-only',
+      actions: [{ action: 'approve', title: 'Approve' }]
+    })
+    expect(worker.showNotification).toHaveBeenLastCalledWith(
+      'Troupe',
+      expect.not.objectContaining({ actions: expect.anything() })
+    )
+  })
+
   it('posts a click action and shows a small confirmation without opening the chat', async () => {
     const worker = loadPushWorker([])
 

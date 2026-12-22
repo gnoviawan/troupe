@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 
 fn mint(authority: &AnswerAuthority, now: u64) -> String {
     authority
-        .mint_at("host-1", "perm-1", "device-1", "allow", Some("reject"), now)
+        .mint_at("host-1", "perm-1", "device-1", Some("allow"), Some("reject"), now)
         .unwrap()
 }
 
@@ -16,7 +16,7 @@ fn a_valid_token_round_trips_and_expires() {
     assert_eq!(claims.host_id, "host-1");
     assert_eq!(claims.request_id, "perm-1");
     assert_eq!(claims.device_id, "device-1");
-    assert_eq!(claims.allow_option_id, "allow");
+    assert_eq!(claims.allow_option_id.as_deref(), Some("allow"));
     assert_eq!(claims.reject_option_id.as_deref(), Some("reject"));
     assert_eq!(claims.expires_at, 1_000 + ANSWER_TOKEN_TTL_MS);
     assert_eq!(

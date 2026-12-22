@@ -243,4 +243,20 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
         store.state().rules.iter().all(|rule| rule.member_id != "off-member"),
         "a refused rule command saves nothing"
     );
+
+    // The refusal never enters the command ledger, even when only the
+    // handler's own check sees it: the same id runs once approving is on.
+    let resend = || {
+        serde_json::from_value::<WsRequest>(json!({
+            "id": "resend", "type": "crew_rule_from_request", "command_id": "cmd-off-rule",
+            "payload": {"requestId": "off-rule-request", "label": "Allow replies"},
+        }))
+        .unwrap()
+    };
+    let refused = super::super::commands::execute_request(resend(), &env).await;
+    assert_eq!(refused.err.unwrap().code, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE);
+    auth.registry.write().set_can_approve(auth.dir(), "off-phone", true).unwrap();
+    let after = super::super::commands::execute_request(resend(), &env).await;
+    let code = after.err.map(|error| error.code.to_string());
+    assert_ne!(code.as_deref(), Some(crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE));
 }

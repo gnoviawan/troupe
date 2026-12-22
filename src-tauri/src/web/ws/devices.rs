@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approval_code_hash, approve_device, emit_device_access_changed, ensure_manager, forget_device, list_devices, reject_device,
+    approval_code_hash, approve_device, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device, list_devices, reject_device,
     request_device_changes, restore_device, revoke_device, set_device_access_and_wake, set_device_can_approve,
     ManagementError, RejectOutcome,
 };
@@ -284,6 +284,13 @@ pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, e
             crate::web::auth::devices::APPROVE_SELF_GRANT_CODE,
             crate::web::auth::devices::APPROVE_SELF_GRANT_MESSAGE,
         );
+    }
+    // Nor may a device that cannot approve turn it on for another one, which
+    // could then turn it back on here.
+    if payload.can_approve {
+        if let Err(error) = ensure_can_approve(&principal, &auth) {
+            return refusal(id, error);
+        }
     }
     match set_device_can_approve(&auth, &payload.device_id, payload.can_approve) {
         Ok(device) => {

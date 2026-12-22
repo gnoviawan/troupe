@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
@@ -107,16 +107,29 @@ fn mint(rig: &Rig, request_id: &str, device_id: &str) -> String {
             &rig.auth.host().id,
             request_id,
             device_id,
-            "allow-1",
+            Some("allow-1"),
             Some("reject-1"),
             super::events::now(),
         )
         .unwrap()
 }
 
+fn loopback() -> ConnectInfo<std::net::SocketAddr> {
+    ConnectInfo("127.0.0.1:4000".parse().unwrap())
+}
+
 async fn post(rig: &Rig, token: &str, action: &str) -> (StatusCode, Value) {
+    post_from(rig, loopback(), token, action).await
+}
+
+async fn post_from(
+    rig: &Rig,
+    peer: ConnectInfo<std::net::SocketAddr>,
+    token: &str,
+    action: &str,
+) -> (StatusCode, Value) {
     let body = json!({"answerToken": token, "action": action}).to_string();
-    let response = answer(State(rig.state.clone()), Body::from(body)).await;
+    let response = answer(State(rig.state.clone()), peer, Body::from(body)).await;
     let status = response.status();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -146,6 +159,11 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
     use crate::crew::requests::{ApprovalRequest, RequestState};
     let store = crate::crew::installed_for_test();
     let rig = rig("phone-ledger");
+    // The answer must reach an agent: a failed handoff expires the entry.
+    let _agent = rig
+        .state
+        .acp
+        .install_approval_test_agent(AgentId("agent-1".to_string()), "chat-1");
     register(&rig, "perm-ledger");
     store.requests.insert(ApprovalRequest {
         request_id: "perm-ledger".into(),
@@ -256,7 +274,7 @@ async fn reject_uses_reject_once_and_cancels_when_no_reject_option_was_bound() {
             &cancel.auth.host().id,
             "perm-cancel",
             "phone-cancel",
-            "allow-1",
+            Some("allow-1"),
             None,
             super::events::now(),
         )
@@ -276,7 +294,7 @@ async fn expired_or_wrong_host_tokens_are_unauthorized_before_a_device_or_ticket
             &rig.auth.host().id,
             "perm-time",
             "phone-time",
-            "allow-1",
+            Some("allow-1"),
             Some("reject-1"),
             super::events::now().saturating_sub(super::answer_token::ANSWER_TOKEN_TTL_MS + 2),
         )
@@ -292,7 +310,7 @@ async fn expired_or_wrong_host_tokens_are_unauthorized_before_a_device_or_ticket
             "another-host",
             "perm-time",
             "phone-time",
-            "allow-1",
+            Some("allow-1"),
             Some("reject-1"),
             super::events::now(),
         )
@@ -307,7 +325,7 @@ async fn expired_or_wrong_host_tokens_are_unauthorized_before_a_device_or_ticket
 async fn malformed_bodies_and_unknown_actions_are_bad_requests() {
     let rig = rig("phone-bad-request");
     for raw in ["not-json", r#"{"answerToken":"","action":"approve"}"#] {
-        let response = answer(State(rig.state.clone()), Body::from(raw)).await;
+        let response = answer(State(rig.state.clone()), loopback(), Body::from(raw)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
     let token = mint(&rig, "perm-bad-action", "phone-bad-request");
@@ -333,4 +351,60 @@ fn administrator_policy_refusal_is_typed_and_unrestricted_allows_the_token_path(
             crate::web::host_policy::ADMIN_OFF_MESSAGE,
         ))
     );
+}
+
+#[tokio::test]
+async fn the_host_wide_write_switch_refuses_a_remote_answer_without_spending_the_token() {
+    let mut rig = rig("phone-writes");
+    register(&rig, "perm-writes");
+    let token = mint(&rig, "perm-writes", "phone-writes");
+    let remote = || ConnectInfo("203.0.113.5:4000".parse().unwrap());
+
+    let (status, body) = post_from(&rig, remote(), &token, "approve").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "FORBIDDEN");
+    assert!(rig.rendezvous.session_for_request("perm-writes").is_some());
+
+    rig.state.allow_remote_writes = true;
+    let (status, body) = post_from(&rig, remote(), &token, "approve").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_reject_only_token_cannot_approve() {
+    let rig = rig("phone-reject-only");
+    register(&rig, "perm-reject-only");
+    let token = rig
+        .auth
+        .push_answers
+        .mint_at(
+            &rig.auth.host().id,
+            "perm-reject-only",
+            "phone-reject-only",
+            None,
+            Some("reject-1"),
+            super::events::now(),
+        )
+        .unwrap();
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_INVALID_ACTION");
+    assert!(rig.rendezvous.session_for_request("perm-reject-only").is_some());
+    let (status, body) = post(&rig, &token, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_queued_permission_keeps_its_token_until_it_can_be_answered() {
+    let rig = rig("phone-queued");
+    register(&rig, "perm-first");
+    register(&rig, "perm-second");
+    let first = mint(&rig, "perm-first", "phone-queued");
+    let second = mint(&rig, "perm-second", "phone-queued");
+
+    let (status, body) = post(&rig, &second, "approve").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(post(&rig, &first, "approve").await.0, StatusCode::OK);
+    let (status, body) = post(&rig, &second, "approve").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

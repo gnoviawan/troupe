@@ -7,6 +7,7 @@
 use crate::web::permissions::{PermissionRendezvous, QuestionRendezvous};
 use crate::web::sink::{AcpEvent, EventSink};
 
+use super::wire::command_request;
 use super::*;
 
 /// Far past the old ticket timeout (60 s) and reconnect grace (15 s).
@@ -443,6 +444,19 @@ async fn a_signed_device_needs_can_approve_but_legacy_keeps_the_prior_behavior()
     let refused = respond(&mut signed, "signed-off", "perm-signed-off").await;
     assert_eq!(refused["err"]["code"], "APPROVE_NOT_ALLOWED", "{refused}");
     assert!(outstanding(&host, "perm-signed-off"), "a refused answer must not resolve the ticket");
+
+    // The refusal is not replayed: the same commandId works once the owner
+    // turns approving back on.
+    permission_request(&host, "perm-resend", "a2", "sess-resend");
+    let answer = json!({"requestId": "perm-resend", "optionId": "allow"});
+    let first = command_request(&mut signed.peer, "resend-1", "respond_permission", answer.clone(), "cmd-resend").await;
+    assert_eq!(first["err"]["code"], "APPROVE_NOT_ALLOWED", "{first}");
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "approval-phone", true)
+        .unwrap();
+    let second = command_request(&mut signed.peer, "resend-2", "respond_permission", answer, "cmd-resend").await;
+    assert_eq!(second["ok"], true, "{second}");
 
     let mut legacy = host.connect();
     legacy.authenticate().await;

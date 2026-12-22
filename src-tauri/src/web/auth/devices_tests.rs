@@ -756,6 +756,11 @@ fn set_can_approve_persists_projects_and_refuses_immutable_or_ineligible_rows() 
         device("device-view", Access::ViewOnly, Approval::Approved, None),
         device("device-pending", Access::FullControl, Approval::Pending, Some("123456")),
         revoked,
+        {
+            let mut compat = device("device-compat", Access::FullControl, Approval::Approved, None);
+            compat.origin = DeviceOrigin::Compat;
+            compat
+        },
     ]);
 
     let off = set_device_can_approve(&auth, "device-full", false).unwrap();
@@ -775,6 +780,7 @@ fn set_can_approve_persists_projects_and_refuses_immutable_or_ineligible_rows() 
 
     for (id, code) in [
         ("host-local", DEVICE_HOST_LOCAL_IMMUTABLE_CODE),
+        ("device-compat", DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE),
         ("device-pending", DEVICE_NOT_APPROVED_CODE),
         ("device-revoked", crate::web::auth::principal::DEVICE_REVOKED_CODE),
         ("missing", DEVICE_NOT_FOUND_CODE),

@@ -18,8 +18,10 @@ const MAX_TOKEN_BYTES: usize = 4096;
 const SECRET_BYTES: usize = 32;
 const FILE_NAME: &str = "push-answer.json";
 
-/// The permission-choice set a token may select. `reject_option_id` is absent
-/// when the request offered no `reject_once`; a reject then cancels it.
+/// The permission-choice set a token may select. `allow_option_id` is absent
+/// on a Reject-only notification, so its token carries no approval authority.
+/// `reject_option_id` is absent when the request offered no `reject_once`; a
+/// reject then cancels it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerClaims {
@@ -28,7 +30,8 @@ pub struct AnswerClaims {
     pub host_id: String,
     pub request_id: String,
     pub device_id: String,
-    pub allow_option_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_option_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reject_option_id: Option<String>,
     pub expires_at: u64,
@@ -136,14 +139,14 @@ impl AnswerAuthority {
     }
 
     fn load(&self) -> Result<(PathBuf, StoredAuthority), TokenError> {
-        {
-            let guard = self.stored.lock();
-            if let Some(stored) = guard.as_ref() {
-                return Ok((path_for(&self.dir)?, stored.clone()));
-            }
+        // Held through the first load: a slower loader must not overwrite the
+        // spent records another caller added in the meantime.
+        let mut guard = self.stored.lock();
+        if let Some(stored) = guard.as_ref() {
+            return Ok((path_for(&self.dir)?, stored.clone()));
         }
         let (path, stored) = load_or_create(&self.dir)?;
-        *self.stored.lock() = Some(stored.clone());
+        *guard = Some(stored.clone());
         Ok((path, stored))
     }
 
@@ -154,7 +157,7 @@ impl AnswerAuthority {
         host_id: &str,
         request_id: &str,
         device_id: &str,
-        allow_option_id: &str,
+        allow_option_id: Option<&str>,
         reject_option_id: Option<&str>,
         now_ms: u64,
     ) -> Result<String, TokenError> {
@@ -169,7 +172,7 @@ impl AnswerAuthority {
             host_id: host_id.to_string(),
             request_id: request_id.to_string(),
             device_id: device_id.to_string(),
-            allow_option_id: allow_option_id.to_string(),
+            allow_option_id: allow_option_id.map(str::to_string),
             reject_option_id: reject_option_id.map(str::to_string),
             expires_at: now_ms.saturating_add(ANSWER_TOKEN_TTL_MS),
         };
@@ -203,7 +206,7 @@ impl AnswerAuthority {
             || claims.host_id.is_empty()
             || claims.request_id.is_empty()
             || claims.device_id.is_empty()
-            || claims.allow_option_id.is_empty()
+            || claims.allow_option_id.as_deref() == Some("")
         {
             return Err(TokenError::Invalid);
         }

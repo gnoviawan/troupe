@@ -1696,6 +1696,8 @@ async fn device_set_can_approve_requires_a_command_id_and_replays_the_first_outc
     assert!(!auth.device("approve-target").unwrap().may_approve());
     let self_grant = command_request(&mut target, "self-on", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":true}), "cmd-self-on").await;
     assert_eq!(self_grant["err"]["code"], "APPROVE_SELF_GRANT", "{self_grant}");
+    let proxy_grant = command_request(&mut target, "proxy-on", "device_set_can_approve", json!({"deviceId":"approve-admin","canApprove":true}), "cmd-proxy-on").await;
+    assert_eq!(proxy_grant["err"]["code"], "APPROVE_NOT_ALLOWED", "{proxy_grant}");
 
     // A same-fingerprint resend replays the stored first outcome instead of
     // running the mutation a second time.

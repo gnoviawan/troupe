@@ -3,18 +3,20 @@
 
 use axum::{
     body::{to_bytes, Body},
-    extract::State,
+    extract::{ConnectInfo, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 
 use crate::web::auth::devices::{
     APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE, DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
     DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
 };
 use crate::web::auth::principal::{DEVICE_REVOKED_CODE, DEVICE_REVOKED_MESSAGE};
+use crate::web::capabilities::{write_decision, WriteFlags};
 use crate::web::host_policy::{self, RemotePolicy};
 use crate::web::permissions::RespondError;
 use crate::web::push::answer_token::TokenError;
@@ -93,7 +95,11 @@ pub(crate) fn policy_refusal(policy: RemotePolicy) -> Option<(&'static str, &'st
 /// endpoint is outside the bearer gate by design: the HMAC-signed, expiring,
 /// single-use token is the credential, and every live registry check runs
 /// again before the ticket is touched.
-pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Response {
+pub(crate) async fn answer(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
+) -> Response {
     let bytes = match to_bytes(body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -170,6 +176,27 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
     if let Some((code, message)) = policy_refusal(host_policy::current()) {
         return failure(StatusCode::FORBIDDEN, code, message);
     }
+    // The bearer gate does not run here, so the host-wide write switch the
+    // socket path obeys ("Allow full control") is checked explicitly.
+    let writes = WriteFlags {
+        allow_remote_writes: state.allow_remote_writes,
+        shared_live_writes_denied: state.shared_live_writes_denied,
+    };
+    if !write_decision(peer, writes).is_allowed() {
+        return failure(
+            StatusCode::FORBIDDEN,
+            "FORBIDDEN",
+            "this host does not allow remote devices to make changes",
+        );
+    }
+    let approve = request.action == "approve";
+    if approve && claims.allow_option_id.is_none() {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "PUSH_ANSWER_INVALID_ACTION",
+            "this notification can only reject",
+        );
+    }
     let Some(rendezvous) = state.relay.rendezvous() else {
         return failure(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -177,6 +204,15 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
             "permission rendezvous is not attached",
         );
     };
+    // Waiting behind another permission of its chat: not answerable yet, so
+    // the token stays usable for when its turn comes.
+    if rendezvous.is_queued(&claims.request_id) {
+        return failure(
+            StatusCode::NOT_FOUND,
+            "stale",
+            "another permission of this chat must be answered first",
+        );
+    }
     if let Err(error) = auth
         .push_answers
         .consume(&request.answer_token, claims.expires_at, now)
@@ -188,8 +224,8 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
         return failure(status, error.code(), "push answer token is not valid");
     }
 
-    let option_id = if request.action == "approve" {
-        Some(claims.allow_option_id.clone())
+    let option_id = if approve {
+        claims.allow_option_id.clone()
     } else {
         claims.reject_option_id.clone()
     };

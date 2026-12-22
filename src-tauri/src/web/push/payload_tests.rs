@@ -206,7 +206,7 @@ fn permission_payload_carries_fixed_actions_answer_token_and_tool_title() {
         "host-1",
         &permission_event(Some("Run tests")),
         false,
-        Some("answer-token".to_string()),
+        |_| Some("answer-token".to_string()),
     )
     .unwrap();
     assert_eq!(
@@ -214,7 +214,7 @@ fn permission_payload_carries_fixed_actions_answer_token_and_tool_title() {
         r#"{"v":1,"eventId":"evt-1","hostId":"host-1","chatId":"chat-1","kind":"permission-needed","url":"/?chat=chat-1","title":"Chat title","body":"Approval needed: Run tests","actions":[{"action":"approve","title":"Approve"},{"action":"reject","title":"Reject"}],"answerToken":"answer-token"}"#
     );
 
-    let without = encode_with_answer("host-1", &permission_event(Some("Run tests")), false, None).unwrap();
+    let without = encode_with_answer("host-1", &permission_event(Some("Run tests")), false, |_| None).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&without).unwrap();
     assert!(json.get("actions").is_none());
     assert!(json.get("answerToken").is_none());
@@ -226,7 +226,7 @@ fn hide_content_offers_reject_only_and_hides_tool_and_chat_content() {
         "host-1",
         &permission_event(Some("secret tool title")),
         true,
-        Some("answer-token".to_string()),
+        |_| Some("answer-token".to_string()),
     )
     .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
@@ -249,7 +249,7 @@ fn a_payload_with_actions_stays_within_the_3072_byte_cap() {
         "host-1",
         &event,
         false,
-        Some("answer-token".to_string()),
+        |_| Some("answer-token".to_string()),
     )
     .unwrap();
     assert!(encoded.len() <= MAX_PAYLOAD_BYTES, "{}", encoded.len());
@@ -263,7 +263,7 @@ fn an_answer_token_too_large_for_the_cap_degrades_to_a_plain_notification() {
         "host-1",
         &permission_event(Some("Run tests")),
         false,
-        Some("a".repeat(4_000)),
+        |_| Some("a".repeat(4_000)),
     )
     .unwrap();
     assert!(encoded.len() <= MAX_PAYLOAD_BYTES, "{}", encoded.len());
@@ -271,4 +271,24 @@ fn an_answer_token_too_large_for_the_cap_degrades_to_a_plain_notification() {
     assert_eq!(json["body"], "Approval needed: Run tests");
     assert!(json.get("actions").is_none());
     assert!(json.get("answerToken").is_none());
+}
+
+#[test]
+fn approve_needs_the_whole_tool_title_on_show_and_its_own_token() {
+    let mint = |approve: bool| Some(if approve { "a".repeat(2_900) } else { "reject-token".to_string() });
+    let actions = |event: &Event, hide: bool| {
+        let encoded = encode_with_answer("host-1", event, hide, mint).unwrap();
+        assert!(encoded.len() <= MAX_PAYLOAD_BYTES);
+        serde_json::from_slice::<serde_json::Value>(&encoded).unwrap()
+    };
+    // The approving token would push the tool title out of the 3 KB cap.
+    let crowded = actions(&permission_event(Some("Run tests")), false);
+    assert_eq!(crowded["body"], "Approval needed: Run tests");
+    // The request names no tool, and the user hid the content.
+    let unnamed = actions(&permission_event(None), false);
+    let hidden = actions(&permission_event(Some("Run tests")), true);
+    for payload in [crowded, unnamed, hidden] {
+        assert_eq!(payload["actions"], serde_json::json!([{"action": "reject", "title": "Reject"}]));
+        assert_eq!(payload["answerToken"], "reject-token", "a Reject-only push never carries the approving token");
+    }
 }

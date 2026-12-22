@@ -421,6 +421,14 @@ pub(crate) fn set_device_can_approve(
     if !matches!(current.approval, Approval::Approved) {
         return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
     }
+    // Its socket keeps the legacy write-only behavior, so the setting would
+    // report a restriction that is not enforced.
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        return Err(error(
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
     let changed = current.can_approve != Some(can_approve);
     if changed {
         registry

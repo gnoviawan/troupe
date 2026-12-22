@@ -257,43 +257,39 @@ pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8
     encode_bounded(build(host_id, event, hide_content), MAX_PAYLOAD_BYTES)
 }
 
+/// Encode a permission push with answer actions. `mint` issues the token for
+/// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
+/// only reject. Approve is offered only when the notification shows, in full,
+/// the tool it would approve; hidden content, a request without a tool title
+/// and a body cut to fit the cap get Reject alone.
 pub fn encode_with_answer(
     host_id: &str,
     event: &Event,
     hide_content: bool,
-    answer_token: Option<String>,
+    mint: impl Fn(bool) -> Option<String>,
 ) -> Result<Vec<u8>, &'static str> {
-    let Some(token) = answer_token.filter(|_| event.kind == Kind::PermissionNeeded) else {
+    let Some(permission) = event
+        .permission
+        .as_ref()
+        .filter(|_| event.kind == Kind::PermissionNeeded)
+    else {
         return encode(host_id, event, hide_content);
     };
-    // Approve is only offered when the notification still shows what would be
-    // approved. Hidden content and a title or body truncated to empty do not.
-    let mut include_approve = !hide_content;
-    loop {
-        let mut payload = build_with_answer(
-            host_id,
-            event,
-            hide_content,
-            Some(token.clone()),
-            include_approve,
-        );
-        match encode_bounded_in_place(&mut payload, MAX_PAYLOAD_BYTES) {
-            Ok(_) if include_approve && (payload.title.is_empty() || payload.body.is_empty()) => {
-                include_approve = false;
+    if !hide_content && permission.tool_title.is_some() {
+        if let Some(token) = mint(true) {
+            let payload = build_with_answer(host_id, event, hide_content, Some(token), true);
+            let bytes = serde_json::to_vec(&payload).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
+            if bytes.len() <= MAX_PAYLOAD_BYTES {
+                return Ok(bytes);
             }
-            Ok(bytes) => return Ok(bytes),
-            Err("PUSH_PAYLOAD_TOO_LARGE") if include_approve => include_approve = false,
-            Err("PUSH_PAYLOAD_TOO_LARGE") => return encode(host_id, event, hide_content),
-            Err(code) => return Err(code),
         }
     }
-}
-
-fn encode_bounded_in_place(payload: &mut Payload, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
-    encode_bounded(payload.clone(), max_bytes).inspect(|bytes| {
-        if let Ok(fitted) = serde_json::from_slice::<Payload>(bytes) {
-            payload.title = fitted.title;
-            payload.body = fitted.body;
-        }
-    })
+    let Some(token) = mint(false) else {
+        return encode(host_id, event, hide_content);
+    };
+    let payload = build_with_answer(host_id, event, hide_content, Some(token), false);
+    match encode_bounded(payload, MAX_PAYLOAD_BYTES) {
+        Err("PUSH_PAYLOAD_TOO_LARGE") => encode(host_id, event, hide_content),
+        encoded => encoded,
+    }
 }

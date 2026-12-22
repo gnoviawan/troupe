@@ -626,7 +626,9 @@ function parsePushPayload(data) {
       seen.add(entry.action)
       return typeof entry.title === 'string' && entry.title.length > 0 && entry.title.length <= 80
     })
-    if (valid && seen.has('approve') && seen.has('reject')) {
+    // Reject alone is valid: the host leaves Approve out when the
+    // notification cannot show what would be approved.
+    if (valid && seen.has('reject')) {
       actions = payload.actions.map((entry) => ({ action: entry.action, title: entry.title }))
     }
   }
