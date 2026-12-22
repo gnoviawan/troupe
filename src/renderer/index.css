@@ -2340,6 +2340,11 @@
   color: oklch(var(--muted-foreground));
 }
 
+/* BlockNote's guide line beside nested blocks. */
+.markdown-editor .bn-editor .bn-block-group .bn-block-group > .bn-block-outer::before {
+  display: none;
+}
+
 .markdown-editor .bn-block-group .bn-block-group {
   margin-left: 1.5rem;
 }
@@ -2457,7 +2462,7 @@
   font-size: 0.8125rem;
 }
 
-.markdown-editor [data-content-type="table"] .tableWrapper {
+.markdown-editor .bn-editor [data-content-type="table"] .tableWrapper {
   max-width: 100%;
   overflow-x: auto;
   padding: 0;
@@ -2468,7 +2473,8 @@
 .markdown-editor .bn-editor .bn-block-content[data-content-type="table"] table {
   /* biome-ignore lint/complexity/noImportantStyles: preserve intrinsic table width within the scrolling wrapper */
   width: max-content !important;
-  min-width: 100%;
+  /* biome-ignore lint/complexity/noImportantStyles: the table node sets its own min-width inline */
+  min-width: 100% !important;
   border-collapse: collapse;
   font-size: 0.875rem;
   line-height: 1.25rem;
