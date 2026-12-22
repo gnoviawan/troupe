@@ -559,12 +559,13 @@ fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
 #[test]
 fn an_open_chat_row_leaves_another_pane_fullscreen() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
-    s.open_chat("c1");
+    s.show_chat("c1");
     let chat_pane = s.session.workspace.tree().active_pane_id.clone();
     // Another pane fullscreen (the tree check for its leaf is not what this tests).
     s.session.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
     let row = s.session.chats.get("c1").unwrap().clone();
     s.recents_open(&row, true);
+    assert!(s.session.chat.opens.is_waiting_for("c1"), "a press on a list row is timed");
     assert_ne!(
         s.session.workspace.tree().fullscreen_pane_id.as_deref(),
         Some("elsewhere")

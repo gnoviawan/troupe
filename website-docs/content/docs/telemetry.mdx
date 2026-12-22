@@ -35,6 +35,12 @@ This link is pseudonymous, not anonymous. The Troupe project runs Connect and ho
 
 The event follows the usage stats switch. If you have not seen the notice, or usage stats are off, Troupe sends no event. It sends the event later only if usage stats are on and the computer is still linked.
 
+#### Chat open times
+
+Troupe sends one `chat_opened` event each time you open a chat with a press: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link. The event contains the time until the chat showed and which app you used, nothing about the chat.
+
+Troupe does not send the event when you switch tabs, when it restores your tabs, when a new chat starts, or when you reload the page or use Back and Forward in a browser. It also leaves out an open that takes more than 60 seconds.
+
 #### Turns and tokens
 
 After each day ends (UTC), Troupe sends one `agent_usage_daily` event for each agent and model used that day. If Troupe was not running at that time, it sends the event the next time it starts. It drops a day that is more than 28 days old.
@@ -55,7 +61,7 @@ Until it sends them, Troupe keeps the totals in `telemetry/agent_usage.json` in 
 
 Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window and in the browser), agent failures, and failed saves or updates. Error reports carry the install ID too.
 
-If Troupe Rune closes because of a crash, it shows the crash the next time it starts, and reports it after you close that message. Troupe never reports a crash from before you turned on error reports, or one that is more than 7 days old.
+If Troupe Rune closes because of a crash, it shows the crash the next time it starts. It reports the crash after you close that message, or at a later start if you quit Troupe first. Troupe never reports a crash from before you turned on error reports, or one that is more than 7 days old.
 
 A report contains an error message and a stack trace. Before a report leaves your computer, Troupe replaces your home folder, project paths, email addresses and tokens with placeholders, but a message can still contain text that Troupe does not recognise, such as a name, a key in an unknown format, or part of a file.
 
@@ -73,7 +79,7 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
 | `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
 | `automation_run` | Usage stats | Each time an automation runs | None |
-| `chat_opened` | Usage stats | Each time you open a chat, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |
+| `chat_opened` | Usage stats | Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |
 | `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
 | `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
 | `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |

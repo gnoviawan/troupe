@@ -104,7 +104,7 @@ const {
 })
 
 vi.mock('@/lib/open-agent-chat', () => ({
-  openAgentChatInOwnProject: mockOpenInOwnProject
+  showAgentChatInOwnProject: mockOpenInOwnProject
 }))
 
 vi.mock('@/stores/acp-store', () => ({

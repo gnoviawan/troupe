@@ -145,3 +145,7 @@ async fn post_chats_opened(
     }
     Json(IpcBody::ok(()))
 }
+
+#[cfg(test)]
+#[path = "telemetry_api_tests.rs"]
+mod tests;

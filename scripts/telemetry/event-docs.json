@@ -24,7 +24,7 @@
     "tier": "Usage stats"
   },
   "chat_opened": {
-    "sent_when": "Each time you open a chat, with how long it took to show in steps of 50 ms",
+    "sent_when": "Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms",
     "tier": "Usage stats"
   },
   "chat_started": {

@@ -69,6 +69,26 @@ describe('chat open timing', () => {
     expect(report).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['navigate', '#/c/a', 1],
+    ['navigate', '#/', 0],
+    ['reload', '#/c/a', 0],
+    ['back_forward', '#/c/a', 0]
+  ])('a page %s on %s counts %i opens of the chat', async (type, hash, opens) => {
+    vi.resetModules()
+    window.location.hash = hash
+    performance.getEntriesByType = () => [{ type } as unknown as PerformanceEntry]
+    const page = await import('./chat-open-timing')
+    page.chatRouteLoaded('a')
+    page.chatRouteLoaded('a')
+    const panel = renderHook(() => page.useChatOpenTiming('a', true))
+    vi.advanceTimersByTime(FRAME_MS + REPORT_AFTER_MS)
+    panel.unmount()
+    window.location.hash = ''
+
+    expect(report.mock.calls.flat(2)).toHaveLength(opens)
+  })
+
   it('drops an open that showed its chat only after a minute', () => {
     chatOpenAsked('a')
     const panel = show('a', false)

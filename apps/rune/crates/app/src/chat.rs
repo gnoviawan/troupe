@@ -212,6 +212,12 @@ impl State {
     /// history on the press (`useChatCardActions`), not on its first keystroke.
     pub fn open_chat(&mut self, session_id: &str) {
         self.chat_open_asked(session_id);
+        self.show_chat(session_id);
+    }
+
+    /// [`State::open_chat`] for a chat that comes on screen without a press of the user on it: a
+    /// route the page or the browser's history names, a chat that just started.
+    pub(crate) fn show_chat(&mut self, session_id: &str) {
         self.open_stopped_chat(session_id);
         self.leave_ssh_workspace_if_open();
         // The chat opens as a tab: the quick chat view covering the panes closes

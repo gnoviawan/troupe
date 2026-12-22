@@ -225,7 +225,8 @@ impl State {
     /// opens; the drawer closes.
     pub(crate) fn recents_open(&mut self, row: &Chat, open: bool) {
         self.close(DRAWER);
-        if open && let Some((tab, _)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
+        if open && let Some((tab, session)) = open_chat_tabs(self).into_iter().find(|(_, s)| row.shows(s)) {
+            self.chat_open_asked(&session);
             self.leave_quick_view("mobile-recents");
             self.route = crate::Route::Workspace;
             if let Some(leaf) = model::workspace::find_pane_containing_tab(self.session.workspace.root(), &tab) {

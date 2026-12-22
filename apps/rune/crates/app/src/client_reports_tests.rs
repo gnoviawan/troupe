@@ -130,6 +130,45 @@ fn a_crash_goes_only_to_the_host_the_window_showed() {
 }
 
 #[test]
+fn a_crash_dated_ahead_of_the_clock_is_dropped() {
+    let store = Arc::new(MemoryStore::default());
+    let mut s = state(&store);
+    s.report_crash_file(&crash_file("boom", -60.0 * 60.0 * 1000.0), false);
+    s.client_reports_tick(0.0);
+    assert!(sent(&s).is_empty(), "nobody knows whether it came before the choice to send");
+    assert_eq!(store.get_raw(UNSENT_CRASHES_KEY), None);
+}
+
+#[test]
+fn two_parked_computers_keep_each_others_crashes() {
+    let store = Arc::new(MemoryStore::default());
+    let (mut first, mut second) = (state(&store), state(&store));
+    second.host_switcher.active_host_id = "another-computer".into();
+    first.client_reports_tick(0.0);
+    second.client_reports_tick(0.0);
+    first.report_crash_file(&crash_file("first", 0.0), false);
+    second.report_crash_file(&crash_file("second", 0.0), false);
+    second.client_reports_tick(1.0);
+    assert_eq!(messages(&second), ["second"]);
+    answer(&mut second, Ok(Value::Null));
+
+    let mut next = state(&store);
+    next.client_reports_tick(0.0);
+    assert_eq!(messages(&next), ["first"]);
+}
+
+#[test]
+fn a_malformed_stored_entry_does_not_hide_the_others() {
+    let store = Arc::new(MemoryStore::default());
+    state(&store).report_crash_file(&crash_file("boom", 0.0), false);
+    let kept = store.get_raw(UNSENT_CRASHES_KEY).expect("the crash");
+    store.insert_raw(UNSENT_CRASHES_KEY, &kept.replacen('[', "[null,{},", 1));
+    let mut s = state(&store);
+    s.client_reports_tick(0.0);
+    assert_eq!(messages(&s), ["boom"]);
+}
+
+#[test]
 fn old_and_surplus_crashes_are_dropped() {
     let store = Arc::new(MemoryStore::default());
     let mut s = state(&store);
@@ -183,6 +222,28 @@ fn an_open_that_took_over_a_minute_is_not_a_latency() {
     let latencies = s.session.chat.opens.latencies.borrow().clone();
     assert_eq!(latencies.len(), 1, "{latencies:?}");
     assert!((1_000.0..2_000.0).contains(&latencies[0]), "{latencies:?}");
+}
+
+fn is_timed(s: &State) -> bool {
+    s.session.chat.opens.is_waiting_for("chat-9")
+}
+
+#[test]
+fn a_press_on_a_needs_you_pill_or_a_link_counts_and_a_route_that_comes_back_does_not() {
+    let mut s = showing_alpha();
+    s.open_needs_you("p-a", Some("chat-9"));
+    assert!(is_timed(&s));
+
+    for (load, counts) in [("navigate", true), ("reload", false), ("back_forward", false)] {
+        let mut s = showing_alpha();
+        s.chat_route_start("#/c/chat-9");
+        s.chat_route_linked(load);
+        assert_eq!(is_timed(&s), counts, "{load}");
+    }
+
+    let mut s = showing_alpha();
+    s.show_chat("chat-9");
+    assert!(!is_timed(&s));
 }
 
 #[test]

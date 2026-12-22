@@ -1450,6 +1450,8 @@ function installAltGrTextBridge(doc, KeyboardEventCtor) {
 // localStorage until the host answers, so one from a crash at boot or while offline goes later.
 const UNSENT_ERRORS_KEY = 'troupe.rune.unsentErrors';
 const MAX_ERROR_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// A clock set back by more says nothing about when the error happened.
+const MAX_CLOCK_STEP_MS = 1000;
 
 function parseErrorFrames(stack) {
     // `fn (url:1:2)` or `url:1:2` in Chromium, `fn@url:1:2` elsewhere. A WebAssembly frame ends in
@@ -1488,25 +1490,53 @@ function installErrorReporter(page) {
     const read = () => {
         try {
             const kept = JSON.parse(storage()?.getItem(UNSENT_ERRORS_KEY) ?? '[]');
-            return Array.isArray(kept) ? kept : [];
+            return Array.isArray(kept) ? kept.filter(isReport) : [];
         } catch {
             return [];
         }
     };
-    let unsent = read();
+    const isReport = (kept) =>
+        typeof kept?.reportId === 'string' &&
+        typeof kept.at === 'number' &&
+        typeof kept.message === 'string' &&
+        (kept.base === null || typeof kept.base === 'string');
+    // Every tab shares the stored reports, so each change starts from what is there now. The host
+    // takes a report ID once, so two tabs may send the same report.
+    let mine = [];
+    const finished = new Set();
+    const unsent = () => {
+        const stored = read();
+        const ids = new Set(stored.map((report) => report.reportId));
+        return [...stored, ...mine.filter((report) => !ids.has(report.reportId))].filter(
+            (report) => !finished.has(report.reportId),
+        );
+    };
     let host = null;
     let panicked = false;
     let sending = false;
     let retrying = false;
     const seen = new Set();
 
-    const keep = () => {
+    const keep = (reports) => {
+        mine = reports;
         try {
-            if (unsent.length > 0) storage()?.setItem(UNSENT_ERRORS_KEY, JSON.stringify(unsent));
-            else storage()?.removeItem(UNSENT_ERRORS_KEY);
+            const store = storage();
+            if (!store) return;
+            if (reports.length > 0) store.setItem(UNSENT_ERRORS_KEY, JSON.stringify(reports));
+            else store.removeItem(UNSENT_ERRORS_KEY);
+            mine = [];
         } catch {
-            // The report still goes from memory while the page is open.
+            // The reports still go from memory while the page is open.
         }
+    };
+    const finish = (reports) => {
+        if (reports.length === 0) return;
+        for (const report of reports) finished.add(report.reportId);
+        keep(unsent());
+    };
+    const datable = (report) => {
+        const age = now() - report.at;
+        return age <= MAX_ERROR_AGE_MS && age >= -MAX_CLOCK_STEP_MS;
     };
 
     const answered = (status, body) =>
@@ -1516,10 +1546,10 @@ function installErrorReporter(page) {
         if (sending) return;
         sending = true;
         try {
-            unsent = unsent.filter((report) => now() - report.at <= MAX_ERROR_AGE_MS);
+            finish(unsent().filter((report) => !datable(report)));
             while (host?.headers) {
                 const { base, headers } = host;
-                const report = unsent.find((kept) => kept.base === null || kept.base === base);
+                const report = unsent().find((kept) => kept.base === null || kept.base === base);
                 if (!report) break;
                 const { at, base: _, ...error } = report;
                 const { status, body } = await send(`${base}/log/frontend-error`, headers, {
@@ -1527,14 +1557,13 @@ function installErrorReporter(page) {
                     ageMs: Math.max(0, now() - at),
                 });
                 if (!answered(status, body)) break;
-                unsent = unsent.filter((kept) => kept !== report);
+                finish([report]);
             }
         } catch (error) {
             console.warn('troupe: an error report did not reach the host', error);
         }
         sending = false;
-        keep();
-        if (unsent.length > 0 && host?.headers && !retrying) {
+        if (unsent().length > 0 && host?.headers && !retrying) {
             retrying = true;
             setTimer(() => {
                 retrying = false;
@@ -1545,9 +1574,11 @@ function installErrorReporter(page) {
 
     const report = (error) => {
         const key = `${error.source}\n${error.message}`;
-        if (seen.size >= maxReports || seen.has(key)) return;
+        // The crash matters most, so no number of errors before it may hide it.
+        const crash = error.source === 'rune.panic';
+        if (seen.has(key) || (seen.size >= maxReports && !crash)) return;
         seen.add(key);
-        unsent.push({
+        const reports = [...unsent(), {
             level: 'error',
             client: 'rune-web',
             ...error,
@@ -1556,9 +1587,12 @@ function installErrorReporter(page) {
             reportId: uuid(),
             at: now(),
             base: host?.base ?? null,
-        });
-        unsent = unsent.slice(-maxUnsent);
-        keep();
+        }];
+        while (reports.length > maxUnsent) {
+            const oldest = reports.findIndex((kept) => kept.source !== 'rune.panic');
+            finished.add(reports.splice(Math.max(0, oldest), 1)[0].reportId);
+        }
+        keep(reports);
         void flush();
     };
 
@@ -1613,7 +1647,7 @@ function installErrorReporter(page) {
         // `headers` is null while the host has not accepted a request yet.
         target(base, headers) {
             host = { base: base.replace(/\/+$/, ''), headers };
-            if (unsent.length > 0) void flush();
+            if (unsent().length > 0) void flush();
         },
     };
 }
