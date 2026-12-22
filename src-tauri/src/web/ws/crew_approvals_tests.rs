@@ -187,3 +187,76 @@ async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
     assert_eq!(request["answer"]["edited"], true);
     assert_eq!(request["answer"]["followUp"], "not_delivered");
 }
+
+#[tokio::test]
+async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answering() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::auth::principal::{DevicePrincipal, RemoteAuth};
+    use crate::web::auth::registry::{Access, Approval, Device, DeviceOrigin};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.registry.write().upsert(dir.path(), Device {
+        id: "off-phone".into(), name: "Off phone".into(), platform: "ios".into(),
+        first_seen: 1, last_seen: 1, access: Access::FullControl, approval: Approval::Approved,
+        public_spki: "public".into(), credential_hash: "hash".into(), revoked: false,
+        can_approve: Some(false), approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None,
+    }).unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let capture = acp.install_approval_test_agent(crate::acp::AgentId("off-agent".into()), "off-chat");
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let mut env = test_env(&acp, &relay, &registry, &tx, &subs);
+    env.remote_auth_dir = Some(dir.path().to_path_buf());
+    env.principal.set(DevicePrincipal::Device {
+        device_id: "off-phone".into(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    }).unwrap();
+    for (command, request_id, payload) in [
+        ("crew_request_edit", "off-edit-request", json!({"requestId":"off-edit-request", "text":"Replacement"})),
+        ("crew_rule_from_request", "off-rule-request", json!({"requestId":"off-rule-request", "label":"Allow replies"})),
+    ] {
+        let entry = ApprovalRequest {
+            request_id: request_id.into(), agent_id: "off-agent".into(), session_id: "off-chat".into(),
+            member_id: Some("off-member".into()), created_at: 1, tool_call_id: "draft".into(), kind: Some("edit".into()),
+            title: "Draft".into(), tool_name: Some("mcp__mail__reply".into()), mcp_server: Some("mail".into()),
+            options: vec![
+                json!({"optionId":"once", "kind":"allow_once"}),
+                json!({"optionId":"reject", "kind":"reject_once"}),
+            ],
+            preview: String::new(), state: RequestState::Pending, answer: None, resolved_at: None,
+        };
+        store.requests.insert(entry.clone()).unwrap();
+        rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
+        let reply = handle_crew_approvals(command.into(), command, &payload, &env).await;
+        assert_eq!(reply.err.unwrap().code, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE, "{command}");
+        assert!(store.requests.pending(request_id).is_ok(), "{command} must leave the request pending");
+    }
+    assert!(capture.lock().is_empty(), "neither command may answer the permission");
+    assert!(
+        store.state().rules.iter().all(|rule| rule.member_id != "off-member"),
+        "a refused rule command saves nothing"
+    );
+
+    // The refusal never enters the command ledger, even when only the
+    // handler's own check sees it: the same id runs once approving is on.
+    let resend = || {
+        serde_json::from_value::<WsRequest>(json!({
+            "id": "resend", "type": "crew_rule_from_request", "command_id": "cmd-off-rule",
+            "payload": {"requestId": "off-rule-request", "label": "Allow replies"},
+        }))
+        .unwrap()
+    };
+    let refused = super::super::commands::execute_request(resend(), &env).await;
+    assert_eq!(refused.err.unwrap().code, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE);
+    auth.registry.write().set_can_approve(auth.dir(), "off-phone", true).unwrap();
+    let after = super::super::commands::execute_request(resend(), &env).await;
+    let code = after.err.map(|error| error.code.to_string());
+    assert_ne!(code.as_deref(), Some(crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE));
+}

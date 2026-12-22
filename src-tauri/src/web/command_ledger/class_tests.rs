@@ -185,6 +185,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_routine_approve",
             "crew_routine_run_now",
             "crew_routine_ask",
+            "device_set_can_approve",
         ])
     );
     assert!(

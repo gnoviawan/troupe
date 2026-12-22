@@ -56,6 +56,8 @@ wire_enum! {
         DevicesReject = "devices.reject",
         // Change an approved device's access (view-only <-> full-control).
         DevicesSetAccess = "devices.set_access",
+        // Change whether an approved device may answer permission requests.
+        DeviceSetCanApprove = "device_set_can_approve",
         // An approved view-only Troupe Connect device asks to make changes and
         // gets a fresh six-digit code to show; the owner approves it with
         // `devices.approve`.

@@ -58,6 +58,18 @@ pub fn validate_connect_url(raw: &str) -> Result<String, (String, String)> {
     }
 }
 
+/// The hosted web app of each Troupe Connect deployment, by relay origin.
+const HOSTED_APPS: [(&str, &str); 2] = [
+    ("https://connect.usetroupe.dev", "https://app.usetroupe.dev"),
+    ("https://connect-dev.usetroupe.dev", "https://app-dev.usetroupe.dev"),
+];
+
+/// Whether `origin` (canonical form) is a hosted web app, which Troupe serves
+/// itself and which reaches a host only through the relay.
+pub(crate) fn is_hosted_app_origin(origin: &str) -> bool {
+    HOSTED_APPS.iter().any(|(_, app)| *app == origin)
+}
+
 pub(crate) fn allowed_app_origins_for_config(cfg: &ConnectConfigFile) -> Vec<String> {
     if !cfg.linked {
         return Vec::new();
@@ -69,12 +81,8 @@ pub(crate) fn allowed_app_origins_for_config(cfg: &ConnectConfigFile) -> Vec<Str
         }
     }
     if let Ok(connect_origin) = validate_connect_url(&cfg.connect_url) {
-        let default_app = match connect_origin.as_str() {
-            "https://connect.usetroupe.dev" => Some("https://app.usetroupe.dev"),
-            "https://connect-dev.usetroupe.dev" => Some("https://app-dev.usetroupe.dev"),
-            _ => None,
-        };
-        if let Some(app) = default_app {
+        let default_app = HOSTED_APPS.iter().find(|(connect, _)| *connect == connect_origin);
+        if let Some((_, app)) = default_app {
             if !out.iter().any(|o| o == app) {
                 out.push(app.to_string());
             }
@@ -906,6 +914,7 @@ impl RemoteAuth {
             platform: device_platform,
             first_seen: now,
             last_seen: now,
+            can_approve: None,
             access,
             approval,
             public_spki: public_spki.to_string(),
