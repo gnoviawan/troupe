@@ -3,7 +3,8 @@
 //! (`{"action": "navigate", "args": {"url": …}}`), and both must reach the browser alike.
 //!
 //! A call is generated as parts: an action, argument keys each placed flat, nested or both
-//! (with different values), an `element` at the top, nested or both, and an empty `args`
+//! (with different values), an `element` at the top (a string or `null`), nested or both,
+//! and an empty `args`
 //! written as absent, `null` or `{}`. The oracle is the documented rule set of
 //! `TermulBrowserInput::parse`:
 //!
@@ -37,6 +38,10 @@ enum Element {
     Top,
     Nested,
     Both,
+    /// `"element": null` at the top: read as absent.
+    NullTop,
+    /// A top-level `null` with a nested element: the nested one is hoisted.
+    NullTopNested,
 }
 
 /// A JSON value standing for an argument; strings carry a marker no rejection may quote.
@@ -116,6 +121,15 @@ fn call(
             expected.insert("element".into(), json!("the nested element"));
             Some("the top element".to_owned())
         }
+        Element::NullTop => {
+            top.insert("element".into(), Value::Null);
+            None
+        }
+        Element::NullTopNested => {
+            top.insert("element".into(), Value::Null);
+            nested.insert("element".into(), json!("the nested element"));
+            Some("the nested element".to_owned())
+        }
     };
     if !nested.is_empty() {
         top.insert("args".into(), Value::Object(nested));
@@ -149,7 +163,9 @@ fn element() -> impl Strategy<Value = Element> {
         Just(Element::None),
         Just(Element::Top),
         Just(Element::Nested),
-        Just(Element::Both)
+        Just(Element::Both),
+        Just(Element::NullTop),
+        Just(Element::NullTopNested),
     ]
 }
 
