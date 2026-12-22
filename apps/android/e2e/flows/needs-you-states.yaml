@@ -3,7 +3,8 @@
 # - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always allow
 #   the secondary and Reject the ghost; the composer offers "Or tell it what to do instead".
 #   The agent writes `[ANSWERED permission allow-once]`.
-# - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary.
+# - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary, and
+#   with no free text allowed the card has no "Answer in my own words" row.
 # - `[ASK:elicitation]` sends a form, "Name the branch to test" (D3); Save accepts it and the
 #   agent writes `[ANSWERED elicitation accept]`.
 # - More options opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
@@ -55,7 +56,9 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Which test suite should run?"
     timeout: 30000
-- assertVisible: "Answer in my own words"
+# `_session/question` leaves allowFreeText unset, so the card offers no "own words" row
+# (AskUserQuestion.tsx does the same); the Roborazzi test covers that row.
+- assertNotVisible: "Answer in my own words"
 - takeScreenshot: question
 - tapOn: "Unit tests"
 - tapOn: "Answer"
