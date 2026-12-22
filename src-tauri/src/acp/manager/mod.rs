@@ -245,6 +245,9 @@ pub struct SessionCreationContext {
     pub home_chat: Option<std::path::PathBuf>,
     /// The chat whose agent started this one (`start_chat`).
     pub started_by: Option<String>,
+    /// Set for a session the host opens only to read an account's limits. Its
+    /// turns are not counted in usage stats.
+    pub quota_probe: bool,
 }
 
 /// Where an orchestrated child session renders: every id the child's route
@@ -289,6 +292,7 @@ enum AcpCommand {
         quick_chat_id: Option<String>,
         home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
+        quota_probe: bool,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
     LoadSession {
@@ -1835,6 +1839,7 @@ impl AcpManager {
                 quick_chat_id: context.quick_chat_id,
                 home_chat: context.home_chat,
                 started_by: context.started_by,
+                quota_probe: context.quota_probe,
                 reply,
             })
             .await
@@ -3618,6 +3623,8 @@ fn stop_error_from_engine(
 mod tests;
 #[cfg(test)]
 mod time_limits_tests;
+#[cfg(test)]
+mod turn_usage_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
 

@@ -52,6 +52,9 @@ describe('gen-docs-table', () => {
     expect(rows).toContain(
       '| `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |'
     )
+    expect(rows).toContain(
+      '| `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |'
+    )
   })
 
   it('matches the table on the public telemetry page', () => {
