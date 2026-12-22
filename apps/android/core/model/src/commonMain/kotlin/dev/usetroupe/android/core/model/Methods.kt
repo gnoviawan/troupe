@@ -191,6 +191,13 @@ object WsMethods {
         DeleteSessionReplySerializer,
     )
 
+    /**
+     * The durable agent-switch marker on the OLD session (`src-tauri/src/web/ws/sessions.rs`
+     * `handle_record_agent_switch`). Reply `{}`. Ledgered as `command(Replay::Payload)`
+     * (`src-tauri/src/web/command_ledger/class.rs`), so it carries a command id.
+     */
+    val RecordAgentSwitch = WsMethod(WsRequestType.RecordAgentSwitch, RecordAgentSwitchPayload.serializer(), Empty.serializer())
+
     /** Ends a chat's session on its live agent (`lifecycle.rs` `handle_close_session`). Ledgered. */
     val CloseSession = WsMethod(WsRequestType.CloseSession, AgentSessionPayload.serializer(), Empty.serializer())
 

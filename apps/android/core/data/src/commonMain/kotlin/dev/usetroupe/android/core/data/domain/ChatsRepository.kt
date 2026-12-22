@@ -63,6 +63,11 @@ data class ChatSummary(
     val modelId: String? = null,
     val modelName: String? = null,
     val continuedFrom: SessionId? = null,
+    /**
+     * The sessions this row stands for, oldest first, when it folds a switch chain
+     * ([SwitchChain.foldChains]); empty for a chat that never switched agents.
+     */
+    val chainIds: List<SessionId> = emptyList(),
 ) {
     /** What the UI shows when the agent never named the chat. */
     val displayTitle: String get() = title.ifBlank { DEFAULT_TITLE }
@@ -123,7 +128,7 @@ class ChatsRepository(
     /** The first `chat_history` state arrived: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
 
-    /** Every chat, newest activity first. */
+    /** Every chat, newest activity first, one row per switch chain ([SwitchChain.foldChains]). */
     val chats: StateFlow<List<ChatSummary>> =
         combine(sessions, activity) { index, records -> build(index, records) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -234,6 +239,12 @@ class ChatsRepository(
     private fun build(
         index: Map<String, PersistedSessionSummary>,
         activity: Map<String, ChatActivityRecord>,
+    ): List<ChatSummary> = SwitchChain.foldChains(rows(index, activity))
+        .sortedWith(compareByDescending<ChatSummary> { it.updatedAt }.thenBy { it.id.value })
+
+    private fun rows(
+        index: Map<String, PersistedSessionSummary>,
+        activity: Map<String, ChatActivityRecord>,
     ): List<ChatSummary> = index.values.map { entry ->
         val record = activity[entry.sessionId.value]
         val quick = entry.kind == KIND_QUICK
@@ -262,7 +273,7 @@ class ChatsRepository(
             modelName = entry.modelName,
             continuedFrom = entry.continuedFrom,
         )
-    }.sortedWith(compareByDescending<ChatSummary> { it.updatedAt }.thenBy { it.id.value })
+    }
 
     private companion object {
         /** `PersistedSessionSummary.kind` for a chat started without a project. */

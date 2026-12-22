@@ -5,12 +5,14 @@ import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.AgentSwitch
 import dev.usetroupe.android.feature.chat.work.BackgroundRow
 import dev.usetroupe.android.feature.chat.work.ChangedFile
 import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
@@ -111,7 +113,7 @@ object WorkMapping {
 
     fun project(model: TranscriptModel): WorkProjection {
         val calls = toolCalls(model)
-        val timeline = groupTurnActivity(consolidateThoughtGroups(buildTimeline(messages(model), calls)), activeTurn(model))
+        val timeline = groupTurnActivity(consolidateThoughtGroups(buildTimeline(messages(model), calls, switches(model))), activeTurn(model))
         return WorkProjection(calls, timeline)
     }
 
@@ -121,11 +123,18 @@ object WorkMapping {
      * The transcript, one row per grouped timeline item: user messages and visible replies are
      * F3a rows; a turn's activity (its tool calls, thoughts, narration and subagents) is one
      * agent-work row. Plans draw in the plan bar, permission cards in the composer, and agent
-     * errors in the composer's turn-error band, so none of them is a row.
+     * errors in the composer's turn-error band, so none of them is a row. An agent switch is a
+     * divider named by [agentName] (a stored config id to its name), and a summary-only handoff
+     * prompt draws nothing: the divider already carries the summary.
      */
-    fun rows(model: TranscriptModel, projection: WorkProjection = project(model)): List<TranscriptRow> {
+    fun rows(
+        model: TranscriptModel,
+        projection: WorkProjection = project(model),
+        agentName: (String) -> String? = { null },
+    ): List<TranscriptRow> {
         val timeline = projection.timeline
         val users = model.items.filterIsInstance<TranscriptItem.UserMessage>().associateBy { it.key }
+        val markers = model.switches.associateBy { it.key }
         val replies = model.items.filterIsInstance<TranscriptItem.AssistantText>().associateBy { it.key }
         val lastReplyKey = timeline.lastOrNull { it is TimelineItem.Message && it.message.role == MessageRole.Agent }?.key
         val statusLine = model.statusLine
@@ -134,6 +143,7 @@ object WorkMapping {
                 is TimelineItem.Message -> when (item.message.role) {
                     MessageRole.User -> {
                         val user = users[item.key]
+                        if (user?.handoffBoundary == true) return@mapNotNull null
                         TranscriptRow.User(
                             key = item.key,
                             messageId = user?.turnId?.value ?: item.key,
@@ -161,6 +171,14 @@ object WorkMapping {
                 )
                 is TimelineItem.Tool, is TimelineItem.ThoughtGroup ->
                     TranscriptRow.AgentWork(item.key, WorkTranscriptItem(item, ParentTurn.Ended))
+                is TimelineItem.Switch -> markers[item.key]?.let { marker ->
+                    TranscriptRow.AgentSwitch(
+                        key = item.key,
+                        fromName = agentName(marker.fromConfigId),
+                        toName = agentName(marker.toConfigId),
+                        summary = marker.summaryText.ifBlank { null },
+                    )
+                }
                 else -> null
             }
         }
@@ -183,6 +201,9 @@ object WorkMapping {
             else -> null
         }
     }
+
+    /** The agent-switch markers, placed in the timeline by their seq. */
+    fun switches(model: TranscriptModel): List<AgentSwitch> = model.switches.map { AgentSwitch(it.key, it.atMs, it.seq) }
 
     private fun userBlocks(item: TranscriptItem.UserMessage): List<MessageBlock> {
         val blocks = item.blocks.map { block ->
@@ -432,7 +453,7 @@ object WorkMapping {
         stopping: Set<String> = emptySet(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
             val parent = parentTurn(call, active, lastUserSeq)
@@ -445,7 +466,7 @@ object WorkMapping {
 
     /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
     fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
         return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
     }
 

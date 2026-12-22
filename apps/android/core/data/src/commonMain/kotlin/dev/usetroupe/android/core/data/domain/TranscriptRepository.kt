@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.SessionPayloadTailRequest
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsCodec
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.SessionCursor
@@ -177,7 +178,9 @@ class TranscriptRepository(
 
     /**
      * Refetches the tail page. A model already ahead of the page (live events arrived first, or a
-     * refresh during a turn) keeps its items and only takes the metadata it lacks.
+     * refresh during a turn) keeps its items and only takes the metadata it lacks. A chat that
+     * continues an earlier session after an agent switch keeps the earlier part it drew, and
+     * draws it now when its own log fits in this page ([SwitchChain]).
      */
     suspend fun refresh(chatId: SessionId, agentId: AgentId? = null): TranscriptModel {
         val entry = opened[chatId.value] ?: return TranscriptModel(chatId, agentId = agentId)
@@ -190,7 +193,9 @@ class TranscriptRepository(
             DataLog.warn("get_session_payload_tail ${chatId.value} failed: ${reply.failureLabel()}")
             return entry.state.value
         }
-        val history = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
+        val fetched = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
+        // The host answers a tail that holds fewer messages than asked with the whole log.
+        val history = if (fetched.continuedFrom != null && page.messages.size < pageSize) fetched.copy(hasOlder = false) else fetched
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
         val merged = if (current.lastSeq > history.lastSeq) {
@@ -200,24 +205,32 @@ class TranscriptRepository(
                 logEpoch = current.logEpoch ?: history.logEpoch,
                 hasOlder = current.hasOlder && history.hasOlder,
                 commands = current.commands ?: history.commands,
+                continuedFrom = current.continuedFrom ?: history.continuedFrom,
+                switches = SwitchChain.merge(current.switches, history.switches),
             )
         } else {
-            history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands)
+            SwitchChain.keepEarlier(
+                current,
+                history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands),
+            )
         }
         entry.state.value = merged
         rememberChat(chatId, page.metadata, merged)
-        return merged
+        if (!merged.hasOlder && merged.earlier == null && merged.continuedFrom != null) earlierPage(chatId, entry, pageSize)
+        return entry.state.value
     }
 
     /**
      * Loads the page above the oldest user message (`get_session_payload_before`, anchor
-     * included). Returns [OlderResult.NoMore] once the host reports `exhausted`.
+     * included). Once the host reports `exhausted`, a chat that continues an earlier session after
+     * an agent switch goes on into that session ([SwitchChain.nextEarlierStep]). Returns
+     * [OlderResult.NoMore] at the start of the conversation.
      */
     suspend fun older(chatId: SessionId, limit: Int = pageSize): OlderResult {
         val entry = opened[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
         val current = entry.state.value
-        if (!current.hasOlder) return OlderResult.NoMore
-        val oldest = current.items.firstOrNull()?.seq ?: return OlderResult.NoMore
+        val oldest = current.items.firstOrNull { !it.spliced }?.seq
+        if (!current.hasOlder || oldest == null) return earlierPage(chatId, entry, limit)
         val reply = link.request(
             WsMethods.GetSessionPayloadBefore,
             SessionPayloadBeforeRequest(chatId, beforeSeq = oldest, limit = limit),
@@ -226,15 +239,49 @@ class TranscriptRepository(
             ?: return OlderResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
         val page = withContext(compute) { TranscriptFold.fromHistory(chatId, payload, current.agentId) }
         // Prepend to the model as it is now, not as it was before the round trip: live events that
-        // arrived while the page loaded stay.
+        // arrived while the page loaded stay. The page goes under the earlier session's band.
         val latest = entry.state.value
         val known = latest.items.mapTo(HashSet()) { it.key }
         val added = page.items.filter { it.key !in known }
+        val (band, own) = latest.items.partition { it.spliced }
+        val exhausted = payload.exhausted == true
         entry.state.value = latest.copy(
-            items = added + latest.items,
-            hasOlder = payload.exhausted != true,
+            items = band + added + own,
+            hasOlder = !exhausted,
+            switches = SwitchChain.merge(latest.switches, page.switches),
         )
+        if (added.isEmpty() && exhausted) return earlierPage(chatId, entry, limit)
         return OlderResult.Loaded(added.size)
+    }
+
+    /** Draws the next page of the session this chat continues ([SwitchChain.splice]). */
+    private suspend fun earlierPage(chatId: SessionId, entry: OpenChat, limit: Int): OlderResult {
+        val step = SwitchChain.nextEarlierStep(entry.state.value) ?: return OlderResult.NoMore
+        val reply = when (step) {
+            is SwitchChain.EarlierStep.Tail ->
+                link.request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(step.sessionId, limit))
+            is SwitchChain.EarlierStep.Before ->
+                link.request(WsMethods.GetSessionPayloadBefore, SessionPayloadBeforeRequest(step.sessionId, step.beforeSeq, limit))
+        }
+        val payload = reply.okOrNull()
+        if (payload == null) {
+            val error = reply.errOrNull()
+            if (error?.code == WsErrorCode.NotFound) {
+                entry.state.value = SwitchChain.endChain(entry.state.value, step.sessionId)
+                return OlderResult.NoMore
+            }
+            DataLog.warn("earlier session of ${chatId.value} failed: ${reply.failureLabel()}")
+            return OlderResult.Failed(error?.code?.value, reply.failureText())
+        }
+        val latest = entry.state.value
+        val spliced = withContext(compute) { SwitchChain.splice(latest, step, payload, limit) }
+        // Commit against the model as it is now: live events that landed during the splice stay,
+        // and a page for a step the chain has already passed (a refresh and an older() racing) is dropped.
+        val now = entry.state.value
+        if (now !== latest && SwitchChain.nextEarlierStep(now) != step) return OlderResult.Loaded(0)
+        val next = if (now === latest) spliced else SwitchChain.splice(now, step, payload, limit)
+        entry.state.value = next
+        return OlderResult.Loaded(next.items.size - now.items.size)
     }
 
     /**

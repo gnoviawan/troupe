@@ -15,6 +15,9 @@
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
+ *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
+ *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
+ *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
@@ -50,8 +53,14 @@
  * - `store_read` / `store_write` `shared/lww/acp/agents` with `baseRevision`
  *   (`tests/e2e/helpers.ts` storeWrite; the app reads the same key, `PickerRepository.kt`).
  * - `spawn_agent` {config, projectId}, `create_session` {agentId, cwd, mcpServers, ephemeral,
- *   projectId}, `send_prompt` {agentId, sessionId, text, turnId} (`crates/troupe-protocol`
- *   `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt` and `Sessions.kt`).
+ *   projectId}, `send_prompt` {agentId, sessionId, text, turnId[, displayContent]}
+ *   (`crates/troupe-protocol` `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt`
+ *   and `Sessions.kt`; `displayContent` is `src-tauri/src/web/ws/prompts.rs` SendPromptPayload).
+ * - `record_agent_switch` {sessionId, fromConfigId, toConfigId, newSessionId, summaryText}: exactly
+ *   these five, the payload denies unknown fields (`crates/troupe-protocol/src/ws/payloads.rs`
+ *   RecordAgentSwitchPayload); ledgered as `command(Replay::Payload)`
+ *   (`src-tauri/src/web/command_ledger/class.rs`). `get_session_payload` {sessionId} answers
+ *   `src-tauri/src/acp/session_payload.rs` MaterializedSessionPayload.
  * - `listeners_set_tunnel` + `pairing.create` {access} need the host-local credential
  *   (`src-tauri/src/web/ws/pairing.rs` handle_pairing_create). The reply's link is built on the
  *   external tunnel URL; the emulator's link keeps its `pair`, `host` and `key` fields on the
@@ -184,8 +193,21 @@ export const SEED = {
     args: [FAKE_AGENT],
     env: {} as Record<string, string>,
     allowTerminal: false
+  },
+  // A second config on the same fake, so a chat can switch agents (`flows/switch-read.yaml`). The
+  // host spawns one process per config; the fake keeps no state between sessions.
+  secondAgent: {
+    configId: 'fake-second',
+    name: 'Fake Second',
+    command: 'bun',
+    args: [FAKE_AGENT],
+    env: {} as Record<string, string>,
+    allowTerminal: false
   }
 } as const
+
+/** The stored-config shape `shared/lww/acp/agents` holds (`PickerRepository.kt` reads it). */
+const storedAgent = (agent: typeof SEED.agent | typeof SEED.secondAgent) => ({ id: agent.configId, templateId: agent.configId, ...agent })
 
 function required(name: string): string {
   const value = process.env[name]?.trim()
@@ -272,7 +294,30 @@ class Ws {
 }
 
 /** The ledgered requests the fixture sends (`src-tauri/src/web/command_ledger/class.rs`). */
-const LEDGERED = new Set(['spawn_agent', 'create_session', 'send_prompt'])
+const LEDGERED = new Set(['spawn_agent', 'create_session', 'send_prompt', 'record_agent_switch'])
+
+/**
+ * A handoff summary in the PWA's shape (`components/chat/handoff-summary.ts` buildHandoffSummary):
+ * the header, the one-line preamble, then one section per turn of `User: …` and `Agent: …` lines.
+ * Long replies are cut, as the PWA's budget cuts them; the text need not match it byte for byte.
+ */
+export function handoffSummary(messages: { role?: string; blocks?: { type?: string; text?: string }[] }[], agentName: string): string {
+  const text = (m: (typeof messages)[number]) =>
+    (m.blocks ?? []).filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').replace(/\s+/g, ' ').trim()
+  const sections: string[][] = []
+  for (const message of messages) {
+    const line = text(message)
+    if (!line) continue
+    if (message.role === 'user') sections.push([`User: ${line}`])
+    else if (message.role === 'agent') {
+      if (sections.length === 0) sections.push([])
+      sections[sections.length - 1].push(`Agent: ${line.length > 160 ? `${line.slice(0, 160)}…` : line}`)
+    }
+  }
+  if (sections.length === 0) return ''
+  const preamble = `You are taking over a conversation previously handled by ${agentName}. Summary of the prior conversation:`
+  return `# Conversation handoff\n\n${preamble}\n\n${sections.map((lines) => lines.join('\n')).join('\n\n')}`
+}
 
 class Fixture {
   private child: ChildProcess | null = null
@@ -407,7 +452,7 @@ class Fixture {
       const current = await ws.request<{ revision?: number }>('store_read', { key })
       await ws.request('store_write', {
         key,
-        value: { _version: 1, data: [{ id: SEED.agent.configId, templateId: SEED.agent.configId, ...SEED.agent }] },
+        value: { _version: 1, data: [storedAgent(SEED.agent), storedAgent(SEED.secondAgent)] },
         baseRevision: current.revision ?? 0
       })
       const project = SEED.projects[0]
@@ -529,6 +574,64 @@ class Fixture {
       return await ws.request('rename_session', { sessionId, title })
     } finally {
       ws.close()
+    }
+  }
+
+  /**
+   * Switches [sessionId] from Fake Longrun to Fake Second in place, as the PWA's `switchAgent` does
+   * (`src/renderer/stores/acp-store/slices/switch.ts`): spawn the target, create the new session in
+   * the same folder and project, record the marker on the old session, then send the handoff
+   * prompt to the new one. The wire text is `summary + "\n\n---\n\n" + draft` and `displayContent`
+   * is the draft alone, so the host records only the draft as the user's message; an empty draft
+   * sends the summary alone (`components/chat/handoff-summary.ts` buildHandoffSummary).
+   */
+  async switchChat(sessionId: string, draft: string): Promise<{ sessionId: string; sourceId: string; summaryText: string }> {
+    const source = (await this.chats()).find((chat) => chat.sessionId === sessionId)
+    if (!source) throw new Error(`no chat ${sessionId} to switch`)
+    const projectId = typeof source.projectId === 'string' && source.projectId ? source.projectId : undefined
+    const ws = await Ws.open()
+    let turn: Promise<unknown> | null = null
+    try {
+      const payload = await ws.request<{ messages?: { role?: string; blocks?: { type?: string; text?: string }[] }[] }>(
+        'get_session_payload',
+        { sessionId }
+      )
+      const summaryText = handoffSummary(payload.messages ?? [], SEED.agent.name)
+      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.secondAgent, projectId }, 60_000)
+      const created = await ws.request<{ sessionId: string }>('create_session', {
+        agentId: spawned.agentId,
+        cwd: String(source.cwd ?? ''),
+        mcpServers: [],
+        ephemeral: false,
+        projectId
+      })
+      await ws.request('record_agent_switch', {
+        sessionId,
+        fromConfigId: SEED.agent.configId,
+        toConfigId: SEED.secondAgent.configId,
+        newSessionId: created.sessionId,
+        summaryText
+      })
+      const turnId = randomUUID()
+      const wire = draft ? `${summaryText}\n\n---\n\n${draft}` : summaryText
+      turn = ws.request(
+        'send_prompt',
+        {
+          agentId: spawned.agentId,
+          sessionId: created.sessionId,
+          text: wire,
+          turnId,
+          ...(draft ? { displayContent: [{ type: 'text', text: draft }] } : {})
+        },
+        30 * 60_000,
+        turnId
+      )
+      await Promise.race([turn, sleep(30_000)])
+      note(`switched chat ${sessionId} to ${created.sessionId} (${SEED.secondAgent.configId})`)
+      return { sessionId: created.sessionId, sourceId: sessionId, summaryText }
+    } finally {
+      if (turn) turn.catch(() => undefined).finally(() => ws.close())
+      else ws.close()
     }
   }
 }
@@ -662,6 +765,11 @@ async function main(): Promise<void> {
             const title = url.searchParams.get('title') ?? ''
             if (!sessionId || !title) return json({ error: 'sessionId and title are required' }, 400)
             return json(await fixture.renameChat(sessionId, title))
+          }
+          case 'POST /chats/switch': {
+            const sessionId = url.searchParams.get('sessionId') ?? ''
+            if (!sessionId) return json({ error: 'sessionId is required' }, 400)
+            return json(await fixture.switchChat(sessionId, url.searchParams.get('draft') ?? ''))
           }
           case 'POST /server/stop':
             await fixture.stop()

@@ -47,6 +47,7 @@ value class WsRequestType(val value: String) {
         val RenameSession = WsRequestType("rename_session")
         val DeleteSession = WsRequestType("delete_session")
         val CloseSession = WsRequestType("close_session")
+        val RecordAgentSwitch = WsRequestType("record_agent_switch")
         val SetDefaultProject = WsRequestType("set_default_project")
         val UpdateProject = WsRequestType("update_project")
         val DevicesRequestChanges = WsRequestType("devices.request_changes")
@@ -98,6 +99,7 @@ value class WsEventType(val value: String) {
         val ModeUpdate = WsEventType("mode_update")
         val ConfigOptionsUpdate = WsEventType("config_options_update")
         val CommandsUpdate = WsEventType("commands_update")
+        val AgentSwitch = WsEventType("agent_switch")
     }
 }
 

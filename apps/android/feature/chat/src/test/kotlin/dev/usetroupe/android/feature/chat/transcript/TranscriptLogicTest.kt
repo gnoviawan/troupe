@@ -178,6 +178,14 @@ class TranscriptLogicTest {
         assertEquals("Continue here.", handoffSummaryBody("# Conversation handoff\nContinue here."))
         assertNull(handoffSummaryBody("# Conversation handoff\n"))
         assertNull(handoffSummaryBody(null))
+        assertEquals(
+            "the wire preamble is not part of the card",
+            "User: fix the build\nAgent: Done.",
+            handoffSummaryBody(
+                "# Conversation handoff\n\nYou are taking over a conversation previously handled by Claude. " +
+                    "Summary of the prior conversation:\n\nUser: fix the build\nAgent: Done.",
+            ),
+        )
     }
 
     @Test
