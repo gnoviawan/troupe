@@ -304,7 +304,7 @@ fn set_access_refuses_compat_devices_without_touching_the_registry() {
     assert_eq!(refused.message, DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE);
     assert_eq!(assert_memory_matches_disk(&auth, &dir, "device-compat").access, Access::FullControl);
     // The wake wrapper refuses too, so no live socket is woken.
-    let refused = set_device_access_and_wake(&auth, "device-compat", Access::ViewOnly, None).unwrap_err();
+    let refused = set_device_access_and_wake(&auth, None, "device-compat", Access::ViewOnly, None).unwrap_err();
     assert_eq!(refused.code, DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE);
     assert_eq!(auth.device("device-compat").unwrap().access, Access::FullControl);
 }
@@ -818,4 +818,50 @@ fn promoting_a_view_only_device_to_full_control_defaults_approving_on() {
     let promoted = set_device_access(&held_auth, "held-off", Access::FullControl).unwrap();
     assert!(!promoted.can_approve, "an explicit off survives promotion");
     assert_eq!(held_auth.device("held-off").unwrap().can_approve, Some(false));
+}
+
+#[test]
+fn a_device_that_may_not_approve_hands_out_no_approving() {
+    let by = |id: &str| DevicePrincipal::Device {
+        device_id: id.into(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    };
+    let mut off = device("off", Access::FullControl, Approval::Approved, None);
+    off.can_approve = Some(false);
+    let mut once_on = device("once-on", Access::ViewOnly, Approval::Approved, None);
+    once_on.can_approve = Some(true);
+    let (dir, auth) = auth_with(vec![
+        off,
+        once_on,
+        device("on", Access::FullControl, Approval::Approved, None),
+        device("viewer", Access::ViewOnly, Approval::Approved, None),
+        device("kept", Access::ViewOnly, Approval::Approved, None),
+        device("pending", Access::ViewOnly, Approval::Pending, Some("123456")),
+        device("pending-view", Access::FullControl, Approval::Pending, Some("654321")),
+    ]);
+    let open = crate::web::host_policy::RemotePolicy::Unrestricted;
+    let promote = |by: Option<&DevicePrincipal>, id: &str| {
+        set_device_access_by(&auth, by, id, Access::FullControl, open).unwrap()
+    };
+
+    for id in ["viewer", "once-on"] {
+        assert!(!promote(Some(&by("off")), id).can_approve, "{id}");
+        assert_eq!(assert_memory_matches_disk(&auth, &dir, id).can_approve, Some(false), "{id}");
+    }
+    // A code it does not have saves nothing.
+    approve_device_by(&auth, Some(&by("off")), "pending", "000000", Access::FullControl).unwrap_err();
+    assert_eq!(auth.device("pending").unwrap().can_approve, None);
+    approve_device_by(&auth, Some(&by("off")), "pending", "123456", Access::FullControl).unwrap();
+    assert_eq!(auth.device("pending").unwrap().can_approve, Some(false));
+    // View-only cannot approve, so the owner's later promotion decides.
+    approve_device_by(&auth, Some(&by("off")), "pending-view", "654321", Access::ViewOnly).unwrap();
+    assert_eq!(auth.device("pending-view").unwrap().can_approve, None);
+
+    // An approving device and the host see no change; a full-control device
+    // that approves already keeps it.
+    assert!(promote(Some(&by("on")), "kept").can_approve);
+    assert_eq!(auth.device("kept").unwrap().can_approve, None);
+    assert!(promote(Some(&by("off")), "on").can_approve);
+    assert!(promote(None, "pending-view").can_approve);
 }

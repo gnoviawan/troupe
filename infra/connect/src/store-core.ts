@@ -445,6 +445,20 @@ export class ConnectStore {
     this.sql.run('UPDATE hosts SET last_seen_at_ms = ? WHERE host_id = ?', [nowMs, hostId])
   }
 
+  /** Stamps an owner relay open and returns the time of the one before it, or null for the first. */
+  stampRelayOpened(hostId: string, nowMs: number): number | null {
+    return this.sql.transaction(() => {
+      const row = this.sql.get('SELECT last_relay_opened_at_ms FROM hosts WHERE host_id = ?', [
+        hostId
+      ])
+      this.sql.run('UPDATE hosts SET last_relay_opened_at_ms = ? WHERE host_id = ?', [
+        nowMs,
+        hostId
+      ])
+      return row?.last_relay_opened_at_ms != null ? Number(row.last_relay_opened_at_ms) : null
+    })
+  }
+
   saveManagedTunnel(
     hostId: string,
     allocation: ManagedTunnelAllocation,

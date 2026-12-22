@@ -275,3 +275,41 @@ async fn proxied_loopback_http_pairing_redemption_respects_write_policy() {
         );
     }
 }
+
+#[tokio::test]
+async fn only_a_session_whose_device_may_not_approve_is_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = Arc::new(WebAuth::new(WebAuthToken::new("legacy").unwrap()));
+    auth.set_host_local_credential(WebAuthToken::new("host-proof").unwrap());
+    let live = RemoteAuth::shared(dir.path().into()).unwrap();
+    let on = token(&auth, dir.path(), "on");
+    let off = token(&auth, dir.path(), "off");
+    live.registry.write().set_can_approve(dir.path(), "off", false).unwrap();
+    let router = maybe_gate_api(
+        Some(auth),
+        None,
+        capabilities::WriteFlags { allow_remote_writes: true, shared_live_writes_denied: false },
+        Router::new().route("/fs/test", get(|request: Request| async move {
+            if request.extensions().get::<ApprovingOff>().is_some() { "off" } else { "on" }
+        })),
+    );
+    for (bearer, peer, proof, expected) in [
+        (on.as_str(), "192.0.2.1:8080", false, "on"),
+        ("legacy", "192.0.2.1:8080", false, "on"),
+        (off.as_str(), "192.0.2.1:8080", false, "off"),
+        (off.as_str(), "192.0.2.1:8080", true, "off"),
+        (off.as_str(), "127.0.0.1:8080", false, "off"),
+        // The host's own app.
+        (off.as_str(), "127.0.0.1:8080", true, "on"),
+    ] {
+        let mut req = request("GET", bearer);
+        req.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        if proof {
+            req.headers_mut().insert(troupe_protocol::HOST_LOCAL_HEADER, "host-proof".parse().unwrap());
+        }
+        let response = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+        assert_eq!(&bytes[..], expected.as_bytes(), "{peer} proof={proof}");
+    }
+}

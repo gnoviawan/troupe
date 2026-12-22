@@ -9,6 +9,7 @@ PRO_MAX_HOSTS = "15"
 TEAM_MAX_HOSTS = "50"
 CONNECT_PUBLIC_URL = "https://connect.usetroupe.dev"
 APP_PUBLIC_URL = "https://app.usetroupe.dev"
+TELEMETRY_ENDPOINT = "https://t.usetroupe.dev/batch"
 
 [durable_objects]
 bindings = [
@@ -32,6 +33,7 @@ PRO_MAX_HOSTS = "15"
 TEAM_MAX_HOSTS = "50"
 CONNECT_PUBLIC_URL = "https://connect-dev.usetroupe.dev"
 APP_PUBLIC_URL = "https://app-dev.usetroupe.dev"
+TELEMETRY_ENDPOINT = "https://t-dev.usetroupe.dev/batch"
 
 [env.staging.durable_objects]
 bindings = [
