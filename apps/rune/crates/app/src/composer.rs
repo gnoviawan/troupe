@@ -108,11 +108,6 @@ pub struct Draft {
     pub factory_key_open: bool,
     pub factory_key_saving: bool,
     pub factory_key: TextEdit,
-    /// A chat's docked composer opened on focus (`useComposerFold`): two rows until focus
-    /// leaves it empty or a send folds it.
-    pub opened: bool,
-    /// A menu is handing focus back to the field: it stays on one line.
-    pub(crate) quiet_focus: bool,
     /// The debounced project file-name search a mention query runs.
     pub(crate) mention_search: MentionSearch,
     /// The ArrowUp and ArrowDown prompt recall running in this draft.
@@ -164,8 +159,6 @@ impl Default for Draft {
             factory_key_open: false,
             factory_key_saving: false,
             factory_key: crate::composer_selector::fresh_search(),
-            opened: false,
-            quiet_focus: false,
             mention_search: MentionSearch::default(),
             history: crate::composer_keys::Browse::default(),
             wrap_width: 0.0,
@@ -275,8 +268,6 @@ pub struct ComposerUi {
     pub limits: crate::limits::LimitsUi,
     /// The context card's Compact requests, by chat (`useCompactRequest` of the ring).
     pub(crate) compacts: BTreeMap<String, model::compact::CompactRequest>,
-    /// The focus the fold last saw (`composer_fold_tick`).
-    pub(crate) fold_focus: Option<String>,
     /// Each composer's pane width (its laid-out width plus the gutters in effect) from the last
     /// frame, for React's narrow layout.
     pub(crate) widths: BTreeMap<Host, f32>,
@@ -1029,11 +1020,8 @@ impl State {
             let draft = self.draft_mut(host);
             (draft.edit, draft.attachments) = kept;
         } else {
-            // `foldAfterSend`: back to one line; focus stays in the field. A sent recalled
-            // prompt ends its browse.
-            let draft = self.draft_mut(host);
-            draft.opened = false;
-            draft.history = Default::default();
+            // A sent recalled prompt ends its browse.
+            self.draft_mut(host).history = Default::default();
             // The agent reads them during the turn: they go when the session closes.
             self.register_sent_temps(session, &kept.1);
         }
@@ -1108,7 +1096,6 @@ impl State {
         Hooks {
             edit: Rc::new(move |s: &mut State| &mut s.draft_mut(&edit_host).edit),
             send: h(|s, host, _| s.composer_send(host)),
-            open: h(|s, host, tx| s.composer_open(host, tx)),
             cancel: h(|s, host, _| {
                 if let Host::Chat(id) = host {
                     s.acp_step(Event::CancelPrompt(id.clone()));

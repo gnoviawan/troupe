@@ -6,6 +6,7 @@
 
 mod color;
 mod components;
+pub(crate) mod composer;
 mod motion;
 mod shape;
 mod together;
@@ -43,6 +44,7 @@ pub fn page(c: &Ctx) -> El {
                 .child(section(t, "Motion", "One tile per duration and easing. Press a tile to play it; nothing loops.", motion::section(c)))
                 .child(section(t, "Icons", "Every icon of components/icons at the 16 px the product draws.", icons(c)))
                 .child(section(t, "Components", "Every primitive in ui/src/base and ui/src/overlay with the states it has. Triggers open their surfaces.", components::section(c)))
+                .child(section(t, "Composer", "The chat composer in the states of its shell: one line while it is empty, two with content.", composer::section(c)))
                 .child(section(t, "Together", "One chat pane built only from the parts above. Plain markup marks a part the system has no component for.", together::section(c))),
         )
 }
