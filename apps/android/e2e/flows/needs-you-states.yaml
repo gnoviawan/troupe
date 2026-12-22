@@ -1,6 +1,6 @@
 # C5: the "needs you" cards, the chat menu with its delete confirm, and the offline chat.
 # Against the fake agent (tests/e2e/fake-longrun-agent.ts):
-# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always allow
+# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always
 #   the secondary and Reject the ghost; the composer offers "Or tell it what to do instead".
 #   The agent writes `[ANSWERED permission allow-once]`.
 # - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary, and
@@ -35,7 +35,7 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
-- assertVisible: "Always allow"
+- assertVisible: "Always"
 - assertVisible: "Reject"
 - assertVisible: "Or tell it what to do instead"
 - takeScreenshot: permission

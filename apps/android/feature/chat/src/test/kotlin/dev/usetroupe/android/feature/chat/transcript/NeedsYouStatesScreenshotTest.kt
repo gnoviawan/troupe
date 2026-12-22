@@ -232,7 +232,7 @@ class NeedsYouStatesScreenshotTest {
         composeRule.onNodeWithText("Run this command?").assertIsDisplayed()
         composeRule.onNodeWithText("rm -rf dist .turbo").assertIsDisplayed()
         composeRule.onNodeWithText("Allow once").assertIsDisplayed()
-        composeRule.onNodeWithText("Always allow").assertIsDisplayed()
+        composeRule.onNodeWithText("Always").assertIsDisplayed()
         composeRule.onNodeWithText("Reject").assertIsDisplayed()
         composeRule.onNodeWithText("Or tell it what to do instead", useUnmergedTree = true).assertExists()
     }

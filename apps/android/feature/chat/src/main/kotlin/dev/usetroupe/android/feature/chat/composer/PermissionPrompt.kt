@@ -74,6 +74,9 @@ fun askingLine(request: PermissionRequest): String? = request.subagent?.let { "$
 private const val REJECT = "Deny"
 private const val BROWSER_ALLOW = "Allow"
 private const val BROWSER_DENY = "Not now"
+
+/** The secondary's label on the permission card (v2 `D1`). */
+internal const val ALWAYS_LABEL = "Always"
 private const val BROWSER_WHY = "The agent can see and click in this browser while the chat runs. You can close it any time."
 
 /** Taps within 400ms of a request appearing are ignored on a phone (`PermissionPrompt.tsx:33`, `:82-97`). */
@@ -174,8 +177,10 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
                 layout.primary?.let { option ->
                     DecisionButton(option.name, ComposerButtonStyle.Primary, Modifier.weight(1.3f)) { answer(option) }
                 }
+                // v2 `D1` reads "Always": an agent's own name ("Always allow") does not fit the
+                // secondary at 412dp, and the confirm that follows names the full scope.
                 layout.always?.let { option ->
-                    DecisionButton(option.name, ComposerButtonStyle.Secondary, Modifier.weight(1f)) { answer(option) }
+                    DecisionButton(ALWAYS_LABEL, ComposerButtonStyle.Secondary, Modifier.weight(1f)) { answer(option) }
                 }
                 // `1.3fr 1fr auto`: Deny takes its label's width, or the row when it stands alone.
                 val rejectWidth = if (layout.primary == null && layout.always == null) Modifier.weight(1f) else Modifier
