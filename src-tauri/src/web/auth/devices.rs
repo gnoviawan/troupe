@@ -778,7 +778,15 @@ pub(crate) fn restore_device(auth: &RemoteAuth, device_id: &str) -> Result<Devic
 /// is removed first, so its sockets and sessions are torn down by revocation.
 /// The registry keeps a tombstone of the key (or compat id), so the device
 /// stays refused; only a new pairing code from the owner admits it again.
-pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
+///
+/// `by` is who asks; `None` is the host. A signed device that may not approve
+/// cannot delete a record whose approving is off: that record is what keeps a
+/// new Troupe Connect sign-in from approving.
+pub(crate) fn forget_device_by(
+    auth: &RemoteAuth,
+    by: Option<&DevicePrincipal>,
+    device_id: &str,
+) -> Result<(), ManagementError> {
     let mut registry = auth.registry.write();
     let current = registry
         .devices
@@ -789,12 +797,22 @@ pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), Ma
     if !current.revoked && !matches!(current.approval, Approval::Rejected) {
         return Err(error(DEVICE_NOT_REMOVED_CODE, DEVICE_NOT_REMOVED_MESSAGE));
     }
+    let by = by.and_then(DevicePrincipal::signed_device).map(|(id, _, _)| id);
+    if current.can_approve == Some(false) && withholds_approving(by, &registry) {
+        return Err(error(APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE));
+    }
     registry.forget(auth.dir(), device_id).map_err(|_| {
         error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
     })?;
     drop(registry);
     log::info!("Remote device deleted (device_id={device_id})");
     Ok(())
+}
+
+/// [`forget_device_by`] the host.
+#[cfg(test)]
+pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
+    forget_device_by(auth, None, device_id)
 }
 
 /// The revocation log line names the device, so a burst of revocations reads as distinct

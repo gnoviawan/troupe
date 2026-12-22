@@ -234,6 +234,7 @@ async fn start_control_server(state: AppState) -> (u16, tokio::task::JoinHandle<
         .route("/server/devices/reject", axum::routing::post(control_devices_reject))
         .route("/server/devices/revoke", axum::routing::post(control_devices_revoke))
         .route("/server/devices/access", axum::routing::post(control_devices_access))
+        .route("/server/devices/can-approve", axum::routing::post(control_devices_can_approve))
         .route("/server/devices/approve-code", axum::routing::post(control_devices_approve_code))
         .route(
             "/server/devices/approval",

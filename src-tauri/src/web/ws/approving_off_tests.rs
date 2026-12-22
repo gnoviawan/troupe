@@ -192,6 +192,50 @@ async fn devices_added_or_promoted_start_with_approving_off() {
     }
 }
 
+/// A removed device that signed in through Troupe Connect.
+fn removed_connect_device(id: &str, can_approve: Option<bool>) -> Device {
+    let mut removed = device(id, Access::FullControl, can_approve);
+    removed.origin = DeviceOrigin::Connect;
+    removed.revoked = true;
+    removed
+}
+
+#[tokio::test]
+async fn a_removed_device_with_approving_off_is_deleted_only_by_one_that_may_approve() {
+    let phone = phone();
+    for (id, can_approve) in [("removed-off", Some(false)), ("removed-unset", None)] {
+        let removed = removed_connect_device(id, can_approve);
+        phone.auth.registry.write().upsert(phone.auth.dir(), removed).unwrap();
+    }
+    let forget = |id: &str| json!({ "deviceId": id });
+
+    assert!(refused(send(&phone.env, "devices.forget", "forget-off", forget("removed-off")).await));
+    assert_eq!(phone.auth.device("removed-off").unwrap().can_approve, Some(false), "the record stays");
+    // So a new Troupe Connect sign-in still starts with approving off.
+    let signed_in = phone
+        .auth
+        .enroll_connect_device(
+            "new-profile-key",
+            None,
+            None,
+            Access::FullControl,
+            10,
+            crate::web::host_policy::RemotePolicy::Unrestricted,
+        )
+        .unwrap()
+        .device;
+    assert_eq!(signed_in.can_approve, Some(false));
+
+    // A record that holds nothing off can be deleted.
+    assert_eq!(send(&phone.env, "devices.forget", "forget-unset", forget("removed-unset")).await, None);
+    assert!(phone.auth.device("removed-unset").is_none());
+
+    // The same device may delete the other one once it may approve.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "devices.forget", "forget-off", forget("removed-off")).await, None);
+    assert!(phone.auth.device("removed-off").is_none());
+}
+
 #[tokio::test]
 async fn the_host_itself_is_never_held_back() {
     let phone = phone();
@@ -214,6 +258,12 @@ async fn the_host_itself_is_never_held_back() {
     let promote = json!({ "deviceId": "viewer", "access": "full-control" });
     assert_eq!(send(&phone.env, "devices.set_access", "host-promote", promote).await, None);
     assert!(phone.auth.device("viewer").unwrap().may_approve());
+
+    let removed = removed_connect_device("removed-off", Some(false));
+    phone.auth.registry.write().upsert(phone.auth.dir(), removed).unwrap();
+    let forget = json!({ "deviceId": "removed-off" });
+    assert_eq!(send(&phone.env, "devices.forget", "host-forget", forget).await, None);
+    assert!(phone.auth.device("removed-off").is_none());
 
     let own = json!({ "deviceId": "off-phone", "canApprove": true });
     assert_eq!(send(&phone.env, "device_set_can_approve", "host-own", own).await, None);
