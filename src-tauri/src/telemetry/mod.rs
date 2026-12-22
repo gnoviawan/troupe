@@ -125,6 +125,8 @@ pub struct TelemetryView {
     pub usage: Choice,
     pub errors: Choice,
     pub noticed_at_ms: Option<i64>,
+    /// Consent changes this host has taken. Send it back with a grant.
+    pub consent_count: u64,
     /// Set when an off switch overrides every choice.
     pub disabled_by: Option<DisabledBy>,
     /// The variable that switched telemetry off, such as `DO_NOT_TRACK`,
@@ -149,6 +151,10 @@ pub struct ConsentChange {
     /// whatever still carries the old one.
     #[serde(default)]
     pub reset_install_id: Option<bool>,
+    /// The `consent_count` of the view this change acted on. A grant of a
+    /// field refused after it is ignored. Absent: every answer applies.
+    #[serde(default)]
+    pub consent_count: Option<u64>,
 }
 
 /// A client reports that the user left an onboarding step forward.
@@ -347,6 +353,7 @@ impl Telemetry {
             usage: state.usage,
             errors: state.errors,
             noticed_at_ms: state.noticed_at_ms,
+            consent_count: state.consent_count,
             disabled_by: off.map(policy::OffSwitch::disabled_by),
             disabled_by_var: off
                 .and_then(policy::OffSwitch::variable)
@@ -363,8 +370,11 @@ impl Telemetry {
         policy::allowed(Tier::Errors, &state, &env).then_some(state.install_id)
     }
 
-    fn errors_allowed(&self) -> bool {
-        policy::allowed(Tier::Errors, &self.state.lock(), &self.env.lock())
+    /// The ID a crash report must carry to leave now. `None` while error
+    /// reports are off.
+    fn error_reports_id(&self) -> Option<InstallId> {
+        let state = self.state.lock();
+        policy::allowed(Tier::Errors, &state, &self.env.lock()).then_some(state.install_id)
     }
 
     fn spooled_event_allowed(&self, name: &str) -> bool {
@@ -411,7 +421,7 @@ impl Telemetry {
 
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
-        self.errors_allowed()
+        self.allows(Tier::Errors)
             && exception::ExceptionReport::frontend(error)
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
@@ -445,18 +455,7 @@ impl Telemetry {
         let usage_before = policy::allowed(Tier::Usage, &state, &env);
         let errors_before = policy::allowed(Tier::Errors, &state, &env);
         let mut next = state.clone();
-        if let Some(anonymous) = change.anonymous {
-            next.anonymous = anonymous;
-        }
-        if let Some(usage) = change.usage {
-            next.usage = usage;
-        }
-        if let Some(errors) = change.errors {
-            next.errors = errors;
-        }
-        if change.noticed == Some(true) && next.noticed_at_ms.is_none() {
-            next.noticed_at_ms = Some(Utc::now().timestamp_millis());
-        }
+        let stale_grant = next.apply(change, Utc::now().timestamp_millis());
         let reset = change.reset_install_id == Some(true);
         if reset {
             next.reset_install_id();
@@ -474,6 +473,8 @@ impl Telemetry {
             errors = ?next.errors,
             noticed = next.noticed_at_ms.is_some(),
             install_id_reset = reset,
+            consent_count = next.consent_count,
+            stale_grant_ignored = stale_grant,
             "consent changed"
         );
         let mut pending = self.pending.lock();
@@ -570,7 +571,8 @@ impl Telemetry {
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     let keep = |name: &str| self.spooled_event_allowed(name);
                     let crashes =
-                        crash::drain(&self.spool_dir(), &transport, || self.errors_allowed()).await;
+                        crash::drain(&self.spool_dir(), &transport, || self.error_reports_id())
+                            .await;
                     if crashes.stalled
                         || spool::drain(&self.spool_dir(), &transport, keep)
                             .await

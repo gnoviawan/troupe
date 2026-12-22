@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::ConsentChange;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InstallId(Uuid);
@@ -44,6 +46,21 @@ pub struct TelemetryState {
     /// `None` until this install first records milestones.
     #[serde(default)]
     pub reached: Option<Reached>,
+    /// Changes that answered at least one consent field. Each adds exactly
+    /// one, so a client can tell its own changes from another device's.
+    #[serde(default)]
+    pub consent_count: u64,
+    #[serde(default)]
+    pub refused_at: RefusedAt,
+}
+
+/// The `consent_count` of the last refusal of each field. 0 is never.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RefusedAt {
+    pub anonymous: u64,
+    pub usage: u64,
+    pub errors: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +107,8 @@ impl TelemetryState {
             last_ping_day: None,
             last_active_day: None,
             reached: None,
+            consent_count: 0,
+            refused_at: RefusedAt::default(),
         }
     }
 
@@ -101,9 +120,58 @@ impl TelemetryState {
     }
 
     pub fn answer(&mut self, usage: bool, errors: bool, now_ms: i64) {
-        self.noticed_at_ms.get_or_insert(now_ms);
-        self.usage = Choice::answered(usage);
-        self.errors = Choice::answered(errors);
+        self.apply(
+            &ConsentChange {
+                usage: Some(Choice::answered(usage)),
+                errors: Some(Choice::answered(errors)),
+                noticed: Some(true),
+                ..ConsentChange::default()
+            },
+            now_ms,
+        );
+    }
+
+    /// Records the notice and the answers. A refusal always applies. A grant
+    /// does not when its field was refused after the count the client acted
+    /// on. Returns whether a grant was left out for that.
+    pub fn apply(&mut self, change: &ConsentChange, now_ms: i64) -> bool {
+        if change.noticed == Some(true) {
+            self.noticed_at_ms.get_or_insert(now_ms);
+        }
+        // A count above ours was read before state.json was replaced.
+        let acted_on = change
+            .consent_count
+            .map(|count| if count > self.consent_count { 0 } else { count });
+        let refused_since = |refused_at: u64| acted_on.is_some_and(|count| refused_at > count);
+        if change.anonymous.is_some() || change.usage.is_some() || change.errors.is_some() {
+            self.consent_count += 1;
+        }
+        let count = self.consent_count;
+        let mut left_out = false;
+        match change.anonymous {
+            Some(false) => {
+                self.anonymous = false;
+                self.refused_at.anonymous = count;
+            }
+            Some(true) if refused_since(self.refused_at.anonymous) => left_out = true,
+            Some(true) => self.anonymous = true,
+            None => {}
+        }
+        for (kept, refused_at, answer) in [
+            (&mut self.usage, &mut self.refused_at.usage, change.usage),
+            (&mut self.errors, &mut self.refused_at.errors, change.errors),
+        ] {
+            match answer {
+                Some(Choice::Denied) => {
+                    *kept = Choice::Denied;
+                    *refused_at = count;
+                }
+                Some(_) if refused_since(*refused_at) => left_out = true,
+                Some(granted) => *kept = granted,
+                None => {}
+            }
+        }
+        left_out
     }
 }
 
@@ -219,6 +287,8 @@ fn recover(text: &str) -> TelemetryState {
         last_ping_day: field(text, "last_ping_day"),
         last_active_day: field(text, "last_active_day"),
         reached: field(text, "reached"),
+        consent_count: field(text, "consent_count").unwrap_or(0),
+        refused_at: field(text, "refused_at").unwrap_or_default(),
     }
 }
 
