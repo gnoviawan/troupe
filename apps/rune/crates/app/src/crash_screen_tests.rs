@@ -77,8 +77,12 @@ fn a_panic_right_after_try_again_keeps_the_screen_up() {
 
 #[test]
 fn the_host_hears_of_a_caught_panic_once_not_of_its_repeats() {
-    const FILE: &str = "Troupe closed unexpectedly\n\nVersion: 0.8.0\nOS: linux x86_64\nTime: 2999-01-01T00:00:00Z\n\nMessage:\npanicked at crates/app/src/view.rs:12:5:\nboom\n\nBacktrace:\n   0: troupe_app::view\n";
-    crate::crash_screen::set_recovered_hook(|| Some(FILE.to_owned()));
+    crate::crash_screen::set_recovered_hook(|| {
+        let at = chrono::Utc::now().to_rfc3339();
+        Some(format!(
+            "Troupe closed unexpectedly\n\nVersion: 0.8.0\nOS: linux x86_64\nTime: {at}\n\nMessage:\npanicked at crates/app/src/view.rs:12:5:\nboom\n\nBacktrace:\n   0: troupe_app::view\n"
+        ))
+    });
     let mut rt = runtime();
     crash(&mut rt, "first");
     crate::tests::tap(&mut rt, "crash-screen-retry");
