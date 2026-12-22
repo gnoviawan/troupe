@@ -173,7 +173,7 @@ fun MediaLightbox(
                                 reduced -> {
                                     drag = 0f
                                 }
-                                else -> animate(drag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { v, _ -> drag = v }
+                                else -> scope.launch { animate(drag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { v, _ -> drag = v } }
                             }
                         },
                     ),
