@@ -109,6 +109,17 @@ impl Host {
         client::report_target::publish(&self.config.base_url, plaintext);
     }
 
+    /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,
+    /// whose relay is a path of its own origin, or another computer.
+    pub fn served_page_age_ms(&self) -> Option<f64> {
+        let window = web_sys::window()?;
+        if window.location().origin().ok()? != self.config.base_url.trim_end_matches('/') {
+            return None;
+        }
+        // Not `performance.now()`, which can stop while the computer sleeps.
+        Some((js_sys::Date::now() - window.performance()?.time_origin()).max(0.0))
+    }
+
     fn extra_headers(&self) -> Vec<(String, String)> {
         self.relay_auth.iter().cloned().collect()
     }

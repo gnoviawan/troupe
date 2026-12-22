@@ -24,7 +24,9 @@ const HEADERS = { Authorization: 'Bearer session-1' }
 const TAKEN: Answer = { status: 200, body: { success: true } }
 const LOCATION = 'apps/rune/crates/app/src/chat.rs:211:9'
 
-function openPage(kept: Map<string, string> | null = new Map()) {
+const ORIGIN = 'https://host.example'
+
+function openPage(kept: Map<string, string> | null = new Map(), openedAt = 940_000) {
   const stored = kept ?? new Map<string, string>()
   const page = new EventTarget() as EventTarget & {
     troupeErrorReporter: { target: (base: string, headers: unknown) => void }
@@ -49,6 +51,8 @@ function openPage(kept: Map<string, string> | null = new Map()) {
     },
     uuid: () => crypto.randomUUID(),
     now: () => clock.now,
+    origin: ORIGIN,
+    openedAt,
     setTimer: (run: () => void) => timers.push(run)
   })
   const raise = (type: string, fields: Record<string, unknown>) =>
@@ -95,6 +99,34 @@ describe('Rune web error reporter', () => {
     expect(page.stored.size).toBe(0)
   })
 
+  test('a report says how long ago the host served the page that failed', async () => {
+    const kept = new Map<string, string>()
+    const page = openPage(kept)
+    page.error('boom')
+    page.clock.now += 5_000
+
+    const reloaded = openPage(kept, 1_004_000)
+    reloaded.clock.now = page.clock.now
+    reloaded.target(ORIGIN)
+    await reloaded.settle()
+
+    expect(reloaded.sent).toHaveLength(1)
+    expect(reloaded.sent[0].report).toMatchObject({ ageMs: 5_000, pageAgeMs: 65_000 })
+    expect(reloaded.sent[0].report).not.toHaveProperty('openedAt')
+  })
+
+  test('a page that another server served names no page age', async () => {
+    for (const base of ['https://other.example', `${ORIGIN}/v1/relay/another-computer`]) {
+      const page = openPage()
+      page.target(base)
+      page.error('boom')
+      await page.settle()
+
+      expect(page.sent).toHaveLength(1)
+      expect(page.sent[0].report.pageAgeMs).toBeUndefined()
+    }
+  })
+
   test('an uncaught error and an unhandled rejection arrive as their own reports', async () => {
     const page = openPage()
     page.target('https://host.example')
@@ -136,7 +168,11 @@ describe('Rune web error reporter', () => {
     await page.settle()
 
     expect(page.sent).toHaveLength(2)
-    expect(page.sent[1].report).toEqual({ ...page.sent[0].report, ageMs: 60_000 })
+    expect(page.sent[1].report).toEqual({
+      ...page.sent[0].report,
+      ageMs: 60_000,
+      pageAgeMs: 120_000
+    })
     expect(page.stored.size).toBe(0)
   })
 
