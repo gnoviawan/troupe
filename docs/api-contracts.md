@@ -1333,8 +1333,8 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
 - **Limits:** 200 items per check (`app_items_too_many`), 20 items and about 7 KiB
   per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes, runs
   that failed before they reached the chat included. What does not fit stays new for a
-  later check while it is on the app's list. With `time` the oldest new items go first,
-  else the app's order counts. The tool's whole result may be 256 KiB; a larger one
+  later check while it is on the app's list. With `time` the oldest new items go first
+  and items without a readable time last, else the app's order counts. The tool's whole result may be 256 KiB; a larger one
   fails the check with `app_check_failed` or `app_items_invalid`, so ask for short
   items or fewer of them.
 - **No check** happens while the member is paused, outside the active hours, while a

@@ -246,3 +246,13 @@ fn runs_from_before_events_read_back_without_one() {
     let after = store.get(&old.id).unwrap().unwrap();
     assert_eq!(after.next_run_at, Some(120_000));
 }
+
+/// The hash is stored with every seen item. If it changes for the same list,
+/// each item already answered looks new and starts a run again.
+#[test]
+fn the_stored_name_of_a_list_does_not_change() {
+    assert_eq!(
+        source().list_hash(),
+        "87154ef092a04b6577031ed0a7a3aa6c1cdfedc9aa7cfcc75d5819bee2c40fea"
+    );
+}

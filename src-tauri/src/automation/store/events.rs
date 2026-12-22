@@ -115,8 +115,9 @@ impl AutomationStore {
                 .into_iter()
                 .partition(|f| f.at.is_none_or(|at| at >= since - ARRIVAL_SLACK_MS));
             mark(&old, None)?;
-            // What waited longest goes first; without times the app's order stays.
-            new.sort_by_key(|f| f.at);
+            // What waited longest goes first, then what has no time; those
+            // stay in the app's order.
+            new.sort_by_key(|f| (f.at.is_none(), f.at));
             if new.is_empty() {
                 PollOutcome::Quiet
             } else if state.missed && automation.missed == Missed::Skip {

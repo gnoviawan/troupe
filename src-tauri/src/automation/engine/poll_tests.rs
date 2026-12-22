@@ -700,3 +700,21 @@ async fn with_times_the_oldest_items_go_first() {
     assert_eq!(fired.iter().map(Vec::len).collect::<Vec<_>>(), [20, 5]);
     assert_eq!((fired[0][0].as_str(), fired[1][4].as_str()), ("m0", "m24"));
 }
+
+#[tokio::test]
+async fn an_item_without_a_time_goes_after_the_ones_that_have_one() {
+    let host = host();
+    let mut timed = source();
+    timed.time = Some(serde_json::from_value(json!("{{item.at}}")).unwrap());
+    host.inbox(&[]);
+    let routine = host.save(draft("Answer it.", timed));
+    host.check(0).await;
+    host.inbox_of(vec![
+        json!({ "id": "x" }),
+        json!({ "id": "late", "at": T0 + 2 }),
+        json!({ "id": "y" }),
+        json!({ "id": "early", "at": T0 + 1 }),
+    ]);
+    host.check(1).await;
+    assert_eq!(host.fired(&routine), [["early", "late", "x", "y"]]);
+}
