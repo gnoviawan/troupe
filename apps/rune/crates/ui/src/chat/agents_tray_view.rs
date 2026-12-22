@@ -24,7 +24,7 @@ use theme::icons as i;
 
 use super::agents_tray::{Tray, TrayRow};
 use super::agents_tray_parts::{
-    DESKTOP_INDENT, DESKTOP_STOP, Ground, ROW_HOVER, ROW_PRESS, Stack, avatar, avatar_stack, glyph, guides, mark_kind, nest_words, spinner, status_mark, stop_button, title_line,
+    DESKTOP_INDENT, DESKTOP_STOP, Ground, ROW_HOVER, ROW_PRESS, Stack, avatar, avatar_stack, glyph, guides, mark_kind, named, named_command, nest_words, spinner, status_mark, stop_button, title_line,
 };
 use super::background::{self, Command};
 use super::subagents::{
@@ -90,7 +90,7 @@ impl<S> Clone for Actions<S> {
 }
 
 /// The rows' words ("Needs input" and the like) in their tone.
-fn status_word(t: &Tokens, status: Status, waiting: bool, stopping: bool) -> Option<(&'static str, rune::Color)> {
+pub(super) fn status_word(t: &Tokens, status: Status, waiting: bool, stopping: bool) -> Option<(&'static str, rune::Color)> {
     let c = &t.colors;
     if waiting {
         return Some(("Needs input", c.warning));
@@ -219,7 +219,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         let button = stop_button(t, format!("agents-tray-stop-{id}"), format!("Stop {name}"), stopping, DESKTOP_STOP, spec.still).ml(12.0);
         if stopping { button } else { button.on_press(move |s: &mut S| (lenses.stop_subagent)(s, session.clone(), sid.clone())) }
     });
-    tray_row(t, format!("subagent-row-{id}"), name, spec.selected == Some(id.as_str()), guides(t, &format!("subagent-{id}"), &r.nest, DESKTOP_INDENT), open, stop)
+    tray_row(t, format!("subagent-row-{id}"), named(&name, r.status, waiting, stopping), spec.selected == Some(id.as_str()), guides(t, &format!("subagent-{id}"), &r.nest, DESKTOP_INDENT), open, stop)
 }
 
 /// `BackgroundCommandRow` in the tray: a terminal glyph with a spinner mark while it runs, its
@@ -254,7 +254,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
         .child(elapsed_cell(t, format!("command-elapsed-{id}"), elapsed));
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
-    tray_row(t, format!("agents-tray-command-{id}"), name, false, Vec::new(), open, None)
+    tray_row(t, format!("agents-tray-command-{id}"), named_command(&name, command.running), false, Vec::new(), open, None)
 }
 
 /// A section's label (`SECTION_LABEL`).

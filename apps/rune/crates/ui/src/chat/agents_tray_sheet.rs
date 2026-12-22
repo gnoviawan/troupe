@@ -11,7 +11,7 @@ use theme::Tokens;
 
 use super::agents_tray::{StopAsk, Tray, TrayRow};
 use super::agents_tray_parts::{
-    Ground, Mark, PHONE_INDENT, PHONE_STOP, ROW_HOVER, ROW_PRESS, avatar, glyph, guides, mark_kind, nest_words, status_mark, stop_button, title_line,
+    Ground, Mark, PHONE_INDENT, PHONE_STOP, ROW_HOVER, ROW_PRESS, avatar, glyph, guides, mark_kind, named, named_command, nest_words, status_mark, stop_button, title_line,
 };
 use super::background::{self, Command};
 use super::subagents::{Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, usage_parts, waiting as is_waiting, workspace_chip};
@@ -105,7 +105,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         let button = stop_button(t, format!("agents-sheet-stop-{id}"), format!("Stop {name}"), stopping, PHONE_STOP, spec.still);
         if stopping { button } else { button.on_press(move |s: &mut S| ask(s, Some(StopAsk { session: session.clone(), subagent_id: sid.clone() }))) }
     });
-    card_row(format!("agents-sheet-row-{id}"), name, guides(t, &format!("agents-sheet-{id}"), &r.nest, PHONE_INDENT), open, stop)
+    card_row(format!("agents-sheet-row-{id}"), named(&name, r.status, waiting, stopping), guides(t, &format!("agents-sheet-{id}"), &r.nest, PHONE_INDENT), open, stop)
 }
 
 fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, actions: &Actions<S>) -> El {
@@ -125,7 +125,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let open = row().grow(1.0).min_w(0.0).gap(12.0).pl(ROW_PAD[1]).py(ROW_PAD[0]).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
-    card_row(format!("agents-sheet-command-{id}"), name, Vec::new(), open, None)
+    card_row(format!("agents-sheet-command-{id}"), named_command(&name, command.running), Vec::new(), open, None)
 }
 
 /// A card of rows (`GROUP_CLASS`).

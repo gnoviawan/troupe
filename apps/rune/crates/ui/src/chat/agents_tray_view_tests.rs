@@ -64,11 +64,11 @@ pub(super) fn lenses() -> Lenses<S> {
     }
 }
 
-fn obj(v: Value) -> Object {
+pub(super) fn obj(v: Value) -> Object {
     serde_json::from_value(v).unwrap()
 }
 
-fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
+pub(super) fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
     let mut record = json!({
         "id": format!("sub-{id}"), "title": format!("Task {id}"), "background": false, "source": "acp-rfd",
         "activity": "running", "caps": { "stop": "session-cancel", "transcript": "none", "liveProgress": false, "usage": false },
@@ -79,7 +79,7 @@ fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
     obj(json!({ "toolCallId": id, "title": "Task", "status": "in_progress", "seq": seq, "timestamp": seq * 1000.0, "subagent": record }))
 }
 
-fn settled(id: &str, seq: f64, reason: &str) -> Object {
+pub(super) fn settled(id: &str, seq: f64, reason: &str) -> Object {
     dispatch(id, seq, json!({ "activity": "idle", "end": { "reason": reason }, "startedAt": 1_000.0, "endedAt": 62_000.0 }))
 }
 
@@ -418,6 +418,38 @@ fn on_the_phone_the_strip_opens_the_sheet_with_the_same_sections() {
     assert_eq!((visual.rect[2], visual.rect[3]), (36.0, 36.0), "P5: a 36-point Stop");
     assert!(find(&rt, "agents-sheet-stop-w").is_some());
     assert!(find(&rt, "agents-sheet-stop-d").is_none(), "none on a settled row");
+}
+
+/// The mark on the avatar is decoration, so every row's name says its state, shown as a word or not.
+#[test]
+fn every_row_names_its_state_for_a_screen_reader() {
+    let tools = || vec![dispatch("a", 2.0, json!({})), dispatch("w", 3.0, json!({ "activity": "requires_action" })), settled("d", 4.0, "completed"), settled("f", 5.0, "failed"), settled("s", 6.0, "cancelled")];
+    let want = [("a", "Task a, Working"), ("w", "Task w, Needs input"), ("d", "Task d, Done"), ("f", "Task f, Failed"), ("s", "Task s, Stopped")];
+    let commands = json!([
+        { "toolCallId": "k1", "title": "Dev", "command": "bun dev", "startedAtMs": 0, "state": "running" },
+        { "toolCallId": "k2", "title": "Check", "command": "bun check", "startedAtMs": 0, "endedAtMs": 9_000, "state": "ended" },
+    ]);
+    for (view, size, row, command) in [
+        (view_fn as fn(&S, &mut Cx<S>) -> El, (816.0, 900.0), "subagent-row", "agents-tray-command"),
+        (phone_view_fn, (390.0, 844.0), "agents-sheet-row", "agents-sheet-command"),
+    ] {
+        let s = S { acp: acp_with(tools(), commands.clone(), true), ..S::default() };
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
+        settle(&mut rt);
+        tap(&mut rt, "agents-tray-c1-toggle");
+        let label = |rt: &Runtime<S>, key: String| find(rt, &key).unwrap_or_else(|| panic!("no {key}")).label;
+        for (id, name) in want {
+            assert_eq!(label(&rt, format!("{row}-{id}")).as_deref(), Some(name));
+        }
+        assert_eq!(label(&rt, format!("{command}-k1")).as_deref(), Some("Dev, Running"));
+        assert_eq!(label(&rt, format!("{command}-k2")).as_deref(), Some("Check, Ended"));
+        rt.update_if(|s, _| {
+            s.reader.set_stopping("sub-a", true);
+            true
+        });
+        settle(&mut rt);
+        assert_eq!(label(&rt, format!("{row}-a")).as_deref(), Some("Task a, Stopping"));
+    }
 }
 
 #[test]

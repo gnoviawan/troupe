@@ -279,6 +279,23 @@ pub fn title_line(t: &Tokens, title: El, id: &str, children: usize, ground: Grou
     )
 }
 
+/// A row's accessible name: its title and its state, which the row itself may only show as a mark.
+#[must_use]
+pub fn named(title: &str, status: Status, waiting: bool, stopping: bool) -> String {
+    let state = match (waiting, stopping) {
+        (true, _) => "Needs input",
+        (_, true) => "Stopping",
+        _ => status.word(),
+    };
+    format!("{title}, {state}")
+}
+
+/// [`named`] for a background command.
+#[must_use]
+pub fn named_command(title: &str, running: bool) -> String {
+    format!("{title}, {}", if running { "Running" } else { "Ended" })
+}
+
 /// What a screen reader adds to a row's name: who started it and how many it started.
 #[must_use]
 pub fn nest_words(nest: &Nest<'_>) -> String {
