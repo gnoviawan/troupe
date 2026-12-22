@@ -31,6 +31,7 @@ use serde::Deserialize;
 use crate::commands::{sanitize_log_field, MAX_FRONTEND_FIELD_LEN};
 use crate::telemetry::client::{self, ClientKind, Occurrence};
 use crate::telemetry::exception::{FrontendError, FrontendFrame};
+use crate::telemetry::program::ClientBuild;
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::{write_decision, WriteFlags};
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -119,6 +120,15 @@ pub struct FrontendErrorRequest {
     /// How long ago the error happened.
     #[serde(default)]
     pub age_ms: Option<f64>,
+    /// The version of the app that failed, from an app that is no page of this host.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The operating system of that app, as Rust names it.
+    #[serde(default)]
+    pub os: Option<String>,
+    /// How long ago this host served the page that failed.
+    #[serde(default)]
+    pub page_age_ms: Option<f64>,
 }
 
 async fn frontend_error(
@@ -164,6 +174,11 @@ async fn frontend_error(
             frames: req.frames.as_deref().unwrap_or_default(),
             location: req.location.as_deref(),
             stack: req.stack.as_deref(),
+            build: ClientBuild {
+                version: req.version.as_deref(),
+                os: req.os.as_deref(),
+                page_age_ms: req.page_age_ms,
+            },
         },
         Occurrence::parse(req.report_id.as_deref(), req.age_ms, chrono::Utc::now()),
     );

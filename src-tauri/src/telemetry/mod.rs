@@ -10,6 +10,7 @@ pub mod heartbeat;
 pub mod model_kind;
 mod once;
 pub mod policy;
+pub mod program;
 pub mod scrub;
 pub mod sender;
 pub mod spool;
@@ -38,6 +39,8 @@ mod model_kind_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
+mod program_tests;
+#[cfg(test)]
 mod scrub_tests;
 #[cfg(test)]
 mod spool_tests;
@@ -50,7 +53,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
@@ -68,6 +71,7 @@ use daily::Daily;
 use heartbeat::{Tally, Tick};
 use once::Once;
 use policy::{DisabledBy, EnvSwitches};
+use program::Program;
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
 use state::{Choice, InstallId, Reached, TelemetryState};
 
@@ -272,15 +276,21 @@ pub fn mark_process_start() {
     PROCESS_START.get_or_init(Instant::now);
 }
 
+fn uptime() -> Option<Duration> {
+    PROCESS_START.get().map(Instant::elapsed)
+}
+
 pub fn app_ready() {
-    let Some(start) = PROCESS_START.get() else {
+    let Some(startup) = uptime() else {
         return;
     };
     if APP_STARTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let startup_ms = u32::try_from(start.elapsed().as_millis()).unwrap_or(u32::MAX);
-    record(TelemetryEvent::AppStarted { startup_ms });
+    let startup_ms = u32::try_from(startup.as_millis()).unwrap_or(u32::MAX);
+    if let Some(telemetry) = installed() {
+        telemetry.record_app_started(startup_ms);
+    }
 }
 
 fn utc_day(now: DateTime<Utc>) -> i64 {
@@ -454,17 +464,37 @@ impl Telemetry {
         policy::allowed(tier, &self.state.lock(), &self.env.lock())
     }
 
+    /// Records an event about this process.
     pub fn record(&self, event: TelemetryEvent) -> bool {
-        self.record_occurrence(event, None)
+        self.record_about(self.program(), event, None)
     }
 
-    fn record_occurrence(&self, event: TelemetryEvent, occurrence: Option<Occurrence>) -> bool {
+    fn program(&self) -> Program {
+        Program::current(self.surface)
+    }
+
+    fn record_app_started(&self, startup_ms: u32) -> bool {
+        self.record(TelemetryEvent::AppStarted {
+            startup_ms,
+            error_reports: self.allows(Tier::Errors),
+        })
+    }
+
+    fn record_about(
+        &self,
+        program: Program,
+        event: TelemetryEvent,
+        occurrence: Option<Occurrence>,
+    ) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
             return false;
         }
-        let mut queued = Queued::new(event, state.install_id, now);
+        let mut queued = Queued {
+            program,
+            ..Queued::new(event, state.install_id, now)
+        };
         if let Some(occurrence) = occurrence {
             if !occurrence.may_be_sent(&state, now) {
                 return false;

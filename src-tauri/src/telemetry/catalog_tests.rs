@@ -16,6 +16,7 @@ use super::client::ClientKind;
 use super::debug_image::DebugImage;
 use super::exception::FrontendError;
 use super::model_kind::ModelKind;
+use super::program::Program;
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
 
@@ -263,9 +264,11 @@ fn samples() -> Vec<TelemetryEvent> {
         },
         TelemetryEvent::UpdateFailed {
             stage: UpdateStage::Check,
-            surface: Surface::Server,
         },
-        TelemetryEvent::AppStarted { startup_ms: 420 },
+        TelemetryEvent::AppStarted {
+            startup_ms: 420,
+            error_reports: false,
+        },
         TelemetryEvent::InstallFirstSeen {
             first_version: Version::current(),
         },
@@ -300,7 +303,10 @@ fn samples() -> Vec<TelemetryEvent> {
             step: OnboardingStep::Privacy,
             outcome: StepOutcome::Completed,
         },
-        TelemetryEvent::ChatOpensDaily(ChatOpens::none(ClientKind::ReactWeb)),
+        TelemetryEvent::ChatOpensDaily(ChatOpens::none(
+            ClientKind::ReactWeb,
+            Program::current(Surface::Server),
+        )),
         TelemetryEvent::Exception(client_error()),
         TelemetryEvent::AcquisitionAnswered(AcquisitionSource::Youtube),
     ]
@@ -330,6 +336,9 @@ fn the_error_rows_list_their_property_types() {
             "$debug_images": "debug_images",
             "$exception_list": "exception_list",
             "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+            "os": ["macos", "windows", "linux", "other"],
+            "surface": ["desktop", "server"],
+            "version": "semver",
         })
     );
     assert_eq!(catalog["agent_failed"]["fingerprint"], json!("string"));
@@ -339,14 +348,101 @@ fn the_error_rows_list_their_property_types() {
     );
     assert_eq!(
         catalog["writer_unhealthy"],
-        json!({ "reason": ["disk_full", "io", "other"] })
+        json!({
+            "os": ["macos", "windows", "linux", "other"],
+            "reason": ["disk_full", "io", "other"],
+            "surface": ["desktop", "server"],
+            "version": "semver",
+        })
     );
     assert_eq!(
         catalog["update_failed"],
         json!({
+            "os": ["macos", "windows", "linux", "other"],
             "stage": ["check", "download", "install"],
             "surface": ["desktop", "server"],
+            "version": "semver",
         })
+    );
+}
+
+const EVENTS_WITH_A_PROGRAM: [&str; 6] = [
+    "$exception",
+    "agent_failed",
+    "app_started",
+    "chat_opens_daily",
+    "update_failed",
+    "writer_unhealthy",
+];
+
+#[test]
+fn the_health_events_name_their_program_with_the_types_of_the_ping() {
+    let catalog = catalog_json();
+    let ping = &catalog["daily_ping"];
+    for event in EVENTS_WITH_A_PROGRAM {
+        for key in ["version", "os", "surface"] {
+            assert_eq!(catalog[event][key], ping[key], "{event} {key}");
+        }
+    }
+    let others = CATALOG.iter().filter(|spec| {
+        spec.name != "daily_ping" && !EVENTS_WITH_A_PROGRAM.contains(&spec.name)
+    });
+    for spec in others {
+        assert!(!spec.allows("version"), "{}", spec.name);
+    }
+    assert_eq!(catalog["app_started"]["error_reports"], "boolean");
+}
+
+fn queued_by(version: &str, event: TelemetryEvent) -> Value {
+    let program = Program {
+        version: Version::parse(version),
+        ..Program::current(Surface::Server)
+    };
+    let queued = Queued {
+        program,
+        ..Queued::new(event, InstallId::mint(), Utc::now())
+    };
+    queued.to_wire()["properties"].clone()
+}
+
+#[test]
+fn the_version_never_changes_how_an_error_is_grouped() {
+    for event in samples() {
+        if event.tier() != Tier::Errors {
+            continue;
+        }
+        let mut older = queued_by("0.8.0", event.clone());
+        let newer = queued_by("0.9.0", event);
+        assert_ne!(older, newer);
+        older["version"] = newer["version"].clone();
+        assert_eq!(older, newer, "the version is one property and nothing else");
+    }
+}
+
+#[test]
+fn a_version_parses_only_in_the_form_the_ingest_takes() {
+    for good in ["0.7.0", "0.8.1234", "1.0.0-rc.2", "0.0.1", "1.2.3-nightly"] {
+        let version = Version::parse(good);
+        assert_eq!(version.as_ref().map(Version::as_str), Some(good));
+    }
+    for bad in [
+        "",
+        "0.8",
+        "v0.8.0",
+        "0.8.0 ",
+        "0.8.0\n",
+        "0.8.0+build",
+        "0.8.0-alice",
+        "0.8.0-rc.x",
+        "123456.0.0",
+        "/home/alice",
+        "\u{0661}.0.0",
+    ] {
+        assert_eq!(Version::parse(bad), None, "{bad:?}");
+    }
+    assert_eq!(
+        Version::parse(env!("CARGO_PKG_VERSION")),
+        Some(Version::current())
     );
 }
 
@@ -397,7 +493,10 @@ fn every_event_emits_exactly_the_keys_its_catalog_row_allows() {
         let emitted: BTreeSet<String> = samples
             .iter()
             .filter(|event| event.name() == spec.name)
-            .flat_map(|event| event.properties().keys().cloned().collect::<Vec<_>>())
+            .flat_map(|event| {
+                let wire = queued_by("0.8.0", event.clone());
+                wire.as_object().unwrap().keys().cloned().collect::<Vec<_>>()
+            })
             .collect();
         let allowed: BTreeSet<String> = spec
             .properties
@@ -428,7 +527,7 @@ fn a_ping_batch_carries_the_wire_shape_the_ingest_expects() {
     };
     let install_id = InstallId::mint();
     let at = Utc.with_ymd_and_hms(2026, 12, 20, 9, 30, 0).unwrap();
-    let queued = Queued::new(TelemetryEvent::DailyPing(ping), install_id, at);
+    let queued = Queued::new(TelemetryEvent::DailyPing(ping.clone()), install_id, at);
     let body: Value = serde_json::from_slice(&batch_body(std::slice::from_ref(&queued))).unwrap();
 
     assert_eq!(

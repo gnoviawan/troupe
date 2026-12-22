@@ -3,6 +3,7 @@ use serde_json::{json, Map, Value};
 
 use super::client::ClientKind;
 use super::debug_image::DebugImage;
+use super::program::ClientBuild;
 use super::scrub::{self, Roots, Scrubbed};
 
 /// The innermost frames kept; a batch must stay under the Worker's 256 KB.
@@ -623,6 +624,7 @@ pub struct FrontendError<'a> {
     pub location: Option<&'a str>,
     /// Read only for a panic without `frames`, as a Rust backtrace.
     pub stack: Option<&'a str>,
+    pub build: ClientBuild<'a>,
 }
 
 const APP_SCHEMES: &[&str] = &["http", "https", "tauri", "asset"];
