@@ -10,7 +10,7 @@ use super::model::{
     WAIT_MAX_MS,
 };
 use super::template::{self, ParsedTemplate, Reference};
-use super::{schedule, schema};
+use super::{schedule, schema, scope};
 
 /// Every rule the contract lists, except the agent registry lookup, which
 /// needs the service. Empty means the automation can be approved.
@@ -31,6 +31,7 @@ pub fn validate(automation: &Automation) -> Vec<Issue> {
         check_node(graph, &bodies, &node.id, &node.spec, &mut issues);
     }
     check_agent_tools(graph, &mut issues);
+    scope::check(automation, &mut issues);
     issues
 }
 
@@ -65,7 +66,8 @@ fn legal_ports(source: Option<NodeKind>) -> &'static [Port] {
             | NodeKind::Agent
             | NodeKind::Transform
             | NodeKind::Approval
-            | NodeKind::McpTool,
+            | NodeKind::McpTool
+            | NodeKind::Chat,
         ) => {
             &[Port::Out, Port::Error]
         }

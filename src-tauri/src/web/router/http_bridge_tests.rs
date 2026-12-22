@@ -76,6 +76,13 @@ fn rig() -> Rig {
                 format!("command={} auth={} cookie={}", has("x-command-id"), has("authorization"), has("cookie"))
             }),
         )
+        .route(
+            "/fs/approving",
+            get(|request: axum::extract::Request| async move {
+                let off = request.extensions().get::<crate::web::auth::approving_off::ApprovingOff>().is_some();
+                if off { "off" } else { "on" }
+            }),
+        )
         .route("/fs/size", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES] }))
         .route("/fs/oversize", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES + 1] }))
         .route("/fs/echo-len", post(|body: axum::body::Bytes| async move { body.len().to_string() }))
@@ -94,6 +101,7 @@ fn device(rig: &Rig, id: &str) -> HttpBridgeOrigin {
     HttpBridgeOrigin {
         principal: Some(DevicePrincipal::Device { device_id: device.id, access: device.access, approval: device.approval }),
         proxied: false,
+        approving_off: false,
     }
 }
 
@@ -163,7 +171,7 @@ async fn a_bridged_request_without_a_principal_is_unauthorized_like_http_without
     let mut request = bridge_request("GET", "/fs/test", None);
     // A client-supplied credential header is never forwarded.
     request.headers.insert("authorization".into(), "Bearer legacy-bearer".into());
-    let reply = invoke(rig.router.clone(), HttpBridgeOrigin { principal: None, proxied: false }, peer(), request)
+    let reply = invoke(rig.router.clone(), HttpBridgeOrigin { principal: None, proxied: false, approving_off: false }, peer(), request)
         .await
         .unwrap();
     assert_eq!(reply.status, 401);
@@ -217,4 +225,19 @@ async fn request_and_response_bodies_are_capped() {
         .await
         .unwrap_err();
     assert_eq!(refusal.code, TOO_LARGE_CODE);
+}
+
+#[tokio::test]
+async fn a_bridged_request_carries_the_approving_marker_like_direct_http() {
+    let rig = rig();
+    rig.live.registry.write().set_can_approve(rig.live.dir(), "full", false).unwrap();
+    let (_, body) = direct(&rig, "GET", "/fs/approving", &rig.full_token, "").await;
+    assert_eq!(body, b"off");
+    for (approving_off, expected) in [(true, b"off".as_slice()), (false, b"on".as_slice())] {
+        let origin = HttpBridgeOrigin { approving_off, ..device(&rig, "full") };
+        let reply = invoke(rig.router.clone(), origin, peer(), bridge_request("GET", "/fs/approving", None))
+            .await
+            .unwrap();
+        assert_eq!(body_of(&reply), expected);
+    }
 }

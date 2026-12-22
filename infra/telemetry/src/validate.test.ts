@@ -6,6 +6,7 @@ import {
   MAX_EXCEPTION_LIST_BYTES,
   MAX_EXCEPTIONS,
   MAX_FRAMES,
+  OWNER_KEYED_EVENTS,
   parseBatch,
   parseCatalog
 } from './validate'
@@ -164,6 +165,28 @@ describe('parseBatch', () => {
     })
   })
 
+  test('accepts only a closed source for mcp_installed, never a server name', () => {
+    const install = (source: string) =>
+      parseBatch(body(ping({ event: 'mcp_installed', properties: { source } })), NOW)
+    expect(install('registry').ok).toBe(true)
+    expect(install('custom').ok).toBe(true)
+    expect(install('io.github.someone/tool')).toEqual({
+      ok: false,
+      reason: 'invalid_property',
+      index: 0
+    })
+  })
+
+  test('accepts a heartbeat agent list only when every item is a listed agent', () => {
+    const heartbeat = (agents_used: string) =>
+      parseBatch(body(ping({ event: 'heartbeat', properties: { agents_used } })), NOW)
+    expect(heartbeat('claude-acp,codex-acp,custom').ok).toBe(true)
+    expect(heartbeat('').ok).toBe(true)
+    for (const agents of ['claude-acp,/usr/bin/foo', 'claude-acp,,custom', 'free text']) {
+      expect(heartbeat(agents)).toEqual({ ok: false, reason: 'invalid_property', index: 0 })
+    }
+  })
+
   test('checks boolean, integer and number values by type', () => {
     const catalog = parseCatalog({
       daily_ping: { flag: 'boolean', count: 'integer', ratio: 'number' }
@@ -177,6 +200,38 @@ describe('parseBatch', () => {
     expect(reasonFor({ count: 1.5 })).toBe('invalid_property')
     expect(reasonFor({ count: '3' })).toBe('invalid_property')
     expect(reasonFor({ ratio: '0.5' })).toBe('invalid_property')
+  })
+
+  test('accepts only 64 lowercase hex characters in a hex64 field', () => {
+    const catalog = parseCatalog({ daily_ping: { owner_hash: 'hex64' } })
+    const reasonFor = (owner_hash: unknown) => {
+      const result = parseBatch(body(ping({ properties: { owner_hash } })), NOW, catalog)
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor('a'.repeat(64))).toBe('ok')
+    expect(reasonFor('0123456789abcdef'.repeat(4))).toBe('ok')
+    expect(reasonFor('A'.repeat(64))).toBe('invalid_property')
+    expect(reasonFor('a'.repeat(63))).toBe('invalid_property')
+    expect(reasonFor('a'.repeat(65))).toBe('invalid_property')
+    expect(reasonFor('g'.repeat(64))).toBe('invalid_property')
+    expect(reasonFor('72639723')).toBe('invalid_property')
+    expect(reasonFor('me@example.com')).toBe('invalid_property')
+  })
+
+  test('Connect events are keyed by an owner hash and every other event by a UUID', () => {
+    const hash = '0123456789abcdef'.repeat(4)
+    const reasonFor = (event: string, distinct_id: string) => {
+      const result = parseBatch(body(ping({ event, distinct_id, properties: {} })), NOW)
+      return result.ok ? result.events[0]?.distinct_id : result.reason
+    }
+    for (const event of OWNER_KEYED_EVENTS) {
+      expect(reasonFor(event, hash)).toBe(hash)
+      expect(reasonFor(event, ID)).toBe('invalid_shape')
+      expect(reasonFor(event, hash.slice(1))).toBe('invalid_shape')
+      expect(reasonFor(event, '72639723')).toBe('invalid_shape')
+    }
+    expect(reasonFor('daily_ping', hash)).toBe('invalid_shape')
+    expect(reasonFor('install_owner_observed', hash)).toBe('invalid_shape')
   })
 
   test('names the index of the first bad event', () => {
@@ -376,6 +431,17 @@ describe('parseCatalog', () => {
     expect(catalog.get('app_started')?.get('startup_ms')).toBe('integer')
     expect(catalog.get('app_started')?.get('version')).toBe('semver')
     expect(catalog.get('app_started')?.get('os')).toEqual(['linux'])
+  })
+
+  test('reads a list type and rejects an empty or malformed one', () => {
+    const catalog = parseCatalog({ heartbeat: { agents_used: { list: ['gemini'] } } })
+    expect(catalog.get('heartbeat')?.get('agents_used')).toEqual({ list: ['gemini'] })
+    expect(() => parseCatalog({ heartbeat: { agents_used: { list: [] } } })).toThrow(
+      'catalog: heartbeat.agents_used has an invalid type'
+    )
+    expect(() => parseCatalog({ heartbeat: { agents_used: { list: ['a'], extra: 1 } } })).toThrow(
+      'catalog: heartbeat.agents_used has an invalid type'
+    )
   })
 
   test('throws on an unknown type so a bad regenerated catalog fails at load', () => {

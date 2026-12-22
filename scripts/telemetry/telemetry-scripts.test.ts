@@ -10,18 +10,53 @@ import { eventLines, startIngest } from './mock-ingest'
 
 describe('gen-docs-table', () => {
   it('renders the blessed catalog and event docs in the docs table shape', () => {
-    expect(renderTable(catalog, eventDocs)).toBe(
-      [
-        '| Event | Tier | Sent when | Properties |',
-        '| --- | --- | --- | --- |',
-        '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |',
-        '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |',
-        '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |',
-        '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |',
-        '| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |',
-        '| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |'
-      ].join('\n')
+    const rows = renderTable(catalog, eventDocs).split('\n')
+    expect(rows.slice(0, 2)).toEqual([
+      '| Event | Tier | Sent when | Properties |',
+      '| --- | --- | --- | --- |'
+    ])
+    expect(rows).toHaveLength(2 + Object.keys(catalog).length)
+    expect(rows).toContain(
+      '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
+    expect(rows).toContain(
+      '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
+    )
+    expect(rows).toContain(
+      '| `connect_relay_session_started` | Troupe Connect account | When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer | None |'
+    )
+    expect(rows).toContain(
+      '| `connect_signed_up` | Troupe Connect account | Once, when you first sign in to Troupe Connect | None |'
+    )
+    expect(rows).toContain(
+      '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
+    )
+    expect(rows).toContain(
+      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |'
+    )
+    expect(rows).toContain(
+      '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |'
+    )
+    expect(rows).toContain(
+      '| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |'
+    )
+    expect(rows).toContain(
+      '| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |'
+    )
+    expect(rows).toContain(
+      '| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |'
+    )
+    expect(rows).toContain(
+      '| `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |'
+    )
+  })
+
+  it('matches the table on the public telemetry page', () => {
+    const page = readFileSync(
+      new URL('../../website-docs/content/docs/telemetry.mdx', import.meta.url),
+      'utf-8'
+    )
+    expect(replaceBetweenMarkers(page, renderTable(catalog, eventDocs))).toBe(page)
   })
 
   it('refuses an event without docs and docs without an event', () => {

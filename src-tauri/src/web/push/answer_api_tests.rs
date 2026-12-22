@@ -178,6 +178,8 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
         mcp_server: None,
         options: vec![json!({"optionId":"allow-1", "kind":"allow_once"})],
         preview: String::new(),
+        draft: None,
+        always_asks: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

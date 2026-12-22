@@ -1,19 +1,25 @@
 use std::path::Path;
+use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 
-use super::catalog::{Surface, TelemetryEvent};
+use super::catalog::{AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
+use super::heartbeat::{self, Tick};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
 use super::state::{self, Choice};
 use super::{utc_day, ConsentChange, Telemetry, TelemetryView};
 
-fn open_without_off_switch(dir: &Path) -> Telemetry {
-    let telemetry = Telemetry::open(dir.to_path_buf(), Surface::Server, false);
+fn open_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
+    let telemetry = Telemetry::open(dir.to_path_buf(), sessions_dir, Surface::Server, false);
     *telemetry.env.lock() = EnvSwitches::default();
     telemetry
 }
 
-fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
+pub(crate) fn open_without_off_switch(dir: &Path) -> Telemetry {
+    open_beside(dir, &dir.join("no-saved-chats"))
+}
+
+pub(crate) fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
     telemetry
         .pending
         .lock()
@@ -21,6 +27,13 @@ fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
         .iter()
         .map(|queued| queued.event.name())
         .collect()
+}
+
+/// Whether the sender was told to send now instead of at its next interval.
+pub(crate) async fn sender_woken(telemetry: &Telemetry) -> bool {
+    tokio::time::timeout(Duration::from_millis(50), telemetry.wake.notified())
+        .await
+        .is_ok()
 }
 
 #[test]
@@ -133,7 +146,7 @@ fn the_daily_ping_is_queued_once_and_not_again_after_it_was_sent_today() {
     let batch = std::mem::take(&mut telemetry.pending.lock().queue);
     assert_eq!(batch.len(), 1);
 
-    telemetry.mark_pinged(&batch);
+    telemetry.mark_sent(&batch);
     let restarted = open_without_off_switch(dir.path());
     restarted.queue_daily_ping(Utc::now());
 
@@ -228,7 +241,7 @@ fn a_long_running_host_pings_at_start_and_spreads_the_next_day_over_an_hour() {
     first.queue_daily_ping(noon);
     let batch = std::mem::take(&mut first.pending.lock().queue);
     assert_eq!(batch.len(), 1, "the first check in a process pings at once");
-    first.mark_pinged(&batch);
+    first.mark_sent(&batch);
 
     let restarted = open_without_off_switch(dir.path());
     restarted.queue_daily_ping(noon + chrono::Duration::hours(3));
@@ -398,4 +411,282 @@ fn turning_error_reports_off_deletes_saved_crashes() {
     telemetry.update(&errors(Choice::Denied)).unwrap();
 
     assert!(!saved.exists());
+}
+
+#[test]
+fn a_host_that_wakes_after_the_spread_window_pings_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let noon = Utc.with_ymd_and_hms(2026, 12, 20, 12, 0, 0).unwrap();
+    let next_morning = Utc.with_ymd_and_hms(2026, 12, 21, 8, 0, 0).unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry.queue_daily_ping(noon);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&batch);
+
+    telemetry.queue_daily_ping(next_morning);
+
+    assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
+}
+
+fn noticed(dir: &Path) -> Telemetry {
+    noticed_beside(dir, &dir.join("no-saved-chats"))
+}
+
+fn noticed_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
+    let telemetry = open_beside(dir, sessions_dir);
+    telemetry
+        .update(&ConsentChange {
+            noticed: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry
+}
+
+#[test]
+fn usage_events_wait_for_the_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry.record(TelemetryEvent::ChatStarted {
+        agent: AgentKind::Custom,
+    });
+    telemetry.record(TelemetryEvent::ActiveDay);
+    telemetry.count(Tick::TerminalOpened);
+
+    assert!(queued_names(&telemetry).is_empty());
+    assert_eq!(telemetry.tally.lock().terminals, 0);
+}
+
+#[test]
+fn usage_events_stop_when_usage_is_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    std::mem::take(&mut telemetry.pending.lock().queue);
+
+    telemetry.record(TelemetryEvent::ChatStarted {
+        agent: AgentKind::Custom,
+    });
+    telemetry.record(TelemetryEvent::FirstTurn);
+
+    assert!(queued_names(&telemetry).is_empty());
+}
+
+#[test]
+fn milestones_leave_once_per_install_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    for _ in 0..3 {
+        telemetry.record(TelemetryEvent::FirstChat);
+        telemetry.record(TelemetryEvent::FirstTurn);
+    }
+    assert_eq!(queued_names(&telemetry), vec!["first_chat", "first_turn"]);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.record(TelemetryEvent::FirstChat);
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "an in-flight milestone is not queued twice"
+    );
+    telemetry.mark_sent(&batch);
+
+    let restarted = open_without_off_switch(dir.path());
+    restarted.record(TelemetryEvent::FirstChat);
+    restarted.record(TelemetryEvent::FirstTurn);
+    assert!(queued_names(&restarted).is_empty());
+}
+
+#[test]
+fn an_unsent_milestone_is_queued_again_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    noticed(dir.path()).record(TelemetryEvent::FirstTurn);
+    let restarted = open_without_off_switch(dir.path());
+    restarted.record(TelemetryEvent::FirstTurn);
+    assert_eq!(queued_names(&restarted), vec!["first_turn"]);
+}
+
+#[test]
+fn active_day_leaves_once_per_utc_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.record(TelemetryEvent::ActiveDay);
+    telemetry.record(TelemetryEvent::ActiveDay);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    assert_eq!(batch.len(), 1);
+    telemetry.mark_sent(&batch);
+    telemetry.record(TelemetryEvent::ActiveDay);
+    assert!(queued_names(&telemetry).is_empty());
+    assert_eq!(
+        telemetry.state.lock().last_active_day,
+        Some(utc_day(batch[0].timestamp))
+    );
+}
+
+#[test]
+fn a_milestone_dropped_by_a_consent_change_can_be_queued_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.record(TelemetryEvent::FirstChat);
+    for usage in [Choice::Denied, Choice::Granted] {
+        telemetry
+            .update(&ConsentChange {
+                usage: Some(usage),
+                ..ConsentChange::default()
+            })
+            .unwrap();
+    }
+    telemetry.record(TelemetryEvent::FirstChat);
+    assert_eq!(
+        queued_names(&telemetry),
+        vec!["telemetry_opted_out", "first_chat"]
+    );
+}
+
+#[test]
+fn a_forced_heartbeat_sends_the_saved_week_and_starts_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let monday = Utc.with_ymd_and_hms(2026, 12, 21, 9, 0, 0).unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.count(Tick::TerminalOpened);
+    telemetry.count(Tick::SubagentStarted);
+    telemetry.tick_heartbeat(monday);
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "the week has just begun"
+    );
+
+    let restarted = open_without_off_switch(dir.path());
+    restarted
+        .heartbeat_forced
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    restarted.tick_heartbeat(monday);
+
+    let queue = std::mem::take(&mut restarted.pending.lock().queue);
+    let [sent] = queue.as_slice() else {
+        panic!("one heartbeat, got {queue:?}");
+    };
+    let props = sent.event.properties();
+    assert_eq!(props["terminals_7d"], 1);
+    assert_eq!(props["subagents_7d"], 1);
+    assert_eq!(heartbeat::load(dir.path()).terminals, 0);
+}
+
+#[test]
+fn the_heartbeat_is_due_seven_utc_days_after_the_week_began() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = Utc.with_ymd_and_hms(2026, 12, 21, 9, 0, 0).unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.tick_heartbeat(start);
+    telemetry.tick_heartbeat(start + chrono::Duration::days(6));
+    assert!(queued_names(&telemetry).is_empty());
+    telemetry.tick_heartbeat(start + chrono::Duration::days(7));
+    assert_eq!(queued_names(&telemetry), vec!["heartbeat"]);
+}
+
+fn record_activation(telemetry: &Telemetry) {
+    telemetry.record(TelemetryEvent::InstallFirstSeen {
+        first_version: Version::current(),
+    });
+    telemetry.record(TelemetryEvent::FirstChat);
+    telemetry.record(TelemetryEvent::FirstTurn);
+}
+
+fn save_a_chat(sessions_dir: &Path) {
+    std::fs::create_dir_all(sessions_dir.join(uuid::Uuid::new_v4().to_string())).unwrap();
+}
+
+#[test]
+fn an_upgraded_install_with_saved_chats_sends_only_install_first_seen() {
+    let (dir, sessions) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    save_a_chat(sessions.path());
+    let telemetry = noticed_beside(dir.path(), sessions.path());
+    record_activation(&telemetry);
+    assert_eq!(queued_names(&telemetry), vec!["install_first_seen"]);
+
+    let restarted = open_beside(dir.path(), &dir.path().join("elsewhere"));
+    restarted.record(TelemetryEvent::FirstChat);
+    assert!(
+        queued_names(&restarted).is_empty(),
+        "the silent marks are saved"
+    );
+}
+
+#[test]
+fn a_new_install_sends_every_activation_milestone() {
+    let (dir, sessions) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(sessions.path().join("sessions.json"), "{}").unwrap();
+    std::fs::create_dir(sessions.path().join("not-a-chat")).unwrap();
+    noticed_beside(dir.path(), sessions.path());
+    save_a_chat(sessions.path());
+
+    let restarted = open_beside(dir.path(), sessions.path());
+    record_activation(&restarted);
+    assert_eq!(
+        queued_names(&restarted),
+        vec!["install_first_seen", "first_chat", "first_turn"],
+        "a chat saved after milestones began is the first one"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_state_file_that_cannot_be_read_is_left_in_place_and_nothing_is_sent() {
+    let (dir, sessions) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let held = dir.path().join("held");
+    std::fs::create_dir(&held).unwrap();
+    std::fs::write(held.join("choices"), "usage granted").unwrap();
+    let path = state::state_path(dir.path());
+    std::os::unix::fs::symlink(&held, &path).unwrap();
+
+    let telemetry = open_beside(dir.path(), sessions.path());
+    record_activation(&telemetry);
+
+    assert!(queued_names(&telemetry).is_empty());
+    assert_eq!(
+        std::fs::read_link(&path).unwrap(),
+        held,
+        "state.json was not replaced"
+    );
+    assert_eq!(
+        std::fs::read_to_string(held.join("choices")).unwrap(),
+        "usage granted"
+    );
+}
+
+#[test]
+fn the_owner_link_waits_for_the_notice_and_never_leaves_when_usage_is_denied() {
+    let owner = || {
+        TelemetryEvent::InstallOwnerObserved(
+            OwnerHash::parse(&"0123456789abcdef".repeat(4)).unwrap(),
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+
+    telemetry.record(owner());
+    assert!(queued_names(&telemetry).is_empty(), "before the notice");
+
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            noticed: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(owner());
+    assert!(queued_names(&telemetry).is_empty(), "usage denied");
+    assert!(!telemetry.spooled_event_allowed("install_owner_observed"));
+
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(owner());
+    assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"]);
 }

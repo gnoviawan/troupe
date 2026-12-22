@@ -90,3 +90,28 @@ fn a_parked_name_blocks_every_id_that_could_own_it() {
     assert!(!parked_name_blocks(&ana, "anabel-17"));
     assert!(!parked_name_blocks(&ana, "ana"));
 }
+
+#[test]
+fn a_let_go_stamp_proves_the_let_go_of_one_member_only() {
+    let stamp = 1_766_380_000_000;
+    let (writer, writer_2) = (id("writer"), id("writer-2"));
+    for (name, of_writer, of_writer_2) in [
+        ("writer-1766380000000", Some(stamp), None),
+        ("writer-1766380000000-1", Some(stamp), None),
+        ("writer-2-1766380000000", None, Some(stamp)),
+        ("writer-2-1766380000000-3", None, Some(stamp)),
+        // No real stamp: it proves nothing for anyone.
+        ("writer-2-17", None, None),
+        ("writer-2", None, None),
+        ("writer-0766380000000", None, None),
+        ("writer-1766380000000-old", None, None),
+        ("writers-1766380000000", None, None),
+    ] {
+        assert_eq!(let_go_stamp(&writer, name), of_writer, "{name}");
+        assert_eq!(let_go_stamp(&writer_2, name), of_writer_2, "{name}");
+    }
+    let numbered = id("writer-1766380000000");
+    let name = "writer-1766380000000-1766380000001";
+    assert_eq!(let_go_stamp(&writer, name), None);
+    assert_eq!(let_go_stamp(&numbered, name), Some(stamp + 1));
+}

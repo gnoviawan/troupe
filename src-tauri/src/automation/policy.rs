@@ -74,7 +74,8 @@ pub fn run_policy(automation: &Automation, now_ms: i64, servers: &[McpServerEntr
             | NodeSpec::ForEach { .. }
             | NodeSpec::Merge { .. }
             | NodeSpec::Wait { .. }
-            | NodeSpec::Approval { .. } => {}
+            | NodeSpec::Approval { .. }
+            | NodeSpec::Chat { .. } => {}
         }
     }
     RunPolicy {
@@ -105,7 +106,7 @@ fn agent_mcp_servers(scope: Option<&[String]>, servers: &[McpServerEntry]) -> Ve
         .collect()
 }
 
-fn trigger_summary(trigger: &Trigger) -> String {
+pub fn trigger_summary(trigger: &Trigger) -> String {
     match trigger {
         Trigger::Manual => "manual only".to_string(),
         Trigger::Schedule {

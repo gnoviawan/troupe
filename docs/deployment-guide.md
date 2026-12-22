@@ -38,6 +38,11 @@ Both macOS architecture jobs also require:
 
 The macOS jobs check these categories immediately after checkout, before dependency installation. Missing values fail with names only; values are never printed. The same job imports the `.p12` into a temporary keychain, then passes the signing identity, Apple ID, app-specific password, and Team ID into the macOS build so Tauri can sign and notarize the app and the DMG. The `codesign`, `spctl`, and `stapler` checks run on every macOS build.
 
+Nightly and release builds also upload debug symbols when both of these are set. Without them the upload is skipped with a warning and the build still passes:
+
+- `POSTHOG_CLI_TOKEN` (secret) — PostHog personal API key with only the `error_tracking:write` scope
+- `POSTHOG_PROJECT_ID` (repository variable) — the PostHog project that receives the symbols
+
 Stable Homebrew publication additionally requires:
 
 - `HOMEBREW_TAP_TOKEN` — write access to `gnoviawan/homebrew-termul`

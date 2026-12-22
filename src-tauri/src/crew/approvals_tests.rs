@@ -8,7 +8,7 @@ fn request() -> ApprovalRequest {
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
-        preview: String::new(), state: RequestState::Pending, answer: None, resolved_at: None,
+        preview: String::new(), draft: None, always_asks: None, state: RequestState::Pending, answer: None, resolved_at: None,
     }
 }
 
@@ -19,12 +19,18 @@ fn member() -> CrewMember {
 }
 
 fn registry() -> Vec<crate::automation::mcp::McpServerEntry> {
-    crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[{"id":"mail-id","name":"mail","command":"mail-mcp"}]}))
+    crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[
+        {"id":"mail-id","name":"mail","command":"mail-mcp"}, {"id":"crm-id","name":"My CRM","command":"crm-mcp"},
+    ]}))
+}
+
+fn must_ask(member: &CrewMember, entry: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
+    fired_guard(member, entry, context, registry).is_some()
 }
 
 fn guarded(member: &CrewMember, entry: &ApprovalRequest, raw: Option<&Value>) -> bool {
     let empty = json!({});
-    super::must_ask(member, entry, &GuardContext::from_raw(raw.or(Some(&empty))), &registry())
+    must_ask(member, entry, &GuardContext::from_raw(raw.or(Some(&empty))), &registry())
 }
 
 #[test]
@@ -46,7 +52,7 @@ fn each_fixed_guard_blocks_auto_allow() {
     assert!(guarded(&member, &no_once, None));
     assert!(guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 11]}))));
     assert!(!guarded(&member, &entry, Some(&json!({"recipients": vec!["person"; 10]}))));
-    assert_eq!(always_asks().as_array().unwrap().len(), 5);
+    assert_eq!(always_asks().as_array().unwrap().len(), 6);
 }
 
 #[test]
@@ -188,7 +194,7 @@ fn recently_answered_old_requests_stay_in_the_resolved_window() {
 fn sparse_unknown_input_and_mode_switches_always_ask() {
     let member = member();
     let mut entry = request();
-    assert!(super::must_ask(&member, &entry, &GuardContext::default(), &registry()));
+    assert!(must_ask(&member, &entry, &GuardContext::default(), &registry()));
     entry.kind = None;
     assert!(guarded(&member, &entry, None));
     entry.kind = Some("switch_mode".into());
@@ -203,7 +209,7 @@ fn sparse_unknown_input_and_mode_switches_always_ask() {
     assert!(guarded(&member, &entry, Some(&json!({"toRecipients":vec!["one";6], "ccRecipients":vec!["two";6]}))));
     // Registry id differs from the name exposed to the agent.
     assert!(!guarded(&member, &entry, None));
-    assert!(super::must_ask(&member, &entry, &GuardContext::from_raw(Some(&json!({}))), &[]));
+    assert!(must_ask(&member, &entry, &GuardContext::from_raw(Some(&json!({}))), &[]));
 }
 
 #[test]
@@ -381,9 +387,9 @@ fn payment_words_and_spread_recipients_always_ask() {
     }
     // The stored title of a command is redacted; the guard reads the original.
     let mut context = GuardContext::from_raw(Some(&json!({})));
-    assert!(!super::must_ask(&member, &entry, &context, &registry()));
+    assert!(!must_ask(&member, &entry, &context, &registry()));
     context.payment_title = true;
-    assert!(super::must_ask(&member, &entry, &context, &registry()));
+    assert!(must_ask(&member, &entry, &context, &registry()));
     let many = |raw: Value| guarded(&member, &entry, Some(&raw));
     assert!(many(json!({"to": vec!["a@x"; 4], "cc": vec!["b@x"; 4], "bcc": vec!["c@x"; 3]})));
     assert!(!many(json!({"to": vec!["a@x"; 4], "cc": vec!["b@x"; 3], "bcc": vec!["c@x"; 3]})));
@@ -440,4 +446,273 @@ fn a_members_subagent_start_children_stay_under_its_guard() {
         assert_eq!(store.approve_request(&mut delete, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
     }
     assert_eq!(store.member_for_chats(&DriverState::new().crew_chat_candidates("stranger")), None);
+}
+
+#[test]
+fn a_request_names_the_guard_that_sent_it_to_the_user() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let ids: Vec<String> = always_asks().as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
+    let fired = |mut entry: ApprovalRequest, context: &GuardContext| {
+        let option = store.approve_request(&mut entry, context, &registry()).unwrap();
+        assert_eq!(option.is_none(), entry.always_asks.is_some());
+        if let Some(id) = &entry.always_asks { assert!(ids.contains(id), "{id} is listed"); }
+        entry.always_asks
+    };
+    let plain = GuardContext::from_raw(Some(&json!({})));
+    assert_eq!(fired(request(), &plain), None);
+    let mut entry = request(); entry.title = "Refund customer".into();
+    assert_eq!(fired(entry, &plain).as_deref(), Some("payments"));
+    let mut hidden = plain.clone(); hidden.payment_title = true;
+    assert_eq!(fired(request(), &hidden).as_deref(), Some("payments"));
+    let many = GuardContext::from_raw(Some(&json!({"to": vec!["a@x"; 11]})));
+    assert_eq!(fired(request(), &many).as_deref(), Some("mass_messaging"));
+    let mut entry = request(); entry.kind = Some("delete".into());
+    assert_eq!(fired(entry, &plain).as_deref(), Some("delete"));
+    for server in ["My CRM", "My_CRM"] {
+        let mut entry = request(); entry.mcp_server = Some(server.into());
+        assert_eq!(fired(entry, &plain).as_deref(), Some("unassigned_app"), "{server}");
+    }
+    // An app the host does not know, and a name that does not parse.
+    for server in [Some("other".to_string()), None] {
+        let mut entry = request(); entry.mcp_server = server;
+        assert_eq!(fired(entry, &plain).as_deref(), Some("unverified"));
+    }
+    let mut entry = request(); entry.options = vec![json!({"kind":"allow_always", "optionId":"forever"})];
+    assert_eq!(fired(entry, &plain).as_deref(), Some("unverified"));
+    let mut entry = request(); entry.kind = Some("switch_mode".into());
+    assert_eq!(fired(entry, &plain).as_deref(), Some("unverified"));
+    assert_eq!(fired(request(), &GuardContext::default()).as_deref(), Some("unverified"));
+}
+
+#[test]
+fn asking_without_a_guard_names_none() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    store.upsert_member(member(), None).unwrap();
+    let mut entry = request();
+    // No rule and no AllowAll: the user is asked, but no guard forced it.
+    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+    assert_eq!(entry.always_asks, None);
+}
+
+#[test]
+fn preview_is_always_valid_json() {
+    let wide = |fields: usize| Value::Object((0..fields).map(|i| (format!("field{i:03}"), json!("x"))).collect());
+    let deep = json!({"a": {"b": wide(40), "c": wide(40), "d": wide(40), "e": wide(40)}, "z": 1});
+    let many = Value::Object((0..20).map(|i| (format!("f{i:02}"), wide(12))).collect());
+    for raw in [json!({}), json!([1]), json!("text"), json!({"long": "ü".repeat(5000)}), wide(500), deep.clone(), many.clone()] {
+        let text = preview(Some(&raw));
+        assert!(text.len() <= 2048, "{}", text.len());
+        serde_json::from_str::<Value>(&text).unwrap();
+    }
+    assert_eq!(preview(None), "");
+    let listed: Value = serde_json::from_str(&preview(Some(&wide(500)))).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 13);
+    assert_eq!(listed[12], json!({"…": "488 more fields"}));
+    let listed: Value = serde_json::from_str(&preview(Some(&wide(13)))).unwrap();
+    assert_eq!(listed[12], json!({"…": "1 more field"}));
+    // The first field alone is over the cap: only the marker is left.
+    let cut: Value = serde_json::from_str(&preview(Some(&deep))).unwrap();
+    assert_eq!(cut, json!([{"…": "2 more fields"}]));
+    let cut: Value = serde_json::from_str(&preview(Some(&many))).unwrap();
+    let cut = cut.as_array().unwrap();
+    let kept = cut.len() - 1;
+    assert!(kept > 0);
+    assert_eq!(cut[kept], json!({"…": format!("{} more fields", 20 - kept)}));
+}
+
+#[test]
+fn unassigned_app_is_claimed_only_when_the_host_can_tell() {
+    let context = GuardContext::from_raw(Some(&json!({})));
+    let mut crm = request(); crm.mcp_server = Some("My_CRM".into()); crm.tool_name = Some("mcp__My_CRM__reply".into());
+    let guard = |servers: &[&str], registry: &[crate::automation::mcp::McpServerEntry]| {
+        let mut member = member(); member.mcp_servers = servers.iter().map(ToString::to_string).collect();
+        fired_guard(&member, &crm, &context, registry)
+    };
+    assert_eq!(guard(&["mail-id"], &registry()), Some("unassigned_app"));
+    assert_eq!(guard(&[], &registry()), Some("unassigned_app"));
+    // Given, but exposed under another name than the registry's.
+    assert_eq!(guard(&["crm-id"], &registry()), Some("unverified"));
+    // An assigned entry is gone: this app could be it.
+    assert_eq!(guard(&["gone-id"], &registry()), Some("unverified"));
+    assert_eq!(guard(&["mail-id"], &[]), Some("unverified"));
+    // Given, with a transport the host cannot start.
+    let broken = crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[{"id":"crm-id","name":"My_CRM","type":"stdio"}]}));
+    assert_eq!(guard(&["crm-id"], &broken), Some("unverified"));
+}
+
+#[test]
+fn an_apps_delete_tool_always_asks() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({})));
+    let ask = |tool: &str| {
+        // Kind `other` is what the host sees for every MCP tool.
+        let mut entry = request(); entry.kind = Some("other".into()); entry.tool_name = Some(tool.into());
+        entry.title = "Mail".into();
+        let option = store.approve_request(&mut entry, &context, &registry()).unwrap();
+        (option, entry.always_asks)
+    };
+    // A rule for exactly this tool does not get around it either.
+    let mut ruled = request(); ruled.kind = Some("other".into()); ruled.tool_name = Some("mcp__mail__delete_email".into());
+    store.rule_from_request(&ruled, Some("Delete"), None).unwrap();
+    for tool in ["mcp__mail__delete_email", "mcp__mail__batchDeleteMessages", "mcp__mail__move_to_trash", "mcp__mail__remove_chat"] {
+        assert_eq!(ask(tool), (None, Some("delete".into())), "{tool}");
+    }
+    for tool in ["mcp__mail__undelete", "mcp__mail__removed_items_list"] {
+        assert_eq!(ask(tool), (Some("once".into()), None), "{tool}");
+    }
+}
+
+#[test]
+fn a_delete_named_in_the_arguments_always_asks() {
+    let member = member();
+    let deletes = |tool: &str, raw: Value| {
+        let mut entry = request(); entry.kind = Some("other".into()); entry.tool_name = Some(format!("mcp__mail__{tool}"));
+        fired_guard(&member, &entry, &GuardContext::from_raw(Some(&raw)), &registry()) == Some("delete")
+    };
+    for (tool, raw) in [
+        ("COMPOSIO_MULTI_EXECUTE_TOOL", json!({"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}, {"tool_slug": "GMAIL_DELETE_MESSAGE", "arguments": {}}]})),
+        ("manage_event", json!({"action": "delete", "event_id": "1"})),
+        ("manage_event", json!({"action": "cancel", "event_id": "1"})),
+        ("run_action", json!({"action": "Delete Event"})),
+        ("call_tool", json!({"name": "delete_email", "arguments": {"id": "1"}})),
+        ("call_tool", json!({"toolName": "mcp__mail__move_to_trash"})),
+        ("request", json!({"method": "DELETE", "url": "/messages/1"})),
+        ("batch", json!({"operations": ["create", "remove"]})),
+        ("batch", json!({"operations": [{"op": "remove", "id": "1"}]})),
+    ] {
+        assert!(deletes(tool, raw.clone()), "{tool} {raw}");
+    }
+    for (tool, raw) in [
+        ("manage_event", json!({"action": "create", "title": "Delete old files"})),
+        ("manage_label", json!({"action": "remove", "label": "todo"})),
+        ("run_action", json!({"action": "remove_label"})),
+        // Free text is not an action, whatever it says.
+        ("reply", json!({"text": "Please delete_email", "name": "delete_email", "subject": "remove"})),
+        ("reply", json!({"action": "Ask Ana to delete the old files"})),
+        ("call_tool", json!({"name": "list_trash", "arguments": {}})),
+    ] {
+        assert!(!deletes(tool, raw.clone()), "{tool} {raw}");
+    }
+}
+
+/// A member's request to send `text`, as the driver builds it.
+fn drafted(id: &str, text: &str) -> ApprovalRequest {
+    let mut entry = request(); entry.request_id = id.into(); entry.kind = Some("other".into());
+    entry.attach_draft(Some(&json!({"to": "ana@x", "text": text})));
+    entry
+}
+
+#[test]
+fn only_a_members_waiting_request_takes_a_draft() {
+    let raw = json!({"text": "Hi Ana"});
+    assert_eq!(drafted("one", "Hi Ana").draft.unwrap().as_str(), "Hi Ana");
+    let mut entry = drafted("one", "Hi Ana"); entry.member_id = None;
+    entry.attach_draft(Some(&raw));
+    assert_eq!(entry.draft, None);
+    for state in [RequestState::AutoAllowed, RequestState::Answered, RequestState::Expired] {
+        let mut entry = drafted("one", "Hi Ana"); entry.state = state;
+        entry.attach_draft(Some(&raw));
+        assert_eq!(entry.draft, None);
+    }
+    let mut entry = drafted("one", "Hi Ana");
+    entry.attach_draft(None);
+    assert_eq!(entry.draft, None);
+}
+
+#[test]
+fn drafts_stay_in_memory_and_only_while_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crew-requests.json");
+    let store = RequestStore::open(dir.path());
+    let on_disk = || {
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("private words") && !text.contains("\"draft\""), "the ledger holds a draft");
+    };
+    let shown = |id: &str| {
+        let view = store.view();
+        let entry = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == id).unwrap().clone();
+        assert!(entry.as_object().unwrap().contains_key("draft"));
+        entry["draft"].as_str().map(str::to_string)
+    };
+    for id in ["answered", "expired", "waiting"] {
+        let mut entry = drafted(id, "private words"); entry.always_asks = Some("mass_messaging".into());
+        store.insert(entry).unwrap();
+        on_disk();
+        assert_eq!(shown(id).as_deref(), Some("private words"));
+    }
+    // A caller that outlives the wait does not keep the text.
+    assert_eq!(store.pending("waiting").unwrap().draft, None);
+    store.answer("answered", Some("no".into()), None, true).unwrap();
+    store.expire(&["expired".into()]).unwrap();
+    on_disk();
+    assert_eq!(shown("answered"), None);
+    assert_eq!(shown("expired"), None);
+    assert_eq!(shown("waiting").as_deref(), Some("private words"));
+
+    let reopened = RequestStore::open(dir.path()).view();
+    on_disk();
+    for entry in reopened["requests"].as_array().unwrap() {
+        assert_eq!(entry["draft"], Value::Null);
+        assert_eq!(entry["alwaysAsks"], "mass_messaging");
+        assert!(entry.get("draftTruncated").is_none());
+    }
+}
+
+#[test]
+fn a_draft_is_dropped_even_when_the_ledger_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    std::fs::create_dir(dir.path().join("crew-requests.json")).unwrap();
+    store.record_delivery(drafted("one", "private words"), || true);
+    assert_eq!(store.view()["requests"][0]["draft"], "private words");
+    store.answer("one", Some("once".into()), None, false).unwrap_err();
+    assert_eq!(store.view()["requests"][0]["draft"], Value::Null);
+}
+
+#[test]
+fn pending_drafts_share_one_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RequestStore::open(dir.path());
+    // Each takes 8002 bytes as JSON, so eight fit into 64 KiB.
+    let text = "a ".repeat(4000);
+    for i in 0..10 { store.insert(drafted(&format!("r{i}"), &text)).unwrap(); }
+    let count = |store: &RequestStore| {
+        store.view()["requests"].as_array().unwrap().iter().filter(|r| r["draft"].is_string()).count()
+    };
+    assert_eq!(store.view()["requests"].as_array().unwrap().len(), 10);
+    assert_eq!(count(&store), 8);
+    store.answer("r0", None, None, false).unwrap();
+    assert_eq!(count(&store), 7);
+    store.insert(drafted("later", &text)).unwrap();
+    assert_eq!(count(&store), 8);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_ledger_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("crew-requests.json");
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    RequestStore::open(dir.path()).insert(request()).unwrap();
+    assert_eq!(mode(), 0o600);
+    // A ledger an earlier build left readable is closed on open.
+    std::fs::write(&path, br#"{"version":1,"requests":[]}"#).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _store = RequestStore::open(dir.path());
+    assert_eq!(mode(), 0o600);
+}
+
+#[test]
+fn entries_of_older_hosts_still_load() {
+    let entry = request();
+    let mut old = serde_json::to_value(&entry).unwrap();
+    assert!(old.get("draft").is_none());
+    assert_eq!(old.as_object_mut().unwrap().remove("alwaysAsks"), Some(Value::Null));
+    let loaded: ApprovalRequest = serde_json::from_value(old).unwrap();
+    assert_eq!(loaded, entry);
 }

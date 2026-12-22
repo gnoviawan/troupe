@@ -35,12 +35,28 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
         | "crew_request_edit"
         | "crew_rule_from_request"
         | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
+        // Turning a rule off, or deleting it, only makes approval stricter.
+        "crew_rule_set_enabled" if request.payload["enabled"].as_bool() == Some(true) => {
+            approve_capability_refusal(&request.id, env)
+        }
         _ => None,
     }
 }
 
+/// The principal whose approve capability counts. A signed socket that also
+/// proved host-local is the host's own app, which always may approve,
+/// whatever its registry row says.
+pub(in crate::web::ws) fn approving_principal(
+    env: &HandlerEnv,
+) -> Option<crate::web::auth::principal::DevicePrincipal> {
+    if env.browser_principal.get().is_some_and(|name| name == "host-local") {
+        return None;
+    }
+    env.principal.get().cloned()
+}
+
 pub(in crate::web::ws) fn approve_capability_refusal(id: &str, env: &HandlerEnv) -> Option<WsReply> {
-    let principal = env.principal.get()?.clone();
+    let principal = approving_principal(env)?;
     // Host-local and legacy principals keep the write check they already passed.
     principal.signed_device()?;
     let Some(auth) = env.remote_auth() else {
@@ -422,7 +438,10 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "steer_prompt" => handle_steer_prompt(id, &req.payload, acp, relay).await,
         "stop_subagent" => handle_stop_subagent(id, &req.payload, acp).await,
         "subagent_settings_get" => handle_subagent_settings_get(id),
-        "subagent_settings_set" => handle_subagent_settings_set(id, &req.payload),
+        "subagent_settings_set" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_subagent_settings_set(id, &req.payload, refusal)
+        }
         // Crew: the host-owned record of members and groups (`crate::crew`).
         "crew_requests" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
@@ -445,8 +464,41 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_routines" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_runs" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_save" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_approve" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_set_enabled" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_seen" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_run_now" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_cancel_run" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_delete" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_ask" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
         "crew_list" => handle_crew_list(id),
-        "crew_member_upsert" => handle_crew_member_upsert(id, &req.payload, acp).await,
+        "crew_member_upsert" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_crew_member_upsert(id, &req.payload, acp, refusal).await
+        }
         "crew_member_memory" => {
             handle_crew_member_memory(id, &req.type_, &req.payload)
         }
