@@ -13,6 +13,8 @@
  * - `matrix subagent` announces two running subagents (`subagent_update`, the
  *   subagent panel); the first offers a stop. A `session/cancel` for a child
  *   ends it as cancelled, and the turn ends once no child runs.
+ * - `matrix subagent-detail` announces three subagents for the subagent detail: one running
+ *   (it offers a stop), one done and one failed with its error.
  * - `matrix tools` runs one call of each card shape (a file read, an edit
  *   with its diff, a command with output, a terminal, a failed call), then
  *   replies `TOOLS_REPLY`.
@@ -73,6 +75,7 @@ export const MATRIX_PROMPTS = {
   hold: 'matrix hold',
   question: 'matrix question',
   subagent: 'matrix subagent',
+  subagentDetail: 'matrix subagent-detail',
   tools: 'matrix tools',
   error: 'matrix error',
   form: 'matrix form',
@@ -113,6 +116,16 @@ export const SUBAGENTS = [
   { id: 'child-explore', title: 'Explore the router', stoppable: true },
   { id: 'child-tests', title: 'Write the router tests', stoppable: false }
 ]
+/** The subagent detail's three states: running (stoppable), done, and failed with its error. */
+export const DETAIL_SUBAGENTS = {
+  running: { id: 'child-detail-run', title: 'Port composer fold to Rune' },
+  done: { id: 'child-detail-done', title: 'Find dead picker code' },
+  failed: {
+    id: 'child-detail-failed',
+    title: 'Draft handoff doc',
+    error: 'the agent process exited before finishing'
+  }
+}
 const SUBAGENT_RUN_MS = 60_000
 const HOLD_MS = 25_000
 
@@ -265,6 +278,35 @@ async function subagent(sessionId: string): Promise<void> {
   for (const child of SUBAGENTS) {
     if (!running.delete(child.id)) continue
     subagentUpdate(sessionId, child.id, {
+      capabilities: { cancel: null },
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+  }
+}
+
+async function subagentDetail(sessionId: string): Promise<void> {
+  const { running: run, done, failed } = DETAIL_SUBAGENTS
+  for (const child of [run, done, failed]) {
+    subagentUpdate(sessionId, child.id, {
+      title: child.title,
+      capabilities: child === run ? { cancel: {} } : {},
+      state: { state: 'running' }
+    })
+  }
+  running.add(run.id)
+  subagentUpdate(sessionId, done.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 21700 } }
+  })
+  subagentUpdate(sessionId, failed.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'error', error: { message: failed.error } }
+  })
+  say(sessionId, 'One subagent is still working on the composer.')
+  const until = Date.now() + SUBAGENT_RUN_MS
+  while (!cancelled && running.has(run.id) && Date.now() < until) await sleep(100)
+  if (running.delete(run.id)) {
+    subagentUpdate(sessionId, run.id, {
       capabilities: { cancel: null },
       state: { state: 'idle', stopReason: 'end_turn' }
     })
@@ -570,6 +612,7 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.hold]: hold,
   [MATRIX_PROMPTS.question]: question,
   [MATRIX_PROMPTS.subagent]: subagent,
+  [MATRIX_PROMPTS.subagentDetail]: subagentDetail,
   [MATRIX_PROMPTS.tools]: tools,
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,

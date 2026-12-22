@@ -283,7 +283,15 @@ export function MobileSheetContent({
             className="relative h-[5px] w-9 rounded-full bg-muted shadow-control after:absolute after:-inset-x-4 after:-inset-y-[19.5px] after:content-[''] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover"
           />
         </div>
-        <div className="grid h-11 shrink-0 grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center px-2">
+        <div
+          className={cn(
+            'grid h-11 shrink-0 items-center px-2',
+            // A root view has no Back: its title gets the whole width.
+            nav && depth > 0
+              ? 'grid-cols-[2.75rem_minmax(0,1fr)_2.75rem]'
+              : 'grid-cols-[minmax(0,1fr)]'
+          )}
+        >
           {nav && depth > 0 ? (
             <button
               ref={backRef}
@@ -294,9 +302,7 @@ export function MobileSheetContent({
             >
               <ArrowLeft size={18} aria-hidden="true" />
             </button>
-          ) : (
-            <span aria-hidden="true" />
-          )}
+          ) : null}
           <SheetTitle className="grid grid-cols-[minmax(0,1fr)] text-center text-base font-medium leading-6">
             <AnimatePresence initial={false}>
               <TitleText key={key}>{title}</TitleText>

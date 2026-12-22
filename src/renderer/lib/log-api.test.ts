@@ -13,7 +13,7 @@ vi.mock('./web-server-api', () => ({
 }))
 
 import { invoke } from '@tauri-apps/api/core'
-import { installGlobalErrorForwarding, logFrontendError } from './log-api'
+import { installGlobalErrorForwarding, logFrontendError, parseStackFrames } from './log-api'
 import { isTauriContext } from './tauri-runtime'
 import { webServerLog } from './web-server-api'
 
@@ -37,7 +37,9 @@ describe('logFrontendError', () => {
       message: 'boom',
       source: 'renderer',
       stack: null,
-      componentStack: null
+      componentStack: null,
+      errorType: null,
+      frames: null
     })
     expect(mockFrontendError).not.toHaveBeenCalled()
   })
@@ -57,7 +59,9 @@ describe('logFrontendError', () => {
       message: 'render failed',
       source: 'ErrorBoundary:Terminal',
       stack: 'Error: render failed\n  at X',
-      componentStack: '\n  in Pane'
+      componentStack: '\n  in Pane',
+      errorType: null,
+      frames: null
     })
   })
 
@@ -104,6 +108,77 @@ describe('logFrontendError', () => {
     mockIsTauriContext.mockReturnValue(false)
     mockFrontendError.mockRejectedValue(new Error('network down'))
     await expect(logFrontendError({ message: 'x' })).resolves.toBeUndefined()
+  })
+})
+
+describe('parseStackFrames', () => {
+  it('reads Chromium frames with and without a function name', () => {
+    const stack = [
+      'TypeError: x is undefined',
+      '    at onClick (http://127.0.0.1:5173/assets/index-abc.js:12:34)',
+      '    at http://127.0.0.1:5173/assets/vendor-def.js:5:6',
+      '    at async Promise.all (index 0)'
+    ].join('\n')
+
+    expect(parseStackFrames(stack)).toEqual([
+      {
+        function: 'onClick',
+        filename: 'http://127.0.0.1:5173/assets/index-abc.js',
+        lineno: 12,
+        colno: 34
+      },
+      { filename: 'http://127.0.0.1:5173/assets/vendor-def.js', lineno: 5, colno: 6 }
+    ])
+  })
+
+  it('reads WebKit and Firefox frames', () => {
+    const stack =
+      'onClick@tauri://localhost/assets/index-abc.js:7:8\n@tauri://localhost/assets/index-abc.js:9:10'
+
+    expect(parseStackFrames(stack)).toEqual([
+      {
+        function: 'onClick',
+        filename: 'tauri://localhost/assets/index-abc.js',
+        lineno: 7,
+        colno: 8
+      },
+      { filename: 'tauri://localhost/assets/index-abc.js', lineno: 9, colno: 10 }
+    ])
+  })
+
+  it('never reads a line of the message as a frame', () => {
+    const message =
+      'chat "secret plan" for al@devbox:22:5\nplan@http://h/v.js:1:2\n  at x (http://h/y.js:3:4)'
+    const frame = '    at onClick (http://h/assets/a.js:12:34)'
+
+    expect(parseStackFrames(`Error: ${message}\n${frame}`, message)).toEqual([
+      { function: 'onClick', filename: 'http://h/assets/a.js', lineno: 12, colno: 34 }
+    ])
+    expect(parseStackFrames('Error: chat "secret plan" for al@devbox:22:5')).toBeUndefined()
+  })
+
+  it('keeps a first frame whose function has the same name as the message', () => {
+    expect(parseStackFrames('boom@tauri://localhost/a.js:7:8', 'boom')).toEqual([
+      { function: 'boom', filename: 'tauri://localhost/a.js', lineno: 7, colno: 8 }
+    ])
+  })
+
+  it('drops the async marker from an anonymous Chromium frame', () => {
+    expect(parseStackFrames('Error: x\n    at async http://h/v.js:5:6')).toEqual([
+      { filename: 'http://h/v.js', lineno: 5, colno: 6 }
+    ])
+  })
+
+  it('skips a line too long to be a frame', () => {
+    const frame = '    at f (http://h/a.js:1:2)'
+    expect(parseStackFrames(`${'@http://h/'.repeat(1000)}:1:2\n${frame}`)).toEqual([
+      { function: 'f', filename: 'http://h/a.js', lineno: 1, colno: 2 }
+    ])
+  })
+
+  it('returns nothing for a stack with no frames', () => {
+    expect(parseStackFrames('Error: boom')).toBeUndefined()
+    expect(parseStackFrames(undefined)).toBeUndefined()
   })
 })
 
@@ -154,6 +229,29 @@ describe('installGlobalErrorForwarding', () => {
     expect(mockInvoke).toHaveBeenCalledWith(
       'log_frontend_error',
       expect.objectContaining({ source: 'unhandledrejection', message: 'rejected' })
+    )
+  })
+
+  it('web: forwards a thrown error with its type and stack frames', () => {
+    mockIsTauriContext.mockReturnValue(false)
+    const error = new TypeError('x is undefined')
+    error.stack =
+      'TypeError: x is undefined\n    at onClick (http://127.0.0.1:5173/assets/index-abc.js:12:34)'
+    errorHandler({ error, message: error.message })
+
+    expect(mockFrontendError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'window.onerror',
+        errorType: 'TypeError',
+        frames: [
+          {
+            function: 'onClick',
+            filename: 'http://127.0.0.1:5173/assets/index-abc.js',
+            lineno: 12,
+            colno: 34
+          }
+        ]
+      })
     )
   })
 

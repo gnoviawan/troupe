@@ -29,6 +29,7 @@ pub mod crew_face;
 pub mod crew_requests;
 pub mod crew_routine_when;
 pub mod crew_routines;
+pub mod crew_rules;
 pub mod device_changes;
 pub mod device_groups;
 pub mod device_trust;

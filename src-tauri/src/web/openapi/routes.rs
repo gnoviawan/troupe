@@ -38,6 +38,7 @@ use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
+use crate::telemetry::{ConsentChange, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
 use crate::web::automation_api as automation;
@@ -141,6 +142,7 @@ pub static ROUTES: &[ApiRoute] = &[
     // Host
     ApiRoute::post("/api/auth/session/challenge", Tag::Host, "Create a stateless HMAC-authenticated HTTP challenge (30 second lifetime; consumed after valid device signature)").bare::<crate::web::auth::session::ChallengeReply>().errors(&[("401", "Authentication unavailable"), ("403", "Remote policy Off"), ("405", "POST required")]),
     ApiRoute::post("/api/auth/session", Tag::Host, "Exchange signed device proof for a memory-only five-minute session; live approval is required").json::<crate::web::auth::session::SessionRequest>().bare::<crate::web::auth::session::SessionReply>().errors(&[("401", "Invalid, replayed or expired proof; device pending, rejected or revoked"), ("403", "Remote policy Off"), ("405", "POST required")]),
+    ApiRoute::post("/api/push/answer", Tag::Host, "Answer a permission from a push action with its signed single-use token").json::<crate::web::push::answer_api::AnswerRequest>().bare::<crate::web::push::answer_api::AnswerResponse>().error_schema::<crate::web::push::answer_api::AnswerResponse>().errors(&[("400", "Malformed request, unsupported action, or an option outside the original request"), ("401", "Invalid, expired or replayed answer token"), ("403", "Device is not approved, is revoked, may not approve, or this host or its administrator policy forbids remote writes"), ("404", "No outstanding permission for the token"), ("409", "Permission already answered; returned as a non-error success body"), ("503", "Remote device management or the permission rendezvous is unavailable")]),
     ApiRoute::get("/health", Tag::Host, "Liveness and host capabilities").bare::<HealthBody>(),
     ApiRoute::get("/openapi.json", Tag::Host, "This OpenAPI description")
         .bare::<serde_json::Map<String, serde_json::Value>>()
@@ -161,6 +163,13 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::get("/host/release-notes/{version}", Tag::Host, "GitHub release notes for one app version")
         .ipc::<Option<ReleaseNotes>>()
         .describe("Best-effort: `data` is null when the release is missing or GitHub cannot be reached."),
+    ApiRoute::get("/api/telemetry", Tag::Host, "Telemetry consent of this host")
+        .ipc::<TelemetryView>()
+        .describe("`disabled_by` is `env` (`DO_NOT_TRACK` or `TROUPE_TELEMETRY=off`), `ci` (a CI environment) or `config` (`telemetry.enabled: false` in `server-config.json`) when an off switch overrides every choice."),
+    ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
+        .json::<ConsentChange>()
+        .ipc::<TelemetryView>()
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. Turning usage off sends one final `telemetry_opted_out` event."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")

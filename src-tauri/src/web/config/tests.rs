@@ -1667,6 +1667,7 @@ fn config_file_fixture() -> server_config_file::ServerConfigFile {
         allow_remote_writes: true,
         update_channel: None,
         update_interval_secs: 21600,
+        telemetry: None,
     }
 }
 

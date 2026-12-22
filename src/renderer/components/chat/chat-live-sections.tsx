@@ -7,14 +7,13 @@ import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import { isPlanToolCall } from '@/lib/plan-session'
 import { type AcpState, type ChatMessage, useAcpStore } from '@/stores/acp-store'
 import { ChatMessageList } from './ChatMessageList'
-import { ChatStatusChips } from './ChatStatusChips'
 import { buildTimeline, consolidateThoughtGroups, spliceReloadMarker } from './chat-timeline'
 import { SubagentSurfaceProvider } from './SubagentSurface'
 
 /*
  * The parts of a chat that read its transcript (messages, tool calls, switch
  * markers). Each subscribes on its own, so a stream flush re-renders the
- * message list, the status rail and the subagent surface, and never the whole
+ * message list and the subagent surface, and never the whole
  * AgentChatPanel with its composer. Every selector is visibility-gated: a
  * hidden chat's flushes cost these nothing until its tab shows again.
  */
@@ -173,14 +172,6 @@ export function ChatTimelineView({
       onRetry
     ]
   )
-}
-
-type StatusChipsProps = Omit<React.ComponentProps<typeof ChatStatusChips>, 'toolCalls' | 'messages'>
-
-/** The status rail (subagents, background commands, changes) fed from the live transcript. */
-export function LiveChatStatusChips(props: StatusChipsProps): React.JSX.Element | null {
-  const { messages, toolCalls } = useLiveTranscript(props.sessionId, props.isVisible ?? true)
-  return <ChatStatusChips {...props} toolCalls={toolCalls} messages={messages} />
 }
 
 type SubagentSurfaceProps = Omit<

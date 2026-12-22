@@ -8,7 +8,6 @@ import {
 import { CODEX_CLI_SIGNED_OUT_MESSAGE } from '@/lib/agents/codex-cli-auth'
 import { commandToken, conversationToken, fileToken } from '@/lib/skill-tokens'
 import { mockAcpSession } from '@/lib/test-utils/acp'
-import { endedState, subagentToolCall } from '@/lib/test-utils/subagent'
 import type { AcpSession } from '@/stores/acp-store'
 import { useConsentCardHost } from '@/stores/browser-consent-card-store'
 import { useBrowserControlStore } from '@/stores/browser-control-store'
@@ -50,8 +49,6 @@ const {
   transportReconnectingRef,
   resyncingSessionsRef,
   promptCommandStatesRef,
-  changedFilesArgsRef,
-  changedFilePathsRef,
   discoveredContextRef,
   messagesRef,
   toolCallsRef,
@@ -69,7 +66,6 @@ const {
   planPanelPropsRef,
   askQuestionPropsRef,
   elicitationPropsRef,
-  openGitSheetRef,
   permissionPromptPropsRef
 } = vi.hoisted(() => ({
   mockOpen: vi.fn(),
@@ -146,10 +142,6 @@ const {
   transportReconnectingRef: { current: false },
   resyncingSessionsRef: { current: {} as Record<string, true> },
   promptCommandStatesRef: { current: {} as Record<string, unknown> },
-  changedFilesArgsRef: {
-    current: [] as Array<{ cwd: string; toolCalls: unknown[]; turnActive: boolean }>
-  },
-  changedFilePathsRef: { current: [] as string[] },
   discoveredContextRef: {
     current: {} as Record<string, { agentId: string; cwd: string; projectId: string }>
   },
@@ -203,7 +195,6 @@ const {
   },
   askQuestionPropsRef: { current: [] as Array<{ autoFocusFirstOption?: boolean }> },
   elicitationPropsRef: { current: [] as Array<{ autoFocusHeading?: boolean }> },
-  openGitSheetRef: { current: vi.fn() },
   // The props the morph branch hands PermissionPrompt.
   permissionPromptPropsRef: {
     current: [] as Array<{ isVisible?: boolean; embedded?: boolean }>
@@ -369,11 +360,6 @@ vi.mock('@/hooks/use-osk-viewport', () => ({
 vi.mock('@/hooks/use-mobile-web-shell', () => ({
   useMobileWebShell: () => mobileRef.current
 }))
-vi.mock('@/stores/git-sheet-store', () => ({
-  useGitSheetStore: (
-    sel: (s: { openGitSheet: (cwd?: string, opener?: HTMLElement | null) => void }) => unknown
-  ) => sel({ openGitSheet: (cwd, opener) => openGitSheetRef.current(cwd, opener) })
-}))
 
 // Child components pull in heavy chat rendering; the states under test render
 // before any of them mount.
@@ -388,21 +374,6 @@ vi.mock('./ChatErrorNotice', () => ({
   }) => {
     errorNoticePropsRef.current = props
     return null
-  }
-}))
-// The status pill renders for real; only its changed-files read is stubbed
-// (no git), listing `changedFilePathsRef` as modified files.
-vi.mock('./use-chat-changed-files', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./use-chat-changed-files')>()),
-  useChatChangedFiles: (cwd: string, toolCalls: unknown[], turnActive: boolean) => {
-    changedFilesArgsRef.current.push({ cwd, toolCalls, turnActive })
-    const files = changedFilePathsRef.current.map((path) => ({
-      path,
-      status: 'modified' as const,
-      added: 1,
-      removed: 0
-    }))
-    return { files, rowBase: cwd, source: 'git', totalAdded: files.length, totalRemoved: 0 }
   }
 }))
 vi.mock('./claude-account/ClaudeLimitNotice', () => ({
@@ -1372,38 +1343,6 @@ describe('AgentChatPanel OSK + reconnect overlay (Story 5.3)', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Host offline')
     })
 
-    it('hides the subagent pill while the reconnect overlay holds the top-right corner', () => {
-      seedLiveSession('s1')
-      toolCallsRef.current = {
-        s1: [
-          subagentToolCall(
-            { role: 'general-purpose', state: endedState('completed') },
-            { toolCallId: 'a1', status: 'completed' }
-          )
-        ] as unknown as Array<{ id: string; kind: string }>
-      }
-      try {
-        const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
-        const chip = screen.getByRole('button', { name: /^Subagents:/ })
-        // The chips' live region sits just before the row and follows whether
-        // the chips are shown.
-        const liveRegion = chip.closest('[role="group"]')?.previousElementSibling
-        expect(liveRegion).toHaveTextContent('Subagents: 1 done')
-
-        transportReconnectingRef.current = true
-        rerender(<AgentChatPanel sessionId="s1" isVisible />)
-        advanceTimers(RECONNECT_GRACE_MS)
-        expect(screen.getByText(/Reconnecting/)).toBeInTheDocument()
-        expect(liveRegion).toBeEmptyDOMElement()
-
-        transportReconnectingRef.current = false
-        rerender(<AgentChatPanel sessionId="s1" isVisible />)
-        expect(liveRegion).toHaveTextContent('Subagents: 1 done')
-      } finally {
-        toolCallsRef.current = {}
-      }
-    })
-
     it('the reconnect overlay container is pointer-events-none (non-blocking, AC3)', () => {
       seedLiveSession('s1')
       transportReconnectingRef.current = true
@@ -1707,46 +1646,6 @@ describe('AgentChatPanel failed-launch retry (story 5)', () => {
     props?.onRetry?.()
     await waitFor(() => expect(mockRetryCrashed).toHaveBeenCalledWith('s1'))
     expect(mockSendPromptBlocks).not.toHaveBeenCalled()
-  })
-})
-
-describe('AgentChatPanel changed files', () => {
-  beforeEach(() => {
-    changedFilesArgsRef.current = []
-    // Earlier tests (e.g. the seamless-resume ones) can leave `s1` marked as
-    // opening/restoring; a restoring chat renders the preload instead of the
-    // status chips, so the changed-files read never runs.
-    openingRef.current = {}
-    restoringRef.current = {}
-    launchingRef.current = {}
-    toolCallsRef.current = {}
-  })
-
-  it('reads the changed files of the session cwd and tool calls', () => {
-    sessionRef.current = mockAcpSession({ id: 's1', cwd: '/w' })
-    toolCallsRef.current = { s1: [{ id: 'tc1', kind: 'edit' }] }
-    try {
-      render(<AgentChatPanel sessionId="s1" isVisible />)
-      expect(changedFilesArgsRef.current.at(-1)).toEqual({
-        cwd: '/w',
-        toolCalls: [{ id: 'tc1', kind: 'edit' }],
-        turnActive: false
-      })
-    } finally {
-      toolCallsRef.current = {}
-    }
-  })
-
-  it('passes the agent turn state so a finished turn refreshes git changes', () => {
-    sessionRef.current = mockAcpSession({ id: 's1', cwd: '/w', activeTurn: true })
-    render(<AgentChatPanel sessionId="s1" isVisible />)
-    expect(changedFilesArgsRef.current.at(-1)).toMatchObject({ turnActive: true })
-  })
-
-  it('still reads changed files for a closed session', () => {
-    sessionRef.current = mockAcpSession({ id: 's2', cwd: '/w', status: 'closed' })
-    render(<AgentChatPanel sessionId="s2" isVisible />)
-    expect(changedFilesArgsRef.current.at(-1)).toMatchObject({ cwd: '/w' })
   })
 })
 
@@ -2098,26 +1997,6 @@ describe('AgentChatPanel hidden-panel render gate (multi-project perf)', () => {
     const lastArgs = timelineArgsRef.current[timelineArgsRef.current.length - 1]
     expect(lastArgs?.messages).toHaveLength(3)
     expect(lastArgs?.messages[2]).toMatchObject({ id: 'm3' })
-  })
-
-  it('tool calls recorded while hidden reach the changed files after restore', () => {
-    seedLiveSession('s1')
-    messagesRef.current = [{ id: 'm1', role: 'user', blocks: [] }]
-    const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
-
-    // An edit tool call lands while the panel is hidden.
-    toolCallsRef.current = {
-      s1: [{ id: 'tc1', kind: 'edit', cwd: '/w' }]
-    }
-    rerender(<AgentChatPanel sessionId="s1" isVisible={false} />)
-    // Hidden render: gate holds the OLD (empty) tool-call snapshot.
-    expect(changedFilesArgsRef.current.at(-1)?.toolCalls).toHaveLength(0)
-
-    // Restore: the new tool-call array flows to the changed files.
-    rerender(<AgentChatPanel sessionId="s1" isVisible />)
-    expect(changedFilesArgsRef.current.at(-1)?.toolCalls).toEqual([
-      { id: 'tc1', kind: 'edit', cwd: '/w' }
-    ])
   })
 
   it('forwards isVisible to ChatInputBar (composer shares the render gate)', () => {
@@ -2745,11 +2624,9 @@ describe('AgentChatPanel mobile dock wiring', () => {
     pendingElicitationsRef.current = {}
     plansRef.current = {}
     planPanelPropsRef.current = []
-    changedFilePathsRef.current = []
     askQuestionPropsRef.current = []
     elicitationPropsRef.current = []
     chatInputBarPropsRef.current = []
-    openGitSheetRef.current = vi.fn()
   })
 
   afterEach(() => {
@@ -2760,86 +2637,34 @@ describe('AgentChatPanel mobile dock wiring', () => {
     oskRef.current = { isOskOpen: false, keyboardHeight: 0, height: 0, offsetTop: 0 }
   })
 
-  describe('plan bar and Git action', () => {
-    it('starts the plan collapsed and wires the changed-files Git action to the chat cwd', () => {
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
+  describe('plan bar', () => {
+    it('starts the plan collapsed on the phone', () => {
       render(<AgentChatPanel sessionId="s1" isVisible />)
 
       expect(lastPlan()).toMatchObject({ defaultCollapsed: true, forceCollapsed: false })
-      const pill = screen.getByRole('button', { name: /^Changes:/ })
-      fireEvent.click(pill)
-      fireEvent.click(screen.getByRole('button', { name: 'Open in Git' }))
-      // The chip is the opener, so the Git sheet returns focus to it.
-      expect(openGitSheetRef.current).toHaveBeenCalledTimes(1)
-      expect(openGitSheetRef.current).toHaveBeenCalledWith('/repo/.worktrees/a', pill)
     })
 
     it('keeps the baseline props on the desktop shell', () => {
       mobileRef.current = false
       oskRef.current = OSK_OPEN
       seedPermission()
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
       render(<AgentChatPanel sessionId="s1" isVisible />)
 
       expect(lastPlan()).toMatchObject({ defaultCollapsed: false, forceCollapsed: false })
-      fireEvent.click(screen.getByRole('button', { name: /^Changes:/ }))
-      expect(screen.getByRole('dialog', { name: 'Changed files' })).toBeInTheDocument()
-      // Desktop: Open in Git opens the Changes tab, not the Git sheet.
-      fireEvent.click(screen.getByRole('button', { name: 'Open in Git' }))
-      expect(openGitSheetRef.current).not.toHaveBeenCalled()
     })
   })
 
-  describe('status rail placement', () => {
-    const rail = () => screen.getByRole('group', { name: 'Session status' })
+  describe('no status rail', () => {
+    it.each([
+      ['desktop', false],
+      ['phone', true]
+    ])('mounts no rail and no rail gutter on the %s shell', (_name, mobile) => {
+      mobileRef.current = mobile
+      const { container } = render(<AgentChatPanel sessionId="s1" isVisible />)
 
-    it('mounts the rail once, as a child of the chat root and outside the composer', () => {
-      mobileRef.current = false
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
-      render(<AgentChatPanel sessionId="s1" isVisible />)
-
-      expect(screen.getAllByRole('group', { name: 'Session status' })).toHaveLength(1)
-      expect(screen.getByTestId('composer-stub')).not.toContainElement(rail())
-      const root = rail().parentElement
-      expect(root).not.toBeNull()
-      expect(root?.className).toContain('@container')
-      expect(root).toContainElement(screen.getByTestId('composer-stub'))
-    })
-
-    it('sets data-status-rail on the chat root only while the rail shows', () => {
-      mobileRef.current = false
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
-      const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
-      const root = rail().parentElement
-      expect(root).toHaveAttribute('data-status-rail', 'shown')
-
-      changedFilePathsRef.current = []
-      rerender(<AgentChatPanel sessionId="s1" isVisible />)
-      expect(root).not.toHaveAttribute('data-status-rail')
-    })
-
-    it('floats the rail below the plan bar on the phone, with no gutter', () => {
-      mobileRef.current = true
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
-      render(<AgentChatPanel sessionId="s1" isVisible />)
-      const anchor = rail().parentElement
-      expect(anchor).toHaveAttribute('data-status-rail-anchor')
-      expect(anchor?.className).toContain('h-0')
-      const root = anchor?.parentElement
-      expect(root?.className).toContain('@container')
-      // No gutter: the plan bar and the list keep their full width.
-      expect(root).not.toHaveAttribute('data-status-rail')
-    })
-
-    it('hides the rail while the keyboard is open on the phone', () => {
-      mobileRef.current = true
-      changedFilePathsRef.current = ['/repo/.worktrees/a/src/a.ts']
-      const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
-      expect(rail()).toBeInTheDocument()
-
-      oskRef.current = OSK_OPEN
-      rerender(<AgentChatPanel sessionId="s1" isVisible />)
       expect(screen.queryByRole('group', { name: 'Session status' })).toBeNull()
+      expect(container.querySelector('[data-status-rail]')).toBeNull()
+      expect(container.querySelector('[data-status-rail-anchor]')).toBeNull()
     })
   })
 

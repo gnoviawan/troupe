@@ -60,6 +60,7 @@ fn test_router(
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
         state_dir: state_dir.to_path_buf(),
         web_auth_token: web_auth.map(|(token, _)| token.to_string()),

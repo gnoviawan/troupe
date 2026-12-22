@@ -23,6 +23,7 @@ function loadPushWorker(windowClients: FakeClient[] = [], preferredClient?: 'run
   const showNotification = vi.fn(async () => undefined)
   const matchAll = vi.fn(async () => windowClients)
   const openWindow = vi.fn(async () => null)
+  const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }))
   const cacheStub = {
     match: vi.fn(async (key: string) =>
       key === '/__troupe_preferred_client' && preferredClient ? new Response(preferredClient) : null
@@ -57,7 +58,7 @@ function loadPushWorker(windowClients: FakeClient[] = [], preferredClient?: 'run
       keys: vi.fn(async () => []),
       delete: vi.fn(async () => true)
     },
-    fetch: vi.fn(),
+    fetch: fetchMock,
     URL,
     Response,
     Promise,
@@ -90,10 +91,11 @@ function loadPushWorker(windowClients: FakeClient[] = [], preferredClient?: 'run
     await Promise.all(waits)
   }
 
-  const fireNotificationClick = async (data: unknown) => {
+  const fireNotificationClick = async (data: unknown, action = '') => {
     const waits: Promise<unknown>[] = []
     const close = vi.fn()
     const event = {
+      action,
       notification: { data, close },
       waitUntil: (p: Promise<unknown>) => {
         waits.push(p)
@@ -106,7 +108,7 @@ function loadPushWorker(windowClients: FakeClient[] = [], preferredClient?: 'run
     return { close }
   }
 
-  return { showNotification, matchAll, openWindow, firePush, fireNotificationClick }
+  return { showNotification, matchAll, openWindow, fetchMock, firePush, fireNotificationClick }
 }
 
 function makeClient(url: string, extra: Partial<FakeClient> = {}): FakeClient {
@@ -456,5 +458,121 @@ describe('public/sw.js Web Push handlers', () => {
       expect(worker.openWindow).toHaveBeenCalledTimes(1)
       expect(worker.openWindow).toHaveBeenCalledWith('/')
     }
+  })
+
+  it('passes validated approve/reject actions and answer token into the notification', async () => {
+    const worker = loadPushWorker()
+
+    await worker.firePush({
+      v: 1,
+      eventId: 'perm-1',
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      kind: 'permission-needed',
+      title: 'Troupe',
+      body: 'Approval needed: Run tests',
+      actions: [
+        { action: 'approve', title: 'Approve' },
+        { action: 'reject', title: 'Reject' }
+      ],
+      answerToken: 'token-1'
+    })
+
+    expect(worker.showNotification).toHaveBeenCalledWith('Troupe', {
+      body: 'Approval needed: Run tests',
+      tag: 'perm-1',
+      actions: [
+        { action: 'approve', title: 'Approve' },
+        { action: 'reject', title: 'Reject' }
+      ],
+      data: {
+        hostId: 'host-1',
+        chatId: 'chat-1',
+        url: '/?host=host-1&chat=chat-1',
+        answerToken: 'token-1'
+      }
+    })
+  })
+
+  it('keeps a Reject-only action, and drops actions that offer Approve alone', async () => {
+    const worker = loadPushWorker()
+    const push = {
+      v: 1,
+      eventId: 'perm-hidden',
+      hostId: 'host-1',
+      chatId: 'chat-1',
+      kind: 'permission-needed',
+      title: 'Troupe',
+      body: 'An agent needs you',
+      answerToken: 'token-1'
+    }
+
+    await worker.firePush({ ...push, actions: [{ action: 'reject', title: 'Reject' }] })
+    expect(worker.showNotification).toHaveBeenLastCalledWith(
+      'Troupe',
+      expect.objectContaining({
+        actions: [{ action: 'reject', title: 'Reject' }],
+        data: expect.objectContaining({ answerToken: 'token-1' })
+      })
+    )
+
+    await worker.firePush({
+      ...push,
+      eventId: 'perm-approve-only',
+      actions: [{ action: 'approve', title: 'Approve' }]
+    })
+    expect(worker.showNotification).toHaveBeenLastCalledWith(
+      'Troupe',
+      expect.not.objectContaining({ actions: expect.anything() })
+    )
+  })
+
+  it('posts a click action and shows a small confirmation without opening the chat', async () => {
+    const worker = loadPushWorker([])
+
+    await worker.fireNotificationClick(
+      {
+        hostId: 'host-1',
+        chatId: 'chat-1',
+        url: '/?host=host-1&chat=chat-1',
+        answerToken: 'token-1'
+      },
+      'approve'
+    )
+
+    expect(worker.fetchMock).toHaveBeenCalledWith('/api/push/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ answerToken: 'token-1', action: 'approve' })
+    })
+    expect(worker.showNotification).toHaveBeenCalledWith('Troupe', {
+      body: 'Permission approved',
+      data: {
+        hostId: 'host-1',
+        chatId: 'chat-1',
+        url: '/?host=host-1&chat=chat-1'
+      }
+    })
+    expect(worker.openWindow).not.toHaveBeenCalled()
+  })
+
+  it('treats an already-answered 409 as confirmation and opens the chat when the post fails', async () => {
+    const worker = loadPushWorker([])
+    worker.fetchMock.mockResolvedValueOnce({ ok: false, status: 409 })
+    await worker.fireNotificationClick({ hostId: 'host-1', answerToken: 'token-1' }, 'reject')
+    expect(worker.showNotification).toHaveBeenCalledWith('Troupe', {
+      body: 'Already answered',
+      data: { hostId: 'host-1', chatId: null, url: null }
+    })
+    expect(worker.openWindow).not.toHaveBeenCalled()
+
+    const failing = loadPushWorker([])
+    failing.fetchMock.mockResolvedValueOnce({ ok: false, status: 401 })
+    await failing.fireNotificationClick(
+      { hostId: 'host-1', chatId: 'chat-1', answerToken: 'token-1' },
+      'approve'
+    )
+    expect(failing.openWindow).toHaveBeenCalledWith('/?host=host-1&chat=chat-1')
   })
 })

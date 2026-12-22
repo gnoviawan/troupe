@@ -10,19 +10,15 @@ import { CHAT_ROW_MIN_H } from './chat-layout'
 import { CHEVRON_TRANSITION } from './chat-motion'
 import type { TimelineItem } from './chat-timeline'
 import { formatTurnDuration } from './format-turn-duration'
-import { SubagentGroup } from './SubagentGroup'
 import { useSubagentSurface } from './subagent-surface-context'
 import { ThinkingStatus } from './ThinkingStatus'
 import { layoutTurnSteps, TurnSteps, useTurnStepWindow } from './TurnSteps'
-import type { ParentTurn } from './tool-call-summary'
 import type { EnterTracker } from './use-enter-tracker'
 import { DiffStat } from './WorkRunGroup'
 
 interface TurnActivityProps {
   items: TimelineItem[]
   active: boolean
-  /** Where this turn stands; the subagents inside show running from it. */
-  parentTurn: ParentTurn
   durationMs: number | null
   attentionRequired: boolean
   hasFinalResponse: boolean
@@ -37,7 +33,6 @@ interface TurnActivityProps {
 function TurnActivityComponent({
   items,
   active,
-  parentTurn,
   durationMs,
   attentionRequired,
   hasFinalResponse,
@@ -60,17 +55,9 @@ function TurnActivityComponent({
 
   const duration = formatTurnDuration(durationMs)
   const layout = useMemo(() => layoutTurnSteps(items), [items])
-  const { summary, subagentGroups } = layout
-  // Subagents stay in the transcript when the turn folds: a closed turn
-  // shows its subagent groups, in launch order, under its header. They move
-  // there once the steps have folded away, so a group never shows twice.
-  const pinnedGroups = useMemo(() => [...new Set(subagentGroups.values())], [subagentGroups])
-  const [stepsFolded, setStepsFolded] = useState(!open)
-  useEffect(() => {
-    if (open) setStepsFolded(false)
-  }, [open])
+  const { summary } = layout
   const stepWindow = useTurnStepWindow(items[0]?.key ?? '')
-  // A Background row in the status pill shows a card of this turn.
+  // A Background row in the agents tray shows a card of this turn.
   const { sessionId } = useSubagentSurface()
   const revealNonce = useToolCallReveal(sessionId, (id) =>
     items.some((item) => item.kind === 'tool' && item.tool.toolCallId === id)
@@ -115,22 +102,14 @@ function TurnActivityComponent({
         {summary ? <DiffStat added={summary.added} removed={summary.removed} /> : null}
         {attentionRequired && !active ? <span>· needs attention</span> : null}
       </CollapsibleTrigger>
-      {!open && stepsFolded && pinnedGroups.length > 0 ? (
-        <div data-turn-subagents className="min-w-0 pl-4">
-          {pinnedGroups.map((group) => (
-            <SubagentGroup key={group.key} calls={group.calls} parentTurn={parentTurn} />
-          ))}
-        </div>
-      ) : null}
       <CollapsibleContent forceMount>
-        <CollapseExpandMotion open={open} motion="chat" onExitComplete={() => setStepsFolded(true)}>
+        <CollapseExpandMotion open={open} motion="chat">
           <div className="min-w-0 pb-1 pl-4">
             <TurnSteps
               items={items}
               layout={layout}
               stepWindow={stepWindow}
               active={active}
-              parentTurn={parentTurn}
               enter={enter}
               filePathContext={filePathContext}
             />

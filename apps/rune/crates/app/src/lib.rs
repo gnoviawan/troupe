@@ -68,7 +68,6 @@ mod canvas_web;
 #[cfg(test)]
 mod cards_tests;
 mod chat;
-mod chat_changes;
 mod chat_chips;
 mod chat_diagrams;
 mod chat_clips;
@@ -77,9 +76,8 @@ mod pending_prompts;
 mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
-mod chat_changes_seen;
-#[cfg(test)]
-mod chat_changes_seen_tests;
+mod chat_selection;
+mod chat_agents_tray;
 mod chat_images;
 mod chat_lifecycle;
 #[cfg(test)]
@@ -105,7 +103,6 @@ mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
 mod shell_frame;
-mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
@@ -187,6 +184,8 @@ mod crew_approvals_tests;
 mod crew_members_tests;
 #[cfg(test)]
 mod crew_code_rail_tests;
+#[cfg(test)]
+mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
 #[cfg(test)]
@@ -538,6 +537,8 @@ mod ssh_hosts_view;
 mod ssh_keys;
 mod ssh_keys_view;
 mod ssh_view;
+#[cfg(test)]
+mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
 mod subagent_panel_view;
@@ -1261,7 +1262,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let (tables_changed, next_changes) = state.chat_changes_tick();
+    let (tables_changed, _) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
@@ -1326,6 +1327,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_routines_tick();
     changed |= state.crew_approvals_tick(now, tx);
+    state.crew_approval_settings_tick();
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1349,7 +1351,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_draft_sync(),
         state.next_auto_save(),
         next_git,
-        next_changes,
         next_explorer,
         next_fs,
         next_github,
@@ -1436,6 +1437,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
             ("crew-stopped", crew::stopped_scene),
+            ("crew-settings-approvals", crew::approval_settings_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),

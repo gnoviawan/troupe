@@ -88,6 +88,7 @@ pub mod project_icon_api;
 pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
+pub mod telemetry_api;
 #[cfg(test)]
 mod release_notes_api_tests;
 pub mod projects_api;
@@ -615,7 +616,7 @@ pub async fn serve_router(
         )
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
     let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
-    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr, cfg.allowed_origins.clone());
     ws_relay.set_push_state_dir(route_dir.clone());
     let push_dispatcher = push::lifecycle::PushDispatcherLease::start(&route_dir);
     let connect_daemon = crate::remote::connect_relay::ConnectDaemonLease::start(

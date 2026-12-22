@@ -48,7 +48,8 @@ pub struct CardUi {
     pub rule_command: Option<(String, String)>,
     /// Requests that resolved while this client watched, newest last.
     pub results: Vec<Shown>,
-    /// This link asked what the host supports (after its first ledger frame).
+    /// This link asked what the host supports: after its first ledger frame, or when
+    /// Settings → Approvals opened before one.
     pub probed: bool,
 }
 
@@ -102,13 +103,14 @@ impl State {
         });
     }
 
-    /// Ask what this host supports when a link's first ledger frame arrives, and again on a
-    /// later frame if reading the rules failed. A host without the ledger is never asked, and
-    /// the boot reads keep their call numbers.
-    fn crew_approvals_probe(&mut self) {
+    /// Ask what this host supports when a link's first ledger frame arrives or Settings →
+    /// Approvals opens, and again later only if a read failed. Both get the one answer. The
+    /// boot reads keep their call numbers.
+    pub(crate) fn crew_approvals_probe(&mut self) {
         if std::mem::replace(&mut self.crew_ui.approval.probed, true) {
             return;
         }
+        log::info!("[crew.approvals] reading the rules and the always-asks list");
         self.raw_call("crew_always_asks", json!({}), Pending::Crew(Call::Approval(ApprovalCall::AlwaysAsks)));
         self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
     }
@@ -137,8 +139,6 @@ impl State {
                 if ui.expanded.as_ref().is_some_and(|id| !waits(id)) {
                     ui.expanded = None;
                 }
-                // A rule allowed something: read the rules so its line can name the rule.
-                let auto = resolved.iter().any(|r| r.auto);
                 for r in resolved {
                     ui.results.retain(|x| x.id != r.id);
                     ui.results.push(Shown {
@@ -151,9 +151,6 @@ impl State {
                 }
                 self.crew_results_watch_queued();
                 self.crew_results_note_failures();
-                if auto && self.crew_ui.approvals.rules == Support::Yes {
-                    self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
-                }
             }
             Err(e) => {
                 log::warn!("[crew.approvals] the requests frame has no ledger ({e}); hiding approvals");
@@ -465,6 +462,11 @@ impl State {
     }
 
     pub(crate) fn crew_approval_reply(&mut self, call: ApprovalCall, result: Result<Option<Value>, WsError>) {
+        match &call {
+            ApprovalCall::AlwaysAsks => self.crew_always_asks_read(&result),
+            ApprovalCall::Rules => self.crew_rules_read(&result),
+            _ => {}
+        }
         let a = &mut self.crew_ui.approvals;
         match call {
             ApprovalCall::AlwaysAsks => match result {
@@ -473,14 +475,11 @@ impl State {
                 Err(e) => log::info!("[crew.approvals] no always-asks list: {}", e.code),
             },
             ApprovalCall::Rules => match result {
-                Ok(v) => {
+                Ok(_) => {
                     a.rules = Support::Yes;
                     // The four mutations ship together on the host (B9).
                     if a.edit == Support::Unknown {
                         a.edit = Support::Yes;
-                    }
-                    if let Some(v) = v {
-                        a.note_rules(&v);
                     }
                 }
                 Err(e) if e.code == CLOSED => {}
@@ -508,7 +507,7 @@ impl State {
                         self.crew_ui.approval.rule_command = None;
                         self.crew_ui.approval.rule_on.remove(&id);
                         if let Some(v) = v {
-                            self.crew_ui.approvals.note_rules(&v);
+                            self.crew_rules_learned(&v);
                         }
                     }
                     Err(e) => {

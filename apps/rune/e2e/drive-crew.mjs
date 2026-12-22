@@ -656,6 +656,20 @@ async function run() {
     return await snap('member-rehired')
   })
 
+  await step('open Settings → Approvals and come back', async () => {
+    await clickKey('crew-settings')
+    await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
+    // This host has no rules yet; its five fixed categories come from the server.
+    await poll('the empty rules line', { key: 'crew-rules-empty' }, 15_000)
+    await poll('the last always-asks category', { key: 'crew-always-unassigned_app' }, 15_000)
+    await poll('this computer under Who can approve', { key: 'crew-approver-host' }, 10_000)
+    const shot = await snapSettled('settings-approvals')
+    await clickKey('crew-settings-back')
+    await poll('Ana in the rail again', { key: 'crew-member-ana-2' }, 10_000)
+    await waitForComposerReady()
+    return shot
+  })
+
   await step('resize to a 390×844 phone window and show the member list drawer', async () => {
     await resizeWindow(390, 844)
     // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
@@ -675,6 +689,23 @@ async function run() {
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await waitForComposerReady()
     return await snapSettled('phone-member-chat')
+  })
+
+  await step('open Settings → Approvals at phone width', async () => {
+    await clickKey('crew-member-back')
+    await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+    await clickKey('crew-phone-tab-Crew')
+    await poll('the drawer footer', { key: 'crew-settings' }, 10_000)
+    await clickKey('crew-settings')
+    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+    await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
+    await poll('the always-asks list', { key: 'crew-always-payments' }, 15_000)
+    const line = await poll('the empty rules line', { contains: 'it shows up here' }, 10_000)
+    const card = await poll('the rules card', { key: 'crew-rules-card' }, 10_000)
+    const over = line.rect[0] + line.rect[2] - (card.rect[0] + card.rect[2])
+    if (over > 0 || line.rect[3] < 40)
+      throw new Error(`the empty rules line is cut: ${JSON.stringify([line.rect, card.rect])}`)
+    return await snapSettled('phone-settings-approvals')
   })
 }
 

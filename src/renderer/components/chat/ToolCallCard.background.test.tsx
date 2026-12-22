@@ -129,4 +129,29 @@ describe('ToolCallCard background commands', () => {
     })
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   })
+
+  it('rings itself as an overlay while it is revealed, then lets go of the ring', () => {
+    seed(running)
+    renderCard()
+    expect(document.querySelector('[data-reveal-ring]')).toBeNull()
+
+    act(() => {
+      useToolCallRevealStore.getState().reveal('s1', 'toolu_bg')
+    })
+    const ring = document.querySelector('[data-reveal-ring]')
+    expect(ring).toBeInTheDocument()
+    // An overlay on the card, not a shadow: it is inside the card and ignores the pointer.
+    expect(ring).toHaveClass('absolute', 'inset-0', 'pointer-events-none', 'border-primary')
+    // Radius 12 with the primary glow of "S15" (15% alpha, 16px blur), in tokens only.
+    expect(ring).toHaveClass('rounded-xl', 'shadow-[0_0_16px_oklch(var(--primary)/0.15)]')
+    // The card stops clipping while the ring shows, so the glow reaches past its edge.
+    const card = ring?.parentElement as HTMLElement
+    expect(card).not.toHaveClass('overflow-hidden')
+    // The reveal request lapses after 2s, past the ring's 1.75s.
+    act(() => {
+      vi.advanceTimersByTime(2_100)
+    })
+    expect(document.querySelector('[data-reveal-ring]')).toBeNull()
+    expect(card).toHaveClass('overflow-hidden')
+  })
 })
