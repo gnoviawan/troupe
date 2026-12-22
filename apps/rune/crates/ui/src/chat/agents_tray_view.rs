@@ -31,7 +31,7 @@ use super::subagents::{
     Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, waiting as is_waiting, workspace_chip,
 };
 use super::{Lenses, tray_motion, turn};
-use crate::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, sans};
+use crate::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The strip's height, and the gap under it (the slot it holds in the composer stack is both).
 pub const STRIP_H: f32 = 32.0;
@@ -114,11 +114,11 @@ fn detail_line(t: &Tokens, key: &str, word: Option<(&'static str, rune::Color)>,
     let c = &t.colors;
     let mut line = row().key(format!("{key}-detail")).w_full().min_w(0.0).gap(6.0).items_center();
     if let Some((word, ink)) = word {
-        line = line.child(text(word).font(sans(13.0, 500.0, 19.5)).color(ink).single_line());
+        line = line.child(text(word).font(TEXT_XS_MEDIUM).color(ink).single_line());
     }
     if let Some(body) = text_line {
         let shown = if word.is_some() { format!("· {body}") } else { body.to_owned() };
-        let words = text(shown.clone()).key(format!("{key}-detail-{shown}")).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+        let words = text(shown.clone()).key(format!("{key}-detail-{shown}")).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0);
         line = line.child(words.transition(tray_motion::detail_line(still).transition()));
     }
     Some(line)

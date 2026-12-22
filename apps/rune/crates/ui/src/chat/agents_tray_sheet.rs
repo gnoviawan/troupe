@@ -1,7 +1,7 @@
 //! The agents tray on the phone (`AgentsSheet.tsx`; Wonder "P5 Phone Agents Sheet", "P6 Phone
 //! Stop Confirm"): the strip opens the existing bottom sheet (`MobileSheet`), titled with the
-//! count words, and the tray's sections show as grouped cards. Rows are 36-point avatars, 15-point
-//! titles and a 13-point detail line that leads with the elapsed time. Stop is a 36-point square
+//! count words, and the tray's sections show as grouped cards. Rows are 36-point avatars, a title
+//! and a detail line at the phone's text size that leads with the elapsed time. Stop is a 36-point square
 //! beside a running row that asks first ("Stop agent?").
 
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use super::background::{self, Command};
 use super::subagents::{Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, usage_parts, waiting as is_waiting, workspace_chip};
 use super::Lenses;
 use crate::overlay::dialog::{ConfirmDialog, ConfirmVariant};
-use crate::type_::{MONO_XS, sans};
+use crate::type_::{MONO_TOUCH, TEXT_TOUCH, TEXT_TOUCH_MEDIUM};
 
 /// The sheet's overlay key.
 pub const KEY: &str = "agents-sheet";
@@ -49,10 +49,10 @@ fn detail_text(t: &Tokens, key: String, word: Option<(&'static str, rune::Color)
     let c = &t.colors;
     let mut line = row().key(key).w_full().min_w(0.0).gap(4.0).items_center();
     if let Some((word, ink)) = word {
-        line = line.child(text(word).font(sans(13.0, 500.0, 18.0)).color(ink).single_line());
+        line = line.child(text(word).font(TEXT_TOUCH_MEDIUM).color(ink).single_line());
     }
     if !body.is_empty() {
-        line = line.child(text(body).font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        line = line.child(text(body).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     line
 }
@@ -89,7 +89,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     };
     let mark = status_mark(t, &format!("agents-sheet-{id}-mark"), mark_kind(r.status, waiting), Ground::Muted, spec.still);
     let well = avatar(t, true, glyph(t, state, spec.session, tool, lenses, 18.0), Some(mark));
-    let name_el = text(name.clone()).font(sans(15.0, 500.0, 22.0)).color(c.foreground).single_line().truncate();
+    let name_el = text(name.clone()).font(TEXT_TOUCH_MEDIUM).color(c.foreground).single_line().truncate();
     let words = super::agents_tray_parts::words().child(title_line(t, name_el, &id, r.nest.children, Ground::Muted)).child(line);
     let inset = ROW_PAD[1] + PHONE_INDENT.step * r.nest.depth as f32;
     let open = row().grow(1.0).min_w(0.0).gap(12.0).pl(inset).py(ROW_PAD[0]).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
@@ -120,8 +120,8 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let elapsed = Some(background::elapsed(end - command.started_ms));
     let line: Vec<String> = command.command.iter().map(|line| format!("{line} ·")).chain(elapsed).collect();
     let words = super::agents_tray_parts::words()
-        .child(text(name.clone()).font(sans(15.0, 500.0, 22.0)).color(title_ink).single_line().truncate().min_w(0.0))
-        .child(text(line.join(" ")).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        .child(text(name.clone()).font(TEXT_TOUCH_MEDIUM).color(title_ink).single_line().truncate().min_w(0.0))
+        .child(text(line.join(" ")).font(MONO_TOUCH).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     let open = row().grow(1.0).min_w(0.0).gap(12.0).pl(ROW_PAD[1]).py(ROW_PAD[0]).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
@@ -134,7 +134,7 @@ fn group(t: &Tokens, rows: Vec<El>) -> El {
 }
 
 fn label(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(13.0, 500.0, 19.5)).color(t.colors.muted_foreground).px(4.0)
+    text(words.to_owned()).font(TEXT_TOUCH_MEDIUM).color(t.colors.muted_foreground).px(4.0)
 }
 
 /// The sheet's title: the count words (`MobileSheetContent title={tray.summary}`).
@@ -165,7 +165,7 @@ pub fn body<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: 
         }
         section = section.child(group(t, rows));
         if tray.commands_running() > 0 {
-            section = section.child(text("The agent gets each result when the command ends.").font(sans(13.0, 400.0, 19.5)).color(t.colors.muted_foreground).px(4.0).wrap());
+            section = section.child(text("The agent gets each result when the command ends.").font(TEXT_TOUCH).color(t.colors.muted_foreground).px(4.0).wrap());
         }
         out = out.child(section);
     }

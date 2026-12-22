@@ -61,9 +61,7 @@ pub fn strip<S: 'static>(t: &'static Tokens, kind: Strip, session_id: &str, stop
         Button::new("Stop")
             .icon(&STOP)
             .glyph(10.0)
-            .variant(ButtonVariant::Ghost)
-            .fill(c.destructive.alpha(0.1))
-            .ink(c.destructive)
+            .variant(ButtonVariant::Destructive)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .disabled(pending)
             .build(t)
@@ -81,19 +79,12 @@ pub fn strip<S: 'static>(t: &'static Tokens, kind: Strip, session_id: &str, stop
 
 /// A strip over the composer: a status on a popover card as wide as the composer.
 pub(super) fn strip_bar(t: &Tokens, phone: bool) -> El {
-    shadows(
-        row()
-            .role("status")
-            .w_full()
-            .min_h(if phone { 44.0 } else { 34.0 })
-            .pl(12.0)
-            .pr(if phone { 0.0 } else { 4.0 })
-            .gap(8.0)
-            .items_center()
-            .radius(8.0)
-            .fill(t.colors.popover),
-        &t.shadows.shadow_control,
-    )
+    status_card(t, row().w_full().min_h(if phone { 44.0 } else { 34.0 }).pl(12.0).pr(if phone { 0.0 } else { 4.0 }))
+}
+
+/// The card a status by the chat stands on: the popover ground and the control shadow's edge.
+pub(super) fn status_card(t: &Tokens, line: El) -> El {
+    shadows(line.role("status").gap(8.0).items_center().radius(8.0).fill(t.colors.popover), &t.shadows.shadow_control)
 }
 
 /// A strip's one line of text.

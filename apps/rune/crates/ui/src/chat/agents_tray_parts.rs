@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::agents_tray::Nest;
 use super::subagents::{Glyph, Status, glyph_of, title};
 use super::{Lenses, tray_motion};
-use crate::type_::{TEXT_XS, sans};
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 /// Longest avatar stack before "+N" (`TRAY_STACK_MAX`).
 pub const STACK_MAX: usize = 3;
@@ -155,7 +155,7 @@ pub fn avatar_stack(t: &Tokens, stack: Stack<'_>) -> El {
             .radius(4.0)
             .fill(c.muted)
             .box_shadow(ring(1.5, c.popover))
-            .child(text(format!("+{more}")).font(sans(12.0, 400.0, 12.0)).color(c.muted_foreground).single_line());
+            .child(text(format!("+{more}")).font(TEXT_XS).color(c.muted_foreground).single_line());
         out = out.child(if index > 0 { chip.ml(-3.0) } else { chip });
         index += 1;
     }
@@ -254,7 +254,7 @@ pub fn title_line(t: &Tokens, title: El, id: &str, children: usize, ground: Grou
     let c = &t.colors;
     let (fill, font) = match ground {
         Ground::Popover => (c.muted, TEXT_XS),
-        Ground::Muted => (c.popover, sans(13.0, 400.0, 18.0)),
+        Ground::Muted => (c.popover, TEXT_TOUCH),
     };
     let line = row().w_full().min_w(0.0).gap(8.0).items_center().child(title.min_w(0.0));
     if children == 0 {

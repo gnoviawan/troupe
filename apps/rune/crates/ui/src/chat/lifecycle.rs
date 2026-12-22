@@ -14,7 +14,7 @@ use theme::icons as i;
 use crate::composer::dock::{self, Dock, Tone};
 use crate::composer::glyphs::CIRCLE_PAUSE;
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
-use super::strips::{strip_bar, strip_text};
+use super::strips::{status_card, strip_bar, strip_text};
 use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
 /// What an `AgentConnectionLamp` shows.
@@ -129,17 +129,8 @@ pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, versi
         .build(t)
         .key(format!("{key}-new-chat"))
         .on_press(on_open);
-    row()
+    status_card(t, row().w_full().px(12.0).py(8.0))
         .key(key)
-        .role("status")
-        .w_full()
-        .gap(8.0)
-        .px(12.0)
-        .py(8.0)
-        .items_center()
-        .radius(6.0)
-        .border(1.0, c.primary.alpha(0.3))
-        .fill(c.primary.alpha(0.1))
         .child(text(words).font(font).color(c.foreground).wrap().min_w(0.0).grow(1.0))
         .child(open)
 }
@@ -174,16 +165,8 @@ pub fn transport_pill(t: &Tokens, key: String, host_offline: bool, phone: bool) 
     let c = &t.colors;
     let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let state = if host_offline { Lamp::HostOffline } else { Lamp::Reconnecting };
-    row()
+    status_card(t, row().px(8.0).py(4.0))
         .key(key)
-        .role("status")
-        .gap(8.0)
-        .px(8.0)
-        .py(4.0)
-        .items_center()
-        .radius(8.0)
-        .border(1.0, c.border.alpha(0.6))
-        .fill(c.background.alpha(0.8))
         .child(lamp(t, state, 8.0, true))
         .child(text(if host_offline { "Host offline" } else { "Reconnecting…" }).font(font).color(c.muted_foreground))
 }

@@ -23,7 +23,7 @@ use super::subagents::{
 use super::tray_motion::{self, Dir};
 use super::{Ctx, COLUMN_MAX_W, Lenses};
 use crate::markdown::Hooks;
-use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS, sans};
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The steps' and the result's prose: 15 on a 1.6 line (`Step Text`, `Result Text`).
 pub const PROSE_TEXT: rune::TextStyle = TEXT_TOUCH;
@@ -154,7 +154,7 @@ fn stop_button<S: 'static>(t: &Tokens, session: &str, subagent: String, stopping
         .radius(8.0)
         .box_shadow(super::agents_tray_parts::ring(0.5, c.popover_edge))
         .child(row().size(12.0, 12.0).center().child(el().size(10.0, 10.0).radius(2.0).fill(c.foreground)).a11y_hidden())
-        .child(text(label).font(sans(13.0, 500.0, 19.5)).color(c.foreground).single_line());
+        .child(text(label).font(TEXT_XS_MEDIUM).color(c.foreground).single_line());
     if stopping {
         return button.opacity(0.6).disabled(true);
     }
@@ -210,7 +210,7 @@ fn footer<S: 'static>(t: &Tokens, session: &str, words: String, on_close: impl F
                 .hover(c.foreground.alpha(STOP_HOVER))
                 .press(c.foreground.alpha(STOP_PRESS))
                 .focusable(true)
-                .child(text("Back to chat").font(sans(13.0, 500.0, 19.5)).color(c.foreground).single_line())
+                .child(text("Back to chat").font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
                 .on_press(on_close),
         );
     let card = crate::paint::shadows(card, &t.shadows.shadow_control);
@@ -265,14 +265,14 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
 
     let title_el = text(title(p.tool))
         .key(format!("subagent-crumb-title-{id}"))
-        .font(sans(15.0, 500.0, 22.5))
+        .font(TEXT_TOUCH_MEDIUM)
         .color(c.foreground)
         .single_line()
         .truncate()
         .min_w(0.0)
         .transition(swap);
-    let crumb = |key: &'static str, words: String| text(words).key(key).font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
-    let slash = || text("/").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().a11y_hidden();
+    let crumb = |key: &'static str, words: String| text(words).key(key).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+    let slash = || text("/").font(TEXT_TOUCH).color(c.muted_foreground).single_line().a11y_hidden();
     let chat = crumb("subagent-crumb-chat", chat_title.to_owned());
     let mut crumbs = row().grow(1.0).min_w(0.0).gap(6.0).items_center();
     // A nested run names the subagent that started it between the chat and itself.
@@ -302,11 +302,11 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
             .gap(6.0)
             .items_center()
             .child(status_mark(t, st, wait))
-            .child(text(status_word(st, wait)).font(sans(13.0, 500.0, 19.5)).color(status_ink(t, st, wait)).single_line()),
+            .child(text(status_word(st, wait)).font(TEXT_XS_MEDIUM).color(status_ink(t, st, wait)).single_line()),
     );
     let elapsed = duration_ms(p.tool, st, now_ms).map(super::background::elapsed);
     if let Some(line) = meta_line(p.tool, children, elapsed, chat_agent) {
-        meta = meta.child(text(line).key(format!("subagent-meta-{id}")).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        meta = meta.child(text(line).key(format!("subagent-meta-{id}")).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     let (glyph, line) = workspace_line(record(p.tool).and_then(|r| r.get("workspace")));
     let workspace = row()
@@ -315,7 +315,7 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
         .gap(8.0)
         .items_center()
         .child(row().size(20.0, 20.0).center().child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden()))
-        .child(text(line).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        .child(text(line).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     // The agent and workspace lines swap with the sibling; the header's frame stays.
     let lines = col().key(format!("subagent-lines-{id}")).w_full().gap(8.0).child(meta).child(workspace).transition(swap);
     let header = col().w_full().max_w(COLUMN_MAX_W).pt(16.0).pb(13.5).px(20.0).gap(8.0).child(top).child(lines);

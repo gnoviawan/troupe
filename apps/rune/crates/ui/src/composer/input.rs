@@ -11,11 +11,12 @@ use super::Pill;
 use super::field::pill_of;
 use super::view::{Hooks, OnKey, Place, Spec, tool_icon, waits};
 use crate::Spinner;
+use crate::base::bubble::BUBBLE_TEXT;
 use crate::base::diff_stat_counts::tabular;
 use crate::motion::{quick, reduced_motion, tween};
 use crate::overlay::FieldMenu as _;
 use crate::paint::pad;
-use crate::type_::{TEXT_BASE, TEXT_TOUCH_MEDIUM, TEXT_XS, sans};
+use crate::type_::{TEXT_BASE, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
 fn pill_look(t: &Tokens, id: &str) -> PillStyle {
     let c = &t.colors;
@@ -46,7 +47,7 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
 /// The desktop composer field's text style (14 px on a 22.75 line). Prompt recall measures
 /// soft wraps with this same style.
 pub fn chat_field_style() -> rune::TextStyle {
-    sans(14.0, 400.0, 22.75)
+    BUBBLE_TEXT
 }
 
 pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {

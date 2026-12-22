@@ -407,6 +407,8 @@ fn on_the_phone_the_strip_opens_the_sheet_with_the_same_sections() {
     }
     assert!(shown.iter().any(|t| t == "1m 40s · 14 tools · 48.2k tok"), "a running row leads with its elapsed time and its usage: {shown:?}");
     assert!(shown.iter().any(|t| t == "bun run dev · 1m 40s"), "a command's line: {shown:?}");
+    let small: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains("agents-sheet") && e.text.is_some() && e.text_style.as_ref().is_some_and(|s| s.size < 15.0)).map(|e| e.text).collect();
+    assert!(small.is_empty(), "the phone's text size: {small:?}");
     let stop = find(&rt, "agents-sheet-stop-a").expect("a running row's Stop");
     assert_eq!((stop.rect[2], stop.rect[3]), (44.0, 44.0), "a 44-point target");
     let visual = find(&rt, "agents-sheet-stop-a-visual").expect("the ring");
