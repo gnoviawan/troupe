@@ -66,8 +66,8 @@ export function PrivacyPage() {
             <li>
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
-              which agent you picked, how long the app takes to start, and the
-              days you use it. For each day, how many turns and tokens each
+              which agent you picked, how long the app takes to start and a chat
+              takes to open, and the days you use it. For each day, how many turns and tokens each
               agent and model used. These events carry a random install ID that
               Troupe makes on your computer, and you can reset it. If the
               computer is linked to Troupe Connect, one event ties the install
@@ -202,7 +202,7 @@ export function PrivacyPage() {
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
               misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
-              mulai, dan hari Anda memakainya. Untuk setiap hari, jumlah
+              mulai dan chat terbuka, dan hari Anda memakainya. Untuk setiap hari, jumlah
               giliran dan token yang dipakai setiap agen dan model. Peristiwa
               ini membawa ID instalasi acak yang dibuat Troupe di komputer
               Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
