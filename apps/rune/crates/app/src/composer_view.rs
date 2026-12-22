@@ -154,7 +154,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                     _ => Some(col().w_full().children(parts)),
                 }
             }
-            Host::Launcher(id) => s.launcher_worktree_card(t, id),
+            // On the desktop [`launcher`] draws it under the composer.
+            Host::Launcher(id) => s.launcher_worktree_card(t, id).filter(|_| place == Place::Phone),
         },
         mode: s.mode_view(host),
         usage: s.usage_view(host),
@@ -238,7 +239,8 @@ pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> 
         .child(el().key("launcher-top").grow(1.0).min_h(0.0))
         .child(heading(t, project_id, name).mb(24.0))
         .child(col().w_full().max_w(680.0).child(composer(s, t, &host, Place::Start)))
-        .child(el().key("launcher-bottom").grow(1.0).min_h(0.0))
+        // The worktree being made hangs under the composer, in the free height: it does not move it.
+        .child(col().key("launcher-bottom").w_full().max_w(680.0).grow(1.0).children(s.launcher_worktree_card(t, project_id)))
         .child(el().key("launcher-tab-bar").h(44.0));
     el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
 }

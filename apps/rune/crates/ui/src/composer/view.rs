@@ -384,7 +384,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
         chips = chips.child(super::controls::mode_chip(t, &spec.key, mode, Placement::TopEnd, &hooks.control, layer));
     }
     chips = chips.gap(2.0).child(super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer));
-    let place = worktree(t, &spec.key, &spec.foot, spec.narrow, &hooks.workspace, layer).grow(1.0).min_w(0.0);
+    let place = worktree(t, &spec.key, &spec.foot, spec.narrow, &hooks.workspace).grow(1.0).min_w(0.0);
     if spec.narrow {
         return foot.h(32.0).px(2.0).gap(8.0).child(place).child(chips.shrink().min_w(0.0).scroll_x());
     }

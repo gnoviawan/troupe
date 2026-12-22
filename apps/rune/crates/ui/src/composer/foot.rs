@@ -8,10 +8,22 @@ use std::rc::Rc;
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use model::worktrees::OUTSIDE_PROJECT_ROOT_REASON;
 
-use crate::overlay::{Menu, MenuItem, Placement};
+use super::controls::{chevron, chip};
+use crate::base::button::GHOST_PRESS;
+use crate::overlay::{Menu, MenuItem, PANELS, Placement};
 use crate::pointer::TOUCH_TARGET;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
+
+/// How wide a chip grows before its value is cut, as the model chip.
+const TRIGGER_MAX_W: f32 = 240.0;
+/// The new worktree has no branch to start from until one is picked.
+const DETACHED: &str = "Detached HEAD - pick a base";
+/// Room for the notice's "Detached HEAD…".
+const DETACHED_MIN_W: f32 = 116.0;
+/// How tall a menu grows before it scrolls.
+const MENU_MAX_H: f32 = 384.0;
 
 /// The Workspace pick (`LaunchIsolationMode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,41 +126,52 @@ pub enum Foot {
     Quick,
 }
 
-/// A ghost select trigger: icon, label, chevron. On the phone, where the row has little width, the
-/// icon goes and a finger gets 44 points.
-fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(String, bool)>, aria: &str, phone: bool) -> El {
-    let c = &t.colors;
-    let mut words = String::new();
-    let mut spans = Vec::new();
-    for (part, muted) in label {
-        let start = words.len();
-        words.push_str(&part);
-        if muted {
-            spans.push(rune::Span::new(start, words.len()).color(c.muted_foreground).weight(400.0));
-        }
+/// A trigger's words, with a muted tail ("· Download & start").
+struct Words {
+    label: String,
+    tail: &'static str,
+}
+
+impl From<&str> for Words {
+    fn from(label: &str) -> Self {
+        Words { label: label.to_owned(), tail: "" }
     }
-    let label = text(words)
+}
+
+/// A picker's chip: icon, value, chevron. `aria` names what it picks; its value is read after it.
+/// On the phone, where the row has little width, the icon goes and a finger gets 44 points.
+fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, words: Words, aria: &str, open: bool, phone: bool) -> El {
+    let c = &t.colors;
+    let ink = if open { c.foreground } else { c.muted_foreground };
+    let start = words.label.len();
+    let value = words.label + words.tail;
+    let tail = (value.len() > start).then(|| rune::Span::new(start, value.len()).color(c.muted_foreground));
+    let label = text(value.clone())
         .font(if phone { TEXT_TOUCH } else { TEXT_XS })
-        .color(if phone { c.muted_foreground } else { c.secondary_foreground })
-        .spans(spans)
+        .color(ink)
+        .spans(tail.into_iter().collect::<Vec<_>>())
         .single_line()
         .truncate()
         .min_w(0.0);
-    let trigger = row()
-        .key(key)
-        .role("button")
-        .label(aria.to_owned())
-        .focusable(true)
-        .items_center()
-        .min_w(0.0)
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.06));
     let trigger = if phone {
-        trigger.h(TOUCH_TARGET).my(-4.0).px(4.0).gap(4.0).child(label)
+        row()
+            .key(key)
+            .role("button")
+            .label(aria.to_owned())
+            .focusable(true)
+            .items_center()
+            .radius(8.0)
+            .hover(c.foreground.alpha(0.06))
+            .press(c.foreground.alpha(GHOST_PRESS))
+            .h(TOUCH_TARGET)
+            .my(-4.0)
+            .px(4.0)
+            .gap(4.0)
+            .child(label)
     } else {
-        trigger.h(28.0).px(6.0).gap(6.0).child(icon(lead, 14.0).color(c.secondary_foreground)).child(label)
+        chip(t, key, aria.to_owned(), open).max_w(TRIGGER_MAX_W).child(icon(lead, 14.0).color(ink).a11y_hidden()).child(label)
     };
-    trigger.child(super::controls::chevron(c.muted_foreground))
+    trigger.min_w(0.0).shrink().append_control_description(value).press_on_return().child(chevron(ink))
 }
 
 fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, phone: bool) -> El {
@@ -172,205 +195,115 @@ fn named(name: &str) -> &'static rune::Icon {
 /// The strip's items: optional Troupe Connect Computer + GitHub Repository pickers, then
 /// (for a git project) the Workspace select; and what it leads to, the branch, worktree or base.
 fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, layer: &mut Vec<El>, phone: bool) -> (Vec<El>, Vec<El>) {
-    let toggle = |menu: StripMenu| {
-        let on = on.clone();
-        let next = if w.open == Some(menu) { None } else { Some(menu) };
-        move |s: &mut S| on(s, WorkspaceAct::Open(next))
-    };
-    let close = {
-        let on = on.clone();
-        move |s: &mut S| on(s, WorkspaceAct::Open(None))
-    };
     let pick = |act: WorkspaceAct| {
         let on = on.clone();
         move |s: &mut S| on(s, act.clone())
     };
-    let placement = if phone { Placement::TopStart } else { Placement::BottomStart };
+    let mut picker = |kind: StripMenu, name: &str, aria: &str, width: f32, lead: &'static rune::Icon, words: Words, items: Vec<MenuItem>| {
+        let open = w.open == Some(kind);
+        let trigger = trigger(t, format!("{key}-{name}"), lead, words, aria, open, phone).on_press(pick(WorkspaceAct::Open((!open).then_some(kind))));
+        items
+            .into_iter()
+            .fold(Menu::new(format!("{key}-{name}-menu")).picker().name(aria), Menu::item)
+            .width(width)
+            .max_height(MENU_MAX_H)
+            .placement(if phone { Placement::TopStart } else { Placement::BottomStart })
+            .open(open)
+            .on_close(pick(WorkspaceAct::Open(None)))
+            .build(t, layer, trigger)
+            .min_w(0.0)
+            .shrink()
+    };
+    // A row that is off keeps its place and says why; it takes no press.
+    let choice = |label: String, picked: bool, off: bool, act: WorkspaceAct| {
+        let item = MenuItem::new(label).picked(picked).disabled(off);
+        if off { item } else { item.on_select(pick(act)) }
+    };
     let mut out = Vec::new();
 
     if !w.computers.is_empty() || w.computer.is_some() {
-        let selected_label = match &w.computer {
-            Some(id) => w
-                .computers
-                .iter()
-                .find(|c| &c.id == id)
-                .map_or_else(|| id.clone(), |c| c.label.clone()),
-            None if w.current_computer_label.is_empty() => "This computer".to_owned(),
-            None => w.current_computer_label.clone(),
+        let current = if w.current_computer_label.is_empty() { "This computer" } else { &w.current_computer_label };
+        let shown = match &w.computer {
+            Some(id) => w.computers.iter().find(|c| &c.id == id).map_or(id.as_str(), |c| &c.label),
+            None => current,
         };
-        let comp_trigger = trigger(
-            t,
-            format!("{key}-computer"),
-            named("Monitor"),
-            vec![(selected_label, false)],
-            "Target computer",
-            phone,
-        )
-        .on_press(toggle(StripMenu::Computer));
-
-        let mut comp_menu = Menu::new(format!("{key}-computer-menu"))
-            .name("Target computer")
-            .width(260.0)
-            .placement(placement);
-        let current_name = if w.current_computer_label.is_empty() {
-            "This computer".to_owned()
-        } else {
-            w.current_computer_label.clone()
-        };
-        comp_menu = comp_menu.item(
-            MenuItem::new(format!("{current_name} · Current"))
-                .checked(w.computer.is_none())
-                .on_select(pick(WorkspaceAct::Computer(None))),
-        );
-        for choice in &w.computers {
-            let mut item = MenuItem::new(format!("{} · {}", choice.label, choice.status))
-                .checked(w.computer.as_ref() == Some(&choice.id))
-                .disabled(!choice.online);
-            if choice.online {
-                item = item.on_select(pick(WorkspaceAct::Computer(Some(choice.id.clone()))));
-            }
-            comp_menu = comp_menu.item(item);
-        }
-        out.push(
-            comp_menu
-                .open(w.open == Some(StripMenu::Computer))
-                .on_close(close.clone())
-                .build(t, layer, comp_trigger),
-        );
+        let monitor = named("Monitor");
+        let mut items = vec![choice(current.to_owned(), w.computer.is_none(), false, WorkspaceAct::Computer(None)).icon(monitor).badge("Current")];
+        items.extend(w.computers.iter().map(|c| {
+            choice(c.label.clone(), w.computer.as_ref() == Some(&c.id), !c.online, WorkspaceAct::Computer(Some(c.id.clone()))).icon(monitor).badge(c.status.clone())
+        }));
+        out.push(picker(StripMenu::Computer, "computer", "Target computer", 280.0, monitor, shown.into(), items));
     }
 
     if !w.repos.is_empty() || w.repo.is_some() {
-        let repo_label = match &w.repo {
+        let words = match &w.repo {
             Some(slug) => {
-                let cloned = w.repos.iter().find(|r| &r.full_name == slug).is_some_and(|r| r.cloned);
-                if cloned {
-                    vec![(slug.clone(), false)]
-                } else {
-                    vec![
-                        (slug.clone(), false),
-                        (" · Download & start".to_owned(), true),
-                    ]
-                }
+                let cloned = w.repos.iter().any(|r| &r.full_name == slug && r.cloned);
+                Words { label: slug.clone(), tail: if cloned { "" } else { " · Download & start" } }
             }
-            None => vec![(
-                w.current_project_label
-                    .clone()
-                    .unwrap_or_else(|| "Select GitHub repo".to_owned()),
-                false,
-            )],
+            None => w.current_project_label.as_deref().unwrap_or("Select GitHub repo").into(),
         };
-        let repo_trigger = trigger(
-            t,
-            format!("{key}-repo"),
-            named("FolderGit2"),
-            repo_label,
-            "GitHub repository",
-            phone,
-        )
-        .on_press(toggle(StripMenu::Repo));
-
-        let mut repo_menu = Menu::new(format!("{key}-repo-menu"))
-            .name("GitHub repository")
-            .width(280.0)
-            .max_height(384.0)
-            .placement(placement);
-        if let Some(current) = &w.current_project_label {
-            repo_menu = repo_menu.item(
-                MenuItem::new(format!("Current folder ({current})"))
-                    .checked(w.repo.is_none())
-                    .on_select(pick(WorkspaceAct::Repo(None))),
-            );
-        }
-        for repo in &w.repos {
-            let suffix = if repo.cloned { "Ready" } else { "Download on start" };
-            repo_menu = repo_menu.item(
-                MenuItem::new(format!("{} · {suffix}", repo.full_name))
-                    .checked(w.repo.as_ref() == Some(&repo.full_name))
-                    .on_select(pick(WorkspaceAct::Repo(Some(repo.full_name.clone())))),
-            );
-        }
-        out.push(
-            repo_menu
-                .open(w.open == Some(StripMenu::Repo))
-                .on_close(close.clone())
-                .build(t, layer, repo_trigger),
-        );
+        let current = w.current_project_label.iter().map(|name| choice(format!("Current folder ({name})"), w.repo.is_none(), false, WorkspaceAct::Repo(None)));
+        let repos = w.repos.iter().map(|r| {
+            let suffix = if r.cloned { "Ready" } else { "Download on start" };
+            choice(format!("{} · {suffix}", r.full_name), w.repo.as_ref() == Some(&r.full_name), false, WorkspaceAct::Repo(Some(r.full_name.clone())))
+        });
+        let items = current.chain(repos).collect();
+        out.push(picker(StripMenu::Repo, "repo", "GitHub repository", 360.0, named("FolderGit2"), words, items));
     }
 
     if !w.is_git_repo {
         return (out, Vec::new());
     }
 
+    let mode = |mode: Mode, label: &str, reason: Option<&str>| {
+        let item = choice(label.to_owned(), w.mode == mode, reason.is_some(), WorkspaceAct::Mode(mode));
+        match reason {
+            Some(why) => item.description(why).help(why),
+            None => item,
+        }
+    };
     let (lead, label) = match w.mode {
         Mode::Current => (&i::FOLDER, "Current checkout"),
         Mode::Existing => (named("FolderGit2"), "Existing worktree"),
         Mode::New => (named("FolderPlus"), "New worktree"),
     };
-    let mode_trigger = trigger(t, format!("{key}-workspace"), lead, vec![(label.to_owned(), false)], "Workspace", phone)
-        .on_press(toggle(StripMenu::Workspace));
-    let mut existing = MenuItem::new("Existing worktree").checked(w.mode == Mode::Existing).disabled(w.existing_reason.is_some());
-    if w.existing_reason.is_none() {
-        existing = existing.on_select(pick(WorkspaceAct::Mode(Mode::Existing)));
-    }
-    let mut new = MenuItem::new("New worktree").checked(w.mode == Mode::New).disabled(w.new_reason.is_some());
-    if w.new_reason.is_none() {
-        new = new.on_select(pick(WorkspaceAct::Mode(Mode::New)));
-    }
-    let mode_menu = Menu::new(format!("{key}-workspace-menu"))
-        .name("Workspace")
-        .width(192.0)
-        .placement(placement)
-        .item(MenuItem::new("Current checkout").checked(w.mode == Mode::Current).on_select(pick(WorkspaceAct::Mode(Mode::Current))))
-        .item(existing)
-        .item(new)
-        .open(w.open == Some(StripMenu::Workspace))
-        .on_close(close.clone())
-        .build(t, layer, mode_trigger);
-    out.push(mode_menu);
+    let items = vec![
+        mode(Mode::Current, "Current checkout", None),
+        mode(Mode::Existing, "Existing worktree", w.existing_reason.as_deref()),
+        mode(Mode::New, "New worktree", w.new_reason.as_deref()),
+    ];
+    out.push(picker(StripMenu::Workspace, "workspace", "Workspace", 300.0, lead, label.into(), items));
+
     let mut place = Vec::new();
     match w.mode {
         Mode::Current => {
             place.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.unwrap_or("Detached HEAD"), phone));
         }
         Mode::Existing => {
-            let label = w
-                .existing
-                .as_ref()
-                .and_then(|id| w.worktrees.iter().find(|c| &c.id == id))
-                .map_or_else(|| "Select worktree".to_owned(), |c| c.label.clone());
-            let shown = trigger(t, format!("{key}-worktree"), &i::GIT_BRANCH, vec![(label, false)], "Worktree", phone)
-                .on_press(toggle(StripMenu::Worktree));
-            let mut menu = Menu::new(format!("{key}-worktree-menu")).name("Worktree").width(240.0).placement(placement);
-            for choice in &w.worktrees {
-                let mut item = MenuItem::new(choice.label.clone()).checked(w.existing.as_ref() == Some(&choice.id)).disabled(choice.disabled);
-                if !choice.disabled {
-                    item = item.on_select(pick(WorkspaceAct::Worktree(choice.id.clone())));
-                }
-                menu = menu.item(item);
-            }
-            place.push(menu.open(w.open == Some(StripMenu::Worktree)).on_close(close.clone()).build(t, layer, shown));
+            let picked = w.worktrees.iter().find(|c| w.existing.as_ref() == Some(&c.id));
+            let items = w.worktrees.iter().map(|c| {
+                let item = choice(c.label.clone(), w.existing.as_ref() == Some(&c.id), c.disabled, WorkspaceAct::Worktree(c.id.clone()));
+                if c.disabled { item.help(OUTSIDE_PROJECT_ROOT_REASON) } else { item }
+            });
+            let words = picked.map_or("Select worktree", |c| &c.label).into();
+            place.push(picker(StripMenu::Worktree, "worktree", "Worktree", 320.0, &i::GIT_BRANCH, words, items.collect()));
         }
         Mode::New => {
-            let label = match &w.base {
-                Some(b) => vec![("from ".to_owned(), true), (b.clone(), false)],
-                None => vec![("Base branch".to_owned(), true)],
+            let words = match &w.base {
+                Some(b) => format!("from {b}").as_str().into(),
+                None => "Base branch".into(),
             };
-            let shown = trigger(t, format!("{key}-base"), &i::GIT_BRANCH, label, "Base branch", phone).on_press(toggle(StripMenu::Base));
-            let mut menu = Menu::new(format!("{key}-base-menu")).name("Base branch").width(240.0).placement(placement);
-            for (value, label) in &w.bases {
-                menu = menu.item(MenuItem::new(label.clone()).checked(w.base.as_ref() == Some(value)).on_select(pick(WorkspaceAct::Base(value.clone()))));
+            let mut items: Vec<MenuItem> =
+                w.bases.iter().map(|(value, label)| choice(label.clone(), w.base.as_ref() == Some(value), false, WorkspaceAct::Base(value.clone())).icon(&i::GIT_BRANCH)).collect();
+            if items.is_empty() {
+                items.push(MenuItem::new("No branches yet").disabled(true));
             }
-            place.push(menu.open(w.open == Some(StripMenu::Base)).on_close(close).build(t, layer, shown));
+            place.push(picker(StripMenu::Base, "base", "Base branch", 280.0, &i::GIT_BRANCH, words, items));
             if w.base.is_none() && w.detached {
-                place.push(
-                    text("Detached HEAD - pick a base")
-                        .key(format!("{key}-detached"))
-                        .font(TEXT_XS)
-                        .color(t.colors.destructive)
-                        .px(8.0)
-                        .single_line()
-                        .truncate(),
-                );
+                let notice = text(DETACHED).key(format!("{key}-detached")).font(TEXT_XS).color(t.colors.destructive).px(6.0).single_line().truncate().help(DETACHED);
+                // Beside the pickers it takes the room they leave: they name what to pick.
+                place.push(if phone { notice.min_w(0.0).shrink() } else { notice.grow(1.0).min_w(DETACHED_MIN_W) });
             }
         }
     }
@@ -379,7 +312,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
 
 /// The desktop foot row's working copy: a chat's read-only label, or the launcher's strip. A
 /// `narrow` label leaves the branch to its tooltip.
-pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, narrow: bool, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> El {
+pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, narrow: bool, on: &OnWorkspace<S>) -> El {
     let c = &t.colors;
     match foot {
         Foot::Chat { worktree, branch } => {
@@ -403,8 +336,11 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, narrow: b
         }
         Foot::Quick | Foot::Launcher { workspace: None, .. } => row().key("worktree").h(28.0),
         Foot::Launcher { branch, workspace: Some(w) } => {
-            let (picks, place) = strip(t, key, branch.as_deref(), w, on, layer, false);
-            row().key("worktree").h(28.0).gap(2.0).items_center().min_w(0.0).children(picks).children(place)
+            // The menus mount in the window's own layer: a composer in a split pane is clipped to it.
+            let mut menus = Vec::new();
+            let (picks, place) = strip(t, key, branch.as_deref(), w, on, &mut menus, false);
+            let strip = row().key("worktree").h(28.0).gap(2.0).items_center().min_w(0.0).children(picks).children(place);
+            menus.into_iter().fold(strip, |strip, menu| strip.portal(PANELS, menu))
         }
     }
 }

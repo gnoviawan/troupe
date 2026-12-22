@@ -9,10 +9,10 @@ use ui::composer::connectors::{ConnectorRow, Connectors};
 use ui::composer::controls::{ModeRow, ModeView, UsageView};
 use ui::composer::field::insert_pill_at_caret;
 use ui::composer::selector::samples::{self, Fields, Sample};
-use ui::composer::view::{FOLLOW_UP, Foot, Hooks, Mode, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, Workspace, composer};
+use ui::composer::view::{FOLLOW_UP, Foot, Hooks, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, composer};
 use ui::composer::{Attachment, Pill};
 
-use super::cell;
+use super::{cell, launcher};
 use crate::{Ctx, State};
 
 /// Each state with the width it is drawn at.
@@ -28,6 +28,15 @@ pub const STATES: &[(&str, f32)] = &[
     ("drop", 768.0),
     ("read-only", 768.0),
     ("narrow", 368.0),
+    ("launcher", 680.0),
+    ("launcher, new worktree", 680.0),
+    ("launcher, worktree", 680.0),
+    ("launcher, detached", 680.0),
+    ("launcher, computers", 680.0),
+    ("launcher, repository", 680.0),
+    ("launcher, quick", 680.0),
+    ("launcher, starting", 680.0),
+    ("launcher, narrow", 368.0),
     ("phone launcher", 361.0),
     ("phone draft", 361.0),
     ("phone suggestion", 361.0),
@@ -87,9 +96,14 @@ fn pills() -> TextEdit {
 
 /// The composer in one of [`STATES`].
 pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
-    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
+    let start = name.starts_with("launcher");
+    let place = match () {
+        _ if name.starts_with("phone") => Place::Phone,
+        _ if start => Place::Start,
+        _ => Place::Chat,
+    };
     let phone = place == Place::Phone;
-    let narrow = name == "narrow";
+    let narrow = name.ends_with("narrow");
     let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let edit = match name {
         "draft" | "phone draft" => TextEdit::new("Move the mode chip into the row under the card\nand keep the account chip"),
@@ -117,16 +131,17 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
     let spec = Spec {
         key,
-        chat: name != "phone launcher",
+        chat: !start && name != "phone launcher",
         edit: &edit,
         place,
-        one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
+        one_row: !start && !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
         narrow,
         busy,
-        disabled: name == "read-only",
+        disabled: matches!(name, "read-only" | "launcher, starting"),
         placeholder: match () {
             _ if suggestion.is_some() => String::new(),
             _ if name == "read-only" => "This older chat is read-only".into(),
+            _ if name == "launcher, starting" => "Starting the chat…".into(),
             _ if busy => FOLLOW_UP.into(),
             _ if phone => PHONE_PLACEHOLDER.into(),
             _ => PLACEHOLDER.into(),
@@ -139,13 +154,10 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
         switch: None,
         selector,
         accounts: Vec::new(),
-        foot: if name == "phone launcher" {
-            Foot::Launcher {
-                branch: Some("dev".into()),
-                workspace: Some(Workspace { mode: Mode::Current, is_git_repo: true, ..Workspace::default() }),
-            }
-        } else {
-            Foot::Chat { worktree: Some("charming-hamilton".into()), branch: Some("claude/charming-hamilton-2al45c".into()) }
+        foot: match name {
+            "launcher, quick" => Foot::Quick,
+            _ if start || name == "phone launcher" => Foot::Launcher { branch: Some("dev".into()), workspace: Some(launcher::workspace(name)) },
+            _ => Foot::Chat { worktree: Some("charming-hamilton".into()), branch: Some("claude/charming-hamilton-2al45c".into()) },
         },
         connectors: Connectors {
             rows: ["GitHub", "Notion", "Gmail"].map(|n| ConnectorRow { id: n.into(), name: n.into(), on: true, needs_sign_in: false, icon: None }).into(),

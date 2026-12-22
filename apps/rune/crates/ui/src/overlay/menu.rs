@@ -101,6 +101,13 @@ pub const MENU_HIGHLIGHT: f32 = 0.06;
 /// The fill under a picked row ([`MenuItem::picked`]), which the highlight lays over.
 pub const MENU_PICKED: f32 = 0.1;
 
+/// How a menu's rows are drawn: for a finger, and as a picker's ([`Menu::picker`]).
+#[derive(Clone, Copy)]
+struct Look {
+    touch: bool,
+    picker: bool,
+}
+
 pub enum MenuEntry {
     Label(String),
     Item(Box<MenuItem>),
@@ -251,8 +258,10 @@ impl MenuItem {
     }
 
     /// `siblings`: how to close the parent's other open submenus.
-    fn build(self, t: &Tokens, key: String, touch: bool, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
+    fn build(self, t: &Tokens, key: String, look: Look, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
         let c = &t.colors;
+        let Look { touch, picker } = look;
+        let (height, inset, radius, icon_gap) = if picker { (28.0, 10.0, 6.0, 10.0) } else { (32.0, 8.0, 8.0, 8.0) };
         let ink = if self.destructive { c.destructive } else { c.foreground };
         let role = if self.picked.is_some() {
             "menuitemradio"
@@ -272,13 +281,13 @@ impl MenuItem {
             .key(key.clone())
             .role(role)
             .label(name)
-            .min_h(if touch { crate::pointer::TOUCH_TARGET } else { 32.0 })
+            .min_h(if touch { crate::pointer::TOUCH_TARGET } else { height })
             .pt(6.0)
             .pb(6.0)
-            .pr(8.0)
-            .pl(if lane { 32.0 } else { 8.0 })
+            .pr(inset)
+            .pl(if lane { 32.0 } else { inset })
             .items_center()
-            .radius(8.0)
+            .radius(radius)
             .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(MENU_HIGHLIGHT) })
             .press(if self.destructive { c.destructive.alpha(0.06) } else { c.foreground.alpha(0.04) })
             .focusable(!self.disabled)
@@ -302,18 +311,21 @@ impl MenuItem {
                     .child(icon(tick, 14.0).color(ink).opacity(if on { 1.0 } else { 0.0 })),
             );
         }
+        // A picker's row that is off fades its name only: the reason beside or under it stays legible.
+        let dim = |ink: rune::Color| if picker && self.disabled { ink.alpha(0.5) } else { ink };
         // A described row tops its glyph to the label line (`self-start pt-0.5`).
         let described = self.description.is_some();
         if let Some(leading) = self.leading {
-            e = e.child(leading.key("icon").mr(8.0).a11y_hidden());
+            e = e.child(leading.key("icon").mr(icon_gap).a11y_hidden());
         } else if let Some(glyph) = self.icon {
-            let glyph = icon(glyph, 14.0).key("icon").mr(8.0).color(ink).a11y_hidden();
+            let glyph_ink = if picker && !self.destructive { dim(c.muted_foreground) } else { ink };
+            let glyph = icon(glyph, 14.0).key("icon").mr(icon_gap).color(glyph_ink).a11y_hidden();
             e = e.child(if described { glyph.self_start().mt(1.0) } else { glyph });
         }
         // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
-        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink).shrink().truncate();
+        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(dim(ink)).shrink().truncate();
         e = match self.description {
             Some(d) => e.description(d.clone()).child(
                 col()
@@ -368,7 +380,7 @@ impl MenuItem {
             }
         }
         if self.disabled {
-            return e.opacity(0.5);
+            return if picker { e } else { e.opacity(0.5) };
         }
         let own_hover = self.hover_open.is_some();
         if let (true, Some(hover)) = (opens, self.hover_open) {
@@ -385,6 +397,7 @@ impl MenuItem {
 /// .build(t, &mut layer, button)` returns the trigger in its anchor (`{key}-trigger`); the
 /// surface is keyed `{key}-menu`. A context menu opens [`Menu::at`] the pressed point.
 pub struct Menu {
+    picker: bool,
     key: String,
     entries: Vec<MenuEntry>,
     open: bool,
@@ -405,6 +418,7 @@ pub struct Menu {
 impl Menu {
     pub fn new(key: impl Into<String>) -> Menu {
         Menu {
+            picker: false,
             key: key.into(),
             entries: Vec::new(),
             open: false,
@@ -473,6 +487,12 @@ impl Menu {
         self.touch = touch;
         self
     }
+    /// The rows of the composer's model panel, for a menu that sets a value there: 28 px rows with
+    /// a 6 px radius, 6 px of padding around them, and muted glyphs.
+    pub fn picker(mut self) -> Self {
+        self.picker = true;
+        self
+    }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
     pub fn at(mut self, p: Option<PointerPress>) -> Self {
         self.open = p.is_some();
@@ -497,13 +517,13 @@ impl Menu {
         let left = parent.zip(self.back.as_ref()).map(|(parent, back)| back(Some(parent.to_owned())));
         let c = &t.colors;
         let key = self.key;
-        let touch = self.touch || crate::pointer::coarse();
+        let look = Look { touch: self.touch || crate::pointer::coarse(), picker: self.picker };
         let mut frame = col()
             .key(format!("{key}-menu"))
             .role("menu")
             .focus_group()
             .min_w(self.min_width)
-            .padding(5.0)
+            .padding(if look.picker { 7.0 } else { 5.0 })
             .items_stretch()
             .shrink()
             .min_h(0.0)
@@ -545,7 +565,7 @@ impl Menu {
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {
                     let siblings: Vec<Dismiss> = open_subs.iter().filter(|(at, _)| *at != i).map(|(_, d)| d.clone()).collect();
-                    let row = item.build(t, format!("{key}-item{i}"), touch, layer, &siblings);
+                    let row = item.build(t, format!("{key}-item{i}"), look, layer, &siblings);
                     match &left {
                         Some(left) => row.chain_on_key_handler(left.clone()),
                         None => row,

@@ -34,6 +34,8 @@ mod connectors_tests;
 #[cfg(test)]
 mod field_tests;
 #[cfg(test)]
+mod foot_tests;
+#[cfg(test)]
 mod mentions_tests;
 #[cfg(test)]
 mod menu_tests;
