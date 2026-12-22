@@ -56,8 +56,34 @@ function fakeHost(initial: TelemetryView) {
   }
 }
 
+/** The host's rule: a refusal always applies, a grant older than the last refusal does not. */
+function consentRule() {
+  const refusedAt = { usage: 0, errors: 0 }
+  return (state: TelemetryView, change: TelemetryConsentChange): TelemetryView => {
+    const noticed = { ...state, noticed_at_ms: change.noticed ? 1 : state.noticed_at_ms }
+    const answered = change.usage !== undefined || change.errors !== undefined
+    if (state.consent_count === undefined) {
+      return {
+        ...noticed,
+        usage: change.usage ?? state.usage,
+        errors: change.errors ?? state.errors
+      }
+    }
+    const count = state.consent_count + (answered ? 1 : 0)
+    const next = { ...noticed, consent_count: count }
+    for (const field of ['usage', 'errors'] as const) {
+      const answer = change[field]
+      if (answer === 'denied') refusedAt[field] = count
+      const stale = change.consent_count !== undefined && refusedAt[field] > change.consent_count
+      if (answer === 'denied' || (answer && !stale)) next[field] = answer
+    }
+    return next
+  }
+}
+
 function heldHost(initial: TelemetryView) {
   let state = initial
+  const rule = consentRule()
   const held: Array<() => void> = []
   const failed = new Set<number>()
   const lost = new Set<number>()
@@ -76,12 +102,7 @@ function heldHost(initial: TelemetryView) {
             resolve({ success: false, error: 'no', code: 'TELEMETRY_SAVE_FAILED' })
             return
           }
-          state = {
-            ...state,
-            usage: change.usage ?? state.usage,
-            errors: change.errors ?? state.errors,
-            noticed_at_ms: change.noticed ? 1 : state.noticed_at_ms
-          }
+          state = rule(state, change)
           if (lost.has(index)) {
             resolve({ success: false, error: 'connection lost', code: 'NETWORK' })
             return
@@ -94,8 +115,8 @@ function heldHost(initial: TelemetryView) {
     get state() {
       return state
     },
-    changeElsewhere(change: Partial<TelemetryView>) {
-      state = { ...state, ...change }
+    changeElsewhere(change: TelemetryConsentChange) {
+      state = rule(state, change)
     },
     async serve(index: number) {
       await vi.advanceTimersByTimeAsync(0)
@@ -114,6 +135,7 @@ function heldHost(initial: TelemetryView) {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   useTelemetryConsentStore.setState({ view: null })
   vi.clearAllMocks()
 })
@@ -399,5 +421,155 @@ describe('useTelemetryConsentStore', () => {
 
     expect(result.success).toBe(false)
     expect(useTelemetryConsentStore.getState().view).toEqual(VIEW)
+  })
+
+  describe('the consent count', () => {
+    const COUNTED: TelemetryView = { ...VIEW, usage: 'granted', noticed_at_ms: 1, consent_count: 4 }
+    const sent = () => mocks.set.mock.calls.map(([change]) => change)
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(async () => {
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS * 3)
+      vi.useRealTimers()
+    })
+
+    async function readView(view: TelemetryView) {
+      const host = heldHost(view)
+      void useTelemetryConsentStore.getState().load()
+      await host.serve(0)
+      return host
+    }
+
+    it('goes with a grant and never with a refusal', async () => {
+      const host = await readView(COUNTED)
+      const { change } = useTelemetryConsentStore.getState()
+      void change({ usage: 'denied' })
+      await host.serve(1)
+      void change({ errors: 'granted', noticed: true })
+      await host.serve(2)
+      void change({ reset_install_id: true })
+      await host.serve(3)
+      expect(sent()).toEqual([
+        { usage: 'denied' },
+        { errors: 'granted', noticed: true, consent_count: 5 },
+        { reset_install_id: true }
+      ])
+    })
+
+    it('is not sent to a host whose view has none', async () => {
+      const host = await readView({ ...VIEW, usage: 'denied', noticed_at_ms: 1 })
+      void useTelemetryConsentStore.getState().change({ usage: 'granted' })
+      await host.serve(1)
+      expect(sent()).toEqual([{ usage: 'granted' }])
+      expect(host.state.usage).toBe('granted')
+    })
+
+    it('is the one the user saw, so a refusal read before the grant leaves still wins', async () => {
+      const host = await readView(COUNTED)
+      const { change, load } = useTelemetryConsentStore.getState()
+      void load()
+      void change({ usage: 'granted' })
+      host.changeElsewhere({ usage: 'denied' })
+      await host.serve(1)
+      await host.serve(2)
+      expect(sent()).toEqual([{ usage: 'granted', consent_count: 4 }])
+      expect(host.state.usage).toBe('denied')
+      expect(useTelemetryConsentStore.getState().view?.usage).toBe('denied')
+    })
+
+    it('lets the host ignore a late grant after a refusal elsewhere that was never read', async () => {
+      const host = await readView(COUNTED)
+      void useTelemetryConsentStore.getState().change({ usage: 'granted' })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      host.changeElsewhere({ usage: 'denied' })
+      await host.serve(1)
+      expect(host.state.usage).toBe('denied')
+    })
+
+    it('moves on with this client, so off and on again in a hurry ends on', async () => {
+      const host = await readView(COUNTED)
+      const { change } = useTelemetryConsentStore.getState()
+      void change({ usage: 'denied' })
+      void change({ usage: 'granted' })
+      await host.serve(1)
+      await host.serve(2)
+      expect(host.state.usage).toBe('granted')
+      expect(useTelemetryConsentStore.getState().view?.usage).toBe('granted')
+    })
+
+    it('does not move on over a refusal elsewhere between off and on again', async () => {
+      const host = await readView(COUNTED)
+      const { change } = useTelemetryConsentStore.getState()
+      host.changeElsewhere({ errors: 'denied' })
+      void change({ usage: 'denied' })
+      void change({ errors: 'granted' })
+      await host.serve(1)
+      await host.serve(2)
+      expect(host.state.errors).toBe('denied')
+    })
+  })
+
+  describe('replies to two saves that both stalled', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(async () => {
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS * 3)
+      vi.useRealTimers()
+    })
+
+    it('are read again when they cross, so the page ends at the host state', async () => {
+      const replies: Array<(result: IpcResult<TelemetryView>) => void> = []
+      mocks.set.mockImplementation(() => new Promise((resolve) => replies.push(resolve)))
+      const afterErrors: TelemetryView = { ...VIEW, usage: 'denied', errors: 'denied' }
+      const afterBoth: TelemetryView = { ...afterErrors, usage: 'granted' }
+      mocks.get.mockResolvedValue({ success: true, data: afterBoth })
+      const { change } = useTelemetryConsentStore.getState()
+      void change({ usage: 'granted' })
+      void change({ errors: 'denied' })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS * 2)
+
+      replies[0]?.({ success: true, data: afterBoth })
+      replies[1]?.({ success: true, data: afterErrors })
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(useTelemetryConsentStore.getState().view).toEqual(afterBoth)
+    })
+
+    it('are not read again after a late failure or a late read', async () => {
+      const host = heldHost(VIEW)
+      const { change, load } = useTelemetryConsentStore.getState()
+      void change({ errors: 'denied' })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      await host.fail(0)
+      expect(mocks.get).not.toHaveBeenCalled()
+
+      void load()
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      await host.serve(1)
+      expect(mocks.get).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('a change that records the notice takes an unsaved No along', async () => {
+    mocks.get.mockResolvedValue({ success: true, data: { ...VIEW, usage: 'granted' } })
+    mocks.set.mockResolvedValueOnce({ success: false, error: 'no', code: 'TELEMETRY_SAVE_FAILED' })
+    mocks.set.mockResolvedValue({
+      success: true,
+      data: { ...VIEW, usage: 'denied', errors: 'denied', noticed_at_ms: 1 }
+    })
+    const { load, change } = useTelemetryConsentStore.getState()
+    await load()
+    await change({ usage: 'denied', noticed: true })
+    await change({ errors: 'denied', noticed: true })
+    await change({ errors: 'granted', noticed: true })
+
+    expect(mocks.set.mock.calls.map(([sent]) => sent)).toEqual([
+      { usage: 'denied', noticed: true },
+      { errors: 'denied', noticed: true, usage: 'denied' },
+      { errors: 'granted', noticed: true }
+    ])
   })
 })
