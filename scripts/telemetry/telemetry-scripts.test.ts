@@ -20,6 +20,18 @@ describe('gen-docs-table', () => {
       '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
+      '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
+    )
+    expect(rows).toContain(
+      '| `connect_relay_session_started` | Troupe Connect account | When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer | None |'
+    )
+    expect(rows).toContain(
+      '| `connect_signed_up` | Troupe Connect account | Once, when you first sign in to Troupe Connect | None |'
+    )
+    expect(rows).toContain(
+      '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
+    )
+    expect(rows).toContain(
       '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |'
     )
     expect(rows).toContain(

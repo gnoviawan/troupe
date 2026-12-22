@@ -15,6 +15,8 @@ use tokio::sync::watch;
 use troupe_protocol::ws::{ConnectLinkStatus, Route};
 
 use crate::github::clone::registered_repo_slugs;
+use crate::telemetry::catalog::{OwnerHash, TelemetryEvent, Tier};
+use crate::telemetry::Telemetry;
 use crate::web::auth::challenge::valid_spki;
 pub(crate) use crate::web::auth::connect_grant::{allowed_app_origins_for_config, sign_relay_host_auth};
 use crate::web::auth::connect_grant::{
@@ -283,6 +285,40 @@ struct ConnectErrorWire { error: Option<String>, code: Option<String> }
 #[serde(rename_all = "camelCase")]
 struct ConnectMetaWire { app_public_url: Option<String> }
 
+/// Records which account this computer is linked to, once per link. The marker
+/// is saved before the event is recorded, so an unwritable disk cannot repeat
+/// it. Nothing is stored while there is no sender or usage stats may not leave.
+fn report_owner_link(
+    state_dir: &Path,
+    sent_token: &str,
+    sent_url: &str,
+    owner_hash: Option<&str>,
+    telemetry: Option<&Telemetry>,
+) {
+    let Some(telemetry) = telemetry.filter(|t| t.allows(Tier::Usage)) else { return };
+    let Some(owner) = owner_hash.and_then(OwnerHash::parse) else { return };
+    let marked = with_connect_state_lock(state_dir, || {
+        let mut cfg = load_for_update(state_dir)?;
+        let same_link =
+            cfg.linked && cfg.host_link_token.as_deref() == Some(sent_token) && cfg.connect_url == sent_url;
+        if !same_link || cfg.owner_link_reported {
+            return Ok(false);
+        }
+        cfg.owner_link_reported = true;
+        cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
+        Ok(true)
+    });
+    match marked {
+        Ok(true) => {
+            telemetry.record(TelemetryEvent::InstallOwnerObserved(owner));
+            telemetry.send_soon();
+            log::info!("Troupe Connect owner link recorded for usage stats");
+        }
+        Ok(false) => {}
+        Err((code, _)) => log::warn!("Troupe Connect owner link not recorded: {code}"),
+    }
+}
+
 async fn fetch_app_public_url(client: &reqwest::Client, connect_url: &str) -> Option<String> {
     let resp = client
         .get(format!("{}/v1/meta", connect_url.trim_end_matches('/')))
@@ -488,6 +524,7 @@ pub async fn link_host(
         cfg.plan = Some(linked.entitlement.plan);
         cfg.max_hosts = Some(linked.entitlement.max_hosts);
         cfg.active_hosts = Some(linked.entitlement.active_hosts.unwrap_or(me.active_hosts.max(1)));
+        cfg.owner_link_reported = false;
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         PendingHeadlessRequest::clear(state_dir);
         mark_link_healthy(state_dir, &rt);
@@ -587,6 +624,7 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
         cfg.github_user_id = None;
         cfg.github_login = None;
         cfg.active_hosts = None;
+        cfg.owner_link_reported = false;
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         mark_link_healthy(state_dir, &rt);
         *rt.last_error.lock() = None;
@@ -720,6 +758,8 @@ struct HeartbeatReplyWire {
     managed_tunnel_token: Option<String>,
     #[serde(default)]
     app_public_url: Option<String>,
+    #[serde(default)]
+    owner_hash: Option<String>,
 }
 
 /// Publish a heartbeat and apply its reply. Failures are logged here so
@@ -730,7 +770,7 @@ pub async fn send_heartbeat(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
 ) -> Result<(), HeartbeatError> {
-    let result = send_heartbeat_inner(state_dir, registry).await;
+    let result = send_heartbeat_inner(state_dir, registry, crate::telemetry::installed().as_deref()).await;
     match &result {
         Ok(()) => {}
         // Logged where the loss is recorded, once per loss.
@@ -800,6 +840,7 @@ fn record_heartbeat_ok(state_dir: &Path, sent_token: &str) {
 async fn send_heartbeat_inner(
     state_dir: &Path,
     registry: Option<&ProjectRegistry>,
+    telemetry: Option<&Telemetry>,
 ) -> Result<(), HeartbeatError> {
     let Some(cfg) = ConnectConfigFile::load(state_dir).ok().flatten() else { return Ok(()) };
     if !cfg.linked {
@@ -882,6 +923,9 @@ async fn send_heartbeat_inner(
             Ok(())
         })
         .map_err(|(_, msg)| msg)?;
+        if !cfg.owner_link_reported {
+            report_owner_link(state_dir, &sent_token, &sent_url, reply.owner_hash.as_deref(), telemetry);
+        }
     }
     Ok(())
 }
@@ -1076,6 +1120,7 @@ pub async fn poll_headless_link_once(
                 cfg.host_link_token = Some(token);
                 cfg.github_user_id = Some(uid);
                 cfg.github_login = Some(login);
+                cfg.owner_link_reported = false;
                 if cfg.e2ee_only {
                     cfg.managed_hostname = None;
                     cfg.managed_tunnel_token = None;
