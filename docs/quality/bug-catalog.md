@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 68, tested 23, todo 769.
+Progress on rows that aren't skipped: no property 3, partial 69, tested 23, todo 768.
 
 ## Rows
 
@@ -369,7 +369,7 @@ Progress on rows that aren't skipped: no property 3, partial 68, tested 23, todo
 | `bd4ac9444` | 2026-11-04 | #1692 | acp | in scope | todo |  |  | fix(acp): answer a reopen of a session the agent already holds without the agent (#1692) |
 | `1727c4e9d` | 2026-11-04 | #1687 | automation | in scope | todo |  |  | fix(automation): smooth suggestion and change-event rough edges (#1687) |
 | `58066b02e` | 2026-11-04 | #1689 | acp | in scope | todo |  |  | fix(acp): keep the live agent session when a chat reopens on its own agent (#1689) |
-| `98baa325d` | 2026-11-03 | #1665 | acp | in scope | todo |  |  | fix(acp): drop cached commands and controls when salvage rewrites a session log (#1665) |
+| `98baa325d` | 2026-11-03 | #1665 | acp | in scope | partial | SessionCache follows its documented rules over random sequences of register, unregister, appends from the registered or a stale writer, lookups, scans started and finished in any order, and forgets across two sessions: a seed lands only when no forget of its session ran since its ticket and its catalog entry is still registered, and never replaces an entry; an append lands only from the registered writer, and a stale one forgets the session; register, unregister and forget drop the entry (tested in a harness of the production code and in CI). The read path's scan retries and locked rescan, and salvage and delete calling forget: example tests only | `the_cache_follows_the_documented_rules` in `src-tauri/src/acp/session_persistence/session_cache_props_tests.rs` | fix(acp): drop cached commands and controls when salvage rewrites a session log (#1665) |
 | `e18ee86bb` | 2026-11-03 | #1684 | canvas | in scope | todo |  |  | fix(canvas): allow the canvas iframe through the release navigation guard (#1684) |
 | `1fb8d6c7a` | 2026-11-03 | #1679 | chat | needs Rune check | todo |  |  | fix(chat): restore effort, Fast and other model options together with the model (#1679) |
 | `9422c48a1` | 2026-11-03 | #1667 | chat | needs Rune check | todo |  |  | fix(chat): keep the agent icon on chat rows after the agent goes idle (#1667) |
