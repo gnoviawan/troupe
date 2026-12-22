@@ -209,19 +209,19 @@ async fn revoked_unknown_or_capability_disabled_devices_cannot_answer_after_toke
 
 #[tokio::test]
 async fn reject_uses_reject_once_and_cancels_when_no_reject_option_was_bound() {
-    let rig = rig("phone-reject");
-    register(&rig, "perm-reject");
-    let token = mint(&rig, "perm-reject", "phone-reject");
-    let (status, body) = post(&rig, &token, "reject").await;
+    let reject = rig("phone-reject");
+    register(&reject, "perm-reject");
+    let token = mint(&reject, "perm-reject", "phone-reject");
+    let (status, body) = post(&reject, &token, "reject").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let rig = rig("phone-cancel");
-    register(&rig, "perm-cancel");
-    let token = rig
+    let cancel = rig("phone-cancel");
+    register(&cancel, "perm-cancel");
+    let token = cancel
         .auth
         .push_answers
         .mint_at(
-            &rig.auth.host().id,
+            &cancel.auth.host().id,
             "perm-cancel",
             "phone-cancel",
             "allow-1",
@@ -229,7 +229,7 @@ async fn reject_uses_reject_once_and_cancels_when_no_reject_option_was_bound() {
             super::events::now(),
         )
         .unwrap();
-    let (status, body) = post(&rig, &token, "reject").await;
+    let (status, body) = post(&cancel, &token, "reject").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 

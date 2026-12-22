@@ -104,7 +104,7 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
             );
         }
     };
-    let request: AnswerRequest = match serde_json::from_slice(&bytes) {
+    let request = match serde_json::from_slice::<AnswerRequest>(&bytes) {
         Ok(request) if !request.answer_token.is_empty() => request,
         _ => {
             return failure(

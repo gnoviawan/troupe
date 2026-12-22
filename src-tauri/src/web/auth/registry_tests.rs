@@ -188,8 +188,9 @@ fn registries_without_can_approve_migrate_only_approved_full_control_devices_to_
     let path = dir.path().join("remote/devices.json");
     let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     for row in json["devices"].as_array_mut().unwrap() {
+        let explicit_off = row.get("id").and_then(|id| id.as_str()) == Some("explicit-off");
         let object = row.as_object_mut().unwrap();
-        if row["id"] == "explicit-off" {
+        if explicit_off {
             object.insert("canApprove".into(), false.into());
         } else {
             object.remove("canApprove");
