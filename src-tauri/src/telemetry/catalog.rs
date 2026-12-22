@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use super::agent_usage::AgentUsage;
+use super::client::ClientKind;
 pub use super::exception::ExceptionReport;
 use super::model_kind::ModelKind;
 
@@ -127,6 +128,8 @@ const EXCEPTION: EventSpec = EventSpec {
     properties: &[
         ("$debug_images", PropType::DebugImages),
         ("$exception_list", PropType::ExceptionList),
+        // Absent for the host's own panics.
+        ("client", PropType::OneOf(ClientKind::VALUES)),
     ],
 };
 
@@ -217,6 +220,15 @@ const CHAT_STARTED: EventSpec = usage(
     false,
     &[("agent", PropType::OneOf(AgentKind::VALUES))],
 );
+const CHAT_OPENED: EventSpec = usage(
+    "chat_opened",
+    "Each time you open a chat, with how long it took to show in steps of 50 ms",
+    false,
+    &[
+        ("latency_ms", PropType::Integer),
+        ("client", PropType::OneOf(ClientKind::VALUES)),
+    ],
+);
 const MCP_INSTALLED: EventSpec = usage(
     "mcp_installed",
     "Each time you install an MCP server from the catalog or from a chat",
@@ -296,6 +308,7 @@ pub const CATALOG: &[EventSpec] = &[
     FIRST_TURN,
     ACTIVE_DAY,
     CHAT_STARTED,
+    CHAT_OPENED,
     MCP_INSTALLED,
     AUTOMATION_RUN,
     DEVICE_PAIRED,
@@ -356,6 +369,7 @@ pub enum TelemetryEvent {
     FirstTurn,
     ActiveDay,
     ChatStarted { agent: AgentKind },
+    ChatOpened { latency_ms: u32, client: ClientKind },
     McpInstalled { source: McpSource },
     AutomationRun,
     DevicePaired,
@@ -385,6 +399,7 @@ impl TelemetryEvent {
             Self::FirstTurn => &FIRST_TURN,
             Self::ActiveDay => &ACTIVE_DAY,
             Self::ChatStarted { .. } => &CHAT_STARTED,
+            Self::ChatOpened { .. } => &CHAT_OPENED,
             Self::McpInstalled { .. } => &MCP_INSTALLED,
             Self::AutomationRun => &AUTOMATION_RUN,
             Self::DevicePaired => &DEVICE_PAIRED,
@@ -429,6 +444,9 @@ impl TelemetryEvent {
                 if let Some(images) = report.debug_images() {
                     props.insert("$debug_images".into(), images);
                 }
+                if let Some(client) = report.client() {
+                    props.insert("client".into(), client.as_str().into());
+                }
             }
             Self::AgentFailed(failure) => {
                 props.insert("agent".into(), failure.agent.as_str().into());
@@ -451,6 +469,10 @@ impl TelemetryEvent {
             }
             Self::ChatStarted { agent } => {
                 props.insert("agent".into(), agent.as_str().into());
+            }
+            Self::ChatOpened { latency_ms, client } => {
+                props.insert("latency_ms".into(), (*latency_ms).into());
+                props.insert("client".into(), client.as_str().into());
             }
             Self::McpInstalled { source } => {
                 props.insert("source".into(), source.as_str().into());

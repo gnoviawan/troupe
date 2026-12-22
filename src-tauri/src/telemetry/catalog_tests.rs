@@ -11,7 +11,9 @@ use super::catalog::{
     OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
     Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
+use super::client::ClientKind;
 use super::debug_image::DebugImage;
+use super::exception::FrontendError;
 use super::model_kind::ModelKind;
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -162,6 +164,16 @@ fn the_catalog_lists_each_plain_event_with_exactly_its_properties() {
 
 const OWNER_HASH: &str = "8f3b2a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a";
 
+fn client_error() -> ExceptionReport {
+    let error = FrontendError {
+        client: Some(ClientKind::RuneWeb),
+        source: Some("window.onerror"),
+        message: "boom",
+        ..FrontendError::default()
+    };
+    ExceptionReport::frontend(&error, false).unwrap()
+}
+
 fn samples() -> Vec<TelemetryEvent> {
     vec![
         TelemetryEvent::DailyPing(DailyPing::current(Surface::Server)),
@@ -223,6 +235,11 @@ fn samples() -> Vec<TelemetryEvent> {
             step: OnboardingStep::Privacy,
             outcome: StepOutcome::Completed,
         },
+        TelemetryEvent::ChatOpened {
+            latency_ms: 150,
+            client: ClientKind::ReactWeb,
+        },
+        TelemetryEvent::Exception(client_error()),
     ]
 }
 
@@ -246,7 +263,11 @@ fn the_error_rows_list_their_property_types() {
     let catalog = catalog_json();
     assert_eq!(
         catalog["$exception"],
-        json!({ "$debug_images": "debug_images", "$exception_list": "exception_list" })
+        json!({
+            "$debug_images": "debug_images",
+            "$exception_list": "exception_list",
+            "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+        })
     );
     assert_eq!(catalog["agent_failed"]["fingerprint"], json!("string"));
     assert_eq!(
@@ -309,15 +330,18 @@ fn every_event_emits_exactly_the_keys_its_catalog_row_allows() {
     let names: BTreeSet<_> = samples.iter().map(TelemetryEvent::name).collect();
     let catalog: BTreeSet<_> = CATALOG.iter().map(|spec| spec.name).collect();
     assert_eq!(names, catalog, "every catalog row needs a sample here");
-    for event in samples {
-        let emitted: BTreeSet<String> = event.properties().keys().cloned().collect();
-        let allowed: BTreeSet<String> = event
-            .spec()
+    for spec in CATALOG {
+        let emitted: BTreeSet<String> = samples
+            .iter()
+            .filter(|event| event.name() == spec.name)
+            .flat_map(|event| event.properties().keys().cloned().collect::<Vec<_>>())
+            .collect();
+        let allowed: BTreeSet<String> = spec
             .properties
             .iter()
             .map(|(key, _)| (*key).to_string())
             .collect();
-        assert_eq!(emitted, allowed, "{}", event.name());
+        assert_eq!(emitted, allowed, "{}", spec.name);
     }
 }
 
