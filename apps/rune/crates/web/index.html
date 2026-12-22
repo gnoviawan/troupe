@@ -1441,6 +1441,184 @@ function installAltGrTextBridge(doc, KeyboardEventCtor) {
 }
 // END altGrTextBridge
 
+// BEGIN errorReporter
+// Reports this page's uncaught errors and the app's panics to the host that the app talks to
+// (`POST /log/frontend-error`, as React's `log-api.ts` does). The host decides whether a report
+// leaves the computer. A panic ends the wasm app, so nothing here may need it.
+//
+// The app names its host and the headers that host accepts through `target`. A report stays in
+// localStorage until the host answers, so one from a crash at boot or while offline goes later.
+const UNSENT_ERRORS_KEY = 'troupe.rune.unsentErrors';
+const MAX_ERROR_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function parseErrorFrames(stack) {
+    // `fn (url:1:2)` or `url:1:2` in Chromium, `fn@url:1:2` elsewhere. A WebAssembly frame ends in
+    // `:wasm-function[12]:0x1a2b` instead of a line and a column.
+    const at = String.raw`((?:[a-z][a-z0-9+.-]*:)[^\s()]*?):(?:(\d+):(\d+)|wasm-function\[(\d+)\]:0x([0-9a-f]+))\)?\s*$`;
+    const chromium = new RegExp(String.raw`^\s*at (?:async )?(?:(.{1,300}?) \()?` + at, 'i');
+    const others = new RegExp(String.raw`^\s*(.{0,300}?)@` + at, 'i');
+    const frames = [];
+    for (const line of stack.split('\n')) {
+        const match = line.length <= 2000 && (chromium.exec(line) ?? others.exec(line));
+        if (!match) continue;
+        const [, name, filename, lineno, colno, wasmFunction, offset] = match;
+        const fn = name || (wasmFunction === undefined ? undefined : `wasm-function[${wasmFunction}]`);
+        frames.push({
+            function: fn,
+            filename: filename.slice(0, 300),
+            lineno: lineno === undefined ? undefined : Number(lineno),
+            colno: offset === undefined ? Number(colno) : Number.parseInt(offset, 16),
+        });
+    }
+    return frames;
+}
+
+function installErrorReporter(page) {
+    const {
+        global,
+        storage,
+        send,
+        uuid,
+        now = () => Date.now(),
+        setTimer = setTimeout,
+        maxReports = 10,
+        maxUnsent = 5,
+        retryMs = 60_000,
+    } = page;
+    const read = () => {
+        try {
+            const kept = JSON.parse(storage()?.getItem(UNSENT_ERRORS_KEY) ?? '[]');
+            return Array.isArray(kept) ? kept : [];
+        } catch {
+            return [];
+        }
+    };
+    let unsent = read();
+    let host = null;
+    let panicked = false;
+    let sending = false;
+    let retrying = false;
+    const seen = new Set();
+
+    const keep = () => {
+        try {
+            if (unsent.length > 0) storage()?.setItem(UNSENT_ERRORS_KEY, JSON.stringify(unsent));
+            else storage()?.removeItem(UNSENT_ERRORS_KEY);
+        } catch {
+            // The report still goes from memory while the page is open.
+        }
+    };
+
+    const answered = (status, body) =>
+        status !== 401 && status < 500 && body?.code !== 'RATE_LIMITED';
+
+    const flush = async () => {
+        if (sending) return;
+        sending = true;
+        try {
+            unsent = unsent.filter((report) => now() - report.at <= MAX_ERROR_AGE_MS);
+            while (host?.headers) {
+                const { base, headers } = host;
+                const report = unsent.find((kept) => kept.base === null || kept.base === base);
+                if (!report) break;
+                const { at, base: _, ...error } = report;
+                const { status, body } = await send(`${base}/log/frontend-error`, headers, {
+                    ...error,
+                    ageMs: Math.max(0, now() - at),
+                });
+                if (!answered(status, body)) break;
+                unsent = unsent.filter((kept) => kept !== report);
+            }
+        } catch (error) {
+            console.warn('troupe: an error report did not reach the host', error);
+        }
+        sending = false;
+        keep();
+        if (unsent.length > 0 && host?.headers && !retrying) {
+            retrying = true;
+            setTimer(() => {
+                retrying = false;
+                void flush();
+            }, retryMs);
+        }
+    };
+
+    const report = (error) => {
+        const key = `${error.source}\n${error.message}`;
+        if (seen.size >= maxReports || seen.has(key)) return;
+        seen.add(key);
+        unsent.push({
+            level: 'error',
+            client: 'rune-web',
+            ...error,
+            message: String(error.message).slice(0, 2000),
+            frames: error.frames.slice(0, 30),
+            reportId: uuid(),
+            at: now(),
+            base: host?.base ?? null,
+        });
+        unsent = unsent.slice(-maxUnsent);
+        keep();
+        void flush();
+    };
+
+    // A throw in here would raise a new `error` event.
+    const guarded = (read) => (event) => {
+        try {
+            const error = read(event);
+            if (error) report(error);
+        } catch (failure) {
+            console.warn('troupe: an error could not be reported', failure);
+        }
+    };
+
+    const uncaught = (source, value, fallback) => {
+        // The trap that follows a panic, and every later call into the dead app.
+        if (panicked) return null;
+        const message = value instanceof Error ? value.message : String(value ?? fallback);
+        // Neither is an error: winit leaves its start call with an exception, and the browser
+        // delivers the notifications this notice names in the next frame.
+        if (/^(Using exceptions for control flow|ResizeObserver loop )/.test(message)) return null;
+        const stack = value instanceof Error && typeof value.stack === 'string' ? value.stack : '';
+        return {
+            source,
+            errorType: value instanceof Error ? value.name : undefined,
+            message,
+            frames: parseErrorFrames(stack),
+        };
+    };
+
+    if ('stackTraceLimit' in Error) Error.stackTraceLimit = 50;
+    global.addEventListener('runepanic', guarded((event) => {
+        panicked = true;
+        const { message, location } = event.detail ?? {};
+        const frames = parseErrorFrames(new Error('panic').stack ?? '');
+        const app = frames.findIndex((frame) => frame.lineno === undefined);
+        return {
+            source: 'rune.panic',
+            message: message ?? 'panic',
+            location: location ?? undefined,
+            frames: app < 0 ? [] : frames.slice(app),
+        };
+    }));
+    global.addEventListener('error', guarded((event) => {
+        // An image or a script that did not load has neither.
+        if (!event.error && !event.message) return null;
+        return uncaught('window.onerror', event.error, event.message);
+    }));
+    global.addEventListener('unhandledrejection', guarded((event) =>
+        uncaught('unhandledrejection', event.reason, 'unhandled rejection')));
+
+    global.troupeErrorReporter = {
+        // `headers` is null while the host has not accepted a request yet.
+        target(base, headers) {
+            host = { base: base.replace(/\/+$/, ''), headers };
+            if (unsent.length > 0) void flush();
+        },
+    };
+}
+// END errorReporter
+
 // BEGIN bootFallback
 // The server serves the classic React client at `/?ui=react&fallback=1` with a
 // session-only choice, so one bad Rune start does not stick this browser to
@@ -1496,6 +1674,31 @@ function bootFallback(options) {
 // END bootFallback
 
 try {
+    try {
+        installErrorReporter({
+            global: globalThis,
+            storage: () => globalThis.localStorage,
+            send: async (url, headers, report) => {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(report),
+                    signal: AbortSignal.timeout(30_000),
+                });
+                return { status: response.status, body: await response.json().catch(() => null) };
+            },
+            // `crypto.randomUUID` is missing on a plain http page.
+            uuid: () => {
+                const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+                bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+                return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+            },
+        });
+    } catch (error) {
+        console.warn('troupe: the error reporter is unavailable', error);
+    }
     try {
         await installSavedHostsBridge();
     } catch (error) {

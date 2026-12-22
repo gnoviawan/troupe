@@ -103,6 +103,12 @@ impl Host {
         self.relay_auth.as_ref()
     }
 
+    /// Where the page's error reporter sends its reports (`client::report_target`).
+    pub fn publish_report_target(&self) {
+        let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
+        client::report_target::publish(&self.config.base_url, plaintext);
+    }
+
     fn extra_headers(&self) -> Vec<(String, String)> {
         self.relay_auth.iter().cloned().collect()
     }
