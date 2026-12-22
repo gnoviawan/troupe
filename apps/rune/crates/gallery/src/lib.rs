@@ -86,6 +86,8 @@ pub struct State {
     pub sink_draft: TextEdit,
     /// Review page demos that are open, one bit per demo.
     pub review_on: u64,
+    /// Kitchen sink: the agents tray's chat.
+    pub agents: sink::agents::Demo,
 }
 
 impl Default for State {
@@ -136,6 +138,7 @@ impl Default for State {
             sink_name: TextEdit::new("api-server"),
             sink_draft: TextEdit::new(""),
             review_on: 0,
+            agents: sink::agents::Demo::default(),
         }
     }
 }
