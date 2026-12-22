@@ -23,7 +23,7 @@ fn view(s: &App, _: &mut Cx<App>) -> El {
     let model = ModeView { current: "default".into(), modes: s.modes.iter().map(mode).collect(), agent_name: Some("Claude Code".into()), open: true };
     let on: OnControl<App> = Rc::new(|s, act| s.acts.push(act));
     let mut layer = Vec::new();
-    let chip = mode_chip(theme::tokens("termul", true), "c", &model, Placement::BottomStart, &on, &mut layer);
+    let chip = mode_chip(theme::tokens("termul", true), "c", &model, true, Placement::BottomStart, &on, &mut layer);
     root(rune::col().padding(20.0).child(chip), layer)
 }
 

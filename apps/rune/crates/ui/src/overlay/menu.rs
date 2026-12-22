@@ -170,6 +170,17 @@ pub struct MenuItem {
     description: Option<String>,
 }
 
+/// Between a menu and its submenu.
+const SUBMENU_GAP: f32 = 4.0;
+
+/// Whether a submenu `width` wide has room on either side of the surface keyed `menu`, as the
+/// window last laid out. Without it the submenu opens over the menu, not past the window's edge.
+fn fits_beside(menu: &str, width: f32) -> bool {
+    let (Some([window, _]), Some([x, _, w, _])) = (rune::memo::layout_size("overlay-root"), rune::memo::window_layout(menu)) else { return true };
+    let need = width + SUBMENU_GAP + 8.0;
+    x >= need || window - x - w >= need
+}
+
 impl MenuItem {
     pub fn new(label: impl Into<String>) -> MenuItem {
         MenuItem {
@@ -420,11 +431,12 @@ impl MenuItem {
                 let mut sub = sub.touch(touch);
                 sub.panel |= panel;
                 let (placement, beside) = match sub.placement {
+                    _ if !fits_beside(menu, sub.width.unwrap_or(sub.min_width)) => (Placement::BottomEnd, key.clone()),
                     Placement::RightEnd => (Placement::RightEnd, menu.to_owned()),
                     _ => (Placement::RightStart, key.clone()),
                 };
                 let surface = sub.surface(t, placement, &mut deeper, Some(&key));
-                layer.push(anchor(surface, &beside, placement, 4.0));
+                layer.push(anchor(surface, &beside, placement, SUBMENU_GAP));
                 layer.extend(deeper);
             }
         }

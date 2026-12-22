@@ -11,8 +11,9 @@ use theme::icons as i;
 use model::worktrees::OUTSIDE_PROJECT_ROOT_REASON;
 
 use super::controls::{chevron, chip};
+use super::foot_fit::{Line, Name, Status, text_width};
 use crate::base::button::GHOST_PRESS;
-use crate::overlay::{Menu, MenuItem, PANELS, Placement};
+use crate::overlay::{Menu, MenuItem, Placement};
 use crate::pointer::TOUCH_TARGET;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
@@ -20,8 +21,12 @@ use crate::type_::{TEXT_TOUCH, TEXT_XS};
 const TRIGGER_MAX_W: f32 = 240.0;
 /// The new worktree has no branch to start from until one is picked.
 const DETACHED: &str = "Detached HEAD - pick a base";
-/// Room for the notice's "Detached HEAD…".
-const DETACHED_MIN_W: f32 = 116.0;
+/// The notice where the row has no room for all of it, and the label of no branch.
+const DETACHED_SHORT: &str = "Detached HEAD";
+/// A picked repository that is not on the computer yet.
+const DOWNLOAD: &str = "Download & start";
+/// Between the working copy's items.
+pub(super) const GAP: f32 = 2.0;
 /// How tall a menu grows before it scrolls.
 const MENU_MAX_H: f32 = 384.0;
 
@@ -126,66 +131,152 @@ pub enum Foot {
     Quick,
 }
 
-/// A trigger's words, with a muted tail ("· Download & start").
-struct Words {
-    label: String,
-    tail: &'static str,
+type Draw<'a> = Box<dyn FnOnce(Shown, &mut Vec<El>) -> El + 'a>;
+
+/// One item of the working copy, drawn once the row knows what it has room for.
+struct Item<'a> {
+    name: Option<Name>,
+    status: Status,
+    draw: Draw<'a>,
 }
 
-impl From<&str> for Words {
-    fn from(label: &str) -> Self {
-        Words { label: label.to_owned(), tail: "" }
+/// Whether an item's name shows, and whether its status is short.
+#[derive(Clone, Copy)]
+struct Shown {
+    named: bool,
+    short: bool,
+}
+
+/// Where a chat runs: the pickers of it, and what they lead to (the branch, worktree or base).
+#[derive(Default)]
+pub(super) struct WorkingCopy<'a> {
+    picks: Vec<Item<'a>>,
+    place: Vec<Item<'a>>,
+}
+
+/// Items as they draw, and the least width they take with their gaps.
+#[derive(Default)]
+pub(super) struct Drawn {
+    pub items: Vec<El>,
+    pub least: f32,
+}
+
+impl WorkingCopy<'_> {
+    pub(super) fn line(&self) -> Line {
+        let items = self.picks.iter().chain(&self.place);
+        let gaps = items.clone().count().saturating_sub(1) as f32 * GAP;
+        Line { names: items.filter_map(|i| i.name).collect(), fixed: gaps }
+    }
+
+    pub(super) fn status(&self) -> Status {
+        self.picks.iter().chain(&self.place).fold(Status::default(), |sum, i| Status { whole: sum.whole + i.status.whole, short: sum.short + i.status.short })
+    }
+
+    /// The pickers, and what they lead to, with the names in `named` showing.
+    pub(super) fn draw(self, named: &[bool], short: bool, layer: &mut Vec<El>) -> (Drawn, Drawn) {
+        let mut named = named.iter().copied();
+        let mut draw = |items: Vec<Item>| {
+            items.into_iter().fold(Drawn::default(), |mut drawn, i| {
+                let named = i.name.is_none() || named.next().unwrap_or(true);
+                let least = i.name.map_or(0.0, |n| n.least(named)) + if short { i.status.short } else { i.status.whole };
+                drawn.items.push((i.draw)(Shown { named, short }, layer).shrink().min_w(least));
+                drawn.least += least + GAP;
+                drawn
+            })
+        };
+        let picks = draw(self.picks);
+        (picks, draw(self.place))
     }
 }
 
-/// A picker's chip: icon, value, chevron. `aria` names what it picks; its value is read after it.
-/// On the phone, where the row has little width, the icon goes and a finger gets 44 points.
-fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, words: Words, aria: &str, open: bool, phone: bool) -> El {
-    let c = &t.colors;
-    let ink = if open { c.foreground } else { c.muted_foreground };
-    let start = words.label.len();
-    let value = words.label + words.tail;
-    let tail = (value.len() > start).then(|| rune::Span::new(start, value.len()).color(c.muted_foreground));
-    let label = text(value.clone())
-        .font(if phone { TEXT_TOUCH } else { TEXT_XS })
-        .color(ink)
-        .spans(tail.into_iter().collect::<Vec<_>>())
-        .single_line()
-        .truncate()
-        .min_w(0.0);
-    let trigger = if phone {
-        row()
-            .key(key)
-            .role("button")
-            .label(aria.to_owned())
-            .focusable(true)
-            .items_center()
-            .radius(8.0)
-            .hover(c.foreground.alpha(0.06))
-            .press(c.foreground.alpha(GHOST_PRESS))
-            .h(TOUCH_TARGET)
-            .my(-4.0)
-            .px(4.0)
-            .gap(4.0)
-            .child(label)
-    } else {
-        chip(t, key, aria.to_owned(), open).max_w(TRIGGER_MAX_W).child(icon(lead, 14.0).color(ink).a11y_hidden()).child(label)
-    };
-    trigger.min_w(0.0).shrink().append_control_description(value).press_on_return().child(chevron(ink))
+/// A picker's chip: icon, value, what is still to happen, chevron. `aria` names what it picks; its
+/// value is read after it. Without its name the chip says it in a tooltip. On the phone, where the
+/// row has little width, a named chip has no icon, and a finger gets 44 points.
+struct Trigger {
+    key: String,
+    lead: &'static rune::Icon,
+    label: String,
+    status: &'static str,
+    aria: &'static str,
+    open: bool,
+    phone: bool,
 }
 
-fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, phone: bool) -> El {
+impl Trigger {
+    fn font(&self) -> rune::TextStyle {
+        if self.phone { TEXT_TOUCH } else { TEXT_XS }
+    }
+
+    fn name(&self) -> Name {
+        Name::chip(&self.label, self.font(), TRIGGER_MAX_W, 0.0)
+    }
+
+    fn status(&self) -> Status {
+        let width = if self.status.is_empty() { 0.0 } else { text_width(&format!("· {}", self.status), self.font()) + 6.0 };
+        Status { whole: width, short: width }
+    }
+
+    fn draw(self, t: &Tokens, named: bool) -> El {
+        let c = &t.colors;
+        let font = self.font();
+        let ink = if self.open { c.foreground } else { c.muted_foreground };
+        let value = if self.status.is_empty() { self.label.clone() } else { format!("{} · {}", self.label, self.status) };
+        let status = if named { format!("· {}", self.status) } else { self.status.to_owned() };
+        let glyph = icon(self.lead, 14.0).color(ink).a11y_hidden();
+        let trigger = if self.phone {
+            row()
+                .key(self.key)
+                .role("button")
+                .label(self.aria.to_owned())
+                .focusable(true)
+                .press_on_return()
+                .center()
+                .radius(8.0)
+                .hover(c.foreground.alpha(0.06))
+                .press(c.foreground.alpha(GHOST_PRESS))
+                .h(TOUCH_TARGET)
+                .min_w(TOUCH_TARGET)
+                .my(-4.0)
+                .px(4.0)
+                .gap(4.0)
+                .children((!named).then_some(glyph))
+        } else {
+            chip(t, self.key, self.aria.to_owned(), self.open).min_w(0.0).child(glyph)
+        };
+        let trigger = if named { trigger } else { trigger.help(format!("{}: {value}", self.aria)) };
+        trigger
+            .shrink()
+            .append_control_description(value)
+            .children(named.then(|| text(self.label).font(font).color(ink).single_line().truncate().min_w(0.0).max_w(TRIGGER_MAX_W)))
+            .children((!self.status.is_empty()).then(|| text(status).font(font).color(c.muted_foreground).single_line()))
+            .child(chevron(ink))
+    }
+}
+
+/// A label with no menu: the running chat's working copy, or the launcher's branch. Without room
+/// for its `words` it shows its icon; its tooltip says all of it.
+fn read_only<'a>(t: &'a Tokens, key: String, lead: &'static rune::Icon, words: String, full: String, phone: bool) -> Item<'a> {
     let c = &t.colors;
-    let (gap, font) = if phone { (4.0, TEXT_TOUCH) } else { (6.0, TEXT_XS) };
-    row()
-        .key(key)
-        .h(28.0)
-        .px(if phone { 4.0 } else { 6.0 })
-        .gap(gap)
-        .items_center()
-        .min_w(0.0)
-        .child(icon(lead, 14.0).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(font).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+    let (gap, px, font) = if phone { (4.0, 4.0, TEXT_TOUCH) } else { (6.0, 6.0, TEXT_XS) };
+    let name = Name::label(&words, font);
+    let draw = move |shown: Shown, _: &mut Vec<El>| {
+        let label = row().key(key).h(28.0).px(px).gap(gap).items_center().role("group").label(full.clone()).help(full);
+        label
+            .child(icon(lead, 14.0).color(c.muted_foreground).a11y_hidden())
+            .children(shown.named.then(|| text(words).font(font).color(c.muted_foreground).single_line().truncate().min_w(0.0)))
+    };
+    Item { name: Some(name), status: Status::default(), draw: Box::new(draw) }
+}
+
+/// What the pick still needs before a chat can start.
+fn notice(t: &Tokens, key: String, phone: bool) -> Item<'_> {
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
+    let width = |words| text_width(words, font) + 12.0;
+    let status = Status { whole: width(DETACHED), short: width(DETACHED_SHORT) };
+    let draw = move |shown: Shown, _: &mut Vec<El>| {
+        text(if shown.short { DETACHED_SHORT } else { DETACHED }).key(key).font(font).color(t.colors.warning).px(6.0).single_line().help(DETACHED)
+    };
+    Item { name: None, status, draw: Box::new(draw) }
 }
 
 fn named(name: &str) -> &'static rune::Icon {
@@ -194,25 +285,28 @@ fn named(name: &str) -> &'static rune::Icon {
 
 /// The strip's items: optional Troupe Connect Computer + GitHub Repository pickers, then
 /// (for a git project) the Workspace select; and what it leads to, the branch, worktree or base.
-fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, layer: &mut Vec<El>, phone: bool) -> (Vec<El>, Vec<El>) {
+fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, phone: bool) -> WorkingCopy<'a> {
     let pick = |act: WorkspaceAct| {
         let on = on.clone();
         move |s: &mut S| on(s, act.clone())
     };
-    let mut picker = |kind: StripMenu, name: &str, aria: &str, width: f32, lead: &'static rune::Icon, words: Words, items: Vec<MenuItem>| {
+    let picker = |kind: StripMenu, name: &str, aria: &'static str, width: f32, lead: &'static rune::Icon, (label, status): (&str, &'static str), items: Vec<MenuItem>| {
         let open = w.open == Some(kind);
-        let trigger = trigger(t, format!("{key}-{name}"), lead, words, aria, open, phone).on_press(pick(WorkspaceAct::Open((!open).then_some(kind))));
-        items
+        let trigger = Trigger { key: format!("{key}-{name}"), lead, label: label.to_owned(), status, aria, open, phone };
+        let menu = items
             .into_iter()
             .fold(Menu::new(format!("{key}-{name}-menu")).panel().name(aria), Menu::item)
             .width(width)
             .max_height(MENU_MAX_H)
             .placement(if phone { Placement::TopStart } else { Placement::BottomStart })
             .open(open)
-            .on_close(pick(WorkspaceAct::Open(None)))
-            .build(t, layer, trigger)
-            .min_w(0.0)
-            .shrink()
+            .on_close(pick(WorkspaceAct::Open(None)));
+        let toggle = pick(WorkspaceAct::Open((!open).then_some(kind)));
+        Item {
+            name: Some(trigger.name()),
+            status: trigger.status(),
+            draw: Box::new(move |shown, layer| menu.build(t, layer, trigger.draw(t, shown.named).on_press(toggle))),
+        }
     };
     // A row that is off keeps its place and says why; it takes no press.
     let choice = |label: String, picked: bool, off: bool, act: WorkspaceAct| {
@@ -232,16 +326,13 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         items.extend(w.computers.iter().map(|c| {
             choice(c.label.clone(), w.computer.as_ref() == Some(&c.id), !c.online, WorkspaceAct::Computer(Some(c.id.clone()))).icon(monitor).badge(c.status.clone())
         }));
-        out.push(picker(StripMenu::Computer, "computer", "Target computer", 280.0, monitor, shown.into(), items));
+        out.push(picker(StripMenu::Computer, "computer", "Target computer", 280.0, monitor, (shown, ""), items));
     }
 
     if !w.repos.is_empty() || w.repo.is_some() {
         let words = match &w.repo {
-            Some(slug) => {
-                let cloned = w.repos.iter().any(|r| &r.full_name == slug && r.cloned);
-                Words { label: slug.clone(), tail: if cloned { "" } else { " · Download & start" } }
-            }
-            None => w.current_project_label.as_deref().unwrap_or("Select GitHub repo").into(),
+            Some(slug) => (slug.as_str(), if w.repos.iter().any(|r| &r.full_name == slug && r.cloned) { "" } else { DOWNLOAD }),
+            None => (w.current_project_label.as_deref().unwrap_or("Select GitHub repo"), ""),
         };
         let current = w.current_project_label.iter().map(|name| choice(format!("Current folder ({name})"), w.repo.is_none(), false, WorkspaceAct::Repo(None)));
         let repos = w.repos.iter().map(|r| {
@@ -253,7 +344,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
     }
 
     if !w.is_git_repo {
-        return (out, Vec::new());
+        return WorkingCopy { picks: out, place: Vec::new() };
     }
 
     let mode = |mode: Mode, label: &str, reason: Option<&str>| {
@@ -273,12 +364,13 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         mode(Mode::Existing, "Existing worktree", w.existing_reason.as_deref()),
         mode(Mode::New, "New worktree", w.new_reason.as_deref()),
     ];
-    out.push(picker(StripMenu::Workspace, "workspace", "Workspace", 300.0, lead, label.into(), items));
+    out.push(picker(StripMenu::Workspace, "workspace", "Workspace", 300.0, lead, (label, ""), items));
 
     let mut place = Vec::new();
     match w.mode {
         Mode::Current => {
-            place.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.unwrap_or("Detached HEAD"), phone));
+            let branch = branch.unwrap_or(DETACHED_SHORT).to_owned();
+            place.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.clone(), branch, phone));
         }
         Mode::Existing => {
             let picked = w.worktrees.iter().find(|c| w.existing.as_ref() == Some(&c.id));
@@ -286,71 +378,41 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
                 let item = choice(c.label.clone(), w.existing.as_ref() == Some(&c.id), c.disabled, WorkspaceAct::Worktree(c.id.clone()));
                 if c.disabled { item.help(OUTSIDE_PROJECT_ROOT_REASON) } else { item }
             });
-            let words = picked.map_or("Select worktree", |c| &c.label).into();
+            let words = (picked.map_or("Select worktree", |c| c.label.as_str()), "");
             place.push(picker(StripMenu::Worktree, "worktree", "Worktree", 320.0, &i::GIT_BRANCH, words, items.collect()));
         }
         Mode::New => {
-            let words = match &w.base {
-                Some(b) => format!("from {b}").as_str().into(),
-                None => "Base branch".into(),
-            };
+            let words = w.base.as_ref().map_or_else(|| "Base branch".to_owned(), |b| format!("from {b}"));
             let mut items: Vec<MenuItem> =
                 w.bases.iter().map(|(value, label)| choice(label.clone(), w.base.as_ref() == Some(value), false, WorkspaceAct::Base(value.clone())).icon(&i::GIT_BRANCH)).collect();
             if items.is_empty() {
                 items.push(MenuItem::new("No branches yet").disabled(true));
             }
-            place.push(picker(StripMenu::Base, "base", "Base branch", 280.0, &i::GIT_BRANCH, words, items));
+            place.push(picker(StripMenu::Base, "base", "Base branch", 280.0, &i::GIT_BRANCH, (&words, ""), items));
             if w.base.is_none() && w.detached {
-                let notice = text(DETACHED).key(format!("{key}-detached")).font(TEXT_XS).color(t.colors.destructive).px(6.0).single_line().truncate().help(DETACHED);
-                // Beside the pickers it takes the room they leave: they name what to pick.
-                place.push(if phone { notice.min_w(0.0).shrink() } else { notice.grow(1.0).min_w(DETACHED_MIN_W) });
+                place.push(notice(t, format!("{key}-detached"), phone));
             }
         }
     }
-    (out, place)
+    WorkingCopy { picks: out, place }
 }
 
-/// The desktop foot row's working copy: a chat's read-only label, or the launcher's strip. A
-/// `narrow` label leaves the branch to its tooltip.
-pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, narrow: bool, on: &OnWorkspace<S>) -> El {
-    let c = &t.colors;
+/// A composer's working copy: a chat's read-only label, or the launcher's strip. A `narrow` label
+/// leaves the branch to its tooltip. The phone shows none for a chat.
+pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
     match foot {
-        Foot::Chat { worktree, branch } => {
-            let name = worktree.as_deref().unwrap_or("Current checkout");
-            let label = match branch {
+        Foot::Chat { worktree, branch } if !phone => {
+            let name = worktree.as_deref().unwrap_or("Current checkout").to_owned();
+            let full = match branch {
                 Some(b) => format!("{name} · {b}"),
-                None => name.to_owned(),
+                None => name.clone(),
             };
-            let words = if narrow { name.to_owned() } else { label.clone() };
             let lead = if worktree.is_some() { named("FolderGit2") } else { &i::FOLDER };
-            row()
-                .key("worktree")
-                .h(28.0)
-                .px(6.0)
-                .gap(8.0)
-                .items_center()
-                .min_w(0.0)
-                .child(icon(lead, 14.0).color(c.muted_foreground))
-                .help(label)
-                .child(text(words).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+            let words = if narrow { name } else { full.clone() };
+            WorkingCopy { picks: vec![read_only(t, format!("{key}-worktree"), lead, words, full, false)], place: Vec::new() }
         }
-        Foot::Quick | Foot::Launcher { workspace: None, .. } => row().key("worktree").h(28.0),
-        Foot::Launcher { branch, workspace: Some(w) } => {
-            // The menus mount in the window's own layer: a composer in a split pane is clipped to it.
-            let mut menus = Vec::new();
-            let (picks, place) = strip(t, key, branch.as_deref(), w, on, &mut menus, false);
-            let strip = row().key("worktree").h(28.0).gap(2.0).items_center().min_w(0.0).children(picks).children(place);
-            menus.into_iter().fold(strip, |strip, menu| strip.portal(PANELS, menu))
-        }
+        Foot::Launcher { branch, workspace: Some(w) } if phone => strip(t, &format!("{key}-strip"), branch.as_deref(), w, on, true),
+        Foot::Launcher { branch, workspace: Some(w) } => strip(t, key, branch.as_deref(), w, on, false),
+        _ => WorkingCopy::default(),
     }
-}
-
-/// The phone launcher's working copy: the pickers for the start of the row, and what they lead to
-/// (the branch, worktree or base) for its end. Both empty for a chat, and for a folder that is not
-/// a git repo.
-pub(super) fn phone_strip<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> (Vec<El>, Vec<El>) {
-    let Foot::Launcher { branch, workspace: Some(w) } = foot else {
-        return (Vec::new(), Vec::new());
-    };
-    strip(t, &format!("{key}-strip"), branch.as_deref(), w, on, layer, true)
 }

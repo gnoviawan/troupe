@@ -62,7 +62,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         account.switching = s.switching;
     }
     (s.change)(&mut spec);
-    let chip = selector_chip(t, &spec, s.narrow, &hooks(), |_| {});
+    let chip = selector_chip(t, &spec, ChipRoom { name: true, effort: !s.narrow }, &hooks(), |_| {});
     let pane = col()
         .w(s.pane)
         .h_full()

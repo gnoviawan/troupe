@@ -55,7 +55,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     // The launcher waits while a chat starts: its own launch, or another project's.
     let launching = match host {
         Host::Launcher(id) => s.session.composer.launching.as_ref().map(|l| &l.project_id == id),
-        Host::Chat(_) => None,
+        // An empty chat starting again elsewhere.
+        Host::Chat(id) => s.restart_pending(id).then_some(true),
     };
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
@@ -199,8 +200,18 @@ pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> 
         .child(el().key("launcher-top").grow(1.0).min_h(0.0))
         .child(heading(t, project_id, name).mb(24.0))
         .child(col().w_full().max_w(680.0).child(composer(s, t, &host, Place::Start)))
-        // The worktree being made hangs under the composer, in the free height: it does not move it.
-        .child(col().key("launcher-bottom").w_full().max_w(680.0).grow(1.0).children(s.launcher_worktree_card(t, project_id)))
+        // The worktree being made hangs under the composer, in the free height: it does not move it,
+        // and scrolls in a window too short for it.
+        .child(
+            col()
+                .key("launcher-bottom")
+                .w_full()
+                .max_w(680.0)
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+                .children(s.launcher_worktree_card(t, project_id)),
+        )
         .child(el().key("launcher-tab-bar").h(44.0));
     el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)
 }

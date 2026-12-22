@@ -5,8 +5,9 @@ use std::rc::Rc;
 use rune::{Env, Runtime, TextEdit};
 
 use super::connectors::{ConnectorRow, Connectors};
-use super::controls::{ModeRow, ModeView, UsageView};
-use super::selector::SelectorHooks;
+use super::controls::{ControlAct, ModeRow, ModeView, UsageView};
+use super::selector::samples::{self, Fields};
+use super::selector::{SelectorHooks, SelectorSpec};
 use super::queue::QueueRow;
 use super::view::{AttachAct, Foot, Hooks, PLACEHOLDER, Place, Spec, composer};
 use super::Attachment;
@@ -14,14 +15,20 @@ use super::Attachment;
 /// What a test varies; the rest is a chat in a worktree with a mode, connectors and a model.
 pub(super) struct App {
     edit: TextEdit,
-    place: Place,
-    narrow: bool,
+    pub(super) place: Place,
+    pub(super) narrow: bool,
     busy: bool,
     attachments: Vec<Attachment>,
-    mode: &'static str,
-    used: f64,
+    pub(super) mode: &'static str,
+    pub(super) used: f64,
+    pub(super) foot: Foot,
+    /// The composer's width, where a test sets one.
+    pub(super) width: Option<f32>,
+    /// The model selector's sample data; without it the plain agent chip shows.
+    pub(super) selector: Option<Fields>,
     prompt: bool,
     removed: Vec<usize>,
+    opened: Vec<&'static str>,
     /// The slash or mention menu `menu_view_tests` draws on its own.
     pub(super) menu: Option<super::view::MenuView>,
     queue: Vec<&'static str>,
@@ -39,8 +46,12 @@ impl Default for App {
             attachments: Vec::new(),
             mode: "default",
             used: 0.0,
+            foot: Foot::Chat { worktree: Some("charming".into()), branch: Some("claude/charming".into()) },
+            width: None,
+            selector: None,
             prompt: false,
             removed: Vec::new(),
+            opened: Vec::new(),
             menu: None,
             queue: Vec::new(),
             steer: Some(false),
@@ -70,10 +81,10 @@ pub(super) fn hooks() -> Hooks<App> {
         pick: Rc::new(|_, _, _| {}),
         hover: Rc::new(|_, _| {}),
         back: Rc::new(|_, _| {}),
-        add_menu: Rc::new(|_, _| {}),
+        add_menu: Rc::new(|s: &mut App, _| s.opened.push("c-add")),
         add_sheet: Rc::new(|_, _| {}),
         add: Rc::new(|_, _, _| {}),
-        agent: Rc::new(|_, _| {}),
+        agent: Rc::new(|s: &mut App, _| s.opened.push("c-agent")),
         pick_agent: Rc::new(|_, _, _| {}),
         switch: Rc::new(|_, _, _| {}),
         selector: SelectorHooks {
@@ -90,9 +101,9 @@ pub(super) fn hooks() -> Hooks<App> {
             }
         }),
         queue: Rc::new(|_, _, _| {}),
-        control: Rc::new(|_, _| {}),
+        control: Rc::new(|s: &mut App, act| s.opened.push(if act == ControlAct::ModeMenu(true) { "c-mode" } else { "c-context" })),
         workspace: Rc::new(|_, _| {}),
-        connectors: Rc::new(|_, _| {}),
+        connectors: Rc::new(|s: &mut App, _| s.opened.push("c-connectors")),
     }
 }
 
@@ -116,8 +127,8 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         agent_icons: None,
         agent_open: false,
         switch: None,
-        selector: None,
-        foot: Foot::Chat { worktree: Some("charming".into()), branch: Some("claude/charming".into()) },
+        selector: s.selector.as_ref().map(|fields| SelectorSpec { open: false, phone_sheet: s.place == Place::Phone, ..samples::spec(samples::Sample::Main, "c", fields) }),
+        foot: s.foot.clone(),
         connectors: Connectors { rows: (0..3).map(connector).collect(), ..Connectors::default() },
         attachments: &s.attachments,
         thumbs: s.attachments.iter().map(|_| None).collect(),
@@ -137,23 +148,23 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         prompt: s.prompt.then(|| rune::el().key("notice").w_full().h(40.0)).into_iter().collect(),
         mode: Some(ModeView {
             current: s.mode.into(),
-            modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
+            modes: vec![mode("default", "Default"), mode("acceptEdits", "Accept edits"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
         }),
         usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
     };
-    rune::col().child(rune::col().w(if s.narrow { 368.0 } else { 768.0 }).child(composer(theme::tokens("termul", true), spec, &hooks())))
+    rune::col().child(rune::col().w(s.width.unwrap_or(if s.narrow { 368.0 } else { 768.0 })).child(composer(theme::tokens("termul", true), spec, &hooks())))
 }
 
-fn draw(app: App) -> Runtime<App> {
+pub(super) fn draw(app: App) -> Runtime<App> {
     let mut rt = Runtime::new(app, view, (800.0, 400.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
 
-fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+pub(super) fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
     rt.presented(key).unwrap_or_else(|| panic!("{key} is not drawn")).0
 }
 
@@ -276,7 +287,7 @@ fn a_phone_keeps_only_the_model_under_the_card() {
     let drawn = |key: &str| rt.presented(key).is_some();
     assert!(drawn("c-agent") && !drawn("c-mode") && !drawn("c-connectors"));
     assert_eq!(rect(&rt, "c-foot")[3], 36.0);
-    assert_eq!(rect(&rt, "c-send")[2], 36.0);
+    assert_eq!(rect(&rt, "c-send")[2], 44.0, "the 36-point button's reach");
 }
 
 #[test]
@@ -318,4 +329,86 @@ fn steer_shows_only_while_the_chat_can_take_a_prompt() {
     assert!(!shows(&waiting, "c-queue-steer-0"));
     assert!(shows(&waiting, "c-queue-edit-0") && shows(&waiting, "c-queue-remove-0"), "the text can still be taken back");
     assert_eq!(label(&waiting, "c-send-hint").as_deref(), Some("Sends when the chat is ready"));
+}
+
+#[test]
+fn return_and_space_open_every_chip() {
+    for press in [rune::Key::Enter, rune::Key::Text(" ".into())] {
+        for chip in ["c-add", "c-context", "c-agent", "c-mode", "c-connectors"] {
+            let mut rt = draw(App { used: 40.0, ..App::default() });
+            rt.update(|_, tx| tx.focus(chip, true));
+            rt.frame(0.016);
+            rt.key(rune::KeyEvent { key: press.clone(), mods: rune::Mods::default() });
+            rt.frame(0.032);
+            assert_eq!(rt.state.opened, [chip], "{press:?}");
+        }
+    }
+}
+
+/// The rects of the elements labelled `labels`, on a touch pointer.
+fn touch_rects(app: App, labels: &[&str]) -> Vec<[f32; 4]> {
+    crate::pointer::sync_coarse(true);
+    let rt = draw(app);
+    crate::pointer::sync_coarse(false);
+    let shown = rt.elements();
+    labels.iter().map(|label| shown.iter().find(|e| e.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("no {label}")).rect).collect()
+}
+
+fn apart(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]
+}
+
+#[test]
+fn a_finger_opens_a_staged_picture_and_removes_it_with_separate_targets() {
+    let image = |id: &str, name: &str| Attachment::Image { id: id.into(), name: name.into(), mime_type: "image/png".into(), base64: String::new() };
+    let app = App { attachments: vec![image("a", "one.png"), image("b", "two.png")], place: Place::Phone, ..App::default() };
+    let at = touch_rects(app, &["one.png", "Remove one.png", "two.png", "Remove two.png"]);
+    assert!(at.iter().all(|r| r[2] >= 44.0 && r[3] >= 44.0), "{at:?}");
+    for (n, a) in at.iter().enumerate() {
+        assert!(at[n + 1..].iter().all(|b| apart(*a, *b)), "{at:?}");
+    }
+}
+
+#[test]
+fn a_finger_reaches_each_action_of_a_queued_prompt() {
+    let app = App { queue: vec!["next"], place: Place::Phone, ..App::default() };
+    let at = touch_rects(app, &["1 queued", "Clear queue", "Steer: next", "Edit: next", "Remove from queue: next"]);
+    for (n, a) in at.iter().enumerate() {
+        assert!(a[2] >= 44.0 && a[3] >= 44.0 && at[n + 1..].iter().all(|b| apart(*a, *b)), "{at:?}");
+    }
+}
+
+#[test]
+fn a_phones_add_send_and_stop_are_44_point_targets_beside_the_field() {
+    for (busy, end) in [(false, "Send message"), (true, "Cancel turn")] {
+        let app = || App { busy, place: Place::Phone, ..App::default() };
+        let at = touch_rects(app(), &["Add to chat", end]);
+        let field = rect(&draw(app()), "c-field");
+        for a in at {
+            assert_eq!((a[2], a[3]), (44.0, 44.0));
+            assert!(apart(a, field), "{a:?} over the field {field:?}");
+        }
+    }
+}
+
+#[test]
+fn a_full_context_is_critical_where_the_phones_sheet_says_so() {
+    let label = |used| label(&draw(App { used, ..App::default() }), "c-context").unwrap_or_default();
+    assert!(!label(79.0).contains("limit"));
+    assert!(label(80.0).ends_with("nearing the limit"));
+    assert!(label(100.0).ends_with("at the limit"));
+}
+
+#[test]
+fn a_narrow_foot_does_not_cut_a_fingers_targets() {
+    let app = App { narrow: true, ..App::default() };
+    crate::pointer::sync_coarse(true);
+    let mut rt = draw(app);
+    crate::pointer::sync_coarse(false);
+    let [x, y, w, h] = rect(&rt, "c-connectors");
+    assert_eq!(h, 44.0);
+    rt.pointer_down(x + w / 2.0, y + 2.0);
+    rt.pointer_up(x + w / 2.0, y + 2.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.opened, ["c-connectors"], "the top of its hit box, over the row");
 }

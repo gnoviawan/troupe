@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use rune::{El, ElementInfo, Env, Key, Runtime, col};
 
-use super::foot::{ComputerChoice, Foot, Mode, RepoChoice, StripMenu, Workspace, WorkspaceAct, phone_strip, worktree};
+use super::foot::{ComputerChoice, Foot, Mode, RepoChoice, StripMenu, Workspace, WorkspaceAct, working_copy};
+use super::foot_fit::Row;
 
 struct App {
     w: Workspace,
@@ -29,12 +30,10 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> El {
         s.acts.push(act);
     });
     let mut layer = Vec::new();
-    let row = if s.phone {
-        let (picks, place) = phone_strip(t, "c", &foot, &on, &mut layer);
-        rune::row().w_full().children(picks).children(place)
-    } else {
-        worktree(t, "c", &foot, false, &on).w_full()
-    };
+    let copy = working_copy(t, "c", &foot, false, s.phone, &on);
+    let fit = Row { place: copy.line(), status: copy.status(), ..Row::default() }.fit(Some(s.width));
+    let (picks, place) = copy.draw(&fit.place, fit.short_status, &mut layer);
+    let row = rune::row().w_full().gap(super::foot::GAP).items_center().children(picks.items).children(place.items);
     // A split pane clips what it holds.
     crate::overlay::root(col().child(col().key("pane").w(s.width).h(60.0).clip_x().child(row)), layer)
 }
@@ -151,7 +150,7 @@ fn a_repository_to_download_says_so_on_the_chip() {
     let repo = |name: &str, cloned| RepoChoice { full_name: name.into(), cloned };
     let w = Workspace { repos: vec![repo("a/here", true), repo("a/there", false)], repo: Some("a/there".into()), current_project_label: Some("troupe".into()), ..Workspace::default() };
     let shown = texts(&draw(Workspace { open: Some(StripMenu::Repo), ..w.clone() }));
-    for want in ["a/there · Download & start", "Current folder (troupe)", "a/here · Ready", "a/there · Download on start"] {
+    for want in ["a/there", "· Download & start", "Current folder (troupe)", "a/here · Ready", "a/there · Download on start"] {
         assert!(shown.iter().any(|t| t == want), "{want}: {shown:?}");
     }
     assert!(!shown.iter().any(|t| t == "Current checkout"), "a folder without git has no workspace to pick");
@@ -180,13 +179,20 @@ fn on_the_phone_a_picker_is_a_44_point_target() {
 }
 
 #[test]
-fn the_detached_notice_leaves_the_pickers_whole() {
+fn the_detached_notice_is_whole_beside_readable_names() {
     let detached = || Workspace { mode: Mode::New, detached: true, ..git() };
     let wide = draw(detached());
-    let tight = draw_at(App { w: detached(), branch: None, width: 380.0, phone: false, acts: Vec::new() });
-    for key in ["c-workspace", "c-base"] {
-        assert_eq!(find(&tight, key).rect[2], find(&wide, key).rect[2], "{key}");
-    }
+    let tight = draw_at(App { w: detached(), branch: None, width: 410.0, phone: false, acts: Vec::new() });
     let notice = find(&tight, "c-detached").rect;
-    assert!(notice[2] >= 116.0 && notice[0] + notice[2] <= 380.0, "{notice:?}");
+    assert_eq!(notice[2], find(&wide, "c-detached").rect[2]);
+    assert!(notice[0] + notice[2] <= 410.0, "{notice:?}");
+    assert!(texts(&tight).iter().any(|t| t == "New worktree") && find(&tight, "c-workspace").rect[2] >= 100.0, "a name to read");
+}
+
+#[test]
+fn a_phones_detached_notice_has_touch_text() {
+    for (phone, key, line) in [(false, "c-detached", 16.0), (true, "c-strip-detached", 24.0)] {
+        let notice = find(&draw_at(App { w: Workspace { mode: Mode::New, detached: true, ..git() }, branch: None, width: 680.0, phone, acts: Vec::new() }), key);
+        assert_eq!(notice.rect[3], line, "{key}");
+    }
 }

@@ -114,7 +114,7 @@ pub struct AttachUi {
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
-    /// A picker answered: the prompt takes focus on the next poll (`refocus_field_quietly`).
+    /// A picker answered: the prompt takes focus on the next poll (`refocus_field`).
     pub pick_refocus: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
@@ -382,7 +382,7 @@ impl State {
         // The menu has closed: give the prompt back. On the desktop the native dialog takes
         // focus meanwhile, so the answer below asks again once it has closed.
         if refocus {
-            self.refocus_field_quietly(host, tx);
+            self.refocus_field(host, tx);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -427,7 +427,7 @@ impl State {
         }
         // The picker owned focus while it was up: put it back in the prompt.
         if refocus {
-            self.refocus_field_quietly(host, tx);
+            self.refocus_field(host, tx);
         }
     }
 

@@ -91,3 +91,13 @@ fn a_right_end_submenu_stands_on_its_parents_bottom() {
     assert!(near(tools[0], menu[0] + menu[2] + 4.0));
     assert_eq!((rect(&rt, "tools-item0")[3], rect(&rt, "add-item0")[3]), (44.0, 32.0), "a second line makes a taller row");
 }
+
+#[test]
+fn a_submenu_too_wide_for_either_side_stays_in_the_window() {
+    let mut rt = Runtime::new(S, panel, (416.0, 700.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let tools = rect(&rt, "tools-menu");
+    assert!(tools[0] >= 8.0 && tools[0] + tools[2] <= 408.0, "{tools:?}");
+}

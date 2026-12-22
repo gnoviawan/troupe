@@ -381,3 +381,26 @@ fn on_the_phone_the_worktree_being_made_shows_in_the_composers_card() {
     let (card, making) = (after[0].expect("the card"), after[2].expect("the worktree's card"));
     assert!(making[1] >= card[1] && making[1] + making[3] <= card[1] + card[3], "{making:?} in {card:?}");
 }
+
+#[test]
+fn in_a_short_window_the_worktrees_card_stays_in_it_and_the_composer_too() {
+    let mut s = ready(None);
+    base_known(&mut s);
+    send(&mut s, "go");
+    let c = s.session.worktrees.launch.clone().expect("the worktree is being made");
+    let tag = WorktreeFetch::Create { progress: c.progress };
+    for n in 0..20 {
+        s.worktree_frame(&tag, &json!({ "type": "progress", "line": format!("Updating files: ({n}/20)") }));
+    }
+    for height in [360.0, 480.0, 600.0] {
+        let mut rt = rune::Runtime::new(std::mem::take(&mut s), crate::view, (1280.0, height), rune::Env::new(true, 1.0));
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rect = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key} at {height}")).0;
+        let (bottom, composer) = (rect("launcher-bottom"), rect(&format!("{}-foot", launcher().key())));
+        assert!(bottom[1] + bottom[3] <= height, "the card's room ends in the window at {height}: {bottom:?}");
+        assert!(composer[1] + composer[3] <= height, "{composer:?} at {height}");
+        s = std::mem::take(&mut rt.state);
+    }
+}

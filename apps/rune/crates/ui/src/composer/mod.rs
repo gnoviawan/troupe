@@ -13,6 +13,7 @@ pub mod controls;
 pub mod field;
 pub mod limit_dock;
 mod foot;
+mod foot_fit;
 pub(crate) mod dock;
 pub(crate) mod glyphs;
 mod input;
@@ -39,6 +40,8 @@ mod connectors_tests;
 mod field_tests;
 #[cfg(test)]
 mod foot_tests;
+#[cfg(test)]
+mod foot_fit_tests;
 #[cfg(test)]
 mod mentions_tests;
 #[cfg(test)]

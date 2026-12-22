@@ -31,6 +31,14 @@ pub fn workspace(name: &str) -> Workspace {
             current_project_label: Some("troupe".into()),
             ..git
         },
+        "launcher, crowded" => Workspace {
+            detached: true,
+            mode: Mode::New,
+            computers: workspace("launcher, computers").computers,
+            repo: Some("acme-industries/customer-portal".into()),
+            repos: vec![RepoChoice { full_name: "acme-industries/customer-portal".into(), cloned: false }],
+            ..git
+        },
         _ => git,
     }
 }

@@ -15,7 +15,10 @@ pub use super::foot::{
     ComputerChoice, Foot, Mode, OnWorkspace, RepoChoice, StripMenu, Workspace, WorkspaceAct,
     WorktreeChoice,
 };
-use super::foot::{phone_strip, worktree};
+use super::foot::working_copy;
+use super::foot::GAP;
+use super::foot_fit::{Line, Lines, Name, Row};
+use super::selector::ChipRoom;
 use super::Attachment;
 use super::actions::{add_button, send_button, send_hint};
 pub use super::attachments::picture;
@@ -25,8 +28,10 @@ use super::input::{field, field_font, history_hint, placeholder_line, resuming_l
 use super::menu::{Item, Section};
 use super::menu_view::menu_surface;
 use super::queue::OnQueue;
-use crate::overlay::Placement;
+use crate::overlay::{PANELS, Placement};
+use crate::type_::TEXT_XS;
 use crate::paint::{pad, shadows};
+use crate::pointer::{self, TOUCH_TARGET};
 
 /// The add hook's word for the pointer resting on "Troupe tools": open its submenu, focus stays.
 pub const TOOLS_HOVER: &str = "tools-hover";
@@ -99,7 +104,7 @@ pub struct Hooks<S> {
     pub switch: super::agent_menu::OnSwitch<S>,
     /// The agent and model selector (`SelectorPanelV2`), when the host draws it.
     pub selector: super::selector::SelectorHooks<S>,
-    /// The account chips' presses.
+    /// An attachment's presses, and a file drag over the composer.
     pub attachment: OnAttachment<S>,
     pub queue: OnQueue<S>,
     /// The mode chip and the context ring.
@@ -179,8 +184,8 @@ pub struct Spec<'a> {
     pub place: Place,
     /// The prompt shares its line with Add and Send: an empty one, where the pane has the width.
     pub one_row: bool,
-    /// The pane is narrower than [`NARROW_PX`]: the mode chip moves into the card, the working
-    /// copy drops its branch and the chips scroll.
+    /// The pane is narrower than [`NARROW_PX`]: the mode chip moves into the card and the
+    /// working copy drops its branch.
     pub narrow: bool,
     pub busy: bool,
     pub disabled: bool,
@@ -198,8 +203,6 @@ pub struct Spec<'a> {
     pub switch: Option<super::agent_menu::SwitchView>,
     /// The agent and model selector; when set it replaces the plain agent menu.
     pub selector: Option<super::selector::SelectorSpec<'a>>,
-    /// The Claude, Codex or Antigravity account chip of the agent a phone's composer runs.
-    /// Elsewhere the model panel holds the account.
     /// The working copy under the card.
     pub foot: Foot,
     /// The desktop foot row's Connectors menu.
@@ -234,7 +237,8 @@ pub struct Spec<'a> {
     /// placeholder's place with the key that takes it: `[suggestion …] [Tab]` (`[Use]`, a
     /// button, on the phone). The placeholder is empty while it shows.
     pub suggestion: Option<String>,
-    /// The notices and the approval the chat waits on, docked at the top of the card.
+    /// What is docked at the top of the card, under the queue: a chat's notices, or a phone
+    /// launcher's worktree in the making.
     pub prompt: Vec<El>,
     /// A chat's modes, for the mode chip.
     pub mode: Option<super::controls::ModeView>,
@@ -331,7 +335,7 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
         .items_center()
         .child(add_button(t, spec, hooks, layer));
     if let Some(mode) = shown_mode(spec).filter(|_| spec.narrow) {
-        start = start.child(super::controls::mode_chip(t, &spec.key, mode, Placement::TopStart, &hooks.control, layer));
+        start = start.child(super::controls::mode_chip(t, &spec.key, mode, true, Placement::TopStart, &hooks.control, layer));
     }
     let end = row()
         .key(format!("{}-tools-end", spec.key))
@@ -373,42 +377,106 @@ fn shown_mode<'a>(spec: &'a Spec) -> Option<&'a super::controls::ModeView> {
 }
 
 /// The model chip: the agent and model selector, or the plain agent menu.
-fn model_chip<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> Option<El> {
+fn model_chip<S: 'static>(t: &'static Tokens, spec: &Spec, room: ChipRoom, hooks: &Hooks<S>, layer: &mut Vec<El>) -> Option<El> {
     if let Some(selector) = &spec.selector {
         let close = hooks.agent.clone();
-        return Some(super::selector::selector_chip(t, selector, spec.narrow, &hooks.selector, move |s: &mut S| close(s, false)));
+        return Some(super::selector::selector_chip(t, selector, room, &hooks.selector, move |s: &mut S| close(s, false)));
     }
     let agent = spec.agent.as_ref()?;
-    Some(super::agent_menu::agent_chip(t, spec, agent, hooks, layer))
+    Some(super::agent_menu::agent_chip(t, spec, agent, room.name, hooks, layer))
 }
 
-/// The row under the card: the working copy at the start, the chips at the end.
+/// The model chip's name, and the effort's width.
+fn model_size(spec: &Spec) -> Option<(Name, f32)> {
+    match &spec.selector {
+        Some(selector) => Some(super::selector::chip_size(selector)),
+        None => spec.agent.as_ref().map(|agent| (super::agent_menu::chip_name(spec, agent), 0.0)),
+    }
+}
+
+/// The row under the card: the working copy at the start, the chips at the end. Its width says
+/// which of them show their names (`foot_fit`).
 fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let phone = spec.place == Place::Phone;
-    let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
+    let foot_key = format!("{}-foot", spec.key);
+    let (height, px, gap, chip_gap) = match (phone, spec.narrow) {
+        (true, _) => (36.0, 2.0, 4.0, 4.0),
+        (_, true) => (32.0, 2.0, 8.0, 2.0),
+        _ => (32.0, 6.0, 16.0, 2.0),
+    };
+    let copy = working_copy(t, &spec.key, &spec.foot, spec.narrow, phone, &hooks.workspace);
+    let ring = spec.usage.as_ref().filter(|u| u.shown());
+    let mode = shown_mode(spec).filter(|_| !spec.narrow);
+    let model = model_size(spec);
+    let quiet_mode = mode.map(super::controls::mode_words).filter(|(_, danger)| !danger);
+    let alone = [
+        ring.map(super::controls::ring_width),
+        mode.filter(|_| quiet_mode.is_none()).map(super::controls::warning_width),
+        (!phone).then(|| super::connectors::button_width(&spec.connectors)),
+    ];
+    let row_spec = Row {
+        place: copy.line(),
+        status: copy.status(),
+        chips: Line {
+            names: quiet_mode.as_ref().map(|(words, _)| Name::chip(words, TEXT_XS, f32::INFINITY, 0.0)).into_iter().chain(model.map(|m| m.0)).collect(),
+            fixed: alone.iter().flatten().sum::<f32>() + 3.0 * chip_gap,
+        },
+        // A narrow pane never shows the effort.
+        effort: if spec.narrow { 0.0 } else { model.map_or(0.0, |m| m.1) },
+        sides: 2.0 * px,
+        gap,
+    };
+    let measured = row_spec.clone();
+    let fit = rune::memo::layout_with(&foot_key, move |[_, _, w, _]| measured.fit(Some(w))).unwrap_or_else(|| row_spec.fit(None));
+
+    let name = |n: usize| fit.chips.get(n).copied().unwrap_or(true);
+    let room = ChipRoom { name: name(usize::from(quiet_mode.is_some())), effort: fit.effort && !spec.narrow };
+    let model_least = model.map_or(0.0, |(size, _)| size.least(room.name));
     // The agent it names is not running.
-    let model = model_chip(t, spec, hooks, layer).map(|chip| if spec.resuming || spec.disabled { chip.opacity(0.5) } else { chip });
+    let model = model_chip(t, spec, room, hooks, layer).map(|chip| if spec.resuming || spec.disabled { chip.opacity(0.5) } else { chip });
+    let mode_least = quiet_mode.is_some().then(|| row_spec.chips.names[0].least(name(0)));
+    let chips_least = row_spec.chips.least(&fit.chips) + if room.effort { row_spec.effort } else { 0.0 };
     let mut chips = row()
         .key(format!("{}-foot-chips", spec.key))
         .items_center()
-        .children(ring)
-        .children(model);
-    let foot = row().key(format!("{}-foot", spec.key)).w_full().items_center();
-    if phone {
-        let (picks, place) = phone_strip(t, &spec.key, &spec.foot, &hooks.workspace, layer);
-        chips = chips.gap(4.0).min_w(0.0).shrink().children(place);
-        let foot = foot.h(36.0).px(2.0).gap(4.0);
-        return if picks.is_empty() { foot.justify_end().child(chips) } else { foot.justify_between().children(picks).child(chips) };
+        .shrink()
+        .gap(chip_gap)
+        .children(ring.map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer)))
+        .children(model.map(|chip| chip.shrink().min_w(model_least)));
+    if let Some(mode) = mode {
+        let chip = super::controls::mode_chip(t, &spec.key, mode, quiet_mode.is_none() || name(0), Placement::TopEnd, &hooks.control, layer);
+        chips = chips.child(match mode_least {
+            Some(least) => chip.shrink().min_w(least),
+            None => chip,
+        });
     }
-    if let Some(mode) = shown_mode(spec).filter(|_| !spec.narrow) {
-        chips = chips.child(super::controls::mode_chip(t, &spec.key, mode, Placement::TopEnd, &hooks.control, layer));
+    if !phone {
+        chips = chips.child(super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer));
     }
-    chips = chips.gap(2.0).child(super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer));
-    let place = worktree(t, &spec.key, &spec.foot, spec.narrow, &hooks.workspace).grow(1.0).min_w(0.0);
-    if spec.narrow {
-        return foot.h(32.0).px(2.0).gap(8.0).child(place).child(chips.shrink().min_w(0.0).scroll_x());
+
+    let mut menus = Vec::new();
+    let (picks, place) = copy.draw(&fit.place, fit.short_status, &mut menus);
+    // The pickers' menus mount in the window's own layer: a composer in a split pane is clipped to it.
+    let mounted = |e: El| menus.into_iter().fold(e, |e, menu| e.portal(PANELS, menu));
+    // One line over another keeps a finger's targets apart.
+    let height = if fit.lines != Lines::One && (phone || pointer::coarse()) { TOUCH_TARGET } else { height };
+    let line = || row().w_full().min_h(height).px(px).gap(gap).items_center();
+    let copy_row = |items: Vec<El>| row().gap(GAP).items_center().shrink().children(items);
+    if fit.lines != Lines::One {
+        let items = picks.items.into_iter().chain(place.items);
+        let copy = if fit.lines == Lines::Wrapped {
+            copy_row(items.map(|item| row().h(height).items_center().child(item)).collect()).min_w(0.0).flex_wrap()
+        } else {
+            copy_row(items.collect()).min_w(picks.least + place.least)
+        };
+        return mounted(col().key(foot_key).w_full().child(line().child(copy)).child(line().justify_end().child(chips.min_w(chips_least))));
     }
-    foot.h(32.0).px(6.0).gap(16.0).child(place).child(chips)
+    let (start, chips) = if phone {
+        (copy_row(picks.items).min_w(picks.least), chips.children(place.items).min_w(chips_least + place.least))
+    } else {
+        (copy_row(picks.items.into_iter().chain(place.items).collect()).min_w(picks.least + place.least), chips.min_w(chips_least))
+    };
+    mounted(line().key(foot_key).justify_between().child(start).child(chips))
 }
 
 /// The composer: the open menu over the stack, then the stack, with the menus' surfaces anchored

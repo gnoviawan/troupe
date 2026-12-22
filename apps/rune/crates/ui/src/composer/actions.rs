@@ -7,18 +7,20 @@ use theme::icons as i;
 
 use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon, waits};
 use crate::overlay::{Menu, MenuItem, Placement};
+use crate::pointer::TOUCH_TARGET;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hooks: &Hooks<S>) -> El {
     let phone = spec.place == Place::Phone;
-    let size = if phone { 36.0 } else { 32.0 };
+    let (size, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let key = format!("{}-send", spec.key);
     if spec.busy && !can_send {
         let cancel = hooks.cancel.clone();
         return Button::icon_only(&super::glyphs::STOP, "Cancel turn", ButtonSize::IconSm)
             .variant(ButtonVariant::Composer)
             .side(size)
+            .reach(reach)
             .glyph(12.0)
             .build(t)
             .key(key)
@@ -31,6 +33,7 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
         .disabled(!can_send)
         .loading(waits(spec))
         .side(size)
+        .reach(reach)
         .glyph(if phone { 20.0 } else { 18.0 })
         .build(t)
         .key(key)
@@ -57,22 +60,24 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     let c = &t.colors;
     // `text-muted-foreground hover:text-foreground` on the ghost's wash. Not `disabled`: a closed
     // session keeps the button (and its menu's attach rows) and only drops it from the tab order.
-    let add = |side: f32, glyph: f32| {
+    let add = |side: f32, reach: f32, glyph: f32| {
         Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
             .side(side)
+            .reach(reach)
             .glyph(glyph)
             .rest_ink(c.muted_foreground)
             .build(t)
             .key(format!("{}-add", spec.key))
             .focusable(!spec.disabled)
+            .press_on_return()
     };
     if spec.place == Place::Phone {
         let sheet = hooks.add_sheet.clone();
-        return add(36.0, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
+        return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
     }
     let open = hooks.add_menu.clone();
-    let trigger = add(32.0, 18.0).on_press(move |s: &mut S| open(s, true));
+    let trigger = add(32.0, 32.0, 18.0).on_press(move |s: &mut S| open(s, true));
     let pick = |id: &'static str| {
         let add = hooks.add.clone();
         move |s: &mut S, tx: &mut Tx| add(s, id, tx)
