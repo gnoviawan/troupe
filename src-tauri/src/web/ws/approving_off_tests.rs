@@ -93,10 +93,6 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     assert_eq!(stored.name, member.name, "nothing of the refused change is saved");
     assert_eq!(stored.approvals, SubagentApprovals::Ask);
 
-    let mut bypass = member.clone();
-    bypass.brain.mode = Some("bypassPermissions".into());
-    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-bypass", upsert(&bypass)).await));
-
     let mut hired = crate::crew::test_member("gate-hired");
     hired.approvals = SubagentApprovals::AllowAll;
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
@@ -164,30 +160,6 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         None
     );
     assert_eq!(enabled(), None);
-}
-
-#[tokio::test]
-async fn a_chat_cannot_be_switched_to_a_mode_that_asks_less() {
-    let phone = phone();
-    let mode = |mode: &str| json!({ "agentId": "gone", "sessionId": "gate-chat", "modeId": mode });
-    let option = |id: &str, value: Value| {
-        json!({ "agentId": "gone", "sessionId": "gate-chat", "configId": id, "valueId": value })
-    };
-    for looser in ["bypassPermissions", "acceptEdits", "agent-full-access"] {
-        assert!(refused(send(&phone.env, "set_mode", "m", mode(looser)).await), "{looser}");
-        assert!(refused(send(&phone.env, "set_config_option", "o", option("mode", json!(looser))).await), "{looser}");
-    }
-    assert!(refused(send(&phone.env, "set_config_option", "o", option("approval_policy", json!("never"))).await));
-    // These reach the handler, which finds no such agent.
-    for (kind, payload) in [
-        ("set_mode", mode("plan")),
-        ("set_mode", mode("default")),
-        ("set_config_option", option("mode", json!("default"))),
-        ("set_config_option", option("model", json!("auto"))),
-    ] {
-        let code = send(&phone.env, kind, "n", payload.clone()).await;
-        assert!(code.is_some() && !refused(code), "{kind} {payload}");
-    }
 }
 
 #[tokio::test]

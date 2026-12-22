@@ -13,7 +13,6 @@ pub mod antigravity_accounts;
 pub mod antigravity_admin;
 pub mod antigravity_agent;
 pub mod antigravity_limit;
-pub mod approval_reach;
 pub mod archive;
 pub mod atomic_file;
 pub mod browser_policy;

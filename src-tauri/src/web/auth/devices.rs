@@ -38,11 +38,12 @@ pub const DEVICE_PENDING_LIMIT_CODE: &str = "PAIRING_PENDING_LIMIT";
 pub const DEVICE_PENDING_LIMIT_MESSAGE: &str = "too many devices are waiting for approval";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_CODE: &str = "AUTH_UNAVAILABLE";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE: &str = "device registry unavailable";
-/// Refusal when a signed device may write but its owner turned off approval
-/// answers for it (or it is not an approved full-control device).
+/// Refusal when a signed device may write but its owner turned off approving
+/// for it (or it is not an approved full-control device). It covers answering
+/// a request and changing a setting so that agents ask less.
 pub const APPROVE_NOT_ALLOWED_CODE: &str = "APPROVE_NOT_ALLOWED";
 pub const APPROVE_NOT_ALLOWED_MESSAGE: &str =
-    "this device is not allowed to answer permission requests";
+    "this device is not allowed to approve, or to let agents ask less";
 /// The host-local principal always may approve; it has no registry row whose
 /// capability can be edited through device management.
 pub const DEVICE_HOST_LOCAL_IMMUTABLE_CODE: &str = "DEVICE_HOST_LOCAL_IMMUTABLE";
@@ -191,29 +192,22 @@ pub(super) fn withholds_approving(signed: Option<&str>, registry: &DeviceRegistr
     })
 }
 
-/// Before `by` gives `target` full control: store approving explicitly off
-/// when `by` may not approve and `target` does not already. Saved first, so
-/// a failure in between never leaves the target approving.
-fn withhold_approving(
-    auth: &RemoteAuth,
-    registry: &mut DeviceRegistry,
+/// Whether giving `target` this access also stores approving explicitly off:
+/// `by` may not approve, and the change would make `target` approve.
+fn withhold_on_change(
+    registry: &DeviceRegistry,
     by: Option<&DevicePrincipal>,
     target: &Device,
     access: &Access,
-) -> Result<(), ManagementError> {
+) -> bool {
     let by = by.and_then(DevicePrincipal::signed_device).map(|(id, _, _)| id);
-    if !matches!(access, Access::FullControl)
-        || target.may_approve()
-        || target.can_approve == Some(false)
-        || !withholds_approving(by, registry)
-    {
-        return Ok(());
+    let withhold = matches!(access, Access::FullControl)
+        && !target.may_approve()
+        && withholds_approving(by, registry);
+    if withhold {
+        log::info!("Remote device {} gets approving off: the device raising it may not approve", target.id);
     }
-    registry.set_can_approve(auth.dir(), &target.id, false).map_err(|_| {
-        error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
-    })?;
-    log::info!("Remote device {} keeps approving off: the device adding it may not approve", target.id);
-    Ok(())
+    withhold
 }
 
 /// [`approve_device_by`] the host.
@@ -270,8 +264,8 @@ pub(crate) fn approve_device_by(
             DEVICE_APPROVAL_CODE_INVALID_MESSAGE,
         ));
     }
-    withhold_approving(auth, &mut registry, by, &current, &access)?;
-    registry.approve(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+    let withhold = withhold_on_change(&registry, by, &current, &access);
+    registry.approve_with(auth.dir(), device_id, access, withhold).map_err(|_| unavailable)?;
     let public = registry
         .devices
         .iter()
@@ -439,8 +433,8 @@ pub(crate) fn set_device_access_by(
         ));
     }
     if current.access != access {
-        withhold_approving(auth, &mut registry, by, &current, &access)?;
-        registry.set_access(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+        let withhold = withhold_on_change(&registry, by, &current, &access);
+        registry.set_access_with(auth.dir(), device_id, access, withhold).map_err(|_| unavailable)?;
     }
     let public = registry
         .devices

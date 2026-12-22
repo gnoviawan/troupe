@@ -86,11 +86,17 @@ fn codex_engine(data: &std::path::Path) -> OrchestratorEngine {
 }
 
 fn set(engine: &OrchestratorEngine, payload: Value) -> Result<OrchestratorSettings, String> {
-    apply_settings_patch(engine, settings_patch(payload), true)
+    apply_settings_patch(engine, settings_patch(payload), true).map_err(|refusal| match refusal {
+        SettingsRefusal::Invalid(reason) => reason,
+        SettingsRefusal::ApproveNotAllowed => panic!("an approving device was refused"),
+    })
 }
 
 /// [`set`] from a device that may not approve.
-fn set_without_approving(engine: &OrchestratorEngine, payload: Value) -> Result<OrchestratorSettings, String> {
+fn set_without_approving(
+    engine: &OrchestratorEngine,
+    payload: Value,
+) -> Result<OrchestratorSettings, SettingsRefusal> {
     apply_settings_patch(engine, settings_patch(payload), false)
 }
 
@@ -429,15 +435,9 @@ async fn a_device_that_may_not_approve_cannot_let_a_sub_agent_ask_less() {
     let data = tempfile::tempdir().unwrap();
     let engine = codex_engine(data.path());
     let before = settings_view(&engine);
-    for fields in [
-        json!({ "approvals": "allowAll" }),
-        json!({ "mode": "agent-full-access" }),
-        json!({ "configOptions": { "approval_policy": "never" } }),
-    ] {
-        let refused = set_without_approving(&engine, codex_default(fields.clone()));
-        assert_eq!(refused.unwrap_err(), APPROVE_NOT_ALLOWED_MESSAGE, "{fields}");
-        assert_eq!(settings_view(&engine), before, "{fields} saved nothing");
-    }
+    let refused = set_without_approving(&engine, codex_default(json!({ "approvals": "allowAll" })));
+    assert_eq!(refused.unwrap_err(), SettingsRefusal::ApproveNotAllowed);
+    assert_eq!(settings_view(&engine), before, "the refused change saved nothing");
     // The same patch saves nothing else either.
     let mut mixed = codex_default(json!({ "approvals": "allowAll" }));
     mixed["maxRunning"] = json!(2);
@@ -463,7 +463,7 @@ async fn a_device_that_may_not_approve_cannot_bring_back_a_disabled_allowance() 
     set_without_approving(&engine, json!({ "enabled": false })).unwrap();
     assert_eq!(
         set_without_approving(&engine, json!({ "enabled": true })).unwrap_err(),
-        APPROVE_NOT_ALLOWED_MESSAGE
+        SettingsRefusal::ApproveNotAllowed
     );
     assert!(!engine.settings_view().enabled);
     let mut strict = codex_default(json!({ "approvals": "ask" }));

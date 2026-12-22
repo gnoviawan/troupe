@@ -277,16 +277,16 @@ impl SettingsStore {
 
     /// [`update`](Self::update) with an edit that may refuse; a refusal
     /// leaves the settings unchanged.
-    pub(crate) fn try_update(
+    pub(crate) fn try_update<E: From<String>>(
         &self,
-        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), String>,
-    ) -> Result<OrchestratorSettings, String> {
+        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), E>,
+    ) -> Result<OrchestratorSettings, E> {
         let _writer = self.writer.lock();
         if let Some(found) = self.newer_schema {
-            return Err(format!(
+            return Err(E::from(format!(
                 "the sub-agent settings were saved by a newer Troupe (schema {found}, this build \
                  understands {SCHEMA_VERSION}); upgrade Troupe to change them"
-            ));
+            )));
         }
         let mut next = self.get();
         edit(&mut next)?;

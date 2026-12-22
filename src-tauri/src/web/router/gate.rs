@@ -365,6 +365,9 @@ fn admit_bridged_request(
         )
             .into_response());
     }
+    if origin.approving_off {
+        request.extensions_mut().insert(ApprovingOff);
+    }
     match origin.principal {
         Some(DevicePrincipal::Device { device_id, access, approval }) => {
             if is_write_request(request.method(), request.uri().path())
