@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
@@ -229,6 +230,25 @@ class WorkScreenshotTest {
         }
         SubagentGroup(done, ParentTurn.Ended)
         SubagentGroup(done.take(1), ParentTurn.Ended)
+    }
+
+    /**
+     * Mockup F3: each subagent wears the logo of the agent that runs it, from the chat's logo map
+     * in the transcript and from its row state in a list; an unknown agent keeps the Bot.
+     */
+    @Test fun subagentLogos() {
+        val logos = mapOf(WorkFakes.reviewers[0].toolCallId to AgentLogoSpec(templateId = "codex-acp"))
+        rows("work_subagent_logos", state = ChatWorkUiState(nowMs = WorkFakes.NOW, subagentLogos = logos)) {
+            SubagentGroup(WorkFakes.reviewers, ParentTurn.Active)
+            SubagentRow(
+                SubagentRowState("logo-gemini", "Audit settings pages", SubagentStatus.Running, detail = "Reading 12 files", elapsedMs = 52_000, agentLogo = AgentLogoSpec(templateId = "gemini")),
+                onOpen = {},
+            )
+            SubagentRow(
+                SubagentRowState("logo-none", "Audit marketing pages", SubagentStatus.Done, detail = "Done", elapsedMs = 31_000),
+                onOpen = {},
+            )
+        }
     }
 }
 

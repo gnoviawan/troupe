@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
@@ -110,7 +111,8 @@ sealed interface ChatNav {
 /**
  * The subagent screen: the main chat's transcript and work surface over the subagent's part of the
  * chat (mockup `d-subagent-detail`). [agentName] is the parent agent, who wrote its prompt.
- * [canStop] offers Stop in the read-only bar that stands in for the composer.
+ * [canStop] offers Stop in the read-only bar that stands in for the composer. [agentLogo] is the
+ * agent that runs the subagent, for its header.
  */
 data class SubagentScreenState(
     val title: String,
@@ -121,6 +123,7 @@ data class SubagentScreenState(
     val running: Boolean = false,
     val canStop: Boolean = false,
     val stopping: Boolean = false,
+    val agentLogo: AgentLogoSpec? = null,
 )
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
@@ -315,6 +318,8 @@ class ChatViewModel(
             background = WorkMapping.backgroundCommandsFor(liveAgent, id?.let { i.workspace?.backgroundCommands(it) }, i.model?.backgroundCommands),
             agentName = agentEntry(i)?.name,
             projection = p.projection,
+            entries = i.entries,
+            agentLogo = agentEntry(i)?.let(ChatMapping::logo),
         ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
@@ -356,6 +361,7 @@ class ChatViewModel(
         }
         val parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat"
         val agentName = agentEntry(i)?.name
+        val chatLogo = agentEntry(i)?.let(ChatMapping::logo)
         val canControl = agentLive && (link as? LinkState.Connected)?.write == true
         val work = WorkMapping.work(
             model = lens?.model,
@@ -368,6 +374,8 @@ class ChatViewModel(
             agentName = agentName,
             parent = parentTitle,
             projection = projection,
+            entries = i.entries,
+            agentLogo = chatLogo,
         ).copy(canReply = false)
         val dispatch = p.projection?.calls?.firstOrNull { it.toolCallId == dispatchId }
         val transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
@@ -384,6 +392,7 @@ class ChatViewModel(
             running = status == SubagentStatus.Running,
             canStop = canControl && status == SubagentStatus.Running && dispatch?.subagent?.canStop == true,
             stopping = dispatchId in w.stopping,
+            agentLogo = dispatch?.let { WorkMapping.subagentLogo(it, i.entries, chatLogo) },
         )
     }.flowOn(compute)
 
