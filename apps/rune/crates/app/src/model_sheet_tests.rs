@@ -9,12 +9,12 @@ use crate::composer_accounts_tests::{answer, claude_snapshot, settle};
 use crate::tests::present;
 use model::settings::account_chip as chip;
 use model::settings::accounts::Provider;
-use ui::composer::selector::SelectorAct;
-use ui::composer::selector::sheet::{SheetAct, SheetRoute};
+use ui::composer::account_chip::AccountAct;
+use ui::composer::selector::{MODE_OPTION, SelectorAct};
 
-/// The chat's model chip, and the account's row in the sheet it opens.
+/// The chat's model chip, and the account in the sheet it opens.
 const CHIP: &str = "composer-chat-chat-1-agent";
-const USAGE: &str = "model-sheet-account";
+const ACCOUNT: &str = "model-sheet-account";
 
 /// Taps `key`, then lets the sheet's slide settle.
 fn tap(rt: &mut Runtime<State>, key: &str) {
@@ -89,7 +89,7 @@ fn host() -> crate::composer::Host {
 }
 
 /// A sheet press, as its rows send them.
-fn act(rt: &mut Runtime<State>, act: SheetAct) {
+fn act(rt: &mut Runtime<State>, act: SelectorAct) {
     rt.update_if(|s, tx| {
         s.model_sheet_act(act.clone(), tx);
         true
@@ -97,26 +97,27 @@ fn act(rt: &mut Runtime<State>, act: SheetAct) {
     rt.frame(2.0);
 }
 
+/// What the sheet's list shows.
+fn view(rt: &Runtime<State>) -> model::selector::PanelView {
+    rt.state.selector_projection(&host(), &rt.state.selector_ctx(&host())).view
+}
+
 /// Arms a switch to Gemini from the sheet: a model on its tab (`pickOtherModel`).
 fn arm_gemini(rt: &mut Runtime<State>) {
-    tap(rt, "model-sheet-provider");
-    assert!(present(rt, "model-sheet-provider-gemini"), "the providers view lists every agent");
-    tap(rt, "model-sheet-provider-gemini");
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "a ready agent shows its models at the root");
-    act(rt, SheetAct::Selector(SelectorAct::PickModel { config_id: Some("gemini".into()), model_id: "gemini-pro".into(), values: None }));
+    tap(rt, "model-sheet-tab-gemini");
+    assert!(!present(rt, "model-sheet-model-matrix-large"), "Gemini's models take the place of Claude's");
+    act(rt, SelectorAct::PickModel { config_id: Some("gemini".into()), model_id: "gemini-pro".into(), values: None });
 }
 
 #[test]
-fn the_phone_chip_opens_the_model_sheet_with_provider_mode_and_models() {
+fn the_phone_chip_opens_the_model_sheet_with_providers_models_and_options() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
+    tap(&mut rt, CHIP);
     assert!(!present(&rt, "composer-chat-chat-1-agent-menu-menu"), "the phone shows no dropdown");
-    for key in ["model-sheet-provider", "model-sheet-option-mode", "model-sheet-model-matrix-large", "model-sheet-model-matrix-fast"] {
+    for key in ["model-sheet-tab-favorites", "model-sheet-tab-claude", "model-sheet-tab-gemini", "model-sheet-model-matrix-large", "model-sheet-model-matrix-fast", "model-sheet-options-more"] {
         assert!(present(&rt, key), "the sheet shows {key}");
     }
-    let mode = rt.elements().iter().find(|e| e.key.as_deref() == Some("model-sheet-option-mode")).and_then(|e| e.label.clone());
-    assert_eq!(mode.as_deref(), Some("Mode, Ask first"), "the default mode reads as the chip does");
-    tap(&mut rt, "model-sheet-model-matrix-fast");
+    tap(&mut rt, "model-sheet-model-matrix-fast-btn");
     rt.update_if(|s, _| {
         let call = s.session.sync.last_call();
         s.apply(Output::Reply { call, result: Ok(None) });
@@ -128,38 +129,40 @@ fn the_phone_chip_opens_the_model_sheet_with_provider_mode_and_models() {
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "configId": "model", "valueId": "matrix-fast" })],
         "a model row picks the model, as the desktop panel does"
     );
-    assert!(present(&rt, "model-sheet-provider"), "a model pick keeps the sheet open");
+    assert!(present(&rt, "model-sheet-tab-claude"), "a model pick keeps the sheet open");
 }
 
 #[test]
-fn the_sheet_sets_the_mode_from_its_options_card() {
+fn the_sheet_sets_the_mode_from_its_options() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-option-mode");
-    assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Option("mode".into())]);
-    tap(&mut rt, "model-sheet-choice-mode-plan");
+    tap(&mut rt, CHIP);
+    tap(&mut rt, "model-sheet-options-more");
+    assert_eq!(label_of(&rt, "model-sheet-opt-mode").as_deref(), Some("Mode: Ask first"), "the default mode reads as the chip does");
+    tap(&mut rt, "model-sheet-opt-mode");
+    tap(&mut rt, "model-sheet-opt-flyout-mode-mode-plan");
     assert_eq!(sent(&rt.state, WsRequestType::SetMode), [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "plan" })]);
-    assert!(present(&rt, "model-sheet-provider"), "the pick goes back to the sheet's root");
+    assert!(!present(&rt, "model-sheet-opt-flyout-mode-sheet"), "the pick closes the modes");
+    tap(&mut rt, "model-sheet-options-back");
+    assert!(present(&rt, "model-sheet-model-matrix-large"));
 }
 
 #[test]
-fn the_providers_view_shows_another_agents_models_and_a_model_there_arms_the_switch() {
+fn another_provider_shows_its_models_and_a_model_there_arms_the_switch() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
+    tap(&mut rt, CHIP);
+    let tile = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("model-sheet-tab-gemini") && !e.exiting).expect("Gemini's tile").rect;
+    let before = tile(&rt);
     arm_gemini(&mut rt);
     assert_eq!(rt.state.armed_config("chat-1").as_deref(), Some("gemini"));
-    assert!(present(&rt, "model-sheet-provider"), "the sheet stays at its root");
+    assert_eq!(tile(&rt), before, "the sheet stays open and its providers in place");
 }
 
 #[test]
 fn a_mode_picked_while_a_switch_is_armed_goes_with_the_switch() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
+    tap(&mut rt, CHIP);
     arm_gemini(&mut rt);
-    rt.update_if(|s, tx| {
-        s.model_sheet_act(SheetAct::PickMode("plan".into()), tx);
-        true
-    });
+    act(&mut rt, SelectorAct::SetOption { option_id: MODE_OPTION.into(), value: "plan".into() });
     assert!(sent(&rt.state, WsRequestType::SetMode).is_empty(), "the chat's own agent keeps its mode");
     let pending = &rt.state.session.chat.acp.sessions["chat-1"].rest["switching"]["pendingOptions"];
     assert_eq!(pending["modeId"], "plan", "the switch carries the mode");
@@ -174,42 +177,30 @@ fn the_phone_chip_takes_a_44_point_tap() {
 }
 
 #[test]
-fn back_pops_one_view_and_closing_resets_the_routes() {
+fn a_reopened_sheet_starts_on_the_chats_own_models() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    tap(&mut rt, "model-sheet-provider");
-    assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Providers]);
-    act(&mut rt, SheetAct::Pop);
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty());
-    tap(&mut rt, "model-sheet-provider");
+    tap(&mut rt, CHIP);
+    tap(&mut rt, "model-sheet-tab-favorites");
+    assert!(matches!(view(&rt), model::selector::PanelView::Favorites { .. }));
     rt.update_if(|s, _| {
         s.close_model_sheet();
         true
     });
     rt.frame(0.5);
-    assert!(!present(&rt, "model-sheet-provider"), "the sheet closed");
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "a reopened sheet starts at its root");
-    assert!(present(&rt, "model-sheet-provider"));
+    assert!(!present(&rt, "model-sheet-tab-favorites"), "the sheet closed");
+    tap(&mut rt, CHIP);
+    assert!(present(&rt, "model-sheet-model-matrix-large"));
 }
 
 #[test]
-fn a_provider_not_set_up_opens_its_setup_screen() {
+fn a_setup_takes_the_lists_place_and_back_returns_to_it() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    let spec_tabs: Vec<String> =
-        rt.state.selector_spec(&host(), ui::composer::view::Place::Phone).map(|s| s.projection.all_tabs.iter().map(|t| t.config_id.clone()).collect()).unwrap_or_default();
-    let Some(id) = spec_tabs.into_iter().find(|id| {
-        rt.state.selector_spec(&host(), ui::composer::view::Place::Phone).is_some_and(|s| s.not_set_up.contains(id))
-    }) else {
-        // Every agent in this fixture is set up; the push is the one route left to check.
-        act(&mut rt, SheetAct::Push(SheetRoute::Setup("gemini".into())));
-        assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Setup("gemini".into())]);
-        return;
-    };
-    act(&mut rt, SheetAct::PickProvider(id.clone()));
-    assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Setup(id)]);
-    assert!(present(&rt, "model-sheet-setup-confirm"), "the setup screen asks to set it up");
+    tap(&mut rt, CHIP);
+    act(&mut rt, SelectorAct::OpenSetup("gemini".into()));
+    assert!(present(&rt, "model-sheet-selector-setup") && !present(&rt, "model-sheet-selector-list"));
+    assert!(present(&rt, "model-sheet-tab-gemini") && present(&rt, "model-sheet-selector-strip"), "the providers and the strip stay");
+    act(&mut rt, SelectorAct::SetupBack);
+    assert!(present(&rt, "model-sheet-model-matrix-large"));
 }
 
 /// A phone chat on `provider` with its accounts read: it follows its project's Personal, which
@@ -237,7 +228,7 @@ fn set_account(provider: Provider) -> WsRequestType {
 }
 
 #[test]
-fn the_usage_row_opens_the_accounts_and_switches_for_every_provider() {
+fn the_account_opens_the_accounts_and_switches_for_every_provider() {
     for provider in Provider::ALL {
         let mut rt = phone_chat_with_accounts(provider);
         assert!(
@@ -245,21 +236,21 @@ fn the_usage_row_opens_the_accounts_and_switches_for_every_provider() {
             "the row under the composer has no account chip"
         );
         tap(&mut rt, CHIP);
-        let label = label_of(&rt, USAGE).expect("the usage row");
-        assert!(label.starts_with(&format!("Usage. {} account: Personal", provider.name())) && label.contains("42% used"), "{label}");
-        tap(&mut rt, USAGE);
-        assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Accounts]);
-        assert!(present(&rt, "model-sheet-account-follow"), "Follow project comes first");
-        tap(&mut rt, "model-sheet-account-old");
+        let label = label_of(&rt, ACCOUNT).expect("the account");
+        assert!(label.starts_with(&format!("{} account: Personal", provider.name())) && label.contains("42% used"), "{label}");
+        tap(&mut rt, ACCOUNT);
+        assert!(present(&rt, "model-sheet-account-row-follow"), "Follow project comes first");
+        tap(&mut rt, "model-sheet-account-row-old");
         assert!(sent(&rt.state, set_account(provider)).is_empty(), "a signed-out account cannot be picked");
-        tap(&mut rt, "model-sheet-account-work");
+        tap(&mut rt, "model-sheet-account-row-work");
         assert_eq!(
             sent(&rt.state, set_account(provider)),
             [json!({ "projectId": "p-a", "sessionId": "chat-1", "accountId": "work", "expectedAccountId": "personal" })]
         );
-        assert!(rt.state.session.composer.model_sheet.routes.is_empty() && present(&rt, "model-sheet-provider"), "the pick goes back to the models");
-        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(USAGE) && !e.exiting).expect("the usage row");
-        assert!(row.disabled, "the row is off while the account changes");
+        assert!(present(&rt, "model-sheet-model-matrix-large"), "the pick goes back to the models");
+        assert!(label_of(&rt, ACCOUNT).is_some_and(|l| l.ends_with("Changing account")), "the button waits while the account changes");
+        tap(&mut rt, ACCOUNT);
+        assert!(!present(&rt, "model-sheet-account-list"));
     }
 }
 
@@ -267,14 +258,13 @@ fn the_usage_row_opens_the_accounts_and_switches_for_every_provider() {
 fn back_leaves_the_accounts_and_manage_accounts_opens_settings_in_the_sheets_place() {
     let mut rt = phone_chat_with_accounts(Provider::Claude);
     tap(&mut rt, CHIP);
-    tap(&mut rt, USAGE);
+    tap(&mut rt, ACCOUNT);
     assert!(rt.state.session.composer.account_chips.open.is_some());
     let reads = sent(&rt.state, WsRequestType::ListClaudeAccounts).len();
     assert_eq!(reads, 2, "opening the list reads the accounts again");
-    act(&mut rt, SheetAct::Pop);
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty());
+    act(&mut rt, SelectorAct::Account { provider: "claude", act: AccountAct::Open(false) });
     assert!(rt.state.session.composer.account_chips.open.is_none(), "Back closes the list for the desktop panel too");
-    tap(&mut rt, USAGE);
+    tap(&mut rt, ACCOUNT);
     rt.update_if(|s, _| {
         s.close_model_sheet();
         true
@@ -282,8 +272,8 @@ fn back_leaves_the_accounts_and_manage_accounts_opens_settings_in_the_sheets_pla
     rt.frame(2.0);
     assert!(rt.state.session.composer.account_chips.open.is_none(), "so does closing the sheet");
     tap(&mut rt, CHIP);
-    tap(&mut rt, USAGE);
-    tap(&mut rt, "model-sheet-manage-accounts");
+    tap(&mut rt, ACCOUNT);
+    tap(&mut rt, "model-sheet-account-manage");
     assert!(!rt.state.overlays.is_open(crate::model_sheet::MODEL_SHEET), "the sheet closes");
     assert!(rt.state.settings_window().is_some(), "Settings opens");
     assert_eq!(rt.state.settings_ui.page, Some(crate::settings_accounts::PAGE));
@@ -314,10 +304,10 @@ fn a_chat_account_of_its_own_wears_the_pin_and_can_follow_the_project_again() {
     });
     answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({ "chat-1": "work" }), json!({})));
     tap(&mut rt, CHIP);
-    let label = label_of(&rt, USAGE).expect("the account row");
+    let label = label_of(&rt, ACCOUNT).expect("the account");
     assert!(label.contains("Claude account for this chat only: Work"), "{label}");
-    tap(&mut rt, USAGE);
-    tap(&mut rt, "model-sheet-account-follow");
+    tap(&mut rt, ACCOUNT);
+    tap(&mut rt, "model-sheet-account-row-follow");
     let set = sent(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick");
     assert_eq!(set["accountId"], Value::Null, "it follows the project again");
 }
@@ -342,8 +332,9 @@ fn label_of(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn the_context_row_compacts_once_and_says_when_it_did_not_finish() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
     with_compact(&mut rt);
+    tap(&mut rt, CHIP);
+    tap(&mut rt, "model-sheet-options-more");
     rt.frame(2.5);
     assert!(present(&rt, "model-sheet-usage-context"));
     assert_eq!(label_of(&rt, "model-sheet-compact").as_deref(), Some("Compact"));
@@ -360,7 +351,7 @@ fn the_context_row_compacts_once_and_says_when_it_did_not_finish() {
     assert_eq!(prompts.len(), 1, "Compact sends one prompt");
     assert_eq!(prompts[0]["content"], json!([{ "type": "text", "text": "/compact" }]), "the prompt is /compact");
     assert_eq!(label_of(&rt, "model-sheet-compact").as_deref(), Some("Compacting…"));
-    act(&mut rt, SheetAct::Compact);
+    tap(&mut rt, "model-sheet-compact");
     assert_eq!(sent(&rt.state, WsRequestType::SendPrompt).len(), 1, "a pending request sends nothing more");
     // The poll's tick, a minute and more after the press.
     rt.update_if(|s, _| {
@@ -374,42 +365,9 @@ fn the_context_row_compacts_once_and_says_when_it_did_not_finish() {
 }
 
 #[test]
-fn the_providers_list_counts_the_composer_agents_own_models() {
+fn a_finger_on_a_provider_raises_no_keyboard() {
     let mut rt = phone_chat();
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    rt.update_if(|s, _| {
-        // The known lists hold nothing for the chat's own agent.
-        s.session.chat.acp.agent_options_cache.clear();
-        true
-    });
-    let s = &rt.state;
-    let spec = s.selector_spec(&host(), ui::composer::view::Place::Phone).expect("the sheet's selector");
-    let cwd = s.selector_ctx(&host()).cwd;
-    assert!(
-        model::selector::known_catalog(&s.session.chat.acp, &s.session.composer.selector.catalogs, &cwd, "claude").is_none(),
-        "the known lists do not hold the chat's agent"
-    );
-    let counts = s.sheet_model_counts(&host(), &spec.projection);
-    assert_eq!(counts.get("claude"), Some(&2), "the chat's own two models count");
-}
-
-#[test]
-fn an_agent_installed_from_the_launchers_sheet_goes_back_to_the_list() {
-    let mut rt = phone_chat();
-    let launcher = crate::composer::Host::Launcher("p-a".into());
-    rt.update_if(|s, _| {
-        s.open_model_sheet(&launcher);
-        s.session.composer.model_sheet.routes.push(SheetRoute::Install("gemini".into()));
-        let _ = s.model_sheet_tick(s.now);
-        true
-    });
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "the launcher shows the list, as React's reset() does");
-    rt.update_if(|s, _| {
-        s.close_model_sheet();
-        s.open_model_sheet(&host());
-        s.session.composer.model_sheet.routes.push(SheetRoute::Install("gemini".into()));
-        let _ = s.model_sheet_tick(s.now);
-        true
-    });
-    assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Setup("gemini".into())], "a chat moves on to the setup");
+    tap(&mut rt, CHIP);
+    tap(&mut rt, "model-sheet-tab-gemini");
+    assert!(!rt.elements().iter().any(|e| e.focused && e.role == "textbox"), "the search waits for its own tap");
 }

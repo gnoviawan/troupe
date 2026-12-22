@@ -1,23 +1,21 @@
-//! What the panel and the phone's sheet show where the model list would be, or under it: a
-//! message, a list that could not load, an agent to install, and a busy chat's answer to a
-//! switch. On the `phone` the words take the phone's text size and the buttons the touch size.
+//! What the panel and the phone's sheet show where the model list would be: a message, a list
+//! on its way or one that could not load, an agent to install; and in the strip's place, a busy
+//! chat's answer to a switch. On the `phone` the words take the phone's text size and the buttons the touch size.
 
 use model::selector::{AgentTab, ModelStatus};
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::rows::ROW_PX;
+use super::rows::{ROW_PX, Scale};
 use super::{SelectorAct, SelectorHooks, SignInView};
-use crate::paint::shadows;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
-use crate::{Button, ButtonSize, ButtonVariant, Spinner};
+use crate::{Button, ButtonSize, ButtonVariant, Spinner, skeleton};
 
 /// What leads a message.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lead {
     None,
-    Loading,
     Failed,
 }
 
@@ -30,11 +28,9 @@ pub(super) fn message(t: &Tokens, title: impl Into<String>, detail: Option<&str>
     let c = &t.colors;
     let mark = match lead {
         Lead::None => None,
-        Lead::Loading => Some(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false)),
         Lead::Failed => Some(icon(&i::ALERT_CIRCLE, 14.0).color(c.destructive).a11y_hidden()),
     };
-    let ink = if lead == Lead::Loading { c.muted_foreground } else { c.foreground };
-    let mut copy = col().grow(1.0).min_w(0.0).gap(4.0).child(words(title, ink, phone));
+    let mut copy = col().grow(1.0).min_w(0.0).gap(4.0).child(words(title, c.foreground, phone));
     if let Some(detail) = detail.filter(|d| !d.is_empty()) {
         copy = copy.child(words(detail, c.muted_foreground, phone));
     }
@@ -46,6 +42,13 @@ pub(super) fn message(t: &Tokens, title: impl Into<String>, detail: Option<&str>
         .gap(8.0)
         .children(mark.map(|m| row().h(line(phone)).items_center().child(m)))
         .child(copy)
+}
+
+/// A list on its way: rows of the list's own height where its rows will be.
+pub(super) fn loading(t: &Tokens, title: &str, scale: Scale) -> El {
+    const WIDTHS: [f32; 6] = [112.0, 148.0, 96.0, 132.0, 84.0, 120.0];
+    let rows = WIDTHS.map(|w| row().w_full().h(scale.row()).px(ROW_PX).items_center().child(skeleton(t).size(w, 10.0).radius(4.0)));
+    col().role("status").label(title.to_owned()).w_full().gap(1.0).children(rows)
 }
 
 /// The height of a line of [`words`], for the glyph beside it.
@@ -100,6 +103,7 @@ pub(super) fn own_error<S: 'static>(
 
 /// Another agent's models could not load. When it asks for a sign-in, Sign in opens it in the
 /// panel.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn other_error<S: 'static>(
     t: &Tokens,
     key: &str,
@@ -107,16 +111,17 @@ pub(super) fn other_error<S: 'static>(
     detail: Option<&str>,
     can_retry: bool,
     sign_in: Option<&SignInView<'_>>,
+    phone: bool,
     hooks: &SelectorHooks<S>,
 ) -> El {
-    let mut out = col().w_full().child(message(t, title, detail, Lead::Failed, false));
-    let sign = sign_in.map(|s| button(t, "Sign in", ButtonVariant::Default, format!("{key}-other-signin"), SelectorAct::OpenSetup(s.config_id.clone()), false, hooks));
-    let retry = can_retry.then(|| button(t, "Try again", ButtonVariant::Secondary, format!("{key}-retry"), SelectorAct::RetryModels, false, hooks));
+    let mut out = col().w_full().child(message(t, title, detail, Lead::Failed, phone));
+    let sign = sign_in.map(|s| button(t, "Sign in", ButtonVariant::Default, format!("{key}-other-signin"), SelectorAct::OpenSetup(s.config_id.clone()), phone, hooks));
+    let retry = can_retry.then(|| button(t, "Try again", ButtonVariant::Secondary, format!("{key}-retry"), SelectorAct::RetryModels, phone, hooks));
     if sign.is_some() || retry.is_some() {
-        out = out.child(row().w_full().px(ROW_PX).pb(8.0).gap(8.0).children(sign).children(retry));
+        out = out.child(row().w_full().px(ROW_PX).pb(8.0).gap(8.0).flex_wrap().children(sign).children(retry));
     }
     if let Some(note) = sign_in.and_then(SignInView::note) {
-        out = out.child(row().w_full().px(ROW_PX).pb(8.0).child(words(note, t.colors.muted_foreground, false)));
+        out = out.child(row().w_full().px(ROW_PX).pb(8.0).child(words(note, t.colors.muted_foreground, phone)));
     }
     out
 }
@@ -150,44 +155,22 @@ pub(super) fn install<S: 'static>(
         .child(row().w_full().px(ROW_PX).pb(ROW_PX).child(press))
 }
 
-/// A busy chat was asked to switch: wait, or stop its turn first when only a turn is in the way.
-pub(super) fn busy<S: 'static>(t: &Tokens, key: &str, agent_name: &str, can_cancel: bool, phone: bool, hooks: &SelectorHooks<S>) -> El {
-    let c = &t.colors;
-    let status = if can_cancel {
-        format!("{agent_name} is working on a turn.")
+/// A busy chat was asked to switch to `target`: wait, or stop its turn first when only a turn is
+/// in the way. It takes the strip's place, where the options of the model in use were.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn busy<S: 'static>(t: &Tokens, key: &str, agent_name: &str, target: &str, can_cancel: bool, phone: bool, hooks: &SelectorHooks<S>) -> El {
+    let question = if can_cancel {
+        format!("{agent_name} is still replying. Switch to {target}?")
     } else {
         "This chat is busy. Wait for the queued prompts or the open request to finish.".to_owned()
     };
+    let question = words(question, t.colors.foreground, phone).role("status").grow(1.0);
     let wait = button(t, "Wait", ButtonVariant::Secondary, format!("{key}-busy-wait"), SelectorAct::Wait, phone, hooks);
-    let actions = if can_cancel {
-        row().w_full().gap(8.0).flex_wrap().justify_end().child(wait).child(button(
-            t,
-            "Cancel turn and switch",
-            ButtonVariant::Default,
-            format!("{key}-busy-cancel"),
-            SelectorAct::CancelTurnAndSwitch,
-            phone,
-            hooks,
-        ))
+    let out = if can_cancel {
+        let stop = button(t, "Cancel turn and switch", ButtonVariant::Default, format!("{key}-busy-cancel"), SelectorAct::CancelTurnAndSwitch, phone, hooks);
+        col().w_full().gap(8.0).child(question).child(row().w_full().gap(8.0).justify_end().child(wait).child(stop))
     } else {
-        row().w_full().child(wait.grow(1.0))
+        row().w_full().gap(12.0).items_center().child(question).child(wait)
     };
-    let card = col()
-        .key(format!("{key}-busy"))
-        .w_full()
-        .padding(8.0)
-        .gap(8.0)
-        .radius(8.0)
-        .fill(c.card)
-        .child(
-            row()
-                .role("status")
-                .w_full()
-                .px(4.0)
-                .gap(8.0)
-                .child(row().h(line(phone)).items_center().child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false)))
-                .child(words(status, if can_cancel { c.foreground } else { c.muted_foreground }, phone)),
-        )
-        .child(actions);
-    row().w_full().px(4.0).py(4.0).child(shadows(card, &t.shadows.shadow_control))
+    out.key(format!("{key}-busy"))
 }

@@ -196,16 +196,6 @@ impl UsageView {
 
     /// `shouldShowSessionUsage` past the user-message check: a real report whose
     /// conversation part rounds to one percent or more.
-    /// `conversationUsageMetrics`: the conversation's share of the window past the first
-    /// (setup) snapshot, as `ContextSummary` shows it.
-    pub fn summary(&self) -> super::selector::ContextSummaryView {
-        let baseline = self.baseline.min(self.used).min(self.size);
-        let conversation_used = (self.used - baseline).max(0.0);
-        let conversation_size = (self.size - baseline).max(0.0);
-        let percent = if conversation_size > 0.0 { (conversation_used / conversation_size * 100.0).clamp(0.0, 100.0) } else { 0.0 };
-        super::selector::ContextSummaryView { conversation_used, conversation_size, percent, total_size: self.size, cost: self.cost.clone() }
-    }
-
     pub fn shown(&self) -> bool {
         if !(self.used.is_finite() && self.size.is_finite() && self.baseline.is_finite()) || self.size <= 0.0 || self.used <= 0.0 {
             return false;

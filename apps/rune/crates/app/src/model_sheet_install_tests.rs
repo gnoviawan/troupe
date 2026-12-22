@@ -21,7 +21,7 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
-/// The phone launcher with its sheet's Providers list open.
+/// The phone launcher with its sheet's "Add provider" open.
 fn providers() -> (Runtime<State>, Host) {
     let (mut s, host) = with_install_required();
     s.open_new_chat(None, None, "test");
@@ -32,14 +32,14 @@ fn providers() -> (Runtime<State>, Host) {
         true
     });
     settle(&mut rt);
-    tap(&mut rt, "model-sheet-provider");
+    tap(&mut rt, "model-sheet-tab-more");
     settle(&mut rt);
     (rt, host)
 }
 
 /// Picks the agent to install in the list, and returns the install's call.
 fn pick(rt: &mut Runtime<State>) -> u64 {
-    tap(rt, &format!("model-sheet-provider-{AGY}"));
+    tap(rt, &format!("model-sheet-more-{AGY}"));
     settle(rt);
     let installs = install_calls(&rt.state);
     assert_eq!(installs.len(), 1, "the pick starts the install");
@@ -77,7 +77,7 @@ fn a_pick_in_the_phone_launcher_installs_the_agent_and_selects_it() {
     assert_ne!(rt.state.shown_agent_id(&host).as_deref(), Some(AGY), "not before its config is saved");
     let write = agents_writes(&rt.state).last().expect("the config's write").0;
     answer(&mut rt, write, Ok(json!({ "revision": 4 })));
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "back to the list");
+    assert!(rt.state.draft(&host).is_some_and(|d| d.selector.view.is_none()), "back to its models");
     assert_eq!(rt.state.shown_agent_id(&host).as_deref(), Some(AGY));
     assert!(shows(&rt, "Agy Test installed"));
 }

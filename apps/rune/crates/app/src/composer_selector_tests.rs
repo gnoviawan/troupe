@@ -264,7 +264,7 @@ fn a_stale_cached_catalog_stays_visible_while_it_refreshes() {
         "the stale provider is silently read again"
     );
     let ctx = s.selector_ctx(&host);
-    let projection = s.selector_projection(&host, &ctx, false);
+    let projection = s.selector_projection(&host, &ctx);
     match projection.view {
         model::selector::PanelView::Effective { catalog: Some(catalog), .. } => {
             assert_eq!(catalog.options.iter().map(|m| m.value.as_str()).collect::<Vec<_>>(), ["old"]);
@@ -315,7 +315,7 @@ fn the_refresh_button_forces_the_viewed_provider_to_read_its_models_again() {
         "manual refresh starts a fresh warm prepare"
     );
     let ctx = s.selector_ctx(&host);
-    let projection = s.selector_projection(&host, &ctx, false);
+    let projection = s.selector_projection(&host, &ctx);
     assert!(
         s.selector_refresh_target(&ctx, &projection).as_deref() == Some("agent-1"),
         "the launcher's viewed provider is refreshable"
@@ -367,7 +367,7 @@ fn a_live_chats_own_catalog_is_not_refreshed() {
         "the running session owns its advertised list"
     );
     let ctx = rt.state.selector_ctx(&host);
-    let projection = rt.state.selector_projection(&host, &ctx, false);
+    let projection = rt.state.selector_projection(&host, &ctx);
     assert_eq!(rt.state.selector_refresh_target(&ctx, &projection), None);
 }
 
@@ -719,8 +719,8 @@ fn arrows_move_the_search_highlight_and_enter_picks_the_row() {
     s.selector_act(&host, SelectorAct::Open(true), &mut tx);
     s.draft_mut(&host).selector_search = rune::TextEdit::new("alpha");
     s.selector_act(&host, SelectorAct::SearchChanged, &mut tx);
-    let hl = |s: &crate::State| s.draft(&host).map(|d| d.selector.highlight);
-    assert_eq!(hl(&s), Some(0));
+    let hl = |s: &crate::State| s.selector_projection(&host, &s.selector_ctx(&host)).highlight;
+    assert_eq!(hl(&s), Some(0), "a search starts on its first match");
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Down), &mut tx);
     assert_eq!(hl(&s), Some(1));
     s.selector_act(&host, SelectorAct::SearchKey(NavKey::Down), &mut tx);
@@ -831,7 +831,7 @@ fn another_agents_authenticate_does_not_settle_the_pickers() {
 /// The launcher's panel for agent 1, opened in alpha, as the projection draws it.
 fn launcher_view(s: &crate::State, host: &Host) -> model::selector::PanelView {
     let ctx = s.selector_ctx(host);
-    s.selector_projection(host, &ctx, false).view
+    s.selector_projection(host, &ctx).view
 }
 
 /// Opens the launcher's panel and answers agent 1's saved-list read with `stored`.
@@ -953,7 +953,7 @@ fn the_pickers_agent_tabs_and_chip_draw_each_agents_logo_not_a_generic_robot() {
 
     // `TabGlyph`: the registry logo resolves for the Claude tab.
     let ctx = s.selector_ctx(&host);
-    let projection = s.selector_projection(&host, &ctx, false);
+    let projection = s.selector_projection(&host, &ctx);
     let claude = projection.all_tabs.iter().find(|t| t.config_id == "acp-registry:claude-acp").expect("the Claude tab");
     let data = ui::composer::selector::tab_icon_data(claude);
     assert!(s.agent_icons.resolve(data.input()).svg.is_some_and(|svg| svg.contains("<svg")), "Claude's logo resolves");
@@ -1046,12 +1046,12 @@ fn a_launcher_on_screen_starts_its_saved_agent_without_opening_the_picker() {
 }
 
 /// The launcher's panel open on a 1280 × 800 window over agent 1's warm session: Sonnet (picked)
-/// and Opus, Thinking at High of Low, Medium and High, and a footer Style choice.
+/// and Opus, Thinking at High of Low, Medium and High, and a Style choice.
 fn effort_panel() -> (rune::Runtime<crate::State>, Host) {
     effort_panel_with(&[])
 }
 
-/// [`effort_panel`] with `extra` options after Style in the footer.
+/// [`effort_panel`] with `extra` options after Style.
 fn effort_panel_with(extra: &[Value]) -> (rune::Runtime<crate::State>, Host) {
     let (mut s, host) = with_catalog();
     s.open_new_chat(None, None, "test");
@@ -1196,7 +1196,7 @@ fn long_effort_panel() -> (rune::Runtime<crate::State>, Host) {
 }
 
 #[test]
-fn effort_levels_too_long_for_the_track_open_a_flyout_beside_the_row() {
+fn effort_levels_too_long_for_the_track_open_a_flyout_over_the_row() {
     let (mut rt, host) = long_effort_panel();
     let key = host.key();
     let row = format!("{key}-opt-thinking");
@@ -1210,7 +1210,7 @@ fn effort_levels_too_long_for_the_track_open_a_flyout_beside_the_row() {
     assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
     let surface = element(&rt, &format!("{key}-opt-flyout-thinking-surface"));
     let anchor = element(&rt, &row).rect;
-    assert!((surface.rect[0] - (anchor[0] + anchor[2] + 8.0)).abs() < 1.0, "8 right of the row: {surface:?} {anchor:?}");
+    assert!((surface.rect[1] + surface.rect[3] + 4.0 - anchor[1]).abs() < 1.0, "4 over the row: {surface:?} {anchor:?}");
     assert!((180.0..=256.0).contains(&surface.rect[2]), "width {}", surface.rect[2]);
     assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
 
@@ -1267,7 +1267,7 @@ fn a_press_outside_a_flyout_closes_it_and_reaches_what_it_lands_on() {
 }
 
 #[test]
-fn arrows_move_focus_among_the_footer_options_and_their_switches() {
+fn arrows_move_focus_among_the_strips_options_and_their_switches() {
     let extra = [
         json!({ "id": "verbose", "name": "Verbose", "type": "boolean", "currentValue": false }),
         json!({ "id": "tone", "name": "Tone", "type": "select", "currentValue": "warm",
@@ -1276,30 +1276,86 @@ fn arrows_move_focus_among_the_footer_options_and_their_switches() {
     let (mut rt, host) = effort_panel_with(&extra);
     let key = host.key();
     let (style, verbose, tone) = (format!("{key}-opt-style"), format!("{key}-opt-verbose-switch"), format!("{key}-opt-tone"));
-    assert!(crate::tests::present(&rt, &verbose), "the on/off option is a switch row");
+    assert!(crate::tests::present(&rt, &verbose), "the on/off option is a switch");
 
     rt.update(|_, tx| tx.focus(style.clone(), true));
     rt.frame(0.016);
+    key_in(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(style.clone()), "Up stops at the first");
     key_in(&mut rt, rune::Key::Down);
     assert_eq!(focused(&rt), Some(verbose.clone()), "Down reaches the switch");
     key_in(&mut rt, rune::Key::Down);
     assert_eq!(focused(&rt), Some(tone.clone()));
     key_in(&mut rt, rune::Key::Down);
-    assert_eq!(focused(&rt), Some(tone.clone()), "Down stops at the last");
-    key_in(&mut rt, rune::Key::Home);
     let level = effort_key(&host, "high");
-    assert_eq!(focused(&rt), Some(level.clone()), "the first is Effort, on its level");
-    key_in(&mut rt, rune::Key::Up);
-    assert_eq!(focused(&rt), Some(level), "Up stops at the first");
+    assert_eq!(focused(&rt), Some(level.clone()), "the last is Effort, on its level");
+    key_in(&mut rt, rune::Key::Down);
+    assert_eq!(focused(&rt), Some(level), "Down stops at the last");
     key_in(&mut rt, rune::Key::Left);
     assert_eq!(focused(&rt), Some(effort_key(&host, "medium")), "Left and Right move along the track");
-    key_in(&mut rt, rune::Key::Down);
-    assert_eq!(focused(&rt), Some(style.clone()), "and Down goes on from there");
-    key_in(&mut rt, rune::Key::End);
-    assert_eq!(focused(&rt), Some(tone.clone()));
     key_in(&mut rt, rune::Key::Up);
-    assert_eq!(focused(&rt), Some(verbose), "Up from a row reaches the switch");
+    assert_eq!(focused(&rt), Some(tone), "and Up goes on from there");
+    key_in(&mut rt, rune::Key::Up);
+    assert_eq!(focused(&rt), Some(verbose), "Up reaches the switch");
+    key_in(&mut rt, rune::Key::Home);
+    assert_eq!(focused(&rt), Some(style));
     assert_eq!(open_flyout(&rt, &host), None, "no flyout opened on the way");
+}
+
+/// A key of the search field, as the field hands it on.
+fn search_key(rt: &mut rune::Runtime<crate::State>, host: &Host, key: NavKey) {
+    rt.update(|s, tx| s.selector_act(host, SelectorAct::SearchKey(key), tx));
+    settle(rt);
+}
+
+#[test]
+fn the_search_field_drives_the_rows_the_providers_and_the_effort() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let search = format!("{key}-selector-search");
+    let row = |rt: &rune::Runtime<crate::State>, m: &str| element(rt, &format!("{key}-model-{m}")).fill.a;
+    let plain = row(&rt, "opus");
+    assert_eq!(plain, 0.0, "nothing is highlighted before an arrow");
+    rt.update(|_, tx| tx.focus(search.clone(), false));
+    rt.frame(0.016);
+
+    // The field hands its own keys on: Left and Right set the effort while it has no text.
+    key_in(&mut rt, rune::Key::Left);
+    assert_eq!(launcher_value(&rt, &host, "effort"), "medium");
+    key_in(&mut rt, rune::Key::Right);
+    assert_eq!(launcher_value(&rt, &host, "effort"), "high");
+    key_in(&mut rt, rune::Key::Down);
+    assert!(row(&rt, "opus") > 0.0, "Down goes on from the model in use");
+    assert_eq!(focused(&rt), Some(search.clone()), "the field keeps focus");
+
+    search_key(&mut rt, &host, NavKey::PreviousProvider);
+    let view = |rt: &rune::Runtime<crate::State>| rt.state.selector_projection(&host, &rt.state.selector_ctx(&host)).view;
+    assert!(matches!(view(&rt), model::selector::PanelView::Favorites { .. }));
+    search_key(&mut rt, &host, NavKey::NextProvider);
+    assert!(matches!(view(&rt), model::selector::PanelView::Effective { .. }));
+
+    search_key(&mut rt, &host, NavKey::Down);
+    search_key(&mut rt, &host, NavKey::Enter);
+    let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
+    assert_eq!(picks["modelId"], "opus");
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "Enter picks and closes");
+}
+
+#[test]
+fn a_pick_with_the_pointer_keeps_the_panel_open_and_in_place() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    let panel = |rt: &rune::Runtime<crate::State>| element(rt, &format!("{key}-agent-menu-content")).rect;
+    let before = panel(&rt);
+    click(&mut rt, &format!("{key}-model-opus-btn"));
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open));
+    assert_eq!(panel(&rt), before);
+    assert_eq!(element(&rt, &format!("{key}-strip-model")).text.as_deref(), Some("Opus"), "the strip follows the pick");
+    for (tab, view) in [("tab-favorites", "Favorites"), ("tab-agent-1", "Agent")] {
+        click(&mut rt, &format!("{key}-{tab}"));
+        assert_eq!(panel(&rt), before, "{view}");
+        assert_eq!(focused(&rt), Some(format!("{key}-selector-search")), "the search takes the keys again");
+    }
 }
 
 #[test]
@@ -1348,7 +1404,7 @@ fn the_effort_flyout_opens_moves_and_closes_from_the_keyboard() {
 }
 
 #[test]
-fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
+fn an_option_in_the_strip_opens_over_it_and_closes_on_a_pick() {
     let (mut rt, host) = effort_panel();
     let key = host.key();
     let opt = format!("{key}-opt-style");
@@ -1359,7 +1415,7 @@ fn a_footer_option_opens_beside_its_row_and_closes_on_a_pick() {
     assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
     let surface = element(&rt, &format!("{key}-opt-flyout-style-surface"));
     let anchor = element(&rt, &opt).rect;
-    assert!(surface.rect[0] >= anchor[0] + anchor[2], "beside the row: {surface:?} {anchor:?}");
+    assert!(surface.rect[1] + surface.rect[3] <= anchor[1], "over the button: {surface:?} {anchor:?}");
     assert!(!surface.path.starts_with(&panel.path), "the flyout is not inside the panel");
     assert_eq!(element(&rt, &format!("{key}-agent-menu-content")).rect, panel.rect, "the panel keeps its size");
     assert_eq!(element(&rt, &format!("{key}-opt-flyout-style")).label.as_deref(), Some("Style"));
@@ -1516,16 +1572,17 @@ fn a_live_chats_favorite_keeps_the_agents_confirmed_values_while_a_pick_is_on_it
     rt.update_if(|s, _| {
         s.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
         s.session.composer.selector.favorites.reload(vec![high.clone()]);
+        s.draft_mut(&host).selector.show_favorites();
         true
     });
     settle(&mut rt);
     let active = |rt: &rune::Runtime<crate::State>| -> Vec<(Option<std::collections::BTreeMap<String, String>>, bool)> {
         let ctx = rt.state.selector_ctx(&host);
-        match rt.state.selector_projection(&host, &ctx, false).view {
-            model::selector::PanelView::Effective { favorites, .. } => {
+        match rt.state.selector_projection(&host, &ctx).view {
+            model::selector::PanelView::Favorites { favorites } => {
                 favorites.into_iter().map(|f| (f.favorite.options, f.active)).collect()
             }
-            _ => panic!("not the model list"),
+            _ => panic!("not the favorites"),
         }
     };
     let high_options = high.options.clone();
@@ -1553,7 +1610,7 @@ fn sel_favorite(config: &str, effort: &str) -> model::selector::FavoriteModel {
 }
 
 #[test]
-fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone() {
+fn the_phone_launchers_effort_is_a_track_in_the_model_sheet() {
     let (rt, host) = effort_panel();
     let mut s = rt.state;
     let mut tx = rune::Tx::default();
@@ -1566,21 +1623,14 @@ fn the_phone_launchers_effort_opens_from_the_model_sheet_as_on_the_classic_phone
     crate::tests::tap(&mut rt, &pill);
     assert_eq!(rt.state.session.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "not the desktop panel");
-    // The options card leads with Effort; its row pushes the choices, a pick goes back.
-    let effort = element(&rt, "model-sheet-option-thinking");
-    assert_eq!(effort.label.as_deref(), Some("Effort, High"));
-    crate::tests::tap(&mut rt, "model-sheet-option-thinking");
-    assert!(crate::tests::present(&rt, "model-sheet-choice-thinking-low"), "Effort's choices");
-    // `SheetRow`: the picked choice takes the row's 10 % fill, 48 points tall.
-    let high = element(&rt, "model-sheet-choice-thinking-high");
-    assert!(high.fill.a > 0.0, "the picked choice is filled");
-    assert_eq!(element(&rt, "model-sheet-choice-thinking-low").fill.a, 0.0);
-    assert_eq!(high.rect[3], 48.0, "a 48-point row");
-    crate::tests::tap(&mut rt, "model-sheet-choice-thinking-low");
+    // The strip under the list has Effort as a track a finger can press.
+    let low = element(&rt, "model-sheet-opt-thinking/0");
+    assert!(low.target[3] >= 38.0 && low.fill.a == 0.0, "{low:?}");
+    assert!(element(&rt, "model-sheet-opt-thinking/2").fill.a > 0.0, "High is in use");
+    crate::tests::tap(&mut rt, "model-sheet-opt-thinking/0");
     let picks = rt.state.session.composer.selector.launcher_picks.get(&host).map(|(_, p)| p.clone()).expect("the launcher keeps the pick");
     assert_eq!(picks["configValues"]["effort"], "low");
-    assert!(rt.state.session.composer.model_sheet.routes.is_empty(), "the pick goes back to the list");
-    assert!(!crate::tests::present(&rt, &format!("{}-opt-flyout-thinking-sheet", host.key())), "no touch flyout");
+    assert!(rt.state.overlays.is_open(crate::model_sheet::MODEL_SHEET), "the sheet stays open");
 }
 
 #[test]
@@ -1609,9 +1659,9 @@ fn the_phone_sheets_refresh_button_starts_a_fresh_read() {
     rt.frame(0.1);
     crate::tests::tap(&mut rt, &format!("{}-agent", host.key()));
 
-    let refresh = format!("{}-provider-refresh", host.key());
-    assert_eq!(element(&rt, &refresh).label.as_deref(), Some("Refresh Agent models"));
-    crate::tests::tap(&mut rt, &refresh);
+    let refresh = "model-sheet-selector-refresh";
+    assert_eq!(element(&rt, refresh).label.as_deref(), Some("Refresh Agent models"));
+    crate::tests::tap(&mut rt, refresh);
     assert!(
         rt.state.session.chat.acp.preparing_chat_keys.contains_key(&prepare_key("agent-1")),
         "the phone refresh runs the same warm re-read"
@@ -1627,7 +1677,7 @@ fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
         rt.frame(0.016);
         settle(rt);
     };
-    // A footer option's flyout: Shift+Tab out of its first choice lands on its trigger (its
+    // An option's flyout: Shift+Tab out of its first choice lands on its trigger (its
     // row), which keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
     let trigger = format!("{key}-opt-style");
     click(&mut rt, &trigger);
@@ -1688,9 +1738,9 @@ fn a_launchers_fast_mode_toggles_off_on_off_from_the_value_it_shows() {
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     rt.frame(0.1);
     crate::tests::tap(&mut rt, &format!("{key}-agent"));
-    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    crate::tests::tap(&mut rt, "model-sheet-opt-fast");
     assert_eq!(launcher_value(&rt, &host, "fast"), "off");
-    crate::tests::tap(&mut rt, "model-sheet-option-fast");
+    crate::tests::tap(&mut rt, "model-sheet-opt-fast");
     assert_eq!(launcher_value(&rt, &host, "fast"), "on");
 }
 
@@ -1715,12 +1765,14 @@ fn a_launchers_context_pick_is_marked_at_once_in_the_flyout_and_the_sheet() {
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     rt.frame(0.1);
     crate::tests::tap(&mut rt, &format!("{key}-agent"));
-    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 1M"));
-    crate::tests::tap(&mut rt, "model-sheet-option-context");
-    assert!(element(&rt, "model-sheet-choice-context-1m").fill.a > 0.0, "the sheet marks the pick");
-    crate::tests::tap(&mut rt, "model-sheet-choice-context-200k");
+    crate::tests::tap(&mut rt, "model-sheet-options-more");
+    let (row, choice) = ("model-sheet-opt-context", |v: &str| format!("model-sheet-opt-flyout-context-context-{v}"));
+    assert_eq!(element(&rt, row).label.as_deref(), Some("Context window: 1M"));
+    crate::tests::tap(&mut rt, row);
+    assert!(element(&rt, &choice("1m")).fill.a > 0.0, "the sheet marks the pick");
+    crate::tests::tap(&mut rt, &choice("200k"));
     assert_eq!(launcher_value(&rt, &host, "context"), "200k");
-    assert_eq!(element(&rt, "model-sheet-option-context").label.as_deref(), Some("Context window, 200K"), "back on the list at once");
+    assert_eq!(element(&rt, row).label.as_deref(), Some("Context window: 200K"), "back on the options at once");
 }
 
 #[test]
