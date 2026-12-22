@@ -144,8 +144,8 @@ proptest! {
 }
 
 /// One production-scale case: a 1 MiB cap read through `BufReader`'s default buffer. A line
-/// exactly at the cap passes; one a few bytes over fails after reading at most the cap plus
-/// one buffer fill. The properties above use tiny lines and buffers; the logic does not
+/// exactly at the cap passes; one longer than the cap plus two buffers fails after reading at
+/// most the cap plus one buffer fill, so a reader that waits for the newline would fail. The properties above use tiny lines and buffers; the logic does not
 /// depend on size, and this checks that at scale.
 #[test]
 fn a_production_scale_line_is_capped_like_a_small_one() {
@@ -159,7 +159,12 @@ fn a_production_scale_line_is_capped_like_a_small_one() {
     assert_eq!(items[0].as_ref().map(String::len), Ok(CAP));
     assert_eq!(items[1], Ok("next".to_owned()));
 
-    let over = [vec![b'x'; CAP + 3], b"\nnext\n".to_vec()].concat();
+    let default_buffer = 8 * 1024;
+    let over = [
+        vec![b'x'; CAP + 3 + 2 * default_buffer],
+        b"\nnext\n".to_vec(),
+    ]
+    .concat();
     let pulled = Arc::new(AtomicUsize::new(0));
     let reader = BufReader::new(Counting {
         inner: Cursor::new(over),
@@ -169,7 +174,6 @@ fn a_production_scale_line_is_capped_like_a_small_one() {
         bounded_lines(reader, CAP).collect(),
     ));
     assert_eq!(items, vec![Err(std::io::ErrorKind::InvalidData)]);
-    let default_buffer = 8 * 1024;
     assert!(
         pulled.load(Ordering::SeqCst) <= CAP + default_buffer,
         "pulled {}",
