@@ -139,6 +139,8 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         mcp_server: Some("mail".into()),
         options: vec![],
         preview: String::new(),
+        draft: None,
+        always_asks: None,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
