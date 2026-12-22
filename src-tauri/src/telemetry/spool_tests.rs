@@ -49,8 +49,8 @@ async fn a_spooled_batch_is_sent_once_and_deleted_after_a_200() {
     spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let first = spool::drain(dir.path(), &transport, |_| true).await;
-    let second = spool::drain(dir.path(), &transport, |_| true).await;
+    let first = spool::drain(dir.path(), &transport, |_, _| true).await;
+    let second = spool::drain(dir.path(), &transport, |_, _| true).await;
 
     assert_eq!(
         first,
@@ -71,7 +71,7 @@ async fn a_spooled_batch_is_kept_after_a_500_and_sent_when_the_ingest_recovers()
     let path = spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(500).await;
 
-    let failed = spool::drain(dir.path(), &transport, |_| true).await;
+    let failed = spool::drain(dir.path(), &transport, |_, _| true).await;
     assert_eq!(
         failed,
         Drained {
@@ -84,7 +84,7 @@ async fn a_spooled_batch_is_kept_after_a_500_and_sent_when_the_ingest_recovers()
     assert_eq!(std::fs::read(&spool::pending(dir.path())[0]).unwrap(), BODY);
 
     ingest.status.store(200, Ordering::SeqCst);
-    let recovered = spool::drain(dir.path(), &transport, |_| true).await;
+    let recovered = spool::drain(dir.path(), &transport, |_, _| true).await;
     assert_eq!(
         recovered,
         Drained {
@@ -104,7 +104,7 @@ async fn a_batch_the_ingest_rejects_is_dropped_not_retried() {
     spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(400).await;
 
-    let drained = spool::drain(dir.path(), &transport, |_| true).await;
+    let drained = spool::drain(dir.path(), &transport, |_, _| true).await;
 
     assert_eq!(
         drained,
@@ -125,7 +125,7 @@ async fn an_unreachable_ingest_keeps_every_batch() {
     spool::write(dir.path(), BODY).unwrap();
     let transport = Transport::new("http://127.0.0.1:9/batch").unwrap();
 
-    let drained = spool::drain(dir.path(), &transport, |_| true).await;
+    let drained = spool::drain(dir.path(), &transport, |_, _| true).await;
 
     assert_eq!(
         drained,
@@ -154,7 +154,7 @@ async fn a_spooled_event_whose_tier_was_turned_off_is_removed_before_the_resend(
     spool::write(dir.path(), mixed).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let drained = spool::drain(dir.path(), &transport, |name| name != "daily_ping").await;
+    let drained = spool::drain(dir.path(), &transport, |name, _| name != "daily_ping").await;
 
     assert_eq!(
         drained,
@@ -177,7 +177,7 @@ async fn a_spooled_batch_with_nothing_left_to_send_is_deleted_unsent() {
     spool::write(dir.path(), BODY).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let drained = spool::drain(dir.path(), &transport, |_| false).await;
+    let drained = spool::drain(dir.path(), &transport, |_, _| false).await;
 
     assert_eq!(
         drained,
@@ -240,4 +240,49 @@ fn a_spooled_batch_is_readable_only_by_its_owner() {
     let path = spool::write(dir.path(), BODY).unwrap();
     let mode = std::fs::metadata(path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+type Bodies = Arc<parking_lot::Mutex<Vec<Vec<u8>>>>;
+
+/// Records each body, then never answers.
+async fn silent_ingest() -> (Bodies, Transport) {
+    let bodies = Bodies::default();
+    let seen = Arc::clone(&bodies);
+    let app = Router::new().route(
+        "/batch",
+        post(move |body: axum::body::Bytes| {
+            seen.lock().push(body.to_vec());
+            std::future::pending::<StatusCode>()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/batch", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (bodies, Transport::new(url).unwrap())
+}
+
+#[tokio::test]
+async fn withdrawn_consent_stops_a_resend_that_waits_for_its_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    spool::write(dir.path(), BODY).unwrap();
+    let withdrawn = Arc::new(tokio::sync::Notify::new());
+    let (bodies, transport) = silent_ingest().await;
+    let transport = transport.stopped_by(Arc::clone(&withdrawn));
+    let allowed = std::sync::atomic::AtomicBool::new(true);
+
+    let (drained, ()) = tokio::join!(
+        spool::drain(dir.path(), &transport, |_, _| allowed
+            .load(Ordering::SeqCst)),
+        async {
+            while bodies.lock().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            allowed.store(false, Ordering::SeqCst);
+            withdrawn.notify_waiters();
+        }
+    );
+
+    assert_eq!(drained.dropped, 1, "it did not wait for the send timeout");
+    assert_eq!(bodies.lock().len(), 1, "nothing was sent again");
+    assert!(spool::pending(dir.path()).is_empty());
 }
