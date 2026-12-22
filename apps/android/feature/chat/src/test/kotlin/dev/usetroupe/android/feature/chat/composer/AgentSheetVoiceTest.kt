@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The agent sheet (chat spec v2 B1-B3) and dictation (H1-H3) as a user drives them. */
 @RunWith(RobolectricTestRunner::class)
@@ -58,7 +59,9 @@ class AgentSheetVoiceTest {
         composeRule.onAllNodesWithText("\u00B7 High", useUnmergedTree = true).assertCountEquals(0)
     }
 
+    /** Native graphics: the legacy mode measures text as one pixel per character. */
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aNarrowPillKeepsTheArmedAgentAndCutsTheNote() {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
