@@ -141,15 +141,12 @@ async fn frontend_error(
         return (StatusCode::OK, Json(forbidden));
     }
 
-    crate::telemetry::exception::record_frontend(
-        req.level.as_deref(),
-        &crate::telemetry::exception::FrontendError {
-            source: req.source.as_deref(),
-            error_type: req.error_type.as_deref(),
-            message: &req.message,
-            frames: req.frames.as_deref().unwrap_or_default(),
-        },
-    );
+    crate::telemetry::exception::record_frontend(&crate::telemetry::exception::FrontendError {
+        source: req.source.as_deref(),
+        error_type: req.error_type.as_deref(),
+        message: &req.message,
+        frames: req.frames.as_deref().unwrap_or_default(),
+    });
     let context = sanitize_log_field(&req.source.unwrap_or_else(|| "renderer".to_string()));
     let message = sanitize_log_field(&req.message);
     let stack_part = req

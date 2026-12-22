@@ -108,10 +108,10 @@ pub fn write(dir: &Path, record: &CrashRecord) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Deletes every crash record, so turning error reports off also drops the
-/// reports captured while they were on.
+/// Deletes every crash record, half-written ones included, so turning error
+/// reports off also drops the reports captured while they were on.
 pub fn clear(dir: &Path) {
-    for path in crash_files(dir) {
+    for path in every_crash_file(dir) {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -122,15 +122,19 @@ pub fn is_crash_file(path: &Path) -> bool {
         .is_some_and(|name| name.starts_with(PREFIX))
 }
 
-fn crash_files(dir: &Path) -> Vec<PathBuf> {
+fn every_crash_file(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| is_crash_file(path) && path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| is_crash_file(path))
         .collect()
+}
+
+fn is_finished(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -151,9 +155,10 @@ pub async fn drain(
     let now_ms = Utc::now().timestamp_millis();
     let max_age_ms = i64::try_from(MAX_AGE.as_millis()).unwrap_or(i64::MAX);
     let mut kept: Vec<(PathBuf, CrashRecord)> = Vec::new();
-    for path in crash_files(dir) {
-        let record = std::fs::read(&path)
-            .ok()
+    for path in every_crash_file(dir) {
+        let record = is_finished(&path)
+            .then(|| std::fs::read(&path).ok())
+            .flatten()
             .and_then(|body| serde_json::from_slice::<CrashRecord>(&body).ok())
             .filter(|record| now_ms.saturating_sub(record.captured_at_ms) <= max_age_ms);
         match record {

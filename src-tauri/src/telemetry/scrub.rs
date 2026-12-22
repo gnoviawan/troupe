@@ -19,29 +19,105 @@ static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("email pattern")
 });
 
-static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?:/(?:Users|home)/[^/\s"'<>:]+|/root\b|[A-Za-z]:\\Users\\[^\\\s"'<>:]+)(?:[/\\][^\s"'<>:]*)*"#,
-    )
-    .expect("home path pattern")
-});
+/// A folder name may hold spaces (`C:\Users\Alice Smith`), so a path runs on
+/// to a quote, a `:` before a line number, a closing bracket or the line end.
+/// That can also mask the words after a path; leaking a name is worse.
+const PATH_BODY: &str = r#"(?:[^"'`<>:,)\]\r\n]*[^"'`<>:,)\]\r\n\s])?"#;
 
-pub fn scrub(text: &str) -> String {
-    let home = std::env::var("HOME")
-        .ok()
-        .or_else(|| std::env::var("USERPROFILE").ok());
-    scrub_with_home(text, home.as_deref())
+fn path_regex(head: &str) -> Regex {
+    Regex::new(&format!("{head}{PATH_BODY}")).expect("path pattern")
 }
 
-pub fn scrub_with_home(text: &str, home: Option<&str>) -> String {
-    let text = GITHUB_TOKEN_RE.replace_all(text, GITHUB_TOKEN);
+static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    path_regex(r#"(?i)(?:/(?:Users|home)/[^/\s"'<>:]|/root\b|[A-Z]:\\Users\\[^\\\s"'<>:])"#)
+});
+
+static ROOT_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| path_regex(r"(<home>|<project>)[/\\]"));
+
+pub const PROJECT_PATH: &str = "<project>";
+
+/// The home folder and project folders this host knows, replaced literally
+/// before any pattern runs: a folder name with a space or an odd case is
+/// masked whole, which no pattern can promise.
+#[derive(Debug, Clone, Default)]
+pub struct Roots {
+    /// Longest first, so a project inside the home folder wins over home.
+    roots: Vec<(String, &'static str)>,
+}
+
+impl Roots {
+    pub fn new(home: Option<&str>, projects: &[&str]) -> Self {
+        let mut roots: Vec<(String, &'static str)> = projects
+            .iter()
+            .map(|project| (*project, PROJECT_PATH))
+            .chain(home.map(|home| (home, HOME_PATH)))
+            .map(|(root, placeholder)| {
+                let root = root.trim().trim_end_matches(['/', '\\']);
+                (root.to_string(), placeholder)
+            })
+            .filter(|(root, _)| root.len() > 1)
+            .collect();
+        roots.sort_by_key(|(root, _)| std::cmp::Reverse(root.len()));
+        Self { roots }
+    }
+
+    /// `try_lock` on the project registry: this runs in the panic hook, and the
+    /// panicking thread may hold that lock.
+    pub fn current() -> Self {
+        let home = std::env::var("HOME")
+            .ok()
+            .or_else(|| std::env::var("USERPROFILE").ok());
+        let projects = crate::web::project_registry::installed()
+            .and_then(|registry| registry.try_project_paths())
+            .unwrap_or_default();
+        let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
+        Self::new(home.as_deref(), &projects)
+    }
+
+    fn replace(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for (root, placeholder) in &self.roots {
+            text = replace_root(&text, root, placeholder);
+        }
+        ROOT_TAIL_RE.replace_all(&text, "$1").into_owned()
+    }
+}
+
+/// Matches `root` ignoring ASCII case and treating `/` and `\` alike, as
+/// Windows and default macOS volumes do. A match must end at a folder
+/// boundary, so `/home/al` never eats `/home/alice`.
+fn replace_root(text: &str, root: &str, placeholder: &str) -> String {
+    let fold = |b: u8| if b == b'\\' { b'/' } else { b.to_ascii_lowercase() };
+    let (bytes, root) = (text.as_bytes(), root.as_bytes());
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut i) = (0, 0);
+    while i + root.len() <= bytes.len() {
+        let matches = bytes[i..i + root.len()]
+            .iter()
+            .zip(root)
+            .all(|(a, b)| fold(*a) == fold(*b));
+        let at_boundary = bytes.get(i + root.len()).is_none_or(|&next| {
+            next.is_ascii() && !next.is_ascii_alphanumeric() && !b"._-".contains(&next)
+        });
+        if matches && at_boundary && text.is_char_boundary(i) {
+            out.push_str(&text[copied..i]);
+            out.push_str(placeholder);
+            i += root.len();
+            copied = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+pub fn scrub_with_roots(text: &str, roots: &Roots) -> String {
+    let text = roots.replace(text);
+    let text = GITHUB_TOKEN_RE.replace_all(&text, GITHUB_TOKEN);
     let text = BEARER_RE.replace_all(&text, BEARER);
     let text = EMAIL_RE.replace_all(&text, EMAIL);
-    let mut text = HOME_PATH_RE.replace_all(&text, HOME_PATH).into_owned();
-    if let Some(home) = home.map(str::trim).filter(|home| home.len() > 1) {
-        text = text.replace(home, HOME_PATH);
-    }
-    text
+    HOME_PATH_RE.replace_all(&text, HOME_PATH).into_owned()
 }
 
 pub const PATH: &str = "<path>";
@@ -49,22 +125,18 @@ pub const ID: &str = "<id>";
 pub const TOKEN: &str = "<token>";
 pub const HOST: &str = "<host>";
 pub const IP: &str = "<ip>";
-/// The ingest Worker rejects longer strings.
-pub const MAX_CHARS: usize = 512;
+/// The ingest Worker rejects longer strings. It counts UTF-16 units, as JS
+/// `length` does.
+pub const MAX_UTF16_UNITS: usize = 512;
 
-static UNIX_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(^|[\s"'(\[=,:/`])/[A-Za-z0-9._~@%+-][^\s"'<>:,)\]`]*"#)
-        .expect("unix path pattern")
-});
+static UNIX_PATH_RE: LazyLock<Regex> =
+    LazyLock::new(|| path_regex(r#"(^|[\s"'(\[=,:/`])/[A-Za-z0-9._~@%+-]"#));
 
-static WINDOWS_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:\b[A-Za-z]:|\\\\[^\\\s"'<>]+)[\\/][^\s"'<>:,)\]`]*"#)
-        .expect("windows path pattern")
-});
+static WINDOWS_PATH_RE: LazyLock<Regex> =
+    LazyLock::new(|| path_regex(r#"(?:\b[A-Za-z]:|\\\\[^\\\s"'<>]+)[\\/]"#));
 
-static TILDE_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(^|[\s"'(\[=,:`])~[/\\][^\s"'<>:,)\]`]*"#).expect("tilde path pattern")
-});
+static TILDE_PATH_RE: LazyLock<Regex> =
+    LazyLock::new(|| path_regex(r#"(^|[\s"'(\[=,:`])~[/\\]"#));
 
 static PRIVATE_HOST_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -108,12 +180,11 @@ impl Scrubbed {
 }
 
 /// Scrubs one error message, frame function or frame path. On top of
-/// [`scrub`] it masks key-shaped text, URL hosts, IP addresses, every
-/// absolute path (project paths included), ids and long token-like runs, and
-/// cuts to [`MAX_CHARS`].
-pub fn message(text: &str) -> Scrubbed {
+/// [`scrub_with_roots`] it masks key-shaped text, URL hosts, IP addresses,
+/// every absolute path, ids and long token-like runs.
+pub fn message(text: &str, roots: &Roots) -> Scrubbed {
     let text = crate::acp::manager::stderr_ring::redact_line(text);
-    let text = scrub(&text);
+    let text = scrub_with_roots(&text, roots);
     let text = USER_AT_HOST_RE.replace_all(&text, EMAIL);
     let text = URL_HOST_RE.replace_all(&text, format!("${{1}}{HOST}"));
     let text = PRIVATE_HOST_RE.replace_all(&text, HOST);
@@ -133,16 +204,24 @@ pub fn message(text: &str) -> Scrubbed {
             run.to_string()
         }
     });
-    Scrubbed(truncate_chars(&text, MAX_CHARS))
+    Scrubbed(truncate_utf16(&text, MAX_UTF16_UNITS))
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((end, _)) => text[..end].to_string(),
-        None => text.to_string(),
-    }
+fn truncate_utf16(text: &str, max_units: usize) -> String {
+    let mut units = 0;
+    let end = text
+        .char_indices()
+        .find(|(_, c)| {
+            units += c.len_utf16();
+            units > max_units
+        })
+        .map_or(text.len(), |(end, _)| end);
+    text[..end].to_string()
 }
 
 pub fn precompile_for_panic_hook() {
-    let _ = message("/warm C:\\warm 00000000-0000-0000-0000-000000000000");
+    let _ = message(
+        "/warm C:\\warm ~/warm <home>/warm 00000000-0000-0000-0000-000000000000",
+        &Roots::default(),
+    );
 }

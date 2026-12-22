@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::exception::{ExceptionReport, FrontendError, FrontendFrame, MAX_FRAMES};
+use super::exception::{ExceptionReport, FrontendError, FrontendFrame, MAX_FRAMES, MAX_LIST_BYTES};
 
 const BACKTRACE: &str = "   0: std::backtrace_rs::backtrace::libunwind::trace
              at /rustc/90b35a6239c3d8bdabc530a6a0816f7ff89a0aaf/library/std/src/../../backtrace/src/backtrace/libunwind.rs:116:5
@@ -128,13 +128,14 @@ fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
         message:
             "Cannot read properties of undefined (reading 'x') at https://my.host.internal/api",
         frames: &frames,
-    });
+    })
+    .unwrap();
 
     assert_eq!(
         report.exception_list(),
         json!([{
             "type": "TypeError",
-            "value": "Cannot read properties of undefined (reading 'x') at https://<host>/api",
+            "value": "Cannot read properties of undefined (reading '<redacted>') at https://<host>/api",
             "mechanism": { "handled": false, "synthetic": false },
             "stacktrace": {
                 "type": "raw",
@@ -171,7 +172,8 @@ fn an_error_boundary_report_is_handled_and_may_have_no_frames() {
         error_type: None,
         message: "render failed",
         frames: &[],
-    });
+    })
+    .unwrap();
 
     assert_eq!(
         report.exception_list(),
@@ -190,18 +192,115 @@ fn messages_that_quote_user_input_lose_the_quote() {
         "src/app.rs:1:1",
         "",
     );
-    let parse = ExceptionReport::frontend(&FrontendError {
-        source: Some("window.onerror"),
-        error_type: Some("SyntaxError"),
-        message: "Unexpected token 'm', \"my secret prompt\" is not valid JSON",
-        frames: &[],
-    });
+    let parse = uncaught("Unexpected token 'm', \"my secret prompt\" is not valid JSON");
 
     assert_eq!(
         panic.exception_list()[0]["value"],
         "byte index 3 is out of bounds"
     );
-    assert_eq!(parse.exception_list()[0]["value"], "Unexpected token 'm'");
+    assert_eq!(
+        parse.exception_list()[0]["value"],
+        "Unexpected token '<redacted>', \"<redacted>\" is not valid JSON"
+    );
+}
+
+fn uncaught(message: &str) -> ExceptionReport {
+    ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: None,
+        message,
+        frames: &[],
+    })
+    .unwrap()
+}
+
+fn panic_value(message: &str) -> serde_json::Value {
+    ExceptionReport::panic(message, "src/app.rs:1:1", "").exception_list()[0]["value"].clone()
+}
+
+#[test]
+fn an_ordinary_error_log_line_is_no_exception() {
+    for source in [None, Some("renderer"), Some("file-explorer"), Some("acp-store")] {
+        let report = ExceptionReport::frontend(&FrontendError {
+            source,
+            error_type: None,
+            message: "paste move failed for plan.docx",
+            frames: &[],
+        });
+        assert!(report.is_none(), "{source:?}");
+    }
+}
+
+#[test]
+fn every_quoted_span_and_json_blob_in_a_message_is_redacted() {
+    let cases = [
+        (
+            "called `Result::unwrap()` on an `Err` value: \"my secret prompt about layoffs\"",
+            "called `Result::unwrap()` on an `Err` value: \"<redacted>\"",
+        ),
+        (
+            "failed to parse {\"prompt\":\"merge Acme with Initech\",\"n\":[1,{\"a\":\"b\"}]} at 3",
+            "failed to parse <redacted> at 3",
+        ),
+        (
+            "bad reply [\"Plan the Acme acquisition\"",
+            "bad reply <redacted>",
+        ),
+        (
+            "chat \"Plan the \\\"Acme\\\" acquisition\" not found",
+            "chat \"<redacted>\" not found",
+        ),
+        (
+            "server 'Acme internal' can't start",
+            "server '<redacted>' can't start",
+        ),
+        (
+            "thread panicked: `Acme layoffs`",
+            "thread panicked: `<redacted>`",
+        ),
+        (
+            "Custom { kind: Other, error: \"acme secret\" }",
+            "Custom <redacted>",
+        ),
+        (
+            "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound }",
+            "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound }",
+        ),
+        ("index [0] out of range, don't retry", "index [0] out of range, don't retry"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(panic_value(input), expected, "panic: {input}");
+        assert_eq!(uncaught(input).exception_list()[0]["value"], expected, "js: {input}");
+    }
+}
+
+#[test]
+fn a_report_of_wide_frames_sheds_outer_frames_to_fit_the_worker_cap() {
+    let wide = "\u{65E5}".repeat(600);
+    let frames: Vec<FrontendFrame> = (0..MAX_FRAMES)
+        .map(|n| FrontendFrame {
+            function: Some(format!("f{n}{wide}")),
+            filename: Some(format!("https://app/{wide}.js")),
+            lineno: Some(1.0),
+            colno: Some(1.0),
+        })
+        .collect();
+    let report = ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: Some(wide.as_str()),
+        message: &"\u{1F600}".repeat(512),
+        frames: &frames,
+    })
+    .unwrap();
+    let list = report.exception_list();
+    let kept = list[0]["stacktrace"]["frames"].as_array().unwrap();
+
+    assert!(serde_json::to_vec(&list).unwrap().len() <= MAX_LIST_BYTES);
+    assert!(kept.len() < MAX_FRAMES, "some frames were shed");
+    let innermost = kept.last().unwrap()["function"].as_str().unwrap();
+    assert!(innermost.starts_with("f0"), "the failing frame stays");
+    let value = list[0]["value"].as_str().unwrap();
+    assert!(value.encode_utf16().count() <= 512);
 }
 
 #[test]

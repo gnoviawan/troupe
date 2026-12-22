@@ -1,4 +1,12 @@
-use super::scrub::{message, scrub_with_home, MAX_CHARS};
+use super::scrub::{message, scrub_with_roots, Roots, MAX_UTF16_UNITS};
+
+fn scrub_with_home(text: &str, home: Option<&str>) -> String {
+    scrub_with_roots(text, &Roots::new(home, &[]))
+}
+
+fn scrubbed(text: &str) -> String {
+    message(text, &Roots::default()).as_str().to_string()
+}
 
 #[test]
 fn home_paths_become_the_home_placeholder() {
@@ -7,11 +15,11 @@ fn home_paths_become_the_home_placeholder() {
             "panicked at /Users/alice/code/secret-repo/src/main.rs:12:5",
             "panicked at <home>:12:5",
         ),
-        ("open /home/bob/.ssh/id_rsa failed", "open <home> failed"),
+        ("open /home/bob/.ssh/id_rsa failed", "open <home>"),
         ("cwd=/root/work/app", "cwd=<home>"),
         (
-            r"C:\Users\carol\AppData\Local\Troupe\log.txt missing",
-            "<home> missing",
+            r"C:\Users\carol\AppData\Local\Troupe\log.txt: missing",
+            "<home>: missing",
         ),
     ];
     for (input, expected) in cases {
@@ -26,8 +34,69 @@ fn the_process_home_is_scrubbed_even_outside_the_usual_roots() {
             "state at /var/lib/troupe/state.json",
             Some("/var/lib/troupe")
         ),
-        "state at <home>/state.json"
+        "state at <home>"
     );
+}
+
+#[test]
+fn a_home_or_project_folder_with_spaces_is_masked_whole() {
+    let windows = Roots::new(Some(r"C:\Users\Alice Smith"), &[]);
+    let linux = Roots::new(Some("/home/al ice"), &["/home/al ice/My Project"]);
+    let mac = Roots::new(Some("/Users/a b"), &[]);
+    let cases = [
+        (
+            &windows,
+            r"cannot read C:\Users\Alice Smith\Documents\Acme\plan.docx",
+            "cannot read <home>",
+        ),
+        (
+            &windows,
+            r"cannot read c:/users/alice smith/Documents/plan.docx: denied",
+            "cannot read <home>: denied",
+        ),
+        (
+            &linux,
+            "panicked at /home/al ice/My Project/x.rs:12:5",
+            "panicked at <project>:12:5",
+        ),
+        (
+            &linux,
+            "open /home/al ice/notes/q3 plan.md failed",
+            "open <home>",
+        ),
+        (&linux, "user /home/al icecream stays a path", "user <home>"),
+        (
+            &mac,
+            "open '/Users/a b/Library/Application Support/x.db'",
+            "open '<home>'",
+        ),
+    ];
+    for (roots, input, expected) in cases {
+        assert_eq!(message(input, roots).as_str(), expected, "{input}");
+    }
+}
+
+#[test]
+fn a_path_with_spaces_is_masked_up_to_its_end_without_a_known_root() {
+    let cases = [
+        (
+            "failed to open /home/alice/My Projects/acme roadmap/plan.md",
+            "failed to open <home>",
+        ),
+        (
+            "failed to open /srv/work/Acme Corp/Q3 layoffs.xlsx: denied",
+            "failed to open <path>: denied",
+        ),
+        (
+            r"cannot read C:\Users\Alice Smith\Documents\Acme\plan.docx",
+            "cannot read <home>",
+        ),
+        ("load (/Users/a b/x.js)", "load (<home>)"),
+        ("cd ~/My Documents/acme", "cd <home>"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(scrubbed(input), expected, "{input}");
+    }
 }
 
 #[test]
@@ -75,13 +144,10 @@ fn an_error_message_loses_paths_hosts_ids_and_secrets() {
     let cases = [
         (
             "failed to open /Users/alice/code/secret-repo/notes.md for alice@example.com",
-            "failed to open <home> for <email>",
+            "failed to open <home> <email>",
         ),
-        (
-            "open /srv/repos/secret-proj/src/main.rs failed",
-            "open <path> failed",
-        ),
-        (r"D:\work\secret\main.rs missing", "<path> missing"),
+        ("open /srv/repos/secret-proj/src/main.rs: denied", "open <path>: denied"),
+        (r"D:\work\secret\main.rs: missing", "<path>: missing"),
         (
             "GET https://my.host.internal:8443/api/x failed",
             "GET https://<host>/api/x failed",
@@ -115,7 +181,7 @@ fn an_error_message_loses_paths_hosts_ids_and_secrets() {
         ("open ~/code/acme-secret/x.rs", "open <home>"),
     ];
     for (input, expected) in cases {
-        assert_eq!(message(input).as_str(), expected, "{input}");
+        assert_eq!(scrubbed(input), expected, "{input}");
     }
 }
 
@@ -130,12 +196,16 @@ fn source_names_and_relative_paths_survive_the_message_scrub() {
         "std::panicking::try::do_call",
         "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound }",
     ] {
-        assert_eq!(message(text).as_str(), text);
+        assert_eq!(scrubbed(text), text);
     }
 }
 
 #[test]
-fn an_error_message_is_cut_to_the_worker_string_limit() {
-    let long = "x".repeat(MAX_CHARS + 100);
-    assert_eq!(message(&long).as_str(), "x".repeat(MAX_CHARS));
+fn an_error_message_is_cut_to_the_worker_string_limit_in_utf16_units() {
+    let long = "x".repeat(MAX_UTF16_UNITS + 100);
+    assert_eq!(scrubbed(&long), "x".repeat(MAX_UTF16_UNITS));
+
+    let emoji = scrubbed(&"\u{1F600}".repeat(MAX_UTF16_UNITS));
+    assert_eq!(emoji.encode_utf16().count(), MAX_UTF16_UNITS);
+    assert_eq!(emoji, "\u{1F600}".repeat(MAX_UTF16_UNITS / 2));
 }

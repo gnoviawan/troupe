@@ -57,7 +57,7 @@ pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>
 pub(super) async fn run_command_loop(
     cx: ConnectionTo<Agent>,
     mut command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
     agent_id: AgentId,
@@ -83,7 +83,10 @@ pub(super) async fn run_command_loop(
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
-            let _ = init_tx.send(Err(error.clone()));
+            let _ = init_tx.send(Err(InitFailure {
+                message: error.clone(),
+                class: None,
+            }));
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
@@ -101,8 +104,7 @@ pub(super) async fn run_command_loop(
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
-                    report_init_failure(&profile, AgentFailureClass::Protocol);
-                    let _ = init_tx.send(Err(message.clone()));
+                    let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                     return Err(agent_client_protocol::Error::internal_error().data(message));
                 }
             };
@@ -112,8 +114,7 @@ pub(super) async fn run_command_loop(
                     response.protocol_version
                 );
                 log::warn!("[acp] agent {agent_id} {message}");
-                report_init_failure(&profile, AgentFailureClass::Protocol);
-                let _ = init_tx.send(Err(message.clone()));
+                let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                 return Err(agent_client_protocol::Error::internal_error().data(message));
             }
             // Propagate the FULL advertised auth methods (opaque
@@ -167,14 +168,12 @@ pub(super) async fn run_command_loop(
             )
         }
         Ok(Err(e)) => {
-            report_init_failure(&profile, AgentFailureClass::Error);
-            let _ = init_tx.send(Err(e.to_string()));
+            let _ = init_tx.send(init_failure(&e.to_string(), AgentFailureClass::Error));
             return Err(e);
         }
         Err(_) => {
-            report_init_failure(&profile, AgentFailureClass::Timeout);
             let message = format!("initialize timed out after {:?}", profile.init_timeout);
-            let _ = init_tx.send(Err(message.clone()));
+            let _ = init_tx.send(init_failure(&message, AgentFailureClass::Timeout));
             return Err(agent_client_protocol::Error::internal_error().data(message));
         }
     };
@@ -2321,6 +2320,9 @@ pub(crate) fn elicitation_response(
     }
 }
 
-fn report_init_failure(profile: &AgentRuntimeProfile, class: AgentFailureClass) {
-    crate::telemetry::record_agent_failure(profile.telemetry_agent, class, AgentStage::Initialize);
+fn init_failure(message: &str, class: AgentFailureClass) -> Result<InitOutcome, InitFailure> {
+    Err(InitFailure {
+        message: message.to_string(),
+        class: Some(class),
+    })
 }

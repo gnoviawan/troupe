@@ -19,7 +19,7 @@ pub(super) fn run_agent(
     mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     agents: Arc<Mutex<HashMap<AgentId, AgentEntry>>>,
     reaped: Arc<AtomicBool>,
     exit: Arc<ExitSignal>,
@@ -45,7 +45,10 @@ pub(super) fn run_agent(
     {
         Ok(rt) => rt,
         Err(e) => {
-            let _ = init_tx.send(Err(format!("failed to build runtime: {e}")));
+            let _ = init_tx.send(Err(InitFailure {
+                message: format!("failed to build runtime: {e}"),
+                class: None,
+            }));
             *start_error.lock() = Some(format!("failed to build runtime: {e}"));
             return;
         }
@@ -554,7 +557,7 @@ pub(super) async fn drive_connection(
     mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     spawned: Arc<AtomicBool>,
     driver_state: Arc<Mutex<DriverState>>,
     persistence: Option<Arc<SessionPersistence>>,

@@ -109,8 +109,18 @@ pub fn installed() -> Option<Arc<Telemetry>> {
     INSTALLED.get().cloned()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Every event this test thread passed to [`record`]. Tests cannot install
+    /// their own global, so they read call sites' reports from here.
+    pub(crate) static RECORDED: std::cell::RefCell<Vec<TelemetryEvent>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// `true` when the event was queued to send.
 pub fn record(event: TelemetryEvent) -> bool {
+    #[cfg(test)]
+    RECORDED.with_borrow_mut(|events| events.push(event.clone()));
     installed().is_some_and(|telemetry| telemetry.record(event))
 }
 
@@ -222,6 +232,13 @@ impl Telemetry {
             self.wake.notify_one();
         }
         true
+    }
+
+    /// Scrubbing is skipped while error reports are off.
+    pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
+        self.errors_allowed()
+            && exception::ExceptionReport::frontend(error)
+                .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {

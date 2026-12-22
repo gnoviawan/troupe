@@ -279,6 +279,27 @@ fn error_reports_are_recorded_only_after_they_are_granted() {
 }
 
 #[test]
+fn only_uncaught_and_error_boundary_errors_are_sent_from_the_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    let error = |source| super::exception::FrontendError {
+        source,
+        error_type: None,
+        message: "paste move failed for plan.docx",
+        frames: &[],
+    };
+
+    assert!(!telemetry.record_frontend(&error(Some("file-explorer"))));
+    assert!(!telemetry.record_frontend(&error(None)));
+    assert!(queued_names(&telemetry).is_empty(), "a log line stays local");
+
+    assert!(telemetry.record_frontend(&error(Some("window.onerror"))));
+    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane"))));
+    assert_eq!(queued_names(&telemetry), vec!["$exception", "$exception"]);
+}
+
+#[test]
 fn the_limiter_caps_each_error_event_per_minute() {
     let mut limiter = super::sender::Limiter::default();
     let spec = an_exception().spec();

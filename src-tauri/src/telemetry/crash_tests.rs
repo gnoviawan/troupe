@@ -180,3 +180,32 @@ fn a_crash_record_is_readable_only_by_its_owner() {
     let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
+
+#[tokio::test]
+async fn a_half_written_crash_record_is_deleted_by_the_next_drain_and_by_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let orphan = dir.path().join(format!("{}left-by-a-crash.tmp", crash::PREFIX));
+    std::fs::write(&orphan, b"{\"captured_at").unwrap();
+    let (_ingest, transport) = ingest(200).await;
+
+    let drained = crash::drain(dir.path(), &transport, || true).await;
+    assert_eq!(drained.removed, 1);
+    assert!(!orphan.exists());
+
+    std::fs::write(&orphan, b"{\"captured_at").unwrap();
+    crash::clear(dir.path());
+    assert!(!orphan.exists());
+}
+
+#[tokio::test]
+async fn a_crash_the_ingest_rejects_is_deleted_unsent() {
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record(0, "rejected")).unwrap();
+    let (ingest, transport) = ingest(400).await;
+
+    let drained = crash::drain(dir.path(), &transport, || true).await;
+
+    assert_eq!(drained, CrashDrain::default());
+    assert!(ingest.bodies.lock().is_empty());
+    assert_eq!(crash_files(dir.path()), 0);
+}

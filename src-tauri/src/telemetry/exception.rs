@@ -1,10 +1,15 @@
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::scrub::{self, Scrubbed};
+use super::scrub::{self, Roots, Scrubbed};
 
 /// The innermost frames kept; a batch must stay under the Worker's 256 KB.
 pub const MAX_FRAMES: usize = 30;
+/// The Worker rejects a larger serialized `$exception_list`, and with it the
+/// whole batch the report travels in.
+pub const MAX_LIST_BYTES: usize = 64 * 1024;
+/// Stands in for quoted text, which can be chat, terminal or file content.
+pub const REDACTED: &str = "<redacted>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lang {
@@ -63,29 +68,51 @@ pub struct ExceptionReport {
 
 impl ExceptionReport {
     pub fn panic(message: &str, location: &str, backtrace: &str) -> Self {
-        let mut frames: Vec<Frame> = rust_frames(backtrace);
+        let roots = Roots::current();
+        let mut frames: Vec<Frame> = rust_frames(backtrace, &roots);
         if frames.is_empty() {
-            frames.extend(location_frame(location));
+            frames.extend(location_frame(location, &roots));
         }
         Self {
-            error_type: scrub::message("panic"),
-            message: scrub::message(without_quoted_input(message)),
+            error_type: scrub::message("panic", &roots),
+            message: scrub::message(&redact_quoted(without_quoted_input(message)), &roots),
             handled: false,
             frames: outermost_first(frames),
         }
+        .within_worker_cap()
     }
 
-    pub fn frontend(error: &FrontendError<'_>) -> Self {
-        let frames = error.frames.iter().map(web_frame).collect();
-        let uncaught = error
-            .source
-            .is_some_and(|source| source == "window.onerror" || source == "unhandledrejection");
-        Self {
-            error_type: scrub::message(error.error_type.unwrap_or("Error")),
-            message: scrub::message(without_quoted_input(error.message)),
-            handled: !uncaught,
+    /// `None` for an ordinary error log line: only uncaught errors and error
+    /// boundary reports are exceptions.
+    pub fn frontend(error: &FrontendError<'_>) -> Option<Self> {
+        let source = FrontendSource::of(error.source?)?;
+        let roots = Roots::current();
+        let frames = error
+            .frames
+            .iter()
+            .take(MAX_FRAMES)
+            .map(|frame| web_frame(frame, &roots))
+            .collect();
+        let report = Self {
+            error_type: scrub::message(error.error_type.unwrap_or("Error"), &roots),
+            message: scrub::message(&redact_quoted(error.message), &roots),
+            handled: source == FrontendSource::Boundary,
             frames: outermost_first(frames),
+        };
+        Some(report.within_worker_cap())
+    }
+
+    /// Sheds the outermost frames until the list fits. Without frames a
+    /// report holds two capped strings, far under the cap, so it always fits.
+    fn within_worker_cap(mut self) -> Self {
+        let mut excess = wire_len(&self.exception_list()).saturating_sub(MAX_LIST_BYTES);
+        let mut shed = 0;
+        while excess > 0 && shed < self.frames.len() {
+            excess = excess.saturating_sub(wire_len(&self.frames[shed].to_wire()) + 1);
+            shed += 1;
         }
+        self.frames.drain(..shed);
+        self
     }
 
     pub fn exception_list(&self) -> Value {
@@ -113,21 +140,111 @@ fn outermost_first(mut innermost_first: Vec<Frame>) -> Vec<Frame> {
     innermost_first
 }
 
+fn wire_len(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
 /// Rust's string-index panics quote the string after one of these markers,
 /// and the char-boundary panic also quotes one char of it.
 const RUST_QUOTED_INPUT: &[&str] = &["; it is inside ", " of `", " when slicing `"];
 
-/// The quoted string can be chat or terminal text, as can the input V8's
-/// `JSON.parse` errors quote.
 fn without_quoted_input(message: &str) -> &str {
     let cut = RUST_QUOTED_INPUT
         .iter()
         .filter_map(|marker| message.find(marker))
-        .min()
-        .or_else(|| message.find('"').filter(|_| message.contains("JSON")));
-    cut.map_or(message, |index| {
-        message[..index].trim_end_matches([',', ' '])
-    })
+        .min();
+    cut.map_or(message, |index| message[..index].trim_end())
+}
+
+/// Debug formatting, JS errors and JSON echo user text in quotes, so every
+/// quoted span and every JSON blob is masked. The words around them stay:
+/// "called `Result::unwrap()` on an `Err` value: \"<redacted>\"".
+fn redact_quoted(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut i = 0;
+    while let Some(c) = message[i..].chars().next() {
+        match quoted_span(message, i) {
+            Some((end, masked)) => {
+                out.push_str(&masked);
+                i = end;
+            }
+            None => {
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// The end of the quoted span that opens at `start`, and its masked form.
+fn quoted_span(message: &str, start: usize) -> Option<(usize, String)> {
+    let rest = &message[start..];
+    let before = message[..start].chars().next_back();
+    let after_alnum = |len: usize| rest[len..].chars().next().is_some_and(char::is_alphanumeric);
+    match rest.chars().next()? {
+        '{' | '[' => {
+            let len = blob_len(rest);
+            rest[..len]
+                .contains('"')
+                .then(|| (start + len, REDACTED.to_string()))
+        }
+        '"' => {
+            let len = double_quoted_len(rest);
+            Some((start + len, format!("\"{REDACTED}\"")))
+        }
+        // An apostrophe inside a word ("can't") opens and closes nothing.
+        '\'' if !before.is_some_and(char::is_alphanumeric) => {
+            let len = rest
+                .match_indices('\'')
+                .skip(1)
+                .map(|(index, _)| index + 1)
+                .find(|&len| !after_alnum(len))?;
+            Some((start + len, format!("'{REDACTED}'")))
+        }
+        '`' if message[..start].trim_end().ends_with(':') => {
+            let len = rest[1..].find('`').map_or(rest.len(), |index| index + 2);
+            Some((start + len, format!("`{REDACTED}`")))
+        }
+        _ => None,
+    }
+}
+
+/// Up to the matching close bracket, or the end of a cut-off message.
+fn blob_len(rest: &str) -> usize {
+    let mut depth = 0usize;
+    let mut i = 0;
+    while let Some(c) = rest[i..].chars().next() {
+        match c {
+            '"' => {
+                i += double_quoted_len(&rest[i..]);
+                continue;
+            }
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += c.len_utf8();
+    }
+    rest.len()
+}
+
+/// Past the closing quote, skipping `\"`, or the end of a cut-off message.
+fn double_quoted_len(rest: &str) -> usize {
+    let mut escaped = false;
+    for (index, c) in rest.char_indices().skip(1) {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '"' if !escaped => return index + 1,
+            _ => escaped = false,
+        }
+    }
+    rest.len()
 }
 
 /// `std::panicking::try` is left out: it is the outer `catch_unwind` of a
@@ -193,7 +310,7 @@ fn split_location(location: &str) -> (&str, Option<u32>, Option<u32>) {
     }
 }
 
-fn rust_frames(backtrace: &str) -> Vec<Frame> {
+fn rust_frames(backtrace: &str, roots: &Roots) -> Vec<Frame> {
     let raw = parse_backtrace(backtrace);
     let start = raw
         .iter()
@@ -203,10 +320,13 @@ fn rust_frames(backtrace: &str) -> Vec<Frame> {
                 .any(|prefix| frame.function.starts_with(prefix))
         })
         .map_or(0, |index| index + 1);
-    raw[start..].iter().map(rust_frame).collect()
+    raw[start..]
+        .iter()
+        .map(|frame| rust_frame(frame, roots))
+        .collect()
 }
 
-fn rust_frame(raw: &RawFrame) -> Frame {
+fn rust_frame(raw: &RawFrame, roots: &Roots) -> Frame {
     let file = raw.file.as_deref().map(rust_file);
     let in_app = file.as_deref().map_or_else(
         || {
@@ -218,15 +338,15 @@ fn rust_frame(raw: &RawFrame) -> Frame {
     );
     Frame {
         lang: Lang::Rust,
-        function: scrub::message(&raw.function),
-        filename: file.map(|file| scrub::message(&file)),
+        function: scrub::message(&raw.function, roots),
+        filename: file.map(|file| scrub::message(&file, roots)),
         lineno: raw.line,
         colno: raw.col,
         in_app,
     }
 }
 
-fn location_frame(location: &str) -> Option<Frame> {
+fn location_frame(location: &str, roots: &Roots) -> Option<Frame> {
     let (file, line, col) = split_location(location);
     if file.is_empty() || file.starts_with('<') {
         return None;
@@ -234,9 +354,9 @@ fn location_frame(location: &str) -> Option<Frame> {
     let file = rust_file(file);
     Some(Frame {
         lang: Lang::Rust,
-        function: scrub::message("<panic location>"),
+        function: scrub::message("<panic location>", roots),
         in_app: is_app_file(&file),
-        filename: Some(scrub::message(&file)),
+        filename: Some(scrub::message(&file, roots)),
         lineno: line,
         colno: col,
     })
@@ -296,17 +416,38 @@ pub struct FrontendError<'a> {
 
 const APP_SCHEMES: &[&str] = &["http", "https", "tauri", "asset"];
 
-fn web_frame(frame: &FrontendFrame) -> Frame {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrontendSource {
+    /// `window.onerror` and `unhandledrejection`.
+    Uncaught,
+    /// A React error boundary caught a render error.
+    Boundary,
+}
+
+impl FrontendSource {
+    fn of(source: &str) -> Option<Self> {
+        match source {
+            "window.onerror" | "unhandledrejection" => Some(Self::Uncaught),
+            _ if source.starts_with("ErrorBoundary:") => Some(Self::Boundary),
+            _ => None,
+        }
+    }
+}
+
+fn web_frame(frame: &FrontendFrame, roots: &Roots) -> Frame {
     let (filename, in_app) = match frame.filename.as_deref() {
         Some(url) => {
             let (file, in_app) = web_file(url);
-            (Some(scrub::message(&file)), in_app)
+            (Some(scrub::message(&file, roots)), in_app)
         }
         None => (None, false),
     };
     Frame {
         lang: Lang::Javascript,
-        function: scrub::message(frame.function.as_deref().unwrap_or("<anonymous>")),
+        function: scrub::message(
+            frame.function.as_deref().unwrap_or("<anonymous>"),
+            roots,
+        ),
         filename,
         lineno: frame.lineno.and_then(position),
         colno: frame.colno.and_then(position),
@@ -332,13 +473,8 @@ fn web_file(url: &str) -> (String, bool) {
     (path.to_string(), true)
 }
 
-pub fn record_frontend(level: Option<&str>, error: &FrontendError<'_>) {
-    if matches!(level, Some("warn" | "info")) {
-        return;
-    }
-    if super::installed().is_some_and(|telemetry| telemetry.errors_allowed()) {
-        super::record(super::catalog::TelemetryEvent::Exception(
-            ExceptionReport::frontend(error),
-        ));
+pub fn record_frontend(error: &FrontendError<'_>) {
+    if let Some(telemetry) = super::installed() {
+        telemetry.record_frontend(error);
     }
 }
