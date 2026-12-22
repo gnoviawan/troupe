@@ -4,7 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{Automation, Isolation, Issue, IssueCode, Node, NodeKind, NodeSpec, Op};
+use super::model::{
+    Automation, Isolation, Issue, IssueCode, Node, NodeKind, NodeSpec, Op, Trigger,
+};
 use crate::crew::model::MemberId;
 
 /// What a member's key starts with. Project ids never do: [`create`] refuses
@@ -151,5 +153,18 @@ pub(super) fn ops_add_chat(ops: &[Op]) -> bool {
             _ => None,
         };
         spec.is_some_and(|spec| spec.kind() == NodeKind::Chat)
+    })
+}
+
+/// Whether `ops` make an app's events the trigger, refused for a project's
+/// automation for the same reasons.
+pub(super) fn ops_watch_app(ops: &[Op]) -> bool {
+    ops.iter().any(|op| {
+        matches!(
+            op,
+            Op::SetTrigger {
+                trigger: Trigger::Event { .. }
+            }
+        )
     })
 }

@@ -4,6 +4,7 @@
 //! automation is armed recomputes it, so it is `Some` exactly when the
 //! automation is armed and has a schedule with a future slot.
 
+mod events;
 mod runs;
 mod secret_names;
 mod suggestions;
@@ -19,6 +20,7 @@ use super::model::{wire_name, Automation, AutomationId, Issue, LastRun, Layout, 
 use super::schedule::{compute_next_run, ScheduleError};
 use super::scope::MEMBER_PREFIX;
 
+pub use events::{EventState, PollOutcome};
 pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
 
 pub const DB_FILE_NAME: &str = "automations.sqlite";
@@ -117,6 +119,23 @@ CREATE INDEX idx_step_waiting ON automation_step(wait_until) WHERE status = 'wai
 ALTER TABLE automation ADD COLUMN layout_json TEXT NOT NULL DEFAULT '{}';
 "#, r#"
 ALTER TABLE automation ADD COLUMN missed TEXT NOT NULL DEFAULT 'run_once';
+"#, r#"
+ALTER TABLE automation_run ADD COLUMN event_json TEXT;
+CREATE TABLE automation_event_state (
+    automation_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL,
+    baselined_at INTEGER,
+    last_ok_at INTEGER,
+    failing INTEGER NOT NULL DEFAULT 0,
+    missed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE automation_event_seen (
+    automation_id TEXT NOT NULL,
+    key_hash TEXT NOT NULL,
+    seen_at INTEGER NOT NULL,
+    run_id TEXT,
+    PRIMARY KEY (automation_id, key_hash)
+);
 "#];
 
 #[derive(Debug)]
@@ -240,9 +259,10 @@ impl AutomationStore {
 
     pub fn create(&self, automation: &Automation, now_ms: i64) -> StoreResult<Automation> {
         let mut row = automation.clone();
-        row.next_run_at = armed_next_run(&row, now_ms);
         let db = self.conn()?;
-        db.execute(
+        let tx = db.unchecked_transaction()?;
+        row.next_run_at = events::next_slot(&tx, None, &row, now_ms)?;
+        tx.execute(
             "INSERT INTO automation (id, project_id, name, revision, approved_revision, enabled,
                 trigger_json, graph_json, isolation, next_run_at, consecutive_errors,
                 schedule_error_count, unseen_failures, last_run_id, last_run_status,
@@ -272,6 +292,7 @@ impl AutomationStore {
                 wire_name(&row.missed),
             ],
         )?;
+        tx.commit()?;
         Ok(row)
     }
 
@@ -400,11 +421,12 @@ impl AutomationStore {
         next.missed = automation.missed;
         next.schedule_error_count = 0;
         next.updated_at = now_ms;
-        next.next_run_at = armed_next_run(&next, now_ms);
+        let tx = db.unchecked_transaction()?;
+        next.next_run_at = events::next_slot(&tx, Some(&current), &next, now_ms)?;
         if next.enabled && next.next_run_at.is_none() {
             return Err(StoreError::HasIssues(vec![Issue::schedule_in_past()]));
         }
-        let changed = db.execute(
+        let changed = tx.execute(
             "UPDATE automation SET name = ?1, revision = ?2, approved_revision = ?2, enabled = ?3,
                 trigger_json = ?4, graph_json = ?5, layout_json = ?6, missed = ?7,
                 schedule_error_count = 0, next_run_at = ?8, updated_at = ?9
@@ -428,6 +450,7 @@ impl AutomationStore {
                 current: current.revision,
             });
         }
+        tx.commit()?;
         Ok(next)
     }
 
@@ -465,14 +488,16 @@ impl AutomationStore {
         now_ms: i64,
     ) -> StoreResult<Automation> {
         let db = self.conn()?;
-        let mut a = get_live(&db, id)?.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+        let current = get_live(&db, id)?.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+        let mut a = current.clone();
         a.enabled = enabled;
         if enabled {
             a.schedule_error_count = 0;
         }
         a.updated_at = now_ms;
-        a.next_run_at = armed_next_run(&a, now_ms);
-        db.execute(
+        let tx = db.unchecked_transaction()?;
+        a.next_run_at = events::next_slot(&tx, Some(&current), &a, now_ms)?;
+        tx.execute(
             "UPDATE automation SET enabled = ?1, schedule_error_count = ?2, next_run_at = ?3,
                 updated_at = ?4 WHERE id = ?5",
             params![
@@ -483,6 +508,7 @@ impl AutomationStore {
                 id.as_str()
             ],
         )?;
+        tx.commit()?;
         Ok(a)
     }
 
@@ -544,10 +570,10 @@ impl AutomationStore {
         let Some(a) = get_live(&db, id)? else {
             return Ok(ClaimOutcome::Lost);
         };
-        let Some(schedule) = a.schedule().filter(|_| a.armed()) else {
+        let Some(schedule) = a.cadence().filter(|_| a.armed()) else {
             return Ok(ClaimOutcome::Lost);
         };
-        match compute_next_run(schedule, now_ms) {
+        match compute_next_run(&schedule, now_ms) {
             Ok(next) => {
                 let one_shot = matches!(schedule, Schedule::At { .. });
                 let changed = db.execute(
@@ -621,8 +647,8 @@ fn schedule_broken(
 /// evaluated also yields none; validation keeps those from being approved.
 /// When `a` runs next on its schedule; `None` unless it is armed.
 pub(crate) fn armed_next_run(a: &Automation, now_ms: i64) -> Option<i64> {
-    let schedule = a.schedule().filter(|_| a.armed())?;
-    compute_next_run(schedule, now_ms).ok().flatten()
+    let schedule = a.cadence().filter(|_| a.armed())?;
+    compute_next_run(&schedule, now_ms).ok().flatten()
 }
 
 fn migrate(db: &Connection) -> StoreResult<()> {

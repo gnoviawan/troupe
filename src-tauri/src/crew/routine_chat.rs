@@ -56,9 +56,10 @@ pub fn routine_text(name: &str, message: &str) -> String {
 #[must_use]
 pub fn ask_text(sentence: &str) -> String {
     format!(
-        "<troupe-routine-request>\nThe user wants this to happen on a schedule. Turn it into one \
-         routine with the crew_routine_propose tool: a short name, when it runs, and the message \
-         you will get each time. If when or what is unclear, ask one short question first. Do not \
+        "<troupe-routine-request>\nThe user wants this to happen on a schedule, or when something \
+         new shows up in one of your apps. Turn it into one routine with the \
+         crew_routine_propose tool: a short name, when it runs, and the message you will get \
+         each time. If when or what is unclear, ask one short question first. Do not \
          do the task now. The user turns the routine on after you propose it, and does not see \
          this block.\n</troupe-routine-request>\n{}",
         escape_troupe_tags(sentence)
@@ -362,6 +363,10 @@ impl MemberChats for HostMemberChats {
                 log::warn!("[crew-routines] the home of {member} is unusable: {error}")
             })
             .ok()
+    }
+
+    fn paused(&self, member: &MemberId) -> bool {
+        super::installed().is_some_and(|store| paused(&store, member))
     }
 
     fn post(

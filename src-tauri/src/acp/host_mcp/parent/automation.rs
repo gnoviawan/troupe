@@ -16,12 +16,13 @@ use crate::acp::host_mcp::automation_tools::{
 };
 use crate::acp::host_mcp::FrameReply;
 use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+use crate::automation::events::EventTrigger;
 use crate::automation::mcp::ServerTools;
-use crate::automation::model::{AutomationId, Op, Schedule, Trigger};
-use crate::automation::policy::trigger_summary;
-use crate::automation::routines::RoutineDraft;
+use crate::automation::model::{AutomationId, Op, Trigger};
+use crate::automation::routines::{RoutineDraft, RoutineWhen};
 use crate::automation::scope::Missed;
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
+use crate::crew::model::MemberId;
 
 /// The calling session as the tools see it.
 struct Caller {
@@ -78,12 +79,12 @@ impl From<ServiceError> for Refusal {
     }
 }
 
-/// `crew_routine_propose`'s input with its schedule read.
+/// `crew_routine_propose`'s input with its `when` read.
 #[derive(serde::Deserialize)]
 struct ProposedRoutine {
     name: String,
     message: String,
-    when: Schedule,
+    when: RoutineWhen,
     #[serde(default)]
     missed: Option<Missed>,
 }
@@ -336,9 +337,21 @@ async fn propose_routine(
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
         return not_a_member_chat().reply();
     };
+    let draft = match read_proposal(&service, &member, input).await {
+        Ok(draft) => draft,
+        Err(refusal) => {
+            log::warn!(
+                "[host-mcp] crew_routine_propose refused for session {session}: {}",
+                refusal.code
+            );
+            return refusal.reply();
+        }
+    };
     let answered = tokio::task::spawn_blocking(move || {
-        let draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
-        let next_runs = service.preview(&draft.when)?;
+        let next_runs = match &draft.when {
+            RoutineWhen::Schedule(schedule) => service.preview(schedule)?,
+            RoutineWhen::Event(_) => Vec::new(),
+        };
         let created = service.create_routine(
             &member,
             RoutineDraft {
@@ -357,7 +370,7 @@ async fn propose_routine(
         Ok::<Value, Refusal>(json!({
             "routineId": created.id,
             "revision": created.revision,
-            "whenLabel": trigger_summary(&created.trigger),
+            "whenLabel": service.when_label(&created),
             "nextRuns": next_runs,
         }))
     })
@@ -379,6 +392,21 @@ async fn propose_routine(
             Refusal::new("internal", "the routine call stopped").reply()
         }
     }
+}
+
+/// The proposed routine. The app of an event routine may be named by its
+/// name, and has to answer now: the member can still correct what is wrong.
+async fn read_proposal(
+    service: &AutomationService,
+    member: &MemberId,
+    input: Option<Value>,
+) -> Result<ProposedRoutine, Refusal> {
+    let mut draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
+    if let RoutineWhen::Event(EventTrigger::AppItems(source)) = &mut draft.when {
+        service.name_to_app(member, source);
+        service.check_app(member, source).await?;
+    }
+    Ok(draft)
 }
 
 /// `id` when it belongs to `project`; any other automation is not found.

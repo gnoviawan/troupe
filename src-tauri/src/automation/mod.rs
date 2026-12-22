@@ -6,10 +6,12 @@
 
 pub mod agents;
 pub mod engine;
+pub mod events;
 pub mod graph;
 pub mod mcp;
 pub mod model;
 pub mod policy;
+pub mod routine_events;
 pub mod routines;
 pub mod schedule;
 pub mod schema;
@@ -22,6 +24,8 @@ pub mod template;
 
 #[cfg(test)]
 mod agents_tests;
+#[cfg(test)]
+mod events_tests;
 #[cfg(test)]
 mod graph_fixture_tests;
 #[cfg(test)]

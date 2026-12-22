@@ -12,6 +12,7 @@ mod http;
 mod mcp;
 mod nodes;
 mod park;
+mod poll;
 mod workdir;
 
 use std::collections::HashMap;
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -144,7 +145,7 @@ impl Engine {
         let changes = broadcast::channel(256).0;
         let mcp = McpTools::new(
             mcp_servers,
-            project_roots.clone(),
+            server_roots(project_roots.clone(), member_chats.clone()),
             mcp_client,
             clock.clone(),
             listing_changed(store.clone(), changes.clone()),
@@ -235,6 +236,9 @@ impl Engine {
         if let Err(error) = self.store.prune_runs(now - RUN_RETENTION_MS) {
             log::warn!("[Automation] prune failed: {error}");
         }
+        if let Err(error) = self.store.prune_events() {
+            log::warn!("[Automation] prune of seen items failed: {error}");
+        }
     }
 
     fn fire_due(self: &Arc<Self>, trigger: RunTrigger) {
@@ -255,6 +259,10 @@ impl Engine {
                     automation,
                     scheduled_for,
                 }) => {
+                    if automation.event().is_some() {
+                        self.start_poll(*automation, scheduled_for);
+                        continue;
+                    }
                     let late = now - scheduled_for > MISSED_AFTER_MS;
                     if automation.missed == Missed::Skip && late {
                         self.skip_missed(&automation, trigger, scheduled_for);
@@ -289,7 +297,7 @@ impl Engine {
         scheduled_for: i64,
     ) -> StoreResult<Run> {
         let now = self.now_ms();
-        let mut active = self.active.lock();
+        let active = self.active.lock();
         let overlapping =
             active.contains_key(&automation.id) || self.store.has_active_run(&automation.id)?;
         let mut run = new_run(automation, trigger, scheduled_for, now);
@@ -316,6 +324,18 @@ impl Engine {
             return Ok(run);
         }
         self.store.insert_run(&run)?;
+        self.begin(active, automation, &run);
+        Ok(run)
+    }
+
+    /// Executes `run`, which is stored, in the background. `active` is the
+    /// lock under which it was decided that no other run is in flight.
+    fn begin(
+        self: &Arc<Self>,
+        mut active: MutexGuard<'_, HashMap<AutomationId, ActiveRun>>,
+        automation: &Automation,
+        run: &Run,
+    ) {
         let cancel = CancellationToken::new();
         active.insert(
             automation.id.clone(),
@@ -330,12 +350,11 @@ impl Engine {
             "[Automation] fired run {} of {} ({:?}, revision {})",
             run.id,
             automation.id,
-            trigger,
+            run.trigger,
             run.revision
         );
         self.notify(&automation.project_id, Some(&automation.id));
         self.spawn_execute(run.clone(), automation, cancel);
-        Ok(run)
     }
 
     /// Records the slot of an automation that skips missed slots, and runs
@@ -577,7 +596,17 @@ fn new_run(automation: &Automation, trigger: RunTrigger, scheduled_for: i64, now
         summary: None,
         conversation_id: None,
         parked: None,
+        event: None,
     }
+}
+
+/// Where a scope's stdio MCP servers start: the project's root, or the
+/// member's home folder.
+fn server_roots(projects: ProjectRoots, chats: Option<Arc<dyn MemberChats>>) -> ProjectRoots {
+    Arc::new(move |scope: &str| match Scope::parse(scope) {
+        Scope::Project(id) => projects(&id),
+        Scope::Member(member) => chats.as_ref()?.home(&member),
+    })
 }
 
 /// Whether `trigger` fires the only slot of a member's one-time routine.
@@ -668,5 +697,7 @@ mod chat_tests;
 mod control_tests;
 #[cfg(test)]
 mod mcp_tests;
+#[cfg(test)]
+mod poll_tests;
 #[cfg(test)]
 mod tests;

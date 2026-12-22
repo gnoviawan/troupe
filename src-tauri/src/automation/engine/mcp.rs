@@ -152,6 +152,7 @@ fn failure_message(failure: McpFailure, tool: &str) -> String {
         McpFailure::AuthRequired => "mcp_auth_required".to_string(),
         McpFailure::Unavailable(reason) => format!("mcp_server_unavailable: {reason}"),
         McpFailure::UnknownTool => format!("mcp_tool_unknown:{tool}"),
+        McpFailure::NotReadOnly => format!("mcp_tool_not_read_only:{tool}"),
     }
 }
 
@@ -159,7 +160,7 @@ fn failure_message(failure: McpFailure, tool: &str) -> String {
 /// schema (checked against it when the schema is inside the supported
 /// subset) or sends one, else the text blocks as `{text}`. Structured
 /// output over `cap` bytes fails the step: cut JSON would not parse.
-fn output(outcome: CallOutcome, cap: usize) -> Result<Value, NodeError> {
+pub(super) fn output(outcome: CallOutcome, cap: usize) -> Result<Value, NodeError> {
     let (structured, text) = match outcome.response {
         ToolResponse::InputRequired => return Err(NodeError::failed(INPUT_REQUIRED)),
         ToolResponse::Task => return Err(NodeError::failed("mcp_task_unsupported")),

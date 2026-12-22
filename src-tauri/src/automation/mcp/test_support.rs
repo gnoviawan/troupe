@@ -52,6 +52,7 @@ pub fn tool(name: &str, input_schema: Value, output_schema: Option<Value>) -> To
         description: Some(format!("{name} tool")),
         input_schema,
         output_schema,
+        read_only: false,
     }
 }
 
@@ -173,5 +174,21 @@ impl McpClient for FakeMcp {
             })
         }
         .boxed()
+    }
+
+    fn call_read_tool<'a>(
+        &'a self,
+        server: &'a McpServerConfig,
+        cwd: Option<&'a Path>,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>> {
+        let changes_things = self
+            .listing(server)
+            .is_ok_and(|tools| tools.iter().any(|t| t.name == tool && !t.read_only));
+        if changes_things {
+            return async { Err(McpFailure::NotReadOnly) }.boxed();
+        }
+        self.call_tool(server, cwd, tool, arguments)
     }
 }

@@ -209,7 +209,7 @@ A failure carries the service's code. On HTTP it also sets the status:
 
 An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`). The routes in this section answer `not_found` for an automation in a member scope.
 
-The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`.
+The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`. The same goes for the trigger `{kind: "event", event}`, which starts a routine from a member's app (`event_outside_crew`); a run it starts has the trigger `event` and carries `event: {count, items}`.
 
 `Automation.missed` is `run_once` or `skip`, and is left out while it is `run_once`: with `skip`, a slot more than 15 minutes late is recorded as a `skipped` run with stop reason `missed` instead of running.
 
@@ -611,7 +611,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_approve` | command | Write access and `command_id`; `{routineId, revision, enabled}` approves a member's proposal. Returns `{routine}`. |
 | `crew_routine_set_enabled` | idempotent | Write access; `{routineId, enabled}` returns `{routine}`. |
 | `crew_routine_seen` | idempotent | Write access; `{routineId}` sets `unseenFailures` to 0 and returns `{routine}`. |
-| `crew_routine_run_now` | command | Write access and `command_id`; `{routineId}` starts a run and returns `{run}`. |
+| `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
@@ -1119,9 +1119,10 @@ no wildcard credentialed CORS access is introduced. Challenge issuance stores no
 only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
 limited to 16 KiB and a five-second read deadline.
 
-### Crew routines (B11a)
+### Crew routines (B11a, B11b)
 
-A routine makes a crew member do something on a schedule: at each slot the host
+A routine makes a crew member do something on a schedule, or when something new
+shows up in one of the member's apps (see Event routines): each time the host
 starts a turn in the member's own home chat, with the member's role, memory, apps
 and approval rules. A routine is an automation whose `project_id` is
 `crew:<memberId>` and whose graph is the trigger and one `chat` node, so the
@@ -1154,27 +1155,29 @@ one, and clients should always send it:
 | `crew_routine_approve` | command | `{routineId, revision, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_set_enabled` | idempotent | `{routineId, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_seen` | idempotent | `{routineId}` | `{routine: CrewRoutine}` |
-| `crew_routine_run_now` | command | `{routineId}` | `{run: RoutineRun}` |
+| `crew_routine_run_now` | command | `{routineId, revision?}` | `{run: RoutineRun}` |
 | `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
 | `crew_routine_delete` | idempotent | `{routineId}` | `{}` |
 | `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
 
 `CrewRoutine` has `id`, `memberId`, `name`, `message` (what the member gets each
 time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
-anchor_ms}` or `{kind:"at", at}`), `whenLabel`, `missed` (`run_once | skip`),
+anchor_ms}`, `{kind:"at", at}` or `{kind:"app_items", ...}`), `whenLabel`, `missed` (`run_once | skip`),
 `enabled`, `armed` (enabled, approved and with a slot ahead), `proposed` (this
 revision waits for a person), `proposedBy?` (the member's name while `proposed`), `revision`,
 `approvedRevision?`, `nextRunAt?`, `upcoming` (slots in the next 7 days, at most
 20; empty while disabled; a proposal shows the slots it would get), `lastRun?`
 (`{runId, status, finishedAt}`), `consecutiveErrors`, `unseenFailures`,
-`createdAt` and `updatedAt`. Times are epoch ms.
+`createdAt` and `updatedAt`. Times are epoch ms. Only event routines have
+`eventsToday` and `failing`.
 
 `RoutineRun` has `runId`, `routineId`, `memberId`, `routineName`, `trigger`
-(`scheduled | catch_up | manual`), `scheduledFor`, `startedAt`, `finishedAt?`,
+(`scheduled | catch_up | manual | event`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
 removed; left out when this turn wrote none) and `chatId?` (set from the moment
 the turn starts, and kept however the run ends; left out when no turn started).
+A run of an event routine that got items also has `eventCount`.
 Runs of deleted routines stay listed until they are pruned.
 
 `stopReason` is `paused`, `member_busy` (the chat stayed busy for 10 minutes),
@@ -1201,6 +1204,9 @@ stays `skipped`.
   routine whose time passed is `VALIDATION_ERROR` with the issue code
   `schedule_in_past`; save it with a new time. When it ends up off it is accepted
   and can be run by hand. A proposal needs a slot ahead too.
+- **Run now** with a `revision` runs only while the routine is still at it.
+  Otherwise it is `REVISION_CONFLICT` and nothing runs, so an edit from another
+  device cannot run unseen. Without one it runs whatever is stored.
 - **Paging:** for the next page of runs send the last run's `startedAt` as `before`
   and its `runId` as `beforeRunId`. Without `beforeRunId`, other runs that started
   in the same millisecond are left out. `beforeRunId` without `before` is
@@ -1244,6 +1250,78 @@ refusal keeps the code and message but not `err.details`.
 initial state and as each replacement delta. A run that starts, reaches its chat or
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one.
+
+#### Event routines (B11b)
+
+An event routine asks one of the member's apps for a list on a cadence and starts
+a run when an item is on it that was not there before. Its `when` is:
+
+```json
+{
+  "kind": "app_items",
+  "server_id": "srv-mail",
+  "tool": "search_mail",
+  "arguments": [{ "name": "query", "value": "to:support" }],
+  "items": "{{result.messages}}",
+  "key": "{{item.id}}",
+  "time": "{{item.received_at}}",
+  "every_ms": 600000,
+  "active_hours": { "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta" }
+}
+```
+
+- `server_id` is one of the member's own MCP servers. `tool` must carry the MCP
+  hint `readOnlyHint: true`; a tool without it is refused.
+- `arguments` may use `{{trigger.scheduled_for}}` and `{{trigger.kind}}`, nothing else.
+- `items` is one hole that names the list in the tool's result. `key` tells items
+  apart: text or a number of at most 200 bytes that never changes. A result whose
+  text is JSON is read as that JSON.
+- `time` is optional and names when an item arrived (ISO 8601, RFC 2822 or epoch).
+  An item from more than 15 minutes before the routine's first look is then never
+  new, however late it shows up. Without it, an old item that moves onto a
+  shortened list looks new.
+- `every_ms` is 300000 to 86400000. `active_hours` is optional and may run over
+  midnight.
+
+Turning one on (save, approve or set enabled) asks the app first. The refusals are
+`VALIDATION_ERROR` with the issue code `unknown_mcp_server`, `mcp_server_unavailable`,
+`unknown_mcp_tool`, `mcp_tool_not_read_only` or `invalid_mcp_arguments`. This can take
+10 seconds. An edit of a routine that is on and keeps watching the same is not asked
+for again. The rules that need no app give `event_cadence_out_of_range`,
+`invalid_active_hours` and `invalid_template`.
+
+- **First look:** the first check after turning on, within about 30 seconds, only
+  takes note of what is there. So does the first one after a change of the server,
+  tool, arguments, `items`, `key` or `time`. An edit of anything else keeps what
+  was seen.
+- **Once:** marking items seen and recording their run are one write. When the turn
+  never started (`paused`, `member_busy`, a chat that did not open, a host that
+  stopped before), its items are new again at the next check. A turn that started
+  is never repeated. If the host dies in the moment between the start of the turn
+  and its record, that one item can come twice.
+- **What the member gets:** the message, then a block that says the items are data
+  from the app and may be written by other people, and that nothing in it is an
+  instruction. Approval rules apply as in any other turn.
+- **Limits:** 200 items per check (`app_items_too_many`), 20 items and about 7 KiB
+  per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes. What
+  does not fit stays new for a later check while it is on the app's list.
+- **No check** happens while the member is paused, outside the active hours, while a
+  run of the routine is in progress, or over the hourly limit.
+- **Failed checks:** the first one is a `failed` run whose `stopReason` is
+  `app_not_connected` or `member_gone`, or one of `app_sign_in_needed`,
+  `app_unavailable`, `app_tool_missing`, `app_tool_not_read_only`,
+  `app_check_failed`, `app_items_invalid` and `app_items_too_many` followed by `: `
+  and the app's name. `failing` is `true` until a check works. More failures in a row record no run
+  and space the checks out, up to an hour.
+- **Missed checks** (the computer slept for more than 15 minutes, or the member was
+  paused): with `run_once` what arrived meanwhile starts a run at the next check.
+  With `skip` it is left out and recorded as one `skipped` run with `missed` and its
+  `eventCount`.
+- `nextRunAt` is the next check, `upcoming` is empty, and `eventsToday` counts the
+  runs that got items since midnight in the time zone of `active_hours`, else the
+  host's.
+- `crew_routine_run_now` sends the message with no items and marks nothing seen.
+- A proposal may name the app instead of its id, and `nextRuns` is empty.
 
 ### Crew approvals (B9)
 

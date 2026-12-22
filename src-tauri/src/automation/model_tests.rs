@@ -103,6 +103,7 @@ fn build_fixture() -> WireFixture {
         conversation_id: None,
         worktree_id: Some("wt-1".into()),
         parked: None,
+        event: None,
     };
     let running = Run {
         id: "run-2".to_string().into(),

@@ -445,6 +445,61 @@ async fn seen_clears_the_failures_and_a_past_time_is_refused() {
 }
 
 #[tokio::test]
+async fn an_event_routine_turns_on_only_with_an_app_that_can_be_checked() {
+    let host = host(&["rt-event"]);
+    let env = &host.env;
+    let mut mail = digest("rt-event");
+    mail["when"] = json!({ "kind": "app_items", "server_id": "srv-mail", "tool": "search_mail",
+        "arguments": [], "items": "{{result.messages}}", "key": "{{item.id}}",
+        "every_ms": 300_000 });
+    // This host has no apps.
+    let refused = send(env, "crew_routine_save", Some("event-1"), mail.clone()).await;
+    let refusal = refused.err.unwrap();
+    assert_eq!(refusal.code, "VALIDATION_ERROR");
+    assert_eq!(
+        refusal.details.unwrap()["issues"][0]["code"],
+        "unknown_mcp_server"
+    );
+    assert!(host.service.routines().unwrap().is_empty());
+
+    mail["enabled"] = json!(false);
+    let off = ok(env, "crew_routine_save", Some("event-2"), mail.clone()).await;
+    let routine = &off["routine"];
+    assert_eq!(routine["when"], mail["when"]);
+    assert_eq!(routine["armed"], false);
+    assert_eq!(routine["upcoming"], json!([]));
+    assert_eq!(routine["eventsToday"], 0);
+    assert_eq!(routine["failing"], false);
+    let id = &routine["id"];
+    let on = json!({ "routineId": id, "enabled": true });
+    assert_eq!(
+        code(env, "crew_routine_set_enabled", None, on).await,
+        "VALIDATION_ERROR"
+    );
+    let approve = json!({ "routineId": id, "revision": 1, "enabled": true });
+    assert_eq!(
+        code(env, "crew_routine_approve", Some("event-3"), approve).await,
+        "VALIDATION_ERROR"
+    );
+    let stale = json!({ "routineId": id, "revision": 9 });
+    let refused = send(env, "crew_routine_run_now", Some("event-4"), stale).await;
+    let refusal = refused.err.unwrap();
+    assert_eq!(refusal.code, "REVISION_CONFLICT");
+    assert_eq!(refusal.details.unwrap()["currentRevision"], 1);
+
+    // A schedule routine has none of the event fields.
+    let hourly = ok(
+        env,
+        "crew_routine_save",
+        Some("event-5"),
+        digest("rt-event"),
+    )
+    .await;
+    assert!(hourly["routine"].get("eventsToday").is_none());
+    assert!(hourly["routine"].get("failing").is_none());
+}
+
+#[tokio::test]
 async fn a_projects_automation_and_bad_requests_are_refused() {
     let host = host(&["rt-bad"]);
     let env = &host.env;

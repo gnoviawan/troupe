@@ -2,8 +2,10 @@
 //! automation in a member's scope with one fixed graph: the trigger, then one
 //! `chat` node. Nothing here keeps state of its own.
 
-use serde::Serialize;
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
+use super::events::EventTrigger;
 use super::model::{
     Automation, AutomationChanged, AutomationId, Edge, EdgeSource, Graph, Isolation, Issue,
     LastRun, Node, NodeId, NodeSpec, Port, Run, RunId, RunStatus, RunTrigger, Schedule, Template,
@@ -24,12 +26,59 @@ const UPCOMING_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_UPCOMING: usize = 20;
 const CHAT_NODE: &str = "chat";
 
+/// What starts a routine: a time, or something new in an app. On the wire it
+/// is the inner object of either, told apart by `kind`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RoutineWhen {
+    Schedule(Schedule),
+    Event(EventTrigger),
+}
+
+impl<'de> Deserialize<'de> for RoutineWhen {
+    /// Picks by `kind`, so an error names the field that is wrong and not
+    /// just that nothing matched.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        let read = if value["kind"] == "app_items" {
+            serde_json::from_value(value).map(Self::Event)
+        } else {
+            serde_json::from_value(value).map(Self::Schedule)
+        };
+        read.map_err(D::Error::custom)
+    }
+}
+
+impl From<Schedule> for RoutineWhen {
+    fn from(schedule: Schedule) -> Self {
+        Self::Schedule(schedule)
+    }
+}
+
+impl RoutineWhen {
+    /// `None` for an automation that only runs by hand.
+    fn of(trigger: &Trigger) -> Option<Self> {
+        match trigger {
+            Trigger::Manual => None,
+            Trigger::Schedule { schedule } => Some(Self::Schedule(schedule.clone())),
+            Trigger::Event { event } => Some(Self::Event(event.clone())),
+        }
+    }
+
+    fn into_trigger(self) -> Trigger {
+        match self {
+            Self::Schedule(schedule) => Trigger::Schedule { schedule },
+            Self::Event(event) => Trigger::Event { event },
+        }
+    }
+}
+
 /// What a person or a member writes when making or changing a routine.
 #[derive(Debug, Clone)]
 pub struct RoutineDraft {
     pub name: String,
     pub message: String,
-    pub when: Schedule,
+    pub when: RoutineWhen,
     pub missed: Missed,
 }
 
@@ -49,7 +98,7 @@ pub struct CrewRoutine {
     pub name: String,
     /// What the member gets each time.
     pub message: String,
-    pub when: Schedule,
+    pub when: RoutineWhen,
     pub when_label: String,
     pub missed: Missed,
     pub enabled: bool,
@@ -65,8 +114,15 @@ pub struct CrewRoutine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_run_at: Option<i64>,
     /// The slots of the next 7 days, at most 20; empty while disabled. A
-    /// proposed routine shows the slots it would get.
+    /// proposed routine shows the slots it would get. Always empty for an
+    /// event routine: nobody knows when something arrives.
     pub upcoming: Vec<i64>,
+    /// Event routines only: the runs that got items since midnight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events_today: Option<u32>,
+    /// Event routines only: the last check of the app failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failing: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run: Option<RoutineLastRun>,
     pub consecutive_errors: u32,
@@ -101,13 +157,12 @@ impl CrewRoutine {
             return None;
         }
         let member = Scope::member(&automation.project_id)?;
-        let when = automation.schedule()?.clone();
+        let when = RoutineWhen::of(&automation.trigger)?;
         let message = fixed_message(&automation.graph)?.as_str().to_string();
         let proposed = automation.approved_revision != Some(automation.revision);
-        let upcoming = if automation.enabled {
-            upcoming(&when, now_ms)
-        } else {
-            Vec::new()
+        let upcoming = match &when {
+            RoutineWhen::Schedule(schedule) if automation.enabled => upcoming(schedule, now_ms),
+            RoutineWhen::Schedule(_) | RoutineWhen::Event(_) => Vec::new(),
         };
         Some(Self {
             id: automation.id.clone(),
@@ -126,6 +181,8 @@ impl CrewRoutine {
             approved_revision: automation.approved_revision,
             next_run_at: automation.next_run_at,
             upcoming,
+            events_today: None,
+            failing: None,
             last_run: automation.last_run.clone().map(RoutineLastRun::from),
             consecutive_errors: automation.consecutive_errors,
             unseen_failures: automation.unseen_failures,
@@ -162,6 +219,9 @@ pub struct RoutineRun {
     pub summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
+    /// Event runs only: how many new items it was about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_count: Option<u32>,
 }
 
 impl RoutineRun {
@@ -179,6 +239,7 @@ impl RoutineRun {
             stop_reason: run.stop_reason,
             summary: run.summary,
             chat_id: run.conversation_id,
+            event_count: run.event.map(|event| event.count),
         })
     }
 }
@@ -216,10 +277,10 @@ pub(super) fn fixed_message(graph: &Graph) -> Option<&Template> {
 }
 
 /// Whether what Crew shows of `automation` is all that it does: a member's,
-/// on a schedule, in the member's home, with the fixed graph.
+/// on a schedule or an app's events, in the member's home, with the fixed graph.
 fn is_routine(automation: &Automation) -> bool {
     Scope::member(&automation.project_id).is_some()
-        && automation.schedule().is_some()
+        && RoutineWhen::of(&automation.trigger).is_some()
         && automation.isolation == Isolation::SharedInRoot
         && fixed_message(&automation.graph).is_some()
 }
@@ -398,19 +459,16 @@ impl AutomationService {
         draft: RoutineDraft,
         must_run: bool,
     ) -> ServiceResult<()> {
-        let when = draft.when.clone();
         routine.graph = routine_graph(&draft.message)?;
         routine.name = draft.name;
-        routine.trigger = Trigger::Schedule {
-            schedule: draft.when,
-        };
+        routine.trigger = draft.when.into_trigger();
         routine.missed = draft.missed;
         let issues = super::graph::validate(routine);
         if !issues.is_empty() {
             return Err(ServiceError::HasIssues(issues));
         }
-        if must_run {
-            has_a_slot(&when, self.engine().now_ms())?;
+        if let Some(when) = routine.schedule().filter(|_| must_run) {
+            has_a_slot(when, self.engine().now_ms())?;
         }
         Ok(())
     }
@@ -496,9 +554,20 @@ impl AutomationService {
             .collect())
     }
 
-    /// Starts `id` now, and answers the run as clients read it.
-    pub fn run_routine_now(&self, id: &AutomationId) -> ServiceResult<RoutineRun> {
+    /// Starts `id` now, and answers the run as clients read it. With a
+    /// `revision`, only while the routine is still at it: an edit the caller
+    /// has not seen does not run. An event routine gets its message alone.
+    pub fn run_routine_now(
+        &self,
+        id: &AutomationId,
+        revision: Option<u64>,
+    ) -> ServiceResult<RoutineRun> {
         let routine = self.routine(id)?;
+        if revision.is_some_and(|read| read != routine.revision) {
+            return Err(ServiceError::RevisionConflict {
+                current: routine.revision,
+            });
+        }
         let run = self.run_loaded(&routine)?;
         RoutineRun::of(&routine.project_id, routine.name, run)
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))
