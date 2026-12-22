@@ -1186,17 +1186,21 @@ so when its slot meets `paused`, `member_busy` or `overlap` the run is `failed`
 with that reason, counts in `unseenFailures`, and is not tried again. A manual run
 stays `skipped`.
 
-- **Save** is a person's approval: the saved revision is approved and armed. No
+- **Save** is a person's approval: the saved revision is approved. No
   `routineId` creates a routine. With one, `baseRevision` is required. `name` is
-  one line of 1 to 80 characters, `message` 1 to 8192 bytes, `enabled` defaults to
-  true, an omitted `missed` keeps the stored value (`run_once` on a new routine),
-  and a member has at most 32 routines. `message` is a template, so `{{ }}` holes
+  one line of 1 to 80 characters, `message` 1 to 8192 bytes, and a member has
+  at most 32 routines. A new routine is on unless `enabled` is `false`, and `missed`
+  defaults to `run_once`. An edit that leaves out `enabled` or `missed` keeps the
+  stored value. `enabled` is read in the same write, so a pause that lands in
+  between is kept. A proposal was never on, so an edit without `enabled` approves
+  it but leaves it off. A one-time routine is off once its time came, so send
+  `enabled: true` with its new time. `message` is a template, so `{{ }}` holes
   follow the automation rules.
-- **Past times:** saving or approving with `enabled: true`, and
-  `crew_routine_set_enabled` with `true`, need a slot ahead. A one-time routine
-  whose time passed is `VALIDATION_ERROR` with the issue code `schedule_in_past`;
-  save it with a new time. With `enabled: false` it is accepted and can be run by
-  hand. A proposal needs a slot ahead too.
+- **Past times:** a save or approval that leaves the routine on (sent, defaulted or
+  kept), and `crew_routine_set_enabled` with `true`, need a slot ahead. A one-time
+  routine whose time passed is `VALIDATION_ERROR` with the issue code
+  `schedule_in_past`; save it with a new time. When it ends up off it is accepted
+  and can be run by hand. A proposal needs a slot ahead too.
 - **Paging:** for the next page of runs send the last run's `startedAt` as `before`
   and its `runId` as `beforeRunId`. Without `beforeRunId`, other runs that started
   in the same millisecond are left out. `beforeRunId` without `before` is

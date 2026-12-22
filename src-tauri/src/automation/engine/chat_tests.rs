@@ -25,7 +25,7 @@ fn engine(chats: &Arc<FakeChats>) -> TestEngine {
 
 fn routine(te: &TestEngine, draft: RoutineDraft) -> Automation {
     AutomationService::new(te.engine.clone(), no_history())
-        .save_routine(&MemberId::parse("ana").unwrap(), None, draft, true)
+        .save_routine(&MemberId::parse("ana").unwrap(), None, draft, Some(true))
         .unwrap()
 }
 

@@ -369,20 +369,31 @@ impl AutomationStore {
     /// [`AutomationStore::save`] and the approval of what it saved, in one
     /// write: a person saving a routine is its approval, so no reader ever
     /// sees the new revision waiting for one.
+    ///
+    /// `enabled` turns it on or off; `None` keeps what is stored when this
+    /// writes, as turning one off does not change its revision. One that no
+    /// person approved yet was never on, so `None` leaves it off. Refused
+    /// with `schedule_in_past` when it would be on with no slot ahead.
     pub fn save_approved(
         &self,
         automation: &Automation,
         base_revision: u64,
+        enabled: Option<bool>,
         now_ms: i64,
     ) -> StoreResult<Automation> {
         let db = self.conn()?;
         let current = get_live(&db, &automation.id)?
             .ok_or_else(|| StoreError::NotFound(automation.id.to_string()))?;
+        if current.revision != base_revision {
+            return Err(StoreError::RevisionConflict {
+                current: current.revision,
+            });
+        }
         let mut next = current.clone();
         next.name = automation.name.clone();
         next.revision = automation.revision;
         next.approved_revision = Some(automation.revision);
-        next.enabled = automation.enabled;
+        next.enabled = enabled.unwrap_or_else(|| current.armed());
         next.trigger = automation.trigger.clone();
         next.graph = automation.graph.clone();
         next.layout.retain_nodes(&next.graph);
@@ -390,6 +401,9 @@ impl AutomationStore {
         next.schedule_error_count = 0;
         next.updated_at = now_ms;
         next.next_run_at = armed_next_run(&next, now_ms);
+        if next.enabled && next.next_run_at.is_none() {
+            return Err(StoreError::HasIssues(vec![Issue::schedule_in_past()]));
+        }
         let changed = db.execute(
             "UPDATE automation SET name = ?1, revision = ?2, approved_revision = ?2, enabled = ?3,
                 trigger_json = ?4, graph_json = ?5, layout_json = ?6, missed = ?7,

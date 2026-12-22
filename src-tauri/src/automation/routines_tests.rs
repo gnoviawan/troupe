@@ -129,7 +129,7 @@ fn a_persons_save_approves_and_arms_the_routine() {
     let host = host(FakeChats::delivering());
     let saved = host
         .service
-        .save_routine(&ana(), None, hourly(" Digest ", " Sum up my inbox. "), true)
+        .save_routine(&ana(), None, hourly(" Digest ", " Sum up my inbox. "), Some(true))
         .unwrap();
     assert_eq!(saved.project_id, "crew:ana");
     assert_eq!(saved.approved_revision, Some(saved.revision));
@@ -150,7 +150,7 @@ fn a_persons_save_approves_and_arms_the_routine() {
     draft.missed = Missed::Skip;
     let off = host
         .service
-        .save_routine(&ana(), change(&saved), draft, false)
+        .save_routine(&ana(), change(&saved), draft, Some(false))
         .unwrap();
     assert_eq!(off.revision, saved.revision + 1);
     assert_eq!((off.next_run_at, off.missed), (None, Missed::Skip));
@@ -160,24 +160,130 @@ fn a_persons_save_approves_and_arms_the_routine() {
 }
 
 #[test]
+fn an_edit_without_enabled_keeps_a_routine_on_or_off() {
+    let host = host(FakeChats::delivering());
+    let service = &host.service;
+    let edit = |routine: &Automation, enabled| {
+        service
+            .save_routine(&ana(), change(routine), hourly("Edited", "hi"), enabled)
+            .unwrap()
+    };
+    let new = service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), None)
+        .unwrap();
+    assert!(new.armed(), "a new routine is on");
+    let on = edit(&new, None);
+    assert!(on.armed());
+    assert_eq!(on.next_run_at, Some(HOUR));
+
+    // Pausing leaves the revision as it is, so the editor is not stale.
+    let paused = service.enable_routine(&on.id, false).unwrap();
+    assert_eq!(paused.revision, on.revision);
+    let kept = edit(&on, None);
+    assert_eq!((kept.enabled, kept.next_run_at), (false, None));
+    assert_eq!(host.store.get(&kept.id).unwrap().unwrap(), kept);
+
+    // A value that is sent wins, both ways.
+    let on = edit(&kept, Some(true));
+    assert!(on.armed());
+    assert!(!edit(&on, Some(false)).enabled);
+}
+
+#[test]
+fn a_pause_between_the_read_and_the_write_of_an_edit_is_kept() {
+    let host = host(FakeChats::delivering());
+    let mut read = host
+        .service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), None)
+        .unwrap();
+    let base = read.revision;
+    host.service.enable_routine(&read.id, false).unwrap();
+    // What the edit read before the pause still says on.
+    assert!(read.enabled);
+    read.revision += 1;
+    let saved = host
+        .store
+        .save_approved(&read, base, None, 1_000)
+        .unwrap();
+    assert_eq!((saved.enabled, saved.next_run_at), (false, None));
+    assert_eq!(host.store.get(&saved.id).unwrap().unwrap(), saved);
+}
+
+#[test]
+fn an_edit_without_enabled_does_not_turn_a_proposal_on() {
+    let host = host(FakeChats::delivering());
+    let proposed = host
+        .service
+        .create_routine(&ana(), hourly("Digest", "hi"))
+        .unwrap();
+    assert!(proposed.enabled, "stored on, but waiting for approval");
+    let saved = host
+        .service
+        .save_routine(&ana(), change(&proposed), hourly("Digest", "hello"), None)
+        .unwrap();
+    assert_eq!((saved.enabled, saved.next_run_at), (false, None));
+    assert_eq!(saved.approved_revision, Some(saved.revision));
+
+    let other = host
+        .service
+        .create_routine(&ana(), hourly("Report", "hi"))
+        .unwrap();
+    let on = host
+        .service
+        .save_routine(&ana(), change(&other), hourly("Report", "hi"), Some(true))
+        .unwrap();
+    assert!(on.armed());
+}
+
+#[test]
+fn a_past_time_is_refused_only_when_the_edited_routine_ends_up_on() {
+    let host = host(FakeChats::delivering());
+    let once = |at| RoutineDraft {
+        when: Schedule::At { at },
+        ..hourly("Digest", "hi")
+    };
+    let on = host
+        .service
+        .save_routine(&ana(), None, once(2 * HOUR), None)
+        .unwrap();
+    host.clock.set(HOUR);
+    in_the_past(
+        host.service
+            .save_routine(&ana(), change(&on), once(HOUR), None),
+    );
+    assert_eq!(host.store.get(&on.id).unwrap().unwrap(), on);
+
+    host.service.enable_routine(&on.id, false).unwrap();
+    let off = host
+        .service
+        .save_routine(&ana(), change(&on), once(HOUR), None)
+        .unwrap();
+    assert!(!off.enabled);
+    in_the_past(
+        host.service
+            .save_routine(&ana(), change(&off), once(HOUR), Some(true)),
+    );
+}
+
+#[test]
 fn a_save_refuses_a_stale_revision_another_member_and_bad_text() {
     let host = host(FakeChats::delivering());
     let saved = host
         .service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let stale = Some(RoutineRef {
         id: saved.id.clone(),
         base_revision: saved.revision + 1,
     });
     assert!(matches!(
-        host.service.save_routine(&ana(), stale, hourly("Digest", "hi"), true),
+        host.service.save_routine(&ana(), stale, hourly("Digest", "hi"), Some(true)),
         Err(ServiceError::RevisionConflict { current }) if current == saved.revision
     ));
     let ben = MemberId::parse("ben").unwrap();
     assert!(matches!(
         host.service
-            .save_routine(&ben, change(&saved), hourly("Digest", "hi"), true),
+            .save_routine(&ben, change(&saved), hourly("Digest", "hi"), Some(true)),
         Err(ServiceError::NotFound(_))
     ));
     let long_name = "n".repeat(MAX_ROUTINE_NAME_CHARS + 1);
@@ -191,7 +297,7 @@ fn a_save_refuses_a_stale_revision_another_member_and_bad_text() {
     ] {
         assert!(matches!(
             host.service
-                .save_routine(&ana(), None, hourly(name, message), true),
+                .save_routine(&ana(), None, hourly(name, message), Some(true)),
             Err(ServiceError::InvalidInput(_))
         ));
     }
@@ -201,7 +307,7 @@ fn a_save_refuses_a_stale_revision_another_member_and_bad_text() {
         timezone: "UTC".to_string(),
     };
     assert!(matches!(
-        host.service.save_routine(&ana(), None, broken, true),
+        host.service.save_routine(&ana(), None, broken, Some(true)),
         Err(ServiceError::HasIssues(_))
     ));
     assert_eq!(host.service.routines().unwrap(), vec![saved]);
@@ -212,12 +318,12 @@ fn a_member_has_a_limited_number_of_routines() {
     let host = host(FakeChats::delivering());
     for n in 0..MAX_ROUTINES_PER_MEMBER {
         host.service
-            .save_routine(&ana(), None, hourly(&format!("R{n}"), "hi"), false)
+            .save_routine(&ana(), None, hourly(&format!("R{n}"), "hi"), Some(false))
             .unwrap();
     }
     assert!(matches!(
         host.service
-            .save_routine(&ana(), None, hourly("One more", "hi"), false),
+            .save_routine(&ana(), None, hourly("One more", "hi"), Some(false)),
         Err(ServiceError::InvalidInput(_))
     ));
 }
@@ -268,7 +374,7 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     let host = host(FakeChats::delivering());
     let digest = host
         .service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let mut ids = Vec::new();
     for at in [2_000, 3_000, 4_000] {
@@ -296,7 +402,7 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     for name in ["One", "Two", "Three"] {
         let same = host
             .service
-            .save_routine(&ana(), None, hourly(name, "hi"), true)
+            .save_routine(&ana(), None, hourly(name, "hi"), Some(true))
             .unwrap();
         let run = host.service.run_routine_now(&same.id).unwrap();
         run_settled(&host.store, &run.run_id).await;
@@ -331,14 +437,14 @@ async fn letting_a_member_go_deletes_their_routines_and_cancels_the_run() {
     let ben = MemberId::parse("ben").unwrap();
     let running = host
         .service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     host.service
-        .save_routine(&ana(), None, hourly("Report", "hi"), true)
+        .save_routine(&ana(), None, hourly("Report", "hi"), Some(true))
         .unwrap();
     let kept = host
         .service
-        .save_routine(&ben, None, hourly("Digest", "hi"), true)
+        .save_routine(&ben, None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let run = host.service.run_routine_now(&running.id).unwrap();
 
@@ -355,7 +461,7 @@ fn one_routine_that_cannot_be_deleted_does_not_keep_the_rest() {
     for name in ["One", "Two", "Three"] {
         let saved = host
             .service
-            .save_routine(&ana(), None, hourly(name, "hi"), true)
+            .save_routine(&ana(), None, hourly(name, "hi"), Some(true))
             .unwrap();
         ids.push(saved.id);
     }
@@ -392,7 +498,7 @@ async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
             .approve_routine(&proposed.id, proposed.revision, true),
     );
     in_the_past(host.service.create_routine(&ana(), once(HOUR)));
-    in_the_past(host.service.save_routine(&ana(), None, once(HOUR), true));
+    in_the_past(host.service.save_routine(&ana(), None, once(HOUR), Some(true)));
     assert_eq!(host.service.routines().unwrap(), vec![proposed.clone()]);
 
     // Off, it can still be tried; it is never shown as armed.
@@ -408,7 +514,7 @@ async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
 
     let again = host
         .service
-        .save_routine(&ana(), change(&off), once(2 * HOUR), true)
+        .save_routine(&ana(), change(&off), once(2 * HOUR), Some(true))
         .unwrap();
     assert_eq!(again.next_run_at, Some(2 * HOUR));
     assert!(CrewRoutine::of(&again, None, HOUR).unwrap().armed);
@@ -419,7 +525,7 @@ async fn project_calls_do_not_find_a_routine() {
     let host = host(FakeChats::delivering());
     let service = &host.service;
     let saved = service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let run = service.run_routine_now(&saved.id).unwrap().run_id;
     run_settled(&host.store, &run).await;
@@ -468,7 +574,7 @@ async fn an_automation_that_does_more_than_its_message_is_no_routine_and_never_r
     let te = test_engine_with_chats(Some(chats.clone() as Arc<dyn MemberChats>));
     let service = AutomationService::new(te.engine.clone(), no_history());
     let saved = service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let mut more = saved.clone();
     more.revision += 1;
@@ -485,7 +591,7 @@ async fn an_automation_that_does_more_than_its_message_is_no_routine_and_never_r
     .unwrap();
     let more = te
         .store
-        .save_approved(&more, saved.revision, 1_000)
+        .save_approved(&more, saved.revision, Some(true), 1_000)
         .unwrap();
     assert_eq!(CrewRoutine::of(&more, None, 1_000), None);
     assert!(matches!(
@@ -511,7 +617,7 @@ async fn seeing_a_routine_clears_its_unseen_failures() {
     ))));
     let saved = host
         .service
-        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
     let run = host.service.run_routine_now(&saved.id).unwrap();
     run_settled(&host.store, &run.run_id).await;

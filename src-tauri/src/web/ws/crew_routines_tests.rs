@@ -107,8 +107,9 @@ async fn a_saved_routine_is_armed_edited_run_and_deleted() {
     assert_eq!(edited["routine"]["missed"], "skip");
     edit["baseRevision"] = json!(2);
     edit.as_object_mut().unwrap().remove("missed");
-    let edited = ok(env, "crew_routine_save", Some("save-5"), edit).await;
+    let edited = ok(env, "crew_routine_save", Some("save-5"), edit.clone()).await;
     assert_eq!(edited["routine"]["missed"], "skip");
+    assert_eq!(edited["routine"]["armed"], true);
 
     let off = ok(
         env,
@@ -119,6 +120,12 @@ async fn a_saved_routine_is_armed_edited_run_and_deleted() {
     .await;
     assert_eq!(off["routine"]["enabled"], false);
     assert_eq!(off["routine"]["upcoming"], json!([]));
+
+    // An edit from a dialog opened before the pause does not undo it.
+    edit["baseRevision"] = json!(3);
+    let edited = ok(env, "crew_routine_save", Some("save-6"), edit).await;
+    assert_eq!(edited["routine"]["revision"], 4);
+    assert_eq!(edited["routine"]["enabled"], false);
 
     // A resent run_now answers the first run and starts no other.
     let ran = ok(

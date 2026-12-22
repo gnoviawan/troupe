@@ -6,8 +6,8 @@ use serde::Serialize;
 
 use super::model::{
     Automation, AutomationChanged, AutomationId, Edge, EdgeSource, Graph, Isolation, Issue,
-    IssueCode, LastRun, Node, NodeId, NodeSpec, Port, Run, RunId, RunStatus, RunTrigger, Schedule,
-    Template, Trigger,
+    LastRun, Node, NodeId, NodeSpec, Port, Run, RunId, RunStatus, RunTrigger, Schedule, Template,
+    Trigger,
 };
 use super::policy::trigger_summary;
 use super::schedule;
@@ -228,11 +228,7 @@ fn is_routine(automation: &Automation) -> bool {
 /// routine whose time passed would look on and never run.
 fn has_a_slot(when: &Schedule, now_ms: i64) -> ServiceResult<()> {
     match schedule::compute_next_run(when, now_ms) {
-        Ok(None) => Err(ServiceError::HasIssues(vec![Issue {
-            node_id: None,
-            code: IssueCode::ScheduleInPast,
-            message: "the time of this routine has passed; pick a new time".to_string(),
-        }])),
+        Ok(None) => Err(ServiceError::HasIssues(vec![Issue::schedule_in_past()])),
         // The validator reports a schedule that cannot be read.
         Ok(Some(_)) | Err(_) => Ok(()),
     }
@@ -323,16 +319,17 @@ impl AutomationService {
     }
 
     /// Makes or changes a routine the way a person's save does: the saved
-    /// revision is approved.
+    /// revision is approved. Without `enabled` a new routine is on, and a
+    /// changed one stays on or off as it is stored; a proposal stays off.
     pub fn save_routine(
         &self,
         member: &MemberId,
         change: Option<RoutineRef>,
         draft: RoutineDraft,
-        enabled: bool,
+        enabled: Option<bool>,
     ) -> ServiceResult<Automation> {
         let Some(RoutineRef { id, base_revision }) = change else {
-            return self.insert_routine(member, draft, Some(enabled));
+            return self.insert_routine(member, draft, Some(enabled.unwrap_or(true)));
         };
         let mut next = self.routine(&id)?;
         if next.project_id != Scope::member_key(member) {
@@ -344,12 +341,14 @@ impl AutomationService {
             });
         }
         next.revision = base_revision + 1;
-        next.enabled = enabled;
-        self.fill_routine(&mut next, checked(draft)?, enabled)?;
-        let saved =
-            self.engine()
-                .store()
-                .save_approved(&next, base_revision, self.engine().now_ms())?;
+        // The store knows whether it ends up on, and then needs a slot ahead.
+        self.fill_routine(&mut next, checked(draft)?, false)?;
+        let saved = self.engine().store().save_approved(
+            &next,
+            base_revision,
+            enabled,
+            self.engine().now_ms(),
+        )?;
         log::info!(
             "[Automation] routine {id} saved at revision {}",
             saved.revision
@@ -442,7 +441,7 @@ impl AutomationService {
         revision: u64,
         enabled: bool,
     ) -> ServiceResult<Automation> {
-        let mut next = self.routine(id)?;
+        let next = self.routine(id)?;
         if next.revision != revision {
             return Err(ServiceError::RevisionConflict {
                 current: next.revision,
@@ -452,14 +451,12 @@ impl AutomationService {
         if !issues.is_empty() {
             return Err(ServiceError::HasIssues(issues));
         }
-        if let Some(when) = next.schedule().filter(|_| enabled) {
-            has_a_slot(when, self.engine().now_ms())?;
-        }
-        next.enabled = enabled;
-        let saved = self
-            .engine()
-            .store()
-            .save_approved(&next, revision, self.engine().now_ms())?;
+        let saved = self.engine().store().save_approved(
+            &next,
+            revision,
+            Some(enabled),
+            self.engine().now_ms(),
+        )?;
         log::info!(
             "[Automation] routine {id} approved at revision {revision} (enabled: {enabled})"
         );

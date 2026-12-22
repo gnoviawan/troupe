@@ -307,8 +307,7 @@ fn save(
         when: asked.when,
         missed,
     };
-    let enabled = asked.enabled.unwrap_or(true);
-    let saved = match service.save_routine(&member, change, draft, enabled) {
+    let saved = match service.save_routine(&member, change, draft, asked.enabled) {
         Ok(saved) => saved,
         Err(error) => return Ok(Err(error)),
     };

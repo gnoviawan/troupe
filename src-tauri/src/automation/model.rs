@@ -629,6 +629,17 @@ pub struct Issue {
     pub message: String,
 }
 
+impl Issue {
+    /// A routine that would be on with no slot ahead.
+    pub(crate) fn schedule_in_past() -> Self {
+        Self {
+            node_id: None,
+            code: IssueCode::ScheduleInPast,
+            message: "the time of this routine has passed; pick a new time".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueCode {
