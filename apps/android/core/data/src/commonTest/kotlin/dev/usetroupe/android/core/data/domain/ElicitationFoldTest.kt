@@ -64,7 +64,7 @@ class ElicitationFoldTest : PlatformTest() {
     }
 
     @Test
-    fun `field titles, the other answer and every kind reach the card`() {
+    fun `field titles and the other answer and every kind reach the card`() {
         val asked = elicitation(
             "elicit-kinds",
             """"mode":"form","message":"Tune the run","allowOther":true,"fields":[""" +
