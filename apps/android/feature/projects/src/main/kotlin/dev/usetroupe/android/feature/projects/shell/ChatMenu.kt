@@ -48,7 +48,7 @@ import dev.usetroupe.android.core.design.troupeShadow
  * - Rename: `rename_session` (`src-tauri/src/web/ws/dispatch.rs:102`).
  * - Open terminal here: the terminal socket's `spawn {projectId, cols, rows, cwd}`
  *   (`crates/troupe-protocol/src/terminal.rs:20`) in the chat's folder.
- * - Open files: the Files tab over the `/fs/*` routes (`src-tauri/src/web/router/mod.rs:210-219`).
+ * - Open files: the Files tab over the `/fs/` routes (`src-tauri/src/web/router/mod.rs:210-219`).
  * - Reload chat: closes the chat's subscription and loads it again (`ChatViewModel.reload`). It does
  *   not restart the agent: the PWA's "Reload agent" sends `kill_agent`, which this client lacks.
  * - Copy chat ID: the chat id, as the PWA's "Copy chat ID" (`rail-chat-menu.tsx:197-202`); there is
