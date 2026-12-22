@@ -164,6 +164,28 @@ describe('parseBatch', () => {
     })
   })
 
+  test('accepts only a closed source for mcp_installed, never a server name', () => {
+    const install = (source: string) =>
+      parseBatch(body(ping({ event: 'mcp_installed', properties: { source } })), NOW)
+    expect(install('registry').ok).toBe(true)
+    expect(install('custom').ok).toBe(true)
+    expect(install('io.github.someone/tool')).toEqual({
+      ok: false,
+      reason: 'invalid_property',
+      index: 0
+    })
+  })
+
+  test('accepts a heartbeat agent list only when every item is a listed agent', () => {
+    const heartbeat = (agents_used: string) =>
+      parseBatch(body(ping({ event: 'heartbeat', properties: { agents_used } })), NOW)
+    expect(heartbeat('claude-acp,codex-acp,custom').ok).toBe(true)
+    expect(heartbeat('').ok).toBe(true)
+    for (const agents of ['claude-acp,/usr/bin/foo', 'claude-acp,,custom', 'free text']) {
+      expect(heartbeat(agents)).toEqual({ ok: false, reason: 'invalid_property', index: 0 })
+    }
+  })
+
   test('checks boolean, integer and number values by type', () => {
     const catalog = parseCatalog({
       daily_ping: { flag: 'boolean', count: 'integer', ratio: 'number' }
@@ -376,6 +398,17 @@ describe('parseCatalog', () => {
     expect(catalog.get('app_started')?.get('startup_ms')).toBe('integer')
     expect(catalog.get('app_started')?.get('version')).toBe('semver')
     expect(catalog.get('app_started')?.get('os')).toEqual(['linux'])
+  })
+
+  test('reads a list type and rejects an empty or malformed one', () => {
+    const catalog = parseCatalog({ heartbeat: { agents_used: { list: ['gemini'] } } })
+    expect(catalog.get('heartbeat')?.get('agents_used')).toEqual({ list: ['gemini'] })
+    expect(() => parseCatalog({ heartbeat: { agents_used: { list: [] } } })).toThrow(
+      'catalog: heartbeat.agents_used has an invalid type'
+    )
+    expect(() => parseCatalog({ heartbeat: { agents_used: { list: ['a'], extra: 1 } } })).toThrow(
+      'catalog: heartbeat.agents_used has an invalid type'
+    )
   })
 
   test('throws on an unknown type so a bad regenerated catalog fails at load', () => {

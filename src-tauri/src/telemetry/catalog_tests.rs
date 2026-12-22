@@ -5,9 +5,9 @@ use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
 
 use super::catalog::{
-    catalog_json, event_docs_json, AgentFailure, AgentFailureClass, AgentKind, AgentStage, Arch,
-    Channel, DailyPing, ExceptionReport, Os, Surface, TelemetryEvent, Tier, UpdateStage, Version,
-    WriterFailure, CATALOG,
+    catalog_json, event_docs_json, join_within, AgentFailure, AgentFailureClass, AgentKind,
+    AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource, Os,
+    Surface, TelemetryEvent, Tier, UpdateStage, Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -54,8 +54,23 @@ fn the_blessed_event_docs_match_the_event_enum() {
 
 #[test]
 fn the_event_docs_name_each_tier_and_when_it_is_sent() {
+    let docs = event_docs_json();
+    let only = |names: &[&str]| -> Value {
+        names
+            .iter()
+            .map(|name| ((*name).to_string(), docs[*name].clone()))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
     assert_eq!(
-        event_docs_json(),
+        only(&[
+            "daily_ping",
+            "telemetry_opted_out",
+            "$exception",
+            "agent_failed",
+            "writer_unhealthy",
+            "update_failed",
+        ]),
         json!({
             "daily_ping": { "tier": "Anonymous ping", "sent_when": "Once per day (UTC)" },
             "telemetry_opted_out": {
@@ -120,13 +135,34 @@ fn samples() -> Vec<TelemetryEvent> {
             stage: UpdateStage::Check,
             surface: Surface::Server,
         },
+        TelemetryEvent::AppStarted { startup_ms: 420 },
+        TelemetryEvent::InstallFirstSeen {
+            first_version: Version::current(),
+        },
+        TelemetryEvent::FirstChat,
+        TelemetryEvent::FirstTurn,
+        TelemetryEvent::ActiveDay,
+        TelemetryEvent::ChatStarted {
+            agent: AgentKind::ClaudeAcp,
+        },
+        TelemetryEvent::McpInstalled {
+            source: McpSource::Registry,
+        },
+        TelemetryEvent::AutomationRun,
+        TelemetryEvent::DevicePaired,
+        TelemetryEvent::ConnectLinked,
+        TelemetryEvent::CrewMemberHired,
+        TelemetryEvent::Heartbeat(Heartbeat {
+            idle_rss_mb: Some(120),
+            ..Heartbeat::default()
+        }),
     ]
 }
 
 #[test]
 fn the_error_events_are_error_reports_keyed_by_the_install_id() {
     let install_id = InstallId::mint();
-    for event in samples().into_iter().skip(2) {
+    for event in samples().into_iter().skip(2).take(4) {
         assert_eq!(event.tier(), Tier::Errors, "{}", event.name());
         assert!(
             !event.spec().milestone,
@@ -279,4 +315,98 @@ fn usage_events_are_keyed_by_the_install_id() {
     let install_id = InstallId::mint();
     let queued = Queued::new(TelemetryEvent::TelemetryOptedOut, install_id, Utc::now());
     assert_eq!(queued.distinct_id, install_id.to_wire());
+}
+
+#[test]
+fn every_event_but_the_ping_and_the_error_events_is_a_usage_event() {
+    for spec in CATALOG {
+        let expected = match spec.name {
+            "daily_ping" => Tier::Anonymous,
+            "$exception" | "agent_failed" | "writer_unhealthy" | "update_failed" => Tier::Errors,
+            _ => Tier::Usage,
+        };
+        assert_eq!(spec.tier, expected, "{}", spec.name);
+    }
+}
+
+#[test]
+fn a_chat_names_a_listed_registry_agent_and_nothing_else() {
+    let named = |config_id: Option<&str>| {
+        TelemetryEvent::ChatStarted {
+            agent: AgentKind::of_config_id(config_id),
+        }
+        .properties()["agent"]
+            .clone()
+    };
+    assert_eq!(named(Some("acp-registry:claude-acp")), "claude-acp");
+    assert_eq!(named(Some("acp-registry:not-listed")), "registry_other");
+    assert_eq!(named(Some("/home/me/bin/agent --flag")), "custom");
+    assert_eq!(named(None), "custom");
+}
+
+#[test]
+fn the_chat_and_heartbeat_agent_list_is_the_one_closed_list() {
+    let listed = catalog_json()["chat_started"]["agent"].clone();
+    assert_eq!(listed, json!(AgentKind::VALUES));
+    assert!(AgentKind::VALUES.contains(&"custom"));
+}
+
+#[test]
+fn an_mcp_install_names_only_its_source_never_the_server() {
+    assert_eq!(
+        catalog_json()["mcp_installed"]["source"],
+        json!(["registry", "custom"])
+    );
+    let source = |from_registry| {
+        TelemetryEvent::McpInstalled {
+            source: McpSource::of_install(from_registry),
+        }
+        .properties()
+    };
+    assert_eq!(Value::Object(source(true)), json!({ "source": "registry" }));
+    assert_eq!(Value::Object(source(false)), json!({ "source": "custom" }));
+}
+
+#[test]
+fn the_agent_list_stays_within_the_worker_string_cap() {
+    let every: AgentSet = AgentKind::VALUES
+        .iter()
+        .filter_map(|wire| AgentKind::from_wire(wire))
+        .collect();
+    let wire = every.to_wire();
+    assert!(wire.len() <= WIRE_STRING_MAX, "{} chars", wire.len());
+    assert!(wire.split(',').all(|id| AgentKind::VALUES.contains(&id)));
+}
+
+#[test]
+fn a_long_agent_list_drops_whole_entries_from_the_end() {
+    let ids = ["amp-acp", "antigravity-acp", "auggie"];
+    assert_eq!(join_within(ids.into_iter(), 30), "amp-acp,antigravity-acp,auggie");
+    assert_eq!(join_within(ids.into_iter(), 29), "amp-acp,antigravity-acp");
+    assert_eq!(join_within(ids.into_iter(), 22), "amp-acp");
+    assert_eq!(join_within(ids.into_iter(), 6), "");
+}
+
+#[test]
+fn the_heartbeat_joins_agents_and_omits_an_unknown_rss() {
+    let agents: AgentSet = [AgentKind::CodexAcp, AgentKind::Custom, AgentKind::ClaudeAcp]
+        .into_iter()
+        .collect();
+    let props = TelemetryEvent::Heartbeat(Heartbeat {
+        terminals: 2,
+        subagents: 1,
+        chats: 3,
+        agents,
+        idle_rss_mb: None,
+    })
+    .properties();
+    assert_eq!(
+        Value::Object(props),
+        json!({
+            "terminals_7d": 2,
+            "subagents_7d": 1,
+            "chats_7d": 3,
+            "agents_used": "claude-acp,codex-acp,custom",
+        })
+    );
 }

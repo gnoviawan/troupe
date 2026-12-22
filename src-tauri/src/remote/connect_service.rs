@@ -498,6 +498,7 @@ pub async fn link_host(
     rename_host_identity(state_dir, &display_name);
     notify_config_changed(state_dir);
     log::info!("Computer linked to Troupe Connect");
+    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::ConnectLinked);
     Ok(current_status(state_dir))
 }
 

@@ -323,6 +323,7 @@ impl Engine {
         );
         self.notify(&automation.project_id, Some(&automation.id));
         self.spawn_execute(run.clone(), automation.project_id.clone(), cancel);
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::AutomationRun);
         Ok(run)
     }
 
