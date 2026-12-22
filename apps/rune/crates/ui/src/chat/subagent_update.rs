@@ -195,9 +195,10 @@ fn row_view<S: 'static>(ctx: &Ctx<S>, state: &S, key: &str, item: &UpdateItem, r
         .role("button")
         .label(format!("{}, {word}", item.title))
         .focusable(true)
+        .press_on_return()
         .press(c.foreground.alpha(ROW_PRESS));
     if let Some(words) = body(&item.kind) {
-        update = update.append_control_description(words.to_owned());
+        update = update.append_control_description(words);
     }
     let (session, runs, phone) = (ctx.session.clone(), runs.to_vec(), ctx.phone);
     let update = update.on_press(move |s: &mut S, tx: &mut Tx| {

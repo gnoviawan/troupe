@@ -44,7 +44,8 @@ fn an_update_row_opens_a_run_the_tray_dropped_and_takes_focus_back() {
     let (mut rt, row) = later_turn((1280.0, 800.0));
     assert!(!present(&rt, "agents-tray-chat-1-toggle"), "the tray lists no settled run of an older turn");
     for how in ["back", "escape", "back-to-chat"] {
-        tap(&mut rt, &row);
+        // The first time by hand; then the row has focus back, and Return opens it.
+        if how == "back" { tap(&mut rt, &row) } else { key(&mut rt, Key::Enter) }
         settle(&mut rt);
         assert_eq!(panel_open(&rt).as_deref(), Some(FIRST), "{how}");
         assert!(present(&rt, "subagent-surface-chat-1"), "{how}: the detail shows");

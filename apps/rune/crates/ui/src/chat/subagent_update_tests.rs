@@ -211,7 +211,7 @@ fn wake_chat_holding_runs() -> Runtime<S> {
     rt.update_if(|s, _| {
         let run = |id: &str| serde_json::from_value(json!({ "toolCallId": format!("termul-subagent:{id}"), "status": "completed", "seq": 1.0, "timestamp": 1.0, "subagent": { "id": id, "title": id, "activity": "idle" } })).unwrap();
         s.acp.tool_calls.insert("c1".into(), vec![run("r1"), run("r3")]);
-        s.acp.pending_questions.insert("q-1".into(), serde_json::from_value(json!({ "questionId": "q-1", "sessionId": "c1", "question": "Which name?", "options": ["Alpha", "Beta"] })).unwrap());
+        s.acp.pending_questions.insert("q-1".into(), serde_json::from_value(json!({ "questionId": "q-1", "agentId": "a", "sessionId": "c1", "question": "Which name?", "options": ["Alpha", "Beta"] })).unwrap());
         true
     });
     settle(&mut rt);
@@ -231,9 +231,11 @@ fn a_row_the_chat_holds_the_run_of_is_a_button_that_opens_it() {
         tx.focus("subagent-update-wake-0-open", true);
         true
     });
-    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    rt.frame(0.1);
+    assert!(element(&rt, "subagent-update-wake-0-open").focused, "it takes focus");
+    rt.key(rune::KeyEvent { key: rune::Key::Text(" ".into()), mods: rune::Mods::default() });
     settle(&mut rt);
-    assert_eq!(rt.state.reader.subagent_panel("c1"), Some("termul-subagent:r1"), "Enter opens it");
+    assert_eq!(rt.state.reader.subagent_panel("c1"), Some("termul-subagent:r1"), "Space opens it");
     assert_eq!(rt.state.reader.subagent_siblings("c1"), ["termul-subagent:r1", "termul-subagent:r3"], "Next walks the event's runs");
     assert_eq!(rt.state.reader.subagent_opener("c1"), Some("subagent-update-wake-0-open"));
 }
