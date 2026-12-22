@@ -80,6 +80,12 @@ impl SessionPersistence {
         self.read_through::<CachedControls>(session_id).await
     }
 
+    /// The session's latest controls; `None` when it has none or they
+    /// cannot be read.
+    pub async fn session_controls(self: &Arc<Self>, session_id: &str) -> Option<SessionControls> {
+        self.last_controls_async(session_id).await.ok()?
+    }
+
     /// The mode the session runs in now, from its newest controls record.
     pub async fn current_mode_id(self: &Arc<Self>, session_id: &str) -> Option<String> {
         let controls = self.last_controls_async(session_id).await.ok()??;

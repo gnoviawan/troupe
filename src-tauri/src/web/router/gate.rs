@@ -12,6 +12,7 @@ use axum::{
 };
 
 use crate::canvas::bundle_path::{is_bundle_path, redact_canvas_path};
+use crate::web::auth::approving_off::ApprovingOff;
 use crate::web::auth::{BearerVerified, WebAuth};
 use crate::web::capabilities;
 use crate::web::host_policy;
@@ -161,6 +162,23 @@ fn client_hint(headers: &axum::http::HeaderMap) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// Whether the request also proves it comes from the host itself: directly
+/// from loopback, not over shared-live, with the host-local credential.
+fn host_local_request(
+    auth: &WebAuth,
+    flags: capabilities::WriteFlags,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    peer.ip().is_loopback()
+        && !flags.shared_live_writes_denied
+        && !capabilities::names_a_proxy(headers)
+        && headers
+            .get(troupe_protocol::HOST_LOCAL_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|presented| auth.accepts_host_local(presented))
+}
+
 /// Axum middleware enforcing the web auth gate on gated API routes. The 401
 /// body mirrors the `IpcBody` failure shape (`{success, error, code}`) the
 /// renderer's REST helpers parse; the token is never logged or echoed.
@@ -264,6 +282,9 @@ async fn web_auth_gate_with_policy(
                         && (device.access == crate::web::auth::registry::Access::ViewOnly || !capabilities::write_decision_with_policy(peer, flags, host_policy::current(), false).is_allowed()) {
                         log::warn!("Signed HTTP session write refused: peer={peer} route={}", redact_canvas_path(request.uri().path()));
                         return (StatusCode::FORBIDDEN, Json(serde_json::json!({"success":false,"code":"READ_ONLY","error":"Read only"}))).into_response();
+                    }
+                    if !device.may_approve() && !host_local_request(&auth, flags, peer, request.headers()) {
+                        request.extensions_mut().insert(ApprovingOff);
                     }
                     request.extensions_mut().insert(BearerVerified);
                     request.extensions_mut().insert(crate::web::auth::principal::DevicePrincipal::Device {

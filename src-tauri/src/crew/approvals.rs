@@ -229,6 +229,25 @@ pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardC
     context.many_recipients
 }
 
+/// Whether `member` would ask less than `stored`, or than a new member that
+/// always asks: approvals set to allow everything, a mode that asks less, or
+/// one more app whose tools already run without asking.
+pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
+    let reach = |member: &CrewMember| {
+        crate::acp::approval_reach::setup_reach(member.brain.mode.as_deref(), &member.brain.config_options)
+    };
+    let allows_all = member.approvals == SubagentApprovals::AllowAll;
+    if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
+        return true;
+    }
+    if reach(member) > stored.map_or(crate::acp::approval_reach::ASKS, reach) {
+        return true;
+    }
+    let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
+    skips_asking
+        && member.mcp_servers.iter().any(|app| stored.is_none_or(|stored| !stored.mcp_servers.contains(app)))
+}
+
 impl CrewStore {
     /// The member the first of `chats` that is a member's chat belongs to.
     #[must_use]

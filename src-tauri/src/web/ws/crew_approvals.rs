@@ -37,6 +37,11 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         let Some(rule_id) = parsed.rule_id.as_deref() else { return invalid(id, "ruleId is required"); };
         let enabled = if request == "crew_rule_set_enabled" {
             let Some(enabled) = parsed.enabled else { return invalid(id, "enabled is required"); };
+            if enabled {
+                if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
+                    return reply;
+                }
+            }
             Some(enabled)
         } else { None };
         return match store.change_rule(rule_id, enabled) {
