@@ -41,11 +41,11 @@ static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
     path_regex(r#"(?i)(?:/(?:Users|home)/[^/\s"'<>:]|/root\b|[A-Z]:\\Users\\[^\\\s"'<>:])"#)
 });
 
-/// The second form is a sibling whose name extends the root's, as `proj copy`
-/// extends `proj`.
+/// Also takes a sibling whose name extends the root's, as `proj copy`
+/// or `proj@2` extends `proj`.
 static ROOT_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
     path_regex(&format!(
-        r"(<home>|<project>)(?:[/\\]|[ '(,)\[\]]{PATH_REST}(?:[/\\]|\.\w))"
+        r"(<home>|<project>){PATH_REST}(?:[/\\]|\.\w)"
     ))
 });
 

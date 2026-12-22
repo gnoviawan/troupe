@@ -163,11 +163,13 @@ fn without_quoted_input(message: &str) -> &str {
 /// quoted span and every JSON blob is masked. The words around them stay:
 /// "called `Result::unwrap()` on an `Err` value: \"<redacted>\"".
 fn redact_quoted(message: &str) -> String {
-    let message = first_bytes(message, MAX_SCANNED_BYTES);
+    let whole = message;
+    let message = first_bytes(whole, MAX_SCANNED_BYTES);
+    let cut = message.len() < whole.len();
     let mut out = String::with_capacity(message.len());
     let mut i = 0;
     while let Some(c) = message[i..].chars().next() {
-        match quoted_span(message, i) {
+        match quoted_span(message, i, cut) {
             Some((end, masked)) => {
                 out.push_str(&masked);
                 i = end;
@@ -190,7 +192,8 @@ fn first_bytes(text: &str, max: usize) -> &str {
 }
 
 /// The end of the quoted span that opens at `start`, and its masked form.
-fn quoted_span(message: &str, start: usize) -> Option<(usize, String)> {
+/// In a `cut` message an open `'` may have lost its closing quote to the cap.
+fn quoted_span(message: &str, start: usize, cut: bool) -> Option<(usize, String)> {
     let rest = &message[start..];
     let before = message[..start].chars().next_back();
     let after_alnum = |len: usize| rest[len..].chars().next().is_some_and(char::is_alphanumeric);
@@ -211,7 +214,8 @@ fn quoted_span(message: &str, start: usize) -> Option<(usize, String)> {
                 .match_indices('\'')
                 .skip(1)
                 .map(|(index, _)| index + 1)
-                .find(|&len| !after_alnum(len))?;
+                .find(|&len| !after_alnum(len))
+                .or(cut.then_some(rest.len()))?;
             Some((start + len, format!("'{REDACTED}'")))
         }
         '`' if message[..start].trim_end().ends_with(':') => {

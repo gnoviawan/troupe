@@ -152,6 +152,8 @@ fn a_sibling_whose_name_extends_a_known_root_is_masked_whole() {
         (&plain, "open /srv/proj copy/Acme.rs", "open <project>"),
         (&plain, "open /srv/proj (old)/Acme.rs: denied", "open <project>: denied"),
         (&plain, "open /srv/proj Acme notes.docx", "open <project>"),
+        (&plain, "open /srv/proj@2/Acme.rs", "open <project>"),
+        (&plain, "open /srv/proj+wip/Acme.rs: denied", "open <project>: denied"),
         (&plain, "open /home/al (2)/Acme/x.rs", "open <home>"),
         (&plain, "cwd /srv/proj is gone", "cwd <project> is gone"),
         (&plain, "open '/srv/proj' (os error 2)", "open '<project>' (os error 2)"),

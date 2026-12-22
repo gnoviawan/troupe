@@ -336,8 +336,15 @@ fn a_huge_message_of_unclosed_brackets_is_masked_quickly() {
 
 #[test]
 fn a_quote_cut_off_by_the_scan_cap_is_still_masked() {
-    let message = format!("chat \"{}", "\u{65E5}".repeat(5_000));
-    assert_eq!(panic_value(&message), "chat \"<redacted>\"");
+    let text = "\u{65E5}".repeat(5_000);
+    assert_eq!(
+        panic_value(&format!("chat \"{text}\" gone")),
+        "chat \"<redacted>\""
+    );
+    assert_eq!(
+        panic_value(&format!("can't read '{text}' given")),
+        "can't read '<redacted>'"
+    );
 }
 
 #[test]
