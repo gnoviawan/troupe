@@ -169,7 +169,7 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
         .json::<ConsentChange>()
         .ipc::<TelemetryView>()
-        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one. Turning usage off sends one final `telemetry_opted_out` event."),
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one and deletes unsent events that carry the old one. Turning usage off sends one final `telemetry_opted_out` event."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")
