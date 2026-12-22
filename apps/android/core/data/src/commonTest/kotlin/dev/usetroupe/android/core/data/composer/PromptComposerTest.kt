@@ -76,6 +76,14 @@ class PromptComposerTest {
     }
 
     @Test
+    fun `a folder mention reads as its bare path on the wire and links nothing`() {
+        val routes = FileMention("src/routes/", "/w/app/src/routes/")
+        val prompt = composePrompt(PromptDraft("tidy @src/routes/ and @src/login.ts", mentions = listOf(routes, login)))!!
+        assertEquals(ContentBlock.Text("tidy src/routes/ and (src/login.ts)"), prompt.blocks!!.wire.first())
+        assertEquals(listOf("file:///w/app/src/login.ts"), prompt.blocks!!.wire.filterIsInstance<ContentBlock.ResourceLink>().map { it.uri })
+    }
+
+    @Test
     fun `resource links to one uri are deduped across mentions`() {
         val twin = FileMention("./src/login.ts", login.absPath)
         val prompt = composePrompt(PromptDraft("@src/login.ts @./src/login.ts", mentions = listOf(login, twin)))!!

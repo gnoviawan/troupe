@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import android.util.Log
 import dev.usetroupe.android.core.data.composer.fileMentions
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.mentionDebounceMs
@@ -28,6 +29,9 @@ import kotlinx.coroutines.flow.transformLatest
  */
 internal data class AssistTarget(val workspace: HostWorkspace?, val searchRoot: String?, val skillsRoot: String?)
 
+/** The `/skills` answer for a target: the skills, or why the read failed (shown in the `/` menu). */
+internal data class SkillsLoad(val skills: List<AgentSkill> = emptyList(), val error: String? = null)
+
 /**
  * The host data behind a composer's menus, shared by the chat and New chat: the installed skills,
  * read once per target, and the file search for the draft's `@` query, debounced, with a newer
@@ -35,16 +39,20 @@ internal data class AssistTarget(val workspace: HostWorkspace?, val searchRoot: 
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ComposerAssistSource(scope: CoroutineScope, target: Flow<AssistTarget>, draft: Flow<ComposerDraft>) {
-    val skills: StateFlow<List<AgentSkill>> = target
+    val skills: StateFlow<SkillsLoad> = target
         .map { it.workspace to it.skillsRoot }
         .distinctUntilChanged()
         .mapLatest { (ws, root) ->
             when (val result = ws?.files?.skills(root)) {
-                is WorkspaceResult.Ok -> result.value
-                else -> emptyList()
+                is WorkspaceResult.Ok -> SkillsLoad(result.value)
+                is WorkspaceResult.Failed -> {
+                    Log.w("TroupeConn", "composer skills read failed: root=$root ${result.message}")
+                    SkillsLoad(error = result.message)
+                }
+                null -> SkillsLoad()
             }
         }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), SkillsLoad())
 
     private val query: Flow<String?> = draft
         .map { d -> d.caret?.let { findMentionTrigger(d.text, it) }?.query }

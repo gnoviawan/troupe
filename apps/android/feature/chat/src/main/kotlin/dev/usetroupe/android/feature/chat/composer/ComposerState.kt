@@ -363,7 +363,7 @@ data class ComposerUiState(
     val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
 
     /** The `@` or `/` menu open above the composer, if any. */
-    val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft) else null
+    val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
 
     companion object {
         const val PLACEHOLDER = "Ask anything…"

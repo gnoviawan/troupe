@@ -12,10 +12,11 @@ import dev.usetroupe.android.core.model.AvailableCommand
 data class MentionTrigger(val start: Int, val end: Int, val query: String)
 
 /**
- * The `/` word at the very start of the draft while the caret is in it. Commands only run as the
- * first word of a prompt, so a `/` later in the text is just text.
+ * The `/` word the caret sits in (`slash-menu-model.ts` `findSlashTrigger`): a `/` at the start or
+ * after whitespace, then non-space characters up to the caret. [filter] is the text after the `/`.
+ * A `/` inside a word (a path like `src/app`) opens nothing.
  */
-data class SlashTrigger(val end: Int, val filter: String)
+data class SlashTrigger(val start: Int, val end: Int, val filter: String)
 
 /** A text edit's result: the new text and where the caret goes. */
 data class TextEdit(val text: String, val caret: Int)
@@ -33,10 +34,11 @@ fun findMentionTrigger(text: String, caret: Int): MentionTrigger? {
 }
 
 fun findSlashTrigger(text: String, caret: Int): SlashTrigger? {
-    if (!text.startsWith("/") || caret <= 0) return null
-    val end = text.indexOfFirst { it.isWhitespace() }.let { if (it < 0) text.length else it }
-    if (caret > end) return null
-    return SlashTrigger(end, text.substring(1, caret))
+    if (caret <= 0 || caret > text.length || text[caret - 1].isWhitespace()) return null
+    var start = caret - 1
+    while (start > 0 && !text[start - 1].isWhitespace()) start--
+    if (text[start] != '/') return null
+    return SlashTrigger(start, caret, text.substring(start + 1, caret))
 }
 
 /** Replaces the `@word` with `@[display] ` and puts the caret after the space. */
@@ -47,12 +49,17 @@ fun applyMention(text: String, trigger: MentionTrigger, display: String): TextEd
 }
 
 /**
- * Puts `/[name] ` first in the draft (`slash-menu-model.ts` `applyCommandToInput`): it replaces a
- * leading `/word`, or goes before the text when there is none, so a pick from the sheet works on
- * any draft. The caret goes after the space.
+ * Writes `/[name] ` for a pick (`slash-menu-model.ts` `applyCommandToInput`). From the `/` menu it
+ * replaces the [trigger] word where it is; from the sheet ([trigger] null) it replaces a leading
+ * `/word` or goes before the text, since a command only runs as the first word. The caret goes
+ * after the space.
  */
-fun applySlash(text: String, name: String): TextEdit {
+fun applySlash(text: String, name: String, trigger: SlashTrigger? = null): TextEdit {
     val insert = "/$name "
+    if (trigger != null) {
+        val rest = text.substring(trigger.end).let { if (it.startsWith(" ")) it.substring(1) else it }
+        return TextEdit(text.substring(0, trigger.start) + insert + rest, trigger.start + insert.length)
+    }
     val rest = if (text.startsWith("/")) {
         val end = text.indexOfFirst { it.isWhitespace() }.let { if (it < 0) text.length else it }
         text.substring(end).trimStart(' ')
@@ -60,6 +67,12 @@ fun applySlash(text: String, name: String): TextEdit {
         text
     }
     return TextEdit(insert + rest, insert.length)
+}
+
+/** Removes the [trigger] word, as a pick that writes no text does (a Model or Mode row). */
+fun clearSlash(text: String, trigger: SlashTrigger): TextEdit {
+    val rest = text.substring(trigger.end).removePrefix(" ")
+    return TextEdit(text.substring(0, trigger.start) + rest, trigger.start)
 }
 
 /** One row of the `/` menu and of the sheet's Commands list. */
@@ -75,22 +88,22 @@ sealed interface SlashItem {
 }
 
 /**
- * The `/` menu rows for [filter]: the agent's commands, then the skills (mockup `c-attach`). A
- * command that repeats an installed skill, by name or as `skill:<name>`, is left out so the skill
- * is listed once (`slash-menu-model.ts` `buildSlashSections`). The filter matches name or
+ * The `/` menu rows for [filter]: the skills, then the agent's commands (`slash-menu-model.ts`
+ * `buildSlashSections`). A command that repeats an installed skill, by name or as
+ * `skill:<name>`, is left out so the skill is listed once. The filter matches name or
  * description, case-insensitive.
  */
 fun slashItems(commands: List<AvailableCommand>, skills: List<AgentSkill>, filter: String): List<SlashItem> {
     val skillNames = skills.map { it.name.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-    val commandRows = commands
-        .filter { command -> command.name.lowercase().let { it !in skillNames && it.removePrefix(SKILL_PREFIX) !in skillNames } }
-        .filter { matches(filter, it.name, it.description) }
-        .map { SlashItem.Command(it.name, it.description, it.hint) }
     val skillRows = skills
         .filter { it.name.isNotBlank() && it.path.isNotBlank() }
         .filter { matches(filter, it.name, it.description) }
         .map { SlashItem.Skill(it.name, it.description, it.path) }
-    return commandRows + skillRows
+    val commandRows = commands
+        .filter { command -> command.name.lowercase().let { it !in skillNames && it.removePrefix(SKILL_PREFIX) !in skillNames } }
+        .filter { matches(filter, it.name, it.description) }
+        .map { SlashItem.Command(it.name, it.description, it.hint) }
+    return skillRows + commandRows
 }
 
 private const val SKILL_PREFIX = "skill:"
@@ -101,15 +114,43 @@ private fun matches(filter: String, vararg fields: String): Boolean {
 }
 
 /**
- * The `@` menu rows from a `/search/file-names` answer: files only, at most [MAX_FILE_RESULTS],
- * ignored paths last. Each hit's root-relative path becomes the mention's display and, joined to
- * [root], its absolute path (`use-composer-mentions.ts` `absPath: root/path`).
+ * The `@` menu rows from a `/search/file-names` answer (`GET /search/file-names?root=&query=`,
+ * `src-tauri/src/web/router/mod.rs:283`, `search_api.rs` `file_names`): at most
+ * [MAX_FILE_RESULTS] files, then at most [MAX_FOLDER_RESULTS] folders, ignored paths last in each
+ * (`use-composer-mentions.ts` `capMatches`). Each hit's root-relative path becomes the mention's
+ * display and, joined to [root], its absolute path; a folder keeps a trailing `/` on both
+ * (`toMentionMatch`), which is how a send tells it from a file.
  */
-fun fileMentions(root: String, hits: List<FileNameHit>): List<FileMention> =
-    hits.filter { !it.isDirectory }
-        .sortedBy { it.ignored }
-        .take(MAX_FILE_RESULTS)
-        .map { FileMention(display = it.path, absPath = root.trimEnd('/') + "/" + it.path) }
+fun fileMentions(root: String, hits: List<FileNameHit>): List<FileMention> {
+    val base = root.trimEnd('/')
+    val files = hits.filter { !it.isDirectory }.sortedBy { it.ignored }.take(MAX_FILE_RESULTS)
+        .map { FileMention(display = it.path, absPath = "$base/${it.path}") }
+    val folders = hits.filter { it.isDirectory }.sortedBy { it.ignored }.take(MAX_FOLDER_RESULTS)
+        .map { hit -> hit.path.trimEnd('/').let { FileMention(display = "$it/", absPath = "$base/$it/") } }
+    return files + folders
+}
+
+/**
+ * The indices of [text] the menu draws bold for [query]: the first case-insensitive run of the
+ * whole query, else its letters in order (a fuzzy hit). Empty when the query does not match.
+ */
+fun matchedIndices(text: String, query: String): List<Int> {
+    val q = query.trim()
+    if (q.isEmpty()) return emptyList()
+    val at = text.indexOf(q, ignoreCase = true)
+    if (at >= 0) return (at until at + q.length).toList()
+    val out = ArrayList<Int>(q.length)
+    var from = 0
+    for (c in q) {
+        val i = (from until text.length).firstOrNull { text[it].equals(c, ignoreCase = true) } ?: return emptyList()
+        out += i
+        from = i + 1
+    }
+    return out
+}
+
+/** `mention-menu-model.ts` `MAX_FOLDER_RESULTS`. */
+const val MAX_FOLDER_RESULTS: Int = 20
 
 /** `use-composer-mentions.ts` `MAX_RESULTS`. */
 const val MAX_FILE_RESULTS: Int = 100
