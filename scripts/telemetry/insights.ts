@@ -53,7 +53,7 @@ export const DASHBOARDS: readonly DashboardSpec[] = [
     key: 'health',
     name: 'Troupe: App health',
     description:
-      'Crashes, failures and speed. Error reports are opt-in and no event says who turned them on, so these are counts of affected installs and never a crash-free percentage.'
+      'Crashes, failures and speed, by version. Error reports are opt-in, so a rate covers only installs that started with them on. Everything else is a count of affected installs.'
   }
 ]
 
@@ -262,16 +262,35 @@ export const INSIGHTS: readonly InsightSpec[] = [
     audience: 'app health',
     name: 'Installs with a crash or an app error per day',
     question: 'How many installs crash or hit an app error?',
-    bias: 'Only installs that turned error reports on. How many those are is unknown, so this is not a rate.',
+    bias: 'Only installs that turned error reports on, and not a rate: see crash-free installs by version for that.',
     view: { kind: 'stacked', x: 'day', y: 'installs', by: 'kind' }
   },
   {
-    key: 'crashes-by-build',
+    key: 'crash-free-by-version',
     dashboard: 'health',
     audience: 'app health',
-    name: 'Crashes by build',
-    question: 'Which build started to crash, and is it still crashing?',
-    bias: 'A build ID instead of a version, because crash events carry none. Windows and Rune crashes have no build ID. Opt-in reports only.',
+    name: 'Crash-free installs by version',
+    question: 'Did a release start to crash?',
+    bias: 'Host process only, on installs with error reports on at a start: a small, self-chosen group. Not all users, and no Rune desktop. A build that never starts reports nothing. Reports turned off later look crash-free. Unknown means no version was sent.',
+    view: { kind: 'table' }
+  },
+  {
+    key: 'crashes-by-version',
+    dashboard: 'health',
+    audience: 'app health',
+    name: 'Crashes and errors by version and program',
+    question:
+      'Which version and which program crash: the host, a browser page or a desktop client?',
+    bias: 'Counts, not a rate, so a version with more users shows more. Opt-in reports only. Unknown: old crash files and pages the host did not serve. A page from a cache can show the version of the server instead of its own.',
+    view: { kind: 'table' }
+  },
+  {
+    key: 'agent-failures-by-version',
+    dashboard: 'health',
+    audience: 'app health',
+    name: 'Agent failures by version',
+    question: 'Did a release break an agent?',
+    bias: 'The rate covers installs that started the version with error reports on, whether they use the agent or not, so compare one agent between versions, not agents with each other. A new agent release can cause it too.',
     view: { kind: 'table' }
   },
   {
@@ -289,7 +308,7 @@ export const INSIGHTS: readonly InsightSpec[] = [
     audience: 'app health',
     name: 'Installs with an agent failure, last 28 days',
     question: 'Which agents fail, at which stage, on how many installs?',
-    bias: 'Not a rate: failures are opt-in reports and chats are not. Troupe starts the saved agent early, so a failure needs no user action.',
+    bias: 'Not a rate: failures are opt-in reports. Troupe starts the saved agent early, so a failure needs no user action.',
     view: { kind: 'table' }
   },
   {
@@ -315,12 +334,12 @@ export const INSIGHTS: readonly InsightSpec[] = [
     }
   },
   {
-    key: 'speed-by-first-version',
+    key: 'speed-by-version',
     dashboard: 'health',
     audience: 'app health',
     name: 'Startup and chat open time by version',
     question: 'Is a new version slower than the one before?',
-    bias: 'Only the first 24 hours of an install, when its version is known. New installs only, so samples are small, and their very first start is missing.',
+    bias: 'All systems together, so a different mix of computers moves it too. Look at the number of starts and opens first. Rune desktop has its own version in the chat opens. Unknown: pages the host did not serve, and older builds.',
     view: { kind: 'table' }
   },
   {
@@ -347,7 +366,7 @@ export const INSIGHTS: readonly InsightSpec[] = [
     audience: 'app health',
     name: 'Alert check: crashes doubled since yesterday',
     question: 'Did crashes jump on the last finished day?',
-    bias: 'Starts at 3 installs, a guess until there is real traffic. Opt-in reports only. No version is known.',
+    bias: 'Starts at 3 installs, a guess until there is real traffic. Opt-in reports only. Crashes by version shows which release it is.',
     view: { kind: 'table' }
   },
   {

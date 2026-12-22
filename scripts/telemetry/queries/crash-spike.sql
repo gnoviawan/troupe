@@ -9,7 +9,7 @@ FROM (
   SELECT distinct_id, timestamp, ifNull(toString(properties.client), 'host') AS client
   FROM events
   WHERE event = '$exception' AND timestamp >= toStartOfDay(now()) - INTERVAL 2 DAY
-    AND JSONExtractString(ifNull(toString(properties.$exception_list), ''), 1, 'type') = 'panic'
+    AND {{is_panic}}
 )
 GROUP BY client
 ORDER BY spike DESC, yesterday DESC, client

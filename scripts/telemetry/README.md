@@ -17,7 +17,7 @@ bun scripts/telemetry/dashboards.ts --project <PostHog project ID> --apply  # wr
 - The script finds its objects by a tag, such as `troupe-telemetry:insight:retention`. A new name or query typed in PostHog is set back on the next run. Objects without the tag are never touched. Nothing is ever deleted: an insight that is removed here shows as `left alone`, and you delete it in PostHog.
 - Alerts are created turned off and without recipients. Turn them on in PostHog. A later run keeps your choice and your recipients.
 
-To add an insight, add an entry to `insights.ts`, a query, and expected rows to `seed-staging.ts`. A test fails when a query names an event, a property or a value that `infra/telemetry/src/catalog.json` does not have.
+To add an insight, add an entry to `insights.ts`, a query, and expected rows to `seed-staging.ts`. A test fails when a query names an event, a property or a value that `infra/telemetry/src/catalog.json` does not have. An expression that several queries share, such as `{{version}}`, is in `fragments.ts`, and so are the property names that say which build an event is about.
 
 ## GitHub downloads
 
@@ -38,8 +38,10 @@ The test data goes to staging only and carries the property `troupe_seed`. `--ch
 
 ## What the data cannot say
 
-- A crash-free percentage, or a failure rate per agent. Error reports are opt-in, and no event says which installs turned them on.
-- Crashes, startup time or chat open time by version. Only the ping and `install_first_seen` carry a version. Crashes group by build ID instead, and speed by version covers an install's first 24 hours.
+- How stable a release is for everyone. The crash-free rate covers only installs that turned error reports on, which is a small group that chose itself. It counts host crashes, not browser pages or the Rune desktop app.
+- That a release does not start at all. An install that cannot start sends no `app_started`, so it is not in the rate.
+- Whether error reports were on between two starts. `app_started` says it for that start only. A crash without such a start on the same version shows as `crashed_not_counted`.
+- The version of every event. Builds from before the field, some old crash files, and web pages the host did not serve send none. Those rows show as `unknown`.
 - Users of the daily ping. Each ping has a new random ID.
 - Website visitors, or which campaign led to an install. Each page load has a new ID and none reaches the app.
 - Who left setup before the notice, and who said no in the notice. Neither sends anything.

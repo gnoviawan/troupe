@@ -39,7 +39,7 @@ describe('queries', () => {
     ["SELECT count() FROM events WHERE event = 'app_opened'", ['unknown event app_opened']],
     ["SELECT 1 FROM events WHERE event IN ('daily_ping', 'gone')", ['unknown event gone']],
     [
-      "SELECT properties.version FROM events WHERE event = 'app_started'",
+      "SELECT properties.version FROM events WHERE event = 'active_day'",
       ['unknown property version']
     ],
     [

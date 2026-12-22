@@ -4,7 +4,7 @@ SELECT
   toDate(timestamp) AS day,
   concat(
     ifNull(toString(properties.client), 'host'),
-    if(JSONExtractString(ifNull(toString(properties.$exception_list), ''), 1, 'type') = 'panic', ' crash', ' error')
+    if({{is_panic}}, ' crash', ' error')
   ) AS kind,
   uniqExact(distinct_id) AS installs
 FROM events

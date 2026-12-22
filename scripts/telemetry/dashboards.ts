@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import catalog from '../../infra/telemetry/src/catalog.json'
+import { expandFragments } from './fragments'
 import type { Catalog } from './gen-docs-table'
 import { SCRIPT_EVENTS } from './github-downloads'
 import {
@@ -70,7 +71,7 @@ export interface Change {
 }
 
 export const queryText = (key: string): string =>
-  readFileSync(new URL(`./queries/${key}.sql`, import.meta.url), 'utf-8').trim()
+  expandFragments(readFileSync(new URL(`./queries/${key}.sql`, import.meta.url), 'utf-8').trim())
 
 const tagOf = (kind: 'dashboard' | 'insight', key: string): string => `${TAG_PREFIX}${kind}:${key}`
 

@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { queryText } from './dashboards'
+import { HEALTH_FIELDS } from './fragments'
 import { INSIGHTS } from './insights'
 import { type CapturedEvent, PostHogProject, parseTarget, readSecrets } from './posthog'
 
-/** Marks every seeded event. The value names this version of the seed, so change it with the seed. */
+/** Marks every seeded event. An event's ID comes from its position, so add new ones at the end. If an
+ * old one has to change, change this value too. */
 export const SEED = 'test-data-2026-12-22'
 /** The seed is written for this moment, a Tuesday, and so are the expected rows. */
 const SEED_NOW = '2026-12-22 22:00:00'
@@ -256,6 +258,65 @@ export function seedEvents(): CapturedEvent[] {
   opened(c(0), '2026-12-15', 'react-web', 100)
   opened(c(1), '2026-12-15', 'rune-web', 250)
   opened(c(1), '2026-12-18', 'rune-web', 1000)
+
+  // Two releases in November, before the 28-day windows. The events above have no version, as from a
+  // build that does not send one.
+  const f = (index: number) => install('f', index)
+  const about = (version: string) => ({
+    [HEALTH_FIELDS.version]: version,
+    os: 'linux',
+    surface: 'server'
+  })
+  const good = about('0.6.1')
+  const bad = about('0.6.2')
+  const boot = (i: number, day: string, build: Properties, startup_ms: number, reports: boolean) =>
+    add('app_started', f(i), day, {
+      startup_ms,
+      [HEALTH_FIELDS.errorReports]: reports,
+      ...build
+    })
+  boot(0, '2026-11-16', good, 100, true)
+  boot(0, '2026-11-17', good, 120, true)
+  boot(1, '2026-11-16', good, 200, true)
+  boot(2, '2026-11-16', good, 300, true)
+  boot(3, '2026-11-16', good, 400, true)
+  boot(4, '2026-11-16', good, 500, false)
+  boot(0, '2026-11-18', bad, 1000, true)
+  boot(1, '2026-11-18', bad, 1100, true)
+  boot(2, '2026-11-18', bad, 1200, false)
+  boot(5, '2026-11-18', bad, 1300, true)
+  boot(6, '2026-11-18', bad, 1400, true)
+  boot(7, '2026-11-18', bad, 1500, true)
+
+  for (const i of [1, 3, 3, 4]) exception(f(i), '2026-11-17', outOfBounds, good)
+  for (const i of [0, 2]) exception(f(i), '2026-11-19', outOfBounds, bad)
+  exception(f(5), '2026-11-19', outOfBounds)
+  exception(f(5), '2026-11-19', outOfBounds, { client: 'rune-desktop', ...bad })
+  exception(f(6), '2026-11-19', ['TypeError', 'undefined is not a function'], {
+    client: 'react-web',
+    ...bad
+  })
+
+  const failedOn = (i: number, build: Properties, agent: string) =>
+    add('agent_failed', f(i), '2026-11-19', {
+      agent,
+      stage: 'running',
+      class: 'crashed',
+      fingerprint: `${agent}:crashed:running`,
+      ...build
+    })
+  for (const i of [0, 0, 4]) failedOn(i, good, 'claude-acp')
+  for (const i of [1, 6]) failedOn(i, bad, 'claude-acp')
+  failedOn(5, bad, 'codex-acp')
+
+  const showed = (i: number, client: string, latency_ms: number, build: Properties = {}) =>
+    add('chat_opened', f(i), '2026-11-19', { client, latency_ms, ...build })
+  showed(0, 'react-web', 50, good)
+  showed(1, 'react-web', 100, good)
+  showed(2, 'react-web', 150, good)
+  showed(0, 'react-web', 200, bad)
+  showed(1, 'rune-web', 300, bad)
+  showed(0, 'react-web', 800)
   return events
 }
 
@@ -377,15 +438,35 @@ export const EXPECTED: Record<string, Cell[][]> = {
     ['skipped', 1]
   ],
   'crash-installs': [
+    ['2026-11-17', 'host crash', 3],
+    ['2026-11-19', 'host crash', 3],
+    ['2026-11-19', 'react-web error', 1],
+    ['2026-11-19', 'rune-desktop crash', 1],
     ['2026-12-18', 'rune-web crash', 1],
     ['2026-12-20', 'host crash', 1],
     ['2026-12-21', 'host crash', 3],
     ['2026-12-21', 'react-web error', 1]
   ],
-  'crashes-by-build': [
-    [BUILD_ONE, 2, 4, '2026-12-20', '2026-12-21'],
-    [BUILD_TWO, 1, 1, '2026-12-21', '2026-12-21'],
-    ['no build ID', 1, 1, '2026-12-18', '2026-12-18']
+  'crash-free-by-version': [
+    ['0.6.2', 5, 1, 80, 1],
+    ['0.6.1', 4, 2, 50, 1],
+    ['unknown', 0, 0, null, 4]
+  ],
+  'crashes-by-version': [
+    ['0.6.2', 'host', 2, 0, '2026-11-19'],
+    ['0.6.2', 'rune-desktop', 1, 0, '2026-11-19'],
+    ['0.6.2', 'react-web', 0, 1, '2026-11-19'],
+    ['0.6.1', 'host', 3, 0, '2026-11-17'],
+    ['unknown', 'host', 4, 0, '2026-12-21'],
+    ['unknown', 'rune-web', 1, 0, '2026-12-18'],
+    ['unknown', 'react-web', 0, 1, '2026-12-21']
+  ],
+  'agent-failures-by-version': [
+    ['0.6.2', 'claude-acp', 5, 2, 40, 0],
+    ['0.6.2', 'codex-acp', 5, 1, 20, 0],
+    ['0.6.1', 'claude-acp', 4, 1, 25, 1],
+    ['unknown', 'claude-acp', 0, 0, null, 3],
+    ['unknown', 'codex-acp', 0, 0, null, 1]
   ],
   'top-errors': [
     ['host', 'panic', 'TEST DATA index out of bounds', 3, 5, '2026-12-21'],
@@ -401,10 +482,15 @@ export const EXPECTED: Record<string, Cell[][]> = {
     ['2026-12-14', 'save failed, disk_full', 2]
   ],
   speed: [
+    ['2026-11-16', 1000, 1500, 200, 800],
     ['2026-12-14', 300, 900, 250, 1000],
     ['2026-12-21', 400, 400, null, null]
   ],
-  'speed-by-first-version': [['0.7.0', 3, 200, 300, 100, 250]],
+  'speed-by-version': [
+    ['0.6.2', 6, 6, 1300, 1500, 2, 300, 300],
+    ['0.6.1', 5, 6, 300, 500, 3, 100, 150],
+    ['unknown', 5, 5, 300, 900, 5, 250, 1000]
+  ],
   'chat-open-by-client': [
     ['react-web', 1, 2, 100, 100],
     ['rune-web', 1, 2, 1000, 1000]
