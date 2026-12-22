@@ -215,7 +215,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, plac
     let mut buttons: Vec<El> = Vec::new();
     if let Some((_, label)) = &offer.allow {
         let send_id = id.clone();
-        let mut b = Button::new(*label).size(size).loading(busy).disabled(busy).build(t).key(format!("crew-approval-send-{id}"));
+        let mut b = Button::new(*label).size(size).disabled(busy).build(t).key(format!("crew-approval-send-{id}"));
         if phone {
             b = b.w_full();
         }
@@ -323,7 +323,7 @@ fn editor(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El
                 .child(
                     Button::new("Send edited")
                         .size(size)
-                        .loading(busy)
+                        
                         .disabled(busy)
                         .build(t)
                         .key("crew-approval-edit-send")

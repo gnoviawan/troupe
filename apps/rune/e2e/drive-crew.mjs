@@ -469,6 +469,8 @@ async function run() {
     await clickKey('crew-nav-Today')
     await poll('Waiting on you on Today', { key: 'crew-waiting' }, 15_000)
     await poll('the Today approval card', { key: `crew-approval-${approvalId}` }, 10_000)
+    // Today cross-fades in over the chat; shoot once it has settled.
+    await sleep(1_500)
     const waiting = await snapSettled('today-waiting')
     await clickKey(`crew-approval-send-${approvalId}`)
     await pollGone('Waiting on you', { key: 'crew-waiting' }, 20_000)
@@ -479,7 +481,8 @@ async function run() {
   await step('see the answer reach the agent and collapse in the chat', async () => {
     await clickKey('crew-member-ana')
     await waitForComposerReady()
-    await poll('the agent got the allow', { contains: '[ANSWERED permission allow]' }, 30_000)
+    // The fake agent echoes the chosen allow_once option id.
+    await poll('the agent got the allow', { contains: '[ANSWERED permission allow' }, 30_000)
     await poll('the one-line result', { key: `crew-approval-result-${approvalId}` }, 15_000)
     const shot = await snapSettled('chat-approval-answered')
     // Later steps start from an idle chat.
