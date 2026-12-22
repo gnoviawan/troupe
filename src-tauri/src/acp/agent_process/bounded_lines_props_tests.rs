@@ -6,7 +6,12 @@
 //! pieces (text, `\r`, `\n`, `\r\n`, invalid UTF-8) and read through a `BufReader` of 1 to 8
 //! bytes, so lines and terminators split across buffer fills in every way.
 
-use futures::io::{AsyncBufReadExt as _, BufReader, Cursor};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use futures::io::{AsyncBufReadExt as _, AsyncRead, BufReader, Cursor};
 use futures::StreamExt as _;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -35,6 +40,47 @@ fn outcomes(items: Vec<std::io::Result<String>>) -> Vec<Result<String, std::io::
         .into_iter()
         .map(|item| item.map_err(|error| error.kind()))
         .collect()
+}
+
+/// The input as a reader that counts the bytes pulled from it.
+struct Counting {
+    inner: Cursor<Vec<u8>>,
+    pulled: Arc<AtomicUsize>,
+}
+
+impl AsyncRead for Counting {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let read = Pin::new(&mut this.inner).poll_read(cx, buf);
+        if let Poll::Ready(Ok(n)) = read {
+            this.pulled.fetch_add(n, Ordering::SeqCst);
+        }
+        read
+    }
+}
+
+/// The reader's items, and how many input bytes it pulled to produce them.
+fn bounded_pulling(
+    input: &[u8],
+    capacity: usize,
+    max: usize,
+) -> (Vec<Result<String, std::io::ErrorKind>>, usize) {
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let reader = BufReader::with_capacity(
+        capacity,
+        Counting {
+            inner: Cursor::new(input.to_vec()),
+            pulled: pulled.clone(),
+        },
+    );
+    let items = outcomes(futures::executor::block_on(
+        bounded_lines(reader, max).collect(),
+    ));
+    (items, pulled.load(Ordering::SeqCst))
 }
 
 fn bounded(input: &[u8], capacity: usize, max: usize) -> Vec<Result<String, std::io::ErrorKind>> {
@@ -74,7 +120,8 @@ proptest! {
     }
 
     /// A line over the cap ends the stream with one `InvalidData` error, after exactly the lines
-    /// before it; nothing of the long line is yielded.
+    /// before it; nothing of the long line is yielded, and no more of it is read than the cap
+    /// plus one buffer fill.
     #[test]
     fn a_line_over_the_cap_ends_the_stream_after_the_lines_before_it(
         input in input(),
@@ -88,6 +135,10 @@ proptest! {
         let first_over = lengths.iter().position(|&len| len > max).expect("a line over the cap");
         let mut expected: Vec<_> = lines(&input, capacity).into_iter().take(first_over).collect();
         expected.push(Err(std::io::ErrorKind::InvalidData));
-        prop_assert_eq!(bounded(&input, capacity, max), expected, "cap {} on {:?}", max, String::from_utf8_lossy(&input));
+        let (items, pulled) = bounded_pulling(&input, capacity, max);
+        prop_assert_eq!(items, expected, "cap {} on {:?}", max, String::from_utf8_lossy(&input));
+        // The over-cap line starts after the earlier lines and their `\n`s.
+        let start: usize = lengths[..first_over].iter().sum::<usize>() + first_over;
+        prop_assert!(pulled <= start + max + capacity, "pulled {} bytes; the long line starts at {}, cap {}, buffer {}", pulled, start, max, capacity);
     }
 }
