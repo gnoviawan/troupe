@@ -49,6 +49,8 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.transcript.WorkedLine
+import dev.usetroupe.android.feature.chat.transcript.workedSummary
 
 /** How a narration message between steps draws (`ChatMessage showHeader={false}`). */
 typealias NarrationContent = @Composable (message: WorkMessage, isLast: Boolean) -> Unit
@@ -121,10 +123,15 @@ fun TurnActivity(
     var stepLimit by rememberSaveable(item.items.firstOrNull()?.key ?: "") { mutableIntStateOf(TURN_STEP_WINDOW) }
     val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
     val summary = remember(calls) { summarizeToolActivity(calls) }
+    val worked = remember(calls, item.durationMs) { workedSummary(item.durationMs, calls) }
     val collapse = rememberCollapseState(open)
 
     Column(modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        TurnHeader(item, open, failures, summary, statusLine, onToggle = { open = !open })
+        if (!open && !item.active && failures == 0) {
+            WorkedLine(worked, onToggle = { open = true })
+        } else {
+            TurnHeader(item, open, failures, summary, statusLine, onToggle = { open = !open })
+        }
         val pinned = lines.filterIsInstance<SubagentLine>()
         if (!open && collapse.isFolded && pinned.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(start = 2.dp)) {
