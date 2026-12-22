@@ -81,6 +81,13 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 15000
+# The live strip hides while the keyboard is up, and Send can keep it up. Hide it only then:
+# with no keyboard, hideKeyboard presses Back and leaves the chat (as dead-ui does).
+- runFlow:
+    when:
+      notVisible: "Changes, .*"
+    commands:
+      - hideKeyboard
 - extendedWaitUntil:
     visible: "Changes, .*"
     timeout: 10000
