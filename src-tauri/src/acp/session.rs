@@ -385,6 +385,11 @@ impl DriverState {
     }
 
     /// Remove and return a pending permission by its correlation id.
+    /// Whether `request_id` still waits for an answer (not drained, not taken).
+    pub(crate) fn has_pending_permission(&self, request_id: &str) -> bool {
+        self.pending_permissions.contains_key(request_id)
+    }
+
     pub(crate) fn take_permission(&mut self, request_id: &str) -> Option<PendingPermission> {
         self.last_active.touch();
         self.pending_permissions.remove(request_id)
@@ -490,6 +495,7 @@ impl DriverState {
             .filter(|(_, p)| self.parked_for(session_id, &p.session_id))
             .map(|(id, _)| id.clone())
             .collect();
+        Self::expire_crew_permissions(&ids);
         let drained: Vec<PendingPermission> = ids
             .into_iter()
             .filter_map(|id| self.pending_permissions.remove(&id))
@@ -506,7 +512,17 @@ impl DriverState {
     /// Used on shutdown / disconnect so no responder (and no agent-side
     /// `session/request_permission`) is left dangling.
     pub(crate) fn drain_all(&mut self) -> Vec<PendingPermission> {
+        let ids = self.pending_permissions.keys().cloned().collect::<Vec<_>>();
+        Self::expire_crew_permissions(&ids);
         self.pending_permissions.drain().map(|(_, p)| p).collect()
+    }
+
+    fn expire_crew_permissions(ids: &[String]) {
+        if let Some(store) = crate::crew::installed() {
+            if store.requests.expire(ids).is_err() {
+                log::warn!("[crew-approvals] responder expiry could not be saved");
+            }
+        }
     }
 
     /// Record the canonicalized workspace root for a session. Agent `fs`
@@ -596,6 +612,22 @@ impl DriverState {
             .note_call(&root, tool_call_id, kind, paths, name);
     }
 
+    /// Capture before native-child traffic is re-addressed to its root chat.
+    pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
+        use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
+        let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
+        let session = notification.session_id.0.as_ref();
+        match &notification.update {
+            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
+            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref()),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
+        self.tool_policies.details(session, call)
+    }
+
     /// The host's answer to a permission request, or `None` when the session
     /// has no allowlist. A native subagent uses the allowlist of its chat.
     pub(crate) fn answer_permission(
@@ -661,7 +693,9 @@ impl DriverState {
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
-        self.subagents.forget_root(session_id);
+        for child in self.subagents.forget_root(session_id) {
+            self.tool_policies.forget_crew(&child);
+        }
         self.subagent_records.forget_root(session_id);
         // A closed or deleted session no longer works. A close tells clients
         // with `session_closed`; a delete reports `agent_working` itself.

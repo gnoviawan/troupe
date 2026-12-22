@@ -180,3 +180,22 @@ fn a_native_child_uses_its_chats_root_and_never_drains_the_chat() {
     assert!(!state.parked_for("sess-native", "chat-1"));
     assert!(state.parked_for("chat-1", "chat-1"));
 }
+
+#[test]
+fn crew_context_is_removed_with_child_routes_and_closed_roots() {
+    use agent_client_protocol::schema::v1::ToolCallUpdate;
+    use serde_json::json;
+    let mut state = DriverState::new();
+    state.set_session_root("cache-root".into(), "/repo".into());
+    state.register_subagent("cache-root", "cache-child");
+    let note = |session: &str| json!({"sessionId":session,"update":{"sessionUpdate":"tool_call","toolCallId":"same-call","kind":"edit","status":"pending","title":"Refund customer","rawInput":{}}});
+    state.note_crew_notification(&note("cache-child"));
+    let call: ToolCallUpdate = serde_json::from_value(json!({"toolCallId":"same-call"})).unwrap();
+    assert_eq!(state.crew_tool_details("cache-child", &call).2.as_deref(), Some("Refund customer"));
+    for i in 0..1024 { state.register_subagent("cache-root", &format!("replacement-{i}")); }
+    assert!(state.crew_tool_details("cache-child", &call).0.is_none());
+    state.note_crew_notification(&note("replacement-1023"));
+    assert!(state.crew_tool_details("replacement-1023", &call).0.is_some());
+    state.remove_session_root("cache-root");
+    assert!(state.crew_tool_details("replacement-1023", &call).0.is_none());
+}

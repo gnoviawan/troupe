@@ -51,6 +51,7 @@ type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
 
 pub struct CrewStore {
     path: PathBuf,
+    pub requests: super::requests::RequestStore,
     homes: CrewHomes,
     /// Why the record must never be written (a newer schema, an unreadable
     /// file, a backup that failed). It still loads for reading.
@@ -116,6 +117,7 @@ impl CrewStore {
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
         Self {
             committed_view,
+            requests: super::requests::RequestStore::open(data_dir),
             path,
             homes,
             read_only,
@@ -173,7 +175,7 @@ impl CrewStore {
 
     /// The record to edit, with finished let-go moves cleared. Refused
     /// when the store is read-only. Call with the writer lock held.
-    fn prepare(&self) -> Result<CrewState, CrewError> {
+    pub(super) fn prepare(&self) -> Result<CrewState, CrewError> {
         if let Some(reason) = &self.read_only {
             log::warn!("[crew] a change was refused: the crew is read-only");
             return Err(CrewError::ReadOnly {
@@ -515,7 +517,7 @@ impl CrewStore {
     }
 
     /// Save `next` and announce it when it changed.
-    fn finish(&self, next: CrewState) -> Result<CrewView, CrewError> {
+    pub(super) fn finish(&self, next: CrewState) -> Result<CrewView, CrewError> {
         if self.save(next)? {
             Ok(self.announce())
         } else {

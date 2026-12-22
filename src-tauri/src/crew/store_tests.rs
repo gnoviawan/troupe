@@ -278,8 +278,8 @@ fn a_record_from_a_newer_troupe_loads_read_only() {
 #[test]
 fn an_undecodable_newer_record_is_read_only_and_kept_byte_for_byte() {
     for raw in [
-        r#"{"version":2,"members":[{"id":"ana","name":"Ana","brain":{"agentId":"claude-acp"},"notify":"mentions"}]}"#,
-        r#"{"version":2,"members":"moved to members.d"}"#,
+        r#"{"version":3,"members":[{"id":"ana","name":"Ana","brain":{"agentId":"claude-acp"},"notify":"mentions"}]}"#,
+        r#"{"version":3,"members":"moved to members.d"}"#,
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);

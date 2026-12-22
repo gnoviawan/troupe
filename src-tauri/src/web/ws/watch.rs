@@ -127,7 +127,7 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                 );
             };
             hub.subscribe(kind, &scope, &env.out_tx, || {
-                crate::crew::view_value(&crew.view())
+                if scope == "requests" { crew.requests.view() } else { crate::crew::view_value(&crew.view()) }
             })
         }
         WatchKind::Fs => {

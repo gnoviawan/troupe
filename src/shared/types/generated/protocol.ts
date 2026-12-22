@@ -1784,6 +1784,13 @@ export type WsRequestType =
   | 'get_chat_mcp_servers'
   | 'set_chat_mcp_servers'
   | 'crew_list'
+  | 'crew_requests'
+  | 'crew_request_edit'
+  | 'crew_rules'
+  | 'crew_rule_set_enabled'
+  | 'crew_rule_delete'
+  | 'crew_rule_from_request'
+  | 'crew_always_asks'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -1951,6 +1958,13 @@ export const WsRequestTypeValues = [
   'get_chat_mcp_servers',
   'set_chat_mcp_servers',
   'crew_list',
+  'crew_requests',
+  'crew_request_edit',
+  'crew_rules',
+  'crew_rule_set_enabled',
+  'crew_rule_delete',
+  'crew_rule_from_request',
+  'crew_always_asks',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',

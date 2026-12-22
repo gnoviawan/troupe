@@ -47,7 +47,7 @@ async fn a_change_is_broadcast_to_every_crew_watcher() {
         assert_eq!(delta["members"][0]["initiative"], "suggest");
         assert_eq!(delta["members"][0]["notify"], "all");
         assert_eq!(delta["roles"]["ana"], "Role");
-        assert_eq!(delta["version"], 1);
+        assert_eq!(delta["version"], crate::crew::model::CREW_SCHEMA_VERSION);
         assert!(rx.try_recv().is_err(), "exactly one delta");
     }
 }

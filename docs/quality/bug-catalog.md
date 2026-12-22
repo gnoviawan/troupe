@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo 779.
+Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo 777.
 
 ## Rows
 
@@ -242,7 +242,7 @@ Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo
 | `cc2755179` | 2026-12-03 | #2320 | rune | in scope | todo |  |  | fix(rune): launch\_from claims the launcher's warm session (#2320) |
 | `f32bb3652` | 2026-12-03 | #2311 | browser | in scope | todo |  |  | fix(browser): live address bar on SPA navigation, Copy-first annotate toolbar, copyable rulers (#2311) |
 | `1d18e1aaa` | 2026-12-03 | #2319 | rune | in scope | todo |  |  | fix(rune): turn the composer border beam (#2319) |
-| `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | todo |  |  | fix(server): a desktop server starts when a project folder was deleted (#2318) |
+| `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | partial | Loading projects.json with real folders, missing paths, files and empty paths, archived or not, schema 1 to 4: Lenient keeps every root as stored, Strict fails on the first root that is not an existing folder (naming it) and otherwise canonicalizes every root in order, the default project survives only for a loaded unarchived root with a path, a lenient registry saved and reloaded is unchanged, and a newer schema (even reshaped) is refused without a corrupt backup (tested in a harness of the production code and in CI). LaunchFlags::project_roots choosing Lenient for --desktop: example test only | `strict_and_lenient_loads_follow_the_roots`, `a_newer_schema_is_refused_and_not_backed_up` in `src-tauri/src/acp/project_registry/props_tests.rs` | fix(server): a desktop server starts when a project folder was deleted (#2318) |
 | `179cdbcc3` | 2026-12-02 | #2269 | github | in scope | todo |  |  | fix(github): resolve gh CLI from refreshed PATH and fallback directories (#2269) |
 | `46d0ad057` | 2026-12-02 | #2304 | rune | in scope | todo |  |  | fix(rune): launcher composer shows the agent's effort and other options (#2304) |
 | `c957f94c9` | 2026-12-02 | #2308 | rune | skipped | no files |  |  | fix(rune): give the tab-scroll test's Slots the caption field (#2308) |
@@ -281,7 +281,7 @@ Progress on rows that aren't skipped: no property 3, partial 61, tested 20, todo
 | `277f23dcb` | 2026-11-26 | #2146 | project-registry | in scope | partial | project roots are stored in their plain spelling when one names the same folder (tested). Lenient registry load of old roots: P1.4 | `a_verbatim_path_with_a_plain_twin_is_rewritten` in `src-tauri/src/path_validation/props_tests.rs` | fix(project-registry): store project roots without the \\\\?\\ prefix so Antigravity can list models (#2146) |
 | `5db51c17e` | 2026-11-26 | #2133 | renderer | in scope | tested | Rune normalize_path keeps a relative path relative and an absolute one absolute, and is idempotent. Counterexample found: a relative path resolving to its own folder becomes / in both clients (#3051) | `normalizing_keeps_a_path_relative_or_absolute`, `normalizing_is_idempotent` in `apps/rune/crates/model/src/workspace/ids_props_tests.rs` | fix(renderer): keep relative paths relative in normalizePath (#2133) |
 | `ac041b50a` | 2026-11-26 | #2121 | mcp | in scope | todo |  |  | fix(mcp): fix desktop, web, and chat-install MCP OAuth flows (#2121) |
-| `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | todo |  |  | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
+| `4bb1b6c9d` | 2026-11-26 | #2131 | web | in scope | tested | For any body length (empty, around one to three chunk sizes, anywhere below four), the /fs/raw body streams exactly its bytes in full chunks with a non-empty last one, every poll after the end answers None instead of panicking, and the read slot is freed once the last chunk is out or as soon as the body is dropped part-way (tested in a harness of the production code and in CI) | `the_body_streams_its_bytes_then_stays_ended`, `a_body_dropped_part_way_frees_its_slot` in `src-tauri/src/web/fs_api/media_raw_body_props_tests.rs` | fix(web): fuse the /fs/raw body stream so a poll after the last chunk cannot panic (#2131) |
 | `8f3e5325c` | 2026-11-25 | #2117 | landing | skipped | landing (out of scope) |  |  | fix(landing): keep the tab icon visible and serve favicon.ico (#2117) |
 | `51c91afd0` | 2026-11-25 | #2010 | pty | in scope | partial | `value_references_var` reports a variable exactly when expansion substitutes it (tested). Refreshing PATH on the spawn path in `resolve.rs`: P1.4 | `a_reference_is_reported_exactly_when_expansion_substitutes_it` in `src-tauri/src/pty/env_expand/props_tests.rs` | fix(pty): expand $VAR references in project env against the process env (#2010) |
 | `1ff16c8fe` | 2026-11-25 | #2105 | rune | in scope | todo |  |  | fix(rune): time-limit cancel-then-switch and close the R6f review lows (R6f follow-up) (#2105) |
