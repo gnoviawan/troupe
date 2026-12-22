@@ -35,7 +35,9 @@ pub fn pending(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| {
+            path.extension().is_some_and(|ext| ext == "json") && !super::crash::is_crash_file(path)
+        })
         .collect();
     files.sort();
     files

@@ -706,6 +706,12 @@ pub struct DevicePublic {
     pub compat: bool,
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub requires_token_rotation: bool,
+    /// Whether the device may answer permission requests now. The projection
+    /// is the effective capability: owner-enabled, approved, non-revoked and
+    /// full-control. A view-only device is always false here even when its
+    /// stored owner preference is on for a later upgrade.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub can_approve: bool,
     /// An approved view-only device that signed in through Troupe Connect and
     /// asks to make changes. The owner approves it with `devices.approve` and
     /// the six-digit code shown on the device, or declines it with
@@ -778,6 +784,17 @@ impl std::fmt::Debug for DevicesApprovePayload {
 pub struct DevicesSetAccessPayload {
     pub device_id: String,
     pub access: DeviceAccess,
+}
+
+/// `device_set_can_approve` request payload: change whether an approved
+/// device may answer permission requests. The reply is the updated
+/// [`DevicePublic`]. The request is ledgered and therefore needs a
+/// `command_id` on the outer frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeviceSetCanApprovePayload {
+    pub device_id: String,
+    pub can_approve: bool,
 }
 
 /// `devices.request_changes` request payload: no fields. An approved view-only

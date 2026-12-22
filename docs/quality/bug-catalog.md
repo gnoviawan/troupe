@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo 775.
+Progress on rows that aren't skipped: no property 3, partial 65, tested 22, todo 773.
 
 ## Rows
 
@@ -407,7 +407,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
 | `663064240` | 2026-10-31 | #1602 | claude-accounts | needs Rune check | todo |  |  | fix(claude-accounts): switch accounts on a rejected turn and restart reopening chats (#1602) |
-| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | todo |  |  | fix(acp): bound agent stdout line length before buffering (#1598) |
+| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | tested | For any agent stdout (text, CR, LF, CRLF, invalid UTF-8) read through buffers of 1 to 8 bytes, the bounded reader yields exactly what futures' AsyncBufReadExt::lines yields while every line is within the cap, and a line over the cap ends the stream with one InvalidData error after exactly the lines before it, nothing of the long line yielded (differential against lines(), in a harness of the production code and in CI). Wiring it into the agent connection is one call, not separately tested | `under_the_cap_the_reader_splits_lines_like_async_lines`, `a_line_over_the_cap_ends_the_stream_after_the_lines_before_it` in `src-tauri/src/acp/agent_process/bounded_lines_props_tests.rs` | fix(acp): bound agent stdout line length before buffering (#1598) |
 | `e90a25b23` | 2026-10-30 | #1576 | linux | in scope | todo |  |  | fix(linux): install bundled ripgrep outside /usr/bin (#1576) |
 | `41f057c7e` | 2026-10-29 | #1562 | chat | needs Rune check | todo |  |  | fix(chat): keep the Add to context button opaque on hover (#1562) |
 | `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | todo |  |  | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |
@@ -456,7 +456,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
 | `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | todo |  |  | fix(git): run git inside WSL for projects on WSL paths (#1341) |
 | `dfbb7a982` | 2026-10-17 | #1346 | chat | needs Rune check | todo |  |  | fix(chat): keep repeated messages on scroll-back and size splice bands from the source (#1346) |
-| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | todo |  |  | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
+| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | partial | The reopened chat's last-turn error comes from the newest turn boundary only: a prompt_complete with stopReason error, timeout or crashed reports it with the error object's string message, integer code and string providerCode, and a later user_prompt or agent_switch clears it, over random logs mixing other record types and wrongly typed fields (tested in a harness of the production code and in CI). Recording the error in the terminator (events.rs, turn.rs) and the renderer side: not covered | `the_newest_turn_boundary_decides_the_error_banner`, `a_later_prompt_or_switch_clears_a_failure` in `src-tauri/src/acp/session_payload/last_turn_error_props_tests.rs` | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
@@ -648,7 +648,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo
 | `7c545a79e` | 2026-10-03 | #830 | ui | needs Rune check | todo |  |  | fix(ui): render browser consent in the focused surface (in-chat card replaces centered modal) (#830) |
 | `54ec546f2` | 2026-10-03 | #829 | acp | in scope | todo |  |  | fix(acp): evaluate browser page scripts via Windows CDP with transport-scoped bridge fallback (#829) |
 | `ae85ffa6b` | 2026-10-03 | #826 | ui | needs Rune check | todo |  |  | fix(ui): open agent browser tabs in a dedicated right 2/3 pane (#826) |
-| `0d89ae1bd` | 2026-10-03 | #827 | acp | in scope | todo |  |  | fix(acp): accept flat and nested browser tool params (#827) |
+| `0d89ae1bd` | 2026-10-03 | #827 | acp | in scope | partial | TermulBrowserInput::parse reads flat, nested and mixed browser calls alike: the arguments are the nested ones plus the flat ones not nested (nested wins), a top-level element wins and a nested one is otherwise hoisted, no arguments read as null, through parse and serde alike; a wrongly typed action, element, args or call is rejected as invalid_params and the rejection quotes no argument value (tested in a harness of the production code and in CI). navigate/new_tab requiring a url, and the rejection logs: example tests only | `flat_and_nested_calls_parse_alike`, `a_wrongly_typed_call_is_rejected_without_quoting_values` in `src-tauri/src/acp/host_mcp/browser_input_props_tests.rs` | fix(acp): accept flat and nested browser tool params (#827) |
 | `993a8aace` | 2026-10-02 | #809 | acp | in scope | partial | loading a log cut at any byte returns exactly the records written in full (tested). Reconciling last_seq and the seq-intruder salvage on recover(): P1.4 | `loading_a_torn_log_returns_every_record_written_in_full` in `src-tauri/src/acp/session_persistence/torn_tail_props_tests.rs` | fix(acp): heal crash-corrupted session history instead of failing resume (#809) |
 | `46cec5a68` | 2026-10-01 | #792 | acp | needs Rune check | todo |  |  | fix(acp): drop warm-pool slots on renderer-initiated teardown (#792) |
 | `1924e67af` | 2026-10-01 | #781 | ci | skipped | CI only |  |  | fix(ci): notarize and staple the macOS DMG in release workflow (#781) |
