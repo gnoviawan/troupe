@@ -142,7 +142,7 @@ data class LauncherUiState(
     val canLaunch: Boolean get() = canLaunch(this)
 
     /** The `@` or `/` menu open above the composer, if any. */
-    val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft) else null
+    val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
 }
 
 /**

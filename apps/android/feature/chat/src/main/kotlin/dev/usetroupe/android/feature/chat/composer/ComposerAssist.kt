@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.SlashTrigger
 import dev.usetroupe.android.core.data.composer.applyMention
 import dev.usetroupe.android.core.data.composer.applySlash
+import dev.usetroupe.android.core.data.composer.clearSlash
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.findSlashTrigger
 import dev.usetroupe.android.core.data.composer.slashItems
@@ -53,6 +54,8 @@ data class ComposerAssist(
     val canMention: Boolean = false,
     val commands: List<AvailableCommand> = emptyList(),
     val skills: List<AgentSkill> = emptyList(),
+    /** Why `GET /skills` failed; the `/` menu and the sheet say so instead of listing no skills. */
+    val skillsError: String? = null,
     /** No chat session yet (new chat): the agent has listed no commands, so only skills show. */
     val beforeSession: Boolean = false,
     val files: FileSearch = FileSearch.Idle,
@@ -61,8 +64,11 @@ data class ComposerAssist(
     /** The sheet's Commands list for its search field. */
     val sheetItems: List<SlashItem> get() = slashItems(commands, skills, local.sheetQuery)
 
-    /** The menu the caret opens in [draft], unless Back closed it. */
-    fun inlineMenu(draft: ComposerDraft): InlineMenu? {
+    /**
+     * The menu the caret opens in [draft], unless Back closed it. [picker] adds its Model and
+     * option values (Effort, Mode, ...) to the `/` menu.
+     */
+    fun inlineMenu(draft: ComposerDraft, picker: ModelPickerState): InlineMenu? {
         val caret = draft.caret ?: return null
         if (canMention) {
             findMentionTrigger(draft.text, caret)?.let { trigger ->
@@ -70,8 +76,56 @@ data class ComposerAssist(
             }
         }
         val slash = findSlashTrigger(draft.text, caret) ?: return null
-        if (local.dismissedAt == 0) return null
-        return InlineMenu.Slash(slash, slashItems(commands, skills, slash.filter))
+        if (slash.start == local.dismissedAt) return null
+        return InlineMenu.Slash(slash, slashSections(slash.filter, picker))
+    }
+
+    /**
+     * The `/` menu's sections for [filter] (`slash-menu-model.ts` `buildSlashSections`): Skills,
+     * Commands, then Model and each choice option of [picker] (Effort, Mode, ...). A risky mode
+     * is left out: it asks first, which only the agent sheet does. Empty sections are dropped.
+     */
+    fun slashSections(filter: String, picker: ModelPickerState): List<SlashSection> {
+        val items = slashItems(commands, skills, filter)
+        val models = (picker.models as? ModelListState.Loaded)?.let { loaded ->
+            SlashSection(
+                "Model",
+                loaded.models.filter { matchesAny(filter, it.name, "model") }.map { model ->
+                    val current = model.id == loaded.currentModelId
+                    SlashRow.Control(
+                        key = "model:${model.id}",
+                        label = model.name,
+                        hint = model.description,
+                        selected = current,
+                        icon = ControlIcon.Model,
+                        event = if (current) null else ModelPickerEvent.SelectModel(model.id),
+                    )
+                },
+            )
+        }
+        val options = picker.options.filterIsInstance<AgentOption.Choice>().map { option ->
+            SlashSection(
+                option.label,
+                option.choices
+                    .filter { !it.unavailable && !(option.isMode && isRiskyMode(it.value)) }
+                    .filter { matchesAny(filter, it.name, option.label) }
+                    .map { choice ->
+                        SlashRow.Control(
+                            key = "option:${option.id}=${choice.value}",
+                            label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
+                            hint = choice.description,
+                            selected = choice.value == option.value,
+                            icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
+                            event = optionPick(option, choice.value),
+                        )
+                    },
+            )
+        }
+        return listOfNotNull(
+            SlashSection("Skills", items.filterIsInstance<SlashItem.Skill>().map(SlashRow::Item)),
+            SlashSection("Commands", items.filterIsInstance<SlashItem.Command>().map(SlashRow::Item)),
+            models,
+        ).plus(options).filter { it.rows.isNotEmpty() }
     }
 
     /** The search state for [query]: an answer for an older query still reads as loading. */
@@ -83,14 +137,60 @@ data class ComposerAssist(
     }
 }
 
-/** The menu shown above the composer while the caret is in an `@` or a leading `/` word. */
+/** The menu shown above the composer while the caret is in an `@` or a `/` word. */
 @Immutable
 sealed interface InlineMenu {
     @Immutable
     data class Mention(val trigger: MentionTrigger, val search: FileSearch) : InlineMenu
 
     @Immutable
-    data class Slash(val trigger: SlashTrigger, val items: List<SlashItem>) : InlineMenu
+    data class Slash(val trigger: SlashTrigger, val sections: List<SlashSection>) : InlineMenu {
+        val rows: List<SlashRow> get() = sections.flatMap { it.rows }
+    }
+}
+
+/** One headed group of the `/` menu: Skills, Commands, Model, Effort, Mode. */
+@Immutable
+data class SlashSection(val heading: String, val rows: List<SlashRow>)
+
+/** One `/` menu row: a skill or command that writes `/name`, or a value the pick sets on the chat. */
+@Immutable
+sealed interface SlashRow {
+    val key: String
+
+    @Immutable
+    data class Item(val item: SlashItem) : SlashRow {
+        override val key: String get() = item.key
+    }
+
+    /**
+     * A Model or option value. A pick takes the `/` word out and sends [event] to the picker;
+     * the current value ([selected]) has no event.
+     */
+    @Immutable
+    data class Control(
+        override val key: String,
+        val label: String,
+        val hint: String?,
+        val selected: Boolean,
+        val icon: ControlIcon,
+        val event: ModelPickerEvent?,
+    ) : SlashRow
+}
+
+/** The glyph of a [SlashRow.Control]. */
+@Immutable
+sealed interface ControlIcon {
+    data object Model : ControlIcon
+
+    data object Option : ControlIcon
+
+    data class Mode(val modeId: String) : ControlIcon
+}
+
+private fun matchesAny(filter: String, vararg fields: String?): Boolean {
+    val f = filter.trim().lowercase()
+    return f.isEmpty() || fields.any { it?.lowercase()?.contains(f) == true }
 }
 
 /** The system pickers behind the sheet's tiles. */
@@ -106,7 +206,11 @@ sealed interface AssistEvent {
     data class Refused(val message: String) : AssistEvent
     data class RemoveAttachment(val id: String) : AssistEvent
     data class PickFile(val mention: FileMention) : AssistEvent
-    data class PickSlash(val item: SlashItem) : AssistEvent
+    /** A skill or command; [trigger] is the `/` word a menu pick replaces, null from the sheet. */
+    data class PickSlash(val item: SlashItem, val trigger: SlashTrigger?) : AssistEvent
+
+    /** A Model or option row of the `/` menu: its `/` word goes; the picker gets the row's event. */
+    data class PickControl(val trigger: SlashTrigger) : AssistEvent
     data class SheetQuery(val query: String) : AssistEvent
 
     /** "Mention a file": an `@` at the caret, so the `@` menu opens. */
@@ -138,12 +242,16 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
         AssistResult(edited.copy(mentions = mentions), local.copy(dismissedAt = null))
     }
     is AssistEvent.PickSlash -> {
-        val edit = applySlash(draft.text, event.item.name)
+        val edit = applySlash(draft.text, event.item.name, event.trigger)
         val skills = when (val item = event.item) {
             is SlashItem.Skill -> draft.skills.filterNot { it.name == item.name } + SkillRef(item.name, item.path)
             is SlashItem.Command -> draft.skills
         }
         AssistResult(draft.withText(edit.text, edit.caret).copy(skills = skills), local.copy(dismissedAt = null, sheetQuery = ""))
+    }
+    is AssistEvent.PickControl -> {
+        val edit = clearSlash(draft.text, event.trigger)
+        AssistResult(draft.withText(edit.text, edit.caret), local.copy(dismissedAt = null))
     }
     is AssistEvent.SheetQuery -> AssistResult(draft, local.copy(sheetQuery = event.query))
     AssistEvent.StartMention -> {
@@ -152,12 +260,9 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
         AssistResult(draft.insert(if (spaced) " @" else "@"), local.copy(dismissedAt = null))
     }
     AssistEvent.DismissMenu -> {
-        val open = inlineMenu(draft)
-        val at = when (open) {
-            is InlineMenu.Mention -> open.trigger.start
-            is InlineMenu.Slash -> 0
-            null -> local.dismissedAt
-        }
+        val at = draft.caret?.let { caret ->
+            findMentionTrigger(draft.text, caret)?.takeIf { canMention }?.start ?: findSlashTrigger(draft.text, caret)?.start
+        } ?: local.dismissedAt
         AssistResult(draft, local.copy(dismissedAt = at))
     }
 }
@@ -168,6 +273,6 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
  */
 fun ComposerAssist.afterEdit(draft: ComposerDraft): AssistLocal {
     val dismissed = local.dismissedAt ?: return local.copy(notice = null)
-    val stillThere = draft.text.getOrNull(dismissed).let { it == '@' || (dismissed == 0 && it == '/') }
+    val stillThere = draft.text.getOrNull(dismissed).let { it == '@' || it == '/' }
     return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere })
 }
