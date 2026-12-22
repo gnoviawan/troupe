@@ -34,6 +34,8 @@ pub struct CardUi {
     /// An edit's command id, reused while the same text is retried after a dropped link.
     pub edit_command: Option<(String, String, String)>,
     pub rule_command: Option<(String, String)>,
+    /// This link asked what the host supports (after its first ledger frame).
+    pub probed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,9 +56,12 @@ impl State {
         });
     }
 
-    /// A new link: ask what this host supports. Sent after the boot reads so their call
-    /// numbers stay put.
-    pub(crate) fn crew_approvals_probe(&mut self) {
+    /// Ask what this host supports, once per link, when its first ledger frame arrives: a
+    /// host without the ledger is never asked, and the boot reads keep their call numbers.
+    fn crew_approvals_probe(&mut self) {
+        if std::mem::replace(&mut self.crew_ui.approval.probed, true) {
+            return;
+        }
         self.raw_call("crew_always_asks", json!({}), Pending::Crew(Call::Approval(ApprovalCall::AlwaysAsks)));
         self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
     }
@@ -72,6 +77,7 @@ impl State {
             Ok(()) => {
                 let pending = self.crew_ui.approvals.pending_count();
                 log::info!("[crew.approvals] ledger: {pending} pending");
+                self.crew_approvals_probe();
                 let ui = &mut self.crew_ui.approval;
                 let approvals = &self.crew_ui.approvals;
                 ui.busy.retain(|id| approvals.get(id).is_some_and(|r| r.is_pending()));

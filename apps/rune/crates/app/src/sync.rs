@@ -545,7 +545,6 @@ impl State {
         self.palette_link_reset();
         // Last, so the boot reads keep their call numbers.
         self.sidebar_begin();
-        self.crew_approvals_probe();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While

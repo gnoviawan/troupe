@@ -69,10 +69,14 @@ fn ledger(s: &State) -> Value {
 }
 
 #[test]
-fn a_link_watches_the_ledger_and_asks_what_the_host_supports() {
-    let s = connected();
+fn a_link_watches_the_ledger_and_asks_what_the_host_supports_once_it_answers() {
+    let mut s = connected();
     assert!(s.session.sync.sent.iter().any(|c| matches!(c,
         Command::Watch { watch: WsWatchName::Crew, scope } if scope == "requests")));
+    // Nothing is asked before the host shows it has a ledger.
+    assert!(raw_calls(&s, "crew_rules").is_empty());
+    s.apply(requests_frame(json!([])));
+    s.apply(requests_frame(json!([])));
     assert_eq!(raw_calls(&s, "crew_always_asks").len(), 1);
     assert_eq!(raw_calls(&s, "crew_rules").len(), 1);
 }
@@ -215,6 +219,7 @@ fn an_older_host_hides_the_whole_feature() {
 #[test]
 fn unknown_rule_commands_hide_the_switch_and_edit() {
     let mut s = connected();
+    s.apply(requests_frame(json!([])));
     let (call, _) = raw_calls(&s, "crew_rules")[0];
     s.apply(Output::Reply { call, result: err("BAD_REQUEST", "Unknown command: crew_rules") });
     assert_eq!(s.crew_ui.approvals.rules, model::crew_requests::Support::No);
