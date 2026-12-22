@@ -274,9 +274,14 @@ class TranscriptRepository(
             return OlderResult.Failed(error?.code?.value, reply.failureText())
         }
         val latest = entry.state.value
-        val next = withContext(compute) { SwitchChain.splice(latest, step, payload, limit) }
+        val spliced = withContext(compute) { SwitchChain.splice(latest, step, payload, limit) }
+        // Commit against the model as it is now: live events that landed during the splice stay,
+        // and a page for a step the chain has already passed (a refresh and an older() racing) is dropped.
+        val now = entry.state.value
+        if (now !== latest && SwitchChain.nextEarlierStep(now) != step) return OlderResult.Loaded(0)
+        val next = if (now === latest) spliced else SwitchChain.splice(now, step, payload, limit)
         entry.state.value = next
-        return OlderResult.Loaded(next.items.size - latest.items.size)
+        return OlderResult.Loaded(next.items.size - now.items.size)
     }
 
     /**

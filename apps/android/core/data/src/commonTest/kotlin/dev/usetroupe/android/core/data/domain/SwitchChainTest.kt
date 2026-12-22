@@ -7,17 +7,25 @@ import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.MaterializedAgentSwitch
 import dev.usetroupe.android.core.model.MaterializedChatMessage
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
+import dev.usetroupe.android.core.model.MaterializedToolCallSummary
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.TitleSource
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 /** A chat that switched agents reads as one conversation: its markers, the earlier session above it, one list row. */
 class SwitchChainTest : PlatformTest() {
@@ -88,6 +96,25 @@ class SwitchChainTest : PlatformTest() {
         assertTrue(boundary.handoffBoundary)
         assertEquals("", boundary.text)
         assertEquals(TurnId("t3"), summaryOnly.openTurn, "the handoff turn is still a real turn")
+    }
+
+    @Test
+    fun aSubagentStepInTheEarlierSessionKeepsItsDispatch() {
+        val claude = { parent: String? ->
+            buildJsonObject { putJsonObject("claudeCode") { put("toolName", "Task"); parent?.let { put("parentToolUseId", it) } } }
+        }
+        val calls = listOf(
+            MaterializedToolCallSummary("toolu_dispatch", ToolKind.Other, seq = 1, timestamp = 1000, meta = claude(null), restoredSummary = false),
+            MaterializedToolCallSummary("toolu_step", ToolKind.Read, seq = 2, timestamp = 2000, meta = claude("toolu_dispatch"), restoredSummary = false),
+        )
+        val own = TranscriptFold.fromHistory(target, targetPage).copy(hasOlder = false)
+        val spliced = SwitchChain.splice(own, SwitchChain.EarlierStep.Tail(source), sourcePage.copy(toolCalls = calls), limit = 50)
+        val prefix = "switch-splice:sess-source:"
+        val tools = spliced.items.filterIsInstance<TranscriptItem.ToolCall>()
+        assertEquals(listOf("${prefix}toolu_dispatch", "${prefix}toolu_step"), tools.map { it.toolCallId })
+        val parent = (tools[1].meta as JsonObject)["claudeCode"]!!.jsonObject["parentToolUseId"]!!.jsonPrimitive.content
+        assertEquals("${prefix}toolu_dispatch", parent)
+        assertEquals("Task", (tools[1].meta as JsonObject)["claudeCode"]!!.jsonObject["toolName"]!!.jsonPrimitive.content)
     }
 
     @Test

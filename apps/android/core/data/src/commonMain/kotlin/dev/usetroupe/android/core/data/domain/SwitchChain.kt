@@ -5,6 +5,9 @@ import dev.usetroupe.android.core.model.MaterializedAgentSwitch
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TitleSource
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * A conversation that switched agents in place: the old session keeps a durable `agent_switch`
@@ -287,13 +290,24 @@ val TranscriptItem.spliced: Boolean get() = key.startsWith(SwitchChain.SPLICE_PR
 
 private val SwitchMarker.spliced: Boolean get() = key.startsWith(SwitchChain.SPLICE_PREFIX)
 
-/** The item under an earlier session's key prefix and seq band. Tool ids move too, so a live card never merges into it. */
+/**
+ * The item under an earlier session's key prefix and seq band. Tool ids move too, so a live card
+ * never merges into it, and a subagent step's parent id moves with its dispatch.
+ */
 private fun TranscriptItem.rebased(prefix: String, offset: Long): TranscriptItem = when (this) {
     is TranscriptItem.UserMessage -> copy(key = prefix + key, seq = seq + offset)
     is TranscriptItem.AssistantText -> copy(key = prefix + key, seq = seq + offset)
     is TranscriptItem.Thought -> copy(key = prefix + key, seq = seq + offset)
-    is TranscriptItem.ToolCall -> copy(key = prefix + key, seq = seq + offset, toolCallId = prefix + toolCallId)
+    is TranscriptItem.ToolCall -> copy(key = prefix + key, seq = seq + offset, toolCallId = prefix + toolCallId, meta = meta?.withParent(prefix))
     is TranscriptItem.Plan -> copy(key = prefix + key, seq = seq + offset)
     is TranscriptItem.Error -> copy(key = prefix + key, seq = seq + offset)
     is TranscriptItem.Permission -> copy(key = prefix + key, seq = seq + offset)
+}
+
+/** `_meta.claudeCode.parentToolUseId` under [prefix], as the dispatch's own id is. */
+private fun JsonElement.withParent(prefix: String): JsonElement {
+    val meta = this as? JsonObject ?: return this
+    val claude = meta["claudeCode"] as? JsonObject ?: return this
+    val parent = (claude["parentToolUseId"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return this
+    return JsonObject(meta + ("claudeCode" to JsonObject(claude + ("parentToolUseId" to JsonPrimitive(prefix + parent)))))
 }
