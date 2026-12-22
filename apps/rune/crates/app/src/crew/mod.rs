@@ -4,6 +4,8 @@
 
 mod about;
 pub(crate) mod about_state;
+pub(crate) mod approval_settings;
+mod approval_settings_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
@@ -14,11 +16,12 @@ pub(crate) mod members;
 mod rail;
 mod scenes;
 pub use scenes::{
-    about_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
+    about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
     faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
     working_scene,
 };
+mod settings_rail;
 mod shell;
 mod today;
 mod transcript;
@@ -100,11 +103,14 @@ impl State {
         let close_about = !matches!(page, CrewPage::Member { .. });
         self.save_about_role();
         log::info!("[crew] open page {page:?}");
-        if let CrewPage::Settings = page {
-            self.crew.open_page(CrewPage::Settings);
-            self.open_settings(None);
-        } else {
-            self.crew.open_page(page);
+        let settings = page == CrewPage::Settings;
+        if settings && self.crew.crew_page != CrewPage::Settings {
+            self.crew_ui.approval_settings.back = Some(self.crew.crew_page.clone());
+        }
+        self.crew.open_page(page);
+        if settings {
+            self.route = crate::Route::Workspace;
+            self.crew_approvals_opened();
         }
         if close_about {
             self.close_crew_about();

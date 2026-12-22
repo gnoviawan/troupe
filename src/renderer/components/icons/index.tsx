@@ -10,6 +10,7 @@ import {
   ArrowRight02Icon,
   ArrowUp02Icon,
   AtIcon,
+  BanknoteIcon,
   BellIcon,
   Bookmark02Icon,
   BotIcon,
@@ -44,6 +45,7 @@ import {
   Clock01Icon,
   CodeIcon,
   Comment01Icon,
+  CompassIcon,
   ComputerTerminal01Icon,
   CopyIcon,
   CopyXIcon,
@@ -105,6 +107,7 @@ import {
   Loading02Icon,
   LockIcon,
   MapsIcon,
+  Megaphone01Icon,
   Menu01Icon,
   MessageQuestionIcon,
   MessageSquareIcon,
@@ -112,6 +115,7 @@ import {
   MinimizeIcon,
   MinusIcon,
   MonitorIcon,
+  MonitorSmartphoneIcon,
   MoreHorizontalIcon,
   MusicNote01Icon,
   NetworkIcon,
@@ -162,6 +166,7 @@ import {
   Unlink01Icon,
   Upload01Icon,
   UserIcon,
+  UsersIcon,
   Video01Icon,
   WholeWordIcon,
   Wifi01Icon,
@@ -431,6 +436,13 @@ export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
 export const Note = hugeIcon('Note', Note01Icon)
+
+// Crew settings glyphs.
+export const Banknote = hugeIcon('Banknote', BanknoteIcon)
+export const Compass = hugeIcon('Compass', CompassIcon)
+export const Megaphone = hugeIcon('Megaphone', Megaphone01Icon)
+export const MonitorSmartphone = hugeIcon('MonitorSmartphone', MonitorSmartphoneIcon)
+export const Users = hugeIcon('Users', UsersIcon)
 export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)
 export const QrCode = hugeIcon('QrCode', QrCodeIcon)
