@@ -102,7 +102,12 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         .collect();
     if rows.is_empty() {
         let paused = !s.crew_ui.routines.list.coming_up(now, 1, |_, _| false).is_empty();
-        let words = if paused { "Nothing runs while your crew is paused." } else { "Nothing scheduled yet." };
+        let crew = u64::try_from(now).is_ok_and(|now| s.crew.paused_at(now));
+        let words = match (paused, crew) {
+            (false, _) => "Nothing scheduled yet.",
+            (true, true) => "Nothing runs while your crew is paused.",
+            (true, false) => "Everyone with a routine coming up is paused.",
+        };
         return out.child(quiet(t, words, phone));
     }
     out.children(rows)

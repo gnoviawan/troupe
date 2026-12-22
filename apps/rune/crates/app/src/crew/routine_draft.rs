@@ -358,8 +358,11 @@ impl Draft {
             Repeat::Every => Some(picked.next_every(self.since, now, 2)),
             _ => {
                 self.opened.as_ref().filter(|stored| stored.when == picked)?;
-                let ahead = self.upcoming.as_ref()?.iter().copied().filter(|at| *at > now);
-                Some(ahead.take(if picked.repeat == Repeat::Custom { 3 } else { 2 }).collect())
+                let listed = self.upcoming.as_ref()?;
+                let shown = if picked.repeat == Repeat::Custom { 3 } else { 2 };
+                let ahead: Vec<i64> = listed.iter().copied().filter(|at| *at > now).take(shown).collect();
+                // Slots that have all passed since the host listed them say nothing about the next.
+                (listed.is_empty() || !ahead.is_empty()).then_some(ahead)
             }
         }
     }

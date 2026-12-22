@@ -377,22 +377,74 @@ fn a_change_after_a_try_is_shown_before_it_can_be_turned_on() {
     let mut off = routine("p");
     off["enabled"] = json!(false);
     off["armed"] = json!(false);
-    answer(&mut s, "crew_routine_approve", Ok(json!({ "routine": off })));
+    off["revision"] = json!(5);
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": off })));
     answer(&mut s, "crew_routine_run_now", Ok(json!({"run": {}})));
-    // The frame with revision 5 has not arrived: the host refuses the revision on screen.
+    // The frame with revision 6 has not arrived: the host refuses the revision on screen.
     s.submit_routine(Then::Close);
     let approve = calls(&s, "crew_routine_approve").pop().expect("an approval").1;
-    assert_eq!(approve, json!({"routineId": "p", "revision": 4, "enabled": true}));
+    assert_eq!(approve, json!({"routineId": "p", "revision": 5, "enabled": true}));
     answer(&mut s, "crew_routine_approve", Err(("REVISION_CONFLICT", "stale")));
     let mut newer = off;
-    newer["revision"] = json!(5);
+    newer["revision"] = json!(6);
     newer["message"] = json!("Their words.");
     answer(&mut s, "crew_routines", Ok(json!({ "routines": [newer] })));
     assert_eq!(dialog(&s).message.text, "Their words.");
     assert!(dialog(&s).error.is_some(), "the text does not change in silence");
     s.submit_routine(Then::Close);
     let approve = calls(&s, "crew_routine_approve").pop().expect("an approval").1;
-    assert_eq!(approve["revision"], 5);
+    assert_eq!(approve["revision"], 6);
+}
+
+#[test]
+fn trying_a_proposal_never_says_off_to_the_host() {
+    let mut s = with(&[proposal("p")]);
+    s.open_routine("p");
+    s.submit_routine(Then::Try);
+    assert!(calls(&s, "crew_routine_approve").is_empty());
+    let payload = &calls(&s, "crew_routine_save")[0].1;
+    assert_eq!((&payload["routineId"], &payload["baseRevision"]), (&json!("p"), &json!(4)));
+    assert_eq!(payload["when"], routine("p")["when"]);
+    assert!(payload.get("enabled").is_none(), "the host keeps what another device chose");
+    // Another device had turned it on.
+    let mut on = routine("p");
+    on["revision"] = json!(5);
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": on })));
+    assert_eq!(calls(&s, "crew_routine_run_now").len(), 1);
+    assert!(!dialog(&s).off() && !dialog(&s).turns_on);
+}
+
+#[test]
+fn turning_on_again_after_a_dropped_link_is_a_new_command() {
+    let mut off = routine("a");
+    off["enabled"] = json!(false);
+    off["armed"] = json!(false);
+    let mut s = with(&[off.clone()]);
+    s.set_routine_enabled("a", true);
+    answer(&mut s, "crew_routine_approve", Err((CLOSED, "")));
+    s.set_routine_enabled("a", false);
+    answer(&mut s, "crew_routine_set_enabled", Ok(json!({ "routine": off })));
+    s.set_routine_enabled("a", true);
+    let sent = calls(&s, "crew_routine_approve");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].1, sent[1].1);
+    assert!(sent[1].2.is_some());
+    assert_ne!(sent[0].2, sent[1].2, "the host would replay its old answer to a used id");
+}
+
+#[test]
+fn the_dialog_settles_while_a_switch_sends_the_same_change() {
+    let mut off = routine("a");
+    off["enabled"] = json!(false);
+    off["armed"] = json!(false);
+    let mut s = with(&[off]);
+    s.set_routine_enabled("a", true);
+    s.edit_routine("a");
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").turns_on = true;
+    s.submit_routine(Then::Close);
+    assert_eq!(calls(&s, "crew_routine_approve").len(), 2);
+    answer(&mut s, "crew_routine_approve", Ok(json!({"routine": routine("a")})));
+    assert!(s.crew_ui.routines.dialog.is_none());
 }
 
 #[test]
@@ -432,6 +484,7 @@ fn a_switch_turns_on_only_the_listed_revision() {
     let toast = s.toasts.visible().last().and_then(|t| t.description.clone()).expect("a reason");
     assert!(toast.starts_with("This routine just changed."), "{toast}");
     assert_eq!(calls(&s, "crew_routines").len(), 1, "the newer one is read");
+    assert_eq!(s.crew_ui.routines.panel.as_deref(), Some("a"), "its panel shows the message to check");
 }
 
 #[test]
@@ -562,6 +615,45 @@ fn a_custom_schedule_and_its_next_runs_are_readable() {
     assert!(says("Every hour from 08:00 to 17:00 on weekdays"));
     assert!(says("Next: Tomorrow 08:00, then Tomorrow 09:00, then Tomorrow 10:00"));
     assert!(present(&rt, "crew-routine-name-whole"));
+}
+
+#[test]
+fn slots_that_have_all_passed_are_not_no_runs() {
+    let now = crate::ids::now_ms() as i64;
+    let mut p = proposal("p");
+    p["upcoming"] = json!([now - 120_000, now - 60_000]);
+    let mut s = with(&[p.clone()]);
+    s.open_routine("p");
+    assert_eq!(dialog(&s).next(now), None, "nothing is known about the next one");
+    p["upcoming"] = json!([now + 60_000]);
+    answer(&mut s, "crew_routines", Ok(json!({ "routines": [p.clone()] })));
+    assert_eq!(dialog(&s).next(now), Some(vec![now + 60_000]), "opening it asked the host again");
+    p["upcoming"] = json!([]);
+    frame(&mut s, &[p]);
+    assert_eq!(dialog(&s).next(now), Some(Vec::new()), "the host lists none");
+    s.edit_routine("p");
+    answer(&mut s, "crew_routines", Err(("rate_limited", "slow down")));
+    assert_eq!(s.crew_ui.routines.list.status, Status::Ready, "a refused refresh hides nothing");
+}
+
+#[test]
+fn a_refused_read_shows_over_the_older_runs_in_the_panel() {
+    let mut s = with(&[routine("a")]);
+    s.open_routine("a");
+    s.crew_routines_tick();
+    let run = json!({
+        "runId": "r1", "routineId": "a", "memberId": "mia", "routineName": "Morning sweep", "trigger": "scheduled",
+        "scheduledFor": 1, "startedAt": 1, "finishedAt": 2, "status": "failed", "stopReason": "member_busy",
+    });
+    answer(&mut s, "crew_routine_runs", Ok(json!({ "runs": [run] })));
+    frame(&mut s, &[routine("a")]);
+    // The tab's own read is still on the wire, so this reads the panel's runs again.
+    s.crew_routines_tick();
+    answer(&mut s, "crew_routine_runs", Err(("CREW_ROUTINES_FAILED", "no")));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-routine-panel-runs-failed"));
+    let said = "Mia was busy when it was due";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)), "the older run stays");
 }
 
 #[test]

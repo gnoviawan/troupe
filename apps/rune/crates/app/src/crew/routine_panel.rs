@@ -249,12 +249,14 @@ fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMembe
         .gap(10.0)
         .child(heading(t, "Last runs", touch));
     let runs = s.crew_ui.routines.runs(&RunsOf::Routine(routine.id.clone()));
+    let failed = runs.is_some_and(|runs| runs.failed).then(|| {
+        runs_failed(t, "crew-routine-panel-runs-failed", RunsOf::Routine(routine.id.clone()), touch)
+    });
+    let out = out.children(failed);
     match runs {
-        Some(runs) if !runs.rows.is_empty() => {
+        // Older rows stay under the refusal.
+        Some(runs) if runs.failed || !runs.rows.is_empty() => {
             out.children(runs.rows.iter().map(|run| run_row(s, t, m, run, touch)))
-        }
-        Some(runs) if runs.failed => {
-            out.child(runs_failed(t, "crew-routine-panel-runs-failed", RunsOf::Routine(routine.id.clone()), touch))
         }
         Some(runs) if runs.loaded => out.child(heading(t, "It hasn't run yet.", touch)),
         _ => out.child(heading(t, "Loading…", touch)),

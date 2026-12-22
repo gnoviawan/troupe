@@ -228,10 +228,11 @@ impl When {
             return Vec::new();
         }
         let unit = if self.every_hours { HOUR_MS } else { MINUTE_MS };
-        let Ok(step) = i64::try_from(u64::from(self.every) * unit) else { return Vec::new() };
-        let anchor = self.anchor.unwrap_or(anchor);
+        // Wide, as on the host: a stored anchor can be any i64.
+        let step = i128::from(u64::from(self.every) * unit);
+        let (anchor, now) = (i128::from(self.anchor.unwrap_or(anchor)), i128::from(now));
         let first = if now < anchor { anchor } else { anchor + ((now - anchor) / step + 1) * step };
-        (0..).map_while(|k: i64| first.checked_add(k.checked_mul(step)?)).take(n).collect()
+        (0_i128..).map_while(|k| i64::try_from(first + k * step).ok()).take(n).collect()
     }
 
     /// The zone a stored clock time runs in, when it is not `device`'s.

@@ -69,6 +69,8 @@ pub(crate) enum Then {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     List,
+    /// The list again, for its next runs. A refusal leaves what is on screen.
+    Refresh,
     Runs(RunsOf),
     Save(Then),
     Approve(Then),
@@ -427,6 +429,8 @@ impl State {
         let Some(routine) = ui.list.get(id) else { return };
         let sentence = ui.sentences.get(&routine.id).filter(|_| routine.proposed).cloned();
         ui.dialog = Some(Draft::of(routine, sentence, now_ms() as i64));
+        // The host sends a frame only when a routine changes, so the slots listed may have passed.
+        self.raw_call_with("crew_routines", json!({}), |call| Pending::Crew(Call::Routine(Act::Refresh, call)));
     }
 
     /// "Set it up yourself": the dialog with nothing in it.
@@ -445,6 +449,16 @@ impl State {
         draft.when_open = true;
         draft.error = Some((Field::When, TIME_PASSED.to_owned()));
         true
+    }
+
+    /// A row's switch was refused because the routine changed. The row does not show its
+    /// message, so open the panel, unless the user has moved on.
+    fn show_changed(&mut self, id: &str) {
+        let ui = &self.crew_ui.routines;
+        let member = ui.list.get(id).map(|r| r.member_id.clone());
+        if ui.dialog.is_none() && ui.panel.is_none() && member.is_some() && self.about_member_id() == member {
+            self.open_routine(id);
+        }
     }
 
     pub(crate) fn open_routine(&mut self, id: &str) {
@@ -496,17 +510,17 @@ impl State {
         }
         draft.error = None;
         draft.tried = false;
-        if let Some(id) = draft.routine.clone().filter(|_| draft.untouched()) {
-            let (revision, proposed, turns_on) = (draft.revision, draft.proposed, draft.turns_on);
-            let approve = |enabled: bool| json!({"routineId": id, "revision": revision, "enabled": enabled});
+        // A proposal has to be approved before it can run. Trying one saves it without `enabled`:
+        // it stays off, unless another device has turned it on meanwhile.
+        let tries_proposal = then == Then::Try && draft.proposed;
+        if let Some(id) = draft.routine.clone().filter(|_| !tries_proposal && draft.untouched()) {
+            let (revision, turns_on) = (draft.revision, draft.turns_on);
             match then {
                 Then::Close if turns_on => {
-                    self.send_draft("crew_routine_approve", approve(true), Act::Approve(then), then);
+                    let payload = json!({"routineId": id, "revision": revision, "enabled": true});
+                    self.send_draft("crew_routine_approve", payload, Act::Approve(then), then);
                 }
                 Then::Close => self.crew_ui.routines.dialog = None,
-                Then::Try if proposed => {
-                    self.send_draft("crew_routine_approve", approve(false), Act::Approve(then), then);
-                }
                 Then::Try => self.try_routine(&id),
             }
             return;
@@ -594,17 +608,20 @@ impl State {
     }
 
     /// Send one change. The same change again while it is unanswered does nothing, and a retry
-    /// after a dropped link reuses its command id, so the host runs it once. Answers the
-    /// fingerprint its reply comes back with.
+    /// after a dropped link reuses its command id, so the host runs it once. An approval always
+    /// gets a new id: twice does no harm, while the host's replayed answer could say "on" for a
+    /// routine turned off since. Answers the fingerprint its reply comes back with.
     fn routine_command(&mut self, kind: &'static str, payload: Value, act: Act) -> u64 {
-        let print = fingerprint(kind, &payload);
+        // A switch or a setting settles on its own: the dialog may send the very same change.
+        let own = matches!(act, Act::Enable(_) | Act::Missed(_));
+        let print = fingerprint(kind, &payload) ^ u64::from(own);
         let now = now_ms();
         let ui = &mut self.crew_ui.routines;
         if !ui.busy.insert(print) {
             return print;
         }
         let id = match ui.commands.get(&print) {
-            Some((id, at)) if now - at < RETRY_MS => id.clone(),
+            Some((id, at)) if kind != "crew_routine_approve" && now - at < RETRY_MS => id.clone(),
             _ => crate::ids::uuid(),
         };
         ui.commands.insert(print, (id.clone(), now));
@@ -617,6 +634,13 @@ impl State {
     pub(crate) fn crew_routine_reply(&mut self, act: Act, tag: u64, result: Result<Option<Value>, WsError>) {
         match act {
             Act::List => return self.routines_read(result),
+            Act::Refresh => {
+                match result {
+                    Ok(value) => self.crew_routines_watched(&value.unwrap_or(Value::Null)),
+                    Err(e) => log::warn!("[crew.routines] refresh refused: {}", e.code),
+                }
+                return;
+            }
             Act::Runs(of) => return self.runs_read(&of, tag, result),
             _ => {}
         }
@@ -637,7 +661,11 @@ impl State {
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
                 if !(matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)) {
+                    let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
                     self.routine_settled("Could not change the routine", result);
+                    if conflict {
+                        self.show_changed(&id);
+                    }
                 }
             }
             Act::Missed(id) => {
@@ -669,7 +697,7 @@ impl State {
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
             },
             Act::Ask(member) => self.asked(&member, result),
-            Act::List | Act::Runs(_) => {}
+            Act::List | Act::Refresh | Act::Runs(_) => {}
         }
     }
 
