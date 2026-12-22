@@ -154,7 +154,8 @@ pub struct CrashDrain {
 }
 
 /// `errors_allowed` is asked again before each send, so turning error reports
-/// off stops a drain in progress.
+/// off stops a drain in progress. A record whose file is gone is not sent: an
+/// ID reset deletes the files, and the record read here carries the old ID.
 pub async fn drain(
     dir: &Path,
     transport: &Transport,
@@ -186,6 +187,9 @@ pub async fn drain(
     for (path, record) in kept.into_iter().rev() {
         if !errors_allowed() {
             break;
+        }
+        if !path.exists() {
+            continue;
         }
         let body = serde_json::to_vec(&json!({ "batch": [record.event] })).unwrap_or_default();
         match transport.post(&body).await {
