@@ -39,7 +39,7 @@ fn add_device(auth: &RemoteAuth, id: &str, access: Access, can_approve: bool) {
                 public_spki: format!("public-{id}"),
                 credential_hash: format!("hash-{id}"),
                 revoked: false,
-                can_approve,
+                can_approve: if can_approve { None } else { Some(false) },
                 approval_code_hash: None,
                 origin: DeviceOrigin::Paired,
                 legacy_device_id: None,

@@ -27,6 +27,18 @@ pub(super) async fn cleanup_connection_subscriptions(
 /// capability for signed device principals. Host-local always may approve and
 /// legacy principals keep their previous behavior. The helper itself lives in
 /// `auth::devices` so the durable-approval commands can call the same rule.
+/// Ledgered approval commands are refused before `execute_request` records
+/// them, so a later resend does not replay `APPROVE_NOT_ALLOWED`.
+pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Option<WsReply> {
+    match request.type_.as_str() {
+        "respond_permission"
+        | "crew_request_edit"
+        | "crew_rule_from_request"
+        | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
+        _ => None,
+    }
+}
+
 fn approve_capability_refusal(id: &str, env: &HandlerEnv) -> Option<WsReply> {
     let principal = env.principal.get()?.clone();
     // Host-local and legacy principals keep the write check they already passed.
@@ -196,7 +208,13 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             relay.refresh_pending_chat_activity();
             reply
         }
-        "answer_mcp_install" => handle_answer_mcp_install(id, &req.payload, env),
+        "answer_mcp_install" => {
+            if let Some(reply) = approve_capability_refusal(&id, env) {
+                reply
+            } else {
+                handle_answer_mcp_install(id, &req.payload, env)
+            }
+        }
         // Story 1.8: ACP command forwarding → `AcpManager`. The streaming events
         // (`message_chunk`, `tool_call`, `prompt_complete`, `session_created`,
         // `config_options_update`, …) flow back automatically through the

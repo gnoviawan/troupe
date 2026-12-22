@@ -1692,8 +1692,10 @@ async fn device_set_can_approve_requires_a_command_id_and_replays_the_first_outc
     let event = admin.wait_event("device.approved").await;
     assert_eq!(event["payload"], json!({"deviceId":"approve-target","access":"full-control"}));
     let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
-    assert!(!auth.device("approve-target").unwrap().can_approve);
+    assert_eq!(auth.device("approve-target").unwrap().can_approve, Some(false));
     assert!(!auth.device("approve-target").unwrap().may_approve());
+    let self_grant = command_request(&mut target, "self-on", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":true}), "cmd-self-on").await;
+    assert_eq!(self_grant["err"]["code"], "APPROVE_SELF_GRANT", "{self_grant}");
 
     // A same-fingerprint resend replays the stored first outcome instead of
     // running the mutation a second time.

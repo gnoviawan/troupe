@@ -821,9 +821,6 @@ impl RemoteAuth {
             existing.credential_hash = cred_hash.clone();
             if upgrade {
                 existing.access = Access::FullControl;
-                // A stored bool cannot tell "never chosen" from "turned off".
-                // Promotion therefore starts the device allowed to approve.
-                existing.can_approve = true;
                 existing.approval_code_hash = None;
                 let id = existing.id.clone();
                 next.ceiling_capped_devices.retain(|known| known != &id);
@@ -909,7 +906,7 @@ impl RemoteAuth {
             platform: device_platform,
             first_seen: now,
             last_seen: now,
-            can_approve: access == Access::FullControl,
+            can_approve: None,
             access,
             approval,
             public_spki: public_spki.to_string(),

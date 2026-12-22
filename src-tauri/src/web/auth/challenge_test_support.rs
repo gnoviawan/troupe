@@ -93,7 +93,7 @@ impl SignedTestDevice {
                     platform: "test".into(),
                     first_seen: 0,
                     last_seen: 0,
-                    can_approve: access == Access::FullControl,
+                    can_approve: None,
                     access,
                     approval,
                     public_spki: public.clone(),

@@ -9,7 +9,7 @@ fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> D
         platform: "test".into(),
         first_seen: 1,
         last_seen: 2,
-        can_approve: access == Access::FullControl,
+        can_approve: None,
         access,
         approval,
         public_spki: "device-public-key".into(),
@@ -417,6 +417,7 @@ fn approving_a_change_request_needs_its_code_and_grants_full_control() {
     );
     let approved = approve_device(&auth, "phone", "482913", Access::FullControl).unwrap();
     assert_eq!(approved.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert!(approved.can_approve, "an unset preference follows the new full-control access");
     assert!(!approved.changes_requested);
     let memory = assert_memory_matches_disk(&auth, &dir, "phone");
     assert_eq!(memory.approval, Approval::Approved);
@@ -433,6 +434,7 @@ fn operator_approval_of_a_change_request_defaults_to_full_control() {
     let (dir, auth) = auth_with(vec![connect_viewer("laptop", Some("482913"))]);
     let approved = approve_device_as_operator(&auth, "laptop", None).unwrap();
     assert_eq!(approved.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert!(approved.can_approve);
     let memory = assert_memory_matches_disk(&auth, &dir, "laptop");
     assert!(memory.approval_code_hash.is_none());
 }
@@ -697,7 +699,7 @@ fn revoking_names_the_device_and_a_second_revoke_says_already_revoked() {
 #[test]
 fn approve_capability_matrix_uses_the_live_registry_and_principal_kind() {
     let mut view_stored_on = device("device-view", Access::ViewOnly, Approval::Approved, None);
-    view_stored_on.can_approve = true;
+    view_stored_on.can_approve = Some(true);
     let mut revoked = device("device-revoked", Access::FullControl, Approval::Approved, None);
     revoked.revoked = true;
     let (_dir, auth) = auth_with(vec![
@@ -758,17 +760,17 @@ fn set_can_approve_persists_projects_and_refuses_immutable_or_ineligible_rows() 
 
     let off = set_device_can_approve(&auth, "device-full", false).unwrap();
     assert!(!off.can_approve);
-    assert!(!assert_memory_matches_disk(&auth, &dir, "device-full").can_approve);
+    assert_eq!(assert_memory_matches_disk(&auth, &dir, "device-full").can_approve, Some(false));
     let on = set_device_can_approve(&auth, "device-full", true).unwrap();
     assert!(on.can_approve);
-    assert!(assert_memory_matches_disk(&auth, &dir, "device-full").can_approve);
+    assert_eq!(assert_memory_matches_disk(&auth, &dir, "device-full").can_approve, Some(true));
 
     // The owner can prepare the preference on a view-only row, but the wire
     // projection stays false until the row is also full-control.
     let view = set_device_can_approve(&auth, "device-view", true).unwrap();
     assert!(!view.can_approve);
     let stored_view = assert_memory_matches_disk(&auth, &dir, "device-view");
-    assert!(stored_view.can_approve);
+    assert_eq!(stored_view.can_approve, Some(true));
     assert!(!stored_view.may_approve());
 
     for (id, code) in [
@@ -788,16 +790,26 @@ fn promoting_a_view_only_device_to_full_control_defaults_approving_on() {
         device("promote-pending", Access::ViewOnly, Approval::Pending, Some("123456")),
         device("stay-off", Access::FullControl, Approval::Approved, None),
     ]);
-    assert!(!auth.device("promote-view").unwrap().can_approve);
+    assert!(auth.device("promote-view").unwrap().can_approve.is_none());
+    assert!(!auth.device("promote-view").unwrap().may_approve());
     let raised = set_device_access(&auth, "promote-view", Access::FullControl).unwrap();
     assert!(raised.can_approve);
     assert!(auth.device("promote-view").unwrap().may_approve());
+    assert!(auth.device("promote-view").unwrap().can_approve.is_none(), "promotion leaves an unset preference unset");
 
     let approved = approve_device(&auth, "promote-pending", "123456", Access::FullControl).unwrap();
     assert!(approved.can_approve);
+    assert!(auth.device("promote-pending").unwrap().may_approve());
 
     // Already full control: an explicit off is a real preference and stays off.
     set_device_can_approve(&auth, "stay-off", false).unwrap();
     let again = set_device_access(&auth, "stay-off", Access::FullControl).unwrap();
     assert!(!again.can_approve);
+
+    let mut held = device("held-off", Access::ViewOnly, Approval::Approved, None);
+    held.can_approve = Some(false);
+    let (_dir, held_auth) = auth_with(vec![held]);
+    let promoted = set_device_access(&held_auth, "held-off", Access::FullControl).unwrap();
+    assert!(!promoted.can_approve, "an explicit off survives promotion");
+    assert_eq!(held_auth.device("held-off").unwrap().can_approve, Some(false));
 }

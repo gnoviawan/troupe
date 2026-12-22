@@ -221,7 +221,7 @@ fn permission_payload_carries_fixed_actions_answer_token_and_tool_title() {
 }
 
 #[test]
-fn hide_content_keeps_actions_but_hides_tool_and_chat_content() {
+fn hide_content_offers_reject_only_and_hides_tool_and_chat_content() {
     let encoded = encode_with_answer(
         "host-1",
         &permission_event(Some("secret tool title")),
@@ -232,8 +232,8 @@ fn hide_content_keeps_actions_but_hides_tool_and_chat_content() {
     let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(json["title"], "Troupe");
     assert_eq!(json["body"], "An agent needs you");
-    assert_eq!(json["actions"][0]["action"], "approve");
-    assert_eq!(json["actions"][1]["action"], "reject");
+    assert_eq!(json["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(json["actions"][0]["action"], "reject");
     assert_eq!(json["answerToken"], "answer-token");
     let text = String::from_utf8(encoded).unwrap();
     assert!(!text.contains("secret tool title"));

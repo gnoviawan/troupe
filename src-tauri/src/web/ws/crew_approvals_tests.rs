@@ -201,7 +201,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
         id: "off-phone".into(), name: "Off phone".into(), platform: "ios".into(),
         first_seen: 1, last_seen: 1, access: Access::FullControl, approval: Approval::Approved,
         public_spki: "public".into(), credential_hash: "hash".into(), revoked: false,
-        can_approve: false, approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None,
+        can_approve: Some(false), approval_code_hash: None, origin: DeviceOrigin::Paired, legacy_device_id: None,
     }).unwrap();
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone()]));

@@ -543,7 +543,7 @@ impl RemoteAuth {
             platform,
             first_seen: now,
             last_seen: now,
-            can_approve: access == Access::FullControl,
+            can_approve: None,
             access,
             approval: if registry.require_approval { Approval::Pending } else { Approval::Approved },
             public_spki: public_spki.to_string(),

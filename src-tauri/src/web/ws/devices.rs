@@ -267,7 +267,7 @@ pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: 
 /// lists already refresh from the access-changed announcement, so the same
 /// secret-free event carries this change too.
 pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
-    let (auth, _) = match authorized(&id, env) {
+    let (auth, principal) = match authorized(&id, env) {
         Ok(value) => value,
         Err(reply) => return *reply,
     };
@@ -275,6 +275,16 @@ pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, e
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
+    if payload.can_approve
+        && principal.signed_device().is_some()
+        && principal.device_id() == payload.device_id
+    {
+        return WsReply::err_with_code(
+            id,
+            crate::web::auth::devices::APPROVE_SELF_GRANT_CODE,
+            crate::web::auth::devices::APPROVE_SELF_GRANT_MESSAGE,
+        );
+    }
     match set_device_can_approve(&auth, &payload.device_id, payload.can_approve) {
         Ok(device) => {
             emit_device_access_changed(&auth, &device);

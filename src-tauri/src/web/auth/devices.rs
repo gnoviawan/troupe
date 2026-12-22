@@ -48,6 +48,10 @@ pub const APPROVE_NOT_ALLOWED_MESSAGE: &str =
 pub const DEVICE_HOST_LOCAL_IMMUTABLE_CODE: &str = "DEVICE_HOST_LOCAL_IMMUTABLE";
 pub const DEVICE_HOST_LOCAL_IMMUTABLE_MESSAGE: &str =
     "the host-local entry always can approve and cannot be changed";
+/// A signed device may not turn approving on for itself.
+pub const APPROVE_SELF_GRANT_CODE: &str = "APPROVE_SELF_GRANT";
+pub const APPROVE_SELF_GRANT_MESSAGE: &str =
+    "a device cannot grant itself permission to approve";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagementError {
@@ -417,7 +421,7 @@ pub(crate) fn set_device_can_approve(
     if !matches!(current.approval, Approval::Approved) {
         return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
     }
-    let changed = current.can_approve != can_approve;
+    let changed = current.can_approve != Some(can_approve);
     if changed {
         registry
             .set_can_approve(auth.dir(), device_id, can_approve)

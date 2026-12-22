@@ -93,7 +93,7 @@ pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
 }
 
 pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
-    build_with_answer(host_id, event, hide_content, None)
+    build_with_answer(host_id, event, hide_content, None, false)
 }
 
 /// Build the payload with a per-device answer credential. The fixed action
@@ -104,6 +104,7 @@ pub fn build_with_answer(
     event: &Event,
     hide_content: bool,
     answer_token: Option<String>,
+    include_approve: bool,
 ) -> Payload {
     let answer_token = answer_token.filter(|_| event.kind == Kind::PermissionNeeded);
     let chat_id = match event.kind {
@@ -159,16 +160,18 @@ pub fn build_with_answer(
         title,
         body,
         actions: answer_token.as_ref().map(|_| {
-            vec![
-                Action {
+            let mut actions = Vec::new();
+            if include_approve {
+                actions.push(Action {
                     action: "approve".to_string(),
                     title: "Approve".to_string(),
-                },
-                Action {
-                    action: "reject".to_string(),
-                    title: "Reject".to_string(),
-                },
-            ]
+                });
+            }
+            actions.push(Action {
+                action: "reject".to_string(),
+                title: "Reject".to_string(),
+            });
+            actions
         }),
         answer_token,
     }
@@ -260,15 +263,37 @@ pub fn encode_with_answer(
     hide_content: bool,
     answer_token: Option<String>,
 ) -> Result<Vec<u8>, &'static str> {
-    let has_answer = answer_token.is_some();
-    match encode_bounded(
-        build_with_answer(host_id, event, hide_content, answer_token),
-        MAX_PAYLOAD_BYTES,
-    ) {
-        // Actions are an enhancement of a permission notification, never a
-        // reason to drop it: when an unusually long token cannot fit even
-        // after title/body truncation, send the plain notification instead.
-        Err("PUSH_PAYLOAD_TOO_LARGE") if has_answer => encode(host_id, event, hide_content),
-        result => result,
+    let Some(token) = answer_token.filter(|_| event.kind == Kind::PermissionNeeded) else {
+        return encode(host_id, event, hide_content);
+    };
+    // Approve is only offered when the notification still shows what would be
+    // approved. Hidden content and a title or body truncated to empty do not.
+    let mut include_approve = !hide_content;
+    loop {
+        let mut payload = build_with_answer(
+            host_id,
+            event,
+            hide_content,
+            Some(token.clone()),
+            include_approve,
+        );
+        match encode_bounded_in_place(&mut payload, MAX_PAYLOAD_BYTES) {
+            Ok(_) if include_approve && (payload.title.is_empty() || payload.body.is_empty()) => {
+                include_approve = false;
+            }
+            Ok(bytes) => return Ok(bytes),
+            Err("PUSH_PAYLOAD_TOO_LARGE") if include_approve => include_approve = false,
+            Err("PUSH_PAYLOAD_TOO_LARGE") => return encode(host_id, event, hide_content),
+            Err(code) => return Err(code),
+        }
     }
+}
+
+fn encode_bounded_in_place(payload: &mut Payload, max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    encode_bounded(payload.clone(), max_bytes).inspect(|bytes| {
+        if let Ok(fitted) = serde_json::from_slice::<Payload>(bytes) {
+            payload.title = fitted.title;
+            payload.body = fitted.body;
+        }
+    })
 }

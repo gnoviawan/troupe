@@ -27,11 +27,13 @@ pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
-    /// Whether this signed device may answer permission requests. The wire
-    /// projection and every enforcement path also require approved
-    /// full-control access, so a view-only device can never approve even
-    /// while this stored owner preference is true.
-    pub can_approve: bool,
+    /// Owner preference for answering permission requests. `None` is unset
+    /// and follows access: an approved full-control device may approve, and
+    /// a view-only device may not. `Some(false)` is an explicit off that
+    /// survives a later promotion to full control. `Some(true)` is explicit on.
+    /// Missing on older registries, which migrate to unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_approve: Option<bool>,
     /// Hash of the six-digit comparison code. On a `Pending` device it is the
     /// enrollment approval code. On an `Approved` view-only device it is an
     /// open "wants to make changes" request (see [`Device::changes_requested`]);
@@ -65,10 +67,9 @@ impl<'de> Deserialize<'de> for Device {
             public_spki: String,
             credential_hash: String,
             revoked: bool,
-            /// Registries written before approving was a separate capability
-            /// carry no value. Those devices kept whatever access they had,
-            /// so an approved full-control device migrates to `true` and every
-            /// other row to `false`; an explicit value always wins.
+            /// Absent on registries written before this preference existed.
+            /// Those rows migrate to unset, so approving follows access.
+            /// An explicit true or false is the owner's choice and is kept.
             #[serde(default)]
             can_approve: Option<bool>,
             #[serde(default)]
@@ -80,7 +81,6 @@ impl<'de> Deserialize<'de> for Device {
         }
 
         let raw = DeviceFile::deserialize(deserializer)?;
-        let migrated = raw.access == Access::FullControl && raw.approval == Approval::Approved;
         Ok(Self {
             id: raw.id,
             name: raw.name,
@@ -92,7 +92,7 @@ impl<'de> Deserialize<'de> for Device {
             public_spki: raw.public_spki,
             credential_hash: raw.credential_hash,
             revoked: raw.revoked,
-            can_approve: raw.can_approve.unwrap_or(migrated),
+            can_approve: raw.can_approve,
             approval_code_hash: raw.approval_code_hash,
             origin: raw.origin,
             legacy_device_id: raw.legacy_device_id,
@@ -101,10 +101,10 @@ impl<'de> Deserialize<'de> for Device {
 }
 
 impl Device {
-    /// Whether the device may approve right now: the owner left its approve
-    /// capability on, and it is an approved, non-revoked full-control device.
+    /// Whether the device may approve right now. An unset preference follows
+    /// access. An explicit off does not, even after a promotion to full control.
     pub fn may_approve(&self) -> bool {
-        self.can_approve
+        self.can_approve.unwrap_or(true)
             && !self.revoked
             && matches!(self.approval, Approval::Approved)
             && matches!(self.access, Access::FullControl)
@@ -215,18 +215,6 @@ impl Default for DeviceRegistry {
         Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
     }
 }
-/// Apply `access`. Moving a view-only device to full control turns approving
-/// on. The stored bool cannot tell "never chosen" from "turned off", so a
-/// promotion defaults to allowed; the owner can turn it off again afterwards.
-/// A device that is already full control keeps the stored preference.
-fn grant_access(device: &mut Device, access: Access) {
-    let promoting = !matches!(device.access, Access::FullControl) && matches!(access, Access::FullControl);
-    device.access = access;
-    if promoting {
-        device.can_approve = true;
-    }
-}
-
 impl DeviceRegistry {
     fn for_identity_generation(mut self, generation: u64, host_id: &str) -> Self {
         if self.identity_generation != generation || self.host_id != host_id {
@@ -389,7 +377,7 @@ impl DeviceRegistry {
         self.change(dir, |s| {
             let d = s.device(id)?;
             d.approval = Approval::Approved;
-            grant_access(d, access);
+            d.access = access;
             d.approval_code_hash = None;
             s.settle_ceiling_cap(id);
             Ok(())
@@ -401,7 +389,7 @@ impl DeviceRegistry {
         // Any access change settles an open request to make changes.
         self.change(dir, |s| {
             let d = s.device(id)?;
-            grant_access(d, access);
+            d.access = access;
             if matches!(d.approval, Approval::Approved) {
                 d.approval_code_hash = None;
             }
@@ -426,7 +414,7 @@ impl DeviceRegistry {
     /// owner preference independent of access; enforcement still requires
     /// approved full-control access, so a view-only device never approves.
     pub fn set_can_approve(&mut self, dir: &Path, id: &str, can_approve: bool) -> Result<()> {
-        self.change(dir, |s| { s.device(id)?.can_approve = can_approve; Ok(()) })
+        self.change(dir, |s| { s.device(id)?.can_approve = Some(can_approve); Ok(()) })
     }
 
     /// Change "Require approval for new devices", reconciled like every other

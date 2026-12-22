@@ -155,7 +155,7 @@ fn fan_out_and_pairing_publish_to_registered_listener() {
         public_spki: "pub".to_string(),
         credential_hash: "hash".to_string(),
         revoked: false,
-        can_approve: false,
+        can_approve: None,
         approval_code_hash: None,
         origin: DeviceOrigin::Paired,
         legacy_device_id: None,

@@ -31,6 +31,39 @@ pub const DEFAULT_DEVICE_RATE_LIMIT: usize = 20;
 pub const DEFAULT_DEVICE_RATE_WINDOW_MS: u64 = 60_000;
 const MAX_SEEN_ENTRIES: usize = 4096;
 
+/// Whether a push subscription's origin is one this host serves itself:
+/// an advertised LAN, direct, or tunnel route, loopback on one of those
+/// ports, or an operator allowlisted origin. The hosted relay app is not
+/// one of these; answering from there is a later follow-up.
+fn origin_served_by_host(dir: &Path, origin: &str) -> bool {
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let canon = url.origin().ascii_serialization();
+    let routes = crate::web::auth::routes::current(dir);
+    if routes.iter().any(|route| route.url.eq_ignore_ascii_case(&canon)) {
+        return true;
+    }
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+    if loopback {
+        let port = url.port_or_known_default();
+        if routes.iter().any(|route| {
+            url::Url::parse(&route.url)
+                .ok()
+                .and_then(|route| route.port_or_known_default())
+                == port
+        }) {
+            return true;
+        }
+    }
+    crate::web::origin::OriginPolicy::from_cli_or_env(None)
+        .ok()
+        .is_some_and(|policy| policy.contains(origin))
+}
+
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> u64;
 }
@@ -692,6 +725,14 @@ impl Dispatcher {
                     .and_then(|permission| {
                         let device = auth.device(&job.subscription.device_id)?;
                         if !device.may_approve() || remote_policy.forces_view_only() {
+                            return None;
+                        }
+                        // Host tickets are not answered by this endpoint, and a
+                        // service worker can only post the action to an origin
+                        // this host serves. The hosted relay origin is a follow-up.
+                        if crate::web::permissions::PermissionRendezvous::is_host_ticket(&job.event.id)
+                            || !origin_served_by_host(auth.dir(), &job.subscription.origin)
+                        {
                             return None;
                         }
                         match auth.push_answers.mint_at(
