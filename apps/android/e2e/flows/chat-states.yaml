@@ -26,9 +26,13 @@ appId: ${APP_ID}
     timeout: 30000
 - startRecording: C1-review
 - tapOn: "(?s).*C1 chat states, .*"
+# The chat opens at its end, so wait for the reply's last line, then scroll up to its heading.
 - extendedWaitUntil:
-    visible: "(?s).*Summary of the change.*"
+    visible: "(?s).*the old path stays behind a flag.*"
     timeout: 30000
+- scrollUntilVisible:
+    element: "(?s).*Summary of the change.*"
+    direction: UP
 - takeScreenshot: states-markdown
 - scrollUntilVisible:
     element: "(?s).*session-refresh-retry-behaviour\\.md#retry-once.*"
