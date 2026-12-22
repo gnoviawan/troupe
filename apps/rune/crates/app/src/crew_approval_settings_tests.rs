@@ -4,14 +4,16 @@
 use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{WsError, WsRequestType};
+use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 use model::crew::CrewPage;
+use model::crew_requests::Act;
 use model::crew_rules::Support;
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
 
 fn scene() -> State {
     let mut s = State::default();
@@ -67,6 +69,31 @@ fn refuse(s: &mut State, call: u64, code: &str) {
 
 fn texts(rt: &Runtime<State>) -> Vec<String> {
     rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+/// The request ledger the approval cards watch, with nothing waiting.
+fn ledger_frame(s: &mut State) {
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: "requests".into(),
+        delta: json!({"requests": []}),
+    });
+}
+
+fn rect(rt: &Runtime<State>, what: &str, is: impl Fn(&rune::ElementInfo) -> bool) -> [f32; 4] {
+    rt.elements().iter().find(|&e| !e.exiting && is(e)).unwrap_or_else(|| panic!("{what} shows")).rect
+}
+
+fn keyed(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rect(rt, key, |e| e.key.as_deref() == Some(key))
+}
+
+fn words(rt: &Runtime<State>, starts: &str) -> [f32; 4] {
+    rect(rt, starts, |e| e.text.as_deref().is_some_and(|t| t.starts_with(starts)))
+}
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0] && inner[0] + inner[2] <= outer[0] + outer[2]
 }
 
 fn device(id: &str, extra: Value) -> Value {
@@ -238,8 +265,99 @@ fn a_host_that_marks_a_device_is_not_asked() {
 
 #[test]
 fn the_phone_page_has_every_section_and_control() {
-    let rt = runtime_with(scene(), (390.0, 844.0));
+    let rt = runtime_with(scene(), PHONE);
     for key in ["crew-rule-switch-r-leo", "crew-rule-delete-r-leo", "crew-always-payments", "crew-approver-dina-choice"] {
         assert!(present(&rt, key), "{key}");
     }
+}
+
+#[test]
+fn a_phone_wraps_the_empty_line_inside_its_card() {
+    let mut s = scene();
+    s.crew_ui.approval_settings.rules.clear();
+    let rt = runtime_with(s, PHONE);
+    let (line, card) = (words(&rt, "Nothing yet."), keyed(&rt, "crew-rules-card"));
+    assert!(inside(line, card), "{line:?} runs out of {card:?}");
+    assert!(line[3] >= 40.0, "more than one 20 px line: {line:?}");
+}
+
+#[test]
+fn a_phone_puts_the_choice_under_the_device_name() {
+    let rt = runtime_with(scene(), PHONE);
+    let (name, choice) = (words(&rt, "Dina's iPhone"), keyed(&rt, "crew-approver-dina-choice"));
+    assert!(name[3] < 40.0, "the name keeps to one line: {name:?}");
+    assert!(choice[1] >= name[1] + name[3], "{choice:?} is under {name:?}");
+    assert!(inside(choice, keyed(&rt, "crew-approvers-card")));
+}
+
+/// The approval cards and this page read the same two lists.
+#[test]
+fn a_link_asks_once_for_the_cards_and_the_page() {
+    for page_first in [true, false] {
+        let mut s = before_settings();
+        if page_first {
+            s.open_crew_page(CrewPage::Settings);
+            ledger_frame(&mut s);
+        } else {
+            ledger_frame(&mut s);
+            s.open_crew_page(CrewPage::Settings);
+        }
+        let (rules, always) = (raw(&s, "crew_rules"), raw(&s, "crew_always_asks"));
+        assert_eq!((rules.len(), always.len()), (1, 1), "page first: {page_first}");
+        ok(&mut s, rules[0].0, json!({"rules": [{"id":"r","memberId":"leo","label":"Replies","match":{"toolName":"send"},"enabled":true}]}));
+        ok(&mut s, always[0].0, json!([{"id":"payments","label":"Paying"}]));
+        assert_eq!(s.crew_ui.approval_settings.rules.len(), 1);
+        assert_eq!(s.crew_ui.approvals.saved_rules.len(), 1);
+        assert_eq!(s.crew_ui.approval_settings.always.len(), 1);
+        assert_eq!(s.crew_ui.approvals.always_asks.len(), 1);
+        s.leave_crew_settings();
+        s.open_crew_page(CrewPage::Settings);
+        assert_eq!(raw(&s, "crew_rules").len(), 1, "opening it again reads nothing new");
+    }
+}
+
+#[test]
+fn try_again_reads_both_lists_again() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    for kind in ["crew_rules", "crew_always_asks"] {
+        let call = raw(&s, kind)[0].0;
+        refuse(&mut s, call, "INTERNAL");
+    }
+    s.crew_approval_settings_tick();
+    assert_eq!(raw(&s, "crew_rules").len(), 1, "a failure is not asked again by itself");
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-always-failed"));
+    tap(&mut rt, "crew-rules-failed-retry");
+    assert_eq!(raw(&rt.state, "crew_rules").len(), 2);
+    assert_eq!(raw(&rt.state, "crew_always_asks").len(), 2);
+    assert!(present(&rt, "crew-rules-loading"));
+}
+
+#[test]
+fn a_rule_made_from_an_approval_card_shows_on_the_page() {
+    let mut s = State::default();
+    crew::approval_chat_scene(&mut s);
+    s.open_crew_page(CrewPage::Settings);
+    let call = raw(&s, "crew_rules")[0].0;
+    ok(&mut s, call, json!({"rules": []}));
+    s.crew_approval_rule_toggle("perm-mia");
+    s.crew_approval_act("perm-mia", Act::Allow);
+    let call = raw(&s, "crew_rule_from_request")[0].0;
+    ok(&mut s, call, json!({"rule": {"id":"r-new","memberId":"mia","label":"Send the reply",
+        "match":{"toolName":"mcp__gmail__send_reply"},"createdAt":1,"uses":0,"enabled":true}}));
+    assert_eq!(s.crew_ui.approvals.saved_rules.len(), 1);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rule-r-new") && !present(&rt, "crew-rules-empty"));
+}
+
+#[test]
+fn a_device_that_may_not_approve_is_told_why_it_cannot_let_another() {
+    let mut s = scene();
+    s.device_set_can_approve("kasir", true);
+    let call = raw(&s, "device_set_can_approve")[0].0;
+    refuse(&mut s, call, "APPROVE_NOT_ALLOWED");
+    assert!(s.crew_ui.approvals.view_only, "the approval cards turn read-only too");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(texts(&rt).iter().any(|w| w.starts_with("This device can't approve")));
 }

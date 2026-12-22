@@ -116,7 +116,14 @@ fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
         .w_full()
         .px(14.0)
         .py(12.0)
-        .child(text(words_.to_owned()).font(words(phone, 400.0)).color(t.colors.muted_foreground).wrap())
+        .child(
+            text(words_.to_owned())
+                .font(words(phone, 400.0))
+                .color(t.colors.muted_foreground)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
@@ -347,6 +354,7 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
         .fill(t.colors.muted);
     for (i, (name, part)) in [("Watch only", "watch"), ("Can approve", "approve")].into_iter().enumerate() {
         let option = choice_option(t, phone, name, i == chosen).key(format!("crew-approver-{id}-{part}"));
+        let option = if phone { option.grow(1.0).center() } else { option };
         choice = choice.child(if fixed {
             option.disabled(true)
         } else {
@@ -354,7 +362,13 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
             option.focusable(true).on_press(move |s: &mut State| s.device_set_can_approve(&id, i == 1))
         });
     }
-    shell.child(if fixed { choice.opacity(0.5) } else { choice })
+    let choice = if fixed { choice.opacity(0.5) } else { choice };
+    if phone {
+        // Beside the choice a name has 80 px left, so the choice goes under it, past the icon.
+        let under = row().w_full().pl(40.0).pr(14.0).pb(12.0).child(choice.grow(1.0));
+        return col().w_full().child(shell).child(under);
+    }
+    shell.child(choice)
 }
 
 /// One side of a device's choice: a keycap when chosen, quiet words when not.
