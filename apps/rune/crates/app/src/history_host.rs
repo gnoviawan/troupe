@@ -151,6 +151,9 @@ impl State {
             self.cache_session_payload(session_id, payload);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
+        if found {
+            self.session.chat.motion.loaded();
+        }
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
         if let Some((session_id, _)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {

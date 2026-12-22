@@ -57,6 +57,7 @@ impl State {
         );
         if !snapshot.events.is_empty() {
             self.install_snapshot_events(&session_id, snapshot.events);
+            self.session.chat.motion.loaded();
         }
         // The fold puts this chat's old prompts back. The host lists are the authority.
         self.replay_pending_permissions(&session_id, pending_permissions);

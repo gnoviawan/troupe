@@ -27,11 +27,12 @@ const LAP: f64 = 1.96;
 /// The turning fan's side, in points: its centre sits on the surface's centre, so it covers any
 /// composer up to 1600 points across the diagonal (the chat column is 768 wide).
 const SIDE: f32 = 1600.0;
-/// The fan's element is `SIDE / MAGNIFY` across, scaled up by `MAGNIFY`. Past 4x Rune rasterizes
-/// an icon at its unscaled size and draws it magnified, so the fan takes a few hundred pixels of
-/// the glyph atlas at any display scale instead of more than a 2048 px page holds. The fan only
+/// The fan's element is `SIDE / MAGNIFY` across, scaled up by `MAGNIFY`. Rune rasterizes a still
+/// icon at its scaled size up to 8x and magnifies the rest, so 64x draws the fan from 200 px
+/// (times the display scale). Each wedge walks the whole raster on the CPU: at 8x that was
+/// 1600 px, and the page stalled for seconds on the frame a running chat opened. The fan only
 /// changes with the angle, so the magnified raster stays smooth.
-const MAGNIFY: f32 = 8.0;
+const MAGNIFY: f32 = 64.0;
 /// Wedges in one lap: 2 degrees each, fine enough that neighbours differ by a few percent.
 const WEDGES: usize = 180;
 /// The head's opacity over the surface. The cover lets a little over half of it through at the

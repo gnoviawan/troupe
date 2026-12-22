@@ -986,6 +986,7 @@ impl State {
                 self.chat_event(event);
             }
             Output::Subscribed(reply) => {
+                self.session.chat.motion.subscribed(&reply.session_id, reply.head_seq);
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
                 self.replay_pending_permissions(&reply.session_id, reply.pending_permissions);
