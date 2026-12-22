@@ -191,6 +191,10 @@ mod crew_code_rail_tests;
 mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_routines_tests;
+#[cfg(test)]
+mod crew_shell_tests;
+#[cfg(test)]
+mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;

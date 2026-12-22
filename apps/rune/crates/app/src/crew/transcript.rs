@@ -15,7 +15,15 @@ pub fn view(
     phone: bool,
 ) -> El {
     let hooks = crate::chat_view::hooks(s, Some(session));
-    let mut content = col().w_full().max_w(680.0).gap(20.0).py(28.0);
+    // A growth stack, as the Code transcript is: each row's place follows the drawn height of the
+    // rows above. In a plain column a streamed line draws at once while the rows below still
+    // glide to their new place, so they cover it.
+    let mut content = col()
+        .w_full()
+        .max_w(680.0)
+        .gap(20.0)
+        .py(28.0)
+        .growth(rune::GrowthSpec::default());
     let messages = s
         .session
         .chat
@@ -90,9 +98,10 @@ pub fn view(
                     }),
             );
         }
+        let key = format!("crew-message-{}", message.id);
         if message.role == Role::User {
             content = content.child(
-                row().w_full().justify_end().child(
+                row().key(key).w_full().justify_end().child(
                     col()
                         .max_w(if phone { 300.0 } else { 540.0 })
                         .px(14.0)
@@ -108,7 +117,7 @@ pub fn view(
             let steps_follow = tools.get(next_tool).is_some_and(|tool| next.is_none_or(|at| tool_at(tool) <= at));
             let due = item.take_if(|i| !steps_follow && next.is_none_or(|at| i.at < at));
             let prose = prose.children(due.map(|i| col().w_full().pt(6.0).child(i.el)));
-            content = content.child(said(s, t, member, message.timestamp, phone, prose));
+            content = content.child(said(s, t, member, message.timestamp, phone, prose).key(key));
         }
     }
     let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
@@ -126,6 +135,7 @@ pub fn view(
     if messages.is_empty() && !busy && !waiting {
         content = content.child(
             text(format!("Message {} to get started.", member.name))
+                .key("crew-chat-empty")
                 .font(sans(16.0, 400.0, 24.0))
                 .color(t.colors.muted_foreground),
         );
@@ -176,8 +186,8 @@ fn with_item(
     let Some(item) = item else { return steps };
     Some(match (steps, item.asked) {
         (Some(steps), _) => steps.child(col().w_full().pt(6.0).child(item.el)),
-        (None, Some(asked)) => said(s, t, member, asked, phone, item.el),
-        (None, None) => col().w_full().pl(44.0).child(item.el),
+        (None, Some(asked)) => said(s, t, member, asked, phone, item.el).key("crew-chat-item"),
+        (None, None) => col().key("crew-chat-item").w_full().pl(44.0).child(item.el),
     })
 }
 
@@ -287,6 +297,10 @@ fn working(
         )
 }
 
+fn steps_count(steps: usize) -> String {
+    format!("{steps} {}", if steps == 1 { "step" } else { "steps" })
+}
+
 fn tool_steps(
     s: &State,
     t: &'static Tokens,
@@ -299,13 +313,14 @@ fn tool_steps(
         ui::chat::timeline::tool_id(first)
     );
     let open = s.crew.detailed || s.session.chat.reader.is_tool_open(&key);
-    let mut list = col().w_full().pl(44.0).gap(4.0);
+    let count = steps_count(tools.len());
+    let mut list = col().key(format!("crew-work-{key}")).w_full().pl(44.0).gap(4.0);
     if !s.crew.detailed {
         list = list.child(
             row()
                 .key(key.clone())
                 .role("button")
-                .label(format!("What I did, {} steps", tools.len()))
+                .label(format!("What I did, {count}"))
                 .expanded(open)
                 .focusable(true)
                 .min_h(32.0)
@@ -325,7 +340,7 @@ fn tool_steps(
                     .color(t.colors.muted_foreground),
                 )
                 .child(
-                    text(format!("What I did · {} steps", tools.len()))
+                    text(format!("What I did · {count}"))
                         .font(sans(13.0, 400.0, 18.0))
                         .color(t.colors.muted_foreground),
                 )
