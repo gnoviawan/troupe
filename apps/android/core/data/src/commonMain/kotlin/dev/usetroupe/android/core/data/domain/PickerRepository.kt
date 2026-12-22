@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentOverride
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.ListAcpCatalogPayload
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
@@ -192,6 +193,25 @@ class PickerRepository(
             models = models ?: flow.value.models,
             modes = modes ?: flow.value.modes,
             configOptions = configOptions ?: flow.value.configOptions,
+        )
+    }
+
+    /**
+     * Fills the controls a chat lacks from a history page: the host folds the session's models,
+     * modes and config options into it (`session_payload/controls.rs`). A chat the host already
+     * runs gets no reopen reply, so this is where its controls come from. A control the chat
+     * already holds wins, as it is at least as new as the page (`session-controls.ts`
+     * `resolveReopenControls`).
+     */
+    fun seedFromHistory(chatId: SessionId, agentId: AgentId?, page: MaterializedSessionPayload) {
+        if (page.models == null && page.modes == null && page.configOptions.isNullOrEmpty()) return
+        val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
+        val held = flow.value
+        flow.value = held.copy(
+            agentId = held.agentId ?: agentId,
+            models = held.models ?: page.models,
+            modes = held.modes ?: page.modes,
+            configOptions = held.configOptions.ifEmpty { page.configOptions.orEmpty() },
         )
     }
 

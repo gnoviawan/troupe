@@ -1,0 +1,131 @@
+# C1: chat states no other flow shows, on a chat made on another device (its agent is live, so
+# the phone opens it without a reopen). Against the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[CONTROLS]` reports the composer fixture's models and effort before the turn; the chip shows
+#   "Opus 5.5" and the Agent sheet lists both models, read from the history page;
+# - `[MD]` answers with headings, lists, inline code, a code block, a table, a quote and a long
+#   bare URL, shown in full;
+# - `[THINK]` streams a thought, then answers 6 s later;
+# - `[FAIL]` fails the turn with a provider error;
+# - `[DOCK]` leaves a plan and changes (`[WRITE]` puts them on disk: the Changes segment counts
+#   git's uncommitted files), so the idle strip shows only its segments;
+# - a JPEG pushed to the gallery attaches from the photo picker.
+# Pass screenshots: states-markdown, states-markdown-2, states-agent-sheet, states-thinking,
+# states-failed, states-strip-idle, states-composer-typing, states-attach, states-attach-sent.
+# Video C1-review.mp4 (logs artifact) covers the whole flow.
+appId: ${APP_ID}
+---
+- addMedia:
+    - "../media/c1-photo.jpg"
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BCONTROLS%5D%20%5BMD%5D%20C1%20chat%20states
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*C1 chat states, .*"
+    timeout: 30000
+- startRecording: C1-review
+- tapOn: "(?s).*C1 chat states, .*"
+# The chat opens at its end, so wait for the reply's last line, then scroll up to its heading.
+- extendedWaitUntil:
+    visible: "(?s).*the old path stays behind a flag.*"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "(?s).*Summary of the change.*"
+    direction: UP
+# "Start of this chat" floats 28dp below the list top over whatever row is there (the web
+# client's OlderHistoryBanner, top-7 z-20). Scroll a little further so the heading sits clear of
+# it, and let the fling settle before the screenshot.
+- swipe:
+    start: 50%, 40%
+    end: 50%, 65%
+- waitForAnimationToEnd
+- assertVisible: "(?s).*Summary of the change.*"
+- takeScreenshot: states-markdown
+- scrollUntilVisible:
+    element: "(?s).*session-refresh-retry-behaviour\\.md#retry-once.*"
+    direction: DOWN
+- takeScreenshot: states-markdown-2
+
+- tapOn: "Opus 5\\.5\\. .*"
+- extendedWaitUntil:
+    visible: "Sonnet 5.5"
+    timeout: 10000
+- takeScreenshot: states-agent-sheet
+- back
+- extendedWaitUntil:
+    notVisible: "Sonnet 5.5"
+    timeout: 10000
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[THINK] C1 think first"
+- extendedWaitUntil:
+    visible: "(?s).*Thinking.*"
+    timeout: 10000
+- takeScreenshot: states-thinking
+- extendedWaitUntil:
+    visible: "(?s).*Thought it through\\..*"
+    timeout: 30000
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[FAIL] C1 fail this turn"
+- extendedWaitUntil:
+    visible: "Dismiss error"
+    timeout: 30000
+- takeScreenshot: states-failed
+- tapOn: "Dismiss error"
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DOCK][WRITE][DURATION:4] C1 dock then rest"
+- extendedWaitUntil:
+    visible: "(?s).*DONE after .* chunks.*"
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 15000
+# The live strip hides while the keyboard is up, and Send can keep it up. Hide it only then:
+# with no keyboard, hideKeyboard presses Back and leaves the chat (as dead-ui does).
+- runFlow:
+    when:
+      notVisible: "Changes, .*"
+    commands:
+      - hideKeyboard
+- extendedWaitUntil:
+    visible: "Changes, .*"
+    timeout: 10000
+- takeScreenshot: states-strip-idle
+
+- tapOn: "Message"
+- inputText: "Can you also cover the logout path?"
+- takeScreenshot: states-composer-typing
+- eraseText: 40
+
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "Photo"
+    timeout: 10000
+- tapOn: "Photo"
+- extendedWaitUntil:
+    visible: "(?i)photo taken on.*"
+    timeout: 20000
+- tapOn: "(?i)photo taken on.*"
+- extendedWaitUntil:
+    visible: "Remove .*"
+    timeout: 20000
+- assertNotVisible: "(?s).*could not be read.*"
+- takeScreenshot: states-attach
+- tapOn: "Message"
+- inputText: "[REPLY:20] C1 with a photo"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*C1 with a photo.*"
+    timeout: 30000
+- takeScreenshot: states-attach-sent
+- stopRecording

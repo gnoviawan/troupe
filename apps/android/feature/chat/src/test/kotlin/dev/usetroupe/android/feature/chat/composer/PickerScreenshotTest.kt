@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -63,5 +64,12 @@ class PickerScreenshotTest {
 
     @Test fun modelChipLight() = capture("model-chip-light", dark = false) {
         Box(Modifier.padding(16.dp)) { ModelPill(PickerFakes.chat, onClick = {}) }
+    }
+
+    @Test fun modelChipModes() = capture("model-chip-modes", dark = true) {
+        Column(Modifier.padding(16.dp)) {
+            ModelPill(PickerFakes.chat.copy(modeId = "plan"), onClick = {})
+            ModelPill(PickerFakes.chat.copy(modeId = "bypassPermissions"), onClick = {})
+        }
     }
 }
