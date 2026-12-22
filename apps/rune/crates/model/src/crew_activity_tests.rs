@@ -28,7 +28,7 @@ fn run(id: &str, member: &str, status: &str, at: i64) -> RoutineRun {
 
 fn id<'a>(row: &Row<'a>) -> &'a str {
     match row.what {
-        What::Waiting(r) | What::Auto(r) | What::Answered(r) => &r.request_id,
+        What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => &r.request_id,
         What::Failed(run) | What::Done(run) => &run.run_id,
     }
 }
@@ -64,7 +64,7 @@ fn all<'a>(requests: &'a [ApprovalRequest], runs: &'a [RoutineRun], member: Opti
 fn requests_and_runs_make_one_list_newest_first() {
     let (requests, runs) = both();
     let rows = all(&requests, &runs, None);
-    assert_eq!(ids(&rows), ["auto", "failed", "waits", "done", "answered"]);
+    assert_eq!(ids(&rows), ["expired", "auto", "failed", "waits", "done", "answered"]);
 }
 
 #[test]
@@ -72,17 +72,49 @@ fn each_segment_lists_and_counts_its_own_rows() {
     let (requests, runs) = both();
     let rows = all(&requests, &runs, None);
     let listed = |filter| ids(&shown(&rows, filter));
-    assert_eq!(listed(Filter::All).len(), 5);
+    assert_eq!(listed(Filter::All).len(), 6);
     assert_eq!(listed(Filter::NeedsYou), ["waits"]);
     assert_eq!(listed(Filter::Sent), ["auto"]);
     assert_eq!(listed(Filter::Failed), ["failed"]);
-    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [5, 1, 1, 1]);
+    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [6, 1, 1, 1]);
 }
 
 #[test]
 fn one_member_keeps_only_their_rows() {
     let (requests, runs) = both();
     assert_eq!(ids(&all(&requests, &runs, Some("leo"))), ["auto", "failed"]);
+}
+
+#[test]
+fn a_code_chats_requests_are_not_the_crews() {
+    let of_no_member = |id: &str, state: &str| {
+        let mut r = request(id, "", state, NOW - HOUR);
+        r.member_id = None;
+        r
+    };
+    let mut requests: Vec<ApprovalRequest> =
+        ["pending", "auto_allowed", "answered", "expired"].map(|state| of_no_member(state, state)).into();
+    requests.push(of_no_member("home", "pending"));
+    requests.push(request("left", "gone", "pending", NOW - HOUR));
+    // "home" came from a member's own chat, and "left" names one who is not on the crew now.
+    let feed = |member| feed(&requests, &[], NOW, member, |r| (r.request_id == "home").then_some("mia"));
+    let rows = feed(None);
+    assert_eq!(ids(&rows), ["home", "left"]);
+    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [2, 2, 0, 0]);
+    assert_eq!(ids(&feed(Some("mia"))), ["home"]);
+}
+
+#[test]
+fn a_full_list_of_requests_is_cut_unless_it_reaches_past_the_week() {
+    let resolved = |n: i64| -> Vec<ApprovalRequest> {
+        (0..n).map(|i| request(&format!("r{i}"), "mia", "answered", NOW - i)).collect()
+    };
+    assert!(requests_cut(&resolved(50), NOW));
+    let mut fewer = resolved(49);
+    fewer.push(request("waits", "mia", "pending", NOW));
+    assert!(!requests_cut(&fewer, NOW), "what waits is always listed");
+    fewer.push(request("old", "mia", "answered", NOW - KEEP_MS - 1));
+    assert!(!requests_cut(&fewer, NOW), "nothing newer than the oldest is missing");
 }
 
 #[test]
@@ -114,6 +146,9 @@ fn a_row_says_who_did_what() {
     r.title = "Pak Budi asked why the order is late.".into();
     assert_eq!(What::Waiting(&r).title("Leo"), "Leo asks: Pak Budi asked why the order is late.");
     let failed = run("f", "leo", "failed", NOW);
-    assert_eq!(What::Failed(&failed).title("Leo"), "Morning sweep stopped");
+    assert_eq!(What::Failed(&failed).title("Leo"), "Morning sweep didn't finish");
+    assert_eq!(What::Expired(&r).title("Leo"), "Leo's request ran out: Pak Budi asked why the order is late.");
+    r.title = "Send the reply".into();
+    assert_eq!(What::Expired(&r).title("Leo"), "Leo's request to send the reply ran out");
     assert_eq!(What::Done(&failed).title("Leo"), "Leo · Morning sweep");
 }

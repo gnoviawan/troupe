@@ -605,6 +605,8 @@ async function run() {
     await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
     const week = await snapSettled('schedule-week')
     await clickKey('crew-nav-Activity')
+    // Schedule shows the same words, so the page has to be there first.
+    await poll('the Activity list', { key: 'crew-activity-list' }, 15_000)
     await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
     const feed = await snapSettled('activity-feed')
     await clickKey('crew-member-ana')

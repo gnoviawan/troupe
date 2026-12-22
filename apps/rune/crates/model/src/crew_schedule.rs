@@ -106,12 +106,15 @@ fn all_day(slot: &Slot) -> bool {
     matches!(slot.went, Went::AllDay { .. })
 }
 
+/// Nothing about it needs a row of its own.
 fn plain(slot: &Slot) -> bool {
-    !matches!(slot.went, Went::Run(run) if run.status == RunStatus::Failed)
+    use RunStatus::{Cancelled, Failed, Running};
+    !matches!(slot.went, Went::Run(run) if matches!(run.status, Failed | Running | Cancelled))
 }
 
 /// Join the rows of a routine that has many into one, and every event routine's into its
-/// "All day". A failed run keeps its own row, so nothing that went wrong is only a count.
+/// "All day". A run that failed, was stopped or is still going keeps its own row, so none of those
+/// is only a count.
 fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, held: &impl Fn(&str, i64) -> bool) {
     let mut rows: BTreeMap<&'a str, Vec<Slot<'a>>> = BTreeMap::new();
     for s in slots.iter().filter(|s| plain(s)) {
@@ -150,9 +153,10 @@ pub fn proposals(routines: &Routines) -> Vec<&CrewRoutine> {
 }
 
 /// "8 routines · 1 paused · 1 failed yesterday". Nothing waiting for a check counts, nor a
-/// one-time routine that is over. `midnight` is today's, `yesterday` the one before.
+/// one-time routine that is over. `midnight` is today's, `yesterday` the one before. With `cut` the
+/// host may have left out some of yesterday's runs.
 #[must_use]
-pub fn summary(routines: &Routines, runs: &[RoutineRun], now: i64, midnight: i64, yesterday: i64) -> String {
+pub fn summary(routines: &Routines, runs: &[RoutineRun], now: i64, midnight: i64, yesterday: i64, cut: bool) -> String {
     let count = routines.all().iter().filter(|r| !r.proposed && !r.spent(now)).count();
     let paused = paused(routines, now).len();
     let failed = runs
@@ -164,7 +168,8 @@ pub fn summary(routines: &Routines, runs: &[RoutineRun], now: i64, midnight: i64
         out.push_str(&format!(" · {paused} paused"));
     }
     if failed > 0 {
-        out.push_str(&format!(" · {failed} failed yesterday"));
+        let least = if cut { "at least " } else { "" };
+        out.push_str(&format!(" · {least}{failed} failed yesterday"));
     }
     out
 }

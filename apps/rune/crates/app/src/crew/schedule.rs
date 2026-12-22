@@ -3,7 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_routine_when::When;
-use model::crew_routines::{CrewRoutine, RoutineRun, RunStatus, Status};
+use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Status, runs_cut};
 use model::crew_schedule::{self as schedule, Day, Slot, Went};
 use rune::{El, col, el, row, text};
 use theme::Tokens;
@@ -60,6 +60,9 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
             } else {
                 body.push(week(s, t, phone));
             }
+            if cut(s) {
+                body.push(quiet(t, "crew-schedule-cut", &last_runs(), phone));
+            }
         }
     }
     frame(t, "crew-schedule", "Schedule", views, body, phone, 20.0)
@@ -96,6 +99,11 @@ fn views(s: &State, t: &'static Tokens) -> El {
     )
 }
 
+/// Said where runs may be missing.
+pub(super) fn last_runs() -> String {
+    format!("Shows the last {RUNS_LISTED} routine runs.")
+}
+
 pub(super) fn quiet(t: &Tokens, key: &str, words: &str, phone: bool) -> El {
     text(words.to_owned())
         .key(key.to_owned())
@@ -113,6 +121,11 @@ fn runs(s: &State) -> &[RoutineRun] {
     s.crew_ui.routines.runs(&RunsOf::Week).map_or(&[][..], |runs| runs.rows.as_slice())
 }
 
+/// Whether runs of yesterday or today may be missing.
+fn cut(s: &State) -> bool {
+    runs_cut(runs(s), midnight(midnight(now_ms() as i64) - 1))
+}
+
 /// "This week" and what is in it, on one line.
 fn hero(s: &State, t: &Tokens, phone: bool) -> El {
     let now = now_ms() as i64;
@@ -120,7 +133,7 @@ fn hero(s: &State, t: &Tokens, phone: bool) -> El {
     let list = &s.crew_ui.routines.list;
     let title = if s.crew_ui.feeds.all_routines { "All routines" } else { "This week" };
     let summary = (!list.all().is_empty()).then(|| {
-        text(schedule::summary(list, runs(s), now, today, midnight(today - 1)))
+        text(schedule::summary(list, runs(s), now, today, midnight(today - 1), cut(s)))
             .key("crew-schedule-summary")
             .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
             .color(t.colors.muted_foreground)
@@ -249,8 +262,12 @@ fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
     (words, Some(el().size(6.0, 6.0).radius(3.0).fill(ink).a11y_hidden()))
 }
 
-fn times(n: usize) -> String {
+/// With `cut` some of today's runs may be missing.
+fn times(n: usize, cut: bool) -> String {
     match n {
+        0 if cut => format!("None in the last {RUNS_LISTED} runs"),
+        1 if cut => "At least once so far".to_owned(),
+        n if cut => format!("At least {n} times so far"),
         0 => "Nothing yet".to_owned(),
         1 => "Once so far".to_owned(),
         n => format!("{n} times so far"),
@@ -281,7 +298,7 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
             cadence.unwrap_or_else(|| "Later".to_owned())
         }
         Went::Often { done: 0, .. } => "Several times".to_owned(),
-        Went::Often { done, .. } | Went::AllDay { done, .. } => times(done),
+        Went::Often { done, .. } | Went::AllDay { done, .. } => times(done, cut(s)),
     };
     let at = match slot.went {
         Went::AllDay { .. } => "All day".to_owned(),

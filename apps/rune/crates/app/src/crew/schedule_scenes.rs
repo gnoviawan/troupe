@@ -93,7 +93,7 @@ pub fn activity_scene(s: &mut State) {
     s.crew_ui.approvals.apply(&json!({"requests": [promo, auto, allowed]})).expect("scene requests");
     s.crew_ui.approvals.note_rules(&json!({"rules": [{
         "id": "replies", "memberId": "leo", "label": "Replies to customers", "enabled": true,
-        "match": {"toolName": "mcp__gmail__send_reply"},
+        "createdAt": 1, "match": {"toolName": "mcp__gmail__send_reply", "kind": "other"},
     }]}));
     show(s, week());
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));

@@ -7,6 +7,8 @@ use crate::crew_routines::{RoutineRun, RunStatus};
 /// How far back the feed goes.
 pub const KEEP_MS: i64 = 7 * 24 * 3_600_000;
 pub const MAX_ROWS: usize = 200;
+/// The most resolved requests the host lists, those of Code chats included.
+pub const RESOLVED_LISTED: usize = 50;
 
 /// The feed's segments, in order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub enum What<'a> {
     /// Went ahead without asking.
     Auto(&'a ApprovalRequest),
     Answered(&'a ApprovalRequest),
+    /// Its chat or the host stopped before anyone answered.
+    Expired(&'a ApprovalRequest),
     Failed(&'a RoutineRun),
     Done(&'a RoutineRun),
 }
@@ -59,8 +63,27 @@ pub struct Row<'a> {
     pub what: What<'a>,
 }
 
+/// When a request was made, or resolved.
+fn asked_at(r: &ApprovalRequest) -> i64 {
+    let at = if r.is_pending() {
+        r.created_at
+    } else {
+        r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at)
+    };
+    i64::try_from(at).unwrap_or(i64::MAX)
+}
+
+/// Whether the host may have left out requests of the last [`KEEP_MS`]: it listed as many
+/// resolved ones as it can, and none is older. Every pending one is always listed.
+#[must_use]
+pub fn requests_cut(requests: &[ApprovalRequest], now: i64) -> bool {
+    let resolved = || requests.iter().filter(|r| !r.is_pending());
+    resolved().count() >= RESOLVED_LISTED && resolved().all(|r| asked_at(r) >= now - KEEP_MS)
+}
+
 /// Everything of the last [`KEEP_MS`], newest first. A request that still waits is always in it.
-/// `member` keeps one member's; `owner` names the member behind a request.
+/// `member` keeps one member's; `owner` names the member on the crew behind a request. The ledger
+/// also has every Code chat's requests, which name no member and are left out.
 #[must_use]
 pub fn feed<'a>(
     requests: &'a [ApprovalRequest],
@@ -70,19 +93,19 @@ pub fn feed<'a>(
     owner: impl Fn(&ApprovalRequest) -> Option<&'a str>,
 ) -> Vec<Row<'a>> {
     let since = now - KEEP_MS;
-    let asked = requests.iter().filter(|r| member.is_none() || owner(r) == member).filter_map(|r| {
+    let crews = |r: &ApprovalRequest| {
+        let who = owner(r);
+        (r.member_id.is_some() || who.is_some()) && (member.is_none() || who == member)
+    };
+    let asked = requests.iter().filter(|r| crews(r)).filter_map(|r| {
         let what = match r.state {
             RequestState::Pending => What::Waiting(r),
             RequestState::AutoAllowed => What::Auto(r),
             RequestState::Answered => What::Answered(r),
-            RequestState::Expired | RequestState::Other => return None,
+            RequestState::Expired => What::Expired(r),
+            RequestState::Other => return None,
         };
-        let at = if r.is_pending() {
-            r.created_at
-        } else {
-            r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at)
-        };
-        let at = i64::try_from(at).unwrap_or(i64::MAX);
+        let at = asked_at(r);
         (r.is_pending() || at >= since).then_some(Row { at, what })
     });
     let ran = runs.iter().filter(|run| member.is_none_or(|id| run.member_id == id)).filter_map(|run| {
@@ -109,10 +132,14 @@ pub fn count(rows: &[Row], filter: Filter) -> usize {
     rows.iter().filter(|row| filter.takes(row)).count()
 }
 
+/// Who a row is about when its member is not on the crew any more.
+pub const PAST: &str = "A past teammate";
+
 impl What<'_> {
     /// The row's first line, about the member called `name`.
     #[must_use]
     pub fn title(&self, name: &str) -> String {
+        let within = if name == PAST { "a past teammate" } else { name };
         match self {
             What::Waiting(r) => match act(&r.title) {
                 Some(act) => format!("{name} wants to {act}"),
@@ -120,20 +147,25 @@ impl What<'_> {
             },
             What::Auto(r) => match act(&r.title) {
                 Some(act) => format!("{name} was allowed to {act}"),
-                None => format!("Allowed for {name}: {}", r.title),
+                None => format!("Allowed for {within}: {}", r.title),
             },
             What::Answered(r) => {
                 let edited = r.answer.as_ref().is_some_and(|a| a.edited);
                 match (act(&r.title), edited, r.allowed()) {
-                    (Some(act), true, _) => format!("You edited {name}'s request to {act}"),
-                    (None, true, _) => format!("You edited {name}'s request: {}", r.title),
-                    (Some(act), _, true) => format!("You allowed {name} to {act}"),
-                    (None, _, true) => format!("You allowed {name}: {}", r.title),
-                    (Some(act), _, false) => format!("You didn't allow {name} to {act}"),
-                    (None, _, false) => format!("You didn't allow {name}: {}", r.title),
+                    (Some(act), true, _) => format!("You edited {within}'s request to {act}"),
+                    (None, true, _) => format!("You edited {within}'s request: {}", r.title),
+                    (Some(act), _, true) => format!("You allowed {within} to {act}"),
+                    (None, _, true) => format!("You allowed {within}: {}", r.title),
+                    (Some(act), _, false) => format!("You didn't allow {within} to {act}"),
+                    (None, _, false) => format!("You didn't allow {within}: {}", r.title),
                 }
             }
-            What::Failed(run) => format!("{} stopped", run.routine_name),
+            What::Expired(r) => match act(&r.title) {
+                Some(act) => format!("{name}'s request to {act} ran out"),
+                None => format!("{name}'s request ran out: {}", r.title),
+            },
+            // One that never started or is still going after hours did not finish either.
+            What::Failed(run) => format!("{} didn't finish", run.routine_name),
             What::Done(run) => format!("{name} · {}", run.routine_name),
         }
     }

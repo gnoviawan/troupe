@@ -4,7 +4,7 @@
 use model::crew::CrewMemberView;
 use model::crew_activity::{self as activity, Filter, Row, What};
 use model::crew_requests::ApprovalRequest;
-use model::crew_routines::{RoutineRun, Status};
+use model::crew_routines::{RoutineRun, Status, runs_cut};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -15,8 +15,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::about_state::AboutTab;
 use super::local_time;
 use super::routine_parts::{choices, picker, runs_failed, time, try_again};
-use super::routines::{RunsOf, WEEK_RUNS};
-use super::schedule::{frame, quiet};
+use super::routines::RunsOf;
+use super::schedule::{frame, last_runs, quiet};
 use crate::State;
 
 /// Overlay key of the member menu.
@@ -44,7 +44,10 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let whose = s.crew_ui.feeds.member.as_deref().filter(|id| s.crew.members.iter().any(|m| m.id == *id));
     let requests: &[ApprovalRequest] = if approvals.unsupported { &[][..] } else { approvals.requests.as_slice() };
     let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
-    let rows = activity::feed(requests, runs, crate::ids::now_ms() as i64, whose, owner);
+    let now = crate::ids::now_ms() as i64;
+    let rows = activity::feed(requests, runs, now, whose, owner);
+    let cut = runs_cut(runs, now - activity::KEEP_MS);
+    let asked_cut = activity::requests_cut(requests, now);
     // Without the ledger nothing can wait or be sent, so those segments would always be empty.
     let filters: Vec<Filter> = Filter::ALL
         .into_iter()
@@ -52,7 +55,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .collect();
     let filter = Some(s.crew_ui.feeds.filter).filter(|f| filters.contains(f)).unwrap_or_default();
     let shown = activity::shown(&rows, filter);
-    let mut body = vec![filter_row(s, t, &rows, &filters, filter, whose, phone, layer)];
+    let mut body = vec![filter_row(s, t, &rows, &filters, filter, cut, whose, phone, layer)];
     if read.is_some_and(|runs| runs.failed) {
         body.push(runs_failed(t, "crew-activity-runs-failed", RunsOf::Week, phone));
     } else if let Status::Error(_) = routines.list.status {
@@ -71,9 +74,12 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if shown.is_empty() {
         let words = match filter {
             _ if waiting => "Loading what your crew did…",
+            Filter::All if cut || asked_cut => "Nothing to show from the latest runs and requests.",
             Filter::All => "Nothing in the last 7 days. What your crew does shows up here.",
             Filter::NeedsYou => "Nothing needs you right now.",
+            Filter::Sent if asked_cut => "Nothing went out under a rule in the latest requests.",
             Filter::Sent => "Nothing went out under a rule in the last 7 days.",
+            Filter::Failed if cut => "Nothing failed in the latest routine runs.",
             Filter::Failed => "Nothing failed in the last 7 days.",
         };
         body.push(quiet(t, "crew-activity-empty", words, phone));
@@ -81,10 +87,13 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         let list = shown.iter().enumerate().map(|(n, entry)| feed_row(s, t, entry, n > 0, phone));
         body.push(col().key("crew-activity-list").role("list").w_full().children(list));
     }
-    // The host lists this many runs at most, so a busy crew's week is cut.
-    if runs.len() >= WEEK_RUNS && matches!(filter, Filter::All | Filter::Failed) {
-        let words = format!("Shows the last {WEEK_RUNS} routine runs.");
-        body.push(quiet(t, "crew-activity-cut", &words, phone));
+    // The host lists only so many of each, so a busy crew's week is cut.
+    if cut && matches!(filter, Filter::All | Filter::Failed) {
+        body.push(quiet(t, "crew-activity-cut", &last_runs(), phone));
+    }
+    if asked_cut && matches!(filter, Filter::All | Filter::Sent) {
+        let words = format!("Shows the last {} requests, counting those from Code chats.", activity::RESOLVED_LISTED);
+        body.push(quiet(t, "crew-activity-requests-cut", &words, phone));
     }
     frame(t, "crew-activity", "Activity", None, body, phone, 16.0)
 }
@@ -96,6 +105,7 @@ fn filter_row(
     rows: &[Row],
     filters: &[Filter],
     filter: Filter,
+    cut: bool,
     whose: Option<&str>,
     phone: bool,
     layer: &mut Vec<El>,
@@ -103,6 +113,8 @@ fn filter_row(
     let labels: Vec<String> = filters
         .iter()
         .map(|f| match activity::count(rows, *f) {
+            // Failures may be missing from a cut list.
+            n if n > 0 && cut && *f == Filter::Failed => format!("{} {n}+", f.label()),
             n if n > 0 && matches!(f, Filter::NeedsYou | Filter::Failed) => format!("{} {n}", f.label()),
             _ => f.label().to_owned(),
         })
@@ -168,6 +180,7 @@ fn feed_row(s: &State, t: &'static Tokens, entry: &Row, line: bool, phone: bool)
         What::Auto(r) => (&r.request_id, &i::SEND, c.muted_foreground),
         What::Answered(r) if r.allowed() => (&r.request_id, &i::CIRCLE_CHECK, c.muted_foreground),
         What::Answered(r) => (&r.request_id, &i::CIRCLE_MINUS, c.muted_foreground),
+        What::Expired(r) => (&r.request_id, &i::CLOCK, c.muted_foreground),
         What::Failed(run) => (&run.run_id, &i::XCIRCLE, c.destructive),
         What::Done(run) => (&run.run_id, &i::CIRCLE_CHECK, c.muted_foreground),
     };
@@ -223,10 +236,12 @@ fn member<'a>(s: &'a State, run: &RoutineRun) -> Option<&'a CrewMemberView> {
 
 fn name(s: &State, entry: &Row) -> String {
     match entry.what {
-        What::Waiting(r) | What::Auto(r) | What::Answered(r) => s.crew_approval_name(r),
-        // Runs outlive the member who had them.
+        // Requests and runs outlive the member who had them.
+        What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => {
+            s.crew_approval_member(r).map_or_else(|| activity::PAST.to_owned(), |m| m.name.clone())
+        }
         What::Failed(run) | What::Done(run) => {
-            member(s, run).map_or_else(|| "A past teammate".to_owned(), |m| m.name.clone())
+            member(s, run).map_or_else(|| activity::PAST.to_owned(), |m| m.name.clone())
         }
     }
 }
@@ -238,7 +253,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
     match entry.what {
         What::Waiting(r) => (super::approval_card::muted_line(s, r), false),
         What::Auto(r) => {
-            let rule = approvals.saved_rules.iter().find(|rule| rule.matches(r) && !rule.label.is_empty());
+            let rule = approvals.saved_rules.iter().find(|rule| rule.let_through(r) && !rule.label.is_empty());
             (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", rule.label)), false)
         }
         What::Answered(r) => {
@@ -249,6 +264,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
             let from = device.map(|device| format!("from {device}"));
             (r.source().into_iter().chain(from).collect::<Vec<_>>().join(" · "), false)
         }
+        What::Expired(r) => (r.source().unwrap_or_default(), false),
         What::Failed(run) => {
             let why = run.line(name, local_time::clock);
             (if action(s, entry).is_some() { format!("{why} · {when}") } else { why }, false)
@@ -279,6 +295,6 @@ fn action(s: &State, entry: &Row) -> Option<(&'static str, Go)> {
                 s.crew_ui.routines.list.get(&run.routine_id).map(|r| ("Open", Go::Routine(r.id.clone())))
             }
         }
-        What::Auto(_) | What::Answered(_) | What::Done(_) => None,
+        What::Auto(_) | What::Answered(_) | What::Expired(_) | What::Done(_) => None,
     }
 }

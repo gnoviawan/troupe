@@ -150,6 +150,28 @@ fn a_routine_with_many_slots_in_a_day_reads_as_one_row() {
 }
 
 #[test]
+fn a_run_still_going_or_stopped_keeps_its_row() {
+    let slots: Vec<i64> = (10..16).map(|h| h * HOUR).collect();
+    let routines = list(&[routine("often", &slots), event("mail")]);
+    let runs = [
+        run("going", "often", "running", 9 * HOUR, 9 * HOUR),
+        run("done", "often", "succeeded", 8 * HOUR, 8 * HOUR),
+        run("stopped", "mail", "cancelled", 7 * HOUR, 7 * HOUR),
+    ];
+    let days = week(&routines, &runs, 9 * HOUR, midnight(0), |_, _| false);
+    let went: Vec<Went> = days[0].slots.iter().map(|s| s.went).collect();
+    assert_eq!(
+        went,
+        [
+            Went::Run(&runs[2]),
+            Went::Run(&runs[0]),
+            Went::Often { done: 1, held: false },
+            Went::AllDay { done: 0, held: false },
+        ]
+    );
+}
+
+#[test]
 fn what_is_off_proposed_or_paused_never_reads_as_to_come() {
     let slot = 12 * HOUR;
     let routines = list(&[off(routine("off", &[slot])), proposed(routine("new", &[slot])), routine("held", &[slot])]);
@@ -171,8 +193,10 @@ fn the_summary_counts_what_is_set_up_paused_and_failed_yesterday() {
         run("yesterday", "a", "failed", 4 * DAY + HOUR, 4 * DAY + HOUR),
         run("before", "a", "failed", 3 * DAY + HOUR, 3 * DAY + HOUR),
     ];
-    let line = |runs: &[RoutineRun]| summary(&routines, runs, now, 5 * DAY, 4 * DAY);
+    let line = |runs: &[RoutineRun]| summary(&routines, runs, now, 5 * DAY, 4 * DAY, false);
     assert_eq!(line(&runs), "2 routines · 1 paused · 1 failed yesterday");
+    let cut = summary(&routines, &runs, now, 5 * DAY, 4 * DAY, true);
+    assert_eq!(cut, "2 routines · 1 paused · at least 1 failed yesterday");
     assert_eq!(line(&[]), "2 routines · 1 paused");
-    assert_eq!(summary(&list(&[routine("a", &[])]), &[], now, 5 * DAY, 4 * DAY), "1 routine");
+    assert_eq!(summary(&list(&[routine("a", &[])]), &[], now, 5 * DAY, 4 * DAY, true), "1 routine");
 }

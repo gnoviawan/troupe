@@ -38,6 +38,9 @@ impl Field {
 /// What the dialog says when the host's routine changed under it.
 pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
 
+/// What it says when the proposal it was moving to another member was turned on meanwhile.
+const STAYS: &str = "This routine was just turned on, so it stays with its teammate. Check it, then try again.";
+
 /// The parts of a routine a person can change here, as the host has them.
 struct Stored {
     when: When,
@@ -185,6 +188,11 @@ impl Draft {
     fn stand(&mut self, routine: &CrewRoutine) {
         self.enabled = routine.enabled;
         self.proposed = routine.proposed;
+        // Only a proposal can go to another member.
+        if !routine.proposed && self.member != self.home {
+            self.member.clone_from(&self.home);
+            self.error = Some((Field::Form, STAYS.to_owned()));
+        }
         // A one-time routine the host turned off when its moment came stays off when saved:
         // only "Pick a new time" sets out to turn it on again.
         if routine.proposed || (routine.enabled && routine.spent(self.since)) {
@@ -285,7 +293,9 @@ impl Draft {
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
         self.home = routine.member_id.clone();
+        self.member = routine.member_id.clone();
         self.saving = None;
+        self.error = None;
         self.stored = true;
         self.listed = false;
         self.load(routine);

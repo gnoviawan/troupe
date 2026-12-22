@@ -2,11 +2,12 @@
 //! what each page says on a host that lacks half of it.
 
 use model::crew::CrewPage;
+use model::crew_activity::Filter;
 use rune::TextEdit;
 use serde_json::json;
 
 use crate::crew::routine_ask::AskNote;
-use crate::crew::routines::Then;
+use crate::crew::routines::{RunsOf, Then};
 use crate::crew_routines_tests::{answer, calls, frame, proposal, routine, set_message, watches};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -117,6 +118,47 @@ fn a_proposal_for_another_member_is_saved_as_theirs_and_the_first_one_goes() {
     answer(&mut s, "crew_routine_delete", Ok(json!({})));
     let left: Vec<&str> = s.crew_ui.routines.list.all().iter().map(|r| r.id.as_str()).collect();
     assert_eq!(left, ["new"]);
+}
+
+/// Mia's proposal "p", open here and being given to Leo.
+fn moving() -> State {
+    let mut s = schedule(&[proposal("p")]);
+    s.edit_routine("p");
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").member = "leo".into();
+    s
+}
+
+#[test]
+fn a_proposal_turned_on_elsewhere_goes_back_to_its_member() {
+    let mut s = moving();
+    frame(&mut s, &[routine("p")]);
+    let draft = s.crew_ui.routines.dialog.as_ref().expect("still open");
+    assert_eq!((draft.member.as_str(), draft.replaces()), ("mia", None));
+    assert!(draft.error.is_some(), "it says why");
+    set_message(&mut s, "Sort the inbox.");
+    s.submit_routine(Then::Close);
+    let payload = &calls(&s, "crew_routine_save")[0].1;
+    assert_eq!((&payload["memberId"], &payload["routineId"]), (&json!("mia"), &json!("p")));
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": routine("p") })));
+    assert!(calls(&s, "crew_routine_delete").is_empty());
+}
+
+#[test]
+fn a_proposal_turned_on_while_its_copy_is_saved_is_kept() {
+    for then in [Then::Close, Then::Try] {
+        let mut s = moving();
+        s.submit_routine(then);
+        assert_eq!(calls(&s, "crew_routine_save")[0].1["memberId"], "leo");
+        frame(&mut s, &[routine("p")]);
+        let mut theirs = routine("new");
+        theirs["memberId"] = json!("leo");
+        answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
+        assert!(calls(&s, "crew_routine_delete").is_empty(), "Mia's routine is on: {then:?}");
+        assert!(s.crew_ui.routines.list.get("p").is_some() && s.crew_ui.routines.list.get("new").is_some());
+        if let Some(draft) = &s.crew_ui.routines.dialog {
+            assert_eq!((draft.member.as_str(), draft.replaces()), ("leo", None), "the dialog is on the new one");
+        }
+    }
 }
 
 #[test]
@@ -274,4 +316,89 @@ fn a_host_without_the_ledger_lists_runs_only() {
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-activity-r1"));
     assert!(present(&rt, "crew-activity-filter/1") && !present(&rt, "crew-activity-filter/2"), "All and Failed");
+}
+
+/// `n` of today's runs, a second apart and newest first.
+fn many_runs(n: i64, status: &str) -> serde_json::Value {
+    let now = crate::ids::now_ms() as i64;
+    let runs: Vec<_> = (0..n)
+        .map(|i| {
+            json!({
+                "runId": format!("m{i}"), "routineId": "gone", "memberId": "leo", "routineName": "Sweep",
+                "status": status, "scheduledFor": now - i * 1000, "startedAt": now - i * 1000,
+                "finishedAt": now - i * 1000,
+            })
+        })
+        .collect();
+    json!({ "runs": runs })
+}
+
+#[test]
+fn a_cut_list_of_runs_says_so_and_claims_nothing_it_cannot_know() {
+    let page = |scene: fn(&mut State), n: i64, status: &str| {
+        let mut s = State::default();
+        scene(&mut s);
+        s.crew_ui.routines.fill(RunsOf::Week, &many_runs(n, status));
+        s
+    };
+    let cut = "Shows the last 100 routine runs.";
+    let rt = runtime_with(page(crew::schedule_scene, 100, "succeeded"), DESKTOP);
+    assert!(says(&rt, cut) && says(&rt, "None in the last 100 runs") && !says(&rt, "Nothing yet"));
+    let rt = runtime_with(page(crew::schedule_scene, 99, "succeeded"), DESKTOP);
+    assert!(!says(&rt, cut) && says(&rt, "Nothing yet"));
+
+    let rt = runtime_with(page(crew::activity_failed_scene, 100, "succeeded"), DESKTOP);
+    assert!(says(&rt, cut) && says(&rt, "Nothing failed in the latest routine runs."));
+    let rt = runtime_with(page(crew::activity_failed_scene, 100, "failed"), DESKTOP);
+    assert!(says(&rt, "Failed 100+"));
+    let rt = runtime_with(page(crew::activity_failed_scene, 99, "succeeded"), DESKTOP);
+    assert!(!says(&rt, cut) && says(&rt, "Nothing failed in the last 7 days."));
+}
+
+/// Activity with `n` answered requests that name `member`.
+fn answered(n: u64, member: Option<&str>) -> State {
+    let mut s = State::default();
+    crew::activity_scene(&mut s);
+    let now = crate::ids::now_ms() as u64;
+    let requests: Vec<_> = (0..n)
+        .map(|i| {
+            json!({
+                "requestId": format!("q{i}"), "sessionId": "code-chat", "memberId": member, "title": "Send it",
+                "createdAt": now - i, "resolvedAt": now - i, "state": "answered",
+            })
+        })
+        .collect();
+    s.crew_ui.approvals.apply(&json!({ "requests": requests })).expect("a ledger");
+    s
+}
+
+#[test]
+fn a_cut_list_of_requests_says_so_and_does_not_say_nothing_was_sent() {
+    for (n, words, line) in [
+        (50, "Nothing went out under a rule in the latest requests.", true),
+        (49, "Nothing went out under a rule in the last 7 days.", false),
+    ] {
+        let mut s = answered(n, Some("leo"));
+        s.crew_ui.feeds.filter = Filter::Sent;
+        let rt = runtime_with(s, DESKTOP);
+        assert!(says(&rt, words), "{n}");
+        assert_eq!(present(&rt, "crew-activity-requests-cut"), line, "{n}");
+    }
+}
+
+#[test]
+fn activity_leaves_out_code_chats_and_names_a_past_teammate() {
+    let rt = runtime_with(answered(1, None), DESKTOP);
+    assert!(!present(&rt, "crew-activity-q0"));
+    let rt = runtime_with(answered(1, Some("left")), DESKTOP);
+    assert!(says(&rt, "You didn't allow a past teammate to send it"));
+}
+
+#[test]
+fn a_row_names_only_a_rule_that_was_there_first() {
+    let mut s = State::default();
+    crew::activity_scene(&mut s);
+    s.crew_ui.approvals.saved_rules[0].created_at = Some(u64::MAX);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule Replies to customers"));
 }

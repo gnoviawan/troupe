@@ -210,3 +210,14 @@ fn clipping_keeps_whole_characters() {
     assert_eq!(clip_bytes("héllo", 3), "hé");
     assert_eq!(clip_bytes("hi", 10), "hi");
 }
+
+#[test]
+fn a_full_list_of_runs_is_cut_unless_it_reaches_far_enough_back() {
+    const DAY: i64 = 24 * 3_600_000;
+    let mut runs: Vec<RoutineRun> = (0..99).map(|_| run("succeeded", json!({"startedAt": 9 * DAY}))).collect();
+    assert!(!runs_cut(&runs, 8 * DAY), "the host had no more");
+    runs.push(run("succeeded", json!({"startedAt": 8 * DAY})));
+    assert!(runs_cut(&runs, 8 * DAY));
+    runs.push(run("succeeded", json!({"startedAt": 6 * DAY})));
+    assert!(!runs_cut(&runs, 8 * DAY));
+}

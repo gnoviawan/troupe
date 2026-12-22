@@ -243,6 +243,22 @@ fn result_lines_name_the_outcome_and_device() {
 }
 
 #[test]
+fn only_a_rule_that_was_there_first_and_covers_the_kind_let_a_request_through() {
+    let r: ApprovalRequest = serde_json::from_value(entry("r", "auto_allowed", 10)).unwrap();
+    let rule = |created: Value, kind: Value| -> Rule {
+        serde_json::from_value(json!({
+            "id": "x", "memberId": "leo", "label": "Replies", "createdAt": created,
+            "match": {"mcpServer": "gmail", "kind": kind},
+        }))
+        .unwrap()
+    };
+    assert!(rule(json!(9), json!("other")).let_through(&r));
+    assert!(!rule(json!(11), json!("other")).let_through(&r), "made after it");
+    assert!(!rule(Value::Null, json!("other")).let_through(&r), "nobody knows when");
+    assert!(!rule(json!(9), Value::Null).let_through(&r), "the host wants \"other\" named");
+}
+
+#[test]
 fn unknown_command_is_recognised_in_code_or_message() {
     assert!(unknown_command("not_implemented", ""));
     assert!(unknown_command("BAD_REQUEST", "Unknown command: crew_requests"));

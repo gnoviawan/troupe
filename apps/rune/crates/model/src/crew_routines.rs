@@ -267,6 +267,18 @@ pub enum Status {
     Error(String),
 }
 
+/// The most runs the host lists at once.
+pub const RUNS_LISTED: usize = 100;
+
+/// Whether the host may have left out runs that were going on at `since` or later: it listed as
+/// many as it can and they do not reach far enough back. It lists by start, and a run can take
+/// hours, so the list has to reach a day further.
+#[must_use]
+pub fn runs_cut(runs: &[RoutineRun], since: i64) -> bool {
+    const DAY: i64 = 24 * 3_600_000;
+    runs.len() >= RUNS_LISTED && runs.iter().all(|run| run.started_at >= since - DAY)
+}
+
 /// Every member's routines, as the host last sent them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {

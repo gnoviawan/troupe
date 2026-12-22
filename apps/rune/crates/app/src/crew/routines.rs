@@ -22,8 +22,6 @@ use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
 const RETRY_MS: f64 = 10.0 * 60_000.0;
-/// The most runs the host lists at once.
-pub(super) const WEEK_RUNS: usize = 100;
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
@@ -46,7 +44,7 @@ impl RunsOf {
             RunsOf::Member(id) => json!({"memberId": id, "limit": 10}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": 10}),
             RunsOf::Today => json!({"limit": 50}),
-            RunsOf::Week => json!({"limit": WEEK_RUNS}),
+            RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
         }
     }
 }
@@ -659,8 +657,16 @@ impl State {
             Act::Move(then, old) => {
                 let saved = result.is_ok();
                 self.routine_saved(then, tag, result);
-                if saved {
+                // Another device may have turned the old one on since. Then it is no proposal to
+                // replace but a routine somebody wants, so both stay.
+                let stored = self.crew_ui.routines.list.get(&old);
+                let kept = stored.filter(|r| saved && !r.proposed).map(|r| r.name.clone());
+                if saved && stored.is_some_and(|r| r.proposed) {
                     self.routine_command("crew_routine_delete", json!({"routineId": old}), Act::Delete(old));
+                } else if let Some(name) = kept {
+                    log::info!("[crew.routines] the replaced proposal was turned on; keeping it");
+                    let words = format!("{name} was turned on elsewhere, so the old one stays too");
+                    self.toasts.push(self.now, ToastKind::Info, words, None);
                 }
             }
             Act::Enable(id) => {

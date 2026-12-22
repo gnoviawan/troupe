@@ -114,6 +114,8 @@ pub struct Rule {
     pub label: String,
     #[serde(default, rename = "match")]
     pub matcher: RuleMatch,
+    #[serde(default)]
+    pub created_at: Option<u64>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -149,6 +151,15 @@ impl Rule {
             && m.tool_name.as_ref().is_none_or(|v| r.tool_name.as_ref() == Some(v))
             && m.mcp_server.as_ref().is_none_or(|v| r.mcp_server.as_ref() == Some(v))
             && m.kind.as_ref().is_none_or(|v| r.kind.as_ref() == Some(v))
+    }
+
+    /// Whether this rule can be what let `r` through: it matches, it was there first, and it is
+    /// for the kind "other" when the request is, as the host asks of a rule.
+    #[must_use]
+    pub fn let_through(&self, r: &ApprovalRequest) -> bool {
+        self.matches(r)
+            && self.created_at.is_some_and(|at| at < r.created_at)
+            && (r.kind.as_deref() != Some("other") || self.matcher.kind.as_deref() == Some("other"))
     }
 }
 
