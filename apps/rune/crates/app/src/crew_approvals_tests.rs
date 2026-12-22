@@ -36,7 +36,7 @@ fn responds(s: &State) -> Vec<Value> {
         .collect()
 }
 
-fn requests_frame(list: Value) -> Output {
+pub(crate) fn requests_frame(list: Value) -> Output {
     Output::WatchDelta {
         watch: WsWatchName::Crew,
         scope: "requests".into(),
@@ -48,7 +48,7 @@ fn err(code: &str, message: &str) -> Result<Option<Value>, WsError> {
     Err(WsError { code: code.into(), message: message.into(), details: None })
 }
 
-fn ledger(s: &State) -> Value {
+pub(crate) fn ledger(s: &State) -> Value {
     // The scene's ledger, as the host would send it again.
     let list: Vec<Value> = s
         .crew_ui

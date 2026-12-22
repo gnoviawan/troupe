@@ -663,13 +663,29 @@ async function run() {
     return await snap('member-rehired')
   })
 
-  await step('resize to a 390×844 phone window and show the member list drawer', async () => {
-    await resizeWindow(390, 844)
-    await poll('the phone Crew chrome', { key: 'crew-phone-menu' }, 15_000)
-    await clickKey('crew-phone-menu')
-    await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
-    return await snap('phone-member-list')
-  })
+  await step(
+    'resize to a 390×844 phone window, visit its pages and show the member list drawer',
+    async () => {
+      await resizeWindow(390, 844)
+      // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
+      await poll('the phone member chat', { key: 'crew-member-back' }, 15_000)
+      await clickKey('crew-member-back')
+      await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+      const today = await snapSettled('phone-today')
+      await clickKey('crew-phone-tab-Schedule')
+      await poll('the phone Schedule page', { key: 'crew-schedule-scroll' }, 10_000)
+      const week = await snapSettled('phone-schedule')
+      // Activity has no tab: it is a row of the list the Crew tab opens.
+      await clickKey('crew-phone-tab-Crew')
+      await clickKey('crew-nav-Activity')
+      await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+      await poll('the phone Activity page', { key: 'crew-activity-scroll' }, 10_000)
+      const feed = await snapSettled('phone-activity')
+      await clickKey('crew-phone-tab-Crew')
+      await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
+      return `${today}, ${week}, ${feed}, ${await snapSettled('phone-member-list')}`
+    }
+  )
 
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')
@@ -677,7 +693,7 @@ async function run() {
     // is what shows the click opened it.
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await waitForComposerReady()
-    return await snap('phone-member-chat')
+    return await snapSettled('phone-member-chat')
   })
 }
 

@@ -165,6 +165,30 @@ fn every_page_draws_on_a_desktop_and_a_phone() {
 }
 
 #[test]
+fn a_phone_page_sits_between_the_shells_header_and_its_tab_bar() {
+    let scenes: [(fn(&mut State), &str); 2] = [
+        (crew::schedule_scene, "crew-schedule-scroll"),
+        (crew::activity_scene, "crew-activity-scroll"),
+    ];
+    for (scene, page) in scenes {
+        let mut s = State::default();
+        scene(&mut s);
+        s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
+        let rt = runtime_with(s, PHONE);
+        assert!(!present(&rt, "crew-top"), "{page}: one header, not two");
+        let top = |key: &str| {
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+                .unwrap_or_else(|| panic!("{key} is on screen with {page}"))
+                .rect[1]
+        };
+        let order = ["crew-phone-header", "crew-record-banner", page, "crew-phone-tabs"].map(top);
+        assert!(order.is_sorted_by(|a, b| a < b), "{page}: {order:?}");
+    }
+}
+
+#[test]
 fn the_week_says_how_each_row_stands() {
     let mut s = State::default();
     crew::schedule_scene(&mut s);

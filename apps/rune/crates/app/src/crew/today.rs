@@ -55,6 +55,14 @@ fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El
     pane.children(crate::chat_view::tab_body(s, t, &tab, place))
 }
 
+/// The chats that need the user and have no request in "Waiting on you", plus every waiting
+/// request: Today's heading, the rail and the phone header all show this count.
+pub(super) fn things_waiting(s: &State) -> usize {
+    let approvals = &s.crew_ui.approvals;
+    let asked = |chat: &str| approvals.pending().any(|r| r.session_id == chat);
+    crew::needs_you(&s.rail.live.activity, |chat| !asked(chat)) + approvals.pending_count()
+}
+
 fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     let mut board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
     // A chat whose request shows in "Waiting on you" is not listed twice.
@@ -66,7 +74,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .collect();
     board.needs_you.retain(|r| !waiting.contains(r.session_id.as_str()));
     let waiting_group = super::approval_card::today_group(s, t, phone);
-    let things = board.needs_you.len() + s.crew_ui.approvals.pending_count();
+    let things = things_waiting(s);
     let pad = if phone { 16.0 } else { 72.0 };
     let title_size = 22.0;
     let body_size = if phone { 15.0 } else { 14.0 };

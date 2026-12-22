@@ -157,6 +157,7 @@ import {
   SquareArrowUpRightIcon,
   SquareTerminalIcon,
   StarIcon,
+  SunIcon,
   Tablet01Icon,
   Tag01Icon,
   TriangleAlertIcon,
@@ -166,6 +167,8 @@ import {
   Unlink01Icon,
   Upload01Icon,
   UserIcon,
+  UserPlusIcon,
+  UsersIcon,
   Video01Icon,
   WholeWordIcon,
   Wifi01Icon,
@@ -224,6 +227,9 @@ export const Settings = hugeIcon('Settings', Settings01Icon)
 export const Download = hugeIcon('Download', Download01Icon)
 export const Upload = hugeIcon('Upload', Upload01Icon)
 export const User = hugeIcon('User', UserIcon)
+export const UserPlus = hugeIcon('UserPlus', UserPlusIcon)
+export const Users = hugeIcon('Users', UsersIcon)
+export const Sun = hugeIcon('Sun', SunIcon)
 export const X = hugeIcon('X', XIconData)
 export const Plus = hugeIcon('Plus', PlusIcon)
 export const Minus = hugeIcon('Minus', MinusIcon)
