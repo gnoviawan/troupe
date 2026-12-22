@@ -577,11 +577,12 @@ describe('web-protocol.types — command classes (AD-5)', () => {
     }
   })
 
-  it('keeps the credential-bearing kinds receipt-only and the prompt on its turn id', () => {
+  it('keeps the kinds with credentials or drafts receipt-only and the prompt on its turn id', () => {
     for (const type of [
       'authenticate_agent',
       'respond_elicitation',
-      'acp_deliver_auth_redirect'
+      'acp_deliver_auth_redirect',
+      'crew_request_edit'
     ] as const) {
       expect(WS_COMMAND_CLASSES[type]).toEqual(['command', 'receipt-only'])
     }

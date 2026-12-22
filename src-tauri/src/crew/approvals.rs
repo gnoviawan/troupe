@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::deletes;
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -66,12 +66,62 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
+    names_delete: bool,
+    /// Delete words that are a whole action, as in `{action: "remove"}`. What
+    /// they act on is in the tool's name.
+    delete_verbs: Vec<&'static str>,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw) }
+        let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
+        if let Some(raw) = raw { context.note_actions(raw); }
+        context
     }
+
+    /// Look for actions and tool names in the arguments of a generic tool.
+    /// Only fields that hold one are read, never free text.
+    fn note_actions(&mut self, raw: &Value) {
+        match raw {
+            Value::Object(map) => {
+                // `{name, arguments}` is a call of the tool `name`.
+                let call = ["arguments", "args", "input", "params", "parameters"].iter().any(|key| map.contains_key(*key));
+                for (key, value) in map {
+                    // An action may be spelled out ("Delete Event"), a sentence is not one.
+                    let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
+                    if longest > 0 {
+                        let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
+                        for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
+                    }
+                    self.note_actions(value);
+                }
+            }
+            Value::Array(values) => for value in values { self.note_actions(value); },
+            _ => {}
+        }
+    }
+
+    fn note_action(&mut self, action: &str, longest: usize) {
+        if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        match bare_delete_verb(action) {
+            Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
+            Some(_) => {}
+            None => self.names_delete |= deletes(action),
+        }
+    }
+
+    fn deletes(&self, tool_name: &str) -> bool {
+        self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+}
+
+/// Whether an argument of this name holds an action or a tool name.
+fn action_key(key: &str) -> bool {
+    matches!(word_parts(key).concat().as_str(),
+        "action" | "actions" | "actionname" | "actionslug" | "actiontype" | "operation" | "operations" | "operationname"
+        | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
+        | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
 }
 
 /// Conservative: a false positive only costs one extra ask.
@@ -254,8 +304,9 @@ fn exposed_name(name: &str) -> String {
 #[must_use]
 pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<&'static str> {
     let tool_name = request.tool_name.as_deref().unwrap_or_default();
-    // An app's delete tool reports kind `other`; only its name tells.
-    if request.kind.as_deref() == Some("delete") || deletes(tool_name) { return Some("delete"); }
+    // An app's delete tool reports kind `other`; only its name tells, or the
+    // action in its arguments.
+    if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);

@@ -566,6 +566,39 @@ fn an_apps_delete_tool_always_asks() {
     }
 }
 
+#[test]
+fn a_delete_named_in_the_arguments_always_asks() {
+    let member = member();
+    let deletes = |tool: &str, raw: Value| {
+        let mut entry = request(); entry.kind = Some("other".into()); entry.tool_name = Some(format!("mcp__mail__{tool}"));
+        fired_guard(&member, &entry, &GuardContext::from_raw(Some(&raw)), &registry()) == Some("delete")
+    };
+    for (tool, raw) in [
+        ("COMPOSIO_MULTI_EXECUTE_TOOL", json!({"tools": [{"tool_slug": "GMAIL_FETCH_EMAILS"}, {"tool_slug": "GMAIL_DELETE_MESSAGE", "arguments": {}}]})),
+        ("manage_event", json!({"action": "delete", "event_id": "1"})),
+        ("manage_event", json!({"action": "cancel", "event_id": "1"})),
+        ("run_action", json!({"action": "Delete Event"})),
+        ("call_tool", json!({"name": "delete_email", "arguments": {"id": "1"}})),
+        ("call_tool", json!({"toolName": "mcp__mail__move_to_trash"})),
+        ("request", json!({"method": "DELETE", "url": "/messages/1"})),
+        ("batch", json!({"operations": ["create", "remove"]})),
+        ("batch", json!({"operations": [{"op": "remove", "id": "1"}]})),
+    ] {
+        assert!(deletes(tool, raw.clone()), "{tool} {raw}");
+    }
+    for (tool, raw) in [
+        ("manage_event", json!({"action": "create", "title": "Delete old files"})),
+        ("manage_label", json!({"action": "remove", "label": "todo"})),
+        ("run_action", json!({"action": "remove_label"})),
+        // Free text is not an action, whatever it says.
+        ("reply", json!({"text": "Please delete_email", "name": "delete_email", "subject": "remove"})),
+        ("reply", json!({"action": "Ask Ana to delete the old files"})),
+        ("call_tool", json!({"name": "list_trash", "arguments": {}})),
+    ] {
+        assert!(!deletes(tool, raw.clone()), "{tool} {raw}");
+    }
+}
+
 /// A member's request to send `text`, as the driver builds it.
 fn drafted(id: &str, text: &str) -> ApprovalRequest {
     let mut entry = request(); entry.request_id = id.into(); entry.kind = Some("other".into());

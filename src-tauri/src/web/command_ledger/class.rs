@@ -11,7 +11,7 @@
 //!
 //! `Create` and `Command` carry a [`Replay`] policy: `Payload` replays the
 //! stored (sanitized) reply, `Entity` rebuilds it from the entity the command
-//! stamped, `ReceiptOnly` never stores a payload (credential-bearing kinds),
+//! stamped, `ReceiptOnly` never stores a payload (kinds that carry credentials or drafts),
 //! `Never` keeps the command out of the ledger (one-shot kinds whose reply
 //! carries secrets).
 //! `send_prompt` is `Command` + `Entity`: its `turnId` is its `commandId` and
@@ -116,7 +116,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_requests", CommandClass::read()),
     ("crew_rules", CommandClass::read()),
     ("crew_always_asks", CommandClass::read()),
-    ("crew_request_edit", CommandClass::command(Replay::Payload)),
+    // The reply lists the pending requests with their drafts, which must not
+    // outlive them.
+    ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
     ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
     ("crew_rule_delete", CommandClass::command(Replay::Payload)),
     ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
