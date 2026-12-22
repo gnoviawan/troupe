@@ -100,14 +100,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, bg: &Comma
                 super::turn::glide(tx, crate::base::shimmer_text::reduced_motion());
             });
     }
-    let mut body = col().key(key.to_owned()).w_full().radius(RADIUS).fill(c.card).clip_rounded(RADIUS).child(head);
+    let mut body = col().child(head);
     if has_detail && shown.open {
         let section = lines(t, key, &printed);
         body = body.child(section.transition(super::turn::fold_body(crate::base::shimmer_text::reduced_motion())));
     }
-    match ring {
-        Some(ring) => body.child(ring),
-        None => body,
-    }
+    crate::paint::clipped(col().key(key.to_owned()).w_full().fill(c.card), RADIUS, body).children(ring)
 }
 

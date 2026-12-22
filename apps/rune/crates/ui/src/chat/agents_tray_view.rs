@@ -383,11 +383,12 @@ pub fn tray<S: 'static>(t: &'static Tokens, state: &S, spec: Spec<'_>, lenses: L
         return None;
     }
     let c = &t.colors;
-    let mut card = col().key(format!("{}-card", spec.key)).role("group").label("Agents").w_full().radius(12.0).fill(c.popover).clip_rounded(12.0).child(strip(t, state, &spec, lenses, actions));
-    card = super::super::paint::shadows(card, &[super::agents_tray_parts::ring(0.5, c.popover_edge), rune::Shadow { y: 1.0, blur: 2.0, color: rune::Color::BLACK.alpha(0.5), ..rune::Shadow::default() }]);
+    let mut content = col().child(strip(t, state, &spec, lenses, actions));
     if spec.open && !spec.phone {
-        card = card.child(rows(t, state, &spec, lenses, actions).transition(tray_motion::rows_transition(spec.still)));
+        content = content.child(rows(t, state, &spec, lenses, actions).transition(tray_motion::rows_transition(spec.still)));
     }
+    let card = crate::paint::clipped(col().key(format!("{}-card", spec.key)).role("group").label("Agents").w_full().fill(c.popover), 12.0, content);
+    let card = crate::paint::shadows(card, &[super::agents_tray_parts::ring(0.5, c.popover_edge), rune::Shadow { y: 1.0, blur: 2.0, color: rune::Color::BLACK.alpha(0.5), ..rune::Shadow::default() }]);
     let live = el().key(format!("{}-live", spec.key)).role("status").label(spec.tray.live_status()).size(0.0, 0.0);
     let slot = col().key(spec.key.clone()).w_full().h(STRIP_H + GAP).child(card.pin(Some(0.0), None, Some(0.0), Some(GAP))).child(live);
     Some(slot.transition(tray_motion::tray_appear(spec.still).transition()))

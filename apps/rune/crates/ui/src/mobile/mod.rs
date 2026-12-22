@@ -59,11 +59,11 @@ pub fn header_subtitle(t: &Tokens, line: &str, label: &str) -> El {
         .child(icon(chevron, 12.0).color(c.muted_foreground))
 }
 
-/// The muted card a sheet's rows sit on. Its ring is outside the part that clips the rows.
+/// The muted card a sheet's rows sit on.
 pub fn sheet_card(t: &Tokens, content: El) -> El {
     let c = &t.colors;
     let ring = Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() };
-    row().w_full().radius(12.0).fill(c.muted).box_shadow(ring).child(content.w_full().clip_rounded(12.0))
+    crate::paint::clipped(row().w_full().fill(c.muted).box_shadow(ring), 12.0, content)
 }
 
 /// A drawer section header ("Today", "Quick chats"): 16/500 muted on a 36 px row, with an
