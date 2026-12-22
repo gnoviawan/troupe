@@ -64,6 +64,7 @@ use crate::web::store::WebStore;
 mod access;
 mod agents;
 mod antigravity_accounts;
+mod approval_gate;
 #[cfg(test)]
 mod approving_off_tests;
 mod browser_pane;
