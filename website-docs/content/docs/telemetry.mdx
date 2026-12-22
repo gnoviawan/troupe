@@ -39,11 +39,13 @@ The event follows the usage stats switch. If you have not seen the notice, or us
 
 After each day ends (UTC), Troupe sends one `agent_usage_daily` event for each agent and model used that day. If Troupe was not running at that time, it sends the event the next time it starts. It drops a day that is more than 28 days old.
 
-The event contains the number of turns. A turn counts when the agent finishes it. This includes turns in Troupe sub-agents and automations, not only your own prompts. A turn that ends in an error, at a plan limit or at a time limit does not count, and neither do its tokens.
+The event contains the number of turns. A turn counts when the agent finishes it. This includes turns in Troupe sub-agents and automations, not only your own prompts. A turn that ends in an error, at a plan limit or at a time limit does not count, and neither do its tokens. A turn that you stop can still count.
 
 If the agent reports its token counts, the event also contains the input, output and cache tokens. It contains thinking tokens only if the agent reports them separately.
 
 Some agents, such as Claude Code and Codex, also report which models ran in a turn. Troupe then adds the tokens to each of those models. The turn itself counts once, under the model that did the main work. A model that only helped, for example in a sub-agent inside Claude Code, can have 0 turns. If the agent does not report the models, the turn and its tokens count under the model selected in the chat. The tokens of sub-agents inside such an agent can then be missing.
+
+The token counts are a minimum. Tokens of sub-agents that Claude Code runs in the background, and of sub-agents inside Codex, are not in the counts, because the agent does not report them to Troupe.
 
 The agent and model names come from fixed lists of published names. Troupe sends any other model as `custom`, so the name of a private model or gateway never leaves your computer.
 

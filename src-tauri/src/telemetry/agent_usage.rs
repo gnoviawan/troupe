@@ -55,8 +55,8 @@ impl TokenCounts {
 }
 
 /// One row of `_meta.quota.model_usage` on a prompt response: what one model
-/// spent in the turn, sub-agents inside the agent included. Its input leaves
-/// out the cached tokens, as in the response's own usage.
+/// spent in the turn, sub-agents included when the agent reports them. Its input
+/// leaves out the cached tokens, as in the response's own usage.
 #[derive(Deserialize)]
 struct ModelRow {
     model: String,
