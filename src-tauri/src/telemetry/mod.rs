@@ -25,7 +25,7 @@ mod spool_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -337,6 +337,11 @@ impl Telemetry {
             .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
     }
 
+    /// Whether an event of this tier may leave now.
+    pub fn allows(&self, tier: Tier) -> bool {
+        policy::allowed(tier, &self.state.lock(), &self.env.lock())
+    }
+
     pub fn record(&self, event: TelemetryEvent) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
@@ -380,6 +385,12 @@ impl Telemetry {
         }
         self.tally.lock().note(tick);
         self.tally_dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Sends what is queued now, so an event that is never recorded again is not
+    /// lost when the app quits before the next batch.
+    pub fn send_soon(&self) {
+        self.wake.notify_one();
     }
 
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {

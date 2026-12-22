@@ -1,8 +1,9 @@
 use std::path::Path;
+use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 
-use super::catalog::{AgentKind, Surface, TelemetryEvent, Version};
+use super::catalog::{AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
 use super::heartbeat::{self, Tick};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
 use super::state::{self, Choice};
@@ -14,11 +15,11 @@ fn open_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
     telemetry
 }
 
-fn open_without_off_switch(dir: &Path) -> Telemetry {
+pub(crate) fn open_without_off_switch(dir: &Path) -> Telemetry {
     open_beside(dir, &dir.join("no-saved-chats"))
 }
 
-fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
+pub(crate) fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
     telemetry
         .pending
         .lock()
@@ -26,6 +27,13 @@ fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
         .iter()
         .map(|queued| queued.event.name())
         .collect()
+}
+
+/// Whether the sender was told to send now instead of at its next interval.
+pub(crate) async fn sender_woken(telemetry: &Telemetry) -> bool {
+    tokio::time::timeout(Duration::from_millis(50), telemetry.wake.notified())
+        .await
+        .is_ok()
 }
 
 #[test]
@@ -647,4 +655,38 @@ fn a_state_file_that_cannot_be_read_is_left_in_place_and_nothing_is_sent() {
         std::fs::read_to_string(held.join("choices")).unwrap(),
         "usage granted"
     );
+}
+
+#[test]
+fn the_owner_link_waits_for_the_notice_and_never_leaves_when_usage_is_denied() {
+    let owner = || {
+        TelemetryEvent::InstallOwnerObserved(
+            OwnerHash::parse(&"0123456789abcdef".repeat(4)).unwrap(),
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+
+    telemetry.record(owner());
+    assert!(queued_names(&telemetry).is_empty(), "before the notice");
+
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            noticed: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(owner());
+    assert!(queued_names(&telemetry).is_empty(), "usage denied");
+    assert!(!telemetry.spooled_event_allowed("install_owner_observed"));
+
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(owner());
+    assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"]);
 }
