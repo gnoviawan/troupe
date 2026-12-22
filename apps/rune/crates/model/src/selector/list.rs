@@ -1,7 +1,7 @@
 //! The rows of the open list, in the order they draw. The panel, the phone's sheet, the arrows
 //! and Enter all read this one list, so a highlighted row is always the row Enter picks.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use super::aliases::same_config;
 use super::catalog::CatalogModel;
@@ -79,8 +79,8 @@ pub(super) struct ListInputs<'a> {
     /// The model a busy chat asks about.
     pub confirm_model: Option<&'a str>,
     pub all_tabs: &'a [AgentTab],
-    /// The sections whose heading was pressed.
-    pub toggled: &'a BTreeSet<String>,
+    /// The sections the user opened or folded.
+    pub folds: &'a BTreeMap<String, bool>,
 }
 
 fn model_row(config_id: Option<&str>, model: &CatalogModel, active: bool) -> ListRow {
@@ -96,7 +96,7 @@ fn family(name: &str) -> &str {
 
 /// One agent's models. A long list is split by family: the models of no large family first, then
 /// each family under its name, all in the agent's order.
-fn catalog_sections(config_id: Option<&str>, models: &[CatalogModel], active: Option<&str>, toggled: &BTreeSet<String>) -> Vec<ListSection> {
+fn catalog_sections(config_id: Option<&str>, models: &[CatalogModel], active: Option<&str>, folds: &BTreeMap<String, bool>) -> Vec<ListSection> {
     let row = |m: &CatalogModel| model_row(config_id, m, active == Some(m.value.as_str()));
     if models.len() < GROUPED_FROM {
         return vec![ListSection::plain("models", models.iter().map(row).collect())];
@@ -120,7 +120,7 @@ fn catalog_sections(config_id: Option<&str>, models: &[CatalogModel], active: Op
         let holds_active = members.iter().any(|m| active == Some(m.value.as_str()));
         let starts_open = members.len() < FOLDED_FROM || holds_active;
         out.push(ListSection {
-            open: Some(starts_open != toggled.contains(&key)),
+            open: Some(folds.get(&key).copied().unwrap_or(starts_open)),
             key,
             label: Some((*name).to_owned()),
             config_id: None,
@@ -176,9 +176,9 @@ pub(super) fn list_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListS
                 ..ListSection::plain(&format!("more:{}", g.label), g.tabs.iter().cloned().map(ListRow::Agent).collect())
             })
             .collect(),
-        PanelView::Effective { catalog: Some(catalog), .. } => catalog_sections(inp.effective_id, &catalog.options, inp.model_value, inp.toggled),
-        PanelView::Current { catalog: Some(catalog) } => catalog_sections(inp.view_id, &catalog.options, None, inp.toggled),
-        PanelView::Other { catalog, .. } => catalog_sections(inp.view_id, &catalog.options, inp.confirm_model, inp.toggled),
+        PanelView::Effective { catalog: Some(catalog), .. } => catalog_sections(inp.effective_id, &catalog.options, inp.model_value, inp.folds),
+        PanelView::Current { catalog: Some(catalog) } => catalog_sections(inp.view_id, &catalog.options, None, inp.folds),
+        PanelView::Other { catalog, .. } => catalog_sections(inp.view_id, &catalog.options, inp.confirm_model, inp.folds),
         PanelView::Effective { catalog: None, .. }
         | PanelView::Current { catalog: None }
         | PanelView::Install { .. }

@@ -220,8 +220,8 @@ pub struct PanelUiState {
     pub open_flyout: Option<String>,
     /// The row the arrows moved to; none until an arrow is pressed.
     pub highlight: Option<usize>,
-    /// The list's sections whose heading was pressed, against how they start.
-    pub toggled: BTreeSet<String>,
+    /// Whether a section of the list is open, for those the user opened, folded or picked beside.
+    pub folds: BTreeMap<String, bool>,
     /// The options that do not fit the strip show in the list's place.
     pub options_open: bool,
 }
@@ -305,11 +305,22 @@ impl PanelUiState {
         }
     }
 
-    pub fn toggle_section(&mut self, key: String) {
-        if !self.toggled.remove(&key) {
-            self.toggled.insert(key);
-        }
+    pub fn fold_section(&mut self, key: String, open: bool) {
+        self.folds.insert(key, open);
         self.highlight = None;
+    }
+
+    /// Before a pick: the sections open now stay open, whichever model is in use after it.
+    pub fn hold_sections(&mut self, projection: &PanelProjection) {
+        for section in projection.list.iter().filter(|s| s.open == Some(true)) {
+            self.folds.insert(section.key.clone(), true);
+        }
+    }
+
+    /// Whether something else is in the list's place, so its rows are out of sight.
+    #[must_use]
+    pub fn list_covered(&self) -> bool {
+        self.setup_config_id.is_some() || self.options_open
     }
 
     /// Moves the highlight one row of `projection`'s list, wrapping at the ends. The first press
@@ -381,6 +392,13 @@ impl PanelProjection {
     #[must_use]
     pub fn highlighted_row(&self) -> Option<&ListRow> {
         self.rows().nth(self.highlight?)
+    }
+
+    /// The row of `model_id` on the agent `config_id` (the one in use when none).
+    #[must_use]
+    pub fn row_of(&self, config_id: Option<&str>, model_id: &str) -> Option<usize> {
+        let agent = config_id.or(self.effective_id.as_deref());
+        self.rows().position(|row| matches!(row, ListRow::Model(m) if m.model.value == model_id && same_config(m.config_id.as_deref().or(self.effective_id.as_deref()), agent)))
     }
 
     /// The rail's stop before or after the open one, if there is one. "Add provider" is not one:
@@ -668,7 +686,7 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             model_value: inp.model_value,
             confirm_model: inp.ui.confirm.as_ref().map(|(_, pick)| pick.model_id.as_str()),
             all_tabs: &all_tabs,
-            toggled: &inp.ui.toggled,
+            folds: &inp.ui.folds,
         },
     );
     let highlight = inp.ui.highlight.or(searching.then_some(0));

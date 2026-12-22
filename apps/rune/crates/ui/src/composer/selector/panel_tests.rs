@@ -242,7 +242,7 @@ fn a_long_list_folds_by_family() {
     rt.update(|_, tx| tx.scroll_into_view("chat-family-Fusion"));
     settle(&mut rt);
     tap(&mut rt, "family-Fusion");
-    assert!(matches!(rt.state.acts.last(), Some(SelectorAct::ToggleSection(key)) if key.ends_with(":Fusion")));
+    assert!(matches!(rt.state.acts.last(), Some(SelectorAct::ToggleSection { key, open: true }) if key.ends_with(":Fusion")));
 }
 
 #[test]

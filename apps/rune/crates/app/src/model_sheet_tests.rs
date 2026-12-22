@@ -201,6 +201,12 @@ fn a_setup_takes_the_lists_place_and_back_returns_to_it() {
     assert!(present(&rt, "model-sheet-tab-gemini") && present(&rt, "model-sheet-selector-strip"), "the providers and the strip stay");
     act(&mut rt, SelectorAct::SetupBack);
     assert!(present(&rt, "model-sheet-model-matrix-large"));
+
+    act(&mut rt, SelectorAct::OpenSetup("gemini".into()));
+    tap(&mut rt, "model-sheet-options-more");
+    assert!(present(&rt, "model-sheet-opt-mode"), "the options take the setup's place");
+    tap(&mut rt, "model-sheet-options-back");
+    assert!(present(&rt, "model-sheet-model-matrix-large"));
 }
 
 /// A phone chat on `provider` with its accounts read: it follows its project's Personal, which

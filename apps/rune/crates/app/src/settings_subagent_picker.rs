@@ -25,6 +25,14 @@ use crate::composer::edit_access;
 use crate::composer_selector::{KeyStep, fresh_search, key_step, reveal_highlight};
 use crate::composer_selector_view::{SelectorCtx, model_config_id, option_of, option_sections, tab_in};
 
+/// The search takes the keys again after a press in the panel; not for a finger, whose keyboard it
+/// would raise.
+fn subagent_focus_search(id: &str, tx: &mut Tx) {
+    if !ui::pointer::coarse() {
+        tx.focus(format!("subagent-profile-{id}-selector-search"), false);
+    }
+}
+
 /// `NO_PROJECT`.
 const NO_PROJECT: &str = "Open a project to load models";
 /// A prepare whose agent went away before its session started.
@@ -374,7 +382,6 @@ impl State {
             open_flyout: panel.open_flyout.clone(),
             options_open: panel.options_open,
             setup: None,
-            confirm_model: None,
             other_sign_in: None,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
@@ -429,20 +436,29 @@ impl State {
             SelectorAct::SearchKey(key) => self.subagent_selector_key(id, key, tx),
             SelectorAct::SelectTab(config_id) => {
                 self.subagent_select_tab(id, &config_id);
-                tx.focus(format!("subagent-profile-{id}-selector-search"), false);
+                subagent_focus_search(id, tx);
             }
             SelectorAct::ShowFavorites | SelectorAct::ShowMore => {
                 self.subagents_ui.search = fresh_search();
                 let panel = &mut self.subagents_ui.panel;
                 if act == SelectorAct::ShowMore { panel.show_more() } else { panel.show_favorites() }
-                tx.focus(format!("subagent-profile-{id}-selector-search"), false);
+                subagent_focus_search(id, tx);
             }
-            SelectorAct::ToggleSection(key) => self.subagents_ui.panel.toggle_section(key),
+            SelectorAct::ToggleSection { key, open } => self.subagents_ui.panel.fold_section(key, open),
             SelectorAct::ShowOptions(open) => {
                 self.subagents_ui.panel.open_flyout = None;
                 self.subagents_ui.panel.options_open = open;
             }
-            SelectorAct::PickModel { config_id, model_id, values } => self.subagent_pick_model(id, config_id.as_deref(), &model_id, values),
+            SelectorAct::PickModel { config_id, model_id, values } => {
+                if let Some((before, _)) = self.subagent_projection(id) {
+                    self.subagents_ui.panel.hold_sections(&before);
+                }
+                self.subagent_pick_model(id, config_id.as_deref(), &model_id, values);
+                if let Some((after, _)) = self.subagent_projection(id) {
+                    self.subagents_ui.panel.highlight = after.row_of(config_id.as_deref(), &model_id).filter(|_| after.searching);
+                }
+                subagent_focus_search(id, tx);
+            }
             SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
             SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
             SelectorAct::SetOption { option_id, value } => {
@@ -507,6 +523,10 @@ impl State {
                     reveal_highlight(&format!("subagent-profile-{id}"), &projection, tx);
                 }
             }
+            KeyStep::Provider(sel::RailStop::Favorites) => self.subagent_selector_act(id, SelectorAct::ShowFavorites, tx),
+            // A provider opened here is saved to the profile with its defaults: the keys only
+            // reach its tile, and Enter there opens it.
+            KeyStep::Provider(sel::RailStop::Agent(agent)) => tx.focus(format!("subagent-profile-{id}-tab-{agent}"), true),
             KeyStep::Act(act, words) => {
                 self.subagent_selector_act(id, act, tx);
                 tx.announce(words, rune::LiveRegion::Polite);

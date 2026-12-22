@@ -464,7 +464,6 @@ impl State {
             open_flyout: draft.selector.open_flyout.clone(),
             options_open: draft.selector.options_open,
             setup: self.selector_setup_view(host, draft),
-            confirm_model: draft.selector.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
             other_sign_in,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
