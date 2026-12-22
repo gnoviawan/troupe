@@ -146,7 +146,7 @@ private fun HeaderStatus(status: ChatHeaderStatus) {
         NeedsYouPill(status.label)
         return
     }
-    MetaDot()
+    Text("\u00B7", style = HeaderText.subtitle, color = colors.mutedForeground)
     if (status == ChatHeaderStatus.Working) TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
     val ink = when (status) {
         ChatHeaderStatus.Failed -> colors.destructive

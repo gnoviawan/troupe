@@ -847,7 +847,7 @@ class ChatViewModel(
             val worktreeBranch = chat.worktreeBranch?.takeIf { it.isNotBlank() }
             val worktreeFolder = chat.worktreePath?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
             (worktreeBranch ?: worktreeFolder)?.let { return BranchSource.Named(it) }
-            return chat.cwd.takeIf { it.isNotBlank() }?.let(BranchSource::Folder)
+            return chat.cwd.takeIf { it.isNotBlank() }?.let { BranchSource.Folder(it) }
         }
 
         /** The folder's branch: its name, "Detached HEAD" on a repo with no branch, null without git or on failure. */
