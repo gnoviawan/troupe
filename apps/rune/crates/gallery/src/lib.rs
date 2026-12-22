@@ -86,6 +86,8 @@ pub struct State {
     pub sink_draft: TextEdit,
     /// Review page demos that are open, one bit per demo.
     pub review_on: u64,
+    /// The bundled agent logos; without a window there are only their letter tiles.
+    pub icons: ui::agent_icon::AgentIcons,
     /// Kitchen sink: the agents tray's chat.
     pub agents: sink::agents::Demo,
 }
@@ -138,6 +140,7 @@ impl Default for State {
             sink_name: TextEdit::new("api-server"),
             sink_draft: TextEdit::new(""),
             review_on: 0,
+            icons: ui::agent_icon::AgentIcons::default(),
             agents: sink::agents::Demo::default(),
         }
     }
@@ -303,7 +306,10 @@ pub fn start() {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: registry::SETTERS,
-        setup: Some(|_, wake| history::install(wake)),
+        setup: Some(|s, wake| {
+            s.icons = ui::agent_icon::AgentIcons::new(wake.clone());
+            history::install(wake);
+        }),
         poll: Some(poll),
         ..AppSpec::new("Troupe gallery", (1280.0, 900.0), State::default, view)
     };
