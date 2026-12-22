@@ -52,7 +52,9 @@ export const EDITOR: Surface[] = [
     source: { journey: 'starter' },
     steps: [
       ...OPEN_GUIDE,
-      step('d-full', [click(label('Full width')), wait(400)], see('Alpha guide'))
+      step('d-full', [click(label('Full width')), wait(400)], see('Alpha guide')),
+      // The host keeps the setting, so the next client starts boxed again.
+      step('e-boxed', [click(label('Full width')), wait(1000)], see('Alpha guide'))
     ]
   },
   {
