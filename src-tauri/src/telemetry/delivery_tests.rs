@@ -14,7 +14,7 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use super::agent_usage::{self, FinishedTurn};
-use super::catalog::{AgentKind, TelemetryEvent};
+use super::catalog::{AcquisitionSource, AgentKind, TelemetryEvent};
 use super::heartbeat::{self, Tick};
 use super::model_kind::ModelKind;
 use super::sender::Transport;
@@ -197,6 +197,40 @@ async fn turning_usage_off_stops_a_send_that_has_no_reply_yet() {
         ["first_chat"],
         "the stopped milestone is not counted as sent"
     );
+}
+
+#[tokio::test]
+async fn an_onboarding_answer_that_an_opt_out_stopped_can_be_given_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = with_usage_on(dir.path());
+    let (ingest, transport) = Ingest::start(&telemetry, 200).await;
+    let answer = ConsentChange {
+        heard_from: Some(AcquisitionSource::Friend),
+        ..usage(Choice::Granted)
+    };
+    ingest.hang.store(true, Ordering::SeqCst);
+    telemetry.update(&answer).unwrap();
+
+    tokio::join!(telemetry.flush(&transport), async {
+        ingest.first_batch_arrived().await;
+        telemetry.update(&usage(Choice::Denied)).unwrap();
+    });
+    assert_eq!(state_on_disk(dir.path())["acquisition_answered"], false);
+
+    telemetry.update(&answer).unwrap();
+    assert_eq!(telemetry.flush(&transport).await, Flushed::Delivered);
+    telemetry.update(&answer).unwrap();
+    assert_eq!(telemetry.flush(&transport).await, Flushed::Empty);
+
+    assert_eq!(
+        ingest.names(),
+        [
+            ["acquisition_answered"],
+            ["telemetry_opted_out"],
+            ["acquisition_answered"]
+        ]
+    );
+    assert_eq!(state_on_disk(dir.path())["acquisition_answered"], true);
 }
 
 #[tokio::test]
