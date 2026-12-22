@@ -12,12 +12,13 @@ use super::today;
 use crate::State;
 
 /// Desktop Crew: left rail and main pane. No Code side panel or tool strip.
-pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec<El>) -> Vec<El> {
+pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, layer: &mut Vec<El>) -> Vec<El> {
     super::editor::layer(s, t, false, layer);
     super::routine_panel::layer(s, t, None, layer);
     let width = s.layout.record.rail_width as f32;
     let expanded = s.layout.record.rail_expanded;
     let rail_w = if expanded { width } else { COLLAPSED_RAIL };
+    s.crew_ui.pane_width.set((window - rail_w).max(0.0));
     let toggle = shell::rail_button(
         t,
         if expanded {

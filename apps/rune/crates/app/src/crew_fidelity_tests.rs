@@ -383,3 +383,54 @@ fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
     s.open_crew_page(model::crew::CrewPage::Today);
     assert!(s.crew_ui.editor.is_none(), "an idle form closes");
 }
+
+fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .rect
+}
+
+/// Mockups 26 and 29 at 1440 px: the column starts 56 px from the rail and is 900 px wide.
+#[test]
+fn about_sits_at_the_left_in_the_designs_column() {
+    for tab in [
+        crew::about_state::AboutTab::Job,
+        crew::about_state::AboutTab::Brain,
+        crew::about_state::AboutTab::Routines,
+    ] {
+        let mut s = State::default();
+        crew::routines_scene(&mut s);
+        s.select_about_tab(tab);
+        let rt = runtime_with(s, (1440.0, 900.0));
+        let rail = rect_of(&rt, "crew-rail");
+        let [x, y, w, h] = rect_of(&rt, "crew-about-head");
+        // The main pane keeps 1 px for the rail's edge.
+        assert!((x - rail[0] - rail[2] - 57.0).abs() < 1.0, "{tab:?}: starts at {x}");
+        assert!((w - 900.0).abs() < 1.0, "{tab:?}: {w} wide");
+        assert!((h - 56.0).abs() < 1.0, "{tab:?}: the face is 56 px, the head is {h}");
+        let strip = rect_of(&rt, "crew-about-tabs");
+        assert!((strip[1] - y - h - 18.0).abs() < 1.0, "{tab:?}: the tabs start at {}", strip[1]);
+        assert!((strip[2] - 900.0).abs() < 1.0, "{tab:?}: the tabs are {} wide", strip[2]);
+    }
+}
+
+/// The heading column needs 832 px beside the design's margins, whatever the window is.
+#[test]
+fn about_splits_its_sections_only_where_both_columns_fit() {
+    let card = |size: (f32, f32)| {
+        let mut s = State::default();
+        crew::routines_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let [x, y, _, _] = rect_of(&rt, "crew-routines-card");
+        let strip = rect_of(&rt, "crew-about-tabs");
+        (x - strip[0], y - strip[1] - strip[3])
+    };
+    let (indent, below) = card((1440.0, 900.0));
+    assert!((indent - 272.0).abs() < 1.0, "beside its heading: {indent}");
+    assert!((below - 24.0).abs() < 1.0, "24 px under the tabs: {below}");
+    let (indent, below) = card((1024.0, 768.0));
+    assert!(indent.abs() < 1.0, "under its heading: {indent}");
+    assert!(below > 24.0, "the heading is above it: {below}");
+}

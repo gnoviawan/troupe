@@ -39,7 +39,6 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let Some(member) = s.crew.members.iter().find(|m| m.id == draft.member) else { return };
     let touch = phone.is_some();
     let title = if draft.fresh { "New routine" } else { "Routine" };
-    let header = header(s, t, draft, member, touch);
     let body = body(s, t, draft, member, touch, menus);
     let [try_it, cancel, save] = buttons(s, t, draft, touch);
     match phone {
@@ -51,14 +50,15 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                     .gap(16.0)
                     .px(16.0)
                     .pb(16.0)
-                    .child(header)
+                    // The sheet's own title already says "New routine", and Who names the member.
+                    .children((!draft.fresh).then(|| header(s, t, draft, member, true)))
                     .children(body)
                     .child(row().w_full().gap(8.0).items_center().child(row().grow(1.0).child(try_it)).child(cancel).child(save)),
             )
             .on_close(close)
             .build(t, window, layer),
         None => {
-            let mut dialog = Dialog::new("crew-routine", title).width(560.0).header(header);
+            let mut dialog = Dialog::new("crew-routine", title).width(560.0).header(header(s, t, draft, member, false));
             for part in body {
                 dialog = dialog.child(part);
             }

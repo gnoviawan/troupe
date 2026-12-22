@@ -859,3 +859,14 @@ fn letting_someone_go_counts_the_routines_that_stop() {
     let said = "Their routine stops. Morning sweep won't run tomorrow.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
 }
+
+#[test]
+fn a_new_routine_says_its_title_once_on_every_window() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::dialog_new_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let titles = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("New routine")).count();
+        assert_eq!(titles, 1, "at {size:?}");
+    }
+}

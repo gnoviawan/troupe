@@ -122,6 +122,16 @@ pub(super) fn open_member_in_code(s: &mut State, id: &str) {
     s.open_code_crew_member(id);
 }
 
+/// The design's column on a desktop window, and its space from the rail.
+const COLUMN: f32 = 900.0;
+const PAD: f32 = 56.0;
+
+/// The room the sections have in a `pane` wide main pane. Before the first layout it is the
+/// whole column.
+fn column_width(pane: f32) -> f32 {
+    if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
+}
+
 pub fn page(
     s: &State,
     t: &'static Tokens,
@@ -173,7 +183,7 @@ pub fn page(
         .child(super::member_view::avatar(
             s,
             m,
-            48.0,
+            if phone { 48.0 } else { 56.0 },
             ui::crew_face::Motion::Ambient,
         ))
         .child(
@@ -205,7 +215,7 @@ pub fn page(
                 .key("crew-member-edit")
                 .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
         );
-    let width = if phone { 390.0 } else { 900.0 };
+    let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
     let sections = settings::page(width, || {
         match s.crew_ui.about_tab {
             AboutTab::Job => {
@@ -225,12 +235,18 @@ pub fn page(
     let mut content = col()
         .key("crew-about")
         .w_full()
-        .max_w(900.0)
-        .px(if phone { 16.0 } else { 56.0 })
+        .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
+        .px(if phone { 16.0 } else { PAD })
         .py(24.0)
-        .gap(if phone { 24.0 } else { 32.0 })
-        .child(head)
-        .child(tabs(s, t));
+        .gap(24.0)
+        .child(
+            col()
+                .key("crew-about-top")
+                .w_full()
+                .gap(if phone { 24.0 } else { 18.0 })
+                .child(head)
+                .child(tabs(s, t)),
+        );
     content = content.children(sections);
     col()
         .key("crew-about-page")
@@ -243,7 +259,6 @@ pub fn page(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .items_center()
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
