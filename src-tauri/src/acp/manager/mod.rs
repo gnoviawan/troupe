@@ -1722,6 +1722,15 @@ impl AcpManager {
             .ok_or_else(|| format!("unknown agent: {agent_id}"))
     }
 
+    fn telemetry_agent(&self, agent_id: &AgentId) -> crate::telemetry::catalog::AgentKind {
+        crate::telemetry::catalog::AgentKind::of_config_id(
+            self.agents
+                .lock()
+                .get(agent_id)
+                .and_then(|entry| entry.config_id.as_deref()),
+        )
+    }
+
     /// Create a new session on the given agent.
     pub async fn new_session(
         &self,
@@ -1751,6 +1760,8 @@ impl AcpManager {
             .get(agent_id)
             .map(|entry| (entry.capabilities.clone(), entry.stable_namespace.clone()))
             .ok_or_else(|| format!("unknown agent: {agent_id}"))?;
+        let person_started =
+            !context.ephemeral && context.child_origin.is_none() && context.started_by.is_none();
 
         // Host-injected `plan` MCP tool: prepend a self-spawned stdio
         // child to every non-ephemeral session's mcp_servers so the agent
@@ -1852,6 +1863,9 @@ impl AcpManager {
                     Some(recipe_mcp),
                     recipe_directories,
                 );
+                if person_started {
+                    crate::telemetry::chat_started(self.telemetry_agent(agent_id));
+                }
                 Ok(outcome)
             }
             Err(e) => {
@@ -2317,6 +2331,7 @@ impl AcpManager {
             // Already durable: its saved list may be newer than the recipe.
             return Ok(());
         }
+        crate::telemetry::chat_started(self.telemetry_agent(agent_id));
         // A warm chat had no record when it opened; save its list now.
         let opened_with = self
             .recipes

@@ -8,6 +8,7 @@ export type PropertyType =
   | 'boolean'
   | 'exception_list'
   | readonly string[]
+  | { readonly list: readonly string[] }
 export type Catalog = ReadonlyMap<string, ReadonlyMap<string, PropertyType>>
 /** A PostHog `$exception_list`, checked key by key against `EXCEPTION`. */
 export type ExceptionList = readonly Readonly<Record<string, unknown>>[]
@@ -58,10 +59,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function isChoiceList(raw: unknown): raw is string[] {
+  return Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')
+}
+
 function parsePropertyType(raw: unknown, where: string): PropertyType {
   if (typeof raw === 'string' && NAMED_TYPES.has(raw)) return raw as PropertyType
-  if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
-    return raw as string[]
+  if (isChoiceList(raw)) return raw
+  if (isRecord(raw) && Object.keys(raw).length === 1 && isChoiceList(raw.list)) {
+    return { list: raw.list }
   }
   throw new Error(`catalog: ${where} has an invalid type`)
 }
@@ -86,6 +92,12 @@ function matchesType(
   type: Exclude<PropertyType, 'exception_list'>,
   value: unknown
 ): value is PropertyValue {
+  if (typeof type === 'object' && 'list' in type) {
+    return (
+      typeof value === 'string' &&
+      (value === '' || value.split(',').every((item) => type.list.includes(item)))
+    )
+  }
   if (typeof type !== 'string') return typeof value === 'string' && type.includes(value)
   switch (type) {
     case 'string':
