@@ -10,6 +10,8 @@ dist/
 dist-ssr/
 dist-tauri/
 dist-web/
+# Debug symbols split off a release build (scripts/telemetry/collect-symbols.mjs)
+/symbols/
 out/
 *.tsbuildinfo
 
