@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +51,7 @@ import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
@@ -235,6 +237,7 @@ fun TroupeApp(
                     is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
                     is ChatNav.OpenDiff ->
                         tabs = tabs.edit(Tab.Chats) { BackStack.openDiff(it, Route.Diff(nav.chatId, nav.path, nav.subagentId)) }
+                    is ChatNav.OpenFile -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.FileView(nav.path, nav.line)) }
                 }
             }
         }
@@ -632,6 +635,7 @@ private fun ChatPane(chat: ChatViewModel) {
             ) { strip ->
                 // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
                 // transcript must not pad for it again. The live strip sits right above it.
+                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
@@ -644,6 +648,7 @@ private fun ChatPane(chat: ChatViewModel) {
                         }
                     },
                 )
+                }
             }
         }
     }
