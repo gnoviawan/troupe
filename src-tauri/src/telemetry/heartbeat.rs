@@ -87,6 +87,11 @@ pub fn save(dir: &Path, tally: &Tally) -> std::io::Result<()> {
     let tmp = dir.join(format!("{FILE}.tmp"));
     let text = serde_json::to_vec(tally).map_err(std::io::Error::other)?;
     std::fs::write(&tmp, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
     std::fs::rename(&tmp, path(dir))
 }
 
