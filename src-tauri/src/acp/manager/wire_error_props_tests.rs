@@ -9,7 +9,8 @@
 //! with provider wording or a bearer token in them, and `data` that holds a sentinel string
 //! (and sometimes an `errorKind` or HTTP status that drives classification). Messages are
 //! drawn from characters no redaction pattern matches, so the oracle can name the exact
-//! client message: the error's own message (its code when empty), cut to 1000 characters.
+//! client message: the error's own message (its code when empty), with a bearer token masked
+//! as `[redacted]`, cut to 1000 characters.
 
 use agent_client_protocol::Error;
 use proptest::prelude::*;
@@ -95,7 +96,12 @@ proptest! {
         token in any::<bool>(),
         data in data(),
     ) {
-        let message = if token { format!("{message} Bearer {TOKEN_VALUE} rest") } else { message };
+        // The bearer pattern masks the token and keeps the rest of the message.
+        let (message, redacted) = if token {
+            (format!("{message} Bearer {TOKEN_VALUE} rest"), format!("{message} Bearer [redacted] rest"))
+        } else {
+            (message.clone(), message)
+        };
         let mut error = Error::new(code, message.clone());
         if let Some(data) = data.clone() {
             error = error.data(data);
@@ -119,10 +125,8 @@ proptest! {
         let client = client.unwrap_or_default();
         prop_assert!(client.chars().count() <= MAX_CHARS, "{} chars", client.chars().count());
 
-        if !token {
-            let own = if message.is_empty() { code.to_string() } else { message };
-            let want: String = own.chars().take(MAX_CHARS).collect();
-            prop_assert_eq!(client, want.as_str());
-        }
+        let own = if message.is_empty() { code.to_string() } else { redacted };
+        let want: String = own.chars().take(MAX_CHARS).collect();
+        prop_assert_eq!(client, want.as_str());
     }
 }
