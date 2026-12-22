@@ -112,6 +112,14 @@ class WorkScreenshotTest {
 
     @Test fun background() = chat("d-background", WorkFakes.chatWorking.copy(state = WorkFakes.backgroundSheet), WorkTab.Background)
 
+    @Test fun stripIdle() = chat(
+        "strip-idle",
+        WorkFakes.chatWorking.copy(
+            state = WorkFakes.chatWorking.state.copy(status = StripStatus.Idle, plan = emptyList(), subagents = emptyList(), background = emptyList()),
+        ),
+        busy = false,
+    )
+
     @Test fun failedTurn() = chat("d-failed-turn", WorkFakes.failedTurn, busy = false)
 
     @Test fun failedTurnLight() = chat("d-failed-turn_light", WorkFakes.failedTurn, busy = false, dark = false)
