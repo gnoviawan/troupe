@@ -2509,13 +2509,10 @@
   line-height: 1.25rem;
 }
 
-.markdown-editor .bn-editor [data-content-type="table"] col {
-  /* biome-ignore lint/complexity/noImportantStyles: BlockNote gives every column 120px inline, which pushes a table that fits past its frame */
-  min-width: 0 !important;
-}
-
 .markdown-editor .bn-editor [data-content-type="table"] th,
 .markdown-editor .bn-editor [data-content-type="table"] td {
+  /* biome-ignore lint/complexity/noImportantStyles: BlockNote gives every cell 120px, which pushes a table that fits past its frame */
+  min-width: 3.5rem !important;
   padding: 0.5625rem 1rem;
   border: 0;
   border-top: 1px solid oklch(var(--border));
