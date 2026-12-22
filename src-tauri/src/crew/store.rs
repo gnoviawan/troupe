@@ -265,7 +265,8 @@ impl CrewStore {
         if !may_approve && asks_less(existing.as_ref(), &member, &next.rules) {
             return Err(CrewError::ApproveNotAllowed);
         }
-        if existing.is_none() {
+        let hired = existing.is_none();
+        if hired {
             self.refuse_a_let_go_id(&id, &next)?;
         }
         if existing.is_none() && next.members.len() >= MAX_MEMBERS {
@@ -294,6 +295,9 @@ impl CrewStore {
         // old role; post-rename sync errors leave a visible replacement. Both
         // landed JSON and landed role changes must reach watchers on errors.
         let changed = self.save(next)?;
+        if hired {
+            crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::CrewMemberHired);
+        }
         let home = self.homes.ensure(&id, new_role);
         let role_written =
             matches!(home, Ok(true)) || home.as_ref().is_err_and(|error| error.landed);

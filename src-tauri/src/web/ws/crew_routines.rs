@@ -3,6 +3,8 @@
 //! to a project's automation answers `not_found`. Changes reach watchers
 //! through the `routines` scope of the `crew` watch.
 
+use futures::future::BoxFuture;
+
 use super::*;
 use crate::automation::model::{Automation, AutomationId, RunId, Schedule};
 use crate::automation::routines::{RoutineDraft, RoutineRef, MAX_RUNS_PAGE};
@@ -174,12 +176,19 @@ fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
     Ok(member)
 }
 
-pub(super) async fn handle_crew_routines(
+/// Boxed: `crew_routine_ask` opens a chat and waits for a turn, and every
+/// dispatch arm would otherwise hold that whole future in the frame of
+/// `route_request`.
+pub(super) fn handle_crew_routines<'a>(
     id: String,
-    request: &str,
-    payload: &Value,
-    env: &HandlerEnv,
-) -> WsReply {
+    request: &'a str,
+    payload: &'a Value,
+    env: &'a HandlerEnv,
+) -> BoxFuture<'a, WsReply> {
+    Box::pin(reply_to(id, request, payload, env))
+}
+
+async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) -> WsReply {
     let Some(service) = crate::automation::service::installed() else {
         return unavailable(id);
     };

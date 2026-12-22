@@ -51,6 +51,7 @@ impl PtyManager {
         };
 
         claim_guard.commit();
+        crate::telemetry::count(crate::telemetry::heartbeat::Tick::TerminalOpened);
         Ok(SpawnedTerminal { info, claim })
     }
 

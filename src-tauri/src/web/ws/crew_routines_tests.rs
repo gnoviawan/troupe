@@ -55,7 +55,12 @@ async fn send(env: &HandlerEnv, request: &str, command: Option<&str>, payload: V
     if let Some(command) = command {
         wire["command_id"] = json!(command);
     }
-    super::super::commands::execute_request(serde_json::from_value(wire).unwrap(), env).await
+    // Boxed so a test of many requests does not hold each one's future.
+    Box::pin(super::super::commands::execute_request(
+        serde_json::from_value(wire).unwrap(),
+        env,
+    ))
+    .await
 }
 
 async fn ok(env: &HandlerEnv, request: &str, command: Option<&str>, payload: Value) -> Value {

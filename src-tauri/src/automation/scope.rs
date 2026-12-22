@@ -59,8 +59,7 @@ pub enum Missed {
     /// One run when the host is back, however many slots passed.
     #[default]
     RunOnce,
-    /// No run: a slot more than [`MISSED_AFTER_MS`] late is recorded
-    /// `skipped`.
+    /// No run: a slot more than 15 minutes late is recorded `skipped`.
     Skip,
 }
 

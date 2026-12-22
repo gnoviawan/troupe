@@ -133,25 +133,28 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
     let named = |verb: &str| if spec.phone { format!("{verb}: {}", item.summary) } else { verb.to_owned() };
     let steer = on.clone();
     let id = item.id.clone();
-    let mut actions = row().gap(2.0).items_center().child(
-        row()
-            .key(format!("{key}-queue-steer-{n}"))
-            .h(22.0)
-            .px(8.0)
-            .center()
-            .radius(6.0)
-            .fill(c.muted)
-            .border(0.5, c.border)
-            .role("button")
-            .label(named("Steer"))
-            .help(steer_hint(spec.steer_joins_turn))
-            .child(text("Steer").font(TEXT_XS_MEDIUM).color(c.foreground))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx)),
-    );
+    // Hidden until the row's hover or keyboard focus; always shown on the phone.
+    let on_hover = |action: El| if spec.phone { action } else { action.group_opacity(0.0, 1.0) };
+    let steer_button = row()
+        .key(format!("{key}-queue-steer-{n}"))
+        .h(22.0)
+        .px(8.0)
+        .center()
+        .radius(6.0)
+        .fill(c.muted)
+        .border(0.5, c.border)
+        .role("button")
+        .label(named("Steer"))
+        .help(steer_hint(spec.steer_joins_turn))
+        .child(text("Steer").font(TEXT_XS_MEDIUM).color(c.foreground))
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx));
+    // An agent that takes input mid-turn shows Steer at rest: nothing else says it can.
+    let steer_button = if spec.steer_joins_turn { steer_button } else { on_hover(steer_button) };
+    let mut actions = row().gap(2.0).items_center().child(steer_button);
     if item.editable {
-        actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on));
+        actions = actions.child(on_hover(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on)));
     }
-    actions = actions.child(queue_icon(
+    actions = actions.child(on_hover(queue_icon(
         t,
         format!("{key}-queue-remove-{n}"),
         &i::TRASH2,
@@ -159,14 +162,12 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         "Remove",
         QueueAct::Remove(item.id.clone()),
         on,
-    ));
+    )));
     let lead = if spec.rows.len() > 1 {
-        let handle = grip(t, spec, n, item, on);
-        if spec.phone { handle } else { handle.group_opacity(0.0, 1.0) }
+        on_hover(grip(t, spec, n, item, on))
     } else {
         el().w(16.0).h(16.0)
     };
-    let actions = if spec.phone { actions } else { actions.group_opacity(0.0, 1.0) };
     // Keyed by queue id, so a row being dragged keeps its handle as it changes place.
     row()
         .key(format!("{key}-queue-row-{}", item.id))

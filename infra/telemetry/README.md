@@ -42,13 +42,15 @@ CORS is not access control. It only lets the landing site read responses in a br
 
 - `"string"`: at most 512 characters.
 - `"semver"`: a release version like `0.7.0` or `1.0.0-rc.2`. Build metadata and free-form prerelease tags are rejected.
+- `"hex64"`: 64 lowercase hex characters, such as the Connect owner hash.
 - `"integer"`, `"number"`, `"boolean"`.
 - An array of strings: the value must be one of them.
 - `"exception_list"`: a PostHog `$exception_list` of 1 to 4 exceptions. Each has a `type` and `value`, an optional `mechanism` (`handled`, `synthetic`) and an optional `raw` stack trace of 1 to 50 frames. A frame has `platform` `custom`, `lang` `rust` or `javascript`, a `function`, and optional `filename`, `lineno`, `colno`, `resolved` and `in_app`. Any other key at any level is `invalid_property`, every string is capped at 512 characters, and a list over 64 KiB of JSON is `property_too_large`.
+- `{ "list": [...] }`: a comma-separated string whose every item is one of the listed values. An empty string is an empty list.
 
 Properties are optional. Any event, key or `$` property missing from the catalog is rejected. The host telemetry module generates this file from its Rust event catalog.
 
-Every event needs a `timestamp` in strict ISO 8601 with a time zone, between 30 days before and 1 day after the Worker's clock. Outside that window the batch gets `timestamp_out_of_range`. The Worker forwards it in UTC. `distinct_id` and `uuid` must be UUIDs and are lowercased, so letter case never splits one install or one event. PostHog deduplicates a retried event by its `uuid` and timestamp, so a host resends an event with both unchanged.
+Every event needs a `timestamp` in strict ISO 8601 with a time zone, between 30 days before and 1 day after the Worker's clock. Outside that window the batch gets `timestamp_out_of_range`. The Worker forwards it in UTC. `uuid` must be a UUID. `distinct_id` must be a UUID, except in the events Troupe Connect sends (`OWNER_KEYED_EVENTS` in `src/validate.ts`), where it must be a 64-character lowercase hex owner hash. Both are lowercased, so letter case never splits one install or one event. PostHog deduplicates a retried event by its `uuid` and timestamp, so a host resends an event with both unchanged.
 
 On the way out the Worker sets `$geoip_country_code` from Cloudflare's country (dropping the `XX` and `T1` markers), `$geoip_disable: true` so PostHog does not geolocate the Worker, and `$process_person_profile: false` so no person profile is created.
 
