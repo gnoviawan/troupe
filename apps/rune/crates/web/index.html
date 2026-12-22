@@ -1482,6 +1482,8 @@ function installErrorReporter(page) {
         send,
         uuid,
         now = () => Date.now(),
+        origin = global.location?.origin,
+        openedAt = performance.timeOrigin,
         setTimer = setTimeout,
         maxReports = 10,
         maxUnsent = 5,
@@ -1551,10 +1553,14 @@ function installErrorReporter(page) {
                 const { base, headers } = host;
                 const report = unsent().find((kept) => kept.base === null || kept.base === base);
                 if (!report) break;
-                const { at, base: _, ...error } = report;
+                const { at, openedAt: opened, base: _, ...error } = report;
                 const { status, body } = await send(`${base}/log/frontend-error`, headers, {
                     ...error,
                     ageMs: Math.max(0, now() - at),
+                    // The host's own version is the page's only if it served the page. Connect's
+                    // web app reaches a host by a path of its own origin.
+                    pageAgeMs:
+                        base === origin && typeof opened === 'number' ? Math.max(0, now() - opened) : undefined,
                 });
                 if (!answered(status, body)) break;
                 finish([report]);
@@ -1586,6 +1592,7 @@ function installErrorReporter(page) {
             frames: error.frames.slice(0, 30),
             reportId: uuid(),
             at: now(),
+            openedAt,
             base: host?.base ?? null,
         }];
         while (reports.length > maxUnsent) {
