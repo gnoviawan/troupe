@@ -20,7 +20,7 @@ class WsMethod<P, R> internal constructor(
 ) {
     /**
      * The request frame. Pass [commandId] on ledgered mutating requests (`send_prompt`,
-     * `respond_permission`, `answer_question`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
+     * `respond_permission`, `answer_question`, `respond_elicitation`, `create_session`, `spawn_agent`, `load_session`, `resume_session`,
      * `close_session`);
      * on `send_prompt` it must equal the payload's `turnId`.
      */
@@ -130,6 +130,12 @@ object WsMethods {
     val AnswerQuestion = WsMethod(
         WsRequestType.AnswerQuestion,
         AnswerQuestionPayload.serializer(),
+        Empty.serializer(),
+    )
+
+    val RespondElicitation = WsMethod(
+        WsRequestType.RespondElicitation,
+        RespondElicitationPayload.serializer(),
         Empty.serializer(),
     )
 

@@ -11,8 +11,10 @@ import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.DeleteSessionPayload
+import dev.usetroupe.android.core.model.ElicitationAction
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.RenameSessionPayload
+import dev.usetroupe.android.core.model.RespondElicitationPayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionId
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -148,6 +151,38 @@ sealed interface QuestionResult {
     data class Failed(val code: String?, val message: String?) : QuestionResult
 }
 
+/** How the user answers an [ElicitationCard]: only an accept carries content. */
+sealed interface ElicitationReply {
+    /**
+     * Submit. [content] is keyed by [FormField.name], each value the JSON type its
+     * [FormField.kind] names, unanswered optional fields left out. A [ElicitationAsk.Url] accept
+     * ("Done" after opening the link) sends an empty object, as the web client does
+     * (`ElicitationPrompt.tsx` `submit`).
+     */
+    data class Accept(val content: JsonObject = JsonObject(emptyMap())) : ElicitationReply
+
+    /** The user refused to answer. */
+    data object Decline : ElicitationReply
+
+    /** The user dismissed the request without choosing. */
+    data object Cancel : ElicitationReply
+}
+
+/** The result of [ChatActions.respondElicitation]. */
+sealed interface ElicitationResult {
+    /**
+     * The agent took the answer, or no longer held the request: the host answers both with `{}`
+     * (`src-tauri/src/web/ws/agents.rs` `handle_respond_elicitation`). The card is gone.
+     */
+    data object Answered : ElicitationResult
+
+    /**
+     * Refused (`VALIDATION_ERROR`, `ELICITATION_FAILED`) or unsent; the card stays so the user
+     * can answer again.
+     */
+    data class Failed(val code: String?, val message: String?) : ElicitationResult
+}
+
 /** The result of [ChatActions.rename]. */
 sealed interface RenameResult {
     /** The host stored [title], its own trimmed and bounded form of the one typed. */
@@ -197,7 +232,7 @@ sealed interface CloseResult {
  *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
  * - **Questions** are answered by ticket too, but the host sends no event for an answer, so the
  *   question leaves the transcript through [onQuestionSettled] once the host takes it or no longer
- *   holds it.
+ *   holds it. **Elicitations** follow the same path through [onElicitationSettled].
  * - **Rename, delete and close** follow `lib/chat-rename.ts`, `deleteHistorySession` and
  *   `closeSession` (`stores/acp-store/slices/session.ts`). A rename shows at once in [chats] and
  *   goes back on a refusal; a delete leaves [chats] when the host confirms; a close ends the
@@ -217,6 +252,8 @@ class ChatActions(
     private val chats: ChatsRepository? = null,
     /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */
     private val onQuestionSettled: (questionId: String) -> Unit = {},
+    /** Takes an answered elicitation off the transcript that shows it ([TranscriptRepository.settleElicitation]). */
+    private val onElicitationSettled: (requestId: String) -> Unit = {},
 ) {
     private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
 
@@ -338,6 +375,33 @@ class ChatActions(
         }
         if (result !is QuestionResult.Failed) onQuestionSettled(questionId)
         return result
+    }
+
+    /**
+     * Answers an MCP elicitation of [agentId] with `respond_elicitation`. Ledgered like a question
+     * answer, so a resend after a reconnect replays the first outcome (`web/command_ledger/class.rs`).
+     */
+    suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult {
+        val (action, content) = when (reply) {
+            is ElicitationReply.Accept -> ElicitationAction.Accept to reply.content
+            ElicitationReply.Decline -> ElicitationAction.Decline to null
+            ElicitationReply.Cancel -> ElicitationAction.Cancel to null
+        }
+        val response = link.command(
+            WsMethods.RespondElicitation,
+            RespondElicitationPayload(agentId = agentId, requestId = requestId, action = action, content = content),
+            CommandId(idFactory()),
+        )
+        if (response.okOrNull() == null) {
+            val error = response.errOrNull()
+            return if (error != null) {
+                ElicitationResult.Failed(error.code.value, error.message)
+            } else {
+                ElicitationResult.Failed(null, response.failureText())
+            }
+        }
+        onElicitationSettled(requestId)
+        return ElicitationResult.Answered
     }
 
     /**

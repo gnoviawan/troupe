@@ -1,7 +1,9 @@
 package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -157,6 +159,34 @@ class RequestGoldenTest {
     }
 
     @Test
+    fun elicitationAnswerNamesTheActionAndCarriesContentOnlyOnAccept() {
+        val cancel = roundTrip("respond_elicitation", WsMethods.RespondElicitation) as RespondElicitationPayload
+        assertEquals(AgentId("e57cf051-ca37-42f1-ba67-7be8bfeb93c0"), cancel.agentId)
+        assertEquals("missing", cancel.requestId)
+        assertEquals(ElicitationAction.Cancel, cancel.action)
+        assertNull(cancel.content)
+        assertEquals(CommandId("fixture-elicitation"), request("respond_elicitation").commandId, "respond_elicitation is ledgered")
+
+        val content = buildJsonObject {
+            put("branch", "main")
+            put("verbose", true)
+        }
+        val accept = WsMethods.RespondElicitation.request(
+            "e",
+            RespondElicitationPayload(AgentId("a"), "elicit-1", ElicitationAction.Accept, content),
+        ).payload.jsonObject
+        assertEquals(JsonPrimitive("accept"), accept["action"])
+        assertEquals(content, accept["content"])
+
+        val decline = WsMethods.RespondElicitation.request(
+            "d",
+            RespondElicitationPayload(AgentId("a"), "elicit-1", ElicitationAction.Decline),
+        ).payload.jsonObject
+        assertEquals(setOf("agentId", "requestId", "action"), decline.keys, "a decline carries no content")
+        assertEquals(JsonPrimitive("decline"), decline["action"])
+    }
+
+    @Test
     fun sessionControlsNameTheirTargets() {
         assertEquals("opus-5-5", (roundTrip("set_model", WsMethods.SetModel) as SetModelPayload).modelId)
         assertEquals("plan", (roundTrip("set_mode", WsMethods.SetMode) as SetModePayload).modeId)
@@ -242,6 +272,7 @@ object V1 {
         "stop_subagent" to WsMethods.StopSubagent,
         "respond_permission" to WsMethods.RespondPermission,
         "answer_question" to WsMethods.AnswerQuestion,
+        "respond_elicitation" to WsMethods.RespondElicitation,
         "store_read" to WsMethods.StoreRead,
         "list_acp_catalog" to WsMethods.ListAcpCatalog,
         "get_acp_agent_overlay" to WsMethods.GetAcpAgentOverlay,
@@ -293,6 +324,7 @@ object V1 {
         "commands_update" to SessionEvent.CommandsUpdated::class,
         "question_request" to SessionEvent.QuestionRequested::class,
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
+        "elicitation_request" to SessionEvent.ElicitationRequested::class,
         "agent_switch" to SessionEvent.AgentSwitched::class,
     )
 

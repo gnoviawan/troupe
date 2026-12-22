@@ -4,6 +4,9 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.ChunkRole
 import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.ElicitationField
+import dev.usetroupe.android.core.model.ElicitationFieldKind
+import dev.usetroupe.android.core.model.ElicitationMode
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
@@ -45,6 +48,9 @@ import kotlinx.serialization.json.longOrNull
  * - `question_request` adds a question, `question_cancelled` withdraws it, and `prompt_complete`
  *   drops the questions of the agent whose turn ended. A question answered on another device sends
  *   no event: the next pending list drops it ([restoreQuestions]).
+ * - `elicitation_request` adds an elicitation the same way, and `prompt_complete` drops those of
+ *   the agent whose turn ended. No event says one was answered or withdrawn: the next pending list
+ *   drops it ([restoreElicitations], `src-tauri/src/web/permissions/elicitations.rs`).
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
  * - `commands_update` replaces the slash-command list the composer's `/` menu offers.
@@ -133,6 +139,7 @@ object TranscriptFold {
                     completedTurns = ended?.let { next.completedTurns + it } ?: next.completedTurns,
                     lastError = event.error?.let { TranscriptError(it.message, it.code, it.providerCode) },
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
+                    pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
                 )
             }
 
@@ -210,6 +217,18 @@ object TranscriptFold {
 
             is SessionEvent.QuestionCancelled -> next = next.withoutQuestion(event.questionId)
 
+            is SessionEvent.ElicitationRequested -> {
+                val card = elicitationCard(event, seq)
+                val known = next.pendingElicitations.indexOfFirst { it.requestId == card.requestId }
+                next = next.copy(
+                    pendingElicitations = if (known < 0) {
+                        next.pendingElicitations + card
+                    } else {
+                        next.pendingElicitations.toMutableList().also { it[known] = card }
+                    },
+                )
+            }
+
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
 
             is SessionEvent.AgentSwitched -> {
@@ -262,6 +281,59 @@ object TranscriptFold {
         seq = seq,
     )
 
+    /**
+     * The host's pending elicitations as of [throughSeq] replace the ones it covers, by the rule
+     * [restoreQuestions] follows: one raised at or before [throughSeq] that the list leaves out was
+     * answered or released, and one that arrived live after it stays.
+     */
+    fun restoreElicitations(
+        model: TranscriptModel,
+        listed: List<SessionEvent.ElicitationRequested>,
+        throughSeq: Long,
+    ): TranscriptModel {
+        val known = model.pendingElicitations.associateBy { it.requestId }
+        val restored = listed.map { elicitationCard(it, known[it.requestId]?.seq ?: 0) }
+        val ids = restored.mapTo(HashSet()) { it.requestId }
+        val later = model.pendingElicitations.filter { it.seq > throughSeq && it.requestId !in ids }
+        return model.copy(pendingElicitations = restored + later).recompute()
+    }
+
+    /** This device's answer landed: the elicitation leaves the model. */
+    fun settleElicitation(model: TranscriptModel, requestId: String): TranscriptModel =
+        model.copy(pendingElicitations = model.pendingElicitations.filter { it.requestId != requestId }).recompute()
+
+    /**
+     * A URL request with its URL is a link to open; anything else, a mode this app does not know
+     * included, reads as a form with the fields it carries, so the user can still answer or decline.
+     */
+    private fun elicitationCard(event: SessionEvent.ElicitationRequested, seq: Long) = ElicitationCard(
+        requestId = event.requestId,
+        sessionId = event.sessionId,
+        agentId = event.agentId,
+        message = event.message,
+        ask = event.url?.takeIf { event.mode == ElicitationMode.Url }?.let { ElicitationAsk.Url(it) }
+            ?: ElicitationAsk.Form(event.fields.map { formField(it) }, event.allowOther),
+        seq = seq,
+    )
+
+    private fun formField(field: ElicitationField) = FormField(
+        name = field.name,
+        kind = FORM_FIELD_KINDS[field.kind] ?: FormFieldKind.Unknown,
+        required = field.required,
+        title = field.title,
+        description = field.description,
+        options = field.options,
+    )
+
+    private val FORM_FIELD_KINDS: Map<ElicitationFieldKind, FormFieldKind> = mapOf(
+        ElicitationFieldKind.Text to FormFieldKind.Text,
+        ElicitationFieldKind.Number to FormFieldKind.Number,
+        ElicitationFieldKind.Integer to FormFieldKind.Integer,
+        ElicitationFieldKind.Bool to FormFieldKind.Bool,
+        ElicitationFieldKind.Choice to FormFieldKind.Choice,
+        ElicitationFieldKind.MultiChoice to FormFieldKind.MultiChoice,
+    )
+
     /** Folds a batch in log order. */
     fun applyAll(model: TranscriptModel, events: Iterable<Pair<Long, SessionEvent>>): TranscriptModel {
         var next = model
@@ -288,6 +360,7 @@ object TranscriptFold {
             openTurn = null,
             agentWorking = false,
             pendingQuestions = emptyList(),
+            pendingElicitations = emptyList(),
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
@@ -662,13 +735,14 @@ object TranscriptFold {
     }
 
     /**
-     * The run state after a fold: an open turn or a working agent is running, waiting cards and
-     * questions ask for input, and a remembered error with nothing running is a failed turn.
+     * The run state after a fold: an open turn or a working agent is running, waiting cards,
+     * questions and elicitations ask for input, and a remembered error with nothing running is a failed turn.
      */
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
             openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() -> RunState.NeedsInput
+            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ->
+                RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }

@@ -6,6 +6,8 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.ElicitationReply
+import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
@@ -98,6 +100,12 @@ interface HostWorkspace {
      * transcript once the host takes the answer or no longer holds it.
      */
     suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult
+
+    /**
+     * Answers an MCP elicitation of [agentId] (`respond_elicitation`): only an accept carries
+     * content. The card leaves the open transcript once the host takes the answer.
+     */
+    suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
     suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks? = null): NewChatResult
 
@@ -195,6 +203,9 @@ class DomainWorkspace(
 
     override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult =
         domain.actions.answerQuestion(questionId, agentId, values)
+
+    override suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult =
+        domain.actions.respondElicitation(requestId, agentId, reply)
 
     override suspend fun newChat(
         project: Project?,

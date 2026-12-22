@@ -78,7 +78,7 @@ data class SessionSubscribeReply(
     val headSeq: Long,
     val pendingPermissions: List<SessionEvent.PermissionRequested>? = null,
     val pendingQuestions: List<SessionEvent.QuestionRequested>? = null,
-    val pendingElicitations: List<JsonElement>? = null,
+    val pendingElicitations: List<SessionEvent.ElicitationRequested>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
 )
@@ -97,7 +97,7 @@ data class SessionSnapshot(
     val events: List<WsEvent>,
     val pendingPermissions: List<SessionEvent.PermissionRequested>? = null,
     val pendingQuestions: List<SessionEvent.QuestionRequested>? = null,
-    val pendingElicitations: List<JsonElement>? = null,
+    val pendingElicitations: List<SessionEvent.ElicitationRequested>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
 )
@@ -332,6 +332,35 @@ data class AnswerQuestionPayload(
     val questionId: String,
     val values: List<String>? = null,
 )
+
+/**
+ * `respond_elicitation` request (`src-tauri/src/web/ws/agents.rs` `RespondElicitationPayload`,
+ * dispatched in `web/ws/dispatch.rs`). [content] is the answer keyed by field name, sent on
+ * [ElicitationAction.Accept] only (`ElicitationPrompt.tsx` `submit`). Keyed by ticket like
+ * `answer_question`, and ledgered with a receipt-only replay (`web/command_ledger/class.rs`).
+ * The host answers `{}` also when the agent no longer holds the request, and refuses with
+ * `VALIDATION_ERROR` or `ELICITATION_FAILED` (`agents.rs` `handle_respond_elicitation`).
+ */
+@Serializable
+data class RespondElicitationPayload(
+    val agentId: AgentId,
+    val requestId: String,
+    val action: ElicitationAction,
+    val content: JsonObject? = null,
+)
+
+/** How the user answered an elicitation (`src-tauri/src/acp/manager/mod.rs` `respond_elicitation`). */
+@Serializable
+enum class ElicitationAction {
+    @SerialName("accept")
+    Accept,
+
+    @SerialName("decline")
+    Decline,
+
+    @SerialName("cancel")
+    Cancel,
+}
 
 /** `set_model` request (`prompts.rs` `SetModelPayload`). */
 @Serializable

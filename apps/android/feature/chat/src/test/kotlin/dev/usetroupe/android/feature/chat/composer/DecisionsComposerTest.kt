@@ -116,4 +116,47 @@ class DecisionsComposerTest {
         assertNull(viewOnlyCopy(ViewOnlyCard("Studio", ChangesRequest.Unavailable)).action)
         assertEquals("12-34", spacedCode("12-34"))
     }
+
+    @Test
+    fun aBrowserTicketAllowsForTheChatAndOffersNotNow() {
+        val layout = decisionLayout(ComposerFakes.browserConsent.permission!!.options)
+        assertEquals("allow_session", layout.primary?.optionId)
+        assertEquals("allow_project", layout.always?.optionId)
+        assertEquals("deny", layout.reject.optionId)
+        assertFalse(permissionTapAllowed(shownAtMs = 0, nowMs = 600, guardMs = BROWSER_TICKET_GUARD_MS))
+        assertTrue(permissionTapAllowed(shownAtMs = 0, nowMs = 750, guardMs = BROWSER_TICKET_GUARD_MS))
+    }
+
+    @Test
+    fun ownWordsInTheComposerAnswerTheCurrentStep() {
+        val stepper = ComposerFakes.question.question!!
+        val first = stepper.answerInOwnWords("  Reuse the login footer  ")!!
+        assertFalse("a step before the last moves on", first.submit)
+        assertEquals(1, first.question.index)
+        assertEquals("Reuse the login footer", first.question.steps[0].otherText)
+        assertTrue("typing replaces a single pick", first.question.steps[0].selected.isEmpty())
+        val lone = ComposerFakes.questionSingle.copy(steps = ComposerFakes.questionSingle.steps.map { it.copy(allowFreeText = true) })
+        assertTrue(lone.answerInOwnWords("smoke only")!!.submit)
+        assertNull("no free text: the Send stays a message", ComposerFakes.questionSingle.copy(steps = ComposerFakes.questionSingle.steps.map { it.copy(allowFreeText = false) }).answerInOwnWords("x"))
+        assertNull(stepper.answerInOwnWords("   "))
+    }
+
+    @Test
+    fun thePlaceholderFollowsWhatWaits() {
+        assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
+    }
+
+    @Test
+    fun aProviderLimitIsAWarningWithANewChatElseDestructiveWithDetails() {
+        val limit = turnErrorCopy(ComposerFakes.limitReached.notice as ComposerNotice.TurnError, "Claude Code")
+        assertTrue(limit.limit)
+        assertEquals("Claude Code limit reached", limit.title)
+        assertEquals("New chat", limit.secondary)
+        val failed = turnErrorCopy(ComposerFakes.turnFailed.notice as ComposerNotice.TurnError, "Claude Code")
+        assertFalse(failed.limit)
+        assertEquals("The agent stopped with an error", failed.title)
+        assertEquals("Details", failed.secondary)
+        assertNull(turnErrorCopy(ComposerNotice.TurnError("Boom"), "Claude Code").secondary)
+    }
 }

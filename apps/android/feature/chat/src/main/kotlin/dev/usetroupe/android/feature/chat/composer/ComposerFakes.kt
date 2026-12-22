@@ -206,12 +206,12 @@ object ComposerFakes {
     /** `chat-working`: a turn runs, the draft is empty, Stop is the round button. */
     val working = mockupChat.copy(busy = true)
 
-    /** `approval`: run this command? Reject and Allow once side by side, Always allow quieter. */
+    /** v2 `D1`: run this command? Allow once, Always, then Reject as the ghost. */
     val approval = mockupChat.copy(
         busy = true,
         permission = PermissionRequest(
             requestId = "perm-approval",
-            toolTitle = "bun test src/settings --reporter=dot",
+            toolTitle = "rm -rf dist .turbo",
             tool = DecisionTool.Command,
             agentName = "Claude Code",
             options = listOf(
@@ -222,23 +222,60 @@ object ComposerFakes {
         ),
     )
 
-    val approvalConfirm = approval.copy(sheet = ComposerSheet.ConfirmAlways("perm-approval", "allow-always", "Always allow", "bun test src/settings --reporter=dot"))
+    val approvalConfirm = approval.copy(sheet = ComposerSheet.ConfirmAlways("perm-approval", "allow-always", "Always allow", "rm -rf dist .turbo"))
 
-    /** `c-question`: question 1 of 2 with Vitest picked. */
+    /** v2 `D4`: the host's browser ticket (`acp/host_ticket.rs`), Allow and Not now. */
+    val browserConsent = mockupChat.copy(
+        busy = true,
+        permission = PermissionRequest(
+            requestId = "host:browser-1",
+            toolTitle = "Open browser",
+            tool = DecisionTool.Browser,
+            agentName = "Claude Code",
+            options = listOf(
+                PermissionChoice("allow_session", "Allow for this chat", PermissionKind.AllowOnce),
+                PermissionChoice("allow_project", "Allow for this project", PermissionKind.AllowAlways),
+                PermissionChoice("deny", "Deny", PermissionKind.RejectOnce),
+            ),
+        ),
+    )
+
+    /** v2 `I1`: the turn failed with the provider's reason. */
+    val turnFailed = mockupChat.copy(
+        notice = ComposerNotice.TurnError(
+            message = "Claude API returned 529: overloaded. Your changes are kept.",
+            code = "-32603",
+            data = "Internal error: the model provider returned 529 overloaded",
+        ),
+    )
+    val turnFailedDetails = turnFailed.copy(notice = (turnFailed.notice as ComposerNotice.TurnError).copy(detailsOpen = true))
+
+    /** v2 `I3`: the provider's limit stopped the turn (`agent_error.providerCode`). */
+    val limitReached = mockupChat.copy(
+        notice = ComposerNotice.TurnError(
+            message = "Resets at 14:00. Continue on another account or agent.",
+            providerCode = "provider_session_limit",
+        ),
+    )
+
+    /** v2 `I2`: the link reconnects while the turn runs on the computer. */
+    val reconnecting = working.copy(reconnecting = true)
+
+    /** v2 `D2`: question 1 of 2, "Same as login" picked. */
     val question = mockupChat.copy(
         busy = true,
         question = AgentQuestion(
             requestId = "q-mockup",
             steps = listOf(
                 QuestionStep(
-                    heading = "Which test runner should the new auth tests use?",
+                    heading = "Which footer should signup use?",
                     allowFreeText = true,
                     options = listOf(
-                        QuestionOption("vitest", "Vitest (Recommended)", "Matches the rest of the web package"),
-                        QuestionOption("jest", "Jest", "Needs a second config"),
-                        QuestionOption("bun", "Bun test", "Fastest, fewer mocks"),
+                        QuestionOption("same", "Same as login (Recommended)", "Shared component, one place to change"),
+                        QuestionOption("minimal", "Minimal", "Links only, no newsletter"),
+                        QuestionOption("none", "No footer"),
                     ),
-                    selected = setOf("vitest"),
+                    selected = setOf("same"),
                 ),
                 QuestionStep("Where should the fixtures live?", listOf(QuestionOption("tests", "tests/fixtures"))),
             ),
