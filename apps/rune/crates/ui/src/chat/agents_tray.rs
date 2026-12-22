@@ -159,8 +159,8 @@ fn nest(rows: Vec<TrayRow<'_>>) -> Vec<TrayRow<'_>> {
     let reaches_top = |row: usize| std::iter::successors(Some(row), |n| up[*n]).take(rows.len() + 1).count() <= rows.len();
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
     let mut tops: Vec<usize> = Vec::new();
-    for row in 0..rows.len() {
-        match up[row] {
+    for (row, parent) in up.iter().enumerate() {
+        match *parent {
             Some(parent) if reaches_top(row) => children[parent].push(row),
             _ => tops.push(row),
         }
