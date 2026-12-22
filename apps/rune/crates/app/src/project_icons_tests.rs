@@ -1,7 +1,7 @@
 use model::projects::Project;
 use serde_json::{Value, json};
 
-use super::{Attempts, STALE_MS, data_uri, due, image_backing, stored};
+use super::{Attempts, STALE_MS, data_uri, due, stored};
 use crate::project_custom_icons::CustomIcons;
 use crate::tests::loaded;
 
@@ -99,16 +99,4 @@ fn a_resolve_landing_after_a_custom_icon_is_dropped() {
     s.project_icon_fetched("p-b".to_owned(), "/w/beta".to_owned(), Ok(hit));
     let beta = s.session.projects.store.projects.iter().find(|p| p.id == "p-b").cloned().expect("beta");
     assert_eq!(data_uri(&beta), Some("data:image/png;base64,Q1VTVE9N"));
-}
-
-#[test]
-fn an_icon_sits_on_the_neutral_muted_surface_never_the_project_colour() {
-    for (theme, dark) in [("termul", true), ("termul-light", false), ("nord", true), ("github-light", false)] {
-        let t = theme::tokens(theme, dark);
-        assert_eq!(image_backing(t), t.colors.muted, "{theme}: `.project-avatar-media::before` is `--muted`");
-        for color in ["blue", "cyan", "green", "orange", "pink", "purple", "red", "yellow", "gray"] {
-            let (fill, _) = ui::shell::project_avatar_colors(t, color);
-            assert_ne!(image_backing(t), fill, "{theme}/{color}: transparent pixels never show the project fill");
-        }
-    }
 }
