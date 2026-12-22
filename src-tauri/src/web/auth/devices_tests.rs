@@ -780,3 +780,24 @@ fn set_can_approve_persists_projects_and_refuses_immutable_or_ineligible_rows() 
         assert_eq!(set_device_can_approve(&auth, id, false).unwrap_err().code, code, "{id}");
     }
 }
+
+#[test]
+fn promoting_a_view_only_device_to_full_control_defaults_approving_on() {
+    let (_dir, auth) = auth_with(vec![
+        device("promote-view", Access::ViewOnly, Approval::Approved, None),
+        device("promote-pending", Access::ViewOnly, Approval::Pending, Some("123456")),
+        device("stay-off", Access::FullControl, Approval::Approved, None),
+    ]);
+    assert!(!auth.device("promote-view").unwrap().can_approve);
+    let raised = set_device_access(&auth, "promote-view", Access::FullControl).unwrap();
+    assert!(raised.can_approve);
+    assert!(auth.device("promote-view").unwrap().may_approve());
+
+    let approved = approve_device(&auth, "promote-pending", "123456", Access::FullControl).unwrap();
+    assert!(approved.can_approve);
+
+    // Already full control: an explicit off is a real preference and stays off.
+    set_device_can_approve(&auth, "stay-off", false).unwrap();
+    let again = set_device_access(&auth, "stay-off", Access::FullControl).unwrap();
+    assert!(!again.can_approve);
+}

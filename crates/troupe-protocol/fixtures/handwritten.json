@@ -2829,5 +2829,204 @@
         "truncated": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_requests",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_requests",
+      "type": "crew_requests",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_request_edit",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_edit",
+      "type": "crew_request_edit",
+      "payload": {
+        "requestId": "approval-one",
+        "text": "Updated draft"
+      },
+      "command_id": "cmd-crew_request_edit"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rules",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rules",
+      "type": "crew_rules",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_set_enabled",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_set_enabled",
+      "type": "crew_rule_set_enabled",
+      "payload": {
+        "ruleId": "rule-one",
+        "enabled": false
+      },
+      "command_id": "cmd-crew_rule_set_enabled"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_delete",
+      "type": "crew_rule_delete",
+      "payload": {
+        "ruleId": "rule-one"
+      },
+      "command_id": "cmd-crew_rule_delete"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_from_request",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_from_request",
+      "type": "crew_rule_from_request",
+      "payload": {
+        "requestId": "approval-one"
+      },
+      "command_id": "cmd-crew_rule_from_request"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_always_asks",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_always_asks",
+      "type": "crew_always_asks",
+      "payload": {}
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_requests",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_requests",
+      "ok": true,
+      "payload": {
+        "requests": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_request_edit",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_request_edit",
+      "ok": true,
+      "payload": {
+        "requests": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_rules",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rules",
+      "ok": true,
+      "payload": {
+        "rules": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_rule_set_enabled",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_set_enabled",
+      "ok": true,
+      "payload": {
+        "rules": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_rule_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_delete",
+      "ok": true,
+      "payload": {
+        "rules": []
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_rule_from_request",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_rule_from_request",
+      "ok": true,
+      "payload": {
+        "rule": {
+          "id": "rule-one",
+          "memberId": "ana",
+          "label": "Reply to threads",
+          "match": {
+            "toolName": "mcp__mail__reply",
+            "mcpServer": "mail",
+            "kind": "edit"
+          },
+          "createdAt": 1,
+          "createdByDevice": null,
+          "uses": 0,
+          "lastUsedAt": null,
+          "enabled": true
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_always_asks",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_approvals.rs",
+    "frame": {
+      "id": "req-crew_always_asks",
+      "ok": true,
+      "payload": [
+        {
+          "id": "delete",
+          "label": "Deleting email, chats or files"
+        }
+      ]
+    }
   }
 ]

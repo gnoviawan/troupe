@@ -142,6 +142,38 @@ async fn approve_answers_the_permission_and_records_the_device() {
 }
 
 #[tokio::test]
+async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    let store = crate::crew::installed_for_test();
+    let rig = rig("phone-ledger");
+    register(&rig, "perm-ledger");
+    store.requests.insert(ApprovalRequest {
+        request_id: "perm-ledger".into(),
+        agent_id: "agent-1".into(),
+        session_id: "chat-1".into(),
+        member_id: None,
+        created_at: 1,
+        tool_call_id: "tool-1".into(),
+        kind: Some("execute".into()),
+        title: "Run tests".into(),
+        tool_name: Some("shell".into()),
+        mcp_server: None,
+        options: vec![json!({"optionId":"allow-1", "kind":"allow_once"})],
+        preview: String::new(),
+        state: RequestState::Pending,
+        answer: None,
+        resolved_at: None,
+    }).unwrap();
+    let token = mint(&rig, "perm-ledger", "phone-ledger");
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let view = store.requests.view();
+    let request = view["requests"].as_array().unwrap().iter().find(|row| row["requestId"] == "perm-ledger").unwrap();
+    assert_eq!(request["answer"]["deviceId"], "phone-ledger");
+    assert_eq!(request["answer"]["deviceName"], "Phone phone-ledger");
+}
+
+#[tokio::test]
 async fn a_second_valid_token_for_an_answered_request_gets_a_non_error_409() {
     let rig = rig("phone-conflict");
     register(&rig, "perm-conflict");

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo 777.
+Progress on rows that aren't skipped: no property 3, partial 64, tested 21, todo 775.
 
 ## Rows
 
@@ -628,7 +628,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
 | `c84bcc790` | 2026-10-04 | #844 | web | needs Rune check | todo |  |  | fix(web): generation-gate catalog cache invalidation; restore type imports (#844) |
-| `106879a57` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): CodeRabbit fixes for state-dir precedence and question grace (#839, #841) |
+| `106879a57` | 2026-10-04 |  | server | in scope | partial | Over every combination of XDG_STATE_HOME and HOME (unset, empty, absolute, relative), with no --state-dir or path override: without a relative value the state dir is absolute and the sessions dir and projects file sit in it (or are both absent); a relative XDG_STATE_HOME never places sessions or projects, nor a relative HOME the sessions dir (tested under the config env lock, in a harness of the production code and in CI). The state dir still takes a relative value, and the projects file a relative HOME: #3296, kept as an ignored test | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them`, ignored `the_default_paths_share_one_root_with_relative_values` (#3296) in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): CodeRabbit fixes for state-dir precedence and question grace (#839, #841) |
 | `15c996f1a` | 2026-10-04 | #837 | server,web | in scope | todo |  |  | fix(server,web): CodeRabbit fixes for the agent reaper and adoption reuse (#837) |
 | `61fab083d` | 2026-10-04 | #837 | server | in scope | todo |  |  | fix(server): redact session id in cross-agent reopen rejection log (#837) |
 | `00982e795` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): mobile touch polish, updater + remote-access gating, notification doc (#843, #859) |
@@ -691,7 +691,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `1293b19f3` | 2026-09-16 | #704 | server | in scope | todo |  |  | fix(server): protocol hygiene bundle (binary close, store caps, agent identity, delete session) (#704) |
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
-| `f569475d5` | 2026-09-16 | #697 | server | in scope | todo |  |  | fix(server): persist project registry across restarts by default (#697) |
+| `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
 | `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |

@@ -618,6 +618,11 @@ impl PermissionRendezvous {
             .respond_permission(&agent_id, request_id.to_string(), outcome)
             .await
         {
+            if let Some(store) = crate::crew::installed() {
+                if store.requests.expire(&[request_id.to_string()]).is_err() {
+                    warn!("[crew-approvals] failed handoff expiry could not be saved");
+                }
+            }
             if e.contains("unknown permission request") {
                 warn!(
                     "[permissions] respond_permission {request_id} — agent has no outstanding request: {e}"

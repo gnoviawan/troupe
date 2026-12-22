@@ -113,6 +113,13 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("subagent_settings_set", CommandClass::idempotent()),
     ("get_chat_mcp_servers", CommandClass::read()),
     ("set_chat_mcp_servers", CommandClass::idempotent()),
+    ("crew_requests", CommandClass::read()),
+    ("crew_rules", CommandClass::read()),
+    ("crew_always_asks", CommandClass::read()),
+    ("crew_request_edit", CommandClass::command(Replay::Payload)),
+    ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
+    ("crew_rule_delete", CommandClass::command(Replay::Payload)),
+    ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
     ("crew_list", CommandClass::read()),
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
@@ -395,6 +402,8 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
+        "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
+        "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
         "device_set_can_approve" => &["deviceId", "canApprove"],
         "answer_question" => &["agentId", "questionId"],

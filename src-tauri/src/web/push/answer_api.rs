@@ -189,9 +189,9 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
     }
 
     let option_id = if request.action == "approve" {
-        Some(claims.allow_option_id.as_str())
+        Some(claims.allow_option_id.clone())
     } else {
-        claims.reject_option_id.as_deref()
+        claims.reject_option_id.clone()
     };
     let answered_by = format!(
         "{} (push)",
@@ -201,12 +201,25 @@ pub(crate) async fn answer(State(state): State<AppState>, body: Body) -> Respons
         .try_respond_as(
             ClientId::new(),
             &claims.request_id,
-            option_id,
+            option_id.as_deref(),
             Some(answered_by.clone()),
         )
         .await
     {
         Ok((agent_id, session_id)) => {
+            if let Some(store) = crate::crew::installed() {
+                let recorded = Some((device.id.clone(), Some(device.name.clone())));
+                if store
+                    .requests
+                    .answer(&claims.request_id, option_id.clone(), recorded, false)
+                    .is_err()
+                {
+                    tracing::warn!(
+                        target: "termul::web::push",
+                        "crew approval attribution could not be saved"
+                    );
+                }
+            }
             state.relay.notify_permission_resolved(
                 &agent_id,
                 &session_id,

@@ -215,6 +215,18 @@ impl Default for DeviceRegistry {
         Self { host_id: String::new(), version: 1, require_approval: false, identity_generation: 0, devices: vec![], ceiling_capped_devices: vec![], forgotten_keys: vec![], forgotten_compat_ids: vec![] }
     }
 }
+/// Apply `access`. Moving a view-only device to full control turns approving
+/// on. The stored bool cannot tell "never chosen" from "turned off", so a
+/// promotion defaults to allowed; the owner can turn it off again afterwards.
+/// A device that is already full control keeps the stored preference.
+fn grant_access(device: &mut Device, access: Access) {
+    let promoting = !matches!(device.access, Access::FullControl) && matches!(access, Access::FullControl);
+    device.access = access;
+    if promoting {
+        device.can_approve = true;
+    }
+}
+
 impl DeviceRegistry {
     fn for_identity_generation(mut self, generation: u64, host_id: &str) -> Self {
         if self.identity_generation != generation || self.host_id != host_id {
@@ -377,7 +389,7 @@ impl DeviceRegistry {
         self.change(dir, |s| {
             let d = s.device(id)?;
             d.approval = Approval::Approved;
-            d.access = access;
+            grant_access(d, access);
             d.approval_code_hash = None;
             s.settle_ceiling_cap(id);
             Ok(())
@@ -389,7 +401,7 @@ impl DeviceRegistry {
         // Any access change settles an open request to make changes.
         self.change(dir, |s| {
             let d = s.device(id)?;
-            d.access = access;
+            grant_access(d, access);
             if matches!(d.approval, Approval::Approved) {
                 d.approval_code_hash = None;
             }

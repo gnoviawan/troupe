@@ -74,6 +74,7 @@ mod codex_accounts;
 mod commands;
 mod connect;
 mod crew;
+mod crew_approvals;
 mod devices;
 mod http_invoke;
 mod push;
