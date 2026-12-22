@@ -356,3 +356,13 @@ fn the_own_answers_field_has_an_edge_that_reads() {
     let rt = question(768.0, false);
     assert!(all(&rt).iter().any(|e| e.border_color == Some(c.field_border) && e.rect[3] == 40.0));
 }
+
+#[test]
+fn the_phones_own_answer_placeholder_fits_its_row() {
+    let words = super::question::other_placeholder(true);
+    let need = rune::text::advance(words, crate::type_::TEXT_TOUCH);
+    for (rt, field) in [(question_on(true, 320.0, false), "question-other-q"), (request_on(true, 320.0, Form::default(), batch()), "elicitation-other-one")] {
+        let input = at(&rt, field);
+        assert!(input.rect[2] >= need, "{field}: {} in {}", need, input.rect[2]);
+    }
+}

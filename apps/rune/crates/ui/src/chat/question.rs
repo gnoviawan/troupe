@@ -49,6 +49,11 @@ pub fn question_is_multi(q: &PendingQuestion) -> bool {
 /// option (a pick fills its number; a question that takes several adds a check box), the row for
 /// the user's own words, and the footer with the key hints and Submit, which waits for an answer.
 #[allow(clippy::too_many_arguments)]
+/// The own answer's placeholder; the phone's row has no room for the question before it.
+pub(super) fn other_placeholder(phone: bool) -> &'static str {
+    if phone { "Type your own answer" } else { "Something else? Type your own answer" }
+}
+
 pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, minimized: bool, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let options = question_options(q);
@@ -166,7 +171,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         let field = rune::text_input(other.unwrap_or(&empty), if phone { TEXT_BASE } else { TEXT_SM })
             .key(other_key(&qid))
             .label("Your own answer")
-            .placeholder("Something else? Type your own answer", c.muted_foreground)
+            .placeholder(other_placeholder(phone), c.muted_foreground)
             .color(c.foreground)
             .single_line()
             .align_y(rune::Align::Center)

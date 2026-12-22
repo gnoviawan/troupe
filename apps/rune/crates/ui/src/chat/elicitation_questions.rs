@@ -418,7 +418,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         let input = rune::text_input(edit, if phone { TEXT_BASE } else { TEXT_SM })
             .key(other_key(&q.name))
             .label(format!("Other answer for {title}"))
-            .placeholder("Something else? Type your own answer", c.muted_foreground)
+            .placeholder(super::question::other_placeholder(phone), c.muted_foreground)
             .color(c.foreground)
             .single_line()
             .align_y(rune::Align::Center)
