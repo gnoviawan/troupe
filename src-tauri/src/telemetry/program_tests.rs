@@ -48,6 +48,10 @@ fn rune_desktop_names_its_own_build_and_never_gets_the_hosts() {
         desktop(Some("0.8.2"), Some(Os::Macos))
     );
     assert_eq!(
+        named(Some("0.8.0-nightly.20261223.45.gabcdef1"), None),
+        desktop(Some("0.8.0-nightly"), None)
+    );
+    assert_eq!(
         named(Some("/home/alice"), Some("alice's laptop")),
         desktop(None, Some(Os::Other))
     );
