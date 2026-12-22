@@ -275,6 +275,14 @@ fn back_leaves_the_accounts_and_manage_accounts_opens_settings_in_the_sheets_pla
     assert!(rt.state.session.composer.model_sheet.routes.is_empty());
     assert!(rt.state.session.composer.account_chips.open.is_none(), "Back closes the list for the desktop panel too");
     tap(&mut rt, USAGE);
+    rt.update_if(|s, _| {
+        s.close_model_sheet();
+        true
+    });
+    rt.frame(2.0);
+    assert!(rt.state.session.composer.account_chips.open.is_none(), "so does closing the sheet");
+    tap(&mut rt, CHIP);
+    tap(&mut rt, USAGE);
     tap(&mut rt, "model-sheet-manage-accounts");
     assert!(!rt.state.overlays.is_open(crate::model_sheet::MODEL_SHEET), "the sheet closes");
     assert!(rt.state.settings_window().is_some(), "Settings opens");

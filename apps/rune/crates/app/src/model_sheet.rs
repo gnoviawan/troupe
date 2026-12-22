@@ -57,6 +57,7 @@ impl State {
     pub(crate) fn close_model_sheet(&mut self) {
         self.close(MODEL_SHEET);
         self.session.composer.model_sheet = ModelSheetUi::default();
+        self.session.composer.account_chips.open = None;
         if let Some(host) = self.session.composer.sheet_host.clone()
             && self.session.composer.drafts.contains_key(&host)
         {
