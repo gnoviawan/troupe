@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::State;
 use crate::composer_accounts_tests::{claude_chat, settle};
-use crate::tests::{present, tap};
+use crate::tests::{present, tap, tap_settled};
 
 const CHAT: &str = "chat-1";
 
@@ -262,7 +262,7 @@ fn phone_chat() -> Runtime<State> {
 fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     let mut rt = phone_chat();
     assert!(element(&rt, TOGGLE).is_some(), "the phone shows the strip too");
-    tap(&mut rt, TOGGLE);
+    tap_settled(&mut rt, TOGGLE);
     assert_eq!(rt.state.session.chat.agents_sheet.as_deref(), Some(CHAT));
     assert!(!rt.state.session.chat.reader.is_tray_open(CHAT), "the phone's strip never expands the rows");
     assert!(present(&rt, "agents-sheet-row-a"), "the sheet lists the subagent");
@@ -271,10 +271,10 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     assert!((title.rect[0] + title.rect[2] / 2.0 - 195.0).abs() < 1.0, "a root sheet's title is centred in its header: {:?}", title.rect);
     let stop = element(&rt, "agents-sheet-stop-a").expect("a running row's Stop");
     assert_eq!((stop.rect[2], stop.rect[3]), (44.0, 44.0), "a 44-point target around the 36-point ring");
-    tap(&mut rt, "agents-sheet-stop-a");
+    tap_settled(&mut rt, "agents-sheet-stop-a");
     assert_eq!(rt.state.session.chat.subagent_stop_ask, Some(ui::chat::agents_tray::StopAsk { session: CHAT.into(), subagent_id: "sub-a".into() }));
     assert!(texts(&rt).iter().any(|t| t == "Stop agent?") && texts(&rt).iter().any(|t| t == "Its work so far is kept."));
-    tap(&mut rt, "cancel");
+    tap_settled(&mut rt, "cancel");
     assert_eq!(rt.state.session.chat.subagent_stop_ask, None);
     tap(&mut rt, "agents-sheet-row-a");
     assert_eq!(rt.state.session.chat.reader.subagent_panel(CHAT), Some("a"), "a row opens the subagent");
@@ -284,8 +284,8 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
 #[test]
 fn a_stop_confirm_for_a_subagent_that_settled_goes_away() {
     let mut rt = phone_chat();
-    tap(&mut rt, TOGGLE);
-    tap(&mut rt, "agents-sheet-stop-a");
+    tap_settled(&mut rt, TOGGLE);
+    tap_settled(&mut rt, "agents-sheet-stop-a");
     assert!(rt.state.session.chat.subagent_stop_ask.is_some());
     rt.update_if(|s, _| {
         let tools = s.session.chat.acp.tool_calls.get_mut(CHAT).unwrap();
