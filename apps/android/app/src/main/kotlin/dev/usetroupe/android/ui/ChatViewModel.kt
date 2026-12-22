@@ -12,8 +12,10 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchChain
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
@@ -203,6 +205,7 @@ class ChatViewModel(
     private val local = MutableStateFlow(ComposerLocal())
     private val workLocal = MutableStateFlow(WorkLocal())
     private var openJob: Job? = null
+    private val followed = HashSet<String>()
 
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
@@ -248,6 +251,7 @@ class ChatViewModel(
             agent = agentEntry(i)?.let { TranscriptAgent(it.name, ChatMapping.logo(it)) },
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
+            agentNames = agentNames(i.entries),
         )
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
@@ -377,11 +381,31 @@ class ChatViewModel(
                 .distinctUntilChanged()
                 .collect { (ws, chat) -> if (ws != null && chat != null) ws.markRead(chat.id) }
         }
+        // A chat the list folds into a newer session (a switch made here or anywhere, landing while
+        // it is on screen or before the list had loaded) moves to that session.
+        viewModelScope.launch {
+            combine(sessions.workspace.flatMapLatest { it?.chats ?: flowOf(emptyList()) }, chatId) { chats, id ->
+                id?.let { newerOf(chats, it) }
+            }
+                .distinctUntilChanged()
+                .collect { newer -> if (newer != null) follow(SessionId(newer)) }
+        }
     }
 
-    /** Shows [id] (null: no chat). Idempotent for the same chat. */
-    fun show(id: String?) {
+    /**
+     * Shows [requested] (null: no chat). Idempotent for the same chat. A chat that switched agents
+     * shows as its newest session, the one the chat list's row stands for, with the earlier ones
+     * drawn above it.
+     */
+    fun show(requested: String?) {
+        val id = requested?.let(::newestOf)
         if (chatId.value == id && opening.value !is ChatMapping.Opening.Failed) return
+        followed.clear()
+        id?.let(followed::add)
+        open(id)
+    }
+
+    private fun open(id: String?) {
         val previous = chatId.value
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
@@ -398,7 +422,8 @@ class ChatViewModel(
             lastPlace.save(place.copy(hostId = ws.hostId, chatId = id))
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             try {
-                modelSource.value = ws.openTranscript(SessionId(id))
+                val model = ws.openTranscript(SessionId(id))
+                modelSource.value = model
                 opening.value = ChatMapping.Opening.Open
             } catch (e: CancellationException) {
                 throw e
@@ -406,6 +431,17 @@ class ChatViewModel(
                 opening.value = ChatMapping.Opening.Failed(e.message ?: "This chat could not be opened.")
             }
         }
+    }
+
+    /**
+     * Moves to [forward], the session this chat continues in, keeping the draft. Skips a session
+     * already followed (a cycle) and stops after [SwitchChain.MAX_HOPS].
+     */
+    private fun follow(forward: SessionId) {
+        if (followed.size > SwitchChain.MAX_HOPS || !followed.add(forward.value)) return
+        val draft = local.value.draft
+        open(forward.value)
+        local.update { it.copy(draft = draft) }
     }
 
     /** Reload: close and reopen the transcript (cache, tail, live stream). */
@@ -642,7 +678,7 @@ class ChatViewModel(
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
-        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage }
+        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }
             ?.let { (it as TranscriptItem.UserMessage).text }?.takeIf { it.isNotBlank() } ?: return
         sendText(ws, id, text)
     }
@@ -661,6 +697,22 @@ class ChatViewModel(
     }
 
     private fun transcriptModel(): TranscriptModel? = modelSource.value?.value
+
+    /** The session the chat list's row for [id] stands for: [id] itself unless it switched agents. */
+    private fun newestOf(id: String): String = newerOf(sessions.workspace.value?.chats?.value.orEmpty(), id) ?: id
+
+    /**
+     * The newer session [id] continues in, by the list's fold of the host's `continuedFrom` edges.
+     * The edge, not the old session's switch marker (`resolveSwitchRedirect`), decides: a marker
+     * can outlive its target, or name one the host never linked back, and following it would hide
+     * a transcript that is still readable here.
+     */
+    private fun newerOf(chats: List<ChatSummary>, id: String): String? =
+        chats.firstOrNull { row -> row.id.value != id && row.chainIds.any { it.value == id } }?.id?.value
+
+    /** Agent names by stored config id and catalog id, for the switch divider. */
+    private fun agentNames(entries: List<ComposerAgentEntry>): Map<String, String> =
+        entries.flatMap { listOf(it.configId to it.name, it.id to it.name) }.toMap()
 
     /** The chat's agent as the picker lists it. */
     private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =

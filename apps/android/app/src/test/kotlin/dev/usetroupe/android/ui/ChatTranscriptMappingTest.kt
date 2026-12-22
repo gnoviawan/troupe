@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.SwitchMarker
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.design.AgentLogoSpec
@@ -125,6 +126,47 @@ class ChatTranscriptMappingTest {
         assertEquals(ChatPhase.RestoreFailed("connection closed"), failedBeforeAnyModel.phase)
         assertEquals("Pick up from the chat \"Fix the flaky login test\".\n\n", failedBeforeAnyModel.newChatDraft)
         assertNull(ChatMapping.newChatDraft(title = " ", lastPrompt = null))
+    }
+
+    @Test
+    fun aSwitchedChatReadsOldTurnsThenTheNamedDividerThenTheNewTurns() {
+        val marker = SwitchMarker(
+            key = "switch-splice:old:switch:seq-3",
+            seq = -1,
+            fromConfigId = "fake-longrun",
+            toConfigId = "fake-second",
+            newSessionId = SessionId("c1"),
+            summaryText = "# Conversation handoff\n\nUser: The login test fails.",
+        )
+        val switched = settled.copy(
+            items = listOf(
+                prompt("old", -3, "The login test fails one run in five.").copy(key = "switch-splice:old:turn:old"),
+                reply(-2, "Fixed in the old chat.").copy(key = "switch-splice:old:agent:-2"),
+                prompt("t2", 1, "Now the signup test."),
+                reply(2, "Done."),
+            ),
+            switches = listOf(marker),
+        )
+        val names = mapOf("fake-longrun" to "Fake Longrun", "fake-second" to "Fake Second")
+        val rows = ChatMapping.transcript(switched, ChatMapping.Opening.Open, OlderHistoryPhase.Idle, "troupe-web", quick = false, agentNames = names).rows
+        assertEquals(
+            listOf(TranscriptRow.User::class, TranscriptRow.Assistant::class, TranscriptRow.AgentSwitch::class, TranscriptRow.User::class, TranscriptRow.Assistant::class),
+            rows.map { it::class },
+        )
+        assertEquals(TranscriptRow.AgentSwitch(marker.key, "Fake Longrun", "Fake Second", marker.summaryText), rows[2])
+        val unnamed = map(switched).rows.filterIsInstance<TranscriptRow.AgentSwitch>().single()
+        assertNull("an agent this computer does not list falls back to the divider's words", unnamed.fromName)
+    }
+
+    @Test
+    fun aSummaryOnlyHandoffDrawsNoBubbleAndItsThinkingRowFollowsTheDivider() {
+        val boundary = TranscriptItem.UserMessage("turn:t2", 3, TurnId("t2"), emptyList(), "", handoffBoundary = true)
+        val marker = SwitchMarker("switch-splice:old:switch:seq-9", 2, "fake-longrun", "fake-second", SessionId("c1"), "summary")
+        val handingOff = settled.copy(items = settled.items + boundary, switches = listOf(marker), openTurn = TurnId("t2")).recomputed()
+        val state = map(handingOff)
+        assertTrue(state.rows.none { it is TranscriptRow.User && it.key == "turn:t2" })
+        assertNotNull(state.thinking)
+        assertTrue("the divider stays on screen while the new agent thinks", state.rows.last() is TranscriptRow.AgentSwitch)
     }
 
     /** Runs the fold's run-state rule: an open turn is running. */

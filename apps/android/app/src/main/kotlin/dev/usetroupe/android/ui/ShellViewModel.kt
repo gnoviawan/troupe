@@ -117,7 +117,7 @@ class ShellViewModel(
             val projects = data?.projects ?: ProjectsState()
             val chats = data?.chats.orEmpty()
             val entries = data?.entries.orEmpty()
-            val current = chats.firstOrNull { it.id.value == chatId }
+            val current = chats.firstOrNull { it.id.value == chatId } ?: chats.firstOrNull { row -> row.chainIds.any { it.value == chatId } }
             val hostEntries = rows.map(ShellMapping::hostEntry)
             val projectEntries = ShellMapping.projects(projects, chats)
             val filter = ui.filter.takeIf { f ->
@@ -252,7 +252,9 @@ class ShellViewModel(
 
     /**
      * The confirmed delete. A chat on screen leaves the screen at once, as the PWA leaves its
-     * quick view; the row goes when the host confirms.
+     * quick view; the row goes when the host confirms. A chat that switched agents deletes every
+     * session in it, newest first, or the earlier ones would come back as rows
+     * (`conversationDeleteIds`).
      */
     private fun delete(chatId: String) {
         val workspace = sessions.workspace.value ?: return
@@ -260,10 +262,12 @@ class ShellViewModel(
             toast(DELETE_FAILED, error = true)
             return
         }
-        if (onScreen.value == chatId) _nav.tryEmit(ShellNav.CloseChat)
-        forgetLastChat(chatId)
+        val chain = workspace.chats.value.firstOrNull { it.id.value == chatId }?.chainIds.orEmpty()
+        val ids = chain.ifEmpty { listOf(SessionId(chatId)) }.asReversed()
+        if (ids.any { it.value == onScreen.value }) _nav.tryEmit(ShellNav.CloseChat)
+        ids.forEach { forgetLastChat(it.value) }
         viewModelScope.launch {
-            if (workspace.deleteChat(SessionId(chatId)) is DeleteResult.Failed) toast(DELETE_FAILED, error = true)
+            if (ids.any { workspace.deleteChat(it) is DeleteResult.Failed }) toast(DELETE_FAILED, error = true)
         }
     }
 

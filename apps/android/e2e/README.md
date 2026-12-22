@@ -62,7 +62,7 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 
 ## Shards
 
-The flows run on three emulators at once, so each job stays under its 20 minute budget.
+The flows run on four emulators at once, so each job stays under its 20 minute budget.
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another

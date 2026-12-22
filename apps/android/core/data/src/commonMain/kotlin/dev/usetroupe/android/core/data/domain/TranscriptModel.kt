@@ -60,7 +60,17 @@ data class TranscriptModel(
      * `MaterializedSessionPayload.commands`. Null until either says, so "none" and "not heard yet" differ.
      */
     val commands: List<AvailableCommand>? = null,
+    /** The session this chat continues after an in-chat agent switch (`SessionPayloadMetadata.continuedFrom`). */
+    val continuedFrom: SessionId? = null,
+    /** Agent-switch markers: this chat's own, then those of the earlier sessions it shows ([earlier]). */
+    val switches: List<SwitchMarker> = emptyList(),
+    /** The earlier session of a switched conversation, drawn above this chat's own items ([SwitchChain]). */
+    val earlier: EarlierPart? = null,
 ) {
+    /** A page above [items] can still load: this chat's own, or one of the session it continues. */
+    val canLoadOlder: Boolean
+        get() = hasOlder || SwitchChain.nextEarlierStep(this) != null
+
     /** The transcript split at each user message; items before the first prompt form a leading turn. */
     val turns: List<Turn>
         get() = turnsOf(items, completedTurns, runState)
@@ -152,6 +162,11 @@ sealed interface TranscriptItem {
         val text: String,
         /** When the prompt arrived, in epoch ms; `0` when unknown (see [TranscriptItem]). */
         val atMs: Long = 0,
+        /**
+         * A summary-only handoff prompt: its turn is real but it has no text of its own to draw
+         * (`session_payload.rs` `MaterializedChatMessage.handoff_boundary`).
+         */
+        val handoffBoundary: Boolean = false,
     ) : TranscriptItem
 
     /** Streamed visible reply text (`message_chunk` role `agent`); chunks with one [messageId] are one bubble. */
@@ -239,6 +254,39 @@ sealed interface TranscriptItem {
         val answeredBy: String? = null,
     ) : TranscriptItem
 }
+
+/**
+ * One agent-switch marker: a history page's `MaterializedAgentSwitch` (`session_payload.rs`, key
+ * `switch:seq-<n>`) or the live `agent_switch` event under the same seq (`acp/manager/history.rs`).
+ * It sits on the session switched away from; [newSessionId] continues the conversation.
+ */
+data class SwitchMarker(
+    val key: String,
+    val seq: Long,
+    val fromConfigId: String,
+    val toConfigId: String,
+    val newSessionId: SessionId,
+    val summaryText: String,
+    /** The record's time in epoch ms; `0` when unknown. */
+    val atMs: Long = 0,
+)
+
+/**
+ * The earlier session of a switched conversation, shown above the chat's own items. Its items and
+ * markers are rekeyed `switch-splice:<session>:<key>` with their seqs moved [seqOffset] below the
+ * chat's, the PWA's `spliceSwitchTranscript` convention (`stores/acp-store/helpers.ts`).
+ */
+data class EarlierPart(
+    val sessionId: SessionId,
+    val seqOffset: Long,
+    /** The original seq of its oldest loaded message: the next `_before` page's anchor. */
+    val beforeSeq: Long?,
+    val hasOlder: Boolean,
+    /** The session this one continues in turn, from its own tail page. */
+    val continuedFrom: SessionId?,
+    /** The chat and every earlier session already shown, so a corrupt cycle stops. */
+    val visited: Set<SessionId>,
+)
 
 /** A file change inside a tool card, as ACP sends it (`ToolCallContent.Diff`). */
 data class FileDiff(

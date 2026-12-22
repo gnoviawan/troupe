@@ -207,6 +207,20 @@ data class MaterializedAgentSwitch(
     val seq: Long,
 )
 
+/**
+ * `record_agent_switch` request (`crates/troupe-protocol/src/ws/payloads.rs` `RecordAgentSwitchPayload`).
+ * The host denies unknown fields, so these five are the whole payload and none has a default the
+ * encoder could add or drop. [sessionId] is the session switched away from.
+ */
+@Serializable
+data class RecordAgentSwitchPayload(
+    val sessionId: SessionId,
+    val fromConfigId: String,
+    val toConfigId: String,
+    val newSessionId: SessionId,
+    val summaryText: String,
+)
+
 /** Host-computed line counts of a restored file change (`session_payload.rs` `MaterializedDiffStat`). */
 @Serializable
 data class DiffStat(val added: Long, val removed: Long)

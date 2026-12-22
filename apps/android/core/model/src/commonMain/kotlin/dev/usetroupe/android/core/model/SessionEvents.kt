@@ -279,6 +279,24 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.ConfigOptionsUpdate
     }
 
+    /**
+     * `agent_switch` (`events.rs` `AgentSwitchEvent`): the durable marker on the session switched
+     * away from ([sessionId]); the conversation continues in [newSessionId]. The host numbers one
+     * record and delivers it live under the same seq (`acp/manager/history.rs` `record_agent_switch`),
+     * so the history page's `switch:seq-<n>` marker is this event.
+     */
+    @Serializable
+    data class AgentSwitched(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val fromConfigId: String,
+        val toConfigId: String,
+        val newSessionId: SessionId,
+        val summaryText: String,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.AgentSwitch
+    }
+
     /** An event type this model does not cover; the payload is kept verbatim. */
     data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent
 
@@ -415,6 +433,7 @@ object SessionEvents {
         is SessionEvent.ModeUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModeUpdated.serializer(), event)
         is SessionEvent.ConfigOptionsUpdated ->
             TroupeJson.encodeToJsonElement(SessionEvent.ConfigOptionsUpdated.serializer(), event)
+        is SessionEvent.AgentSwitched -> TroupeJson.encodeToJsonElement(SessionEvent.AgentSwitched.serializer(), event)
         is SessionEvent.Unknown -> event.payload
         is SessionEvent.Malformed -> event.payload
     }
@@ -443,6 +462,7 @@ object SessionEvents {
         WsEventType.ModelsUpdate -> SessionEvent.ModelsUpdated.serializer()
         WsEventType.ModeUpdate -> SessionEvent.ModeUpdated.serializer()
         WsEventType.ConfigOptionsUpdate -> SessionEvent.ConfigOptionsUpdated.serializer()
+        WsEventType.AgentSwitch -> SessionEvent.AgentSwitched.serializer()
         else -> null
     }
 }

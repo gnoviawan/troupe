@@ -197,6 +197,23 @@ class RequestGoldenTest {
     }
 
     @Test
+    fun recordAgentSwitchWritesExactlyTheFiveFieldsTheHostAccepts() {
+        val record = roundTrip("record_agent_switch", WsMethods.RecordAgentSwitch) as RecordAgentSwitchPayload
+        assertEquals(SessionId("sess-b9ac9edb"), record.sessionId)
+        assertEquals(SessionId("sess-bba60978"), record.newSessionId)
+        assertEquals(CommandId("fixture-switch"), request("record_agent_switch").commandId, "record_agent_switch is ledgered")
+        val summaryOnly = WsMethods.RecordAgentSwitch.request(
+            "s",
+            RecordAgentSwitchPayload(SessionId("a"), "fake-longrun", "fake-second", SessionId("b"), summaryText = ""),
+        ).payload.jsonObject
+        assertEquals(
+            setOf("sessionId", "fromConfigId", "toConfigId", "newSessionId", "summaryText"),
+            summaryOnly.keys,
+            "deny_unknown_fields: no key more, and an empty summary is still sent",
+        )
+    }
+
+    @Test
     fun storeReadNamesItsKey() {
         assertEquals("device/fixture-device/fixture/key", (roundTrip("store_read", WsMethods.StoreRead) as StoreReadPayload).key)
     }
@@ -238,6 +255,7 @@ object V1 {
         "rename_session" to WsMethods.RenameSession,
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
+        "record_agent_switch" to WsMethods.RecordAgentSwitch,
         "set_default_project" to WsMethods.SetDefaultProject,
         "update_project" to WsMethods.UpdateProject,
         "devices.request_changes" to WsMethods.DevicesRequestChanges,
@@ -275,6 +293,7 @@ object V1 {
         "commands_update" to SessionEvent.CommandsUpdated::class,
         "question_request" to SessionEvent.QuestionRequested::class,
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
+        "agent_switch" to SessionEvent.AgentSwitched::class,
     )
 
     /** ws-watch labels this model types. */
