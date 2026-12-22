@@ -11,10 +11,9 @@
 #   and Cancel keeps the chat.
 # - The server stops: after the reconnect escalation the open chat says its computer is
 #   offline (I6). The server starts again and Try again brings the chat back.
-# `[FAIL]` (I1) is not on the fake agent of this branch yet, so the failed-turn card is covered
-# by the Roborazzi and unit tests only.
-# Pass screenshots: permission, question, elicitation, chat-menu, delete-confirm, offline,
-# back-online.
+# - `[FAIL]` fails the turn with a provider error (I1): the card names it and offers Retry.
+# Pass screenshots: permission, question, elicitation, failed-turn, chat-menu, delete-confirm,
+# offline, back-online.
 appId: ${APP_ID}
 onFlowComplete:
   # The server comes back even when a step fails, so later lanes find it up.
@@ -91,6 +90,26 @@ onFlowComplete:
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 30000
+
+# I1: a failed turn is a destructive card with the reason, Retry and Details.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[FAIL] C5 failed turn"
+- extendedWaitUntil:
+    visible: "Dismiss error"
+    timeout: 30000
+- assertVisible: "Retry"
+- runFlow:
+    when:
+      visible: "Details"
+    commands:
+      - tapOn: "Details"
+- takeScreenshot: failed-turn
+- tapOn: "Dismiss error"
+- extendedWaitUntil:
+    notVisible: "Dismiss error"
+    timeout: 10000
 
 # J1 and J2: the chat menu lists only items with a host route; delete asks first.
 - tapOn: "More options"
