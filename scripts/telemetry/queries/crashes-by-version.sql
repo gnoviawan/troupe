@@ -1,5 +1,6 @@
 -- Distinct installs. A crash is a panic, an error is a script error in a React client. The version is
--- that of the program that failed, and host is the Troupe process itself.
+-- that of the program that failed. Host is the Troupe process itself. In the row "unknown" it can also be
+-- an old client that did not send its name, because such a report never has a version.
 SELECT
   version,
   program,

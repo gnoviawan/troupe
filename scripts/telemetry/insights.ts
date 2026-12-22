@@ -271,7 +271,7 @@ export const INSIGHTS: readonly InsightSpec[] = [
     audience: 'app health',
     name: 'Crash-free installs by version',
     question: 'Did a release start to crash?',
-    bias: 'Host process only, on installs with error reports on at a start: a small, self-chosen group. Not all users, and no Rune desktop. A build that never starts reports nothing. Reports turned off later look crash-free. Unknown means no version was sent.',
+    bias: 'Host process only, on installs that started with error reports on: a small, self-chosen group, not all users. Counts every panic, also one that Troupe survives. A build that never starts reports nothing. Reports turned off later look crash-free. All builds of one nightly version share a row.',
     view: { kind: 'table' }
   },
   {
@@ -281,7 +281,7 @@ export const INSIGHTS: readonly InsightSpec[] = [
     name: 'Crashes and errors by version and program',
     question:
       'Which version and which program crash: the host, a browser page or a desktop client?',
-    bias: 'Counts, not a rate, so a version with more users shows more. Opt-in reports only. Unknown: old crash files and pages the host did not serve. A page from a cache can show the version of the server instead of its own.',
+    bias: 'Counts, not a rate, so a version with more users shows more. Opt-in reports only. Unknown: old crash files, and pages the host did not serve or the browser restored. An old cached page can show the newer version of the server.',
     view: { kind: 'table' }
   },
   {
@@ -339,7 +339,7 @@ export const INSIGHTS: readonly InsightSpec[] = [
     audience: 'app health',
     name: 'Startup and chat open time by version',
     question: 'Is a new version slower than the one before?',
-    bias: 'All systems together, so a different mix of computers moves it too. Look at the number of starts and opens first. Rune desktop has its own version in the chat opens. Unknown: pages the host did not serve, and older builds.',
+    bias: 'All systems together, so a different mix of computers moves it too. Look at the number of starts and opens first. Rune desktop has its own version in the chat opens. Unknown: older builds, and pages the host did not serve or the browser restored.',
     view: { kind: 'table' }
   },
   {

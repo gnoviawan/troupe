@@ -38,10 +38,11 @@ The test data goes to staging only and carries the property `troupe_seed`. `--ch
 
 ## What the data cannot say
 
-- How stable a release is for everyone. The crash-free rate covers only installs that turned error reports on, which is a small group that chose itself. It counts host crashes, not browser pages or the Rune desktop app.
+- How stable a release is for everyone. The crash-free rate covers only installs that turned error reports on, which is a small group that chose itself. It counts every panic in the host, also one that Troupe survives, and leaves out browser pages and the Rune desktop app.
 - That a release does not start at all. An install that cannot start sends no `app_started`, so it is not in the rate.
 - Whether error reports were on between two starts. `app_started` says it for that start only. A crash without such a start on the same version shows as `crashed_not_counted`.
-- The version of every event. Builds from before the field, some old crash files, and web pages the host did not serve send none. Those rows show as `unknown`.
+- The version of every event. Builds from before the field, some old crash files, and web pages that the host did not serve or that the browser restored from its own copy send none. Those rows show as `unknown`.
+- Which nightly build is bad. All builds of one nightly version send the same text, such as `0.8.0-nightly`.
 - Users of the daily ping. Each ping has a new random ID.
 - Website visitors, or which campaign led to an install. Each page load has a new ID and none reaches the app.
 - Who left setup before the notice, and who said no in the notice. Neither sends anything.

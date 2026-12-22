@@ -7,9 +7,10 @@ export const HEALTH_FIELDS = {
 
 const FRAGMENTS: Record<string, string> = {
   version: `ifNull(toString(properties.${HEALTH_FIELDS.version}), 'unknown')`,
-  /** Sorts a column named `version` by number. `unknown` becomes 0 and comes last in a DESC order. */
+  /** Sorts a column named `version` by number, without a suffix such as `-nightly`. `unknown` becomes 0
+   * and comes last in a DESC order. */
   version_order:
-    "arrayMap(part -> ifNull(toInt(part), 0), arraySlice(splitByChar('.', version), 1, 3))",
+    "arrayMap(part -> ifNull(toInt(extract(part, '^[0-9]+')), 0), arraySlice(splitByChar('.', version), 1, 3))",
   reports_on: `(event = 'app_started' AND toString(properties.${HEALTH_FIELDS.errorReports}) = 'true')`,
   is_panic:
     "JSONExtractString(ifNull(toString(properties.$exception_list), ''), 1, 'type') = 'panic'"

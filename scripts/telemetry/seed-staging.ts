@@ -317,6 +317,9 @@ export function seedEvents(): CapturedEvent[] {
   showed(0, 'react-web', 200, bad)
   showed(1, 'rune-web', 300, bad)
   showed(0, 'react-web', 800)
+
+  // Newer than 0.6.2 by number, older by text.
+  boot(8, '2026-11-18', about('0.6.10-nightly'), 700, true)
   return events
 }
 
@@ -448,6 +451,7 @@ export const EXPECTED: Record<string, Cell[][]> = {
     ['2026-12-21', 'react-web error', 1]
   ],
   'crash-free-by-version': [
+    ['0.6.10-nightly', 1, 0, 100, 0],
     ['0.6.2', 5, 1, 80, 1],
     ['0.6.1', 4, 2, 50, 1],
     ['unknown', 0, 0, null, 4]
@@ -482,11 +486,12 @@ export const EXPECTED: Record<string, Cell[][]> = {
     ['2026-12-14', 'save failed, disk_full', 2]
   ],
   speed: [
-    ['2026-11-16', 1000, 1500, 200, 800],
+    ['2026-11-16', 700, 1500, 200, 800],
     ['2026-12-14', 300, 900, 250, 1000],
     ['2026-12-21', 400, 400, null, null]
   ],
   'speed-by-version': [
+    ['0.6.10-nightly', 1, 1, 700, 700, 0, null, null],
     ['0.6.2', 6, 6, 1300, 1500, 2, 300, 300],
     ['0.6.1', 5, 6, 300, 500, 3, 100, 150],
     ['unknown', 5, 5, 300, 900, 5, 250, 1000]
