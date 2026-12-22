@@ -2,7 +2,7 @@
 # `[READ]` answers with one markdown reply: a heading, a code block whose fence names
 # `login.css`, a table of numbers, four inline images, a path in inline code and a long bare URL
 # on its own line. The flow checks:
-# - the code card's header names the file and its copy button turns into "Copied";
+# - the code card's header names the file and its copy button puts the code on the clipboard;
 # - the table and the link card render (the card shows the page title, or the full URL when the
 #   host can't preview it);
 # - an image tile opens the full-screen viewer with Close, Save and Share;
@@ -35,14 +35,28 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: "Copy code"
     direction: DOWN
+# The button shows its tick ("Copied") for 1.5 s, as the web does; Maestro's wait after a tap
+# outlasts that, so the flow reads the clipboard instead: it pastes into the composer.
 - tapOn: "Copy code"
+- longPressOn: "Message"
+- tapOn: "Paste"
+# The code card shows the same text, so the composer is picked by its focus.
 - extendedWaitUntil:
-    visible: "Copied"
-    timeout: 5000
+    visible:
+      text: "(?s).*margin-top: auto;.*"
+      focused: true
+    timeout: 10000
 - takeScreenshot: copied
+# Clear the draft. The keyboard opening brings the list back to the live edge.
+- longPressOn:
+    text: "(?s).*margin-top: auto;.*"
+    focused: true
+- tapOn: "Select all"
+- pressKey: Backspace
+- hideKeyboard
 - scrollUntilVisible:
     element: "38.9 s"
-    direction: DOWN
+    direction: UP
 - assertVisible: "visual"
 - scrollUntilVisible:
     element: "Footer before"
