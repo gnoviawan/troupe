@@ -28,6 +28,7 @@ pub struct Dialog {
     kind: DialogKind,
     title: String,
     title_icon: Option<El>,
+    header: Option<El>,
     eyebrow: Option<El>,
     description: Option<String>,
     body: Vec<El>,
@@ -45,6 +46,7 @@ impl Dialog {
             kind: DialogKind::Dialog,
             title: title.into(),
             title_icon: None,
+            header: None,
             eyebrow: None,
             description: None,
             body: Vec::new(),
@@ -62,6 +64,13 @@ impl Dialog {
     /// A glyph before the title, as `DialogTitle`'s flex row carries (the bug report's).
     pub fn title_icon(mut self, icon: El) -> Self {
         self.title_icon = Some(icon);
+        self
+    }
+    /// The caller's own header in place of the title, the description and the ✕, on the popover
+    /// fill so a settings card inside it stands out. The title still names the dialog to
+    /// assistive tech, and the footer must offer the way out.
+    pub fn header(mut self, header: El) -> Self {
+        self.header = Some(header);
         self
     }
     /// A line above the title (a step line such as "Step 1 of 3"). It keeps clear of the ✕.
@@ -112,6 +121,8 @@ impl Dialog {
         } else {
             (0.9, c.card, 18.0, -0.45, 6.0, "dialog")
         };
+        let own_header = self.header.is_some();
+        let fill = if own_header { c.popover } else { fill };
         let title = text(self.title.clone()).key("title").font(sans(18.0, 600.0, title_line).tracking(tracking)).color(c.foreground).wrap();
         let title = if let Some(glyph) = self.title_icon {
             row().key("title-row").items_center().gap(8.0).child(glyph).child(title)
@@ -126,6 +137,7 @@ impl Dialog {
         if let Some(d) = &self.description {
             header = header.child(text(d.clone()).key("description").font(TEXT_SM).color(c.muted_foreground).wrap());
         }
+        let header = self.header.unwrap_or(header);
         let mut panel = col()
             .key(format!("{}-dialog", self.key))
             .role(role)
@@ -144,7 +156,7 @@ impl Dialog {
         if !self.footer.is_empty() {
             panel = panel.child(row().key("footer").w_full().justify_end().gap(8.0).children(self.footer));
         }
-        if !alert {
+        if !alert && !own_header {
             // A 32 px ghost ✕ whose glyph keeps the old 16 px spot (17 in from the top and the
             // right edge), so the title clears it as before.
             let button = close.press(super::close_button(t, "Close", 32.0));

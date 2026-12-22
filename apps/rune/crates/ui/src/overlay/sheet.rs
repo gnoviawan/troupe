@@ -10,7 +10,7 @@ use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::paint::shadows;
-use crate::type_::{TEXT_SM, TITLE_LG};
+use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetSide {
@@ -55,6 +55,7 @@ pub struct Sheet {
     footer: Vec<El>,
     open: bool,
     close: Option<Close>,
+    pane: Option<f32>,
 }
 
 impl Sheet {
@@ -68,6 +69,7 @@ impl Sheet {
             footer: Vec::new(),
             open: false,
             close: None,
+            pane: None,
         }
     }
     pub fn side(mut self, s: SheetSide) -> Self {
@@ -95,9 +97,67 @@ impl Sheet {
         self
     }
 
+    /// A side pane up to `width` px wide: a 44 px title bar like the page's own, then sections
+    /// that draw their padding and hairlines themselves. The page behind stays half visible.
+    pub fn pane(mut self, width: f32) -> Self {
+        self.pane = Some(width);
+        self
+    }
+
     pub fn build(self, t: &Tokens, layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
+        if let Some(width) = self.pane {
+            let bar = row()
+                .key("header")
+                .w_full()
+                .h(crate::shell::TOP_ROW)
+                .pl(17.0)
+                .pr(8.0)
+                .items_center()
+                .justify_between()
+                .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
+                .child(text(self.title.clone()).key("title").font(TEXT_XS_MEDIUM).color(c.foreground))
+                .child(close.press(super::close_button(t, "Close", 28.0)));
+            let mut panel = col()
+                .key(format!("{}-dialog", self.key))
+                .role("dialog")
+                .label(self.title)
+                .w_full()
+                .max_w(width)
+                .h_full()
+                .fill(c.background)
+                .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
+                .child(bar)
+                .child(
+                    col()
+                        .key("body")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(rune::ScrollSpec { stick_bottom: false })
+                        .children(self.body),
+                );
+            if !self.footer.is_empty() {
+                panel = panel.child(
+                    row()
+                        .key("footer")
+                        .w_full()
+                        .px(20.0)
+                        .py(12.0)
+                        .gap(8.0)
+                        .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
+                        .children(self.footer),
+                );
+            }
+            let slide = OverlayMotion::Sheet { edge: Edge::Trailing };
+            let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
+            layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.5)));
+            layer.push(
+                row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(panel),
+            );
+            return;
+        }
         let mut header = col()
             .key("header")
             .w_full()

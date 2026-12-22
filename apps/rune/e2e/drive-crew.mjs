@@ -230,10 +230,19 @@ async function captureFailureTree() {
   }
 }
 
+// A step whose part of the host does not exist yet returns `skipped(why)`: the summary marks
+// it, so a skip never reads as a pass.
+const skipped = (why) => ({ skip: why })
+
 async function step(name, fn) {
   const started = Date.now()
   try {
     const note = await fn()
+    if (note?.skip) {
+      steps.push({ name, status: 'skip', note: `SKIPPED: ${note.skip}`, ms: Date.now() - started })
+      log(`STEP SKIP ${name}: ${note.skip}`)
+      return
+    }
     steps.push({ name, status: 'pass', note: note ?? '', ms: Date.now() - started })
     log(`STEP PASS ${name}`)
   } catch (error) {
@@ -350,16 +359,18 @@ async function sendComposer(base, text) {
 }
 
 async function writeSummary(finalError) {
+  const marks = { pass: '✅', skip: '⏭️', fail: '❌' }
+  const skips = steps.filter((s) => s.status === 'skip').length
   const rows = steps
     .map(
       (s) =>
-        `| ${s.status === 'pass' ? '✅' : '❌'} | ${s.name} | ${s.ms} ms | ${String(s.note).replaceAll('|', '\\|')} |`
+        `| ${marks[s.status]} | ${s.name} | ${s.ms} ms | ${String(s.note).replaceAll('|', '\\|')} |`
     )
     .join('\n')
   writeFileSync(
     summaryPath,
     `# Rune Crew live E2E\n\n` +
-      `Result: **${finalError ? 'FAIL' : 'PASS'}**\n\n` +
+      `Result: **${finalError ? 'FAIL' : 'PASS'}**${skips ? `, ${skips} step(s) skipped` : ''}\n\n` +
       `| | Step | Time | Evidence |\n|---|---|---:|---|\n${rows}\n` +
       `${finalError ? `\nFailure: \`${String(finalError.message ?? finalError).replaceAll('`', "'")}\`\n` : ''}\n` +
       `Screenshots are beside this file; the raw driver exchange is in \`drive.log\`.\n`
@@ -479,6 +490,84 @@ async function run() {
     await clickKey('crew-about-tab-job')
     await poll('the Job tab again', { key: 'crew-about-role' }, 10_000)
     return `${job}, ${brain}, ${abilities}, ${memory}`
+  })
+
+  // The fixture's host may pre-date routines. The tab then says so, and the steps that need
+  // the host's routine commands are skipped with that reason.
+  let routines = false
+  const NO_ROUTINES = 'this host has no routine commands yet'
+
+  await step('open the Routines tab', async () => {
+    await clickKey('crew-about-tab-routines')
+    await pollAny(
+      'the Routines tab result',
+      [{ key: 'crew-routines-empty' }, { key: 'crew-routines-unsupported' }],
+      20_000
+    )
+    routines = Boolean(findElement(await tree(), { key: 'crew-routines-empty' }))
+    const shot = await snapSettled(routines ? 'about-routines-empty' : 'about-routines-unsupported')
+    return routines ? shot : `${shot}: ${NO_ROUTINES}`
+  })
+
+  await step('set up a routine by hand and turn it on', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    await clickKey('crew-routine-new')
+    await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    await sleep(500)
+    await typeInto('crew-routine-message', 'Say good morning')
+    const dialog = await snapSettled('routine-new')
+    await clickKey('crew-routine-save')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 15_000)
+    await poll('the new routine row', { contains: 'Every day at 08:00' }, 15_000)
+    return `${dialog}, ${await snapSettled('routine-added')}`
+  })
+
+  await step('run the routine now and see it finish', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    const more = await poll('the row menu', { keyPrefix: 'crew-routine-more-' }, 10_000)
+    await clickElement(more)
+    await clickElement(await poll('Run now', { text: 'Run now', role: 'menuitem' }, 10_000))
+    const id = more.key.slice('crew-routine-more-'.length)
+    await clickKey(`crew-routine-${id}`)
+    await poll('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    await poll('a finished run', { text: 'Done' }, 90_000)
+    const panel = await snapSettled('routine-panel')
+    await keyPress('Escape')
+    await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    await poll('the run in Recent runs', { keyPrefix: 'crew-routine-run-open-' }, 15_000)
+    return `${panel}, ${await snapSettled('routine-ran')}`
+  })
+
+  await step("see the routine's marker in the member chat", async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    await clickKey('crew-about-back')
+    await waitForComposerReady()
+    await poll('the routine marker', { keyPrefix: 'crew-routine-marker-' }, 15_000)
+    const shot = await snapSettled('routine-marker')
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    return shot
+  })
+
+  await step('see the routine on Today, then switch it off', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    // Paused routines have no next slot, so Today comes before the switch.
+    await clickKey('crew-nav-Today')
+    await poll('a Coming up row', { keyPrefix: 'crew-today-coming-' }, 15_000)
+    const today = await snapSettled('today-coming-up')
+    await clickKey('crew-member-ana')
+    await waitForComposerReady()
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    await clickElement(await poll('the switch', { keyPrefix: 'crew-routine-switch-' }, 10_000))
+    await poll('the paused line', { contains: '· Paused' }, 15_000)
+    return `${today}, ${await snapSettled('routine-paused')}`
+  })
+
+  await step('return to the Job tab', async () => {
+    await clickKey('crew-about-tab-job')
+    await poll('the Job tab after routines', { key: 'crew-about-role' }, 10_000)
+    return ''
   })
 
   await step('pause Ana and show the paused mark', async () => {

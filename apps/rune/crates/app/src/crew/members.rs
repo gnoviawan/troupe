@@ -48,6 +48,7 @@ pub struct Ui {
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
+    pub(crate) routines: super::routines::RoutinesUi,
     pub mutation_pending: bool,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
@@ -117,6 +118,8 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    /// A routine request, with a read's call id or a command's fingerprint.
+    Routine(super::routines::Act, u64),
 }
 
 impl State {
@@ -186,6 +189,7 @@ impl State {
         }
         self.crew_ui.about = false;
         self.crew_ui.code_open = None;
+        self.crew.last_member = Some(id.to_owned());
         self.open_crew_page(CrewPage::Member { id: id.into() });
         self.request_crew_member_chat(id);
     }
@@ -408,6 +412,10 @@ impl State {
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
         match &call {
+            Call::Routine(act, tag) => {
+                self.crew_routine_reply(act.clone(), *tag, result);
+                return;
+            }
             Call::MemoryRead(id, call) => {
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;

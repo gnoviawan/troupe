@@ -111,6 +111,9 @@ pub struct Record {
     /// Device preference for Code’s Crew section, outside the sidebar layout.
     #[serde(default)]
     pub code_rail_collapsed: bool,
+    /// The member last opened or asked on this device.
+    #[serde(default)]
+    pub last_member: Option<String>,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -132,6 +135,7 @@ pub struct State {
     pub unavailable: Option<String>,
     pub detailed: bool,
     pub code_rail_collapsed: bool,
+    pub last_member: Option<String>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -156,6 +160,7 @@ impl Default for State {
             unavailable: None,
             detailed: false,
             code_rail_collapsed: false,
+            last_member: None,
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -193,6 +198,7 @@ impl State {
             self.last_code_tab = old.last_code_tab;
             self.detailed = old.detailed;
             self.code_rail_collapsed = old.code_rail_collapsed;
+            self.last_member = old.last_member;
         }
         same_host
     }
@@ -212,13 +218,25 @@ impl State {
             last_code_tab: self.last_code_tab.clone(),
             detailed: self.detailed,
             code_rail_collapsed: self.code_rail_collapsed,
+            last_member: self.last_member.clone(),
         }
+    }
+
+    /// Who a sentence with no member goes to: the member last used on this device while they
+    /// are still on the crew, else the first member.
+    #[must_use]
+    pub fn ask_target(&self) -> Option<&CrewMemberView> {
+        self.last_member
+            .as_ref()
+            .and_then(|id| self.members.iter().find(|m| &m.id == id))
+            .or_else(|| self.members.first())
     }
 
     /// Apply a saved record. Unknown pages fall back to Today.
     pub fn hydrate(&mut self, record: Record) {
         self.detailed = record.detailed;
         self.code_rail_collapsed = record.code_rail_collapsed;
+        self.last_member = record.last_member;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();

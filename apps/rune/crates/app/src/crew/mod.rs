@@ -9,9 +9,21 @@ pub use code_rail::section as code_rail_section;
 mod editor;
 mod face_picker;
 mod hire;
+mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod rail;
+mod routine_dialog;
+pub(crate) mod routine_draft;
+mod routine_panel;
+mod routine_parts;
+mod routine_scenes;
+pub use routine_scenes::{
+    about_phone_scene, dialog_new_scene, dialog_proposal_scene, marker_detailed_scene,
+    marker_simple_scene, panel_scene, routines_empty_scene, routines_proposal_scene,
+    routines_scene, routines_unsupported_scene, today_columns_scene,
+};
+pub(crate) mod routines;
 mod scenes;
 pub use scenes::{
     about_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
@@ -21,6 +33,7 @@ pub use scenes::{
 };
 mod shell;
 mod today;
+mod today_routines;
 mod transcript;
 pub(crate) use transcript::view as member_transcript;
 

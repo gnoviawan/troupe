@@ -1,5 +1,5 @@
-//! About a member: Job, Brain, Abilities and Memory and files, with Routines and
-//! Initiative still marked as coming soon. The tab bodies live in sibling modules so this
+//! About a member: Job, Brain, Abilities, Routines and Memory and files, with Initiative
+//! still marked as coming soon. The tab bodies live in sibling modules so this
 //! file stays the page frame and shared path helpers.
 
 #[path = "about_job.rs"]
@@ -10,6 +10,8 @@ mod brain;
 mod abilities;
 #[path = "about_memory.rs"]
 mod memory;
+#[path = "about_routines.rs"]
+mod routines;
 
 use crate::State;
 use model::crew::{CrewMemberView, MemberChat};
@@ -206,11 +208,18 @@ pub fn page(
     let width = if phone { 390.0 } else { 900.0 };
     let sections = settings::page(width, || {
         match s.crew_ui.about_tab {
-            AboutTab::Job => job::sections(s, t, m, phone),
+            AboutTab::Job => {
+                let mut out = job::sections(s, t, m, phone);
+                if phone {
+                    out.extend(routines::phone_list(s, t, m));
+                }
+                out
+            }
             AboutTab::Brain => brain::sections(s, t, m, phone, layer),
             AboutTab::Abilities => abilities::sections(s, t, m, phone),
             AboutTab::Memory => memory::sections(s, t, m, phone),
-            AboutTab::Routines | AboutTab::Initiative => Vec::new(),
+            AboutTab::Routines => routines::sections(s, t, m, phone, layer),
+            AboutTab::Initiative => Vec::new(),
         }
     });
     let mut content = col()
@@ -345,7 +354,19 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .child(line(
                     &i::ARCHIVE,
                     format!("{name}'s folder is archived, not deleted."),
-                )),
+                ))
+                .children(
+                    s.crew_ui
+                        .routines
+                        .list
+                        .count(id)
+                        .filter(|n| *n > 0)
+                        .map(|n| match n {
+                            1 => "Their routine stops.".to_owned(),
+                            n => format!("Their {n} routines stop."),
+                        })
+                        .map(|words| line(&i::CALENDAR_CLOCK, words)),
+                ),
         );
     if let Some(m) = member {
         dialog = dialog

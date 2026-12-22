@@ -187,6 +187,8 @@ mod crew_members_tests;
 mod crew_code_rail_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
+#[cfg(test)]
+mod crew_routines_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;
@@ -1316,6 +1318,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_routines_tick();
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1444,6 +1447,17 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),
             ("crew-faces-done", crew::faces_done_scene),
+            ("crew-routines", crew::routines_scene),
+            ("crew-routines-empty", crew::routines_empty_scene),
+            ("crew-routines-proposal", crew::routines_proposal_scene),
+            ("crew-routines-unsupported", crew::routines_unsupported_scene),
+            ("crew-routine-new", crew::dialog_new_scene),
+            ("crew-routine-proposal", crew::dialog_proposal_scene),
+            ("crew-routine-panel", crew::panel_scene),
+            ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-routines", crew::today_columns_scene),
+            ("crew-routine-marker-simple", crew::marker_simple_scene),
+            ("crew-routine-marker-detailed", crew::marker_detailed_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

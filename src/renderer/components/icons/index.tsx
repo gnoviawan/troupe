@@ -90,6 +90,7 @@ import {
   Home01Icon,
   HourglassIcon,
   Image02Icon,
+  InboxIcon,
   InformationCircleIcon,
   KeyboardIcon,
   KeyRoundIcon,
@@ -159,6 +160,7 @@ import {
   TriangleAlertIcon,
   TypeIcon,
   Undo02Icon,
+  UnfoldMoreIcon,
   Unlink01Icon,
   Upload01Icon,
   UserIcon,
@@ -227,6 +229,7 @@ export const Check = hugeIcon('Check', CheckIcon)
 export const Eye = hugeIcon('Eye', EyeIcon)
 export const Grid3X3 = hugeIcon('Grid3X3', Grid3X3Icon)
 export const MessageSquare = hugeIcon('MessageSquare', MessageSquareIcon)
+export const Inbox = hugeIcon('Inbox', InboxIcon)
 export const Info = hugeIcon('Info', InformationCircleIcon)
 export const Sliders = hugeIcon('Sliders', SlidersHorizontalIcon)
 export const Bookmark = hugeIcon('Bookmark', Bookmark02Icon)
@@ -269,6 +272,7 @@ export const ChevronUp = hugeIcon('ChevronUp', ChevronUpIcon)
 export const ChevronsDownUp = hugeIcon('ChevronsDownUp', ChevronsDownUpIcon)
 export const ChevronsLeft = hugeIcon('ChevronsLeft', ChevronsLeftIcon)
 export const ChevronsRight = hugeIcon('ChevronsRight', ChevronsRightIcon)
+export const ChevronsUpDown = hugeIcon('ChevronsUpDown', UnfoldMoreIcon)
 export const Circle = hugeIcon('Circle', CircleIcon)
 export const CircleDot = hugeIcon('CircleDot', CircleDotIcon)
 export const Clipboard = hugeIcon('Clipboard', ClipboardIcon)

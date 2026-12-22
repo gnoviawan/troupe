@@ -68,6 +68,7 @@ fn hydrate_restores_mode_and_place() {
         last_code_tab: Some("edit-1".into()),
         detailed: false,
         code_rail_collapsed: false,
+        last_member: None,
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));

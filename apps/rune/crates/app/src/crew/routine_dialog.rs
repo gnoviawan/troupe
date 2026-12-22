@@ -1,0 +1,452 @@
+//! The routine dialog (mockup 34): check what a member set up, write a new routine, or edit
+//! one. A centred dialog on a desktop window and a bottom sheet on a phone.
+
+use model::crew::CrewMemberView;
+use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
+use model::crew_routines::{MAX_MESSAGE_BYTES, Missed};
+use rune::{El, TextEdit, col, row, text};
+use theme::Tokens;
+use ui::base::panel_styles::{panel_field_h, pressed_toggle};
+use ui::overlay::{DateTimeField, Dialog, FieldMenu, Minute, MobileSheet};
+use ui::settings::card;
+use ui::type_::sans;
+use ui::{Button, ButtonVariant, Textarea};
+
+use super::local_time;
+use super::routine_draft::{Draft, Field};
+use super::routine_parts::{MISSED_LABELS, choices, missed_at, picker};
+use super::routines::Then;
+use crate::State;
+
+const REPEAT: &str = "crew-routine-repeat";
+const UNIT: &str = "crew-routine-unit";
+const MISSED: &str = "crew-routine-missed";
+const DATE: &str = "crew-routine-date";
+/// The message counter shows once the text is this near the cap.
+const NEAR_CAP: usize = MAX_MESSAGE_BYTES - 1024;
+
+/// Close the dialog and every menu it can open. A save on the wire still lands.
+pub(super) fn close(s: &mut State) {
+    s.crew_ui.routines.dialog = None;
+    for menu in [REPEAT, UNIT, MISSED, DATE] {
+        s.close(menu);
+    }
+}
+
+/// `phone` is the window on a phone. Menus go in `menus`, over every surface.
+pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>, menus: &mut Vec<El>) {
+    let Some(draft) = &s.crew_ui.routines.dialog else { return };
+    let Some(member) = s.crew.members.iter().find(|m| m.id == draft.member) else { return };
+    let touch = phone.is_some();
+    let title = if draft.routine.is_none() { "New routine" } else { "Routine" };
+    let header = header(s, t, draft, member, touch);
+    let body = body(s, t, draft, member, touch, menus);
+    let [try_it, cancel, save] = buttons(s, t, draft, touch);
+    match phone {
+        Some(window) => MobileSheet::new("crew-routine", title)
+            .open(true)
+            .child(
+                col()
+                    .w_full()
+                    .gap(16.0)
+                    .px(16.0)
+                    .pb(16.0)
+                    .child(header)
+                    .children(body)
+                    .child(row().w_full().gap(8.0).items_center().child(row().grow(1.0).child(try_it)).child(cancel).child(save)),
+            )
+            .on_close(close)
+            .build(t, window, layer),
+        None => {
+            let mut dialog = Dialog::new("crew-routine", title).width(560.0).header(header);
+            for part in body {
+                dialog = dialog.child(part);
+            }
+            dialog
+                .footer(row().grow(1.0).child(try_it))
+                .footer(cancel)
+                .footer(save)
+                .open(true)
+                .on_close(close)
+                .build(t, layer);
+        }
+    }
+}
+
+fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool) -> El {
+    let c = &t.colors;
+    let size = if touch { 15.0 } else { 12.0 };
+    let stored = draft.routine.as_ref().and_then(|id| s.crew_ui.routines.list.get(id));
+    let (lead, rest) = match stored {
+        _ if draft.proposed => (m.name.clone(), "set this up from what you wrote".to_owned()),
+        Some(routine) if !draft.turns_on => (routine.name.clone(), m.name.clone()),
+        _ => ("New routine".to_owned(), format!("for {}", m.name)),
+    };
+    row()
+        .key("crew-routine-head")
+        .w_full()
+        .gap(12.0)
+        .items_center()
+        .child(super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still))
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(6.0)
+                .items_center()
+                .child(text(lead).font(sans(size, 500.0, 16.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
+                .child(text(rest).font(sans(size, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)),
+        )
+}
+
+fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch: bool, menus: &mut Vec<El>) -> Vec<El> {
+    let c = &t.colors;
+    let size = if touch { 15.0 } else { 14.0 };
+    let mut out = Vec::new();
+    if let Some(sentence) = &draft.sentence {
+        out.push(
+            col().key("crew-routine-sentence").w_full().px(12.0).py(10.0).radius(8.0).fill(c.muted).child(
+                text(format!("\"{sentence}\"")).font(sans(size, 400.0, 22.0)).color(c.muted_foreground).wrap(),
+            ),
+        );
+    }
+    let locked = s.routines_locked() || draft.saving.is_some();
+    let who = line(t, "Who", touch)
+        .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
+        .child(value(t, &m.name, touch));
+    let then = line(t, "Then", touch).child(value(t, &format!("Posts in {}'s chat", m.name), touch));
+    let missed = line(t, "If this computer is asleep", touch).child(
+        picker(
+            t,
+            "crew-routine-missed-pick",
+            "If this computer is asleep",
+            draft.missed.label(),
+            s.overlays.is_open(MISSED),
+            locked,
+            touch,
+        )
+        .on_press(|s: &mut State| s.overlays.open(MISSED)),
+    );
+    choices(
+        s,
+        t,
+        MISSED,
+        "crew-routine-missed-pick",
+        "If this computer is asleep",
+        &MISSED_LABELS,
+        missed_at(draft.missed),
+        menus,
+        |s, n| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.missed = Missed::ALL[n];
+            }
+        },
+    );
+    out.push(card(t, "crew-routine-card", vec![who, when_row(s, t, draft, locked, touch, menus), what_row(t, draft, locked, touch), then, missed]));
+    if let Some((Field::Form, why)) = &draft.error {
+        out.push(error(t, why, touch).key("crew-routine-error"));
+    } else if draft.tried {
+        out.push(
+            text(format!("Running now. It posts in {}'s chat.", m.name))
+                .key("crew-routine-tried")
+                .role("status")
+                .font(sans(size, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+    out
+}
+
+/// One row of the card: its title on the left, with room for a control.
+fn line(t: &Tokens, title: &str, touch: bool) -> El {
+    row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(
+        text(title.to_owned())
+            .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0))
+            .color(t.colors.foreground)
+            .grow(1.0)
+            .min_w(0.0)
+            .wrap(),
+    )
+}
+
+fn value(t: &Tokens, words: &str, touch: bool) -> El {
+    text(words.to_owned())
+        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .single_line()
+        .truncate()
+        .shrink()
+        .min_w(0.0)
+}
+
+fn error(t: &Tokens, why: &str, touch: bool) -> El {
+    text(why.to_owned())
+        .role("alert")
+        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
+        .color(t.colors.destructive)
+        .wrap()
+}
+
+fn edit(s: &mut State, get: fn(&mut Draft) -> &mut TextEdit) -> &mut TextEdit {
+    let ui = &mut s.crew_ui.routines;
+    match &mut ui.dialog {
+        Some(draft) => get(draft),
+        // The dialog closed under a key press already on its way.
+        None => &mut ui.scratch,
+    }
+}
+
+fn edit_time(s: &mut State) -> &mut TextEdit {
+    edit(s, |d| &mut d.time)
+}
+fn edit_dates(s: &mut State) -> &mut TextEdit {
+    edit(s, |d| &mut d.dates)
+}
+fn edit_every(s: &mut State) -> &mut TextEdit {
+    edit(s, |d| &mut d.every)
+}
+fn edit_message(s: &mut State) -> &mut TextEdit {
+    edit(s, |d| &mut d.message)
+}
+
+/// The schedule in words, or what the host calls it.
+fn when_words(draft: &Draft) -> String {
+    if draft.event {
+        return draft.when_label.clone();
+    }
+    match draft.picked() {
+        Ok(when) if when.repeat == Repeat::Custom => format!("Custom · {}", draft.when_label),
+        Ok(when) => when
+            .words(&crate::chat_strips::user_timezone(), local_time::date_at)
+            .unwrap_or_else(|| when.repeat.label().to_owned()),
+        Err(_) => draft.when.repeat.label().to_owned(),
+    }
+}
+
+fn when_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
+    let head = line(t, "When", touch);
+    let words = when_words(draft);
+    let fixed = draft.event || draft.when.repeat == Repeat::Custom;
+    let mut out = col().key("crew-routine-when-row").w_full();
+    if fixed {
+        out = out.child(head.child(value(t, &words, touch).key("crew-routine-when-fixed")));
+    } else {
+        out = out.child(
+            head.child(picker(t, "crew-routine-when", "When", &words, draft.when_open, locked, touch).on_press(
+                |s: &mut State| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                        draft.when_open = !draft.when_open;
+                    }
+                },
+            )),
+        );
+        if draft.when_open {
+            out = out.child(when_picker(s, t, draft, locked, touch, menus));
+        }
+    }
+    if let Some((Field::When, why)) = &draft.error {
+        out = out.child(row().w_full().px(14.0).pb(10.0).child(error(t, why, touch)));
+    }
+    out
+}
+
+/// The picker that folds out under When: how often, then the fields that mode needs.
+fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
+    let repeat = draft.when.repeat;
+    let height = if touch { 44.0 } else { 28.0 };
+    let field = |edit: &TextEdit, label: &str, hint: &str, width: f32| {
+        let mut field = panel_field_h(t, edit, hint, touch, height).label(label.to_owned()).w(width);
+        if locked {
+            field = field.disabled(true).opacity(0.6);
+        }
+        field
+    };
+    let word = |words: &str| {
+        text(words.to_owned())
+            .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
+            .color(t.colors.muted_foreground)
+    };
+    let labels: Vec<&str> = Repeat::PICKS.iter().map(|r| r.label()).collect();
+    choices(
+        s,
+        t,
+        REPEAT,
+        "crew-routine-repeat-pick",
+        "How often",
+        &labels,
+        Repeat::PICKS.iter().position(|r| *r == repeat),
+        menus,
+        |s, n| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.when.repeat = Repeat::PICKS[n];
+                draft.error = None;
+            }
+        },
+    );
+    let mut fields = row().w_full().gap(8.0).items_center().flex_wrap().child(
+        picker(t, "crew-routine-repeat-pick", "How often", repeat.label(), s.overlays.is_open(REPEAT), locked, touch)
+            .on_press(|s: &mut State| s.overlays.open(REPEAT)),
+    );
+    if repeat == Repeat::Month {
+        fields = fields.child(word("on the")).child(
+            field(&draft.dates, "Dates", "1, 15", 96.0).key("crew-routine-dates").on_edit_menu(edit_dates),
+        );
+    }
+    match repeat {
+        Repeat::Day | Repeat::Weekdays | Repeat::Week | Repeat::Month => {
+            fields = fields.child(word("at")).child(
+                field(&draft.time, "Time", "08:00", 72.0).key("crew-routine-time").on_edit_menu(edit_time),
+            );
+        }
+        Repeat::Every => {
+            let unit = if draft.when.every_hours { "hours" } else { "minutes" };
+            choices(
+                s,
+                t,
+                UNIT,
+                "crew-routine-unit-pick",
+                "Minutes or hours",
+                &["minutes", "hours"],
+                Some(usize::from(draft.when.every_hours)),
+                menus,
+                |s, n| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                        draft.when.every_hours = n == 1;
+                    }
+                },
+            );
+            fields = fields
+                .child(word("every"))
+                .child(field(&draft.every, "How many", "30", 64.0).key("crew-routine-every").on_edit_menu(edit_every))
+                .child(
+                    picker(t, "crew-routine-unit-pick", "Minutes or hours", unit, s.overlays.is_open(UNIT), locked, touch)
+                        .on_press(|s: &mut State| s.overlays.open(UNIT)),
+                );
+        }
+        Repeat::Once | Repeat::Custom => {}
+    }
+    let mut out = col().key("crew-routine-when-picker").w_full().px(14.0).pb(12.0).gap(10.0).child(fields);
+    if repeat == Repeat::Week {
+        out = out.child(row().key("crew-routine-days").role("group").label("Days").w_full().gap(6.0).flex_wrap().children(
+            WEEK.iter().map(|day| {
+                let day = *day;
+                let on = draft.when.days.contains(&day);
+                let chip = pressed_toggle(t, &WEEKDAYS[usize::from(day)][..3], on).key(format!("crew-routine-day-{day}"));
+                if locked {
+                    return chip.disabled(true).opacity(0.6);
+                }
+                chip.on_press(move |s: &mut State| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog
+                        && !draft.when.days.remove(&day)
+                    {
+                        draft.when.days.insert(day);
+                    }
+                })
+            }),
+        ));
+    }
+    if repeat == Repeat::Once {
+        let at = DateTimeField::new("crew-routine-at")
+            .value(local_time::minute(draft.when.at))
+            .label("Date and time")
+            .touch(touch)
+            .open(!locked && s.overlays.is_open(DATE))
+            .on_open(|s: &mut State| s.overlays.open(DATE))
+            .on_change(|s: &mut State, next: Minute| {
+                if let Some(draft) = &mut s.crew_ui.routines.dialog
+                    && let Some(at) = local_time::moment_ms(next)
+                {
+                    draft.when.at = at;
+                }
+            })
+            .on_close(|s: &mut State| s.close(DATE))
+            .build(t, menus);
+        out = out.child(at);
+    }
+    out
+}
+
+fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
+    let c = &t.colors;
+    let small = if touch { 15.0 } else { 12.0 };
+    let bytes = draft.message.text.len();
+    let mut out = col()
+        .key("crew-routine-what-row")
+        .w_full()
+        .px(14.0)
+        .py(10.0)
+        .gap(8.0)
+        .child(text("What").font(sans(small, 500.0, 16.0)).color(c.foreground))
+        .child(
+            Textarea::new(&draft.message)
+                .label("What to do")
+                .placeholder("Total this week's sales and list the unpaid invoices")
+                .rows(3)
+                .coarse(touch)
+                .disabled(locked)
+                .build(t)
+                .key("crew-routine-message")
+                .w_full()
+                .max_len(MAX_MESSAGE_BYTES)
+                .on_edit_menu(edit_message)
+                .on_input_change(|s: &mut State, _| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                        draft.clip();
+                    }
+                })
+                .on_input_key(|s: &mut State, key, _| {
+                    let send = key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd);
+                    if send {
+                        s.submit_routine(Then::Close);
+                    }
+                    send
+                }),
+        );
+    if bytes >= NEAR_CAP {
+        out = out.child(
+            text(format!("{bytes} of {MAX_MESSAGE_BYTES} bytes"))
+                .key("crew-routine-message-count")
+                .font(sans(if touch { 13.0 } else { 11.0 }, 400.0, 16.0))
+                .color(if bytes >= MAX_MESSAGE_BYTES { c.warning } else { c.muted_foreground })
+                .self_end(),
+        );
+    }
+    if let Some((Field::What, why)) = &draft.error {
+        out = out.child(error(t, why, touch));
+    }
+    out
+}
+
+/// Try it now, Cancel, and the button that finishes.
+fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3] {
+    let locked = s.routines_locked() || draft.saving.is_some();
+    let height = if touch { 44.0 } else { 36.0 };
+    let save = match draft.saving {
+        Some(Then::Close) => "Saving…",
+        _ if draft.turns_on => "Turn it on",
+        _ => "Save",
+    };
+    let try_it = if draft.saving == Some(Then::Try) { "Starting…" } else { "Try it now" };
+    [
+        Button::new(try_it)
+            .variant(ButtonVariant::Ghost)
+            .disabled(locked)
+            .build(t)
+            .key("crew-routine-try")
+            .min_h(height)
+            .on_press(|s: &mut State| s.submit_routine(Then::Try)),
+        Button::new("Cancel")
+            .variant(ButtonVariant::Secondary)
+            .build(t)
+            .key("crew-routine-cancel")
+            .min_h(height)
+            .on_press(close),
+        Button::new(save)
+            .disabled(locked)
+            .build(t)
+            .key("crew-routine-save")
+            .min_h(height)
+            .on_press(|s: &mut State| s.submit_routine(Then::Close)),
+    ]
+}

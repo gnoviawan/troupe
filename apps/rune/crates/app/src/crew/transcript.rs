@@ -56,6 +56,13 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
+        if message.role == Role::User
+            && let Some((name, body)) = model::crew_routines::chat_marker(&words)
+        {
+            let time = clock(message.timestamp);
+            content = content.child(routine_marker(s, t, &message.id, name, body, &time, phone));
+            continue;
+        }
         let prose = ui::markdown::prose(
             t,
             &format!("md-{}", message.id),
@@ -185,6 +192,52 @@ fn clock(ms: f64) -> String {
         let date = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms));
         format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
     }
+}
+
+/// The start of a routine's run: a work row in place of the message the host posted. Detailed
+/// shows what it asked under it.
+fn routine_marker(
+    s: &State,
+    t: &'static Tokens,
+    id: &str,
+    name: &str,
+    body: &str,
+    time: &str,
+    phone: bool,
+) -> El {
+    let size = if phone { 13.0 } else { 12.0 };
+    let mut out = col().key(format!("crew-routine-marker-{id}")).w_full().gap(4.0).child(
+        row()
+            .w_full()
+            .min_h(20.0)
+            .gap(6.0)
+            .items_center()
+            .child(
+                icon(&i::CALENDAR_CLOCK, 14.0)
+                    .color(t.colors.muted_foreground)
+                    .a11y_hidden(),
+            )
+            .child(
+                text(format!("{name} · {time}"))
+                    .font(sans(size, 400.0, 16.0))
+                    .color(t.colors.muted_foreground)
+                    .single_line()
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            ),
+    );
+    if s.crew.detailed && !body.trim().is_empty() {
+        out = out.child(
+            text(body.trim().to_owned())
+                .key(format!("crew-routine-marker-body-{id}"))
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.foreground)
+                .wrap()
+                .pl(20.0),
+        );
+    }
+    out
 }
 
 /// The design's typing row: who is working, under the last message.

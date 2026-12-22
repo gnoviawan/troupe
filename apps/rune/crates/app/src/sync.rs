@@ -472,12 +472,19 @@ impl State {
             }
         }
         memory.stale = kept;
+        let mut routines = if kept {
+            std::mem::take(&mut self.crew_ui.routines)
+        } else {
+            crate::crew::routines::RoutinesUi::default()
+        };
+        routines.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
             about_tab,
             role,
             memory,
+            routines,
             ..Default::default()
         };
         self.session.sync.pre_auth_device = Some(Vec::new());
@@ -989,6 +996,12 @@ impl State {
                     }
                 }
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state }
+            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state }
+                if scope == model::crew_routines::SCOPE =>
+            {
+                self.crew_routines_watched(&state);
+            }
             Output::WatchState { watch: WsWatchName::Crew, state, .. }
             | Output::WatchDelta { watch: WsWatchName::Crew, delta: state, .. } => self.crew_watched(state),
             Output::WatchState {
@@ -1081,7 +1094,9 @@ impl State {
                 if watch == WsWatchName::Fs {
                     self.fs_ended(&scope);
                 }
-                if watch == WsWatchName::Crew {
+                if watch == WsWatchName::Crew && scope == model::crew_routines::SCOPE {
+                    self.crew_routines_refused(&error);
+                } else if watch == WsWatchName::Crew {
                     self.crew_watch_failed(&error);
                 }
             }
