@@ -143,6 +143,8 @@ object TranscriptFold {
                     stopped = event.stopReason == StopReason.Cancelled,
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
                     pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
+                    // The host releases a turn's tickets when it ends (`web/sink/tickets.rs` `release_turn_tickets`).
+                    restoredPermissions = next.restoredPermissions.filter { it.agentId != event.agentId },
                 )
             }
 
@@ -177,17 +179,7 @@ object TranscriptFold {
 
             is SessionEvent.PermissionRequested -> {
                 val key = "perm:${event.requestId}"
-                val card = PermissionCard(
-                    requestId = event.requestId,
-                    sessionId = event.sessionId,
-                    agentId = event.agentId,
-                    title = event.toolCall.title ?: event.toolCall.kind?.value.orEmpty(),
-                    kind = event.toolCall.kind ?: ToolKind.Other,
-                    toolCallId = event.toolCall.toolCallId,
-                    options = event.options,
-                    turnId = event.turnId,
-                    seq = seq,
-                )
+                val card = permissionCard(event, seq)
                 val index = items.indexOfFirst { it is TranscriptItem.Permission && it.card.requestId == event.requestId }
                 if (index >= 0) {
                     items[index] = TranscriptItem.Permission(key = key, seq = seq, card = card)
@@ -197,6 +189,9 @@ object TranscriptFold {
             }
 
             is SessionEvent.PermissionResolved -> {
+                if (next.restoredPermissions.any { it.requestId == event.requestId }) {
+                    next = next.copy(restoredPermissions = next.restoredPermissions.filter { it.requestId != event.requestId })
+                }
                 val index = items.indexOfFirst {
                     it is TranscriptItem.Permission && it.card.requestId == event.requestId
                 }
@@ -300,6 +295,29 @@ object TranscriptFold {
         val later = model.pendingElicitations.filter { it.seq > throughSeq && it.requestId !in ids }
         return model.copy(pendingElicitations = restored + later).recompute()
     }
+
+    /**
+     * The host's pending permission requests for the chat replace the restored ones: a request the
+     * log already folded stays an item, and one the log lacks (raised before the chat opened, or
+     * a host ticket) becomes a card. The PWA restores the same list on subscribe.
+     */
+    fun restorePermissions(model: TranscriptModel, listed: List<SessionEvent.PermissionRequested>): TranscriptModel {
+        val cards = listed.map { permissionCard(it, seq = 0) }
+        if (cards == model.restoredPermissions) return model
+        return model.copy(restoredPermissions = cards).recompute()
+    }
+
+    private fun permissionCard(event: SessionEvent.PermissionRequested, seq: Long) = PermissionCard(
+        requestId = event.requestId,
+        sessionId = event.sessionId,
+        agentId = event.agentId,
+        title = event.toolCall.title ?: event.toolCall.kind?.value.orEmpty(),
+        kind = event.toolCall.kind ?: ToolKind.Other,
+        toolCallId = event.toolCall.toolCallId,
+        options = event.options,
+        turnId = event.turnId,
+        seq = seq,
+    )
 
     /** This device's answer landed: the elicitation leaves the model. */
     fun settleElicitation(model: TranscriptModel, requestId: String): TranscriptModel =

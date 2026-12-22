@@ -344,12 +344,21 @@ class TranscriptRepository(
         }
         entry.stream = stream
         entry.job = scope.launch {
+            // The host's pending permissions (the subscribe reply's list, then live adds and
+            // resolves) reach the card even when the log does not carry the request.
+            val restoring = launch {
+                stream.pendingPermissions.collect { listed ->
+                    entry.state.value = TranscriptFold.restorePermissions(entry.state.value, listed)
+                }
+            }
             try {
                 stream.updates.collect { update -> onUpdate(chatId, entry, update) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 DataLog.warn("session stream ${chatId.value} ended: ${simpleNameOf(failure)}")
+            } finally {
+                restoring.cancel()
             }
         }
     }
@@ -364,9 +373,11 @@ class TranscriptRepository(
                 val withQuestions = snapshot.pendingQuestions
                     ?.let { TranscriptFold.restoreQuestions(rebuilt, it, snapshot.headSeq) }
                     ?: rebuilt
-                entry.state.value = snapshot.pendingElicitations
+                val withElicitations = snapshot.pendingElicitations
                     ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
                     ?: withQuestions
+                // A reset replaces the log, and the snapshot carries the pending list of the same moment.
+                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty())
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
             }

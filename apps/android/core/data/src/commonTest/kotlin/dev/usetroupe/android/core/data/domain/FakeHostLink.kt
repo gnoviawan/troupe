@@ -121,8 +121,10 @@ class FakeSessionStream(val sessionId: SessionId) : SessionStream {
     )
     override val updates: Flow<SessionUpdate> = updatesFlow.asSharedFlow()
 
-    override val pendingPermissions: StateFlow<List<SessionEvent.PermissionRequested>> =
-        MutableStateFlow<List<SessionEvent.PermissionRequested>>(emptyList()).asStateFlow()
+    /** The host's pending permissions for the chat, as the registry holds them; a test sets it. */
+    val pending = MutableStateFlow<List<SessionEvent.PermissionRequested>>(emptyList())
+
+    override val pendingPermissions: StateFlow<List<SessionEvent.PermissionRequested>> = pending.asStateFlow()
 
     override val cursor: StateFlow<SessionCursor> = MutableStateFlow(SessionCursor()).asStateFlow()
 

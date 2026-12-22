@@ -61,6 +61,13 @@ data class TranscriptModel(
     /** MCP elicitations waiting for an answer, oldest first. Not drawn in the timeline. */
     val pendingElicitations: List<ElicitationCard> = emptyList(),
     /**
+     * Permission requests the host still holds that this chat's log does not carry: a host ticket
+     * or approval raised before the chat opened, restored from the subscribe reply's
+     * `pendingPermissions` (`src-tauri/src/web/ws/subscribe.rs` `attach_pending_prompts`). They
+     * join [pendingPermissions] unless an item for the same request is in [items].
+     */
+    val restoredPermissions: List<PermissionCard> = emptyList(),
+    /**
      * The agent's slash commands: the newest `commands_update`, else the restored
      * `MaterializedSessionPayload.commands`. Null until either says, so "none" and "not heard yet" differ.
      */
@@ -82,13 +89,13 @@ data class TranscriptModel(
 
     val lastTurn: Turn? get() = turns.lastOrNull()
 
-    /** Permission cards waiting for an answer, oldest first. */
+    /** Permission cards waiting for an answer, oldest first, then the restored ones the log lacks. */
     val pendingPermissions: List<PermissionCard>
-        get() = items.mapNotNull { item ->
-            when (item) {
-                is TranscriptItem.Permission -> item.takeIf { it.answeredBy == null }?.card
-                else -> null
-            }
+        get() {
+            val waiting = items.mapNotNull { item -> (item as? TranscriptItem.Permission)?.takeIf { it.answeredBy == null }?.card }
+            if (restoredPermissions.isEmpty()) return waiting
+            val inLog = items.mapNotNullTo(HashSet()) { (it as? TranscriptItem.Permission)?.card?.requestId }
+            return waiting + restoredPermissions.filter { it.requestId !in inLog }
         }
 
     /** True while the agent is writing, thinking or running a tool. */
