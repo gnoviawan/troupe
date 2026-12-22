@@ -57,7 +57,7 @@ class ElicitationFoldTest : PlatformTest() {
     fun `a url request is a link to open`() {
         val asked = elicitation(
             "elicit-url",
-            """"mode":"url","message":"Sign in to continue","url":"https://example.com/auth","fields":[]""",
+            """"mode":"url","message":"Sign in to continue","url":"https://example.com/auth","fields":[],"allowOther":false""",
         )
         val card = TranscriptFold.apply(empty(), 50, asked).pendingElicitations.single()
         assertEquals(ElicitationAsk.Url("https://example.com/auth"), card.ask)
