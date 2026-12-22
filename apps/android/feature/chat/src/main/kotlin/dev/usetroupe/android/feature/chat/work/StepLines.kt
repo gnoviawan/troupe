@@ -141,6 +141,7 @@ fun callLine(key: String, call: WorkToolCall, stopped: Boolean = false): CallLin
         durationMs = if (!call.isRunning && started != null && ended != null && ended >= started) ended - started else null,
         diff = summary.diffStat,
         diffPath = if (kind == "edit" && call.status != ToolCallStatus.Failed) toolCallPath(call)?.trim()?.ifEmpty { null } else null,
+        stopped = stopped,
     )
 }
 

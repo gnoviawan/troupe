@@ -184,6 +184,7 @@ class WorkScreenshotTest {
     @Test fun backgroundEmpty() = chat("work_sheet_background_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Background)
 
     @Test fun backgroundLog() = chat("work_sheet_background_log", WorkFakes.chatWorking.copy(state = WorkFakes.backgroundSheet), WorkTab.Background) {
+        composeRule.onNodeWithContentDescription("bun run dev", substring = true).performClick()
         composeRule.onAllNodesWithText("View full log")[0].performClick()
     }
 
