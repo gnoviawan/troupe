@@ -235,8 +235,8 @@ wire_enum! {
         // `save` (create or change; a person's save approves) `{ memberId,
         // routineId?, baseRevision?, name, message, when, missed?, enabled? }`,
         // `approve` `{ routineId, revision, enabled }` and `set_enabled`
-        // `{ routineId, enabled }` → `{ routine }`, `run_now` `{ routineId }`
-        // → `{ run }`, `cancel_run` `{ runId }` → `{ cancelled }`, `delete`
+        // `{ routineId, enabled }` → `{ routine }`, `run_now` `{ routineId,
+        // revision? }` → `{ run }`, `cancel_run` `{ runId }` → `{ cancelled }`, `delete`
         // `{ routineId }` → `{}`, `ask` `{ memberId, text }` → `{ chatId }`.
         // `VALIDATION_ERROR` (`err.details.issues`), `REVISION_CONFLICT`
         // (`err.details.currentRevision`), `not_found`, `CREW_MEMBER_BUSY`,

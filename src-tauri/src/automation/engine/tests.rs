@@ -872,6 +872,7 @@ fn running_row(a: &Automation) -> Run {
         conversation_id: None,
         worktree_id: None,
         parked: None,
+        event: None,
     }
 }
 

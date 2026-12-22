@@ -6,9 +6,10 @@
 use futures::future::BoxFuture;
 
 use super::*;
-use crate::automation::model::{Automation, AutomationId, RunId, Schedule};
-use crate::automation::routines::{RoutineDraft, RoutineRef, MAX_RUNS_PAGE};
-use crate::automation::scope::Missed;
+use crate::automation::events::EventTrigger;
+use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
+use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
+use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
 use crate::crew::routine_chat::{self, StartError};
 use crate::crew::routine_watch::{routine_view, routines};
@@ -41,7 +42,7 @@ struct SavePayload {
     base_revision: Option<u64>,
     name: String,
     message: String,
-    when: Schedule,
+    when: RoutineWhen,
     missed: Option<Missed>,
     enabled: Option<bool>,
 }
@@ -65,6 +66,13 @@ struct EnablePayload {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RoutinePayload {
     routine_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunNowPayload {
+    routine_id: String,
+    revision: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -202,7 +210,10 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
     let answered = if request == "crew_routine_ask" {
         ask(payload, env, &crew).await
     } else {
-        answer(request, payload, &service, &crew)
+        match check_app(request, payload, &service, &crew).await {
+            Ok(()) => answer(request, payload, &service, &crew),
+            Err(refusal) => Err(refusal),
+        }
     };
     match answered {
         Ok(payload) => WsReply::ok(id, Some(payload)),
@@ -211,6 +222,66 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
             refusal.reply(id)
         }
     }
+}
+
+/// Before a request turns an event routine on, asks its app whether it can
+/// be checked. One that is on and keeps watching the same is not asked
+/// again, so an app that is down does not block an edit of the message.
+async fn check_app(
+    request: &str,
+    payload: &Value,
+    service: &AutomationService,
+    crew: &CrewStore,
+) -> Result<(), Refusal> {
+    let (member, event, watching) = match request {
+        "crew_routine_save" => {
+            let asked: SavePayload = parse(payload)?;
+            let RoutineWhen::Event(event) = asked.when else {
+                return Ok(());
+            };
+            let current = asked
+                .routine_id
+                .map(|id| service.routine(&AutomationId::from(id)))
+                .transpose()?;
+            let stays = current.as_ref().is_none_or(Automation::armed);
+            if !asked.enabled.unwrap_or(stays) {
+                return Ok(());
+            }
+            let watching = current.filter(Automation::armed);
+            (on_crew(crew, &asked.member_id)?, event, watching)
+        }
+        "crew_routine_approve" | "crew_routine_set_enabled" => {
+            let (id, enabled) = if request == "crew_routine_approve" {
+                let asked: ApprovePayload = parse(payload)?;
+                (asked.routine_id, asked.enabled)
+            } else {
+                let asked: EnablePayload = parse(payload)?;
+                (asked.routine_id, asked.enabled)
+            };
+            if !enabled {
+                return Ok(());
+            }
+            let routine = service.routine(&AutomationId::from(id))?;
+            let Trigger::Event { event } = routine.trigger.clone() else {
+                return Ok(());
+            };
+            let Some(member) = Scope::member(&routine.project_id) else {
+                return Ok(());
+            };
+            (member, event, Some(routine).filter(Automation::armed))
+        }
+        _ => return Ok(()),
+    };
+    let EventTrigger::AppItems(source) = event;
+    let same = watching.is_some_and(|routine| {
+        routine
+            .event()
+            .is_some_and(|before| before.same_source(&source))
+    });
+    if !same {
+        service.check_app(&member, &source).await?;
+    }
+    Ok(())
 }
 
 fn answer(
@@ -266,8 +337,9 @@ fn answer(
             routine(service.routine_seen(&AutomationId::from(asked.routine_id)))
         }
         "crew_routine_run_now" => {
-            let asked: RoutinePayload = parse(payload)?;
-            let run = service.run_routine_now(&AutomationId::from(asked.routine_id))?;
+            let asked: RunNowPayload = parse(payload)?;
+            let run =
+                service.run_routine_now(&AutomationId::from(asked.routine_id), asked.revision)?;
             Ok(json!({ "run": run }))
         }
         "crew_routine_cancel_run" => {
