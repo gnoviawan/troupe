@@ -23,7 +23,7 @@ describe('gen-docs-table', () => {
       '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
     )
     expect(rows).toContain(
-      '| `chat_opened` | Usage stats | Each time you open a chat, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |'
+      '| `chat_opened` | Usage stats | Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |'
     )
     expect(rows).toContain(
       '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'

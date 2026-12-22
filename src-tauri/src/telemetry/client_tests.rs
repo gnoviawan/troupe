@@ -134,6 +134,23 @@ fn a_panic_needs_its_age_and_one_older_than_a_week_is_dropped() {
 }
 
 #[test]
+fn a_report_from_a_clock_that_was_set_back_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = granted_for(dir.path(), Duration::hours(1));
+    let aged = |age| Occurrence::parse(Some(&Uuid::new_v4().to_string()), Some(age), Utc::now());
+    let uncaught = FrontendError {
+        client: Some(ClientKind::RuneWeb),
+        source: Some("window.onerror"),
+        message: "boom",
+        ..FrontendError::default()
+    };
+
+    assert!(!telemetry.record_frontend(&rune_panic(), aged(-3_600_000.0)));
+    assert!(!telemetry.record_frontend(&uncaught, aged(-3_600_000.0)));
+    assert!(telemetry.record_frontend(&rune_panic(), aged(-20.0)));
+}
+
+#[test]
 fn an_occurrence_needs_a_uuid_and_an_age_in_range() {
     let now = Utc::now();
     let id = "8f3b2a1c-0d9e-4f7a-8b5c-4d3e2f1a0b9c";

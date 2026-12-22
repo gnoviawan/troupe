@@ -24,7 +24,8 @@ const HEADERS = { Authorization: 'Bearer session-1' }
 const TAKEN: Answer = { status: 200, body: { success: true } }
 const LOCATION = 'apps/rune/crates/app/src/chat.rs:211:9'
 
-function openPage(stored = new Map<string, string>()) {
+function openPage(kept: Map<string, string> | null = new Map()) {
+  const stored = kept ?? new Map<string, string>()
   const page = new EventTarget() as EventTarget & {
     troupeErrorReporter: { target: (base: string, headers: unknown) => void }
   }
@@ -36,7 +37,10 @@ function openPage(stored = new Map<string, string>()) {
     global: page,
     storage: () => ({
       getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
+      setItem: (key: string, value: string) => {
+        if (!kept) throw new Error('storage is blocked')
+        stored.set(key, value)
+      },
       removeItem: (key: string) => stored.delete(key)
     }),
     send: (url: string, headers: Record<string, string>, report: Record<string, unknown>) => {
@@ -195,6 +199,83 @@ describe('Rune web error reporter', () => {
     expect(page.sent.map(({ report }) => report.message)).toEqual(
       Array.from({ length: 10 }, (_, i) => `boom ${i}`)
     )
+  })
+
+  test('a crash is reported however many errors came before it', async () => {
+    const page = openPage()
+    page.target('https://host.example')
+    for (let i = 0; i < 10; i += 1) page.error(`boom ${i}`)
+    page.panic('index out of bounds')
+    await page.settle()
+
+    expect(page.sent.at(-1)?.report).toMatchObject({
+      source: 'rune.panic',
+      message: 'index out of bounds'
+    })
+  })
+
+  test('errors never push a stored crash out', async () => {
+    const crashed = openPage()
+    crashed.panic('boom')
+    const other = openPage(crashed.stored)
+    for (let i = 0; i < 10; i += 1) other.error(`error ${i}`)
+    other.target('https://host.example')
+    await other.settle()
+
+    expect(other.sent).toHaveLength(5)
+    expect(other.sent[0].report.message).toBe('boom')
+  })
+
+  test('a report whose clock was set back is dropped', async () => {
+    const page = openPage()
+    page.panic('boom')
+    page.clock.now -= 60 * 60 * 1000
+    page.target('https://host.example')
+    await page.settle()
+
+    expect(page.sent).toEqual([])
+    expect(page.stored.size).toBe(0)
+  })
+
+  test('two offline tabs keep each other’s reports', async () => {
+    const first = openPage()
+    const second = openPage(first.stored)
+    first.panic('crash in the first tab')
+    second.error('error in the second tab')
+
+    const next = openPage(first.stored)
+    next.target('https://host.example')
+    await next.settle()
+
+    expect(next.sent.map(({ report }) => report.message)).toEqual([
+      'crash in the first tab',
+      'error in the second tab'
+    ])
+    expect(next.stored.size).toBe(0)
+  })
+
+  test('a malformed stored entry does not stop the others', async () => {
+    const page = openPage()
+    page.panic('boom')
+    const [report] = JSON.parse(page.stored.get('troupe.rune.unsentErrors') ?? '[]')
+    page.stored.set('troupe.rune.unsentErrors', JSON.stringify([null, 7, {}, report]))
+    const next = openPage(page.stored)
+    next.target('https://host.example')
+    await next.settle()
+
+    expect(next.sent.map(({ report }) => report.message)).toEqual(['boom'])
+    expect(next.stored.size).toBe(0)
+  })
+
+  test('a page without storage still sends its reports once', async () => {
+    const page = openPage(null)
+    page.error('boom')
+    page.target('https://host.example')
+    await page.settle()
+    page.target('https://host.example')
+    await page.settle()
+
+    expect(page.sent).toHaveLength(1)
   })
 
   test('frames are read from script and WebAssembly stacks', () => {

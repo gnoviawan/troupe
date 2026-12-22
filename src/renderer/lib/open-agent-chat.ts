@@ -75,6 +75,18 @@ export function openAgentChatInOwnProject(
   source: string,
   placement?: AgentChatPlacement
 ): OpenAgentChatOutcome {
+  const at = performance.now()
+  const outcome = showAgentChatInOwnProject(sessionId, source, placement)
+  if (outcome !== 'rejected') chatOpenAsked(sessionId, at)
+  return outcome
+}
+
+/** {@link openAgentChatInOwnProject} for a chat that comes back without a press of the user. */
+export function showAgentChatInOwnProject(
+  sessionId: string,
+  source: string,
+  placement?: AgentChatPlacement
+): OpenAgentChatOutcome {
   // The SSH workspace owns the main area while open; it is left only on the
   // paths that actually open the chat below — a rejected placement must not
   // dismiss it.
@@ -91,7 +103,6 @@ export function openAgentChatInOwnProject(
       })
       return 'rejected'
     }
-    chatOpenAsked(sessionId)
     leaveSshWorkspaceIfOpen()
     showNoProjectChat(sessionId, noProject, source)
     return 'opened'
@@ -100,7 +111,6 @@ export function openAgentChatInOwnProject(
   const owner = sessionProjectId(acp, sessionId)
   const activeProjectId = useProjectStore.getState().activeProjectId
   if (!owner || owner === activeProjectId) {
-    chatOpenAsked(sessionId)
     leaveSshWorkspaceIfOpen()
     if (placement) openAgentChatAtPlacement(sessionId, placement)
     else useWorkspaceStore.getState().addAgentChatTab(sessionId)
@@ -114,7 +124,6 @@ export function openAgentChatInOwnProject(
     })
     return 'rejected'
   }
-  chatOpenAsked(sessionId)
   leaveSshWorkspaceIfOpen()
   const lifetime = useAgentChatLifetimeStore.getState()
   lifetime.retainProjectChats(owner, [sessionId])

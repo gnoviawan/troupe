@@ -498,6 +498,7 @@ fn rust_frames(backtrace: &str, image: Option<&DebugImage>, roots: &Roots) -> Ve
         .map_or(0, |index| index + 1);
     raw[start..]
         .iter()
+        .take(MAX_FRAMES)
         .map(|frame| rust_frame(frame, image, roots))
         .collect()
 }

@@ -30,10 +30,20 @@ pub struct Occurrence {
     pub at: DateTime<Utc>,
 }
 
+/// The step back of a client's clock that still reads as "now".
+const MAX_CLOCK_STEP_MS: f64 = 1_000.0;
+
 impl Occurrence {
+    /// A clearly negative age gives a time ahead of `now`, which
+    /// [`Self::may_be_sent`] refuses: the client's clock was set back, so
+    /// nobody knows whether the report is older than the user's choice.
     pub fn parse(id: Option<&str>, age_ms: Option<f64>, now: DateTime<Utc>) -> Option<Self> {
         let id = Uuid::parse_str(id?).ok()?;
-        let age = Duration::try_milliseconds(age_ms?.max(0.0) as i64)?;
+        let age_ms = match age_ms? {
+            step if (-MAX_CLOCK_STEP_MS..0.0).contains(&step) => 0.0,
+            age => age,
+        };
+        let age = Duration::try_milliseconds(age_ms as i64)?;
         let at = now.checked_sub_signed(age)?;
         Some(Self { id, at })
     }

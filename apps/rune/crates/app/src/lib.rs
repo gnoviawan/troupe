@@ -1090,6 +1090,9 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&cleaned_hash);
+        if let Some(load) = chat_route::load_type() {
+            state.chat_route_linked(&load);
+        }
         state.push_start(&launch.search);
     }
     state.whats_new_start();

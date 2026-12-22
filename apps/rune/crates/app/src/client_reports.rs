@@ -13,6 +13,7 @@ use crate::State;
 use crate::bug_report::CRASH_KEY;
 use crate::host::Fetch;
 use crate::ids::now_ms;
+use crate::push_storage::KeyValueStore;
 
 const CLIENT: &str = if cfg!(target_arch = "wasm32") { "rune-web" } else { "rune-desktop" };
 
@@ -27,6 +28,8 @@ pub(crate) const RETRY_SECS: f64 = 60.0;
 const MAX_UNSENT: usize = 5;
 /// The host drops an older one.
 const MAX_CRASH_AGE_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+/// A clock set back by more says nothing about when the crash happened.
+const MAX_CLOCK_STEP_MS: f64 = 1_000.0;
 /// Room for far more frames than the host keeps.
 const MAX_STACK_BYTES: usize = 24 * 1024;
 const MAX_MESSAGE_BYTES: usize = 2 * 1024;
@@ -51,6 +54,11 @@ pub struct ChatOpens {
 impl ChatOpens {
     fn ask(&self, session_id: &str, now_ms: f64) {
         *self.asked.borrow_mut() = Some((session_id.to_owned(), now_ms));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_waiting_for(&self, session_id: &str) -> bool {
+        self.asked.borrow().as_ref().is_some_and(|(asked, _)| asked == session_id)
     }
 
     /// The view build drew the chat's messages. Called for every build, so the usual case is one
@@ -145,9 +153,15 @@ fn may_be_taken_later(error: &HttpError) -> bool {
     }
 }
 
+/// The crashes in the store, without an entry that does not read as one.
+fn stored_crashes(store: &dyn KeyValueStore) -> Vec<Crash> {
+    let kept = store.get_item(UNSENT_CRASHES_KEY).and_then(|kept| serde_json::from_str::<Vec<Value>>(&kept).ok());
+    kept.unwrap_or_default().into_iter().filter_map(|crash| serde_json::from_value(crash).ok()).collect()
+}
+
 impl State {
-    /// The user opens a chat from a list, a link or a notification. One that is on screen has
-    /// nothing to open.
+    /// The user presses to open a chat: in a list, on a link or on a notification. One that is
+    /// on screen has nothing to open.
     pub(crate) fn chat_open_asked(&mut self, session_id: &str) {
         let chat = &self.session.chat;
         if chat.drawn.borrow().iter().any(|drawn| drawn == session_id) {
@@ -167,17 +181,24 @@ impl State {
         }
     }
 
-    fn unsent_crashes(&mut self) -> &mut Vec<Crash> {
-        let store = &self.push.store;
-        self.client_reports.unsent.get_or_insert_with(|| {
-            let kept = store.get_item(UNSENT_CRASHES_KEY);
-            kept.and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
-        })
+    fn unsent_crashes(&mut self) -> &[Crash] {
+        let store = self.push.store.as_ref();
+        self.client_reports.unsent.get_or_insert_with(|| stored_crashes(store))
     }
 
-    fn keep_crashes(&mut self) {
-        let unsent = self.unsent_crashes();
-        let kept = if unsent.is_empty() { None } else { serde_json::to_string(unsent).ok() };
+    /// Changes the stored crashes. Every parked computer and every open app shares them, so the
+    /// change starts from what the store holds now. The host takes a report ID once, so a crash
+    /// that another one sent meanwhile may go again.
+    fn change_crashes(&mut self, change: impl FnOnce(&mut Vec<Crash>)) {
+        let mut unsent = stored_crashes(self.push.store.as_ref());
+        for crash in self.client_reports.unsent.take().unwrap_or_default() {
+            if !unsent.iter().any(|kept| kept.id == crash.id) {
+                unsent.push(crash);
+            }
+        }
+        change(&mut unsent);
+        let kept = if unsent.is_empty() { None } else { serde_json::to_string(&unsent).ok() };
+        self.client_reports.unsent = Some(unsent);
         let written = match kept {
             Some(kept) => self.push.store.set_item(UNSENT_CRASHES_KEY, &kept),
             None => self.push.store.remove_item(UNSENT_CRASHES_KEY),
@@ -194,12 +215,12 @@ impl State {
             log::warn!("[client-reports] the crash file is not in the expected form; not reported");
             return;
         };
-        let unsent = self.unsent_crashes();
-        unsent.push(crash);
-        let over = unsent.len().saturating_sub(MAX_UNSENT);
-        unsent.drain(..over);
+        self.change_crashes(|unsent| {
+            unsent.push(crash);
+            let over = unsent.len().saturating_sub(MAX_UNSENT);
+            unsent.drain(..over);
+        });
         self.client_reports.next_try = 0.0;
-        self.keep_crashes();
     }
 
     fn send_next_crash(&mut self, now: f64) -> Option<f64> {
@@ -212,11 +233,9 @@ impl State {
             return Some(self.client_reports.next_try);
         }
         let now_ms = now_ms();
-        let unsent = self.unsent_crashes();
-        let before = unsent.len();
-        unsent.retain(|crash| now_ms - crash.at_ms <= MAX_CRASH_AGE_MS);
-        if unsent.len() < before {
-            self.keep_crashes();
+        let datable = |crash: &Crash| (-MAX_CLOCK_STEP_MS..=MAX_CRASH_AGE_MS).contains(&(now_ms - crash.at_ms));
+        if !self.unsent_crashes().iter().all(datable) {
+            self.change_crashes(|unsent| unsent.retain(datable));
         }
         let host = self.host_switcher.active_host_id.clone();
         let crash = self.unsent_crashes().iter().find(|crash| crash.host == host)?;
@@ -271,8 +290,7 @@ impl State {
                         return;
                     }
                 }
-                self.unsent_crashes().retain(|crash| crash.id != id);
-                self.keep_crashes();
+                self.change_crashes(|unsent| unsent.retain(|crash| crash.id != id));
                 self.client_reports.next_try = 0.0;
             }
         }
