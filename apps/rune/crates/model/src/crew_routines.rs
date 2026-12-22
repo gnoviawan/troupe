@@ -113,12 +113,13 @@ impl CrewRoutine {
         self.when.get("kind").and_then(Value::as_str) == Some("app_items")
     }
 
-    /// A one-time routine whose moment is gone. It stays enabled on the host, but it never
-    /// runs again until a person picks a new time.
+    /// A one-time routine whose moment is gone. The host turned it off when that came, and it
+    /// never runs again until a person picks a new time. One paused before its moment is not.
     #[must_use]
-    pub fn spent(&self) -> bool {
+    pub fn spent(&self, now: i64) -> bool {
         let once = self.when.get("kind").and_then(Value::as_str) == Some("at");
-        once && self.enabled && !self.proposed && !self.armed
+        let gone = self.when.get("at").and_then(Value::as_i64).is_some_and(|at| at <= now);
+        once && gone && !self.proposed && !self.armed
     }
 
     /// When it runs: plain words where the schedule has them, else the host's label.

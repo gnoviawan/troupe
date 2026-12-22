@@ -27,9 +27,10 @@ fn routine(id: &str) -> Value {
     })
 }
 
-/// A one-time routine whose moment has passed.
+/// A one-time routine whose moment has passed: the host turned it off when that came.
 fn past(mut routine: Value) -> Value {
     routine["when"] = json!({"kind": "at", "at": 1});
+    routine["enabled"] = json!(false);
     routine["armed"] = json!(false);
     routine
 }
@@ -204,6 +205,60 @@ fn a_failed_one_time_routine_says_why_and_looking_at_it_clears_the_mark() {
     let said = "Mia was busy when it was due. It won't run again until you pick a new time.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
     assert!(present(&rt, "crew-routine-panel-new-time"));
+    let says = |words: &str| rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)));
+    assert!(says("· Failed") && !says("· Paused"), "the row says how it went");
+}
+
+#[test]
+fn a_new_time_for_a_routine_the_host_turned_off_turns_it_on() {
+    let mut s = with(&[past(routine("a"))]);
+    assert!(s.pick_new_time("a"));
+    // A frame about the same routine does not turn the button back into Save.
+    frame(&mut s, &[past(routine("a"))]);
+    assert!(dialog(&s).turns_on && dialog(&s).off());
+    let soon = crate::ids::now_ms() as i64 + 3_600_000;
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").when.at = soon;
+    s.submit_routine(Then::Close);
+    let payload = &calls(&s, "crew_routine_save")[0].1;
+    assert_eq!((&payload["when"]["at"], &payload["enabled"]), (&json!(soon), &json!(true)));
+}
+
+#[test]
+fn saving_a_routine_the_host_turned_off_leaves_it_off_and_says_so() {
+    let mut s = with(&[past(routine("a"))]);
+    s.edit_routine("a");
+    let soon = crate::ids::now_ms() as i64 + 3_600_000;
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").when.at = soon;
+    s.submit_routine(Then::Close);
+    let payload = &calls(&s, "crew_routine_save")[0].1;
+    assert_eq!(payload["when"]["at"], soon);
+    assert!(payload.get("enabled").is_none(), "only Save was pressed");
+    let rt = runtime_with(s, DESKTOP);
+    let said = "This routine is off. Saving doesn't turn it on.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
+}
+
+#[test]
+fn an_edited_proposal_that_was_tried_reads_as_off_until_it_is_turned_on() {
+    let mut s = with(&[proposal("p")]);
+    s.open_routine("p");
+    assert!(!dialog(&s).off(), "a proposal says it is one");
+    set_message(&mut s, "Sort the inbox, then stop.");
+    s.submit_routine(Then::Try);
+    assert!(calls(&s, "crew_routine_save")[0].1.get("enabled").is_none());
+    let mut saved = routine("p");
+    saved["revision"] = json!(5);
+    saved["message"] = json!("Sort the inbox, then stop.");
+    saved["enabled"] = json!(false);
+    saved["armed"] = json!(false);
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": saved })));
+    answer(&mut s, "crew_routine_run_now", Ok(json!({"run": {}})));
+    s.submit_routine(Then::Close);
+    let approve = calls(&s, "crew_routine_approve").pop().expect("an approval").1;
+    assert_eq!(approve, json!({"routineId": "p", "revision": 5, "enabled": true}));
+    let rt = runtime_with(s, DESKTOP);
+    let said = "This routine is off until you turn it on.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
 }
 
 #[test]
@@ -663,7 +718,7 @@ fn a_replaced_link_keeps_the_dialog_and_watches_again() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 15] = [
+    let scenes: [(fn(&mut State), &str); 16] = [
         (crew::routines_scene, "crew-routines-card"),
         (crew::routines_empty_scene, "crew-routines-empty"),
         (crew::routines_proposal_scene, "crew-routine-look-friday"),
@@ -673,6 +728,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::dialog_late_scene, "crew-routine-when-picker"),
         (crew::dialog_custom_scene, "crew-routine-next"),
         (crew::dialog_changed_scene, "crew-routine-name-row"),
+        (crew::dialog_off_scene, "crew-routine-off"),
         (crew::routines_paused_scene, "crew-routine-paused-note"),
         (crew::today_all_scene, "crew-today-done-d0"),
         (crew::panel_scene, "crew-routine-panel-stop"),

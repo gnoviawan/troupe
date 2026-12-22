@@ -148,7 +148,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
                 .wrap(),
         );
     // Its only moment is gone: say why nothing came of it, and offer the way to run it again.
-    let out = if routine.spent() && last_failed {
+    let out = if routine.spent(crate::ids::now_ms() as i64) && last_failed {
         let why = last_failure(s, m, routine).unwrap_or_else(|| "It failed".to_owned());
         let again = routine.id.clone();
         out.child(
@@ -211,8 +211,9 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
 
 fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, menus: &mut Vec<El>) -> El {
     let id = routine.id.clone();
-    // A one-time routine whose moment is gone cannot be saved as it is: "Pick a new time" can.
-    let locked = s.routines_locked() || routine.spent() || s.crew_ui.routines.setting(&id);
+    // The host refuses to save a one-time routine that is on once its moment is gone.
+    let refused = routine.enabled && routine.spent(crate::ids::now_ms() as i64);
+    let locked = s.routines_locked() || refused || s.crew_ui.routines.setting(&id);
     choices(
         s,
         t,

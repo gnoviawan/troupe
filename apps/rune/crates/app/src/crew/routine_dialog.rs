@@ -147,6 +147,21 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
         },
     );
     out.push(card(t, "crew-routine-card", vec![who, name_row(t, draft, locked, touch), when_row(s, t, draft, locked, touch, menus), what_row(t, draft, locked, touch), then, missed]));
+    if draft.off() {
+        let words = if draft.turns_on {
+            "This routine is off until you turn it on."
+        } else {
+            "This routine is off. Saving doesn't turn it on."
+        };
+        out.push(
+            text(words)
+                .key("crew-routine-off")
+                .role("status")
+                .font(sans(size, 400.0, 20.0))
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
     if let Some((Field::Form, why)) = &draft.error {
         out.push(error(t, why, touch).key("crew-routine-error"));
     } else if draft.tried {
@@ -239,7 +254,8 @@ fn next_words(draft: &Draft) -> Option<String> {
         return Some("No runs in the next 7 days".to_owned());
     }
     let slots: Vec<String> = slots.into_iter().map(|at| local_time::slot(at, now)).collect();
-    Some(format!("Next: {}", slots.join(", then ")))
+    let lead = if draft.off() { "Once it's on" } else { "Next" };
+    Some(format!("{lead}: {}", slots.join(", then ")))
 }
 
 /// The routine's name, which the member reads with every run. A long one is spelled out under

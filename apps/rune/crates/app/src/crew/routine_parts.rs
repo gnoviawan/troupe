@@ -189,7 +189,8 @@ pub(super) fn routine_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine)
 /// The phone's short list says when a routine runs, and what went wrong if something did.
 pub(super) fn short_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> String {
     let failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
-    if routine.enabled && failed { routine_line(s, m, routine) } else { when_words(routine) }
+    let paused = !routine.enabled && !routine.spent(crate::ids::now_ms() as i64);
+    if failed && !paused { routine_line(s, m, routine) } else { when_words(routine) }
 }
 
 /// Why the last run failed, once its runs have been read.
@@ -212,7 +213,9 @@ fn last_words(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<St
     if running {
         return Some("running now".to_owned());
     }
-    if !routine.enabled {
+    // A one-time routine is off once its moment came: how that went says more than "Paused".
+    let over = routine.spent(now) && routine.last_run.is_some();
+    if !routine.enabled && !over {
         return Some("Paused".to_owned());
     }
     let last = routine.last_run.as_ref()?;

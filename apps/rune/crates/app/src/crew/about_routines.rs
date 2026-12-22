@@ -140,7 +140,7 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
     };
     let ink = if routine.proposed {
         c.warning
-    } else if routine.enabled && routine.unseen_failures > 0 {
+    } else if routine.unseen_failures > 0 && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
         c.destructive
     } else {
         c.muted_foreground

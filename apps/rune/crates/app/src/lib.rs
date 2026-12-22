@@ -1457,6 +1457,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-routine-late", crew::dialog_late_scene),
             ("crew-routine-custom", crew::dialog_custom_scene),
             ("crew-routine-changed", crew::dialog_changed_scene),
+            ("crew-routine-off", crew::dialog_off_scene),
             ("crew-routine-panel", crew::panel_scene),
             ("crew-routine-once-failed", crew::once_failed_scene),
             ("crew-about-routines", crew::about_phone_scene),

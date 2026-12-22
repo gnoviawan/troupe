@@ -182,7 +182,9 @@ impl Draft {
     fn stand(&mut self, routine: &CrewRoutine) {
         self.enabled = routine.enabled;
         self.proposed = routine.proposed;
-        if routine.proposed || routine.spent() {
+        // A one-time routine the host turned off when its moment came stays off when saved:
+        // only "Pick a new time" sets out to turn it on again.
+        if routine.proposed || (routine.enabled && routine.spent(self.since)) {
             self.turns_on = true;
         } else if routine.enabled {
             self.turns_on = false;
@@ -332,6 +334,11 @@ impl Draft {
             out.dates = when::parse_dates(&self.dates.text).ok_or("Enter at least one date, like 1, 15.")?;
         }
         Ok(out)
+    }
+
+    /// Approved, and off at the host: nothing starts it, whatever its schedule says.
+    pub fn off(&self) -> bool {
+        self.routine.is_some() && !self.proposed && !self.enabled
     }
 
     /// Nothing differs from what the host has.

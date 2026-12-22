@@ -147,9 +147,9 @@ impl RoutinesUi {
     }
 
     /// The switch as the user left it, before the host has answered. A one-time routine whose
-    /// moment is gone reads as off: nothing will start it.
+    /// moment is gone reads as off whatever the host says: nothing will start it.
     pub fn switch_on(&self, routine: &CrewRoutine) -> bool {
-        self.switching.get(&routine.id).copied().unwrap_or(routine.enabled && !routine.spent())
+        self.switching.get(&routine.id).copied().unwrap_or(routine.enabled && !routine.spent(now_ms() as i64))
     }
 
     pub fn switching(&self, id: &str) -> bool {

@@ -122,17 +122,19 @@ fn a_one_time_routine_says_why_it_missed_its_only_moment() {
 }
 
 #[test]
-fn only_a_one_time_routine_with_no_slot_ahead_is_spent() {
+fn only_a_one_time_routine_whose_moment_is_gone_is_spent() {
     let of = |change: &dyn Fn(&mut Value)| {
         let mut out = routine("a", "mia");
         out["when"] = json!({"kind": "at", "at": 5});
+        out["enabled"] = json!(false);
         out["armed"] = json!(false);
         change(&mut out);
-        serde_json::from_value::<CrewRoutine>(out).expect("a routine").spent()
+        serde_json::from_value::<CrewRoutine>(out).expect("a routine").spent(6)
     };
-    assert!(of(&|_| {}));
+    assert!(of(&|_| {}), "the host turned it off");
+    assert!(of(&|r| r["enabled"] = json!(true)));
+    assert!(!of(&|r| r["when"]["at"] = json!(7)), "paused before its moment");
     assert!(!of(&|r| r["armed"] = json!(true)), "its moment is ahead");
-    assert!(!of(&|r| r["enabled"] = json!(false)), "it is off");
     assert!(!of(&|r| r["proposed"] = json!(true)), "nobody approved it");
     assert!(!of(&|r| r["when"] = json!({"kind": "every", "every_ms": 60_000, "anchor_ms": 0})));
 }

@@ -125,11 +125,12 @@ fn propose(routine: &mut Value) {
     routine.as_object_mut().expect("a routine").remove("approvedRevision");
 }
 
-/// A one-time routine whose moment, yesterday at 09:00, has passed.
+/// A one-time routine whose moment, yesterday at 09:00, has passed: the host turned it off.
 fn once(id: &str, name: &str) -> Value {
     let mut out = routine(id, "mia", name, "0 9 * * *", 0);
     out["when"] = json!({"kind": "at", "at": today(-DAY + 9 * HOUR)});
     out["message"] = json!("Tell every regular that the shop closes early on Friday.");
+    out["enabled"] = json!(false);
     out["armed"] = json!(false);
     out["upcoming"] = json!([]);
     out
@@ -152,6 +153,13 @@ pub fn once_failed_scene(s: &mut State) {
     s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &runs);
     s.crew_ui.routines.fill(RunsOf::Routine("notice".into()), &runs);
     s.crew_ui.routines.panel = Some("notice".into());
+}
+
+/// The same routine opened with Edit: Save leaves it off, and the dialog says so.
+pub fn dialog_off_scene(s: &mut State) {
+    once_failed_scene(s);
+    s.crew_ui.routines.panel = None;
+    s.edit_routine("notice");
 }
 
 /// A proposal approved after its only moment: the host refused, and the dialog asks for a new
