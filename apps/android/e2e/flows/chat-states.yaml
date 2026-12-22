@@ -33,6 +33,14 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: "(?s).*Summary of the change.*"
     direction: UP
+# "Start of this chat" floats 28dp below the list top over whatever row is there (the web
+# client's OlderHistoryBanner, top-7 z-20). Scroll a little further so the heading sits clear of
+# it, and let the fling settle before the screenshot.
+- swipe:
+    start: 50%, 40%
+    end: 50%, 65%
+- waitForAnimationToEnd
+- assertVisible: "(?s).*Summary of the change.*"
 - takeScreenshot: states-markdown
 - scrollUntilVisible:
     element: "(?s).*session-refresh-retry-behaviour\\.md#retry-once.*"
