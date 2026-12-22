@@ -68,12 +68,12 @@ fun ChatTranscriptScreen(
     composer: @Composable () -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
-    var sheetRow by remember { mutableStateOf<TranscriptRow?>(null) }
+    var menuTarget by remember { mutableStateOf<MenuTarget?>(null) }
     var selectingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingLink by remember { mutableStateOf<String?>(null) }
     var fullscreenTable by remember { mutableStateOf<MdTable?>(null) }
 
-    BackHandler(enabled = selectingKey != null && sheetRow == null && fullscreenTable == null && pendingLink == null) {
+    BackHandler(enabled = selectingKey != null && menuTarget == null && fullscreenTable == null && pendingLink == null) {
         selectingKey = null
     }
 
@@ -86,11 +86,13 @@ fun ChatTranscriptScreen(
             onFullscreenTable = { fullscreenTable = it },
         )
     }
+    val positions = remember { MessagePositions() }
     val callbacks = remember(onEvent) {
         MessageCallbacks(
             onEvent = onEvent,
-            openSheet = { sheetRow = it },
+            openSheet = { menuTarget = MenuTarget(it, positions[it.key]) },
             exitSelect = { selectingKey = null },
+            positions = positions,
         )
     }
 
@@ -134,11 +136,10 @@ fun ChatTranscriptScreen(
             }
 
             MessageActionsSheet(
-                row = sheetRow,
+                target = menuTarget,
                 notesEnabled = state.notesEnabled,
                 editEnabled = state.editEnabled,
-                agent = state.agent,
-                onDismiss = { sheetRow = null },
+                onDismiss = { menuTarget = null },
                 onSelectText = { selectingKey = it.key },
                 onEvent = onEvent,
             )

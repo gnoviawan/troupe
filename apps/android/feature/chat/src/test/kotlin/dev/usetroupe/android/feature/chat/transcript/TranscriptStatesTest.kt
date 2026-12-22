@@ -86,7 +86,7 @@ class TranscriptStatesTest {
         composeRule.onNodeWithText("waits for the redirect", substring = true).performTouchInput { longClick() }
         composeRule.onNodeWithText("Copy as Markdown").assertIsDisplayed()
         composeRule.onNodeWithText("Share").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry from here").assertIsDisplayed()
         composeRule.onNodeWithText("Share").performClick()
         assertEquals(TranscriptEvent.Share(plainTextOf(TranscriptFakes.LoginTestReply.rows[1])), events.last())
 
@@ -97,21 +97,21 @@ class TranscriptStatesTest {
         set(viewOnly)
         composeRule.onNodeWithText("waits for the redirect", substring = true).performTouchInput { longClick() }
         composeRule.onNodeWithText("Share").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").assertDoesNotExist()
+        composeRule.onNodeWithText("Retry from here").assertDoesNotExist()
     }
 
     @Test
     fun longPressOnAPromptOffersEditOnlyWhenEditable() {
         val set = show(TranscriptFakes.LoginTestReply)
         composeRule.onNodeWithText("fails one run in five", substring = true).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Edit").assertIsDisplayed()
+        composeRule.onNodeWithText("Edit and resend").assertIsDisplayed()
         composeRule.onNodeWithText("Copy as Markdown").assertDoesNotExist()
-        composeRule.onNodeWithText("Edit").performClick()
+        composeRule.onNodeWithText("Edit and resend").performClick()
         assertEquals(TranscriptEvent.Edit("t1", TranscriptFakes.LoginTestReply.rows[0].let { (it as TranscriptRow.User).editText }), events.last())
 
         set(TranscriptFakes.LoginTestReply.copy(editEnabled = false))
         composeRule.onNodeWithText("fails one run in five", substring = true).performTouchInput { longClick() }
-        composeRule.onNodeWithText("Edit").assertDoesNotExist()
+        composeRule.onNodeWithText("Edit and resend").assertDoesNotExist()
     }
 
     private companion object {

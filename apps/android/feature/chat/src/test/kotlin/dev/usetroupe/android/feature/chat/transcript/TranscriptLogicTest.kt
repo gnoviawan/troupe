@@ -199,14 +199,19 @@ class TranscriptLogicTest {
         val user = TranscriptRow.User("u", "u", "hi")
         val reply = TranscriptRow.Assistant("a", "a", "done", retryOffered = true)
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes, SheetAction.Edit),
+            listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes),
             sheetActions(user, notesEnabled = true),
         )
-        assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.Edit), sheetActions(user, notesEnabled = false))
+        assertEquals(listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share), sheetActions(user, notesEnabled = false))
         // A subagent's prompt has no composer to go back to: no Edit.
         assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share), sheetActions(user, notesEnabled = false, editEnabled = false))
+        // The chat's last prompt can be sent again from its own menu.
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes, SheetAction.Retry),
+            listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.Retry, SheetAction.SelectText, SheetAction.Share),
+            sheetActions(user.copy(retryOffered = true), notesEnabled = false),
+        )
+        assertEquals(
+            listOf(SheetAction.Copy, SheetAction.Retry, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes),
             sheetActions(reply, notesEnabled = true),
         )
         assertEquals("done", copyTextOf(reply))

@@ -90,6 +90,9 @@ internal val ChatGutter = 16.dp
 /** The thinking row's list key; never a row key (row keys come from the transcript). */
 internal const val THINKING_ROW_KEY = "transcript:thinking"
 
+/** The Edit and resend notice's list key. */
+internal const val EDITING_ROW_KEY = "transcript:editing"
+
 /** The reader's place relative to the live edge. Plain state, owned by the list. */
 @Stable
 internal class FollowState(rowCount: Int) {
@@ -220,6 +223,9 @@ internal fun TranscriptList(
             items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
             state.thinking?.let { thinking ->
                 item(key = THINKING_ROW_KEY, contentType = THINKING_ROW_KEY) { ThinkingRow(thinking, state.agent) }
+            }
+            if (state.editing) {
+                item(key = EDITING_ROW_KEY, contentType = EDITING_ROW_KEY) { EditingNotice(Modifier.padding(top = 8.dp)) }
             }
         }
         EdgeFade(Modifier.align(Alignment.TopCenter), top = true, color = colors.terminalBg)

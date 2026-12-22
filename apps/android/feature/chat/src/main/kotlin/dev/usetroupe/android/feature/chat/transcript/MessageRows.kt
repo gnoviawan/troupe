@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -29,6 +30,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.StreamingCaret
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
@@ -54,7 +59,20 @@ internal class MessageCallbacks(
     val onEvent: (TranscriptEvent) -> Unit,
     val openSheet: (TranscriptRow) -> Unit,
     val exitSelect: () -> Unit,
+    /** Where each message last laid out, so the long-press menu can open beside it. */
+    val positions: MessagePositions = MessagePositions(),
 )
+
+/** Message bounds in window coordinates by row key. Plain memory: only the menu reads it, on open. */
+internal class MessagePositions {
+    private val bounds = HashMap<String, Rect>()
+
+    operator fun get(key: String): Rect? = bounds[key]
+
+    operator fun set(key: String, rect: Rect) {
+        bounds[key] = rect
+    }
+}
 
 /**
  * The user bubble (`ChatMessage.tsx:450-547`): right-aligned, at most 85% of the column, `secondary`
@@ -83,19 +101,18 @@ internal fun UserMessage(
         },
     ) { revealed ->
         Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
-            Column(Modifier.fillMaxWidth(0.85f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth(0.84f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.from?.let { author ->
                     Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
                 }
                 SelectableText(selecting) {
                     Text(
                         row.text,
-                        style = TroupeTheme.typography.body.copy(lineHeight = 24.4.sp),
+                        style = TroupeTheme.typography.body.copy(lineHeight = 22.sp),
                         color = colors.foreground,
                         modifier = Modifier
-                            .clip(TroupeRadii16)
-                            .background(colors.secondary)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .bubbleSurface()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
                 if (!selecting) {
@@ -113,7 +130,19 @@ internal fun UserMessage(
     }
 }
 
-private val TroupeRadii16 = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+/** v2 `.ub`: 18dp corners with the tail corner (bottom end) at 6dp. */
+private val BubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp)
+
+/** The bubble's `secondary` fill with v2's card ring (`--s-card`). */
+@Composable
+private fun Modifier.bubbleSurface(): Modifier {
+    val colors = TroupeTheme.colors
+    return if (colors.isDark) {
+        background(colors.secondary, BubbleShape).border(dev.usetroupe.android.core.design.TroupeHairline.Thin, colors.border, BubbleShape)
+    } else {
+        troupeShadow(TroupeTheme.shadows.composer, BubbleShape, colors.secondary)
+    }
+}
 
 /**
  * The assistant reply (`ChatMessage.tsx:550-658`): full width, no bubble, the markdown body, the
@@ -231,6 +260,7 @@ private fun MessageFrame(
                     Modifier
                 },
             )
+            .onGloballyPositioned { callbacks.positions[row.key] = it.boundsInWindow() }
             .onFocusChanged { focused = it.hasFocus }
             .focusable()
             .semantics {
