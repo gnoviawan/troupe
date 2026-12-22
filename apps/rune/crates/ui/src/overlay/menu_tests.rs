@@ -101,3 +101,23 @@ fn a_submenu_too_wide_for_either_side_stays_in_the_window() {
     let tools = rect(&rt, "tools-menu");
     assert!(tools[0] >= 8.0 && tools[0] + tools[2] <= 408.0, "{tools:?}");
 }
+
+#[test]
+fn a_picked_rows_description_reads_on_its_fill() {
+    fn view(_: &S, _: &mut Cx<S>) -> El {
+        let mut layer = Vec::new();
+        let menu = Menu::new("mode")
+            .item(MenuItem::new("Default").description("Asks first").picked(true))
+            .item(MenuItem::new("Plan").description("Changes nothing").picked(false))
+            .open(true)
+            .build(theme::tokens("termul", false), &mut layer, el().key("opener").w(10.0).h(10.0));
+        root(col().padding(20.0).child(menu), layer)
+    }
+    let mut rt = Runtime::new(S, view, (400.0, 300.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let ink = |words: &str| rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words)).and_then(|e| e.text_color).expect("drawn");
+    let c = &theme::tokens("termul", false).colors;
+    let picked = c.popover.mix(c.foreground, super::menu::MENU_PICKED).luminance();
+    assert!((picked + 0.05) / (ink("Asks first").luminance() + 0.05) >= 4.5);
+    assert_eq!((ink("Asks first"), ink("Changes nothing")), (c.foreground, c.muted_foreground));
+}

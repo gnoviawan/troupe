@@ -395,6 +395,7 @@ impl MenuItem {
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
         let label = text(self.label).key("label").font(small(touch)).color(ink).shrink().truncate();
+        let detail_ink = if self.picked == Some(true) { c.foreground } else { c.muted_foreground };
         e = match self.description {
             Some(d) => e.description(d.clone()).child(
                 col()
@@ -402,7 +403,7 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(small(touch)).color(c.muted_foreground).wrap().a11y_hidden()),
+                    .child(text(d).key("description").font(small(touch)).color(detail_ink).wrap().a11y_hidden()),
             ),
             None => e.child(label),
         };
