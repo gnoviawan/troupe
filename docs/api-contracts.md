@@ -1140,13 +1140,26 @@ A signed full-control device whose approving is off keeps write access, but the 
 
 Such a device can still pair, approve and promote devices, but it cannot give them approving: the host stores approving explicitly off on a device it pairs or raises to full control. The host itself, or a device that may approve, can turn it on with `device_set_can_approve`. Raising a device that approves already to full control again changes nothing. Setting a device to view-only and back to full control from a device that may not approve does leave its approving off.
 
+The setting belongs to one device key, and the same person signing in to Troupe Connect from a new browser profile gets a new key. So while any Troupe Connect device on the host has approving explicitly off, a newly enrolled Troupe Connect device also starts with it explicitly off, whatever its access. A removed (revoked) device still counts until its record is deleted, or a device could remove itself and sign in again. A device that signs in with a key the host already knows keeps its own setting.
+
+The owner can always turn approving back on from the host computer, with no other device's help:
+
+```
+troupe-server devices list
+troupe-server devices can-approve <id> on|off [--state-dir <path>]
+```
+
+`devices list` shows the current state (`CAN APPROVE`, or `canApprove` with `--json`). The command uses the owner-only control path (`POST /server/devices/can-approve` with `{deviceId, canApprove}`, direct loopback plus the host-local proof, standalone server only). When no server is running, it edits the saved registry. It refuses a device that is unknown, removed, not approved yet, or a compatibility record. On a view-only device the setting is saved and takes effect with full control. To make new Troupe Connect sign-ins approve again, turn it on for every Troupe Connect device that has it off, or delete the removed ones.
+
 The host itself is never held back, including its own app on a signed connection that also proves the host-local credential. Legacy shared-token connections keep their write-only behavior.
 
 Not covered yet:
 
 - **Agent modes.** Such a device can still switch a chat, a crew member or a sub-agent profile to a mode that asks less (`set_mode`, `set_config_option`, `brain.mode`, a profile's `mode` or `configOptions`).
-- **A new Troupe Connect sign-in.** The setting belongs to one device key. The same person signing in again from a new browser profile gets a new device, whose approving follows its access.
-- **Host shell access.** Full control includes the terminal, file writes and custom agent launch commands, which can change the same settings on disk. Use view-only access to rule that out.
+- **Host shell access.** Full control includes the terminal, file writes and custom agent launch commands, which can change the same settings on disk or run the command above. Use view-only access to rule that out.
+- **A device paired with a code, then signed in to Troupe Connect.** Only devices that joined through Troupe Connect count for the rule above, so turning off a paired device does not affect a later sign-in with the owner's account.
+- **An older view-only Troupe Connect device.** If it was view-only because the host did not let devices make changes, a later sign-in can raise it to full control, and an unset setting then follows that access.
+- **The shared access token.** A device enrolled with it follows its access. Whoever holds the token can already use a legacy connection, which this setting does not cover.
 
 ### Crew approvals (B9)
 

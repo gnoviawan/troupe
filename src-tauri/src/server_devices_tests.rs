@@ -91,8 +91,8 @@ fn offline_list_text_output_for_fixture_registry_is_literal() {
     assert_eq!(err, "");
     assert_eq!(
         out,
-        "ID                                   NAME                     PLATFORM   ACCESS        APPROVAL   ORIGIN           REQUEST  REVOKED  LAST SEEN\n\
-         dev-one                              Alice phone              ios        view-only     pending    paired           pending  false    1700000002\n"
+        "ID                                   NAME                     PLATFORM   ACCESS        APPROVAL   ORIGIN           REQUEST  CAN APPROVE  REVOKED  LAST SEEN\n\
+         dev-one                              Alice phone              ios        view-only     pending    paired           pending  false        false    1700000002\n"
     );
     assert_no_secret_material(&out);
 }
@@ -115,6 +115,7 @@ fn offline_list_json_output_for_fixture_registry_is_literal() {
     "approval": "pending",
     "origin": "paired",
     "request": "pending",
+    "canApprove": false,
     "revoked": false,
     "lastSeen": 1700000002
   }
@@ -1049,4 +1050,104 @@ fn an_offline_write_on_a_new_install_creates_the_registry_as_the_first_start_wou
     assert!(registry.require_approval, "new devices still ask before they join");
     let host = crate::web::auth::identity::HostIdentity::load_existing(dir.path()).unwrap();
     assert_eq!(host.display_name, crate::remote::connect_service::default_host_display_name());
+}
+
+#[test]
+fn parse_can_approve_needs_an_id_and_on_or_off() {
+    let parse = |words: &[&str]| parse_devices_args(&args(words));
+    for (word, can_approve) in [("on", true), ("off", false)] {
+        assert_eq!(
+            parse(&["can-approve", "dev-one", word]).unwrap().command,
+            DevicesCommand::CanApprove { device_id: "dev-one".into(), can_approve }
+        );
+    }
+    for bad in [
+        &["can-approve"][..],
+        &["can-approve", "dev-one"],
+        &["can-approve", "dev-one", "maybe"],
+        &["can-approve", "on", "dev-one"],
+        &["can-approve", "dev-one", "on", "off"],
+        &["can-approve", "dev-one", "on", "--json"],
+        &["can-approve", "dev-one", "on", "--access", "full-control"],
+    ] {
+        assert!(matches!(parse(bad), Err(DevicesCliParseError::Message(_))), "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn running_server_can_approve_turns_a_device_off_and_back_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = control_host(&dir);
+    crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "approver",
+        "approver-credential",
+        Approval::Approved,
+        Access::FullControl,
+    );
+    let auth = host.state.connections.remote_auth().unwrap();
+    let (port, server) = start_control_server(host.state.clone()).await;
+    write_control_discovery(dir.path(), port).unwrap();
+
+    let url = format!("http://127.0.0.1:{port}/server/devices/can-approve");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let refused = client
+        .post(&url)
+        .json(&json!({"deviceId": "approver", "canApprove": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 403, "the host-local proof is required");
+
+    for can_approve in [false, true] {
+        let command = DevicesCommand::CanApprove { device_id: "approver".into(), can_approve };
+        let outcome = execute_with_state(dir.path(), command).await.unwrap();
+        let CommandOutcome::CanApprove { device, on } = outcome else {
+            panic!("can-approve returned the wrong outcome");
+        };
+        assert_eq!((device.can_approve, on), (can_approve, can_approve));
+        assert_eq!(auth.device("approver").unwrap().can_approve, Some(can_approve), "changed live");
+    }
+    let missing = DevicesCommand::CanApprove { device_id: "missing".into(), can_approve: true };
+    assert_eq!(
+        execute_with_state(dir.path(), missing).await.unwrap_err(),
+        crate::web::auth::devices::DEVICE_NOT_FOUND_MESSAGE
+    );
+    server.abort();
+}
+
+#[test]
+fn offline_can_approve_saves_the_setting_and_refuses_a_pending_device() {
+    let dir = fixture_dir();
+    let state = dir.path().to_string_lossy().to_string();
+    let set = |word: &str| run_cli(&["can-approve", "dev-one", word, "--state-dir", &state]);
+    let stored = || DeviceRegistry::load(dir.path()).unwrap().devices[0].can_approve;
+
+    let (code, out, err) = set("on");
+    assert_eq!(code, ExitCode::from(1), "{out}");
+    assert_eq!(err.trim(), crate::web::auth::devices::DEVICE_NOT_APPROVED_MESSAGE);
+    assert_eq!(stored(), None);
+
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices[0].approval = Approval::Approved;
+    registry.devices[0].approval_code_hash = None;
+    registry.save(dir.path()).unwrap();
+    let (code, out, err) = set("on");
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "device dev-one can approve agent actions once it has full control\n");
+    assert_eq!(stored(), Some(true));
+
+    let mut registry = DeviceRegistry::load(dir.path()).unwrap();
+    registry.devices[0].access = Access::FullControl;
+    registry.save(dir.path()).unwrap();
+    for (word, text, saved) in [
+        ("off", "device dev-one can no longer approve agent actions\n", false),
+        ("on", "device dev-one can now approve agent actions\n", true),
+    ] {
+        let (code, out, err) = set(word);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert_eq!(out, text);
+        assert_eq!(stored(), Some(saved));
+        assert_no_secret_material(&out);
+    }
 }

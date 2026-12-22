@@ -447,6 +447,29 @@ pub(crate) fn set_device_access_by(
     Ok(public)
 }
 
+/// Whether the owner's approving setting may change on this device: it must be
+/// approved, not revoked, and not a compatibility record.
+pub(crate) fn ensure_can_approve_editable(current: &Device) -> Result<(), ManagementError> {
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if !matches!(current.approval, Approval::Approved) {
+        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
+    }
+    // Its socket keeps the legacy write-only behavior, so the setting would
+    // report a restriction that is not enforced.
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        return Err(error(
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
+    Ok(())
+}
+
 /// Change whether an approved, non-revoked device may answer permission
 /// requests. Callers authorize with [`ensure_manager`] first. The preference
 /// may be edited while the device is view-only, but it takes effect only with
@@ -473,23 +496,7 @@ pub(crate) fn set_device_can_approve(
         .find(|device| device.id == device_id)
         .cloned()
         .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
-    if current.revoked {
-        return Err(error(
-            super::principal::DEVICE_REVOKED_CODE,
-            super::principal::DEVICE_REVOKED_MESSAGE,
-        ));
-    }
-    if !matches!(current.approval, Approval::Approved) {
-        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
-    }
-    // Its socket keeps the legacy write-only behavior, so the setting would
-    // report a restriction that is not enforced.
-    if matches!(current.origin, DeviceOrigin::Compat) {
-        return Err(error(
-            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
-            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
-        ));
-    }
+    ensure_can_approve_editable(&current)?;
     let changed = current.can_approve != Some(can_approve);
     if changed {
         registry

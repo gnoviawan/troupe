@@ -634,6 +634,11 @@ pub static ROUTES: &[ApiRoute] = &[
         .ipc::<troupe_protocol::ws::DevicePublic>()
         .host_local()
         .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Only approved, non-revoked devices change; full control is refused while administrator policy caps remote access at view-only. Live sockets of the device reconnect with the new access."),
+    ApiRoute::post("/server/devices/can-approve", Tag::ServerAdmin, "Change whether a remote device may approve agent actions")
+        .json::<crate::server_devices_control::ServerDeviceCanApproveBody>()
+        .ipc::<troupe_protocol::ws::DevicePublic>()
+        .host_local()
+        .describe("Standalone only; requires direct-loopback mutual HMAC challenge-response headers (`x-troupe-control-client-nonce`, `x-troupe-control-server-nonce`, `x-troupe-control-client-proof`). The raw host-local credential is never transmitted. Only approved, non-revoked devices change; the setting takes effect only with full control."),
     ApiRoute::post("/server/devices/approve-code", Tag::ServerAdmin, "Approve the waiting device that shows a code")
         .json::<crate::server_devices_control::ServerDeviceApproveCodeBody>()
         .ipc::<troupe_protocol::ws::DevicePublic>()

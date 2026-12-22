@@ -465,6 +465,7 @@ pub fn router(
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
+        r = r.route("/server/devices/can-approve", post(crate::server_devices::control_devices_can_approve));
         r = r.route("/server/devices/approve-code", post(crate::server_devices::control_devices_approve_code));
         r = r.route("/server/devices/approval", get(crate::server_devices::control_devices_approval_get).post(crate::server_devices::control_devices_approval_post));
         r = r.route("/server/tunnel", post(server_tunnel_post));
@@ -754,6 +755,7 @@ pub fn router_with_static(
         r = r.route("/server/devices/reject", post(crate::server_devices::control_devices_reject));
         r = r.route("/server/devices/revoke", post(crate::server_devices::control_devices_revoke));
         r = r.route("/server/devices/access", post(crate::server_devices::control_devices_access));
+        r = r.route("/server/devices/can-approve", post(crate::server_devices::control_devices_can_approve));
         r = r.route("/server/devices/approve-code", post(crate::server_devices::control_devices_approve_code));
         r = r.route("/server/devices/approval", get(crate::server_devices::control_devices_approval_get).post(crate::server_devices::control_devices_approval_post));
         r = r.route("/server/tunnel", post(server_tunnel_post));
