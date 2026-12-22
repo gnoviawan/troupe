@@ -7,6 +7,7 @@
 mod color;
 mod components;
 mod motion;
+mod selector;
 mod shape;
 mod together;
 mod type_;
@@ -43,6 +44,7 @@ pub fn page(c: &Ctx) -> El {
                 .child(section(t, "Motion", "One tile per duration and easing. Press a tile to play it; nothing loops.", motion::section(c)))
                 .child(section(t, "Icons", "Every icon of components/icons at the 16 px the product draws.", icons(c)))
                 .child(section(t, "Components", "Every primitive in ui/src/base and ui/src/overlay with the states it has. Triggers open their surfaces.", components::section(c)))
+                .child(section(t, "Agent and model panel", "The composer's selector in each of its states, on sample data. Presses do nothing here.", selector::section(c)))
                 .child(section(t, "Together", "One chat pane built only from the parts above. Plain markup marks a part the system has no component for.", together::section(c))),
         )
 }
