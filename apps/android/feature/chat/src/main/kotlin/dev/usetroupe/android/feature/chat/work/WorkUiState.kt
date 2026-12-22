@@ -43,7 +43,7 @@ data class ChatWorkUiState(
 ) {
     /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
     val strip: LiveStrip
-        get() = liveStrip(status, plan, changes, subagents, background.map { it.command }, parent)
+        get() = liveStrip(status, changes, subagents, background.map { it.command }, parent)
 }
 
 /**
@@ -93,12 +93,30 @@ data class ChangedFile(
     val unseen: Boolean = false,
 )
 
-/** The files the chat changed; a quick chat has no Changes tab. */
+/**
+ * Where the Changes list comes from (`ChatChangedFiles.source`, `use-chat-changed-files.ts`): git's
+ * uncommitted files this chat touched, or every file it touched when the folder is no repository.
+ */
+enum class ChangesSource { Git, Session }
+
+/**
+ * The files the chat changed; a quick chat has no Changes tab. "Discard all" shows only for a git
+ * list on a link that may write ([canDiscard]); it waits while the turn runs ([turnActive]).
+ */
 @Immutable
 data class ChangesUiState(
     val files: List<ChangedFile> = emptyList(),
     val hidden: Boolean = false,
-)
+    val source: ChangesSource = ChangesSource.Session,
+    val canDiscard: Boolean = false,
+    val turnActive: Boolean = false,
+    val discarding: Boolean = false,
+    /** The last discard failed with this message. */
+    val discardError: String? = null,
+) {
+    val added: Int get() = files.sumOf { it.added }
+    val removed: Int get() = files.sumOf { it.removed }
+}
 
 /** What the work rows and chrome ask of the app. They never touch the network or the editor. */
 sealed interface WorkEvent {
@@ -122,6 +140,15 @@ sealed interface WorkEvent {
 
     /** Confirmed "Stop agent?". */
     data class StopSubagent(val toolCallId: String) : WorkEvent
+
+    /** The "Worked" line or a step: open the Work sheet on [tab]. The screen handles it. */
+    data class OpenWork(val tab: WorkTab) : WorkEvent
+
+    /** "Open in Git" on the Changes tab: the Files tab's git changes. */
+    data object OpenGit : WorkEvent
+
+    /** Confirmed "Discard all": revert every listed file (`discardFiles`, `POST /git/discard`). */
+    data object DiscardAll : WorkEvent
 }
 
 /**

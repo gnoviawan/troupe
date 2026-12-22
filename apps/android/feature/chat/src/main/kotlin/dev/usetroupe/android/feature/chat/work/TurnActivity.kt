@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -49,6 +51,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.core.model.ToolCallContent
 
 /** How a narration message between steps draws (`ChatMessage showHeader={false}`). */
 typealias NarrationContent = @Composable (message: WorkMessage, isLast: Boolean) -> Unit
@@ -82,9 +85,10 @@ fun WorkRow(
     modifier: Modifier = Modifier,
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
+    stopped: Boolean = false,
 ) {
     when (item) {
-        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration)
+        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped)
         is TimelineItem.Tool -> ToolCallCard(item.tool, modifier)
         is TimelineItem.ThoughtGroup -> ThoughtGroup(item.messages, isLiveTail = false, modifier = modifier)
         else -> Unit
@@ -105,8 +109,9 @@ fun TurnActivity(
     modifier: Modifier = Modifier,
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
+    stopped: Boolean = false,
 ) {
-    val lines = remember(item.items, item.active) { stepLines(item.items, item.active) }
+    val lines = remember(item.items, item.active, stopped) { stepLines(item.items, item.active, stopped) }
     val failures = lines.count { it is FailedLine }
     var open by rememberSaveable(item.key) { mutableStateOf(item.active || failures > 0 || !item.hasFinalResponse) }
     var wasActive by remember(item.key) { mutableStateOf(item.active) }
@@ -152,6 +157,23 @@ fun TurnActivity(
                 }
             }
         }
+        if (stopped && !item.active) StoppedNotice()
+    }
+}
+
+/** v2 `C6`: the muted line under a turn the user stopped. */
+const val STOPPED_NOTICE = "You stopped this turn. Changes so far are kept."
+
+@Composable
+private fun StoppedNotice() {
+    val colors = TroupeTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp).semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(TroupeIcons.Stop, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.padding(top = 4.dp).size(16.dp))
+        Text(STOPPED_NOTICE, style = TroupeTheme.typography.row, color = colors.mutedForeground)
     }
 }
 
@@ -246,66 +268,124 @@ private fun sentenceText(sentence: StepSentence, diff: LineStat?): AnnotatedStri
 }
 
 /**
- * One step: its icon (a spinner while it runs), its sentence, then its time, or a chevron when the
- * row opens a diff. A failed step in a live turn reads destructive.
+ * One step (v2 `C1`-`C3`): its icon (a spinner while it runs), its sentence, then its time. A
+ * command with output opens to it in Paper Mono, an edit with its diff opens to the diff in place
+ * with "View full diff"; a restored edit without diff text opens the full-screen diff. A failed step
+ * in a live turn reads destructive.
  */
 @Composable
 private fun CallStepRow(line: CallLine, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val env = LocalWorkEnvironment.current
     val path = line.diffPath
-    val opens = path != null
+    val output = remember(line.call) { if (line.call.kind?.value == "execute") commandOutput(line.call).trimEnd() else "" }
+    val diff = remember(line.call) { line.call.content.firstOrNull { it is ToolCallContent.Diff } as? ToolCallContent.Diff }?.takeIf { path != null }
+    val expands = diff != null || output.isNotBlank()
+    val opensScreen = !expands && path != null
+    var open by rememberSaveable(line.key) { mutableStateOf(false) }
     val text = sentenceText(line.sentence, line.diff)
     val time = when {
         line.running -> line.call.timestamp?.let { formatStepDuration(env.nowMs - it) }
         else -> line.durationMs?.let(::formatStepDuration)
     }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = if (opens) StepTapHeight else StepRowHeight)
-            .then(
-                if (path != null) {
-                    Modifier.clickable(role = Role.Button, onClickLabel = "Open diff") { env.onEvent(WorkEvent.OpenChangedFile(path)) }
-                } else {
-                    Modifier
-                },
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(
-                    line.sentence.text,
-                    line.diff?.let { "${it.added} added, ${it.removed} removed" },
-                    "failed".takeIf { line.failed },
-                    time,
-                ).joinToString(", ")
-            },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-            if (line.running) {
-                CometSpinner(size = 14.dp)
-            } else {
-                Icon(
-                    line.icon.vector(),
-                    contentDescription = null,
-                    tint = if (line.failed) colors.destructive else colors.mutedForeground,
-                    modifier = Modifier.size(16.dp),
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = if (expands || opensScreen) StepTapHeight else StepRowHeight)
+                .then(
+                    when {
+                        expands -> Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details") { open = !open }
+                        path != null -> Modifier.clickable(role = Role.Button, onClickLabel = "Open diff") { env.onEvent(WorkEvent.OpenChangedFile(path)) }
+                        else -> Modifier
+                    },
                 )
+                .semantics(mergeDescendants = true) {
+                    contentDescription = listOfNotNull(
+                        line.sentence.text,
+                        line.diff?.let { "${it.added} added, ${it.removed} removed" },
+                        "failed".takeIf { line.failed },
+                        time,
+                    ).joinToString(", ")
+                    if (expands) stateDescription = if (open) "Expanded" else "Collapsed"
+                },
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                if (line.running) {
+                    CometSpinner(size = 13.dp)
+                } else {
+                    Icon(
+                        line.icon.vector(),
+                        contentDescription = null,
+                        tint = if (line.failed) colors.destructive else colors.mutedForeground,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            Text(
+                text = text,
+                style = TroupeTheme.typography.row,
+                color = if (line.failed) colors.destructive else if (line.running) colors.foreground else colors.secondaryForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (time != null) Text(time, style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1)
+            when {
+                expands -> DisclosureChevron(open, size = 14.dp, tint = colors.mutedForeground)
+                opensScreen -> Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
             }
         }
-        Text(
-            text = text,
-            style = TroupeTheme.typography.row,
-            color = if (line.failed) colors.destructive else if (line.running) colors.foreground else colors.secondaryForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (time != null && !opens) {
-            Text(time, style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1)
+        if (expands) {
+            ChatCollapse(open) {
+                Column(Modifier.fillMaxWidth().padding(start = 28.dp, top = 2.dp, bottom = 6.dp)) {
+                    if (diff != null && path != null) {
+                        EditDiffBlock(diff, running = line.running, failed = line.failed, initiallyExpanded = true)
+                        Text(
+                            "View full diff",
+                            style = TroupeTheme.typography.code,
+                            color = colors.foreground,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = StepTapHeight)
+                                .clip(TroupeRadii.LgShape)
+                                .clickable(role = Role.Button) { env.onEvent(WorkEvent.OpenChangedFile(path)) }
+                                .wrapContentHeight(),
+                        )
+                    } else {
+                        StepOutput(output)
+                    }
+                }
+            }
         }
-        if (opens) Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+    }
+}
+
+/** Lines of a command's output the step shows; older lines stay in the Background tab and the log. */
+private const val STEP_OUTPUT_LINES = 200
+
+/** A command's output under its step (v2 `.stepx .term`): Paper Mono on the page fill, scrolling both ways. */
+@Composable
+private fun StepOutput(output: String) {
+    val colors = TroupeTheme.colors
+    val shown = remember(output) { output.lines().takeLast(STEP_OUTPUT_LINES).joinToString("\n") }
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .troupeShadow(TroupeTheme.shadows.control, shape, fill = colors.card)
+            .clip(shape)
+            .padding(1.dp)
+            .background(colors.background, RoundedCornerShape(11.dp))
+            .heightIn(max = 240.dp)
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(shown, style = TroupeTheme.typography.code, color = colors.secondaryForeground, softWrap = false)
     }
 }
 

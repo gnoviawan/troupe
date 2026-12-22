@@ -6,7 +6,8 @@
 #   bare URL, shown in full;
 # - `[THINK]` streams a thought, then answers 6 s later;
 # - `[FAIL]` fails the turn with a provider error;
-# - `[DOCK]` leaves a plan and changes, so the idle strip shows only its segments;
+# - `[DOCK]` leaves a plan and changes (`[WRITE]` puts them on disk: the Changes segment counts
+#   git's uncommitted files), so the idle strip shows only its segments;
 # - a JPEG pushed to the gallery attaches from the photo picker.
 # Pass screenshots: states-markdown, states-markdown-2, states-agent-sheet, states-thinking,
 # states-failed, states-strip-idle, states-composer-typing, states-attach, states-attach-sent.
@@ -87,7 +88,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[DOCK][DURATION:4] C1 dock then rest"
+      PROMPT: "[DOCK][WRITE][DURATION:4] C1 dock then rest"
 - extendedWaitUntil:
     visible: "(?s).*DONE after .* chunks.*"
     timeout: 30000

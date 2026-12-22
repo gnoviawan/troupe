@@ -50,11 +50,12 @@ fun ComposerScreen(
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
+    dock: @Composable () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             transcript()
-            ChatComposer(state, onEvent, editor = editor, voice = voice)
+            ChatComposer(state, onEvent, editor = editor, voice = voice, dock = dock)
         }
         ComposerOverlays(state, onEvent)
     }
@@ -74,6 +75,7 @@ fun ChatComposer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(),
+    dock: @Composable () -> Unit = {},
 ) {
     Column(
         modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter, top = 6.dp)),
@@ -91,7 +93,7 @@ fun ChatComposer(
         if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
         val listening = voice.phase as? VoicePhase.Listening
         if (listening != null) {
-            ComposerCard {
+            DockedComposerCard(dock) {
                 VoiceWaveRow(listening)
                 VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
                     val words = voice.use()
@@ -100,7 +102,7 @@ fun ChatComposer(
             }
             return@Column
         }
-        ComposerCard {
+        DockedComposerCard(dock) {
             state.notice?.let { NoticeDock(it, onEvent) }
             AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
             ComposerInput(
@@ -174,6 +176,15 @@ internal fun ComposerCard(modifier: Modifier = Modifier, content: @Composable Co
             .clip(ComposerCardShape),
         content = content,
     )
+}
+
+/** The card with the work dock (plan panel, live strip) right on top; the dock pads itself below. */
+@Composable
+private fun DockedComposerCard(dock: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        dock()
+        ComposerCard(content = content)
+    }
 }
 
 /**

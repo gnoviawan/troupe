@@ -172,7 +172,9 @@ internal fun TranscriptList(
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
-            Triple(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0)
+            // The viewport too: the dock above the composer growing (plan, strip, queue) shrinks the
+            // list while its last row stays the same, and the live edge must stay in view.
+            listOf(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0, info.viewportEndOffset)
         }.collect {
             if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) listState.scrollToEnd()
         }
