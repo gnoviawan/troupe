@@ -92,6 +92,8 @@ pub trait McpClient: Send + Sync {
 }
 
 #[cfg(test)]
+mod alias_props_tests;
+#[cfg(test)]
 mod arguments_tests;
 #[cfg(test)]
 mod client_tests;
