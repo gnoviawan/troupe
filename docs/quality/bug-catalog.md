@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 69, tested 23, todo 768.
+Progress on rows that aren't skipped: no property 3, partial 70, tested 23, todo 767.
 
 ## Rows
 
@@ -454,7 +454,7 @@ Progress on rows that aren't skipped: no property 3, partial 69, tested 23, todo
 | `e1d331785` | 2026-10-17 | #1355 | mcp | in scope | todo |  |  | fix(mcp): refresh an expired OAuth token on a new chat instead of deleting it (#1355) |
 | `e81733931` | 2026-10-17 | #1356 | terminal | in scope | todo |  |  | fix(terminal): re-issue only the target terminal's claim when recovering a lost rotation (#1356) |
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
-| `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | todo |  |  | fix(git): run git inside WSL for projects on WSL paths (#1341) |
+| `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | partial | parse_wsl_path reads every accepted spelling of a WSL path (a \\\\, // or \\\\?\\UNC\\ prefix, either share host in any case, \\ and / separators, repeated or trailing) as the share it named, the distro and the non-empty parts under /; a path on another host is never WSL; host_path maps any Linux path git prints back to a path that reads as the same location; WSLENV keeps what it held and adds the runner variables (tested in a harness of the production code and in CI). The wsl.exe command itself, its 15s minimum wait and the Windows-only wsl_target switch: example tests or Windows only; the Change list's status error: renderer | `a_wsl_path_reads_as_its_share_distro_and_linux_path`, `a_path_git_prints_maps_back_to_the_share`, `a_path_on_another_host_is_not_wsl`, `the_runner_env_is_added_to_wslenv` in `src-tauri/src/trackers/git_tracker/wsl_props_tests.rs` | fix(git): run git inside WSL for projects on WSL paths (#1341) |
 | `dfbb7a982` | 2026-10-17 | #1346 | chat | needs Rune check | todo |  |  | fix(chat): keep repeated messages on scroll-back and size splice bands from the source (#1346) |
 | `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | partial | The reopened chat's last-turn error comes from the newest turn boundary only: a prompt_complete with stopReason error, timeout or crashed reports it with the error object's string message, integer code and string providerCode, and a later user_prompt or agent_switch clears it, over random logs mixing other record types and wrongly typed fields (tested in a harness of the production code and in CI). Recording the error in the terminator (events.rs, turn.rs) and the renderer side: not covered | `the_newest_turn_boundary_decides_the_error_banner`, `a_later_prompt_or_switch_clears_a_failure` in `src-tauri/src/acp/session_payload/last_turn_error_props_tests.rs` | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
