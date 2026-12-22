@@ -347,6 +347,8 @@ data class ComposerUiState(
     val permission: PermissionRequest? = null,
     val notice: ComposerNotice? = null,
     val question: AgentQuestion? = null,
+    /** An MCP form the agent waits on (v2 `D3`). */
+    val elicitation: ElicitationForm? = null,
     val sheet: ComposerSheet? = null,
     /** The chat's agent, named by the idle placeholder. */
     val agentName: String = "Agent",
@@ -360,7 +362,7 @@ data class ComposerUiState(
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
         reconnecting -> RECONNECTING_PLACEHOLDER
-        permission != null -> DECIDING_PLACEHOLDER
+        permission != null || elicitation != null -> DECIDING_PLACEHOLDER
         question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName…"

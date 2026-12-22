@@ -19,6 +19,7 @@ import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.WorkEnvironment
@@ -102,6 +103,28 @@ class NeedsYouStatesScreenshotTest {
     @Test fun d2Dark() = d2(dark = true)
 
     @Test fun d2Light() = d2(dark = false)
+
+    private fun d3(dark: Boolean) {
+        screen(dark, ComposerFakes.elicitationForm, status = "Needs you", warning = true)
+        capture("D3-elicitation", dark)
+    }
+
+    @Test fun d3Dark() = d3(dark = true)
+
+    @Test fun d3Light() = d3(dark = false)
+
+    @Test
+    fun theFormSavesAndSkips() {
+        screen(true, ComposerFakes.elicitationForm)
+        composeRule.onNodeWithTag("elicitation-card").assertIsDisplayed()
+        composeRule.onNodeWithText("Personal access token").assertIsDisplayed()
+        composeRule.onNodeWithText("Save").performClick()
+        composeRule.onNodeWithText("Skip").performClick()
+        assertEquals(
+            listOf<ComposerEvent>(ComposerEvent.Elicitation(ElicitationEvent.Save), ComposerEvent.Elicitation(ElicitationEvent.Skip)),
+            events,
+        )
+    }
 
     private fun d4(dark: Boolean) {
         screen(dark, ComposerFakes.browserConsent, status = "Needs you", warning = true)

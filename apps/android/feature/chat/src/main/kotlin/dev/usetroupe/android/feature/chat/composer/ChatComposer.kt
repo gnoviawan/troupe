@@ -86,6 +86,7 @@ fun ChatComposer(
         state.question?.let { question ->
             QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = { inputFocus.requestFocus() })
         }
+        state.elicitation?.let { form -> ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
         state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
         if (state.reconnecting) ReconnectingBanner()
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)

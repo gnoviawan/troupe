@@ -2,6 +2,9 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ElicitationAsk
+import dev.usetroupe.android.core.data.domain.ElicitationCard
+import dev.usetroupe.android.core.data.domain.FormFieldKind
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
@@ -29,6 +32,10 @@ import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
+import dev.usetroupe.android.feature.chat.composer.ElicitationForm
+import dev.usetroupe.android.feature.chat.composer.FieldKind
+import dev.usetroupe.android.feature.chat.composer.FieldValue
+import dev.usetroupe.android.feature.chat.composer.FormFieldUi
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.ModelChoice
 import dev.usetroupe.android.feature.chat.composer.ModelListState
@@ -49,6 +56,7 @@ import dev.usetroupe.android.feature.chat.transcript.Thinking
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -230,6 +238,63 @@ object ChatMapping {
             ),
         ),
     )
+
+    /**
+     * An MCP elicitation as the composer's form card draws it (`events.rs` `ElicitationRequestEvent`).
+     * A field kind this client does not know falls back to a text field.
+     */
+    fun elicitation(card: ElicitationCard): ElicitationForm = when (val ask = card.ask) {
+        is ElicitationAsk.Url -> ElicitationForm(requestId = card.requestId, message = card.message, url = ask.url)
+        is ElicitationAsk.Form -> ElicitationForm(
+            requestId = card.requestId,
+            message = card.message,
+            fields = ask.fields.map { field ->
+                FormFieldUi(
+                    name = field.name,
+                    label = field.label,
+                    kind = when (field.kind) {
+                        FormFieldKind.Number -> FieldKind.Number
+                        FormFieldKind.Integer -> FieldKind.Integer
+                        FormFieldKind.Bool -> FieldKind.Bool
+                        FormFieldKind.Choice -> FieldKind.Choice
+                        FormFieldKind.MultiChoice -> FieldKind.MultiChoice
+                        FormFieldKind.Text, FormFieldKind.Unknown -> FieldKind.Text
+                    },
+                    required = field.required,
+                    description = field.description,
+                    options = field.options.map { UiQuestionOption(it.value, it.label, it.description) },
+                )
+            },
+        )
+    }
+
+    /**
+     * The accepted answer: a JSON object keyed by field name, each value typed per its kind, with
+     * unanswered optional fields left out (`ElicitationPrompt.tsx` `submit`). A yes/no field the
+     * user never touched goes back as false only when it is required.
+     */
+    fun elicitationContent(form: ElicitationForm): JsonObject = buildMap<String, JsonElement> {
+        for (field in form.fields) {
+            val value = form.values[field.name]
+            val json: JsonElement? = when (value) {
+                null -> if (field.kind == FieldKind.Bool && field.required) JsonPrimitive(false) else null
+                is FieldValue.Flag -> JsonPrimitive(value.on)
+                is FieldValue.Typed -> value.text.trim().takeIf { it.isNotEmpty() }?.let { text ->
+                    when (field.kind) {
+                        FieldKind.Number -> text.toDoubleOrNull()?.let { JsonPrimitive(it) }
+                        FieldKind.Integer -> text.toLongOrNull()?.let { JsonPrimitive(it) }
+                        else -> JsonPrimitive(text)
+                    }
+                }
+                is FieldValue.Picks -> when {
+                    value.values.isEmpty() -> null
+                    field.kind == FieldKind.MultiChoice -> JsonArray(value.values.map { JsonPrimitive(it) })
+                    else -> JsonPrimitive(value.values.first())
+                }
+            }
+            if (json != null) put(field.name, json)
+        }
+    }.let(::JsonObject)
 
     /** The failed-turn band: the turn's own error, else a refused send. */
     fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {

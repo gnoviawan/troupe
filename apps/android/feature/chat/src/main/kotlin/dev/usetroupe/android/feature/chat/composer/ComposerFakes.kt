@@ -240,6 +240,20 @@ object ComposerFakes {
         ),
     )
 
+    /** v2 `D3`: an MCP server asks for a token and a branch (`elicitation_request`). */
+    val elicitationForm = mockupChat.copy(
+        busy = true,
+        elicitation = ElicitationForm(
+            requestId = "elicit-github",
+            message = "The GitHub connector needs a token",
+            fields = listOf(
+                FormFieldUi("token", "Personal access token", FieldKind.Text, required = true, description = "Stored on thio-desktop only. Used to open the pull request."),
+                FormFieldUi("branch", "Default branch", FieldKind.Text),
+            ),
+            values = mapOf("token" to FieldValue.Typed("ghp_9f3kQ2xLm8"), "branch" to FieldValue.Typed("main")),
+        ),
+    )
+
     /** v2 `I1`: the turn failed with the provider's reason. */
     val turnFailed = mockupChat.copy(
         notice = ComposerNotice.TurnError(
