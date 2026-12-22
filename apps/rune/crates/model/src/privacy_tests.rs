@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Answers, Change, Choice, StepOutcome, View, copy, never_sent};
+use super::{Answers, Change, Choice, Field, LastWords, StepOutcome, View, copy, never_sent};
 
 fn view(patch: Value) -> View {
     let mut body = json!({
@@ -63,11 +63,28 @@ fn the_copy_and_the_outcomes_read_as_reacts() {
 }
 
 #[test]
-fn a_later_change_wins_field_by_field_and_a_reset_is_not_repeated() {
-    let reset = Change { anonymous: Some(false), reset_install_id: Some(true), ..Change::default() };
-    let both = reset.then(Answers::ALL_OFF.change());
-    assert_eq!(both, Change { anonymous: Some(false), ..Answers::ALL_OFF.change() });
-    assert!(!both.holds_in(&view(json!({ "anonymous": false }))));
-    assert!(both.holds_in(&view(json!({ "anonymous": false, "usage": "denied", "errors": "denied" }))));
-    assert!(Change::default().holds_in(&view(json!({}))));
+fn answers_saved_without_a_user_action_grant_nothing() {
+    let body = |usage, errors| serde_json::to_value(Answers { usage, errors }.refusals()).unwrap();
+    assert_eq!(body(true, true), json!({ "noticed": true }));
+    assert_eq!(body(false, true), json!({ "noticed": true, "usage": "denied" }));
+    assert_eq!(body(false, false), json!({ "noticed": true, "usage": "denied", "errors": "denied" }));
+}
+
+#[test]
+fn the_newest_word_on_a_field_wins() {
+    let usage = |usage| Change { usage: Some(usage), ..Change::default() };
+    let mut words = LastWords::default();
+    words.hear_change(2, &usage(Choice::Denied));
+    assert!(words.refused_after(1, Field::Usage));
+    assert!(!words.refused_after(2, Field::Usage), "a grant asked for later stands");
+    assert!(!words.refused_after(1, Field::Errors));
+    words.hear_change(3, &usage(Choice::Granted));
+    assert!(!words.refused_after(1, Field::Usage));
+
+    let on = view(json!({}));
+    let off = view(json!({ "usage": "denied" }));
+    words.hear_view(4, Some(&off), &off);
+    assert!(!words.refused_after(1, Field::Usage), "it was off before, so this is no new refusal");
+    words.hear_view(4, Some(&on), &off);
+    assert!(words.refused_after(3, Field::Usage));
 }

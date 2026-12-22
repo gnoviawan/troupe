@@ -120,25 +120,85 @@ pub struct Change {
     pub reset_install_id: Option<bool>,
 }
 
+/// A consent answer the host keeps (`ConsentField`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Anonymous,
+    Usage,
+    Errors,
+}
+
+impl Field {
+    pub const ALL: [Self; 3] = [Self::Anonymous, Self::Usage, Self::Errors];
+}
+
 impl Change {
-    /// These answers with `later`'s on top. An ID reset happens once, so it is not carried.
+    /// Whether this change refuses `field`; `None` leaves the field as it is.
     #[must_use]
-    pub fn then(self, later: Self) -> Self {
-        Self {
-            anonymous: later.anonymous.or(self.anonymous),
-            usage: later.usage.or(self.usage),
-            errors: later.errors.or(self.errors),
-            noticed: later.noticed.or(self.noticed),
-            reset_install_id: None,
+    pub fn refuses(&self, field: Field) -> Option<bool> {
+        match field {
+            Field::Anonymous => self.anonymous.map(|on| !on),
+            Field::Usage => self.usage.map(|c| c == Choice::Denied),
+            Field::Errors => self.errors.map(|c| c == Choice::Denied),
         }
     }
 
-    /// `view` has every answer given here.
+    /// A change that refuses `fields` and sets nothing else.
     #[must_use]
-    pub fn holds_in(&self, view: &View) -> bool {
-        self.anonymous.is_none_or(|v| v == view.anonymous)
-            && self.usage.is_none_or(|v| v == view.usage)
-            && self.errors.is_none_or(|v| v == view.errors)
+    pub fn refusing(fields: &[Field]) -> Self {
+        let mut change = Self::default();
+        for field in fields {
+            match field {
+                Field::Anonymous => change.anonymous = Some(false),
+                Field::Usage => change.usage = Some(Choice::Denied),
+                Field::Errors => change.errors = Some(Choice::Denied),
+            }
+        }
+        change
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Word {
+    at: u64,
+    refused: bool,
+}
+
+/// The newest answer known for each field, from this client or read from the host
+/// (`lastWords`). `at` numbers grow with each request asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LastWords([Word; 3]);
+
+impl LastWords {
+    fn hear(&mut self, at: u64, field: Field, refused: bool) {
+        let word = &mut self.0[field as usize];
+        if at >= word.at {
+            *word = Word { at, refused };
+        }
+    }
+
+    pub fn hear_change(&mut self, at: u64, change: &Change) {
+        for field in Field::ALL {
+            if let Some(refused) = change.refuses(field) {
+                self.hear(at, field, refused);
+            }
+        }
+    }
+
+    /// A field that turned off since `before` was refused, maybe on another device.
+    pub fn hear_view(&mut self, at: u64, before: Option<&View>, after: &View) {
+        let Some(before) = before else { return };
+        for field in Field::ALL {
+            if !before.refuses(field) && after.refuses(field) {
+                self.hear(at, field, true);
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn refused_after(&self, at: u64, field: Field) -> bool {
+        let word = self.0[field as usize];
+        word.refused && word.at > at
     }
 }
 
@@ -165,6 +225,14 @@ impl Answers {
         }
     }
 
+    /// `refusedAnswers`: what may be saved without a user action, the notice and the refusals,
+    /// never a grant.
+    #[must_use]
+    pub fn refusals(self) -> Change {
+        let refused: Vec<Field> = Field::ALL.into_iter().filter(|field| self.change().refuses(*field) == Some(true)).collect();
+        Change { noticed: Some(true), ..Change::refusing(&refused) }
+    }
+
     /// `setupPrivacyBody`: the `privacy` field of `/setup/apply`.
     #[must_use]
     pub fn setup_body(self) -> serde_json::Value {
@@ -186,6 +254,14 @@ pub struct OffReason {
 }
 
 impl View {
+    fn refuses(&self, field: Field) -> bool {
+        match field {
+            Field::Anonymous => !self.anonymous,
+            Field::Usage => self.usage == Choice::Denied,
+            Field::Errors => self.errors == Choice::Denied,
+        }
+    }
+
     /// `recordedAnswers`.
     #[must_use]
     pub fn answers(&self) -> Answers {

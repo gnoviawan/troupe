@@ -81,6 +81,15 @@ export function answersChange(answers: PrivacyAnswers): TelemetryConsentChange {
   return { noticed: true, usage: answered(answers.usage), errors: answered(answers.errors) }
 }
 
+/** What may be saved without a user action: the notice and the refusals, never a grant. */
+export function refusedAnswers(answers: PrivacyAnswers): TelemetryConsentChange {
+  return {
+    noticed: true,
+    ...(answers.usage ? {} : { usage: 'denied' }),
+    ...(answers.errors ? {} : { errors: 'denied' })
+  }
+}
+
 export function recordedAnswers(view: TelemetryView): PrivacyAnswers {
   return { usage: view.usage !== 'denied', errors: view.errors === 'granted' }
 }

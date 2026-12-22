@@ -30,17 +30,40 @@ let lastRequest: Promise<unknown> = Promise.resolve()
 let issuedTicket = 0
 let appliedTicket = 0
 
-let lastChoice: Omit<TelemetryConsentChange, 'reset_install_id'> = {}
-let lateSaveLanded = false
+const REFUSAL = { anonymous: false, usage: 'denied', errors: 'denied' } as const
+type ConsentField = keyof typeof REFUSAL
+const CONSENT_FIELDS: readonly ConsentField[] = ['anonymous', 'usage', 'errors']
 
-function rememberChoice({ reset_install_id: _once, ...choice }: TelemetryConsentChange): void {
-  lastChoice = { ...lastChoice, ...choice }
+/** The newest answer known for each field, from this client or read from the host. */
+let lastWords: Partial<Record<ConsentField, { ticket: number; refused: boolean }>> = {}
+/** Fields that a save granted after its stall and no save has set since. */
+const lateGrants = new Set<ConsentField>()
+
+function hear(ticket: number, field: ConsentField, refused: boolean): void {
+  if (ticket >= (lastWords[field]?.ticket ?? 0)) {
+    lastWords = { ...lastWords, [field]: { ticket, refused } }
+  }
 }
 
-function holdsLastChoice(view: TelemetryView): boolean {
-  return (['anonymous', 'usage', 'errors'] as const).every(
-    (key) => lastChoice[key] === undefined || lastChoice[key] === view[key]
-  )
+function hearChange(ticket: number, change: TelemetryConsentChange): void {
+  for (const field of CONSENT_FIELDS) {
+    if (change[field] !== undefined) hear(ticket, field, change[field] === REFUSAL[field])
+  }
+}
+
+/** A field that turned off since the last view was refused, maybe on another device. */
+function hearView(ticket: number, before: TelemetryView | null, after: TelemetryView): void {
+  if (!before) return
+  for (const field of CONSENT_FIELDS) {
+    if (before[field] !== REFUSAL[field] && after[field] === REFUSAL[field]) {
+      hear(ticket, field, true)
+    }
+  }
+}
+
+function refusedAfter(ticket: number, field: ConsentField): boolean {
+  const word = lastWords[field]
+  return word?.refused === true && word.ticket > ticket
 }
 
 function settledOrStalled(
@@ -60,7 +83,7 @@ function settledOrStalled(
 export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get) => {
   const oneAtATime = (
     request: () => Promise<IpcResult<TelemetryView>>,
-    onSaved?: (view: TelemetryView, late: boolean) => void
+    onSaved?: (ticket: number, late: boolean) => void
   ): Promise<IpcResult<TelemetryView>> => {
     const ticket = ++issuedTicket
     let late = false
@@ -70,11 +93,12 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get)
           if (!reply.success) return reply
           if (ticket > appliedTicket) {
             appliedTicket = ticket
+            hearView(ticket, get().view, reply.data)
             set({ view: reply.data })
           } else {
             void get().load()
           }
-          onSaved?.(reply.data, late)
+          onSaved?.(ticket, late)
           return reply
         }),
         () => {
@@ -88,26 +112,32 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get)
   const save = (change: TelemetryConsentChange): Promise<IpcResult<TelemetryView>> =>
     oneAtATime(
       () => telemetryApi.set(change),
-      (view, late) => {
-        lateSaveLanded = late
-        if (late) sendLastChoiceIfUndone(view)
+      (ticket, late) => {
+        const answered = CONSENT_FIELDS.filter((field) => change[field] !== undefined)
+        for (const field of answered) lateGrants.delete(field)
+        if (!late) return
+        const granted = answered.filter((field) => change[field] !== REFUSAL[field])
+        for (const field of granted) lateGrants.add(field)
+        refuseAgain(granted.filter((field) => refusedAfter(ticket, field)))
       }
     )
-  const sendLastChoiceIfUndone = (view: TelemetryView): void => {
-    if (!holdsLastChoice(view)) void save(lastChoice)
+  // Never sends a grant again: that could undo a refusal this client has not seen.
+  const refuseAgain = (fields: readonly ConsentField[]): void => {
+    if (fields.length === 0) return
+    void save(Object.fromEntries(fields.map((field) => [field, REFUSAL[field]])))
   }
   return {
     view: null,
     noticePress: null,
     load: () => oneAtATime(() => telemetryApi.get()),
     change: (change) => {
-      rememberChoice(change)
+      hearChange(issuedTicket + 1, change)
       return save(change)
     },
     leaveUnsaved: (change) => {
-      rememberChoice(change)
-      const { view } = get()
-      if (lateSaveLanded && view) sendLastChoiceIfUndone(view)
+      hearChange(++issuedTicket, change)
+      const refused = CONSENT_FIELDS.filter((field) => change[field] === REFUSAL[field])
+      refuseAgain(refused.filter((field) => lateGrants.has(field)))
     }
   }
 })
