@@ -43,13 +43,15 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     let coarse = pointer::coarse();
     let category = is_category(&item.row);
     let quiet = if lit { c.foreground } else { c.muted_foreground };
-    let detail = |s: &str| text(s.to_owned()).font(TEXT_XS).color(quiet).truncate();
+    let small = small(coarse);
+    let detail = |s: &str| text(s.to_owned()).font(small).color(quiet).truncate();
     let glyph = icon(glyph_of(&item.row), 14.0);
     let mut e = row()
         .key(format!("{key}-row-{n}"))
         .w_full()
         .min_h(if coarse || category { PANEL_ROW_TALL } else { 32.0 })
         .px(PANEL_ROW_PX)
+        .py(if coarse { 4.0 } else { 0.0 })
         .gap(GAP)
         .items_center()
         .radius(PANEL_ROW_RADIUS)
@@ -65,7 +67,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
     if matches!(&item.row, Row::Dir(entry) | Row::File(entry) if entry.ignored) {
         e = e.opacity(0.5);
     }
-    let name = text(item.label.clone()).font(if coarse { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground).truncate();
+    let name = text(item.label.clone()).font(small).color(c.foreground).truncate();
     e = match &item.description {
         Some(d) if category => e.child(col().grow(1.0).min_w(0.0).child(name).child(detail(d))),
         // The folder's path sits at the row's end: the title over it already names the folder.
@@ -83,7 +85,7 @@ fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, li
         e = e.child(
             text(format!("{} · {}", chat.agent.as_deref().unwrap_or("Agent"), chat.age))
                 .key(format!("{key}-row-{n}-meta"))
-                .font(tabular(TEXT_XS))
+                .font(tabular(small))
                 .color(quiet),
         );
     }
@@ -106,8 +108,13 @@ fn parted(above: &Section, section: &Section) -> bool {
     section.heading.is_some() && !layers && !(file_hits(above) && file_hits(section))
 }
 
+/// The size of a row's words and of what stands beside them.
+fn small(coarse: bool) -> rune::TextStyle {
+    if coarse { TEXT_TOUCH } else { TEXT_XS }
+}
+
 fn notice(t: &Tokens, words: &str) -> El {
-    pad(col().w_full(), [6.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX]).child(text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap())
+    pad(col().w_full(), [6.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX]).child(text(words.to_owned()).font(small(pointer::coarse())).color(t.colors.muted_foreground).wrap())
 }
 
 /// The drilled panel's title and folder; a press anywhere on it goes back.
@@ -129,7 +136,7 @@ fn back_row<S: 'static>(t: &'static Tokens, key: &str, title: &str, crumb: &str,
         .label("Back")
         .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground))
         .child(text(title.to_owned()).font(if coarse { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground))
-        .child(text(crumb.to_owned()).font(TEXT_XS).color(c.muted_foreground).truncate().shrink())
+        .child(text(crumb.to_owned()).font(small(coarse)).color(c.muted_foreground).truncate().shrink())
         .on_press(move |s: &mut S, tx: &mut Tx| back(s, tx))
 }
 
@@ -145,7 +152,7 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
         if s > 0 && parted(&menu.sections[s - 1], section) {
             group = group.child(panel_divider(t).key(format!("{key}-divider-{s}")));
         }
-        group = group.children(section.heading.clone().map(|h| panel_label(t, h))).children(section.notice.as_deref().map(|words| notice(t, words)));
+        group = group.children(section.heading.clone().map(|h| panel_label(t, h, pointer::coarse()))).children(section.notice.as_deref().map(|words| notice(t, words)));
         for item in &section.items {
             group = group.child(menu_row(t, key, n, item, n == menu.highlight, hooks));
             n += 1;

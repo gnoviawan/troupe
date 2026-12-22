@@ -29,7 +29,7 @@ use theme::Tokens;
 
 use super::floating::{Placement, anchor};
 use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
-use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_XS};
+use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
 /// How long the pointer rests on a row before its submenu opens, or before a sibling's open
 /// submenu closes. Short enough to feel immediate, long enough that crossing a row on the way
@@ -111,8 +111,16 @@ pub(crate) const PANEL_ROW_RADIUS: f32 = 6.0;
 /// A panel row with a second line.
 pub(crate) const PANEL_ROW_TALL: f32 = 44.0;
 
-pub(crate) fn panel_label(t: &Tokens, label: String) -> El {
-    row().h(28.0).px(PANEL_ROW_PX).items_center().child(text(label).font(LABEL_SECTION).color(t.colors.muted_foreground).single_line().truncate().min_w(0.0))
+fn small(touch: bool) -> rune::TextStyle {
+    if touch { TEXT_TOUCH } else { TEXT_XS }
+}
+
+fn label_font(touch: bool) -> rune::TextStyle {
+    if touch { TEXT_TOUCH_MEDIUM } else { LABEL_SECTION }
+}
+
+pub(crate) fn panel_label(t: &Tokens, label: String, touch: bool) -> El {
+    row().h(28.0).px(PANEL_ROW_PX).items_center().child(text(label).font(label_font(touch)).color(t.colors.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
 pub(crate) fn panel_divider(t: &Tokens) -> El {
@@ -375,7 +383,7 @@ impl MenuItem {
         // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
-        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink).shrink().truncate();
+        let label = text(self.label).key("label").font(small(touch)).color(ink).shrink().truncate();
         e = match self.description {
             Some(d) => e.description(d.clone()).child(
                 col()
@@ -383,7 +391,7 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(TEXT_XS).color(c.muted_foreground).wrap().a11y_hidden()),
+                    .child(text(d).key("description").font(small(touch)).color(c.muted_foreground).wrap().a11y_hidden()),
             ),
             None => e.child(label),
         };
@@ -393,10 +401,10 @@ impl MenuItem {
             e = e.checked(on).child(row().key("switch").pl(16.0).a11y_hidden().child(mark));
         }
         if let Some(s) = self.shortcut {
-            e = e.child(text(s).key("shortcut").font(TEXT_XS).color(c.muted_foreground).pl(16.0).a11y_hidden());
+            e = e.child(text(s).key("shortcut").font(small(touch)).color(c.muted_foreground).pl(16.0).a11y_hidden());
         }
         if let Some(s) = self.badge {
-            e = e.child(text(s).key("badge").font(TEXT_XS).color(c.muted_foreground).pl(16.0));
+            e = e.child(text(s).key("badge").font(small(touch)).color(c.muted_foreground).pl(16.0));
         }
         let opens = self.submenu.is_some();
         if let Some(sub) = self.submenu {
@@ -621,13 +629,13 @@ impl Menu {
             .collect();
         for (i, entry) in self.entries.into_iter().enumerate() {
             frame = frame.child(match entry {
-                MenuEntry::Label(l) if look.panel => panel_label(t, l).key(format!("label{i}")),
+                MenuEntry::Label(l) if look.panel => panel_label(t, l, look.touch).key(format!("label{i}")),
                 MenuEntry::Label(l) => crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0])
                     .key(format!("label{i}"))
-                    .child(text(l).font(LABEL_SECTION).color(c.muted_foreground)),
+                    .child(text(l).font(label_font(look.touch)).color(c.muted_foreground)),
                 MenuEntry::Note(n) => crate::paint::pad(col(), [4.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX])
                     .key(format!("note{i}"))
-                    .child(text(n).font(TEXT_XS).color(c.muted_foreground).wrap()),
+                    .child(text(n).font(small(look.touch)).color(c.muted_foreground).wrap()),
                 MenuEntry::Separator if look.panel => panel_divider(t).key(format!("sep{i}")),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {
