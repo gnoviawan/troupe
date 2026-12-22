@@ -39,6 +39,7 @@ pub fn defaults() -> Map<String, Value> {
         "acpTurnTimeoutSecs": null,
         "editorAutoSave": false,
         "editorAutoSaveDelayMs": 1000,
+        "markdownFullWidth": false,
         "canvasAutosaveMs": 1500,
         "canvasAutosaveMaxMs": 10000,
         "canvasLeaseGraceMs": 5000,

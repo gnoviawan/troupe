@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::State;
 use crate::composer_accounts_tests::{claude_chat, settle};
-use crate::tests::{present, tap};
+use crate::tests::{present, tap, tap_settled};
 
 const CHAT: &str = "chat-1";
 
@@ -262,7 +262,7 @@ fn phone_chat() -> Runtime<State> {
 fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     let mut rt = phone_chat();
     assert!(element(&rt, TOGGLE).is_some(), "the phone shows the strip too");
-    tap(&mut rt, TOGGLE);
+    tap_settled(&mut rt, TOGGLE);
     assert_eq!(rt.state.session.chat.agents_sheet.as_deref(), Some(CHAT));
     assert!(!rt.state.session.chat.reader.is_tray_open(CHAT), "the phone's strip never expands the rows");
     assert!(present(&rt, "agents-sheet-row-a"), "the sheet lists the subagent");
@@ -284,7 +284,7 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
 #[test]
 fn a_stop_confirm_for_a_subagent_that_settled_goes_away() {
     let mut rt = phone_chat();
-    tap(&mut rt, TOGGLE);
+    tap_settled(&mut rt, TOGGLE);
     tap(&mut rt, "agents-sheet-stop-a");
     assert!(rt.state.session.chat.subagent_stop_ask.is_some());
     rt.update_if(|s, _| {

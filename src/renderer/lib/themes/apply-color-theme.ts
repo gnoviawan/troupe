@@ -23,6 +23,7 @@ import { deriveSurfaces } from './derive-surfaces'
 import { resolveSyntaxColors } from './resolve-syntax'
 import { fillInkComponents, solidFillComponents } from './solid-fills'
 import { statusBarCssVars } from './status-bar-fills'
+import { syntaxCssVars } from './syntax-shiki'
 import { surfacesFromChrome } from './termul-dark-chrome'
 import {
   COLOR_THEME_CHANGED_EVENT,
@@ -403,6 +404,9 @@ export function applyColorTheme(themeId: string): void {
 
   suppressTransitionsForThemeSwap()
   const backgroundHex = applyCssVariables(variant.palette, theme.appearance, variant.chrome)
+  for (const [name, hex] of Object.entries(syntaxCssVars(syntax))) {
+    document.documentElement.style.setProperty(name, hex)
+  }
   applyTerminalThemes(xtermTheme)
   syncThemeColorMeta(backgroundHex)
   lastAppliedThemeId = theme.id
