@@ -70,7 +70,6 @@ private data class LauncherLocal(
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
-    val providerQuery: String = "",
     val launching: Boolean = false,
     val error: String? = null,
     val assist: AssistLocal = AssistLocal(),
@@ -140,7 +139,6 @@ class LauncherViewModel(
                 pickerOpen = next.picker.sheetOpen,
                 pickerPath = next.picker.path,
                 pickerQuery = next.picker.query,
-                providerQuery = next.picker.providerQuery,
                 assist = next.assist.local,
             )
         }
@@ -198,7 +196,6 @@ class LauncherViewModel(
             sheetOpen = l.pickerOpen,
             path = l.pickerPath,
             query = l.pickerQuery,
-            providerQuery = l.providerQuery,
         )
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
             ?: ChatMapping.banner(entry)

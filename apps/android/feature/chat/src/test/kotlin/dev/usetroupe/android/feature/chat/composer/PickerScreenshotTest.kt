@@ -38,8 +38,8 @@ class PickerScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
-    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true) =
-        capture(name, dark) { ComposerScreen(state, onEvent = {}) }
+    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle) =
+        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice)) }
 
     @Test fun newChat() = launcher("c-new-chat", PickerFakes.newChat)
 
@@ -56,6 +56,31 @@ class PickerScreenshotTest {
     @Test fun agentPickerInstall() = launcher("c-agent-picker-install", PickerFakes.agentPickerInstall)
 
     @Test fun agentPickerConfirm() = composer("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
+
+    // Chat spec v2: flow B (agent sheet), the pill states, flow H (voice).
+    @Test fun b1AgentSheet() = composer("b1-agent-sheet", PickerFakes.agentPicker)
+
+    @Test fun b2ModelSheet() = composer("b2-model-sheet", PickerFakes.agentPickerModels)
+
+    @Test fun b3ModeSheet() = composer("b3-mode-sheet", PickerFakes.agentPickerModes)
+
+    @Test fun pillIdle() = composer("pill-idle", PickerFakes.idle)
+
+    @Test fun pillWorking() = composer("pill-working", PickerFakes.working)
+
+    @Test fun pillBypass() = composer("pill-bypass", PickerFakes.idle.copy(picker = PickerFakes.bypass))
+
+    @Test fun h1Listening() = composer(
+        "h1-listening",
+        PickerFakes.idle,
+        voice = VoicePhase.Listening(elapsedMs = 7_000L, levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] }, text = "Now do the same"),
+    )
+
+    @Test fun h2Dictated() = composer("h2-dictated", PickerFakes.idle.copy(draft = ComposerDraft("Now do the same for the tablet layout and run the tests")))
+
+    @Test fun h3MicBlocked() = composer("h3-mic-blocked", PickerFakes.idle, voice = VoicePhase.Blocked)
+
+    @Test fun noRecognizerHidesTheMic() = composer("composer-no-mic", PickerFakes.idle, voice = VoicePhase.Unavailable)
 
     @Test fun modelChip() = capture("model-chip", dark = true) {
         Box(Modifier.padding(16.dp)) { ModelPill(PickerFakes.chat, onClick = {}) }

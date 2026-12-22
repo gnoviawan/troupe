@@ -269,8 +269,9 @@ internal fun AgentGlyph(
 }
 
 /**
- * A sheet row's agent glyph (`EntryGlyph`, `pickers.tsx:411-470`): the agent's [logo] at 16dp,
- * else the first letter, uppercase, semibold, on `foreground` at 10% in a radius-4 tile.
+ * A sheet row's agent glyph (`EntryGlyph`, `pickers.tsx:411-470`): the agent's [logo], else the
+ * first letter, uppercase, semibold, on `foreground` at 10% in a radius-5 tile (composer-v2
+ * "Phone sheets": 18px, radius 5).
  */
 @Composable
 internal fun EntryGlyph(name: String, logo: AgentLogoSpec?, modifier: Modifier = Modifier, size: Dp = 16.dp) {
@@ -285,7 +286,7 @@ internal fun EntryGlyph(name: String, logo: AgentLogoSpec?, modifier: Modifier =
 private fun LetterGlyph(name: String, modifier: Modifier, size: Dp) {
     val colors = TroupeTheme.colors
     Box(
-        modifier.size(size).background(colors.foreground.copy(alpha = 0.10f), TroupeRadii.SmShape),
+        modifier.size(size).background(colors.foreground.copy(alpha = 0.10f), RoundedCornerShape(5.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -309,10 +310,10 @@ internal fun modeRisk(modeId: String?): ModeRisk = when (modeId) {
     else -> ModeRisk.Other
 }
 
-/** Mode icons by id; unknown modes get `Bot`. */
+/** Mode icons by id (chat spec v2 B3); unknown modes get `Bot`. */
 internal fun modeIcon(modeId: String?): ImageVector = when (modeId) {
-    "default" -> TroupeIcons.Hand
-    "plan" -> TroupeIcons.Maps
+    "default" -> ComposerGlyphs.Shield
+    "plan" -> TroupeIcons.ListChecks
     "ask" -> TroupeIcons.MessageQuestion
     "read-only" -> TroupeIcons.Eye
     "acceptEdits" -> TroupeIcons.FileEdit

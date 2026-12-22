@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The composer's mic: dictation on the phone's own speech recognizer, asked on first use. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Android 11+ hides the recognizer service from isRecognitionAvailable without this. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application>
         <!-- The composer's Camera tile: the camera app writes the photo into this app's cache. -->
         <provider

@@ -947,13 +947,14 @@ class ViewModelsTest {
     }
 
     @Test
-    fun anOpenChatOffersNoOtherAgentToSwitchTo() = runTest(main.dispatcher) {
+    fun anOpenChatListsEveryAgentOnTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
-        assertEquals(listOf(Fixtures.claude.configId), vm.composer.value.picker.agents.map { it.id })
+        assertEquals(listOf(Fixtures.claude.configId, Fixtures.codex.configId), vm.composer.value.picker.agents.map { it.id })
+        assertEquals(Fixtures.claude.configId, vm.composer.value.picker.agentId)
     }
 
     @Test

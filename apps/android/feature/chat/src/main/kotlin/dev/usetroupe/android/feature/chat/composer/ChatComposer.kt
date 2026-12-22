@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -32,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
-import dev.usetroupe.android.core.design.TroupeShadow
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
@@ -48,12 +48,13 @@ fun ComposerScreen(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
+    voice: VoiceInput = rememberVoiceInput(),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             transcript()
-            ChatComposer(state, onEvent, editor = editor)
+            ChatComposer(state, onEvent, editor = editor, voice = voice)
         }
         ComposerOverlays(state, onEvent)
     }
@@ -63,7 +64,8 @@ fun ComposerScreen(
  * The phone composer dock: 12dp gutter, 16dp above the keyboard or navigation bar. Top to bottom:
  * the decision cards (approval, question), the labelled queue, then the composer card (mockups
  * `approval`, `c-question`, `c-queue`). The composer stays usable under every card. On a
- * view-only link one card replaces all of it (`c-view-only`).
+ * view-only link one card replaces all of it (`c-view-only`). While dictating, the card is the
+ * waveform and its toolbar (chat spec v2 H1); a refused microphone puts a banner above it (H3).
  */
 @Composable
 fun ChatComposer(
@@ -71,6 +73,7 @@ fun ChatComposer(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
+    voice: VoiceInput = rememberVoiceInput(),
 ) {
     Column(
         modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter, top = 6.dp)),
@@ -85,6 +88,18 @@ fun ChatComposer(
         state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
         state.menu?.let { menu -> InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }) }
+        if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
+        val listening = voice.phase as? VoicePhase.Listening
+        if (listening != null) {
+            ComposerCard {
+                VoiceWaveRow(listening)
+                VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
+                    val words = voice.use()
+                    if (words.isNotBlank()) onEvent(ComposerEvent.DraftChanged(state.draft.insertDictation(words)))
+                })
+            }
+            return@Column
+        }
         ComposerCard {
             state.notice?.let { NoticeDock(it, onEvent) }
             AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
@@ -103,6 +118,7 @@ fun ChatComposer(
                 picker = state.picker,
                 onPicker = { onEvent(ComposerEvent.Picker(it)) },
             ) {
+                if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
                 when (state.sendMode) {
                     SendMode.Queue -> {
                         StopButton(prominent = false, onClick = { onEvent(ComposerEvent.Stop) })
@@ -261,25 +277,52 @@ internal fun SendButton(mode: SendMode, onClick: () -> Unit, label: String = mod
 }
 
 /**
- * Stop, always reachable while a turn runs. [prominent] (no draft, `.sendb.stop`) is a
- * `foreground` circle; beside Queue (`.c-stopn`) it is the raised neutral control.
+ * Stop, always reachable while a turn runs. [prominent] (no draft, chat spec v2 `.sendb.stop`) is
+ * Send's blue circle with the emboss and a white 12dp square; beside Queue (`.c-stopn`) it is the
+ * raised neutral control.
  */
 @Composable
 internal fun StopButton(prominent: Boolean, onClick: () -> Unit) {
+    if (prominent) {
+        ComposerButton(
+            onClick = onClick,
+            style = ComposerButtonStyle.Primary,
+            height = 36.dp,
+            horizontalPadding = 0.dp,
+            shape = CircleShape,
+            contentDescription = SendMode.Stop.label,
+            modifier = Modifier.size(36.dp).testTag("composer-stop"),
+        ) {
+            Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
+        }
+        return
+    }
     val colors = TroupeTheme.colors
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(36.dp)
             .pressScale(interaction, true)
-            .troupeShadow(if (prominent) TroupeShadow.None else TroupeTheme.shadows.control, CircleShape, fill = if (prominent) colors.foreground else colors.controlFill)
+            .troupeShadow(TroupeTheme.shadows.control, CircleShape, fill = colors.controlFill)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = SendMode.Stop.label }
             .testTag("composer-stop"),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(if (prominent) 13.dp else 12.dp).background(if (prominent) colors.background else colors.foreground, RoundedCornerShape(2.dp)))
+        Box(Modifier.size(12.dp).background(colors.foreground, RoundedCornerShape(2.dp)))
     }
+}
+
+/** The toolbar's mic (chat spec v2 `.tl` mic): starts dictation, asking for the microphone first. */
+@Composable
+internal fun MicButton(enabled: Boolean, onClick: () -> Unit) {
+    ToolbarIconButton(
+        icon = ComposerGlyphs.Mic,
+        contentDescription = "Dictate",
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.testTag("composer-mic"),
+    )
 }
 
 /** Queue (`.c-qbtn`): the one blue action while a turn runs, labelled, with the list-plus glyph. */

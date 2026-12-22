@@ -26,7 +26,7 @@ class ComposerLogicTest {
         val state = ComposerFakes.composerEmpty.copy(draft = ComposerDraft("  \n "))
         assertEquals(SendMode.SendDisabled, state.sendMode)
         assertEquals("Composer unavailable", state.copy(enabled = false).placeholder)
-        assertEquals("Message Agent…", state.placeholder)
+        assertEquals("Ask anything…", state.placeholder)
     }
 
     @Test
@@ -98,13 +98,11 @@ class ComposerLogicTest {
     }
 
     @Test
-    fun modelSearchAndProviderValue() {
+    fun modelSearch() {
         val models = (ComposerFakes.claude.models as ModelListState.Loaded).models
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
-        assertEquals("1 model", modelCountLabel(1))
-        assertEquals("6 models", modelCountLabel(6))
     }
 
     @Test
@@ -123,12 +121,13 @@ class ComposerLogicTest {
         p = p.reduce(ModelPickerEvent.SetOption("mode", "plan"))
         assertTrue(p.path.isEmpty())
         assertEquals("plan", (p.options[1] as AgentOption.Choice).value)
-        p = p.reduce(ModelPickerEvent.OpenProviders).reduce(ModelPickerEvent.PickAgent("codex"))
-        assertEquals("codex", p.viewingAgentId)
+        p = p.reduce(ModelPickerEvent.OpenModels).reduce(ModelPickerEvent.QueryChanged("son"))
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Models), p.path)
+        assertEquals("son", p.query)
+        p = p.reduce(ModelPickerEvent.PickAgent("codex"))
+        assertEquals("the agent is the wiring's to change", "claude", p.agentId)
         assertTrue(p.path.isEmpty())
-        // Agents that need setup or install stay on the providers view for the host to handle.
-        val setup = p.reduce(ModelPickerEvent.OpenProviders).reduce(ModelPickerEvent.PickAgent("gemini"))
-        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Providers), setup.path)
+        assertEquals("", p.query)
         p = p.reduce(ModelPickerEvent.ToggleOption("fast", true))
         assertTrue((p.options[2] as AgentOption.Toggle).checked)
         p = p.reduce(ModelPickerEvent.SelectModel("sonnet"))

@@ -128,8 +128,6 @@ private data class ComposerLocal(
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
-    val providerQuery: String = "",
-    val viewingAgentId: String? = null,
     val sending: Boolean = false,
     val dismissedError: String? = null,
     val errorDetailsOpen: Boolean = false,
@@ -541,8 +539,6 @@ class ChatViewModel(
                 pickerOpen = next.picker.sheetOpen,
                 pickerPath = next.picker.path,
                 pickerQuery = next.picker.query,
-                providerQuery = next.picker.providerQuery,
-                viewingAgentId = next.picker.viewingAgentId,
                 dismissedError = if (event == ComposerEvent.DismissError) (current.notice as? ComposerNotice.TurnError)?.message else l.dismissedError,
                 errorDetailsOpen = when (event) {
                     ComposerEvent.ToggleErrorDetails -> !l.errorDetailsOpen
@@ -741,17 +737,8 @@ class ChatViewModel(
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
-        // An open chat stays on its agent: this client cannot switch it, so the sheet offers no
-        // other provider to pick.
         val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
-            .let { it.copy(agents = it.agents.filter { agent -> agent.id == agentKey }) }
-            .copy(
-                sheetOpen = l.pickerOpen,
-                path = l.pickerPath,
-                query = l.pickerQuery,
-                providerQuery = l.providerQuery,
-                viewingAgentId = l.viewingAgentId ?: agentKey,
-            )
+            .copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
         return ComposerUiState(
             draft = l.draft,
             picker = picker,

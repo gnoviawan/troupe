@@ -44,6 +44,12 @@ data class ComposerDraft(
         return withText(text.substring(0, start) + insert + text.substring(end), caret)
     }
 
+    /** Dictated [words] at the selection, spaced from the word before (chat spec v2 H2). */
+    fun insertDictation(words: String): ComposerDraft {
+        val start = selectionStart.coerceIn(0, text.length)
+        return insert(if (start > 0 && !text[start - 1].isWhitespace()) " $words" else words)
+    }
+
     /** [extra] appended after the draft on a new line (the queue's Edit). */
     fun appendBlock(extra: String): ComposerDraft =
         withText(if (text.isBlank()) extra else text.trimEnd() + "\n" + extra)
