@@ -1,7 +1,8 @@
 //! The agents tray with nested subagents, on the desktop above the composer and in the phone's
 //! sheet: a run another subagent started sits under it with a guide line, down to the host's limit
 //! of four levels, and each parent counts the runs it started. Beside them, the sub-agent updates
-//! in a chat: a row opens the run the chat still holds, and one it dropped is plain text.
+//! in a chat: a row opens the run the chat still holds, and one it dropped is plain text. Last, the
+//! subagents of past turns, which the tray no longer lists: one line in their turn, folded or open.
 
 use std::rc::Rc;
 
@@ -17,6 +18,8 @@ use crate::{Ctx, State};
 
 const CHAT: &str = "chat";
 const UPDATES: &str = "updates";
+const PAST: &str = "past";
+const PAST_PHONE: &str = "past-phone";
 const NOW: f64 = 1_800_000_000_000.0;
 
 /// The demo's chat and what its tray has open.
@@ -84,8 +87,37 @@ impl Default for Demo {
         // `copy` is the run this chat dropped.
         let held = [run("port", "Port composer fold to Rune", None, "codex-acp", 372.0, done(31, 102_400)), run("matrix", "Run the parity matrix", None, "claude-acp", 115.0, Value::Null)];
         acp.tool_calls.insert(UPDATES.to_owned(), held.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect());
-        Demo { acp, reader: Reader::default(), open: true }
+        for chat in [PAST, PAST_PHONE] {
+            past_turns(&mut acp, chat);
+        }
+        let mut reader = Reader::default();
+        reader.open_tool("agents-termul-subagent:fold");
+        Demo { acp, reader, open: true }
     }
+}
+
+/// Two turns the user has moved on from: one whose subagents ended in each way, one with a single
+/// subagent.
+fn past_turns(acp: &mut acp::State, chat: &str) {
+    let said = |id: &str, role: &str, seq: f64, words: &str| json!({ "id": id, "role": role, "streaming": false, "timestamp": seq, "seq": seq, "blocks": [{ "type": "text", "text": words }] });
+    let messages = [said("u1", "user", 1.0, "Port the composer fold."), said("u2", "user", 10.0, "Now check the docs."), said("u3", "user", 20.0, "Thanks.")];
+    let ended = |id: &str, title: &str, parent: Option<&str>, agent: &str, secs: f64, reason: &str, seq: u32| {
+        let mut run = run(id, title, parent, agent, secs, json!({ "background": false, "activity": "idle", "end": { "reason": reason } }));
+        run["seq"] = json!(seq);
+        run
+    };
+    let tool = |id: &str, kind: &str, title: &str, seq: u32| json!({ "toolCallId": id, "kind": kind, "title": title, "status": "completed", "seq": seq, "timestamp": seq });
+    let calls = [
+        tool("read", "read", "Read view.rs", 2),
+        ended("fold", "Port composer fold to Rune", None, "codex-acp", 372.0, "completed", 3),
+        ended("snap", "Check parity snapshots", Some("fold"), "claude-acp", 80.0, "completed", 4),
+        ended("copy", "Review composer copy", None, "gemini", 48.0, "failed", 5),
+        ended("flaky", "Find flaky composer tests", None, "claude-acp", 115.0, "cancelled", 6),
+        tool("test", "execute", "cargo test -p ui", 7),
+        ended("docs", "Check the docs", None, "claude-acp", 21.0, "completed", 11),
+    ];
+    acp.messages.insert(chat.to_owned(), messages.into_iter().filter_map(|m| serde_json::from_value(m).ok()).collect());
+    acp.tool_calls.insert(chat.to_owned(), calls.into_iter().filter_map(|c| serde_json::from_value(c).ok()).collect());
 }
 
 fn lenses() -> Lenses<State> {
@@ -144,6 +176,8 @@ pub fn section(c: &Ctx) -> El {
     let actions = sheet::Actions { row: Rc::new(|_: &mut State, _: &mut Tx| {}), command: Rc::new(|_: &mut State, _: &mut Tx, _| {}), ask: Rc::new(|_: &mut State, _| {}) };
     let phone = col().w(390.0).padding(16.0).radius(14.0).fill(t.colors.popover).child(sheet::body(t, c.s, &spec, lenses(), &actions));
     let updates = col().w(720.0).max_w_full().h(420.0).child(ui::chat::transcript(t, c.s, UPDATES, lenses(), ui::markdown::Hooks::default()));
+    let past = col().w(720.0).max_w_full().h(460.0).child(ui::chat::transcript(t, c.s, PAST, lenses(), ui::markdown::Hooks::default()));
+    let past_phone = col().w(390.0).h(560.0).child(ui::chat::transcript_on(t, c.s, PAST_PHONE, lenses(), ui::markdown::Hooks::default(), true));
     row()
         .w_full()
         .flex_wrap()
@@ -152,4 +186,6 @@ pub fn section(c: &Ctx) -> El {
         .child(cell(t, "desktop tray", desktop))
         .child(cell(t, "phone sheet, 390 wide", phone))
         .child(cell(t, "sub-agent updates in the chat", updates))
+        .child(cell(t, "past turns' subagents, one line open and one folded", past))
+        .child(cell(t, "past turns' subagents, 390 wide", past_phone))
 }

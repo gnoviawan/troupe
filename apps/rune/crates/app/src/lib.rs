@@ -527,6 +527,8 @@ mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
 #[cfg(test)]
+mod past_agents_tests;
+#[cfg(test)]
 mod subagent_update_tests;
 mod subagent_panel_view;
 mod subagent_tick;

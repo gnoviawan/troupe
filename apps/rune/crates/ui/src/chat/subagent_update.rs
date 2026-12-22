@@ -200,15 +200,21 @@ fn row_view<S: 'static>(ctx: &Ctx<S>, state: &S, key: &str, item: &UpdateItem, r
     if let Some(words) = body(&item.kind) {
         update = update.append_control_description(words);
     }
-    let (session, runs, phone) = (ctx.session.clone(), runs.to_vec(), ctx.phone);
-    let update = update.on_press(move |s: &mut S, tx: &mut Tx| {
+    let update = opens(ctx, update, dispatch, runs, opener);
+    outer.hover(c.row_hover).child(update).children(answers)
+}
+
+/// `row`, keyed `opener` in the chat, pressed to open the detail of `dispatch` among `runs`; the
+/// closed detail gives focus back to it.
+pub(super) fn opens<S: 'static>(ctx: &Ctx<S>, row: El, dispatch: String, runs: &[String], opener: String) -> El {
+    let (lenses, session, runs, phone) = (ctx.lenses, ctx.session.clone(), runs.to_vec(), ctx.phone);
+    row.on_press(move |s: &mut S, tx: &mut Tx| {
         (lenses.reader_mut)(s).open_subagent_from(&session, &dispatch, &runs, &opener);
         // The desktop detail replaces the chat, so focus goes in with it; a sheet takes its own.
         if !phone {
             tx.focus_when_shown(format!("subagent-back-{session}"), tx.focus_visible());
         }
-    });
-    outer.hover(c.row_hover).child(update).children(answers)
+    })
 }
 
 /// The event for the wake prompt `message_id` with its parsed `update` and prompt text.

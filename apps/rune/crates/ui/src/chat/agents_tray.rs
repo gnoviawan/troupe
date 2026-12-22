@@ -1,7 +1,8 @@
 //! What the agents tray shows (`use-agents-tray.ts`, `use-current-turn-subagents.ts`,
 //! `ChatStatusChips`' old Subagents and Background segments): every subagent and every background
 //! command of a chat, in one tray above the composer. The tray replaces the status rail and the
-//! inline subagent cards, so this module only selects and words the rows; `agents_tray_view.rs`
+//! inline subagent cards, so this module only selects and words the rows (a past turn's subagents,
+//! which it no longer lists, fold into that turn: `past_agents.rs`); `agents_tray_view.rs`
 //! draws them (desktop) and `agents_tray_sheet.rs` draws the phone sheet.
 //!
 //! - Subagents: the current turn's, then the background ones of older turns that still run.
@@ -153,7 +154,7 @@ pub fn tray<'a>(state: &'a model::acp::State, session_id: &str) -> Tray<'a> {
 /// Puts each row under the row whose dispatch started it (`parentToolCallId`), depth first, with
 /// every list of siblings in the order it came in. A row whose parent is no row (trimmed, or
 /// settled in an older turn) is flat, and so is one whose parents never reach a top row.
-fn nest(rows: Vec<TrayRow<'_>>) -> Vec<TrayRow<'_>> {
+pub(super) fn nest(rows: Vec<TrayRow<'_>>) -> Vec<TrayRow<'_>> {
     let ids: std::collections::HashMap<String, usize> = rows.iter().enumerate().rev().map(|(n, r)| (tool_id(r.tool), n)).collect();
     let up: Vec<Option<usize>> = rows.iter().map(|r| parent_id(r.tool).and_then(|id| ids.get(id)).copied()).collect();
     let reaches_top = |row: usize| std::iter::successors(Some(row), |n| up[*n]).take(rows.len() + 1).count() <= rows.len();

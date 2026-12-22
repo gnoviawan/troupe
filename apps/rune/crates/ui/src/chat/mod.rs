@@ -35,6 +35,7 @@ pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod older_status;
+mod past_agents;
 mod reveal;
 mod rows;
 pub mod user_chips;
@@ -83,6 +84,8 @@ mod plan_motion_tests;
 mod plan_tests;
 #[cfg(test)]
 mod older_status_tests;
+#[cfg(test)]
+mod past_agents_tests;
 #[cfg(test)]
 mod prompt_card_tests;
 #[cfg(test)]
@@ -789,9 +792,15 @@ pub(crate) struct Ctx<S> {
     pub phone: bool,
     /// Each tinted row's note colour, by row key ([`Lenses::note_marks`]).
     pub marks: std::collections::HashMap<String, model::notes::NoteColor>,
+    /// The subagents the transcript lists itself, found when a turn first asks ([`Ctx::past`]).
+    pub past: std::cell::OnceCell<past_agents::Past>,
 }
 
 impl<S> Ctx<S> {
+    fn past(&self, s: &S) -> &past_agents::Past {
+        self.past.get_or_init(|| past_agents::Past::of((self.lenses.acp)(s), &self.session))
+    }
+
     pub fn messages<'s>(&self, s: &'s S) -> &'s [acp::types::ChatMessage] {
         (self.lenses.acp)(s).messages.get(&self.session).map_or(&[], Vec::as_slice)
     }
@@ -905,7 +914,7 @@ pub fn transcript_on<S: 'static>(
     let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
     // Cached rows ask the hooks through this recorder, so a row knows what it showed.
     let hooks = crate::markdown::probe::recording(&hooks);
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks });
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks, past: Default::default() });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &listed.enter);
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());

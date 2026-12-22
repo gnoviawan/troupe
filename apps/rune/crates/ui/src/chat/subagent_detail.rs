@@ -239,7 +239,7 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
     let id = tool_id(p.tool);
     // S11's prose is 15 on 24 (the chat's is 14).
     let hooks = Hooks { body_font: Some(PROSE_TEXT), ..hooks };
-    let ctx = Ctx { t, session: p.session.to_owned(), rows: std::rc::Rc::default(), lenses, hooks, phone: false, marks: Default::default() };
+    let ctx = Ctx { t, session: p.session.to_owned(), rows: std::rc::Rc::default(), lenses, hooks, phone: false, marks: Default::default(), past: Default::default() };
     let children = child_calls(ctx.tools(state), &id).len();
     let focus_to = return_focus(state, p.session, &id, lenses);
     let close = {

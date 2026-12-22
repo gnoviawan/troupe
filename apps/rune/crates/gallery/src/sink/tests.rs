@@ -89,6 +89,18 @@ fn draws_the_nested_agents_tray_and_its_sheet() {
     assert!(left("subagent-update-wake-1").is_some() && left("subagent-update-wake-1-open").is_none(), "and one it dropped is plain");
 }
 
+/// A past turn's subagents: the desktop and the phone cell show the open line and the folded one.
+#[test]
+fn draws_the_subagents_of_past_turns() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.label).collect();
+    let count = |label: &str| labels.iter().filter(|l| *l == label).count();
+    for label in ["Ran 4 agents", "Ran 1 agent", "Check parity snapshots, Done", "Review composer copy, Failed", "Find flaky composer tests, Stopped"] {
+        assert!(count(label) >= 2, "{label}: {labels:?}");
+    }
+}
+
 #[test]
 fn builds_in_both_appearances() {
     for light in [false, true] {

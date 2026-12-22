@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, classify};
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{BubbleAlign, BubbleVariant, IconActionButton, IconActionSize};
 
 fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
@@ -347,9 +347,9 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         reader_mut(s).toggle(&row_key, &toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
-    let units = units(&a.items, |n| is_dispatch(tools, n));
     let mut frame = col().w_full().my(4.0).min_w(0.0).child(header);
     if open {
+        let units = units(&a.items, |n| is_dispatch(tools, n), |calls| ctx.past(s).lists(calls));
         let body = col()
             .key(format!("activity-body-{key}"))
             .w_full()
@@ -423,17 +423,17 @@ pub(super) fn layout(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Sl
 }
 
 /// The turn's steps as `TurnSteps` counts them: `layout`'s slots, with a run of thoughts alone
-/// (which draws bare) split into its thoughts. Subagent dispatches are not steps: their rows live
-/// in the agents tray above the composer, so the transcript draws none of them and "Show N
-/// earlier steps" does not count them.
-pub(super) fn units(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Slot<'_>> {
+/// (which draws bare) split into its thoughts. A group of subagents is one step while the
+/// transcript lists any of them (`listed`, [`super::past_agents`]); one whose rows are all in the
+/// agents tray draws nothing, so "Show N earlier steps" does not count it.
+pub(super) fn units(items: &[Item], dispatch: impl Fn(usize) -> bool, listed: impl Fn(&[usize]) -> bool) -> Vec<Slot<'_>> {
     let mut out = Vec::new();
     for slot in layout(items, dispatch) {
         match slot {
             Slot::Run(members) if !members.iter().any(|m| matches!(m, Item::Tool(_))) => {
                 out.extend(members.into_iter().map(|m| Slot::Run(vec![m])));
             }
-            Slot::Group(_) => {}
+            Slot::Group(calls) if !listed(&calls) => {}
             slot => out.push(slot),
         }
     }
@@ -469,7 +469,10 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Sl
                     _ => work_run(ctx, s, &items, live),
                 }
             }
-            Slot::Group(_) => unreachable!("`units` leaves subagent dispatches to the agents tray"),
+            Slot::Group(calls) => {
+                let id = ctx.tools(s).get(calls[0]).map_or("", |t| tool_id(t));
+                reveal(id, super::past_agents::group(ctx, s, id, &calls, a.parent_turn))
+            }
             Slot::Step(item) => step(ctx, s, item, a.active, false),
         });
     }
@@ -509,41 +512,68 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
         return col().w_full().children(steps_of(ctx, s, items, live));
     };
     let failed = calls.iter().any(|t| t.get("status").and_then(serde_json::Value::as_str) == Some("failed"));
-    let key = format!("run-{}", calls.first().map_or("", |t| tool_id(t)));
-    let open = (ctx.lenses.reader)(s).is_tool_open(&key);
+    let key = &format!("run-{}", calls.first().map_or("", |t| tool_id(t)));
+    let open = (ctx.lenses.reader)(s).is_tool_open(key);
     let ink = if failed { c.destructive } else { c.muted_foreground };
-    let font = TEXT_XS;
+    let line = Fold { key, label, ink, open, live, stat: (added, removed), touch: false };
+    fold(ctx, line, || {
+        let still = crate::base::shimmer_text::reduced_motion();
+        // `RowReveal` around each member: one that arrived live rises in.
+        let reader = (ctx.lenses.reader)(s);
+        let members = steps_of(ctx, s, items, live).into_iter().zip(items).enumerate();
+        members
+            .map(|(n, (body, item))| {
+                let id = enter_id(ctx, s, item).unwrap_or_else(|| n.to_string());
+                turn::row_reveal(format!("{key}-step-{id}"), reader.arrival(&ctx.session, &id), still, body)
+            })
+            .collect()
+    })
+}
+
+/// A rollup line of a turn and what it folds.
+pub(super) struct Fold<'a> {
+    pub key: &'a str,
+    pub label: String,
+    pub ink: rune::Color,
+    pub open: bool,
+    /// The turn's running tail: the label shimmers.
+    pub live: bool,
+    /// The summed `+N −M`, shown when either counts.
+    pub stat: (usize, usize),
+    /// A 44-point line at the phone's text size.
+    pub touch: bool,
+}
+
+/// The rollup: its chevron, label and diff stat in one button, with `members` under it while open.
+pub(super) fn fold<S: 'static>(ctx: &Ctx<S>, line: Fold<'_>, members: impl FnOnce() -> Vec<El>) -> El {
+    let t = ctx.t;
+    let Fold { key, label, ink, open, live, stat: (added, removed), touch } = line;
+    let (font, height) = if touch { (TEXT_TOUCH, 44.0) } else { (TEXT_XS, 28.0) };
     let mut trigger = row()
         .key(format!("{key}-toggle"))
         .role("button")
         .label(label.clone())
+        .expanded(open)
         .w_full()
-        .min_h(28.0)
+        .min_h(height)
         .gap(6.0)
         .items_center()
         .focusable(true)
+        .press_on_return()
         .child(turn::chevron(open, 13.0, ink).key(format!("{key}-chevron")))
         .child(if live { crate::shimmer_text(t, label, font, false).min_w(0.0) } else { text(label).font(font).color(ink).single_line().truncate().min_w(0.0) });
     if added > 0 || removed > 0 {
-        trigger = trigger.child(super::diff::stat(t, added, removed, false, TEXT_XS));
+        trigger = trigger.child(super::diff::stat(t, added, removed, false, font));
     }
-    let (reader, toggled) = (ctx.lenses.reader_mut, key.clone());
+    let (reader, toggled) = (ctx.lenses.reader_mut, key.to_owned());
     let trigger = trigger.on_press(move |s: &mut S, tx: &mut rune::Tx| {
         reader(s).toggle_tool(&toggled);
         turn::glide(tx, crate::base::shimmer_text::reduced_motion());
     });
-    let mut frame = col().key(key.clone()).w_full().min_w(0.0).child(trigger);
+    let mut frame = col().key(key.to_owned()).w_full().min_w(0.0).child(trigger);
     if open {
         let still = crate::base::shimmer_text::reduced_motion();
-        // `RowReveal` around each member: one that arrived live rises in.
-        let reader = (ctx.lenses.reader)(s);
-        let members = steps_of(ctx, s, items, live).into_iter().zip(items).enumerate().map(|(n, (body, item))| {
-            let id = enter_id(ctx, s, item).unwrap_or_else(|| n.to_string());
-            turn::row_reveal(format!("{key}-step-{id}"), reader.arrival(&ctx.session, &id), still, body)
-        });
-        frame = frame.child(
-            col().key(format!("{key}-body")).w_full().min_w(0.0).pl(16.0).transition(turn::fold_body(still)).children(members.collect::<Vec<_>>()),
-        );
+        frame = frame.child(col().key(format!("{key}-body")).w_full().min_w(0.0).pl(16.0).transition(turn::fold_body(still)).children(members()));
     }
     frame
 }
