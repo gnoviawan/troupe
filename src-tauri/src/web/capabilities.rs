@@ -453,6 +453,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "devices.set_access"
+        | "device_set_can_approve"
         | "devices.restore"
         | "devices.forget"
         // A view-only device asks for itself; the handler checks it is an

@@ -115,3 +115,29 @@ fn different_hosts_do_not_share_routes_or_notifications() {
     assert!(!other.has_changed().unwrap());
     super::routes::clear_source(key);
 }
+
+#[tokio::test]
+async fn a_host_serves_its_listener_and_listed_origins_but_never_the_hosted_app() {
+    use super::routes::{serves_origin, ListenerRoutes};
+    let dir = tempfile::tempdir().unwrap();
+    let allowed = crate::web::origin::OriginPolicy::parse_list(
+        "https://proxy.example.com,https://app.usetroupe.dev",
+    )
+    .unwrap();
+    let listener = ListenerRoutes::new(dir.path(), "127.0.0.1:8080".parse().unwrap(), allowed);
+    for served in ["http://localhost:8080", "https://proxy.example.com"] {
+        assert!(serves_origin(dir.path(), served), "{served}");
+    }
+    for foreign in [
+        "http://localhost:9090",
+        "https://app.usetroupe.dev",
+        "https://elsewhere.example.com",
+        "not an origin",
+    ] {
+        assert!(!serves_origin(dir.path(), foreign), "{foreign}");
+    }
+    let other = tempfile::tempdir().unwrap();
+    assert!(!serves_origin(other.path(), "http://localhost:8080"), "another host's listener");
+    drop(listener);
+    assert!(!serves_origin(dir.path(), "http://localhost:8080"), "a stopped listener serves nothing");
+}

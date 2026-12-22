@@ -511,6 +511,9 @@ pub(super) fn handle_answer_mcp_install(
             "only an authenticated client of this session can answer it",
         );
     }
+    if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
+        return reply;
+    }
     let inputs = string_map(payload.get("inputs"));
     let secret_values = string_map(payload.get("secretValues"));
     let decision = match payload.get("decision").and_then(Value::as_str) {

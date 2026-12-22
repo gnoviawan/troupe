@@ -38,6 +38,20 @@ pub const DEVICE_PENDING_LIMIT_CODE: &str = "PAIRING_PENDING_LIMIT";
 pub const DEVICE_PENDING_LIMIT_MESSAGE: &str = "too many devices are waiting for approval";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_CODE: &str = "AUTH_UNAVAILABLE";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE: &str = "device registry unavailable";
+/// Refusal when a signed device may write but its owner turned off approval
+/// answers for it (or it is not an approved full-control device).
+pub const APPROVE_NOT_ALLOWED_CODE: &str = "APPROVE_NOT_ALLOWED";
+pub const APPROVE_NOT_ALLOWED_MESSAGE: &str =
+    "this device is not allowed to answer permission requests";
+/// The host-local principal always may approve; it has no registry row whose
+/// capability can be edited through device management.
+pub const DEVICE_HOST_LOCAL_IMMUTABLE_CODE: &str = "DEVICE_HOST_LOCAL_IMMUTABLE";
+pub const DEVICE_HOST_LOCAL_IMMUTABLE_MESSAGE: &str =
+    "the host-local entry always can approve and cannot be changed";
+/// A signed device may not turn approving on for itself.
+pub const APPROVE_SELF_GRANT_CODE: &str = "APPROVE_SELF_GRANT";
+pub const APPROVE_SELF_GRANT_MESSAGE: &str =
+    "a device cannot grant itself permission to approve";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagementError {
@@ -75,6 +89,7 @@ pub(crate) fn public_device(device: &Device) -> DevicePublic {
         },
         compat: matches!(device.origin, DeviceOrigin::Compat),
         requires_token_rotation: matches!(device.origin, DeviceOrigin::Compat),
+        can_approve: device.may_approve(),
         changes_requested: device.changes_requested(),
     }
 }
@@ -133,6 +148,33 @@ pub(crate) fn ensure_manager(
                 ))
             }
         }
+    }
+}
+
+/// Whether this principal may answer a permission request. This is the one
+/// capability check shared by `respond_permission` and the durable approval
+/// commands: host-local always may, legacy principals keep their previous
+/// write-only behavior, and a signed device must currently be an approved,
+/// non-revoked full-control device whose `can_approve` owner preference is on.
+pub(crate) fn ensure_can_approve(
+    principal: &DevicePrincipal,
+    auth: &RemoteAuth,
+) -> Result<(), ManagementError> {
+    let DevicePrincipal::Device { device_id, .. } = principal else {
+        return Ok(());
+    };
+    let state = auth.live_state(device_id);
+    if let Some((code, message)) = state_refusal(state) {
+        return Err(error(code, message));
+    }
+    let device = auth.device(device_id).ok_or(error(
+        DEVICE_NOT_FOUND_CODE,
+        DEVICE_NOT_FOUND_MESSAGE,
+    ))?;
+    if device.may_approve() {
+        Ok(())
+    } else {
+        Err(error(APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE))
     }
 }
 
@@ -341,6 +383,68 @@ pub(crate) fn set_device_access_with_policy(
         .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
     drop(registry);
     log::info!("Remote device access changed to {:?}", public.access);
+    Ok(public)
+}
+
+/// Change whether an approved, non-revoked device may answer permission
+/// requests. Callers authorize with [`ensure_manager`] first. The preference
+/// may be edited while the device is view-only, but it takes effect only with
+/// full control. The host-local entry is not a registry row and is immutable.
+pub(crate) fn set_device_can_approve(
+    auth: &RemoteAuth,
+    device_id: &str,
+    can_approve: bool,
+) -> Result<DevicePublic, ManagementError> {
+    if device_id == auth.host().id || device_id == "host-local" {
+        return Err(error(
+            DEVICE_HOST_LOCAL_IMMUTABLE_CODE,
+            DEVICE_HOST_LOCAL_IMMUTABLE_MESSAGE,
+        ));
+    }
+    let unavailable = error(
+        DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+        DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+    );
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if !matches!(current.approval, Approval::Approved) {
+        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
+    }
+    // Its socket keeps the legacy write-only behavior, so the setting would
+    // report a restriction that is not enforced.
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        return Err(error(
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
+    let changed = current.can_approve != Some(can_approve);
+    if changed {
+        registry
+            .set_can_approve(auth.dir(), device_id, can_approve)
+            .map_err(|_| unavailable)?;
+    }
+    let public = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .map(public_device)
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    drop(registry);
+    if changed {
+        log::info!("Remote device {device_id} approve capability changed to {can_approve}");
+    }
     Ok(public)
 }
 
