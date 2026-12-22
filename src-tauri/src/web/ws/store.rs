@@ -9,8 +9,10 @@ use troupe_protocol::ws::{
 };
 
 use super::*;
+use crate::telemetry::catalog::{McpSource, TelemetryEvent};
 use crate::web::auth::principal::{DEVICE_PENDING_CODE, DEVICE_PENDING_MESSAGE};
 use crate::web::auth::registry::{Access, Approval, DeviceOrigin};
+use crate::web::mcp_registry;
 use crate::web::store::{
     is_valid_legacy_device_id, unix_ms, Precondition, StoreError, WriteOutcome,
     STORE_VALUE_MAX_BYTES,
@@ -153,6 +155,29 @@ pub(super) async fn handle_store_read(
     }
 }
 
+/// Clients save the servers they install from the catalog as part of the whole
+/// list, so an install is counted here, once the list is stored.
+fn write_value(
+    store: &WebStore,
+    key: &str,
+    value: Value,
+    precondition: Precondition,
+    identity: &ClientIdentity,
+    now_ms: u64,
+) -> Result<WriteOutcome, StoreError> {
+    let is_mcp_list = key == mcp_registry::STORE_KEY;
+    let previous = if is_mcp_list { store.peek(key)? } else { None };
+    let outcome = store.write(key, value, precondition, identity, now_ms)?;
+    if let (true, WriteOutcome::Shared { value, .. }) = (is_mcp_list, &outcome) {
+        for _ in 0..mcp_registry::catalog_installs(previous.as_ref(), value) {
+            crate::telemetry::record(TelemetryEvent::McpInstalled {
+                source: McpSource::Registry,
+            });
+        }
+    }
+    Ok(outcome)
+}
+
 /// `store_write` → `WebStore::write` (atomic replace). Reply = `{ revision }`
 /// for a device key, `{ value, revision, merged }` for a shared key.
 pub(super) async fn handle_store_write(
@@ -202,7 +227,7 @@ pub(super) async fn handle_store_write(
     let result = tokio::task::spawn_blocking(move || {
         let now_ms = unix_ms();
         claim_for_desktop(&store, &identity, carrier, now_ms)?;
-        store.write(&parsed.key, parsed.value, precondition, &identity, now_ms)
+        write_value(&store, &parsed.key, parsed.value, precondition, &identity, now_ms)
     })
     .await;
     match result {
@@ -410,3 +435,7 @@ pub(super) async fn handle_store_migrate_legacy_device(
         Err(join_err) => task_failed(id, "STORE_WRITE_FAILED", join_err),
     }
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

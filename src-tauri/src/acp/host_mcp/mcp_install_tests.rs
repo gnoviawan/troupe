@@ -653,6 +653,32 @@ fn two_saves_at_once_keep_both_servers() {
     assert_eq!(saved.len(), 16, "{saved:?}");
 }
 
+#[test]
+fn an_install_is_counted_only_once_the_list_is_saved() {
+    use crate::telemetry::catalog::{McpSource, TelemetryEvent};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("store.json");
+    let store = Arc::new(WebStore::open(file.clone(), StorePolicy::default()).unwrap());
+    let catalog = Arc::new(McpCatalogService::service_for_rows(Vec::new(), ALL_RUNNERS));
+    let installer = HostMcpInstall::for_tests(catalog, store);
+    let installs = |source| {
+        let install = TelemetryEvent::McpInstalled { source };
+        crate::telemetry::RECORDED
+            .with_borrow(|events| events.iter().filter(|event| **event == install).count())
+    };
+    let imported = json!({ "id": "1", "name": "echo", "command": "echo" });
+    let listed = json!({ "id": "2", "name": "notes", "command": "npx", "catalog": {} });
+
+    installer.save(&imported).unwrap();
+    installer.save(&listed).unwrap();
+    assert_eq!((installs(McpSource::Custom), installs(McpSource::Registry)), (1, 1));
+
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    installer.save(&imported).unwrap_err();
+    assert_eq!((installs(McpSource::Custom), installs(McpSource::Registry)), (1, 1));
+}
+
 /// An orchestrated child runs on a private session no client subscribes to:
 /// its install card shows on its chat as the child's agent, is answered from
 /// the chat, and stays open when the chat's turn ends.
