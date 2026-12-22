@@ -194,7 +194,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
 }
 
 #[test]
-fn credential_bearing_kinds_are_receipt_only() {
+fn kinds_with_credentials_or_drafts_are_receipt_only() {
     for name in [
         "authenticate_agent",
         "respond_elicitation",
@@ -203,6 +203,8 @@ fn credential_bearing_kinds_are_receipt_only() {
         // A terminal claim and token-bearing share URLs.
         "ssh_session_open",
         "listeners_rotate_token",
+        // The drafts of every pending request.
+        "crew_request_edit",
     ] {
         assert!(!class_of(name).unwrap().1.stores_payload(), "{name}");
     }

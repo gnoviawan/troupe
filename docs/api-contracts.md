@@ -601,7 +601,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_requests` | read | `{requests}`: pending first, then the last 50 resolved; see Crew approvals below. |
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
-| `crew_request_edit` | command | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). |
+| `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. Returns `{rule}`. |
@@ -1271,7 +1271,8 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
 `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
-`toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
+`toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
+nullable `alwaysAsks`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -1284,7 +1285,8 @@ words, `name=value` pairs with secret-like names and the word after
 uses this redacted title. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
-newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
+newest first. The separate schema 1 `crew-requests.json` ledger is readable by
+its owner only (Unix mode `0600`), uses atomic
 replacement and prunes old resolved entries; boot expires pending responders.
 The ledger is history only and never gates a permission card: when a write
 fails the entry is kept in memory, still published to watchers, and the card is
@@ -1295,7 +1297,50 @@ starts. A request whose turn ended before its entry was written is expired
 right after the write. Turn cancellation, completion and driver shutdown
 also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
-obvious secret fields, and is bounded to 2048 UTF-8 bytes.
+obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
+JSON, or empty when the call reported no input. An object lists at most 12
+fields; the ones left out there, or to keep the size limit, are counted by one
+trailing `{"…": "N more fields"}` entry (`"1 more field"` for one).
+
+`draft` is the exact message a member's tool is about to send, or `null`. It is
+never redacted and never cut, so a client may seed an editor with it as it is.
+It is set only when all of these hold; when the host is unsure it is `null`:
+
+- The request belongs to a member (`memberId`; this includes the member's
+  sub-agents) and is `pending`. Other chats and auto-allowed calls have none.
+- The tool's kind is `other` or `fetch`, and its name says it sends a message:
+  a word such as `send`, `reply`, `post`, or `add`/`create` with `comment` or
+  `message`. Names that also delete, write files, run commands, type, fill a
+  form, or read or update something are excluded, and so are tools of browser,
+  terminal and file apps. Agents report `other` for every MCP tool, so the kind
+  alone says nothing. An agent that reports no tool name gets no drafts.
+- The permission request itself carries the input. Text from earlier streamed
+  updates of the call is never used, because it can be partial.
+- The input has a nonblank text field named `text`, `body`, `message`, `content`,
+  `reply`, `caption` or `comment`, in that order, at the top level and then one
+  level deep. Text beside a file path (`path`, `file`, `filename`, `filepath`,
+  `uri`) counts only for a comment or review tool, and `content` never does.
+- The text is at most 8192 UTF-8 bytes (the edit limit) and a check finds nothing
+  in it that looks like a credential.
+- All pending drafts together stay within 64 KiB as JSON; a request that would
+  go over it has none.
+
+`draft` lives in host memory only. It is never written to the ledger, is dropped
+when the request is answered or expires, and is gone after a restart. It is sent
+only in the `requests` scope of the crew watch and in the replies that return
+`{requests}`, both of which need View access. It is never logged, and push
+notifications never include it.
+
+`alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
+the user, or `null` when no guard fired (including requests without a member,
+which the guard does not check). When several guards fire, the first of
+`delete`, `payments`, `mass_messaging`, `unassigned_app` and `unverified` is
+named. `unassigned_app` means the host knows the app and the member was not
+given it. When the host cannot tell (the app is not in its registry, an assigned
+entry is gone or cannot be started, or the names do not match) it is
+`unverified`, which also covers a missing tool, input, title or kind, a mode
+switch, and a request without an allow-once option. `public_posting` is never set.
+Hosts older than these fields omit `draft` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
@@ -1318,7 +1363,7 @@ the reply is `CREW_FOLLOW_UP_NOT_DELIVERED` and the request records
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
-Deletes, unassigned MCP apps, payment tools or titles (tool name or original,
+Deletes (see below), unassigned MCP apps, payment tools or titles (tool name or original,
 unredacted title containing pay, payment, payout, refund, charge, invoice,
 checkout, subscription, transfer, purchase, billing or send_money), more than
 ten recipients, missing tool, input, title or kind, mode switches, and missing
@@ -1330,6 +1375,21 @@ semicolon-separated entries. Kind `other` is auto-allowed only by a rule whose
 `match.kind` is `other`, or by member AllowAll. The guard also applies to a
 member's sub-agent children (native or `subagent_start`): the member is resolved
 through the child's chat, its parent session and its root chat.
+
+A call is a delete when its kind is `delete`, or its tool name says so: a verb
+such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,
+`cancel` with an event or a message, or a move to the trash or to deleted items.
+Taking a mark off something (`remove_label`, `remove_reaction`), listing or
+restoring from the trash, `undelete`, and drag and drop are not deletes. An
+ambiguous name such as `delete_label` asks. The same check reads the arguments
+of generic tools, but only fields that hold an action or a tool name (`action`,
+`operation`, `method`, `tool`, `tool_name`, `tool_slug`, `function` and similar,
+at any depth, and `name` beside `arguments`), never free text.
+The host cannot recognize a delete that shows only elsewhere: in SQL, code or
+plain-language instructions, in arguments sent as a JSON string, in other fields
+(adding a `TRASH` label, `{"deleted": true}`), in an update that blanks the
+content, or in a tool or action whose name does not say it.
+
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and
 redacted preview from this cache. Context is released with child routes and
@@ -1337,7 +1397,7 @@ limited to 4096 calls per driver; evicted context requires confirmation.
 MCP assignment checks resolve stored registry ids
 and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
-recognized reliably by the host. `crew_always_asks` exposes the five fixed
+recognized reliably by the host. `crew_always_asks` exposes the six fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
 
