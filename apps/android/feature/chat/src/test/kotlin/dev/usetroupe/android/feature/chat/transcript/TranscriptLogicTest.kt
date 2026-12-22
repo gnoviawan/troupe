@@ -85,7 +85,17 @@ class TranscriptLogicTest {
         assertEquals(OlderBanner.Error, TranscriptFollow.banner(history.copy(phase = OlderHistoryPhase.Error), atLiveEdge = true))
         assertEquals(OlderBanner.StartOfChat, TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = false))
         assertNull(TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = true))
-        assertNull(TranscriptFollow.banner(history, atLiveEdge = false))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = false))
+        assertNull(TranscriptFollow.banner(history, atLiveEdge = true))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = true, scrollable = false))
+    }
+
+    @Test
+    fun jumpPillWords() {
+        assertEquals("Latest", TranscriptFollow.jumpText(0))
+        assertEquals("1 new message", TranscriptFollow.jumpText(1))
+        assertEquals("3 new messages", TranscriptFollow.jumpText(3))
+        assertEquals("99+ new messages", TranscriptFollow.jumpText(120))
     }
 
     @Test

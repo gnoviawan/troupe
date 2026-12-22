@@ -1,9 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.markdown
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +19,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
@@ -54,15 +53,14 @@ internal object HighlightMemo {
 internal fun shouldHighlight(block: MdCodeBlock): Boolean =
     !SyntaxHighlighter.isPlain(block.language) && (block.closed || block.code.length <= STREAMING_HIGHLIGHT_LIMIT)
 
+/** The header label: the file the fence names, else its language (v2 E1 `.cb .h`). */
+internal fun codeHeaderLabel(block: MdCodeBlock): String = block.title ?: codeLanguageLabel(block.language)
+
 /**
- * A fenced code block (Streamdown `CodeBlock` as `ChatMarkdownCode` configures it):
- * - container: 12dp radius, 1dp `border`, 8dp padding, 8dp gap, on `card` (the PWA classes say
- *   `bg-sidebar`; screenshot 06 renders #0f1011, which is `card`);
- * - header: 32dp, the language in mono, 4dp in, muted;
- * - actions pill 8dp from the top and end: Download then Copy, 24dp slots with 14dp glyphs, both
- *   disabled while the reply streams;
- * - body: 6dp radius, 1dp `border`, `background`, 16dp padding, mono 15/24, never wraps, capped at
- *   400dp and scrolls both ways.
+ * A fenced code block per v2 E1 (`.cb`): one card, 12dp radius, the card surface; a 40dp header
+ * (12dp in, 4dp at the end) with the file name or language in 13sp mono muted and a 36dp Copy
+ * whose glyph swaps to a check (no toast); then the code in mono 13/20, 12dp sides and bottom,
+ * never wrapping, scrolling sideways and capped at 400dp tall. Copy is off while the reply streams.
  */
 @Composable
 internal fun CodeBlockView(block: MdCodeBlock, modifier: Modifier = Modifier) {
@@ -82,63 +80,52 @@ internal fun CodeBlockView(block: MdCodeBlock, modifier: Modifier = Modifier) {
             highlightedCode(source, block.language, palette, highlight)
         }
     }
-    val label = codeLanguageLabel(block.language)
-    Box(
+    val label = codeHeaderLabel(block)
+    Column(
         modifier
             .fillMaxWidth()
-            .clip(TroupeRadii.XlShape)
-            .background(colors.card)
-            .border(1.dp, colors.border, TroupeRadii.XlShape)
-            .padding(8.dp),
+            .cardSurface(TroupeRadii.XlShape)
+            .clip(TroupeRadii.XlShape),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    label,
-                    style = TroupeTheme.typography.code,
-                    color = colors.mutedForeground,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .clip(TroupeRadii.MdShape)
-                    .background(colors.background)
-                    .border(1.dp, colors.border, TroupeRadii.MdShape)
-                    .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
-                    .semantics { contentDescription = "$label code" }
-                    .padding(16.dp),
-            ) {
-                Text(
-                    code,
-                    style = TroupeTheme.typography.code,
-                    color = if (colors.isDark) SyntaxPalette.Dark.plain else SyntaxPalette.Light.plain,
-                    softWrap = false,
-                )
-            }
-        }
         Row(
-            Modifier
-                .align(Alignment.TopEnd)
-                .clip(TroupeRadii.MdShape)
-                .background(colors.sidebarBackground.copy(alpha = 0.8f))
-                .border(1.dp, colors.sidebarBackground, TroupeRadii.MdShape)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().height(40.dp).padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                label,
+                style = TroupeTheme.typography.code.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                color = colors.mutedForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             actions.onDownload?.let { download ->
                 IconAction(
                     icon = TroupeIcons.Download,
                     label = "Download",
                     enabled = !streaming,
-                    onClick = { download(codeFileName(block.language), block.code) },
+                    onClick = { download(block.title ?: codeFileName(block.language), block.code) },
+                    size = 36.dp,
+                    glyph = 16.dp,
                 )
             }
-            CopyAction(enabled = !streaming, onCopy = { actions.onCopy(block.code) })
+            CopyAction(enabled = !streaming, onCopy = { actions.onCopy(block.code) }, size = 36.dp, glyph = 16.dp)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 400.dp)
+                .verticalScroll(rememberScrollState())
+                .horizontalScroll(rememberScrollState())
+                .semantics { contentDescription = "$label code" }
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+        ) {
+            Text(
+                code,
+                style = TroupeTheme.typography.code.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                color = palette.plain,
+                softWrap = false,
+            )
         }
     }
 }

@@ -63,15 +63,30 @@ internal object TranscriptFollow {
     fun shouldLoadOlder(firstVisibleIndex: Int, scrollable: Boolean, pinned: Boolean, history: OlderHistory): Boolean =
         firstVisibleIndex == 0 && scrollable && !pinned && !history.atHead && history.phase == OlderHistoryPhase.Idle
 
-    /** What the older-history banner shows (`OlderHistoryBanner.tsx:23-44`), or null. */
-    fun banner(history: OlderHistory, atLiveEdge: Boolean): OlderBanner? = when (history.phase) {
+    /**
+     * What the older-history banner shows (`OlderHistoryBanner.tsx:23-44`), or null. With older
+     * pages left it offers "Load more" (v2 G3) while the reader is away from the live edge, or
+     * always when the list is too short to scroll and so can never reach the top by scrolling.
+     */
+    fun banner(history: OlderHistory, atLiveEdge: Boolean, scrollable: Boolean = true): OlderBanner? = when (history.phase) {
         OlderHistoryPhase.Loading -> OlderBanner.Loading
         OlderHistoryPhase.Error -> OlderBanner.Error
-        OlderHistoryPhase.Idle -> if (history.atHead && !atLiveEdge) OlderBanner.StartOfChat else null
+        OlderHistoryPhase.Idle -> when {
+            history.atHead -> if (!atLiveEdge) OlderBanner.StartOfChat else null
+            !atLiveEdge || !scrollable -> OlderBanner.LoadMore
+            else -> null
+        }
+    }
+
+    /** The jump pill's words (v2 G3 `.jump`): "3 new messages", or "Latest" with nothing unread. */
+    fun jumpText(unread: Int): String = when (unread) {
+        0 -> "Latest"
+        1 -> "1 new message"
+        else -> "${badge(unread)} new messages"
     }
 }
 
-internal enum class OlderBanner { Loading, Error, StartOfChat }
+internal enum class OlderBanner { Loading, Error, StartOfChat, LoadMore }
 
 /** Brings the end of the last row into view: no animation, for following a stream. */
 internal suspend fun LazyListState.scrollToEnd() {

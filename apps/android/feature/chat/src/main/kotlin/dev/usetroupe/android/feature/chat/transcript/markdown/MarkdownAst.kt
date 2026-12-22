@@ -35,11 +35,12 @@ data class MdBlockquote(val blocks: List<MdBlock>) : MdBlock
 data object MdThematicBreak : MdBlock
 
 /**
- * A fenced code block. [language] is the fence info's first word lowercased, or null. [closed] is
- * false while the closing fence has not arrived yet (a streaming reply).
+ * A fenced code block. [language] is the fence info's language lowercased, or null; [title] is
+ * the file name the info names, if any ([FenceInfo]). [closed] is false while the closing fence
+ * has not arrived yet (a streaming reply).
  */
 @Immutable
-data class MdCodeBlock(val language: String?, val code: String, val closed: Boolean) : MdBlock
+data class MdCodeBlock(val language: String?, val code: String, val closed: Boolean, val title: String? = null) : MdBlock
 
 enum class MdAlign { Start, Center, End }
 

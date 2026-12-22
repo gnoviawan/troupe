@@ -12,7 +12,7 @@ internal class PPara(val lines: List<String>) : PBlock
 
 internal class PHeading(val level: Int, val text: String) : PBlock
 
-internal class PCode(val language: String?, val code: String, val closed: Boolean) : PBlock
+internal class PCode(val language: String?, val code: String, val closed: Boolean, val title: String? = null) : PBlock
 
 internal object PHr : PBlock
 
@@ -323,8 +323,8 @@ internal class BlockParser(private val lines: List<String>) {
             i++
         }
         if (!closed && code.isNotEmpty() && code[code.size - 1].isEmpty()) code.removeAt(code.size - 1)
-        val language = fence.info.split(' ', '\t').firstOrNull()?.lowercase()?.takeIf { it.isNotEmpty() }
-        return PCode(language, code.joinToString("\n"), closed)
+        val info = FenceInfo.parse(fence.info)
+        return PCode(info.language, code.joinToString("\n"), closed, info.title)
     }
 
     private fun stripIndent(line: String, indent: Int): String {
@@ -453,5 +453,31 @@ internal class BlockParser(private val lines: List<String>) {
             i++
         }
         return PPara(para)
+    }
+}
+
+/**
+ * A fence's info string: the language, and the file it shows when the info names one
+ * (```` ```css login.css ````, ```` ```ts title="src/a.ts" ````, ```` ```ts:src/a.ts ```` or
+ * ```` ```login.css ````). The title is the base name; a bare file name also gives the language.
+ */
+internal data class FenceInfo(val language: String?, val title: String?) {
+    companion object {
+        private val FILE = Regex("""^[\w@.~/\\-]*[\w-]\.[A-Za-z0-9]{1,10}$""")
+        private val TITLE_ATTR = Regex("""(?:title|filename|file)\s*=\s*["']?([^"'\s]+)["']?""", RegexOption.IGNORE_CASE)
+
+        fun parse(info: String): FenceInfo {
+            val words = info.trim().split(' ', '\t').filter { it.isNotEmpty() }
+            val first = words.firstOrNull() ?: return FenceInfo(null, null)
+            val (lang, inlinePath) = if (':' in first) first.substringBefore(':') to first.substringAfter(':') else first to null
+            val attr = TITLE_ATTR.find(info)?.groupValues?.get(1)
+            val path = attr ?: inlinePath?.takeIf { FILE.matches(it) } ?: words.getOrNull(1)?.takeIf { FILE.matches(it) }
+            if (path == null && FILE.matches(lang) && lang.contains('.')) {
+                return FenceInfo(lang.substringAfterLast('.').lowercase(), baseName(lang))
+            }
+            return FenceInfo(lang.lowercase().ifEmpty { null }, path?.let(::baseName))
+        }
+
+        private fun baseName(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
     }
 }

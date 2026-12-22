@@ -154,8 +154,11 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
     when (block) {
         is MdParagraph -> {
             val single = block.inlines.singleOrNull()
+            val link = if (prefix == null) standaloneLink(block) else null
             if (single is MdImage && prefix == null) {
                 SingleImage(single)
+            } else if (link != null) {
+                LinkCard(link)
             } else {
                 val prose = remember(block, colors, actions, prefix) { buildProse(block.inlines, colors, actions, prefix) }
                 ProseText(prose, proseStyle(), color, colors, Modifier.fillMaxWidth(), caret = caret, animate = animate)
