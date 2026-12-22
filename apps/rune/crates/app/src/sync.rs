@@ -472,12 +472,22 @@ impl State {
             }
         }
         memory.stale = kept;
+        // Half-typed edits, switches and the last ledger stay while the link comes back.
+        let (mut approvals, mut approval) = if kept {
+            (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
+        } else {
+            Default::default()
+        };
+        approvals.relink();
+        approval.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
             about_tab,
             role,
             memory,
+            approvals,
+            approval,
             ..Default::default()
         };
         self.session.sync.pre_auth_device = Some(Vec::new());

@@ -1318,6 +1318,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_approvals_tick(now, tx);
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1449,6 +1450,8 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-edit", crew::approval_edit_scene),
+            ("crew-approval-shape", crew::approval_shape_scene),
+            ("crew-approval-payment", crew::approval_payment_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

@@ -3,10 +3,12 @@
 //! and the answers Today and the member chat send. An older host answers any of these with
 //! `unknown command`; the matching control then hides and nothing shows broken.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use model::acp::Event;
 use model::crew_requests::{
-    APPROVE_NOT_ALLOWED, Act, FOLLOW_UP_COPY, FOLLOW_UP_NOT_DELIVERED, MAX_EDIT_BYTES, Support,
-    unknown_command,
+    APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, MAX_EDIT_BYTES, Support,
+    not_delivered_copy, unknown_command,
 };
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -19,23 +21,64 @@ use crate::sync::{CLOSED, Pending};
 /// The watch scope that carries the request ledger.
 pub const SCOPE: &str = "requests";
 
-/// Per-card UI: which Today card is open, the rule switches, and the one Edit field.
+/// Seconds an answered request's line stays on Today.
+pub const RESULT_SECS: f64 = 4.0;
+
+/// Per-card UI, keyed by request id so it survives a reconnect to the same host.
 #[derive(Default)]
 pub struct CardUi {
-    /// The Today card shown in full; None shows the newest.
+    /// The Today card shown in full. Pinned while Today is on screen, so a request that
+    /// arrives never swaps the card under the pointer.
     pub expanded: Option<String>,
     /// Requests whose "without asking" switch is on.
-    pub rule_on: std::collections::BTreeSet<String>,
-    /// The request whose Edit field is open, and its text.
-    pub editing: Option<String>,
-    pub edit: TextEdit,
+    pub rule_on: BTreeSet<String>,
+    /// Requests whose Edit field is open. The text lives in `edits`: a field can still write
+    /// its blur after it closes, which must not open it again.
+    pub editing: BTreeSet<String>,
+    pub edits: BTreeMap<String, TextEdit>,
+    /// Phone previews shown past their three lines.
+    pub preview_open: BTreeSet<String>,
     /// Requests with an answer on the wire.
-    pub busy: std::collections::BTreeSet<String>,
+    pub busy: BTreeSet<String>,
     /// An edit's command id, reused while the same text is retried after a dropped link.
     pub edit_command: Option<(String, String, String)>,
     pub rule_command: Option<(String, String)>,
+    /// Requests that resolved while this client watched, newest last.
+    pub results: Vec<Shown>,
     /// This link asked what the host supports (after its first ledger frame).
     pub probed: bool,
+}
+
+impl CardUi {
+    /// A new link to the same host: the reader keeps their place and half-typed text; the
+    /// answers in flight died with the old link.
+    pub(crate) fn relink(&mut self) {
+        self.busy.clear();
+        self.probed = false;
+    }
+
+    fn drop_edit(&mut self, id: &str) {
+        self.editing.remove(id);
+        self.edits.remove(id);
+    }
+}
+
+/// An answered request's one-line result, on Today for [`RESULT_SECS`] and in its chat until
+/// the conversation moves on. A failure stays on Today until it is dismissed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub id: String,
+    /// It waited on the user first; Today only lists those.
+    pub was_pending: bool,
+    until: f64,
+    expired: bool,
+    /// Wall time it was last news (ms), to tell a later user message.
+    since: f64,
+    /// The chat has been idle since, so its next turn is a new one.
+    idle: bool,
+    chat_over: bool,
+    failed: bool,
+    dismissed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,28 +112,39 @@ impl State {
     /// A `requests` frame. An older host that ignores the scope sends the Crew view here,
     /// which has no ledger: the feature hides.
     pub(crate) fn crew_requests_watched(&mut self, value: &Value) {
-        let had_auto = self.crew_ui.approvals.requests.iter().filter(|r| r.state == model::crew_requests::RequestState::AutoAllowed).count();
         if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
             self.crew_ui.approvals.view_only = !can;
         }
         match self.crew_ui.approvals.apply(value) {
-            Ok(()) => {
+            Ok(resolved) => {
                 let pending = self.crew_ui.approvals.pending_count();
-                log::info!("[crew.approvals] ledger: {pending} pending");
+                log::debug!("[crew.approvals] ledger: {pending} pending, {} resolved", resolved.len());
                 self.crew_approvals_probe();
-                let ui = &mut self.crew_ui.approval;
                 let approvals = &self.crew_ui.approvals;
-                ui.busy.retain(|id| approvals.get(id).is_some_and(|r| r.is_pending()));
-                ui.rule_on.retain(|id| approvals.get(id).is_some_and(|r| r.is_pending()));
-                if ui.editing.as_ref().is_some_and(|id| !approvals.get(id).is_some_and(|r| r.is_pending())) {
-                    ui.editing = None;
-                }
-                if ui.expanded.as_ref().is_some_and(|id| !approvals.get(id).is_some_and(|r| r.is_pending())) {
+                let ui = &mut self.crew_ui.approval;
+                let waits = |id: &String| approvals.get(id).is_some_and(ApprovalRequest::is_pending);
+                ui.busy.retain(waits);
+                ui.rule_on.retain(waits);
+                ui.editing.retain(waits);
+                ui.edits.retain(|id, _| waits(id));
+                ui.preview_open.retain(waits);
+                if ui.expanded.as_ref().is_some_and(|id| !waits(id)) {
                     ui.expanded = None;
                 }
-                // A rule allowed something new: read the rules so its line can name the rule.
-                let auto = approvals.requests.iter().filter(|r| r.state == model::crew_requests::RequestState::AutoAllowed).count();
-                if auto > had_auto && self.crew_ui.approvals.rules == Support::Yes {
+                // A rule allowed something: read the rules so its line can name the rule.
+                let auto = resolved.iter().any(|r| r.auto);
+                for r in resolved {
+                    ui.results.retain(|x| x.id != r.id);
+                    ui.results.push(Shown {
+                        id: r.id,
+                        was_pending: r.was_pending,
+                        until: self.now + RESULT_SECS,
+                        since: crate::ids::now_ms(),
+                        ..Shown::default()
+                    });
+                }
+                self.crew_results_note_failures();
+                if auto && self.crew_ui.approvals.rules == Support::Yes {
                     self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
                 }
             }
@@ -101,10 +155,147 @@ impl State {
         }
     }
 
-    /// The host refused the `requests` watch.
+    /// The host refused the `requests` watch. Only an older host has no ledger; any other
+    /// refusal leaves what is known alone until the next link.
     pub(crate) fn crew_requests_refused(&mut self, error: &WsError) {
         log::warn!("[crew.approvals] requests watch refused: {}", error.code);
-        self.crew_approvals_unsupported();
+        if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
+            self.crew_approvals_unsupported();
+        }
+    }
+
+    pub(crate) fn crew_approval_name(&self, r: &ApprovalRequest) -> String {
+        self.crew_approval_member(r).map_or_else(|| "Your crew".to_owned(), |m| m.name.clone())
+    }
+
+    pub(crate) fn crew_approval_member(&self, r: &ApprovalRequest) -> Option<&model::crew::CrewMemberView> {
+        let members = &self.crew.members;
+        members
+            .iter()
+            .find(|m| Some(&m.id) == r.member_id.as_ref())
+            .or_else(|| members.iter().find(|m| m.chat_id.as_deref() == Some(r.session_id.as_str())))
+    }
+
+    /// A result that turned into a failure (an edit's follow-up can fail minutes after it was
+    /// queued) is news again, wherever its line had already gone.
+    fn crew_results_note_failures(&mut self) {
+        let mut results = std::mem::take(&mut self.crew_ui.approval.results);
+        results.retain(|x| self.crew_ui.approvals.get(&x.id).is_some_and(|r| !r.is_pending()));
+        for x in &mut results {
+            let Some(r) = self.crew_ui.approvals.get(&x.id) else { continue };
+            if !x.failed && self.crew_ui.approvals.failure(r, "").is_some() {
+                log::warn!("[crew.approvals] an answered request did not reach its member");
+                *x = Shown {
+                    failed: true,
+                    since: crate::ids::now_ms(),
+                    idle: false,
+                    chat_over: false,
+                    ..x.clone()
+                };
+            }
+        }
+        self.crew_ui.approval.results = results;
+    }
+
+    /// Pin Today's open card and retire the result lines that had their time.
+    pub(crate) fn crew_approvals_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let today = self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
+        let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
+        self.crew_ui.approval.expanded = open;
+        if self.crew_ui.approval.results.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let mut results = std::mem::take(&mut self.crew_ui.approval.results);
+        for x in &mut results {
+            if !x.expired {
+                if now >= x.until {
+                    x.expired = true;
+                    changed = true;
+                } else {
+                    tx.wake_at(x.until);
+                }
+            }
+            if x.chat_over {
+                continue;
+            }
+            let Some(chat) = self.crew_ui.approvals.get(&x.id).map(|r| r.session_id.as_str()) else { continue };
+            let acp = &self.session.chat.acp;
+            let busy = acp.sessions.get(chat).filter(|_| self.session.chat.loaded.contains(chat)).map(model::acp::types::Session::turn_busy);
+            let new_turn = x.idle && busy == Some(true);
+            x.idle |= busy == Some(false);
+            let spoke = acp
+                .messages
+                .get(chat)
+                .is_some_and(|list| list.iter().any(|m| m.role == model::acp::types::Role::User && m.timestamp > x.since));
+            if new_turn || spoke {
+                x.chat_over = true;
+                changed = true;
+            }
+        }
+        self.crew_ui.approval.results = results;
+        changed
+    }
+
+    /// Today's open card: the pinned one, else one being edited, else the newest.
+    pub(crate) fn crew_today_open(&self) -> Option<&ApprovalRequest> {
+        let a = &self.crew_ui.approvals;
+        let ui = &self.crew_ui.approval;
+        let waits = |id: &String| a.get(id).filter(|r| r.is_pending());
+        ui.expanded
+            .as_ref()
+            .and_then(waits)
+            .or_else(|| ui.editing.iter().find_map(waits))
+            .or_else(|| a.pending().next())
+    }
+
+    /// The results Today still shows, newest first.
+    pub(crate) fn crew_today_results(&self) -> impl Iterator<Item = &ApprovalRequest> {
+        self.crew_ui
+            .approval
+            .results
+            .iter()
+            .rev()
+            .filter(|x| x.was_pending && !x.dismissed && (x.failed || !x.expired))
+            .filter_map(|x| self.crew_ui.approvals.get(&x.id))
+    }
+
+    /// The newest result in a chat, until its conversation moves on.
+    pub(crate) fn crew_chat_result(&self, session: &str) -> Option<&ApprovalRequest> {
+        self.crew_ui
+            .approval
+            .results
+            .iter()
+            .rev()
+            .filter(|x| !x.chat_over && !x.dismissed)
+            .filter_map(|x| self.crew_ui.approvals.get(&x.id))
+            .find(|r| r.session_id == session)
+    }
+
+    /// The request a member chat draws in its transcript. None leaves the chat's own prompt
+    /// to ask: an older host, or a request the card has no button for.
+    pub(crate) fn crew_chat_request(&self, session: &str) -> Option<&ApprovalRequest> {
+        self.crew_member_for_chat(session).filter(|_| self.session.chat.loaded.contains(session))?;
+        let p = self.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session)?;
+        let tool = p.tool_call.as_ref().and_then(|c| c.get("toolCallId")).and_then(Value::as_str);
+        self.crew_ui
+            .approvals
+            .for_permission(session, &p.request_id, tool)
+            .filter(|r| r.offer(false).answerable())
+    }
+
+    /// Whether the chat's own permission prompt stays hidden: the transcript draws the
+    /// request, or the ledger already says it was answered.
+    pub(crate) fn crew_covers_permission(&self, session: &str, request_id: &str) -> bool {
+        self.crew_chat_request(session).is_some()
+            || (self.crew_member_for_chat(session).is_some()
+                && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending()))
+    }
+
+    pub(crate) fn crew_result_dismiss(&mut self, id: &str) {
+        for x in &mut self.crew_ui.approval.results {
+            x.dismissed |= x.id == id;
+        }
     }
 
     fn crew_approvals_unsupported(&mut self) {
@@ -136,6 +327,7 @@ impl State {
             };
             self.crew_ui.approval.rule_command = Some((id.to_owned(), command.clone()));
             self.crew_ui.approval.busy.insert(id.to_owned());
+            self.crew_ui.approvals.errors.remove(id);
             log::info!("[crew.approvals] save a rule from a request and allow it once");
             self.raw_call_with_command_id(
                 "crew_rule_from_request",
@@ -172,37 +364,45 @@ impl State {
         }
     }
 
-    /// Edit: an inline field seeded with the draft, when the host sent one.
+    /// Edit: an inline field seeded with the draft, when the host sent one. It takes focus.
     pub fn crew_approval_edit_open(&mut self, id: &str) {
         if self.crew_ui.approvals.view_only {
             return;
         }
-        let Some(seed) = self.crew_ui.approvals.get(id).map(|r| r.edit_seed()) else {
+        let Some(seed) = self.crew_ui.approvals.get(id).map(ApprovalRequest::edit_seed) else {
             return;
         };
         self.crew_ui.approvals.errors.remove(id);
-        self.crew_ui.approval.editing = Some(id.to_owned());
-        self.crew_ui.approval.edit = TextEdit::new(&seed);
+        let mut edit = TextEdit::new(&seed);
+        edit.focused = true;
+        self.crew_ui.approval.edits.insert(id.to_owned(), edit);
+        self.crew_ui.approval.editing.insert(id.to_owned());
     }
 
-    pub fn crew_approval_edit_cancel(&mut self) {
-        self.crew_ui.approval.editing = None;
-        self.crew_ui.approval.edit = TextEdit::default();
+    /// Close the field and drop its text. Not while that text is on its way to the host.
+    pub fn crew_approval_edit_cancel(&mut self, id: &str) {
+        if self.crew_ui.approval.busy.contains(id) {
+            return;
+        }
+        self.crew_ui.approvals.errors.remove(id);
+        self.crew_ui.approval.drop_edit(id);
     }
 
     /// Send edited: the host rejects the tool and queues the text as the user's follow-up.
-    pub fn crew_approval_edit_submit(&mut self) {
-        let Some(id) = self.crew_ui.approval.editing.clone() else { return };
-        if self.crew_ui.approval.busy.contains(&id) {
+    pub fn crew_approval_edit_submit(&mut self, id: &str) {
+        let ui = &self.crew_ui.approval;
+        if self.crew_ui.approvals.view_only || !ui.editing.contains(id) || ui.busy.contains(id) {
             return;
         }
-        let text = self.crew_ui.approval.edit.text.clone();
+        let text = ui.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
+        let id = id.to_owned();
         if text.trim().is_empty() {
             self.crew_ui.approvals.errors.insert(id, "Write the version to send first.".into());
             return;
         }
         if text.len() > MAX_EDIT_BYTES {
-            self.crew_ui.approvals.errors.insert(id, "Keep it under 8 KB.".into());
+            let over = text.len() - MAX_EDIT_BYTES;
+            self.crew_ui.approvals.errors.insert(id, format!("Too long by {over} bytes. Shorten it to send."));
             return;
         }
         let command = match &self.crew_ui.approval.edit_command {
@@ -288,12 +488,10 @@ impl State {
             ApprovalCall::Edit(id) => {
                 self.crew_ui.approval.busy.remove(&id);
                 match result {
-                    Ok(v) => {
+                    // The watch carries the new ledger; this reply's copy can be older.
+                    Ok(_) => {
                         self.crew_ui.approval.edit_command = None;
-                        self.crew_approval_edit_cancel();
-                        if let Some(v) = v.filter(|v| v.get("requests").is_some()) {
-                            self.crew_requests_watched(&v);
-                        }
+                        self.crew_ui.approval.drop_edit(&id);
                     }
                     Err(e) => {
                         if e.code != CLOSED {
@@ -301,14 +499,19 @@ impl State {
                         }
                         if e.code == FOLLOW_UP_NOT_DELIVERED {
                             log::warn!("[crew.approvals] edit answered but its follow-up was not sent");
-                            self.crew_approval_edit_cancel();
-                            self.crew_ui.approvals.errors.insert(id, FOLLOW_UP_COPY.to_owned());
+                            let name = self.crew_ui.approvals.get(&id).map(|r| self.crew_approval_name(r)).unwrap_or_default();
+                            self.crew_ui.approval.drop_edit(&id);
+                            self.crew_ui.approvals.errors.insert(id, not_delivered_copy(&name));
+                            self.crew_results_note_failures();
                             return;
                         }
                         if unknown_command(&e.code, &e.message) {
                             self.crew_ui.approvals.edit = Support::No;
-                            self.crew_approval_edit_cancel();
+                            self.crew_ui.approval.drop_edit(&id);
                             return;
+                        }
+                        if e.code == APPROVE_NOT_ALLOWED {
+                            self.crew_ui.approval.drop_edit(&id);
                         }
                         self.crew_approval_failed(&id, &e, "Could not send the edited version. Try again.");
                     }
@@ -323,7 +526,9 @@ impl State {
             self.crew_ui.approvals.view_only = true;
             return;
         }
-        if unknown_command(&e.code, &e.message) {
+        // Someone else answered first: the card is a result line now, and it says so.
+        let answered = self.crew_ui.approvals.get(id).is_some_and(|r| !r.is_pending());
+        if answered || unknown_command(&e.code, &e.message) {
             return;
         }
         let message = if e.code == CLOSED || e.message.is_empty() { fallback } else { e.message.as_str() };

@@ -3,7 +3,7 @@
 //!
 //! Pure client state. The app crate sends the commands and draws the cards.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,8 +16,6 @@ pub const APPROVE_NOT_ALLOWED: &str = "APPROVE_NOT_ALLOWED";
 /// The host caps edited text at 8 KiB of UTF-8.
 pub const MAX_EDIT_BYTES: usize = 8192;
 
-pub const FOLLOW_UP_COPY: &str =
-    "Didn't send the edit: this chat's agent isn't running. The original was not sent either.";
 pub const READ_ONLY_COPY: &str = "Waiting for someone who can approve";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -88,6 +86,12 @@ pub struct ApprovalRequest {
     pub options: Vec<RequestOption>,
     #[serde(default)]
     pub preview: String,
+    /// The words a message-like tool will send, when the host shares them.
+    #[serde(default)]
+    pub draft: Option<String>,
+    /// The Always-asks category the host put this request in, when it says.
+    #[serde(default, rename = "alwaysAsks")]
+    pub always_asks_id: Option<String>,
     #[serde(default)]
     pub state: RequestState,
     #[serde(default)]
@@ -132,7 +136,8 @@ impl Rule {
     #[must_use]
     pub fn matches(&self, r: &ApprovalRequest) -> bool {
         let m = &self.matcher;
-        (m.tool_name.is_some() || m.mcp_server.is_some())
+        self.enabled
+            && (m.tool_name.is_some() || m.mcp_server.is_some())
             && r.member_id.as_deref() == Some(self.member_id.as_str())
             && m.tool_name.as_ref().is_none_or(|v| r.tool_name.as_ref() == Some(v))
             && m.mcp_server.as_ref().is_none_or(|v| r.mcp_server.as_ref() == Some(v))
@@ -176,6 +181,24 @@ pub struct Offer {
     pub edit: bool,
 }
 
+impl Offer {
+    /// Whether the card can answer at all. Without a once option the chat's own prompt,
+    /// which draws every option, has to.
+    #[must_use]
+    pub fn answerable(&self) -> bool {
+        self.allow.is_some() || self.reject.is_some()
+    }
+}
+
+/// What the card shows of the request's content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// The words themselves.
+    Text(String),
+    /// Only how much there is: the host kept sizes, not contents.
+    Shape(String),
+}
+
 const SEND_WORDS: [&str; 7] = ["send", "reply", "message", "email", "post", "publish", "dm"];
 /// The host guard's payment words (`crew::approvals`), matched on the tool name and title.
 const PAYMENT_WORDS: [&str; 12] = [
@@ -213,6 +236,16 @@ impl ApprovalRequest {
         contains_word(tool, &SEND_WORDS) || contains_word(&self.title, &SEND_WORDS)
     }
 
+    fn drafted(&self) -> Option<&str> {
+        self.draft.as_deref().map(str::trim).filter(|d| !d.is_empty())
+    }
+
+    /// The request answers someone ("Send reply" rather than "Send").
+    #[must_use]
+    pub fn replies(&self) -> bool {
+        contains_word(self.tool_name.as_deref().unwrap_or_default(), &["reply"]) || contains_word(&self.title, &["reply"])
+    }
+
     /// Option mapping. Only `allow_once` and `reject_once` are buttons; `allow_always`
     /// and `reject_always` never are.
     #[must_use]
@@ -224,7 +257,8 @@ impl ApprovalRequest {
         let reject = self
             .option("reject_once")
             .map(|id| (id, if sends { "Don't send" } else { "Don't allow" }));
-        let edit = edit_supported && reject.is_some();
+        // Edit sends the user's words as a message, which only makes sense for a message.
+        let edit = edit_supported && reject.is_some() && (sends || self.drafted().is_some());
         Offer { allow, reject, edit }
     }
 
@@ -240,12 +274,15 @@ impl ApprovalRequest {
             .map(|t| humanize(t.rsplit("__").next().unwrap_or(t)))
     }
 
-    /// The Always-asks categories (of those the host lists) this request falls in. The host
-    /// does not label requests, so this mirrors its recognisable guards: payments, deletes
-    /// and an unassigned app it already refused to auto-allow are not knowable here, so only
-    /// payment words and delete kinds/names count.
+    /// The label of the Always-asks category this request falls in. The host's own answer
+    /// (`alwaysAsks`) wins. Without it this mirrors the guards a client can recognise:
+    /// payment words and deletes.
     #[must_use]
     pub fn always_asks(&self, categories: &[AlwaysAsk]) -> Option<String> {
+        if let Some(id) = self.always_asks_id.as_deref().filter(|id| !id.is_empty()) {
+            let label = categories.iter().find(|c| c.id == id).map(|c| c.label.as_str());
+            return Some(label.filter(|l| !l.is_empty()).unwrap_or("Your crew always asks for this").to_owned());
+        }
         let tool = self.tool_name.as_deref().unwrap_or_default();
         let hit = |id: &str| -> bool {
             match id {
@@ -270,80 +307,57 @@ impl ApprovalRequest {
     pub fn rule_switch(&self, rules: Support, categories: &[AlwaysAsk]) -> bool {
         rules != Support::No
             && self.member_id.is_some()
-            && (self.tool_name.is_some() || self.mcp_server.is_some())
+            && self.tool_name.as_deref().is_some_and(|t| !t.trim().is_empty())
+            // The host always asks for these too (`must_ask`), so a rule would never apply.
+            && !matches!(self.kind.as_deref(), None | Some("switch_mode"))
+            && !(self.mcp_server.is_none() && self.tool_name.as_deref().is_some_and(|t| t.starts_with("mcp__")))
             && self.option("allow_once").is_some()
             && self.always_asks(categories).is_none()
     }
 
-    /// Text the Edit field opens with. The host stores only argument shapes, never the
-    /// drafted words, so a shape summary seeds nothing; plain text (a newer host's draft)
-    /// does.
+    /// Text the Edit field opens with: the words when the host shares them, never a shape.
     #[must_use]
     pub fn edit_seed(&self) -> String {
-        let p = self.preview.trim();
-        if p.is_empty() || serde_json::from_str::<Value>(p).is_ok() {
-            String::new()
-        } else {
-            p.to_owned()
+        match self.preview_line() {
+            Some(Preview::Text(words)) => words,
+            _ => String::new(),
         }
     }
 
-    /// A readable line for the preview box: plain text as is, a shape as its field count
-    /// and text sizes. None when there is nothing to show.
+    /// The preview box: the draft or plain text as is, a shape as a readable summary. The
+    /// host cuts a shape at 2 KiB, so one that no longer parses is still a shape and its raw
+    /// JSON never shows. None when there is nothing to show.
     #[must_use]
-    pub fn preview_line(&self) -> Option<String> {
+    pub fn preview_line(&self) -> Option<Preview> {
+        if let Some(draft) = self.drafted() {
+            return Some(Preview::Text(draft.to_owned()));
+        }
         let p = self.preview.trim();
         if p.is_empty() {
             return None;
         }
-        let Ok(shape) = serde_json::from_str::<Value>(p) else {
-            return Some(p.to_owned());
-        };
-        let mut fields = 0usize;
-        let mut texts = 0usize;
-        let mut bytes = 0usize;
-        let mut lists = 0usize;
-        fn walk(v: &Value, f: &mut usize, t: &mut usize, b: &mut usize, l: &mut usize) {
-            match v {
-                Value::Array(a) => {
-                    for item in a {
-                        if item.get("fieldBytes").is_some() {
-                            *f += 1;
-                        }
-                        walk(item.get("value").unwrap_or(item), f, t, b, l);
-                    }
-                }
-                Value::Object(o) if o.contains_key("items") => *l += 1,
-                Value::Object(o) => {
-                    if let Some(v) = o.get("value") {
-                        walk(v, f, t, b, l);
-                    }
-                }
-                Value::String(s) => {
-                    if let Some(n) = s
-                        .strip_prefix("[text: ")
-                        .and_then(|r| r.strip_suffix(" bytes]"))
-                        .and_then(|n| n.parse::<usize>().ok())
-                    {
-                        *t += 1;
-                        *b += n;
-                    }
-                }
-                _ => {}
-            }
+        let parses = serde_json::from_str::<Value>(p).is_ok();
+        if !parses && !p.starts_with(['[', '{']) && !p.starts_with("\"[") {
+            return Some(Preview::Text(p.to_owned()));
         }
-        walk(&shape, &mut fields, &mut texts, &mut bytes, &mut lists);
-        if fields == 0 && texts == 0 && lists == 0 {
-            return None;
+        let fields = p.matches("\"fieldBytes\"").count();
+        let bytes: usize = p
+            .split("[text: ")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(" bytes]")?.0.parse::<usize>().ok())
+            .sum();
+        let mut parts = Vec::new();
+        if fields > 0 {
+            parts.push(plural(fields, "detail"));
         }
-        let mut parts = vec![plural(fields, "field")];
-        if texts > 0 {
-            parts.push(format!("{} ({bytes} bytes)", plural(texts, "text")));
+        if bytes > 0 {
+            parts.push(format!("{} of text", plural(bytes, "byte")));
         }
-        if lists > 0 {
-            parts.push(plural(lists, "list"));
+        if parts.is_empty() {
+            return (!parses).then(|| Preview::Shape("Contents not shown".to_owned()));
         }
-        Some(parts.join(" · "))
+        let more = if parses { "" } else { " or more" };
+        Some(Preview::Shape(format!("Contents not shown · {}{more}", parts.join(", "))))
     }
 }
 
@@ -376,19 +390,16 @@ pub struct Approvals {
     pub saved_rules: Vec<Rule>,
     /// This device may not approve (B10 `canApprove:false`, or `APPROVE_NOT_ALLOWED`).
     pub view_only: bool,
-    /// Requests this client saw pending and then resolve: they collapse to a result line
-    /// instead of dropping out.
-    pub seen_resolve: BTreeSet<String>,
-    /// Requests that were pending when this client last saw the ledger.
-    seen_pending: BTreeSet<String>,
-    /// Per-request errors to show on the card (follow-up not delivered, a refusal).
+    /// Per-request errors: on the card while it waits, on its result line once answered.
     pub errors: BTreeMap<String, String>,
 }
 
 impl Approvals {
     /// Replace the ledger from a watch frame or a command reply (`{requests: [...]}`).
     /// Entries that cannot be read are skipped; a frame without `requests` is an error.
-    pub fn apply(&mut self, value: &Value) -> Result<(), &'static str> {
+    /// Returns the requests that resolved since the last ledger: answered ones, and ones a
+    /// rule allowed. The first ledger returns none, as nothing was seen to change.
+    pub fn apply(&mut self, value: &Value) -> Result<Vec<Resolved>, &'static str> {
         let list = value
             .get("requests")
             .and_then(Value::as_array)
@@ -399,23 +410,25 @@ impl Approvals {
             .filter(|r: &ApprovalRequest| !r.request_id.is_empty())
             .collect();
         sort(&mut requests);
-        for r in &requests {
-            if !r.is_pending() && self.seen_pending.contains(&r.request_id) {
-                self.seen_resolve.insert(r.request_id.clone());
-            }
-        }
-        self.seen_pending = requests
+        let resolved = requests
             .iter()
-            .filter(|r| r.is_pending())
-            .map(|r| r.request_id.clone())
+            .filter(|_| self.loaded)
+            .filter_map(|r| {
+                let before = self.get(&r.request_id);
+                let was_pending = before.is_some_and(ApprovalRequest::is_pending);
+                let seen = match r.state {
+                    RequestState::Answered => was_pending,
+                    RequestState::AutoAllowed => was_pending || before.is_none(),
+                    _ => false,
+                };
+                seen.then(|| Resolved { id: r.request_id.clone(), was_pending, auto: r.state == RequestState::AutoAllowed })
+            })
             .collect();
-        let live: BTreeSet<&str> = requests.iter().map(|r| r.request_id.as_str()).collect();
-        self.seen_resolve.retain(|id| live.contains(id.as_str()));
-        self.errors.retain(|id, _| live.contains(id.as_str()));
+        self.errors.retain(|id, _| requests.iter().any(|r| r.is_pending() && &r.request_id == id));
         self.requests = requests;
         self.loaded = true;
         self.unsupported = false;
-        Ok(())
+        Ok(resolved)
     }
 
     /// Pending requests, newest first.
@@ -442,25 +455,16 @@ impl Approvals {
         })
     }
 
-    /// Answered requests that collapse to a line: seen resolving here, and not expired.
-    pub fn collapsed(&self) -> impl Iterator<Item = &ApprovalRequest> {
-        self.requests.iter().filter(|r| {
-            self.seen_resolve.contains(&r.request_id)
-                && matches!(r.state, RequestState::Answered | RequestState::AutoAllowed)
-        })
-    }
-
-    /// The newest result line for a chat: a request answered while watched, or one a rule
-    /// allowed after this link started.
+    /// Why an answered request's outcome did not reach the member: its edit was never
+    /// delivered. The host resolves the request before it reports this, so it belongs on the
+    /// result line, not only on the card.
     #[must_use]
-    pub fn last_result_in(&self, session_id: &str) -> Option<&ApprovalRequest> {
-        self.requests
-            .iter()
-            .filter(|r| r.session_id == session_id && !r.is_pending())
-            .filter(|r| {
-                self.seen_resolve.contains(&r.request_id) || r.state == RequestState::AutoAllowed
-            })
-            .max_by_key(|r| r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at))
+    pub fn failure(&self, r: &ApprovalRequest, name: &str) -> Option<String> {
+        if r.is_pending() {
+            return None;
+        }
+        let undelivered = r.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("not_delivered"));
+        self.errors.get(&r.request_id).cloned().or_else(|| undelivered.then(|| not_delivered_copy(name)))
     }
 
     /// One-line outcome: "Sent", "Edited", "Didn't send", "Allowed by rule <label>", plus
@@ -476,10 +480,15 @@ impl Approvals {
         let base = match r.state {
             RequestState::AutoAllowed => match self.saved_rules.iter().find(|rule| rule.matches(r)) {
                 Some(rule) => format!("Allowed by rule {}", rule.label),
-                None => "Allowed by a rule".to_owned(),
+                // A member set to allow everything has no rule to name.
+                None => "Allowed without asking".to_owned(),
             },
             RequestState::Expired => "No longer waiting".to_owned(),
-            _ if answer.is_some_and(|a| a.edited) => "Edited".to_owned(),
+            _ if answer.is_some_and(|a| a.edited) => match answer.and_then(|a| a.follow_up.as_deref()) {
+                Some("queued") => "Edit queued",
+                _ => "Edited",
+            }
+            .to_owned(),
             _ if matches!(picked_kind, Some("allow_once" | "allow_always")) => {
                 (if sends { "Sent" } else { "Allowed" }).to_owned()
             }
@@ -506,10 +515,27 @@ impl Approvals {
         }
     }
 
-    /// A new link: the ledger is read again; what this host supports is asked again.
+    /// A new link to the same host: the last ledger stays on screen until the fresh one
+    /// replaces it. Whether this device may approve is told again.
     pub fn relink(&mut self) {
-        *self = Self::default();
+        self.unsupported = false;
+        self.view_only = false;
     }
+}
+
+/// A request that resolved between two ledgers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub id: String,
+    /// It waited on the user here first (a rule can allow one that never did).
+    pub was_pending: bool,
+    pub auto: bool,
+}
+
+/// An edit whose follow-up never reached the member.
+#[must_use]
+pub fn not_delivered_copy(name: &str) -> String {
+    format!("Not sent: {name} isn't running. Your version wasn't delivered")
 }
 
 /// Pending first, newest first; then resolved, newest first by when they resolved.

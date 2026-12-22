@@ -2,7 +2,7 @@
 //! transcript's 768-point column) and under the launcher's greeting (the 680-point start
 //! column).
 
-use rune::{El, col, el, row};
+use rune::{El, col, el};
 use theme::Tokens;
 use ui::composer::view::{self, Place, Spec};
 
@@ -134,15 +134,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 let at_limit = limit.is_some();
                 let notice = stopped.or(limit).or_else(|| crate::chat_view::error_notice(s, t, id));
                 let pending = s.session.chat.acp.pending_permissions.values().find(|p| &p.session_id == id);
-                // A Crew member's chat shows the request as the Crew approval card (mockup 14)
-                // when the host's ledger has it, and the last answer as one line after.
-                let crew_card = member.and_then(|_| {
-                    let tool_call = pending.and_then(|p| p.tool_call.as_ref()).and_then(|c| c.get("toolCallId")).and_then(serde_json::Value::as_str);
-                    crate::crew::approval_chat_card(s, t, id, pending.map(|p| p.request_id.as_str()), tool_call, phone)
-                });
-                let crew_answering = crew_card.is_some() && pending.is_some();
+                // A Crew member's chat draws the request in its transcript (mockup 14) when the
+                // host's ledger has it and the card can answer it.
                 let permission = pending
-                    .filter(|_| !crew_answering)
+                    .filter(|p| member.is_none() || !s.crew_covers_permission(id, &p.request_id))
                     .map(|p| {
                         // `askingOrchestratedSubagent`: an orchestrated child's request names it.
                         let child = s.session.chat.acp.asking_subagent(id, &p.agent_id);
@@ -155,8 +150,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 // The near-limit warning only while no notice shows and the composer is usable.
                 let usable = !closed && s.session.chat.loaded.contains(id);
                 let warning = if notice.is_none() && !at_limit && usable { limit_dock(s, t, id, phone, false) } else { None };
-                let crew_card = crew_card.map(|card| row().w_full().pb(8.0).child(card));
-                let parts: Vec<El> = [notice, permission.or(crew_card), warning].into_iter().flatten().collect();
+                let parts: Vec<El> = [notice, permission, warning].into_iter().flatten().collect();
                 match parts.len() {
                     0 => None,
                     1 => parts.into_iter().next(),
