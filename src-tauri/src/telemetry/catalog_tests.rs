@@ -203,7 +203,10 @@ fn samples() -> Vec<TelemetryEvent> {
             agent: AgentKind::ClaudeAcp,
             model: ModelKind::Default,
             turns: 3,
-            tokens: Some(TokenCounts::default()),
+            tokens: Some(TokenCounts {
+                thought: 1,
+                ..TokenCounts::default()
+            }),
         }),
         TelemetryEvent::InstallOwnerObserved(OwnerHash::parse(OWNER_HASH).unwrap()),
         TelemetryEvent::OnboardingStep {
