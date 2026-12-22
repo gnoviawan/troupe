@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import fixture from '../fixtures/daily_ping.json'
-import { MAX_EVENTS, parseBatch, parseCatalog } from './validate'
+import {
+  CATALOG,
+  MAX_EVENTS,
+  MAX_EXCEPTION_LIST_BYTES,
+  MAX_EXCEPTIONS,
+  MAX_FRAMES,
+  parseBatch,
+  parseCatalog
+} from './validate'
 
 const ID = '0b7c6a52-3f1e-4c8a-9d2b-5e4f3a2b1c0d'
 const UUID = '6f1d2c3b-4a59-4e87-b6a5-0c1d2e3f4a5b'
@@ -198,6 +206,165 @@ describe('parseBatch', () => {
     expect(reasonFor(ping({ uuid: 'not-a-uuid' }))).toBe('invalid_shape')
     expect(reasonFor(ping({ $set: { email: 'a@b.c' } }))).toBe('invalid_shape')
     expect(reasonFor(ping({ properties: ['linux'] }))).toBe('invalid_shape')
+  })
+})
+
+describe('exception_list properties', () => {
+  const frame = (overrides: Record<string, unknown> = {}) => ({
+    platform: 'custom',
+    lang: 'rust',
+    function: 'termul_manager_lib::telemetry::crash::record',
+    filename: 'src/telemetry/crash.rs',
+    lineno: 42,
+    colno: 9,
+    resolved: true,
+    in_app: true,
+    ...overrides
+  })
+  const exception = (overrides: Record<string, unknown> = {}) => ({
+    type: 'panic',
+    value: 'byte index 3 is out of bounds',
+    mechanism: { handled: false, synthetic: false },
+    stacktrace: { type: 'raw', frames: [frame()] },
+    ...overrides
+  })
+  const crash = (list: unknown) => ({
+    event: '$exception',
+    distinct_id: ID,
+    uuid: UUID,
+    timestamp: '2026-12-20T09:30:00Z',
+    properties: { $exception_list: list }
+  })
+  const reasonFor = (list: unknown) => {
+    const result = parseBatch(body(crash(list)), NOW)
+    return result.ok ? 'ok' : result.reason
+  }
+
+  test('passes a host $exception through to the forwarded event unchanged', () => {
+    const list = [exception()]
+    expect(parseBatch(body(crash(list)), NOW)).toEqual({
+      ok: true,
+      events: [
+        {
+          event: '$exception',
+          distinct_id: ID,
+          uuid: UUID,
+          timestamp: '2026-12-20T09:30:00.000Z',
+          properties: {
+            $exception_list: [
+              {
+                type: 'panic',
+                value: 'byte index 3 is out of bounds',
+                mechanism: { handled: false, synthetic: false },
+                stacktrace: {
+                  type: 'raw',
+                  frames: [
+                    {
+                      platform: 'custom',
+                      lang: 'rust',
+                      function: 'termul_manager_lib::telemetry::crash::record',
+                      filename: 'src/telemetry/crash.rs',
+                      lineno: 42,
+                      colno: 9,
+                      resolved: true,
+                      in_app: true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    })
+  })
+
+  test('accepts an exception with no stack trace and a frame with only the required keys', () => {
+    expect(reasonFor([{ type: 'Error', value: 'render failed' }])).toBe('ok')
+    expect(
+      reasonFor([
+        exception({
+          stacktrace: {
+            type: 'raw',
+            frames: [{ platform: 'custom', lang: 'javascript', function: 'onClick' }]
+          }
+        })
+      ])
+    ).toBe('ok')
+  })
+
+  test('rejects a key outside the schema at every level', () => {
+    expect(reasonFor([exception({ module: '/home/alice/app' })])).toBe('invalid_property')
+    expect(
+      reasonFor([exception({ mechanism: { handled: true, synthetic: false, data: {} } })])
+    ).toBe('invalid_property')
+    expect(
+      reasonFor([exception({ stacktrace: { type: 'raw', frames: [frame({ vars: { a: 1 } })] } })])
+    ).toBe('invalid_property')
+    expect(
+      reasonFor([exception({ stacktrace: { type: 'raw', frames: [frame()], registers: {} } })])
+    ).toBe('invalid_property')
+  })
+
+  test('rejects wrong value types, unknown enum values and missing required keys', () => {
+    expect(reasonFor('panic')).toBe('invalid_property')
+    expect(reasonFor([])).toBe('invalid_property')
+    expect(reasonFor([exception({ value: 7 })])).toBe('invalid_property')
+    expect(reasonFor([{ type: 'panic' }])).toBe('invalid_property')
+    expect(reasonFor([exception({ mechanism: { handled: 'no' } })])).toBe('invalid_property')
+    expect(reasonFor([exception({ stacktrace: { type: 'resolved', frames: [frame()] } })])).toBe(
+      'invalid_property'
+    )
+    expect(reasonFor([exception({ stacktrace: { type: 'raw', frames: [] } })])).toBe(
+      'invalid_property'
+    )
+    const withFrame = (overrides: Record<string, unknown>) =>
+      reasonFor([exception({ stacktrace: { type: 'raw', frames: [frame(overrides)] } })])
+    expect(withFrame({ lang: 'python' })).toBe('invalid_property')
+    expect(withFrame({ platform: 'node' })).toBe('invalid_property')
+    expect(withFrame({ lineno: -1 })).toBe('invalid_property')
+    expect(withFrame({ colno: 1.5 })).toBe('invalid_property')
+    expect(withFrame({ function: undefined })).toBe('invalid_property')
+  })
+
+  test('caps every string at 512 chars', () => {
+    expect(reasonFor([exception({ value: 'x'.repeat(512) })])).toBe('ok')
+    expect(reasonFor([exception({ value: 'x'.repeat(513) })])).toBe('string_too_long')
+    expect(
+      reasonFor([
+        exception({ stacktrace: { type: 'raw', frames: [frame({ filename: 'x'.repeat(513) })] } })
+      ])
+    ).toBe('string_too_long')
+  })
+
+  test('caps the number of exceptions and frames', () => {
+    const frames = (n: number) => Array.from({ length: n }, () => frame())
+    const exceptions = (n: number) => Array.from({ length: n }, () => exception())
+    expect(MAX_EXCEPTIONS).toBe(4)
+    expect(MAX_FRAMES).toBe(50)
+    expect(reasonFor(exceptions(4))).toBe('ok')
+    expect(reasonFor(exceptions(5))).toBe('invalid_property')
+    expect(reasonFor([exception({ stacktrace: { type: 'raw', frames: frames(50) } })])).toBe('ok')
+    expect(reasonFor([exception({ stacktrace: { type: 'raw', frames: frames(51) } })])).toBe(
+      'invalid_property'
+    )
+  })
+
+  test('rejects a list over 64 KiB that is otherwise within every per-field cap', () => {
+    const wide = frame({ function: 'f'.repeat(512), filename: 'p'.repeat(512) })
+    const list = Array.from({ length: 2 }, () =>
+      exception({ stacktrace: { type: 'raw', frames: Array.from({ length: 50 }, () => wide) } })
+    )
+    expect(new TextEncoder().encode(JSON.stringify(list)).length).toBeGreaterThan(
+      MAX_EXCEPTION_LIST_BYTES
+    )
+    expect(MAX_EXCEPTION_LIST_BYTES).toBe(65_536)
+    expect(reasonFor(list)).toBe('property_too_large')
+    expect(reasonFor(list.slice(0, 1))).toBe('ok')
+  })
+
+  test('the bundled catalog types $exception_list as exception_list', () => {
+    expect(CATALOG.get('$exception')?.get('$exception_list')).toBe('exception_list')
   })
 })
 
