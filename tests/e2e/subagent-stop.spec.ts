@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Page } from 'playwright/test'
 import { expect, request, test } from 'playwright/test'
 import { E2E_BASE_URL, E2E_TOKEN, storeKey, wsRequest } from './helpers'
-import { chatTab, launchChat, openWorkspace, selectProject } from './ui'
+import {
+  agentsTray,
+  chatTab,
+  expandAgentsTray,
+  launchChat,
+  openWorkspace,
+  selectProject,
+  subagentRow
+} from './ui'
 
 /**
  * Stop one subagent. The fake agent's `[SUBAGENTS:12] [BG_TAIL:30]` runs two
@@ -20,43 +27,40 @@ test.setTimeout(90_000)
 const PROMPT_MARKERS = '[SUBAGENTS:12] [BG_TAIL:30]'
 const TURN_END = 'I am waiting for them.'
 
-function rowIn(scope: ReturnType<Page['locator']>, title: string, status: string) {
-  return scope.getByRole('button', { name: new RegExp(`^${title}.*${status}`) })
-}
-
 test.describe('desktop', () => {
   test.beforeEach(async ({ page }) => {
     await openWorkspace(page)
     await selectProject(page, 'proj-c')
   })
 
-  test('Stop in the panel ends one subagent and leaves the rest running', async ({ page }) => {
+  test('Stop in the detail ends one subagent and leaves the rest running', async ({ page }) => {
     const title = 'stop one subagent'
     await launchChat(page, `${title} ${PROMPT_MARKERS}`)
     const pane = page.locator('[data-pane-content]').filter({ has: chatTab(page, title) })
-    const pill = pane.getByRole('button', { name: /^Subagents:/ })
+    const tray = agentsTray(pane)
     // Earlier proj-c chats (background-subagents, subagent-history, an earlier
     // run of this test) end with the same sentence and stay mounted, invisible,
     // behind this tab. The role query skips them.
     const transcript = pane.getByRole('log')
-    await expect(pill).toHaveAccessibleName(/2 working/)
+    await expect(tray).toHaveAccessibleName(/^2 working$/)
 
-    await pill.click()
-    await rowIn(
-      page.getByRole('dialog', { name: 'Subagents' }),
-      'Review the store',
-      'Working'
-    ).click()
+    await expandAgentsTray(pane)
+    await subagentRow(pane, 'Review the store', 'Working').click()
     const panel = page.getByTestId('subagent-panel')
     await panel.getByRole('button', { name: 'Stop', exact: true }).click()
 
     await expect(panel.getByText('Stopped', { exact: true })).toBeVisible()
     await expect(panel.getByRole('button', { name: /^Stop/ })).toHaveCount(0)
-    await expect(pill).toHaveAccessibleName(/1 working, 1 stopped/)
+
+    // Back lands on the open tray: one stopped, the other still working.
+    await panel.getByRole('button', { name: 'Back to chat' }).click()
+    await expect(tray).toHaveAccessibleName(/^1 working · 1 stopped$/)
+    await expect(subagentRow(pane, 'Review the store', 'Stopped')).toBeVisible()
+    await expect(subagentRow(pane, 'Review the host', 'Working')).toBeVisible()
 
     await expect(transcript.getByText(TURN_END)).toBeVisible({ timeout: 20_000 })
     await expect(transcript.getByText(/\[CANCELLED after/)).toHaveCount(0)
-    await expect(pill).toHaveAccessibleName(/1 working, 1 stopped/)
+    await expect(tray).toHaveAccessibleName(/^1 working · 1 stopped$/)
   })
 })
 
@@ -113,27 +117,43 @@ test.describe('phone', () => {
     }).toPass({ timeout: 40_000 })
     await start.tap()
 
-    const pill = page.getByRole('button', { name: /^Subagents:/ })
-    await expect(pill).toHaveAccessibleName(/2 working/)
-    await pill.tap()
-    const sheet = page.getByRole('dialog', { name: 'Subagents' })
+    const tray = agentsTray(page.locator('body'))
+    await expect(tray).toHaveAccessibleName(/^2 working$/)
+    await tray.tap()
+    // The sheet's title is the tray's count words, which change as the
+    // subagents settle, so it is found by its rows.
+    const sheet = page.getByRole('dialog').filter({ has: page.locator('[data-subagent-row]') })
     const stop = sheet.getByRole('button', { name: 'Stop Review the store' })
+    // The 36px button carries a 44px touch target: its ::after reaches 4px past
+    // each edge. A point 3px outside every corner must still hit the button.
     const box = await stop.boundingBox()
-    expect(box?.width).toBeGreaterThanOrEqual(44)
-    expect(box?.height).toBeGreaterThanOrEqual(44)
+    if (!box) throw new Error('the row Stop button has no box')
+    const reach = await page.evaluate(
+      ({ x, y, width, height }) =>
+        [
+          [x - 3, y - 3],
+          [x + width + 3, y - 3],
+          [x - 3, y + height + 3],
+          [x + width + 3, y + height + 3]
+        ].map(
+          ([px, py]) => document.elementFromPoint(px, py)?.closest('[data-subagent-stop]') !== null
+        ),
+      box
+    )
+    expect(reach).toEqual([true, true, true, true])
 
     await stop.tap()
     const confirm = page.getByRole('alertdialog', { name: 'Stop agent?' })
     await expect(confirm).toContainText('Its work so far is kept.')
     await confirm.getByRole('button', { name: 'Cancel' }).tap()
     await expect(confirm).toBeHidden()
-    await expect(rowIn(sheet, 'Review the store', 'Working')).toBeVisible()
+    await expect(subagentRow(sheet, 'Review the store', 'Working')).toBeVisible()
 
     await stop.tap()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Stop', exact: true }).tap()
-    await expect(rowIn(sheet, 'Review the store', 'Stopped')).toBeVisible()
-    await expect(rowIn(sheet, 'Review the host', 'Working')).toBeVisible()
     await expect(sheet.getByRole('button', { name: 'Stop Review the store' })).toHaveCount(0)
+    await expect(subagentRow(sheet, 'Review the store')).toContainText('Stopped')
+    await expect(subagentRow(sheet, 'Review the host', 'Working')).toBeVisible()
     await expect(sheet.getByRole('button', { name: 'Stop Review the host' })).toBeVisible()
   })
 })
