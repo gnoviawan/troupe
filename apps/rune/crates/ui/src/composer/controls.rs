@@ -1,6 +1,6 @@
-//! The chat composer's own controls: the mode chip right of `+` with its menu (`ModeChip`,
-//! `ModeMenuList`) and the context ring on the field's first line with its card
-//! (`ContextUsageIndicator`, `ContextUsageDetails`).
+//! The composer's own controls in the row under the card: the shell every chip there shares, the
+//! mode chip with its menu (`ModeMenuList`) and the context ring with its card
+//! (`ContextUsageDetails`).
 
 use std::rc::Rc;
 
@@ -10,6 +10,7 @@ use theme::icons as i;
 
 use crate::overlay::{Placement, Popover};
 use crate::base::diff_stat_counts::tabular;
+use crate::pointer::{self, TOUCH_TARGET};
 use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// How much a mode lets the agent do without asking (`ModeRisk`).
@@ -24,15 +25,15 @@ pub enum Risk {
 /// `MODE_KINDS`: the known modes' risk and glyph.
 pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
     match id {
-        "default" => (Risk::Ask, &i::HAND),
-        "plan" => (Risk::Ask, &i::MAPS),
+        "default" => (Risk::Ask, &super::glyphs::SHIELD),
+        "plan" => (Risk::Ask, &i::LIST_CHECKS),
         "ask" => (Risk::Ask, &i::MESSAGE_QUESTION),
         "read-only" => (Risk::Ask, &i::EYE),
         "acceptEdits" => (Risk::Act, &i::FILE_EDIT),
         "auto" => (Risk::Act, &i::SPARKLES),
         "agent" => (Risk::Act, &i::BOT),
         "workspace-write" => (Risk::Act, &i::FOLDER_EDIT),
-        "bypassPermissions" | "agent-full-access" => (Risk::Danger, &i::SHIELD_ALERT),
+        "bypassPermissions" | "agent-full-access" => (Risk::Danger, &super::glyphs::SHIELD_OFF),
         _ => (Risk::Other, &i::BOT),
     }
 }
@@ -79,7 +80,39 @@ pub type OnControl<S> = Rc<dyn Fn(&mut S, ControlAct)>;
 
 /// `modeChipLabel`.
 pub fn chip_label(id: &str, name: &str) -> String {
-    if id == "default" { "Ask first".into() } else { name.to_owned() }
+    match id {
+        "default" => "Ask first".into(),
+        "bypassPermissions" => "Bypass".into(),
+        _ => name.to_owned(),
+    }
+}
+
+/// A chip of the row under the card: 28 points, quiet until hovered, lit while its menu is open.
+/// A finger reaches 44 points of it without the row growing.
+pub(super) fn chip(t: &Tokens, key: String, label: String, open: bool) -> El {
+    let c = &t.colors;
+    let (h, my) = if pointer::coarse() { (TOUCH_TARGET, (CHIP_H - TOUCH_TARGET) / 2.0) } else { (CHIP_H, 0.0) };
+    let chip = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .h(h)
+        .my(my)
+        .px(6.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS));
+    if open { chip.fill(c.foreground.alpha(0.1)) } else { chip }
+}
+
+const CHIP_H: f32 = 28.0;
+
+/// The chevron that ends a chip with a menu.
+pub(super) fn chevron(ink: rune::Color) -> El {
+    icon(&i::CHEVRON_DOWN, 14.0).color(ink).a11y_hidden()
 }
 
 fn group_label(risk: Risk, agent: Option<&str>) -> String {
@@ -91,38 +124,34 @@ fn group_label(risk: Risk, agent: Option<&str>) -> String {
     }
 }
 
-/// `ModeChip` with `ModeMenuList`: the current mode's glyph and label; the menu groups the
-/// modes by risk, each with its glyph, name and description, the picked one tinted. `compact`
-/// (the composer at rest) draws a square with the glyph only; the name stays its label and help.
-pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, compact: bool, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
+/// The current mode's glyph and label with its menu (`ModeMenuList`), which groups the modes by
+/// risk, each with its glyph, name and description, the picked one tinted. A mode that asks for
+/// nothing is a warning pill.
+pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let current = view.modes.iter().find(|m| m.id == view.current);
+    let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
     let (risk, glyph) = mode_kind(&view.current);
-    let label = chip_label(&view.current, current.map_or("Agent", |m| m.name.as_str()));
+    let words = chip_label(&view.current, name);
     let danger = risk == Risk::Danger;
     let toggle = on.clone();
     let open = view.open;
-    let ink = if danger { c.warning } else { c.muted_foreground };
-    // `ComposerPill`: 32 points tall; the warning pill 28.
-    let side = if danger { 28.0 } else { 32.0 };
-    let mut chip = row()
-        .key(format!("{key}-mode"))
-        .role("button")
-        .label(label.clone())
-        .h(side)
-        .gap(6.0)
-        .items_center()
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-        .child(icon(glyph, 14.0).color(ink))
-        .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
-    chip = if compact {
-        chip.w(side).justify_center().help(label)
+    let ink = if danger {
+        c.warning
+    } else if open {
+        c.foreground
     } else {
-        chip.px(if danger { 10.0 } else { 6.0 }).child(text(label).font(TEXT_XS).color(ink))
+        c.muted_foreground
     };
+    let mut chip = chip(t, format!("{key}-mode"), words.clone(), open)
+        .child(icon(glyph, 14.0).color(ink))
+        .child(text(words).font(TEXT_XS).color(ink).single_line())
+        .child(chevron(ink))
+        .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
     if danger {
-        chip = chip.fill(c.warning.alpha(0.12));
+        chip = chip.radius(6.0).mx(2.0).fill(c.warning.alpha(0.12)).help(name.to_owned());
+        if !pointer::coarse() {
+            chip = chip.h(24.0);
+        }
     }
     let groups = [Risk::Ask, Risk::Act, Risk::Danger, Risk::Other];
     let present: Vec<Risk> = groups.into_iter().filter(|r| view.modes.iter().any(|m| mode_kind(&m.id).0 == *r)).collect();
@@ -184,7 +213,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, com
         .label("Mode")
         .child(list)
         .open(view.open)
-        .placement(Placement::TopStart)
+        .placement(placement)
         .width(300.0)
         .padding(4.0)
         .on_close(move |s: &mut S| close(s, ControlAct::ModeMenu(false)))
@@ -232,8 +261,8 @@ impl UsageView {
     }
 }
 
-/// `ContextUsageIndicator`: a 16-point ring (the share used, clockwise from the top) in a
-/// 32-point button; it opens the context card.
+/// `ContextUsageIndicator`: a 14-point ring (the share used, clockwise from the top) that opens
+/// the context card. Near the limit it turns to warning ink and says the percentage.
 pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let percent = usage.percent();
@@ -257,13 +286,10 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
     let used = usage.used.max(0.0).min(size);
     let label = format!("Context {}%, {} of {} tokens{}", percent.round(), token_count(used), token_count(size), if warning { ", nearing the limit" } else { "" });
     let (toggle, open) = (on.clone(), usage.open);
-    let button = row()
-        .key(format!("{key}-context"))
-        .role("button")
-        .label(label)
-        .size(32.0, 32.0)
-        .center()
+    let button = chip(t, format!("{key}-context"), label, open)
+        .px(if warning { 8.0 } else { 6.0 })
         .child(ring)
+        .children(warning.then(|| text(format!("{}%", percent.round())).font(tabular(TEXT_XS)).color(ink)))
         .on_press(move |s: &mut S| toggle(s, ControlAct::Usage(!open)));
     let setup = usage.baseline.max(0.0).min(used);
     let conversation = used - setup;
@@ -373,7 +399,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .label("Context window")
         .child(card)
         .open(usage.open)
-        .placement(Placement::BottomStart)
+        .placement(Placement::TopEnd)
         .width(224.0)
         .padding(12.0)
         .on_close(move |s: &mut S| close(s, ControlAct::Usage(false)))

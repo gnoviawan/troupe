@@ -8,6 +8,8 @@ use rune::{El, Image, SurfaceFit, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::controls::{chevron, chip};
+use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::{TEXT_XS, sans};
 
@@ -59,9 +61,6 @@ pub enum ConnectorsAct {
 
 pub type OnConnectors<S> = Rc<dyn Fn(&mut S, ConnectorsAct)>;
 
-/// Logos on the button before the rest are summed up (`MAX_FOOT_LOGOS`).
-const MAX_FOOT_LOGOS: usize = 3;
-
 /// A connector with a known logo (`ConnectorBrand`), matched on the server name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Brand {
@@ -69,10 +68,6 @@ pub enum Brand {
     Github,
     Notion,
 }
-
-/// Sample logos on the button while no server is on (`SAMPLE_CONNECTOR_BRANDS`): decoration
-/// only, so the button reads as "connect apps".
-pub const SAMPLE_BRANDS: [Brand; 3] = [Brand::Gmail, Brand::Github, Brand::Notion];
 
 /// `connectorBrand`: the brand a connector name points to, or none for a letter tile.
 pub fn brand_of(name: &str) -> Option<Brand> {
@@ -156,34 +151,17 @@ pub fn server_logo(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> O
 pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: &OnConnectors<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let key = format!("{key}-connectors");
-    let lit: Vec<&ConnectorRow> = model.rows.iter().filter(|r| r.on).collect();
-    let mut trigger = row()
-        .key(key.clone())
-        .role("button")
-        .label(format!("Connectors, {} on", lit.len()))
-        .focusable(true)
-        .h(24.0)
-        .px(8.0)
-        .gap(10.0)
-        .items_center()
-        .radius(6.0)
-        .hover(c.muted)
-        .child(text("Connectors").font(TEXT_XS).color(c.muted_foreground));
-    if !lit.is_empty() {
-        let mut logos = row().gap(6.0).items_center().children(
-            lit.iter().take(MAX_FOOT_LOGOS).map(|r| server_mark(t, &r.name, r.icon.as_ref(), 14.0)),
-        );
-        if lit.len() > MAX_FOOT_LOGOS {
-            logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(TEXT_XS).color(c.muted_foreground));
-        }
-        trigger = trigger.child(logos);
-    } else {
-        trigger = trigger.child(row().key(format!("{key}-samples")).gap(6.0).items_center().children(SAMPLE_BRANDS.iter().map(|b| logo(t, *b, 14.0))));
-    }
-    let trigger = trigger.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).ml(-4.0)).on_press({
-        let (on, next) = (on.clone(), !model.open);
-        move |s: &mut S| on(s, ConnectorsAct::Open(next))
-    });
+    let on_count = model.on_count();
+    let ink = if model.open { c.foreground } else { c.muted_foreground };
+    let trigger = chip(t, key.clone(), format!("Connectors, {on_count} on"), model.open)
+        .help("Connectors")
+        .child(icon(&i::PLUG, 14.0).color(ink))
+        .child(text(on_count.to_string()).font(tabular(TEXT_XS)).color(ink))
+        .child(chevron(ink))
+        .on_press({
+            let (on, next) = (on.clone(), !model.open);
+            move |s: &mut S| on(s, ConnectorsAct::Open(next))
+        });
     let act = |a: ConnectorsAct| {
         let on = on.clone();
         move |s: &mut S| on(s, a.clone())
@@ -193,7 +171,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         .width(288.0)
         .max_height(416.0)
         .placement(Placement::TopEnd)
-        .label(format!("MCP servers · {} on", lit.len()));
+        .label(format!("MCP servers · {on_count} on"));
     if model.rows.is_empty() {
         menu = menu.label("No connectors yet");
     }

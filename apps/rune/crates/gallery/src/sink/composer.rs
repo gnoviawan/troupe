@@ -1,0 +1,178 @@
+//! The composer in the states its shell has, drawn with the real view and hooks that do nothing.
+
+use std::rc::Rc;
+
+use rune::{El, TextEdit, col, row};
+use theme::Tokens;
+use ui::agent_icon::AgentIconData;
+use ui::composer::connectors::{ConnectorRow, Connectors};
+use ui::composer::controls::{ModeRow, ModeView, UsageView};
+use ui::composer::field::insert_pill_at_caret;
+use ui::composer::selector::SelectorHooks;
+use ui::composer::view::{FOLLOW_UP, Foot, Hooks, Mode, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, Workspace, composer};
+use ui::composer::{Attachment, Pill};
+
+use super::cell;
+use crate::{Ctx, State};
+
+/// Each state with the width it is drawn at.
+pub const STATES: &[(&str, f32)] = &[
+    ("empty", 768.0),
+    ("draft", 768.0),
+    ("pills", 768.0),
+    ("attachments", 768.0),
+    ("running", 768.0),
+    ("queueing", 768.0),
+    ("near limit, bypass", 768.0),
+    ("suggestion", 768.0),
+    ("drop", 768.0),
+    ("read-only", 768.0),
+    ("narrow", 368.0),
+    ("phone launcher", 361.0),
+    ("phone draft", 361.0),
+    ("phone suggestion", 361.0),
+];
+
+pub fn section(c: &Ctx) -> El {
+    let room = c.window.0.min(1240.0) - 64.0;
+    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, name)))))
+}
+
+fn hooks() -> Hooks<State> {
+    let edit: Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit> = Rc::new(|s| &mut s.sink_draft);
+    Hooks {
+        edit: edit.clone(),
+        send: Rc::new(|_, _| {}),
+        cancel: Rc::new(|_, _| {}),
+        changed: Rc::new(|_, _| {}),
+        key: Rc::new(|_, _, _| false),
+        history: Rc::new(|_, _, _| false),
+        measured: Rc::new(|_, _, _| {}),
+        field_width: Rc::new(|_, _, _| {}),
+        paste: Rc::new(|_, _, _| false),
+        pick: Rc::new(|_, _, _| {}),
+        hover: Rc::new(|_, _| {}),
+        back: Rc::new(|_, _| {}),
+        add_menu: Rc::new(|_, _| {}),
+        add_sheet: Rc::new(|_, _| {}),
+        add: Rc::new(|_, _, _| {}),
+        agent: Rc::new(|_, _| {}),
+        pick_agent: Rc::new(|_, _, _| {}),
+        switch: Rc::new(|_, _, _| {}),
+        selector: SelectorHooks {
+            act: Rc::new(|_, _, _| {}),
+            search_edit: edit.clone(),
+            api_key_edit: edit.clone(),
+            gateway_url_edit: edit.clone(),
+            gateway_key_edit: edit.clone(),
+            factory_key_edit: edit,
+        },
+        account: Rc::new(|_, _, _| {}),
+        attachment: Rc::new(|_, _| {}),
+        queue: Rc::new(|_, _, _| {}),
+        control: Rc::new(|_, _| {}),
+        workspace: Rc::new(|_, _| {}),
+        connectors: Rc::new(|_, _| {}),
+    }
+}
+
+fn pills() -> TextEdit {
+    let mut edit = TextEdit::new("").rich();
+    for pill in [
+        Pill::Command { name: "compact".into() },
+        Pill::Skill { name: "review".into(), path: String::new() },
+        Pill::File { display: "view.rs".into(), abs_path: "/w/view.rs".into() },
+        Pill::Tool { id: "browser".into() },
+        Pill::Canvas { label: "Composer Card".into(), ids: vec!["1".into()] },
+        Pill::Conversation { title: "Port the queue".into(), session_id: "s".into() },
+        Pill::Note { title: "Release notes".into(), note_id: "n".into() },
+    ] {
+        insert_pill_at_caret(&mut edit, &pill);
+    }
+    edit
+}
+
+/// The composer in one of [`STATES`].
+pub fn state(t: &'static Tokens, name: &str) -> El {
+    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
+    let phone = place == Place::Phone;
+    let narrow = name == "narrow";
+    let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
+    let edit = match name {
+        "draft" | "phone draft" => TextEdit::new("Move the mode chip into the row under the card\nand keep the account chip"),
+        "queueing" => TextEdit::new("Then check the foot row too"),
+        "pills" => pills(),
+        _ => TextEdit::new(""),
+    };
+    let attachments = match name {
+        "attachments" => vec![
+            Attachment::Image { id: "a".into(), name: "screen.png".into(), mime_type: "image/png".into(), base64: String::new() },
+            Attachment::FileEmbed { id: "b".into(), name: "handoff.md".into(), mime_type: "text/markdown".into(), text: String::new(), size: 14 * 1024 },
+        ],
+        _ => Vec::new(),
+    };
+    let busy = matches!(name, "running" | "queueing");
+    let bypass = name == "near limit, bypass";
+    let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
+    let spec = Spec {
+        key: format!("sink-composer-{}", name.replace([' ', ','], "-")),
+        chat: name != "phone launcher",
+        edit: &edit,
+        place,
+        one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
+        narrow,
+        busy,
+        disabled: name == "read-only",
+        placeholder: match () {
+            _ if suggestion.is_some() => String::new(),
+            _ if name == "read-only" => "This older chat is read-only".into(),
+            _ if busy => FOLLOW_UP.into(),
+            _ if phone => PHONE_PLACEHOLDER.into(),
+            _ => PLACEHOLDER.into(),
+        },
+        agent: Some("Opus 4.5".into()),
+        agent_visual: Some(AgentIconData { agent_id: Some("claude-acp".into()), ..AgentIconData::default() }),
+        agents: Vec::new(),
+        agent_icons: None,
+        agent_open: false,
+        switch: None,
+        selector: None,
+        accounts: Vec::new(),
+        foot: if name == "phone launcher" {
+            Foot::Launcher {
+                branch: Some("dev".into()),
+                workspace: Some(Workspace { mode: Mode::Current, is_git_repo: true, ..Workspace::default() }),
+            }
+        } else {
+            Foot::Chat { worktree: Some("charming-hamilton".into()), branch: Some("claude/charming-hamilton-2al45c".into()) }
+        },
+        connectors: Connectors {
+            rows: ["GitHub", "Notion", "Gmail"].map(|n| ConnectorRow { id: n.into(), name: n.into(), on: true, needs_sign_in: false, icon: None }).into(),
+            ..Connectors::default()
+        },
+        thumbs: attachments.iter().map(|_| None).collect(),
+        attachments: &attachments,
+        attachment_hover: None,
+        drop_active: name == "drop",
+        menu: None,
+        add_open: false,
+        tools_open: false,
+        matched: None,
+        queue: Vec::new(),
+        queue_open: false,
+        queue_announcement: String::new(),
+        queue_steer_joins_turn: false,
+        history: None,
+        suggestion,
+        prompt: None,
+        mode: Some(ModeView {
+            current: if bypass { "bypassPermissions" } else { "default" }.into(),
+            modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
+            agent_name: None,
+            open: false,
+        }),
+        usage: bypass.then_some(UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
+        cta: None,
+    };
+    composer(t, spec, &hooks())
+}

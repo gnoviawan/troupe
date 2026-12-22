@@ -10,14 +10,16 @@ use crate::State;
 use crate::composer::Host;
 
 /// The field's placeholder (`disabledPlaceholder`): an older chat says it is read-only, a stopped
-/// chat waits for Resume, a launcher says its chat is starting.
-pub(crate) fn placeholder(older: bool, stopped: bool, launching: Option<bool>, place: Place) -> &'static str {
+/// chat waits for Resume, a launcher says its chat is starting, a running turn takes a follow-up.
+pub(crate) fn placeholder(older: bool, stopped: bool, launching: Option<bool>, busy: bool, place: Place) -> &'static str {
     if older {
         model::acp::older_chat::OLDER_READ_ONLY
     } else if stopped {
         "Resume the chat to send a message"
     } else if let Some(own) = launching {
         if own { crate::launch::STARTING } else { crate::launch::STARTING_ELSEWHERE }
+    } else if busy {
+        view::FOLLOW_UP
     } else if place == Place::Phone {
         view::PHONE_PLACEHOLDER
     } else {
@@ -56,26 +58,23 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     };
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
-    let placeholder = placeholder(older, stopped.is_some() && !codex, launching, place);
+    let placeholder = placeholder(older, stopped.is_some() && !codex, launching, busy, place);
     // The agent's predicted next prompt takes the ordinary placeholder's place
     // (`ChatInputBar`'s placeholder): a read-only, stopped or starting chat keeps its own.
-    let ordinary = placeholder == view::PLACEHOLDER || placeholder == view::PHONE_PLACEHOLDER;
+    let ordinary = [view::PLACEHOLDER, view::PHONE_PLACEHOLDER, view::FOLLOW_UP].contains(&placeholder);
     let suggestion = if ordinary { s.offered_suggestion(host) } else { None };
-    // React drops the docked fold on a narrow pane (`toolbarMode === 'narrow'`): the field keeps
-    // its own row, so the hint and Send cannot be squeezed into the chip row.
     let narrow = place != Place::Phone && s.composer_narrow(host);
     let mut spec = Spec {
         chat: matches!(host, Host::Chat(_)),
         key: host.key(),
         edit: &draft.edit,
         place,
-        // The docked chat composer opens on focus; the launcher and the phone stay open, and a
-        // narrow pane never folds (React's narrow toolbar).
-        fold: match (host, place) {
-            (Host::Chat(_), Place::Chat) if narrow => view::Fold::Off,
-            (Host::Chat(_), Place::Chat) if draft.expanded() => view::Fold::Open,
-            (Host::Chat(_), Place::Chat) => view::Fold::Rest,
-            _ => view::Fold::Off,
+        // A narrow pane also holds the mode chip in the card, and a phone's suggestion its Use
+        // button: neither leaves the prompt a readable line.
+        one_row: match place {
+            Place::Start => false,
+            Place::Chat => !narrow && !draft.has_content(),
+            Place::Phone => suggestion.is_none() && !draft.has_content(),
         },
         narrow,
         busy,
