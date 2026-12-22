@@ -825,6 +825,8 @@ pub(super) async fn drive_connection(
                     tool_name,
                     options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
                     preview: guard_context.preview.clone(),
+                    draft: None,
+                    always_asks: None,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,
@@ -908,6 +910,7 @@ pub(super) async fn drive_connection(
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
                 crew_request.resolved_at = None;
+                crew_request.attach_draft(tool_call.fields.raw_input.as_ref());
                 // History only: a ledger failure never keeps the card from the
                 // user. A turn that ended between registering and recording
                 // drained an id the ledger did not hold yet; expire it now.

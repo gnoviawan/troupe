@@ -1,0 +1,226 @@
+//! What a tool's name says it does. Agents report kind `other` for every app
+//! (MCP) tool, so the name is the only signal for those.
+
+/// The lowercase words of an identifier: `sendDirectMessage`,
+/// `send-direct-message` and `SEND_DIRECT_MESSAGE` all give
+/// `send`, `direct`, `message`. Digits are words of their own.
+pub(super) fn word_parts(name: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut part = String::new();
+    let mut previous: Option<char> = None;
+    let mut chars = name.chars().peekable();
+    while let Some(c) = chars.next() {
+        let starts_word = previous.is_some_and(|before| {
+            (c.is_uppercase()
+                && (before.is_lowercase()
+                    || (before.is_uppercase() && chars.peek().is_some_and(|next| next.is_lowercase()))))
+                || c.is_numeric() != before.is_numeric()
+        });
+        if (starts_word || !c.is_alphanumeric()) && !part.is_empty() {
+            parts.push(std::mem::take(&mut part));
+        }
+        if c.is_alphanumeric() {
+            part.extend(c.to_lowercase());
+            previous = Some(c);
+        } else {
+            previous = None;
+        }
+    }
+    if !part.is_empty() { parts.push(part); }
+    parts
+}
+
+/// `mcp__server__tool` as (`server`, `tool`); any other name is all tool.
+fn split(name: &str) -> (&str, &str) {
+    name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).unwrap_or(("", name))
+}
+
+fn any_of(parts: &[String], words: &[&str]) -> bool {
+    parts.iter().any(|part| words.contains(&part.as_str()))
+}
+
+/// Words that delete. Their `-s` and `-ing` forms count too.
+const DELETE_VERBS: [&str; 19] = [
+    "delete", "remove", "trash", "purge", "destroy", "erase", "wipe", "expunge", "unlink", "unsend",
+    "drop", "del", "rm", "clear", "empty", "discard", "prune", "truncate", "cancel",
+];
+/// What a delete word may be glued to, as in `purgemessages`.
+const OBJECTS: [&str; 18] = [
+    "email", "mail", "message", "chat", "file", "folder", "thread", "item", "event", "comment", "issue",
+    "task", "page", "card", "draft", "calendar", "channel", "document",
+];
+/// Marks on a thing. Taking one off leaves the thing as it is.
+const MARKERS: [&str; 16] = [
+    "label", "tag", "reaction", "star", "like", "vote", "upvote", "pin", "bookmark", "flag", "favorite",
+    "favourite", "milestone", "assignee", "reviewer", "watcher",
+];
+/// Marks that are nothing on their own, so "delete" also means "take off".
+/// `delete_label` can delete the label everywhere and is not one of these.
+const PURE_MARKERS: [&str; 5] = ["reaction", "star", "like", "vote", "upvote"];
+/// What `clear` resets without deleting anything of the user's.
+const VIEW_STATE: [&str; 11] = [
+    "cache", "console", "filter", "selection", "format", "formatting", "input", "screen", "search",
+    "status", "notification",
+];
+/// Things whose link to something else `unlink` takes away.
+const LINKED: [&str; 5] = ["issue", "ticket", "task", "card", "record"];
+/// Things that are gone when cancelled. An order or a build run is not.
+const CANCELLED: [&str; 10] = [
+    "event", "meeting", "appointment", "booking", "reservation", "invitation", "invite", "calendar",
+    "message", "email",
+];
+/// Words before `trash` or `deletion` that only look at it or bring back
+/// what is in it.
+const LOOK_WORDS: [&str; 16] = [
+    "list", "get", "search", "view", "show", "find", "read", "count", "fetch", "browse", "query",
+    "restore", "recover", "check", "is", "has",
+];
+/// Words that end the object of a verb.
+const PREPOSITIONS: [&str; 11] = ["from", "by", "with", "in", "on", "to", "of", "for", "at", "using", "where"];
+
+/// Whether `words` holds `word` or its singular.
+fn holds(words: &[&str], word: &str) -> bool {
+    words.contains(&word) || word.strip_suffix('s').is_some_and(|one| words.contains(&one))
+}
+
+fn delete_verb(word: &str) -> Option<&'static str> {
+    DELETE_VERBS.into_iter().find(|verb| {
+        word.strip_prefix(*verb).is_some_and(|rest| matches!(rest, "" | "s" | "es" | "ing"))
+            || (verb.ends_with('e') && word.strip_suffix("ing") == verb.strip_suffix('e'))
+    })
+}
+
+/// A delete word run together with its object or what comes before it:
+/// `deletecomment`, `bulkdelete`. Not `undelete` or `deleteditems`.
+fn glued_delete(word: &str) -> bool {
+    word.strip_prefix("delete").is_some_and(|rest| {
+        !matches!(rest, "d" | "r") && !holds(&PURE_MARKERS, rest)
+            && !rest.strip_prefix('d').is_some_and(|rest| holds(&OBJECTS, rest))
+    })
+        || ["delete", "remove", "purge"].iter()
+            .any(|verb| word.strip_suffix(*verb).is_some_and(|before| !before.is_empty() && !before.ends_with("un")))
+        || ["remove", "trash", "purge", "destroy", "clear", "empty", "discard"].iter()
+            .any(|verb| word.strip_prefix(*verb).is_some_and(|rest| holds(&OBJECTS, rest)))
+        || word.strip_prefix("cancel").is_some_and(|rest| holds(&CANCELLED, rest))
+}
+
+/// What the verb at `at` acts on: the last word before a preposition in
+/// `remove_message_label_from_thread`, else the word before the verb, as in
+/// `reactions_remove`. `None` when there is none or there are several.
+fn object_of<'a>(words: &[&'a str], at: usize) -> Option<&'a str> {
+    let phrase = words[at + 1..].split(|word| PREPOSITIONS.contains(word)).next().unwrap_or_default();
+    if phrase.iter().any(|word| matches!(*word, "and" | "or")) { return None; }
+    phrase.last().or(words[..at].last()).copied()
+}
+
+/// Whether the word at `at` says that the tool deletes something.
+fn deletes_at(words: &[&str], at: usize) -> bool {
+    let before = &words[..at];
+    let several = words.iter().any(|word| matches!(*word, "and" | "or" | "then"));
+    let looks = !several && before.iter().any(|word| LOOK_WORDS.contains(word));
+    let undoes = !several && before.contains(&"undo");
+    let from = before.iter().rev().find(|word| !matches!(**word, "the" | "recycle")) == Some(&"from");
+    match words[at] {
+        // `move_to_deleted_items`, but not `list_deleted`.
+        "deleted" => return !from && before.iter().any(|word| matches!(*word, "move" | "moves")),
+        "deletion" | "deletions" | "removal" | "removals" => {
+            return !looks && !undoes && !before.contains(&"cancel");
+        }
+        "bin" => return !looks && !from && matches!(before.last(), Some(&("to" | "the" | "recycle"))),
+        _ => {}
+    }
+    let Some(verb) = delete_verb(words[at]) else { return glued_delete(words[at]) && !undoes; };
+    if undoes { return false; }
+    let object = object_of(words, at);
+    let acts_on = |things: &[&str]| object.is_some_and(|object| holds(things, object));
+    match verb {
+        "trash" => !looks && !from && !matches!(&words[at + 1..], ["restore" | "recover" | "get", ..]),
+        "remove" => !acts_on(&MARKERS),
+        "clear" => !acts_on(&MARKERS) && !acts_on(&VIEW_STATE),
+        "unlink" => !acts_on(&LINKED),
+        "drop" => {
+            !words.iter().any(|word| matches!(*word, "drag" | "browser" | "mouse"))
+                && !matches!(&words[at + 1..], ["pin" | "down" | "off", ..])
+        }
+        // `empty` can also describe a thing: `create_empty_file`.
+        "empty" => !looks && !matches!(before.last(), Some(&("create" | "add" | "new" | "an" | "non" | "not" | "if"))),
+        "cancel" => object.is_none_or(|object| holds(&CANCELLED, object)),
+        _ => !acts_on(&PURE_MARKERS),
+    }
+}
+
+/// Whether the tool's name says it deletes something. A name that could mean
+/// a delete counts, but taking a mark off a thing, looking into the trash and
+/// restoring do not: the user cannot turn this question off. The names in
+/// `tool_name_tests.rs` say what is meant.
+pub(super) fn deletes(tool_name: &str) -> bool {
+    let parts = word_parts(split(tool_name).1);
+    let words: Vec<&str> = parts.iter().map(String::as_str).collect();
+    (0..words.len()).any(|at| deletes_at(&words, at))
+}
+
+/// The delete word that `action` is, when it is nothing else (`remove`).
+/// What it acts on is then in the name of the tool: see [`deletes_as`].
+pub(super) fn bare_delete_verb(action: &str) -> Option<&'static str> {
+    match word_parts(action).as_slice() {
+        [word] => delete_verb(word),
+        _ => None,
+    }
+}
+
+/// Whether `tool_name` deletes something when its action is `verb`:
+/// `manage_event` with `cancel` does, `manage_label` with `remove` does not.
+pub(super) fn deletes_as(verb: &str, tool_name: &str) -> bool {
+    deletes(&format!("{verb} {}", split(tool_name).1))
+}
+
+/// Words that mean sending wherever they stand in the name.
+const SEND_WORDS: [&str; 12] = [
+    "send", "reply", "respond", "post", "dm", "tweet", "broadcast", "announce",
+    "sendmessage", "sendemail", "sendmail", "postmessage",
+];
+/// Things that are sent. They count as the first word (`message_user`) or
+/// next to a word of [`CREATE_WORDS`] (`add_issue_comment`). `review` comes
+/// last: as a first word it does not send.
+const MESSAGE_WORDS: [&str; 6] = ["message", "email", "mail", "comment", "sms", "review"];
+const CREATE_WORDS: [&str; 8] = ["add", "create", "new", "leave", "submit", "compose", "schedule", "publish"];
+/// Words that mean the tool does something else: writes files, runs commands,
+/// types into a page, fills a form, calls an API, publishes a site, changes or
+/// reads what is already there.
+const OTHER_WORDS: [&str; 57] = [
+    "write", "file", "files", "upload", "download", "save", "edit", "update", "modify", "move",
+    "rename", "copy", "run", "exec", "execute", "shell", "command", "commands", "cmd", "bash",
+    "terminal", "script", "eval", "type", "fill", "form", "input", "key", "keys", "press", "paste",
+    "click", "browser", "clipboard", "http", "curl", "webhook", "password", "secret", "token",
+    "read", "get", "list", "search", "find", "fetch", "query", "mark", "react",
+    "api", "json", "sql", "data", "template", "site", "undo", "cancel",
+];
+/// Apps whose `send_text` types into a page or a terminal.
+const CONTROL_SERVERS: [&str; 18] = [
+    "shell", "terminal", "tmux", "bash", "zsh", "ssh", "pty", "iterm", "exec", "browser", "chrome",
+    "playwright", "puppeteer", "selenium", "computer", "desktop", "keyboard", "filesystem",
+];
+
+/// Whether the tool's name says it sends a message to someone. Unsure is no.
+pub(super) fn sends_message(tool_name: &str) -> bool {
+    let (server, tool) = split(tool_name);
+    let parts = word_parts(tool);
+    if deletes(tool_name) || any_of(&parts, &OTHER_WORDS) || any_of(&word_parts(server), &CONTROL_SERVERS) {
+        return false;
+    }
+    // `post_request` is a web call; a pull request is something to comment on.
+    if any_of(&parts, &["request"]) && !any_of(&parts, &["pull"]) { return false; }
+    any_of(&parts, &SEND_WORDS)
+        || parts.first().is_some_and(|first| MESSAGE_WORDS[..5].contains(&first.as_str()))
+        || (any_of(&parts, &MESSAGE_WORDS) && any_of(&parts, &CREATE_WORDS))
+}
+
+/// Whether the tool comments on something, so a path in its input says where
+/// the comment goes and not which file is written.
+pub(super) fn comments(tool_name: &str) -> bool {
+    any_of(&word_parts(split(tool_name).1), &["comment", "review"])
+}
+
+#[cfg(test)]
+#[path = "tool_name_tests.rs"]
+mod tests;

@@ -88,6 +88,12 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
     assert_eq!(doc["paths"]["/openapi.json"]["get"]["security"], bearer);
     assert_eq!(doc["paths"]["/health"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/ws"]["get"]["security"], json!([]));
+    assert_eq!(doc["paths"]["/api/push/answer"]["post"]["security"], json!([]));
+    assert_eq!(
+        doc["paths"]["/api/push/answer"]["post"]["responses"]["409"]["content"]["application/json"]["schema"],
+        doc["paths"]["/api/push/answer"]["post"]["responses"]["200"]["content"]["application/json"]["schema"],
+        "the already-answered 409 is a non-error reply body, not the default bare error shape"
+    );
     assert_eq!(doc["paths"]["/canvas/{id}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/preview/{token}/{rest}"]["get"]["security"], json!([]));
     assert_eq!(doc["paths"]["/html-preview/open"]["post"]["security"], bearer);

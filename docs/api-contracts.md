@@ -565,10 +565,11 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `push.config` | read | Returns `{publicKey, supported: true}` using the persisted VAPID public key. Requires a live approved, non-revoked device. Initial key creation uses `TROUPE_VAPID_SUBJECT` (mailto/HTTPS), defaulting to `https://troupe.dev`; a persisted contact is preserved. |
 | `push.subscribe` | idempotent | Registers `{subscription: {endpoint, keys: {p256dh, auth}, expirationTime?}, origin, hideContent}` and returns `{id}`. The principal supplies deviceId. Validates endpoint, P-256/auth keys, origin, future expiration and the 8 KiB request cap; limits registration to 10/minute and 4 endpoints per device, updating an existing endpoint in place. Storage uses owner-only atomic `remote/push.json` writes with a 1 MiB total cap and Unix-millisecond timestamps. Stale generations and revoked devices are inert; revoke removes their records. |
 | `push.unsubscribe` | idempotent | Removes the calling device's subscription by `{id}` and returns `{}`. Missing ids and another device's ids both return `PUSH_NOT_FOUND`; pending or revoked devices cannot call it. |
-| `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval, revoked and `changesRequested` only — never `publicSpki`, `credentialHash`, or the approval-code hash. `changesRequested: true` marks an approved view-only device waiting for the owner to let it make changes. |
+| `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval, revoked, `canApprove` and `changesRequested` only — never `publicSpki`, `credentialHash`, or the approval-code hash. `canApprove` is the effective permission-answer capability: owner-enabled, approved, non-revoked and full-control; it is omitted when false for additive-wire compatibility. `changesRequested: true` marks an approved view-only device waiting for the owner to let it make changes. |
 | `devices.revoke` | idempotent | Revokes `{deviceId}` and returns `{deviceId, revoked: true}`. The registry write commits before live disconnects begin. |
 | `devices.approve` | command | Approves `{deviceId}` when its six-digit pairing approval code matches (constant time) and sets its access; returns the public device. The same request approves a device's request to make changes (`changesRequested`) with the code that device shows: it gets the requested access (normally `full-control`, refused with `REMOTE_POLICY_VIEW_ONLY` under a view-only administrator policy) and its live sockets reconnect with `1012 DEVICE_ACCESS_CHANGED`. The code is cleared by the decision and is never ledgered. |
 | `devices.set_access` | idempotent | Sets `{deviceId, access}` on an approved, non-revoked device and returns the public device. `full-control` is refused with `REMOTE_POLICY_VIEW_ONLY` while administrator policy caps remote access at view-only. The device's live sockets close with `1012 DEVICE_ACCESS_CHANGED` and reconnect with the new access. |
+| `device_set_can_approve` | command | Sets `{deviceId, canApprove}` on an approved, non-revoked device and returns the public device. `canApprove` on the wire is the effective capability. The stored preference is unset (follows access), on, or off; an explicit off survives a later promotion to full control. Like the other device-administration commands it needs an approved full-control or host-local caller. A device cannot turn approving on for itself (`APPROVE_SELF_GRANT`), and one that may not approve cannot turn it on for another device (`APPROVE_NOT_ALLOWED`). An old shared-token (compatibility) device is refused `DEVICE_ACCESS_COMPAT_UNSUPPORTED`. The outer frame requires `command_id`; a same-fingerprint resend replays the first outcome. The owner preference may be edited while a device is view-only, but it takes effect only with full control. The host-local entry always can approve and is `DEVICE_HOST_LOCAL_IMMUTABLE`. Open device lists refresh through the same secret-free `device.approved` announcement as access changes. |
 | `devices.reject` | idempotent | Permanently rejects a pending `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`; repeating rejection succeeds, while an approved or revoked device is refused with a typed code. On a device with `changesRequested` it declines only the request: the device stays approved and view-only, and `device.approved {deviceId, access: "view-only"}` refreshes open device lists. |
 | `devices.restore` | idempotent | Restores a removed (revoked), approved `{deviceId}` and returns the public device, now view-only with no approval code; open device lists refresh on `device.approved`. A device that was never removed is refused `DEVICE_NOT_REVOKED`, a pending or rejected one `DEVICE_NOT_APPROVED`, and an old shared-token (compatibility) device `DEVICE_RESTORE_COMPAT_UNSUPPORTED` (it must pair again). |
 | `devices.forget` | idempotent | Deletes the record of a removed (revoked) or rejected `{deviceId}` and returns `{deviceId, forgotten: true}`; any other device is refused `DEVICE_NOT_REMOVED`. The registry keeps a tombstone of the device key (or compatibility id), so Troupe Connect and legacy-token enrollment keep refusing it; only a new pairing code admits it again. Open device lists refresh on `device.revoked {deviceId}`. |
@@ -601,10 +602,10 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_requests` | read | `{requests}`: pending first, then the last 50 resolved; see Crew approvals below. |
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
-| `crew_request_edit` | command | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). |
+| `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before anything is rejected or saved). Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
-| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. Returns `{rule}`. |
+| `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). Returns `{rule}`. |
 | `crew_routines` | read | `{memberId?}` → `{routines}`: every member's routines, or one member's; see Crew routines below. |
 | `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
 | `crew_routine_save` | command | Write access and `command_id`; creates or changes a routine and approves what it saved. Returns `{routine}`. |
@@ -628,10 +629,10 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `set_config_option` | idempotent | Sets one session config option. |
 | `set_mode` | idempotent | Sets the session mode. |
 | `set_model` | idempotent | Sets the session model. |
-| `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
+| `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A signed device principal must currently be approved, non-revoked, full-control and owner-enabled for approvals (`APPROVE_NOT_ALLOWED` otherwise); host-local principals always may approve and legacy principals keep the prior write-only behavior. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
 | `browser_stop` | idempotent | Stops agent browsing for `{sessionId}` until the user's next prompt, with the same approver rule as browser consent tickets. Desktop parity with the `browser_stop` Tauri command. `unsupported` on a host without the browser. |
 | `answer_question` | command | Answers a `question_request`. The first answer wins. |
-| `answer_mcp_install` | command | Answers an `mcp_install_request`. Payload: `requestId`, `sessionId`, `decision` (`decline`, `preview`, or `approve`), optional `inputs` and `secretValues`. Approve also sends the card's `planId` and `launchDigest`. A mismatch or a missing plan does not commit. Only a connection that passed the host's web-token gate and is subscribed to that session may answer (`permission_denied` otherwise). The session id must be the install's session. The first answer wins; a later one is `already_resolved`, and an unknown id is `stale`. An answer within 750 ms of the card is `rate_limited`, the same floor as a host ticket. `secretValues` are not logged and the request never enters the receipt ledger. Desktop parity with `acp_answer_mcp_install`. |
+| `answer_mcp_install` | command | Answers an `mcp_install_request`. Payload: `requestId`, `sessionId`, `decision` (`decline`, `preview`, or `approve`), optional `inputs` and `secretValues`. Approve also sends the card's `planId` and `launchDigest`. A mismatch or a missing plan does not commit. Only a connection that passed the host's web-token gate and is subscribed to that session may answer (`permission_denied` otherwise). The session id must be the install's session. The first answer wins; a later one is `already_resolved`, and an unknown id is `stale`. An answer within 750 ms of the card is `rate_limited`, the same floor as a host ticket. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED`). `secretValues` are not logged and the request never enters the receipt ledger. Desktop parity with `acp_answer_mcp_install`. |
 | `respond_elicitation` | command | Answers an `elicitation_request`. Stores no reply. |
 | `subscribe` | read | Binds the connection to a session log. Takes an optional `lastSeq` and `logEpoch` cursor and replies `{sessionId, replayed, logEpoch, headSeq}`. |
 | `recover_session_snapshot` | read | Returns `{sessionId, watermark, headSeq, logEpoch, events}` so a client can rebuild a session after a `gap` or a `stale` cursor. |
@@ -816,7 +817,7 @@ A device signed in to the GitHub account this host is linked to can instead sign
 
 ### HTTP routes
 
-Each route is behind the web token gate when the host has one (`GATED_PREFIXES` in `src-tauri/src/web/router/gate.rs`).
+Each route is behind the web token gate when the host has one (`GATED_PREFIXES` in `src-tauri/src/web/router/gate.rs`), except the public routes in `PUBLIC_PATHS`; `/api/push/answer` below is one because its signed single-use token is the credential.
 
 <!-- acp-reference:http-routes -->
 | Route | Methods | Mirrors |
@@ -826,6 +827,26 @@ Each route is behind the web token gate when the host has one (`GATED_PREFIXES` 
 | `/acp/factory-key` | `GET`, `POST` | `acp_factory_key_status`, `acp_factory_key_save` |
 | `/acp/install` | `POST` | `install_acp_agent` |
 | `/host/agent-idle-window` | `GET`, `POST` | `acp_get_agent_idle_window`, `acp_set_agent_idle_window` |
+
+### Web Push approval answers
+
+A `permission-needed` push payload is the existing versioned envelope (`v`, `eventId`, `hostId`, optional `chatId`, `kind`, `url`, `title`, `body`) and stays within 3072 bytes. When content is visible, its body is `Approval needed: <tool title>` when the request carries a tool title; hidden content keeps the generic `An agent needs you` body.
+
+For a subscribing device that may approve, the payload also carries these fields; `actions` holds Reject alone when the notification cannot show what would be approved:
+
+```ts
+{
+  actions: [
+    { action: 'approve', title: 'Approve' },
+    { action: 'reject', title: 'Reject' }
+  ],
+  answerToken: string
+}
+```
+
+Devices without the capability receive neither field, and an administrator view-only/off policy suppresses them too. `answerToken` is a 10-minute, single-use HMAC-signed token bound to the host id, permission request id, device id, and the exact option ids it may select; a Reject-only token carries no approve option. The host secret lives in owner-only `remote/push-answer.json`; only SHA-256 token fingerprints are kept as spent records, and tokens are never logged.
+
+`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. A successful answer is written to the crew approval ledger with that device's id and name, the same attribution `respond_permission` records. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Actions are minted only for a subscription whose origin is one this host serves directly (an advertised route, `localhost` on one of its listeners, or an origin listed with `--allowed-origins`). The hosted relay app is never one of those origins, even when listed; carrying the answer over the relay is a later follow-up. Hidden content, a request without a tool title, a tool title over 120 characters (shown cut), and a body that would have to be cut to fit the cap offer Reject only. Host tickets (browser consent and Computer Use) are not given actions. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. A malformed body is `400` (`PUSH_ANSWER_INVALID_REQUEST`), an action other than approve or reject, or approve with a Reject-only token, is `400` (`PUSH_ANSWER_INVALID_ACTION`), and an option outside the original request is `400` (`permission_denied`). Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices, administrator policy, or a host that does not allow remote writes `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, `REMOTE_POLICY_OFF`, or `FORBIDDEN`), a permission that is gone or still queued behind another one of its chat `404` (`stale`; a queued one does not spend the token), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
 
 ## ACP Agent Chat Events
 
@@ -1349,7 +1370,8 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
 `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
-`toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
+`toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
+nullable `alwaysAsks`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -1362,7 +1384,8 @@ words, `name=value` pairs with secret-like names and the word after
 uses this redacted title. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
-newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
+newest first. The separate schema 1 `crew-requests.json` ledger is readable by
+its owner only (Unix mode `0600`), uses atomic
 replacement and prunes old resolved entries; boot expires pending responders.
 The ledger is history only and never gates a permission card: when a write
 fails the entry is kept in memory, still published to watchers, and the card is
@@ -1373,7 +1396,50 @@ starts. A request whose turn ended before its entry was written is expired
 right after the write. Turn cancellation, completion and driver shutdown
 also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
-obvious secret fields, and is bounded to 2048 UTF-8 bytes.
+obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
+JSON, or empty when the call reported no input. An object lists at most 12
+fields; the ones left out there, or to keep the size limit, are counted by one
+trailing `{"…": "N more fields"}` entry (`"1 more field"` for one).
+
+`draft` is the exact message a member's tool is about to send, or `null`. It is
+never redacted and never cut, so a client may seed an editor with it as it is.
+It is set only when all of these hold; when the host is unsure it is `null`:
+
+- The request belongs to a member (`memberId`; this includes the member's
+  sub-agents) and is `pending`. Other chats and auto-allowed calls have none.
+- The tool's kind is `other` or `fetch`, and its name says it sends a message:
+  a word such as `send`, `reply`, `post`, or `add`/`create` with `comment` or
+  `message`. Names that also delete, write files, run commands, type, fill a
+  form, or read or update something are excluded, and so are tools of browser,
+  terminal and file apps. Agents report `other` for every MCP tool, so the kind
+  alone says nothing. An agent that reports no tool name gets no drafts.
+- The permission request itself carries the input. Text from earlier streamed
+  updates of the call is never used, because it can be partial.
+- The input has a nonblank text field named `text`, `body`, `message`, `content`,
+  `reply`, `caption` or `comment`, in that order, at the top level and then one
+  level deep. Text beside a file path (`path`, `file`, `filename`, `filepath`,
+  `uri`) counts only for a comment or review tool, and `content` never does.
+- The text is at most 8192 UTF-8 bytes (the edit limit) and a check finds nothing
+  in it that looks like a credential.
+- All pending drafts together stay within 64 KiB as JSON; a request that would
+  go over it has none.
+
+`draft` lives in host memory only. It is never written to the ledger, is dropped
+when the request is answered or expires, and is gone after a restart. It is sent
+only in the `requests` scope of the crew watch and in the replies that return
+`{requests}`, both of which need View access. It is never logged, and push
+notifications never include it.
+
+`alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
+the user, or `null` when no guard fired (including requests without a member,
+which the guard does not check). When several guards fire, the first of
+`delete`, `payments`, `mass_messaging`, `unassigned_app` and `unverified` is
+named. `unassigned_app` means the host knows the app and the member was not
+given it. When the host cannot tell (the app is not in its registry, an assigned
+entry is gone or cannot be started, or the names do not match) it is
+`unverified`, which also covers a missing tool, input, title or kind, a mode
+switch, and a request without an allow-once option. `public_posting` is never set.
+Hosts older than these fields omit `draft` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
@@ -1396,7 +1462,7 @@ the reply is `CREW_FOLLOW_UP_NOT_DELIVERED` and the request records
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
-Deletes, unassigned MCP apps, payment tools or titles (tool name or original,
+Deletes (see below), unassigned MCP apps, payment tools or titles (tool name or original,
 unredacted title containing pay, payment, payout, refund, charge, invoice,
 checkout, subscription, transfer, purchase, billing or send_money), more than
 ten recipients, missing tool, input, title or kind, mode switches, and missing
@@ -1408,6 +1474,21 @@ semicolon-separated entries. Kind `other` is auto-allowed only by a rule whose
 `match.kind` is `other`, or by member AllowAll. The guard also applies to a
 member's sub-agent children (native or `subagent_start`): the member is resolved
 through the child's chat, its parent session and its root chat.
+
+A call is a delete when its kind is `delete`, or its tool name says so: a verb
+such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,
+`cancel` with an event or a message, or a move to the trash or to deleted items.
+Taking a mark off something (`remove_label`, `remove_reaction`), listing or
+restoring from the trash, `undelete`, and drag and drop are not deletes. An
+ambiguous name such as `delete_label` asks. The same check reads the arguments
+of generic tools, but only fields that hold an action or a tool name (`action`,
+`operation`, `method`, `tool`, `tool_name`, `tool_slug`, `function` and similar,
+at any depth, and `name` beside `arguments`), never free text.
+The host cannot recognize a delete that shows only elsewhere: in SQL, code or
+plain-language instructions, in arguments sent as a JSON string, in other fields
+(adding a `TRASH` label, `{"deleted": true}`), in an update that blanks the
+content, or in a tool or action whose name does not say it.
+
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and
 redacted preview from this cache. Context is released with child routes and
@@ -1415,7 +1496,7 @@ limited to 4096 calls per driver; evicted context requires confirmation.
 MCP assignment checks resolve stored registry ids
 and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
-recognized reliably by the host. `crew_always_asks` exposes the five fixed
+recognized reliably by the host. `crew_always_asks` exposes the six fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
 

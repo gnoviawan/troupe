@@ -49,9 +49,13 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         Ok(entry) => entry,
         Err(error) => return WsReply::err_with_code(id, error.code(), error.to_string()),
     };
+    // Before a rule is saved or the permission is answered.
+    if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
+        return reply;
+    }
     let (option, edited) = if request == "crew_request_edit" {
         let Some(text) = parsed.text.as_deref() else { return invalid(id, "text is required"); };
-        if text.trim().is_empty() || text.len() > 8192 { return invalid(id, "text must contain 1 to 8192 bytes"); }
+        if text.trim().is_empty() || text.len() > crate::crew::draft::MAX_DRAFT_BYTES { return invalid(id, "text must contain 1 to 8192 bytes"); }
         (entry.option("reject_once"), true)
     } else {
         if entry.member_id.as_deref().is_none_or(|id| store.state().member(id).is_none())

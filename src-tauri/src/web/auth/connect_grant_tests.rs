@@ -111,6 +111,7 @@ fn connect_grant_enrolls_device_honors_require_approval_and_blocks_revoked_keys(
     // The device proved the linked owner's account: full control at once,
     // with no code to compare and nothing to ask for.
     assert_eq!(reply.device.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert!(device.may_approve(), "a full-control Connect enrollment starts with approval answers on");
     assert!(!reply.changes_requested);
     assert!(!reply.can_request_changes);
     assert_eq!(reply.approval_code, None);
@@ -598,6 +599,7 @@ fn enroll_connect_device_enforces_the_shared_pending_limit_for_new_rows_only() {
             public_spki: if i == 0 { existing_spki.clone() } else { format!("spki-{i}") },
             credential_hash: String::new(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: None,
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,
@@ -756,6 +758,7 @@ fn owner_device_gets_full_access_even_when_every_approval_slot_is_taken() {
             public_spki: format!("spki-{i}"),
             credential_hash: String::new(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: Some("hash".into()),
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,
@@ -862,6 +865,7 @@ impl LinkedHost {
             public_spki: spki.into(),
             credential_hash: B64.encode(<sha2::Sha256 as sha2::Digest>::digest(credential.as_bytes())),
             revoked: false,
+            can_approve: None,
             approval_code_hash: request_code.map(approval_code_hash),
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,

@@ -892,6 +892,15 @@
       "access": "full-control"
     }
   },
+  "device_set_can_approve": {
+    "id": "req-device-set-can-approve",
+    "type": "device_set_can_approve",
+    "payload": {
+      "deviceId": "device-approved",
+      "canApprove": true
+    },
+    "command_id": "cmd-device-set-can-approve"
+  },
   "devices.reject": {
     "id": "req-devices-reject",
     "type": "devices.reject",
