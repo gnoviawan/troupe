@@ -18,6 +18,9 @@ pub mod attachments;
 pub mod audio;
 pub mod page;
 pub mod playable;
+pub mod prompt_card;
+pub mod question;
+mod question_card;
 pub mod background;
 mod cache;
 pub mod comu_consent;
@@ -80,6 +83,8 @@ mod plan_motion_tests;
 mod plan_tests;
 #[cfg(test)]
 mod older_status_tests;
+#[cfg(test)]
+mod prompt_card_tests;
 #[cfg(test)]
 mod row_cache_tests;
 #[cfg(test)]

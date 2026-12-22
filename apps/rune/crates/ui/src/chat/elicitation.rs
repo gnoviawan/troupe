@@ -9,16 +9,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
 use model::acp::approvals::PendingElicitation;
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, icon, row, text};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text};
 use serde_json::{Map, Value, json};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::Lenses;
-use crate::type_::{TEXT_SM, TEXT_XS, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD};
 use super::elicitation_questions::{question_shape, stepper};
+use super::prompt_card::{INSET, Weight, answer, footer, panel};
+use super::question_card::check;
+use crate::Input;
+use crate::base::button::{GHOST_HOVER, GHOST_PRESS};
 use crate::overlay::Select;
-use crate::{Button, ButtonSize, ButtonVariant, Input};
+use crate::overlay::menu::MENU_PICKED;
+use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH, TEXT_XS};
 
 /// One field of the form (`ElicitationField`).
 #[derive(Clone, Debug, PartialEq)]
@@ -250,53 +254,46 @@ impl<S> Clone for Hooks<S> {
 }
 impl<S> Copy for Hooks<S> {}
 
-/// One option of a pick field: its check or radio mark, label and description.
-struct OptionRow<'a> {
+/// One option of a pick field, or a yes/no: a check box, its label and what it means.
+struct CheckRow<'a> {
     key: String,
     label: String,
     description: Option<&'a str>,
     on: bool,
-    multi: bool,
     phone: bool,
 }
 
-fn option_row<S: 'static>(t: &Tokens, o: OptionRow, press: impl Fn(&mut S) + 'static) -> El {
-    let OptionRow { key, label, description, on, multi, phone } = o;
+/// The picked row of a list takes the picked fill; a lone yes/no (`boxed` off) is only its check.
+fn check_row<S: 'static>(t: &Tokens, o: CheckRow, boxed: bool, press: impl Fn(&mut S) + 'static) -> El {
+    let CheckRow { key, label, description, on, phone } = o;
     let c = &t.colors;
-    let mark = row()
-        .mt(2.0)
-        .size(16.0, 16.0)
-        .center()
-        .radius(if multi { 4.0 } else { 8.0 })
-        .border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.25) });
-    let mark = if on { mark.fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground)) } else { mark };
-    let words = match description {
-        Some(d) => {
-            let body = format!("{label} \u{2014} {d}");
-            text(body)
-                .font(TEXT_SM)
-                .color(c.muted_foreground)
-                .spans(vec![rune::Span::new(0, label.len()).color(c.foreground)])
-                .wrap_anywhere()
-                .min_w(0.0)
-                .grow(1.0)
-        }
-        None => text(label.clone()).font(TEXT_SM).color(c.foreground).wrap_anywhere().min_w(0.0).grow(1.0),
-    };
-    row()
+    let body = if phone { TEXT_TOUCH } else { TEXT_SM };
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(text(label.clone()).font(body).color(c.foreground).wrap_anywhere())
+        .children(description.map(|d| text(d.to_owned()).font(TEXT_XS).color(if on { c.foreground } else { c.muted_foreground }).wrap_anywhere()));
+    let mark = row().h(if phone { 24.0 } else { 20.0 }).items_center().child(check(t, on));
+    let r = row()
         .key(key)
-        .role(if multi { "checkbox" } else { "radio" })
+        .role("checkbox")
         .label(label)
         .checked(on)
         .w_full()
-        .min_h(if phone { 44.0 } else { 28.0 })
-        .py(if phone { 12.0 } else { 4.0 })
-        .gap(8.0)
+        .gap(10.0)
         .items_start()
+        .radius(8.0)
         .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .child(mark)
         .child(words)
-        .on_press(press)
+        .on_press(press);
+    let r = if phone { r.min_h(44.0).py(10.0) } else { r.py(if boxed { 8.0 } else { 4.0 }) };
+    match (boxed, on) {
+        (false, _) => r,
+        (true, true) => r.px(10.0).fill(c.foreground.alpha(MENU_PICKED)),
+        (true, false) => r.px(10.0).hover(c.foreground.alpha(GHOST_HOVER)).press(c.foreground.alpha(GHOST_PRESS)),
+    }
 }
 
 /// The prompt for `p`, with what the reader entered in `form`. An open select's list goes in
@@ -316,49 +313,33 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         let note = fields.iter().all(|f| f.description.as_deref() != Some(message.as_str())).then(|| message.clone()).filter(|m| !m.is_empty());
         return stepper(t, &id, shape, note, p.allow_other == Some(true), form, phone, lenses, hooks);
     }
-    let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
-    let head = row()
+    let small = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground).wrap();
+    let head = col()
         .w_full()
-        .gap(10.0)
-        .items_start()
-        .child(row().mt(2.0).size(24.0, 24.0).center().radius(6.0).border(1.0, c.border.alpha(0.6)).fill(c.secondary).child(icon(&i::FILE_QUESTION, 13.0).color(c.muted_foreground)))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text("Request from the agent").font(TEXT_XS_SEMIBOLD).color(c.foreground))
-                .child(text(message.clone()).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap()),
-        );
-    let mut body = col().w_full().mt(12.0).gap(12.0);
+        .gap(4.0)
+        .px(INSET)
+        .pt(14.0)
+        .pb(10.0)
+        .child(small("Request from the agent".to_owned()))
+        .child(text(message.clone()).font(TEXT_BASE_MEDIUM).color(c.foreground).wrap());
+    let mut body = col().w_full().px(INSET).pb(14.0).gap(14.0);
     if mode == "url"
         && let Some(url) = p.url.clone()
     {
-        body = body.child(
-            row().child(
-                Button::new("Open link")
-                    .variant(ButtonVariant::Outline)
-                    .size(size)
-                    .build(t)
-                    .key(format!("elicitation-open-{id}"))
-                    .on_press(move |s: &mut S| (hooks.request_link)(s, &url)),
-            ),
-        );
+        let open = answer(t, "Open link", Weight::Secondary, phone).icon(&i::EXTERNAL_LINK).build(t);
+        body = body.child(row().child(open.key(format!("elicitation-open-{id}")).on_press(move |s: &mut S| (hooks.request_link)(s, &url))));
     }
     if mode == "form" {
         for f in &fields {
             let caption = {
-                let mut cap = col().w_full().child(text(f.label().to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap());
-                if let Some(d) = &f.description {
-                    cap = cap.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground.alpha(0.8)).wrap());
-                }
-                cap
+                let label = text(f.label().to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap();
+                col().w_full().child(label).children(f.description.clone().map(small))
             };
             let (rid, name) = (id.clone(), f.name.clone());
             let control = match f.kind.as_str() {
                 "boolean" => {
                     let on = form.flags.get(&f.name).copied().unwrap_or(false);
-                    option_row(t, OptionRow { key: format!("elicitation-field-{name}"), label: "Yes".into(), description: None, on, multi: true, phone }, move |s: &mut S| {
+                    check_row(t, CheckRow { key: format!("elicitation-field-{name}"), label: "Yes".into(), description: None, on, phone }, false, move |s: &mut S| {
                         let form = (hooks.form)(s, &rid);
                         form.flags.insert(name.clone(), !on);
                         form.error = None;
@@ -399,13 +380,12 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                         .w_full()
                 }
                 "multi-enum" => {
-                    let multi = true;
                     let picked = form.picks.get(&f.name).cloned().unwrap_or_default();
-                    col().w_full().gap(4.0).role(if multi { "group" } else { "radiogroup" }).label(f.label().to_owned()).children(f.options.iter().enumerate().map(|(n, (value, label, description))| {
+                    col().w_full().gap(6.0).role("group").label(f.label().to_owned()).children(f.options.iter().enumerate().map(|(n, (value, label, description))| {
                         let (rid, name, value) = (rid.clone(), name.clone(), value.clone());
                         let on = picked.contains(&value);
-                        option_row(t, OptionRow { key: format!("elicitation-field-{name}-{n}"), label: label.clone(), description: description.as_deref(), on, multi, phone }, move |s: &mut S| {
-                            (hooks.form)(s, &rid).pick(&name, &value, multi)
+                        check_row(t, CheckRow { key: format!("elicitation-field-{name}-{n}"), label: label.clone(), description: description.as_deref(), on, phone }, true, move |s: &mut S| {
+                            (hooks.form)(s, &rid).pick(&name, &value, true)
                         })
                     }))
                 }
@@ -426,14 +406,14 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
                     }
                 }
             };
-            let mut block = col().w_full().gap(4.0).child(caption).child(control);
+            let mut block = col().w_full().gap(6.0).child(caption).child(control);
             if let Some((_, why)) = form.error.as_ref().filter(|(e, _)| phone && e == &f.name) {
                 block = block.child(text(why.clone()).key(format!("elicitation-error-{}", f.name)).font(TEXT_XS).color(c.destructive).role("alert"));
             }
             body = body.child(block);
         }
     }
-    let answer = |action: &'static str| {
+    let respond = |action: &'static str| {
         let (id, fields) = (id.clone(), fields.clone());
         let form_mode = mode == "form";
         move |s: &mut S, tx: &mut Tx| {
@@ -461,34 +441,15 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
             (lenses.step)(s, Event::RespondElicitation(id.clone(), action.to_owned(), content));
         }
     };
-    let button = |label: &'static str, action: &'static str, variant: ButtonVariant| {
-        Button::new(label).size(size).variant(variant).build(t).key(format!("elicitation-{action}-{id}")).on_press(answer(action))
-    };
-    // Three answers, three weights: Cancel (dismiss, the agent may ask again) is a quiet ghost
-    // on its own at the start; Decline (a refusal) is the secondary beside the primary answer.
-    body = body.child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(if phone { 12.0 } else { 8.0 })
-            .child(button("Cancel", "cancel", ButtonVariant::Ghost))
-            .child(el().grow(1.0))
-            .child(button("Decline", "decline", ButtonVariant::Outline))
-            .child(button(if mode == "url" { "Done" } else { "Submit" }, "accept", ButtonVariant::Default)),
-    );
-    let card = col()
-        .key(format!("elicitation-{}", p.request_id))
-        .role("dialog")
-        .label(message)
-        .w_full()
-        .px(if phone { 14.0 } else { 16.0 })
-        .py(12.0)
-        .radius(16.0)
-        .border(1.0, c.border.alpha(0.6))
-        .fill(c.card)
-        .child(head)
-        .child(body);
-    crate::paint::shadows(card, &t.shadows.prompt_panel_shadow)
+    let button = |label: &str, action: &'static str, weight: Weight| answer(t, label, weight, phone).build(t).key(format!("elicitation-{action}-{id}")).on_press(respond(action));
+    // Three answers, three weights: Cancel (dismiss, the agent may ask again) is quiet on its own
+    // at the start, its words on the card's text edge; Decline (a refusal) stands beside the
+    // primary answer.
+    let cancel = button("Cancel", "cancel", Weight::Quiet).ml(if phone { -16.0 } else { -12.0 });
+    let send = button(if mode == "url" { "Done" } else { "Submit" }, "accept", Weight::Primary);
+    let foot = footer(t, phone, vec![cancel], vec![button("Decline", "decline", Weight::Refuse), send]);
+    let card = col().key(format!("elicitation-{}", p.request_id)).role("dialog").label(message).w_full().child(head).child(body).child(foot);
+    panel(t, card)
 }
 
 /// A number field (`type="number"`, `step` 1): it keeps only what a number can hold, and
