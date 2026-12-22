@@ -188,6 +188,10 @@ data class ModelPickerState(
     val viewingAgent: AgentChoice? get() = agents.firstOrNull { it.id == viewingAgentId }
     val viewingName: String get() = viewingAgent?.name ?: agentName
     val logo: AgentLogoSpec? get() = agentLogo ?: agents.firstOrNull { it.id == agentId }?.logo
+
+    /** The current model's name, or null while no model is known. */
+    val modelName: String?
+        get() = (models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId }?.name }
 }
 
 /** One queued prompt (`QueuedPrompt`). */

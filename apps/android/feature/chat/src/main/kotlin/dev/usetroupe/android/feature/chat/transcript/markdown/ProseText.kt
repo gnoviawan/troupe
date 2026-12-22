@@ -68,6 +68,9 @@ private const val CODE_PAD = "\u202F"
 /** A mention chip's side padding and icon gap, no-break so a chip never splits across lines. */
 private const val CHIP_PAD = "\u202F"
 
+/** The thin gap after a URL chip's globe, as a narrow no-break space so the two never part. */
+private const val GLOBE_JOIN = "\u202F"
+
 /**
  * A built prose string plus the ranges whose rounded fill is drawn behind the text: inline code
  * (v2 `.ar code`) and the taller mention chips (v2 `.mchip`).
@@ -172,10 +175,11 @@ internal fun buildProse(
                     }
                 }
                 is MdUrlChip -> {
+                    // The full URL wraps with the prose; the no-break join keeps the globe on its first line.
                     builder.appendInlineContent(INLINE_GLOBE, "🌐")
-                    builder.append(" ")
+                    builder.append(GLOBE_JOIN)
                     builder.withLink(click(node.url) { actions.onExternalLink(node.url) }) {
-                        append(chipLabel(node.url))
+                        append(node.url)
                     }
                 }
                 is MdFilePath -> builder.withLink(
@@ -193,9 +197,6 @@ internal fun buildProse(
     appendNodes(inlines)
     return ProseString(builder.toAnnotatedString(), codeRanges, chipRanges)
 }
-
-/** `max-w-[48ch] truncate` on the chip label (`LinkChip.tsx:22-64`). */
-internal fun chipLabel(url: String): String = if (url.length <= 48) url else url.take(47) + "…"
 
 /**
  * One prose paragraph: inline code fills behind the text, the streaming word fade and the block

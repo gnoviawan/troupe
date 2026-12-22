@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -33,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
-import dev.usetroupe.android.core.design.TroupeShadow
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
@@ -263,24 +263,39 @@ internal fun SendButton(mode: SendMode, onClick: () -> Unit, label: String = mod
 }
 
 /**
- * Stop, always reachable while a turn runs. [prominent] (no draft, `.sendb.stop`) is a
- * `foreground` circle; beside Queue (`.c-stopn`) it is the raised neutral control.
+ * Stop, always reachable while a turn runs. [prominent] (no draft, chat spec v2 `.sendb.stop`) is
+ * Send's blue circle with the emboss and a white 12dp square; beside Queue (`.c-stopn`) it is the
+ * raised neutral control.
  */
 @Composable
 internal fun StopButton(prominent: Boolean, onClick: () -> Unit) {
+    if (prominent) {
+        ComposerButton(
+            onClick = onClick,
+            style = ComposerButtonStyle.Primary,
+            height = 36.dp,
+            horizontalPadding = 0.dp,
+            shape = CircleShape,
+            contentDescription = SendMode.Stop.label,
+            modifier = Modifier.size(36.dp).testTag("composer-stop"),
+        ) {
+            Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
+        }
+        return
+    }
     val colors = TroupeTheme.colors
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(36.dp)
             .pressScale(interaction, true)
-            .troupeShadow(if (prominent) TroupeShadow.None else TroupeTheme.shadows.control, CircleShape, fill = if (prominent) colors.foreground else colors.controlFill)
+            .troupeShadow(TroupeTheme.shadows.control, CircleShape, fill = colors.controlFill)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = SendMode.Stop.label }
             .testTag("composer-stop"),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(if (prominent) 13.dp else 12.dp).background(if (prominent) colors.background else colors.foreground, RoundedCornerShape(2.dp)))
+        Box(Modifier.size(12.dp).background(colors.foreground, RoundedCornerShape(2.dp)))
     }
 }
 

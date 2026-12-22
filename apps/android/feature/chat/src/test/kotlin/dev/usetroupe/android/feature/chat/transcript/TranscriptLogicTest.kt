@@ -8,7 +8,6 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MdText
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableLayout
 import dev.usetroupe.android.feature.chat.transcript.markdown.WordFade
 import dev.usetroupe.android.feature.chat.transcript.markdown.blockGap
-import dev.usetroupe.android.feature.chat.transcript.markdown.chipLabel
 import dev.usetroupe.android.feature.chat.transcript.markdown.codeFileName
 import dev.usetroupe.android.feature.chat.transcript.markdown.codeLanguageLabel
 import dev.usetroupe.android.feature.chat.transcript.markdown.shouldHighlight
@@ -164,14 +163,6 @@ class TranscriptLogicTest {
         assertEquals(10.dp, blockGap(h, p))
         assertEquals(10.dp, blockGap(h, h))
         assertEquals(10.dp, blockGap(code, quote))
-    }
-
-    @Test
-    fun chipLabelTruncatesAt48() {
-        assertEquals("https://a.dev", chipLabel("https://a.dev"))
-        val long = "https://example.com/" + "a".repeat(60)
-        assertEquals(48, chipLabel(long).length)
-        assertTrue(chipLabel(long).endsWith("…"))
     }
 
     @Test

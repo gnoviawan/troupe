@@ -108,6 +108,15 @@
  * turn at once. The host relays it as `commands_update` and keeps the list on
  * the session, so the composer's `/` menu shows them.
  *
+ * Android chat-states suite (additive):
+ * - `[MD]` answers with one markdown reply (headings, a nested list, inline
+ *   code, a code block, a table, a quote and a long bare URL) and ends the turn.
+ * - `[FAIL]` fails the prompt with a JSON-RPC error, as an overloaded provider.
+ * - `[THINK]` streams one thought chunk, then a short reply 6 s later.
+ * - `[CONTROLS]` sends the composer fixture's model and thought-level options
+ *   (`config_option_update`) before the turn runs, so the host holds them for
+ *   a chat made on another device.
+ *
  * `[BG_TAIL:<seconds>]` with `[SUBAGENTS]`: the RFD subagent form (Claude
  * 0.90+), sent whether or not the host advertised the capability (the host
  * routes subagent updates from any agent). Each subagent is announced with
@@ -649,6 +658,73 @@ function replyCommandsTurn(id: number | string | undefined, sessionId: string): 
   })
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Commands listed.' } })
   respond(id, { stopReason: 'end_turn' })
+}
+
+/** `[MD]`: one markdown reply with every block the chat renders, then `end_turn`. */
+function replyMarkdownTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    '## Summary of the change',
+    '',
+    'I updated the **session refresh** so it retries once with `backoffMs = 250` before failing.',
+    '',
+    '### What changed',
+    '',
+    '1. `src/session.ts` now owns the retry.',
+    '2. `src/token.ts` drops the duplicate expiry check.',
+    '   - nested bullet with *emphasis*',
+    '   - another nested bullet',
+    '3. Tests cover both paths.',
+    '',
+    '```ts',
+    'export async function refresh(token: Token): Promise<Session> {',
+    '  const next = await fetchSession(token, { retries: 1, backoffMs: 250 })',
+    '  return next ?? fail("session refresh failed")',
+    '}',
+    '```',
+    '',
+    '| File | Added | Removed |',
+    '| --- | ---: | ---: |',
+    '| src/auth.ts | 10 | 0 |',
+    '| src/session.ts | 4 | 0 |',
+    '| src/token.ts | 3 | 2 |',
+    '',
+    '> Note: the old path stays behind a flag for one release.',
+    '',
+    'Docs: https://github.com/troupe-e2e/alpha-app/blob/main/docs/a-very-long-path/that-keeps-going/session-refresh-retry-behaviour.md#retry-once'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** `[THINK]`: a thought chunk, a reply after THINK_MS, then `end_turn`. */
+const THINK_MS = 6000
+
+function replyThinkingTurn(id: number | string | undefined, sessionId: string): void {
+  const update = (body: JsonValue): void => notify('session/update', { sessionId, update: body })
+  update({
+    sessionUpdate: 'agent_thought_chunk',
+    content: { type: 'text', text: 'Checking where the session refresh retries before I answer.' }
+  })
+  setTimeout(() => {
+    update({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'Thought it through.' }
+    })
+    respond(id, { stopReason: 'end_turn' })
+  }, THINK_MS)
+}
+
+/** `[CONTROLS]`: the composer fixture's model and thought-level options, sent mid-session. */
+function pushControls(sessionId: string): void {
+  const values = composerValuesBySession.get(sessionId) ?? {}
+  composerValuesBySession.set(sessionId, values)
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'config_option_update', configOptions: composerConfigOptions(values) }
+  })
 }
 
 /** Per-session in-flight turns — concurrent sessions stream simultaneously. */
@@ -1397,6 +1473,19 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[COMMANDS]')) {
         replyCommandsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CONTROLS]')) pushControls(sessionId)
+      if (promptText(p.prompt).includes('[MD]')) {
+        replyMarkdownTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[FAIL]')) {
+        respondError(id, -32603, 'Internal error: the model provider returned 529 overloaded')
+        return
+      }
+      if (promptText(p.prompt).includes('[THINK]')) {
+        replyThinkingTurn(id, sessionId)
         return
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {

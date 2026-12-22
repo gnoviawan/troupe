@@ -164,8 +164,10 @@ internal object AttachmentReader {
     private fun unreadable(name: String) = AssistEvent.Refused("$name could not be read.")
 
     private fun readImage(resolver: ContentResolver, uri: Uri, name: String, mime: String, size: Long?): AssistEvent {
+        // A bounds-only decode always returns null; the size comes back in the options.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return unreadable(name)
+        val stream = resolver.openInputStream(uri) ?: return unreadable(name)
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return unreadable(name)
         val rotation = if (mime == "image/jpeg") resolver.openInputStream(uri)?.use(::exifRotation) ?: 0 else 0
         val longEdge = max(bounds.outWidth, bounds.outHeight)
