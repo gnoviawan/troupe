@@ -15,7 +15,7 @@ use super::{Lenses, Reader};
 
 type Object = model::acp::types::Object;
 
-struct NoIds;
+pub(super) struct NoIds;
 
 impl model::Ids for NoIds {
     fn next_id(&mut self) -> String {
@@ -24,11 +24,11 @@ impl model::Ids for NoIds {
 }
 
 #[derive(Default)]
-struct S {
-    acp: acp::State,
-    reader: Reader,
-    open: bool,
-    sheet: bool,
+pub(super) struct S {
+    pub(super) acp: acp::State,
+    pub(super) reader: Reader,
+    pub(super) open: bool,
+    pub(super) sheet: bool,
     stopped: Vec<(String, String)>,
     revealed: Vec<String>,
     opened: Vec<String>,
@@ -36,7 +36,7 @@ struct S {
     still: bool,
 }
 
-fn lenses() -> Lenses<S> {
+pub(super) fn lenses() -> Lenses<S> {
     Lenses {
         acp: |s: &S| &s.acp,
         reader: |s: &S| &s.reader,
@@ -142,7 +142,7 @@ fn draw(s: &S, phone: bool) -> El {
     root.children(layer)
 }
 
-fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
+pub(super) fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
     // The root's pointer look (`pointer_look` in the app): a hand over every pressable, the
     // arrow over a disabled one.
     cx.press_cursor(rune::Cursor::Pointer);
@@ -150,7 +150,7 @@ fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
     draw(s, false)
 }
 
-fn phone_view_fn(s: &S, _cx: &mut Cx<S>) -> El {
+pub(super) fn phone_view_fn(s: &S, _cx: &mut Cx<S>) -> El {
     draw(s, PHONE)
 }
 
@@ -176,17 +176,17 @@ fn running_chat_stopping(open: bool, stopping: bool) -> Runtime<S> {
     rt
 }
 
-fn settle(rt: &mut Runtime<S>) {
+pub(super) fn settle(rt: &mut Runtime<S>) {
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+pub(super) fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
-fn tap(rt: &mut Runtime<S>, key: &str) {
+pub(super) fn tap(rt: &mut Runtime<S>, key: &str) {
     let e = find(rt, key).unwrap_or_else(|| panic!("no {key}"));
     let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
     rt.pointer_down(x, y);
@@ -194,7 +194,7 @@ fn tap(rt: &mut Runtime<S>, key: &str) {
     settle(rt);
 }
 
-fn texts(rt: &Runtime<S>) -> Vec<String> {
+pub(super) fn texts(rt: &Runtime<S>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
 }
 

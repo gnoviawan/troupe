@@ -10,7 +10,9 @@ use rune::{El, Tx, col, row, text};
 use theme::Tokens;
 
 use super::agents_tray::{StopAsk, Tray, TrayRow};
-use super::agents_tray_parts::{Ground, Mark, avatar, glyph, mark_kind, status_mark, stop_button, PHONE_STOP, ROW_HOVER, ROW_PRESS};
+use super::agents_tray_parts::{
+    Ground, Mark, PHONE_INDENT, PHONE_STOP, ROW_HOVER, ROW_PRESS, avatar, glyph, guides, mark_kind, nest_words, status_mark, stop_button, title_line,
+};
 use super::background::{self, Command};
 use super::subagents::{Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, usage_parts, waiting as is_waiting, workspace_chip};
 use super::Lenses;
@@ -47,25 +49,20 @@ fn detail_text(t: &Tokens, key: String, word: Option<(&'static str, rune::Color)
     let c = &t.colors;
     let mut line = row().key(key).w_full().min_w(0.0).gap(4.0).items_center();
     if let Some((word, ink)) = word {
-        line = line.child(text(word).font(sans(13.0, 500.0, 19.5)).color(ink).single_line());
+        line = line.child(text(word).font(sans(13.0, 500.0, 18.0)).color(ink).single_line());
     }
     if !body.is_empty() {
-        line = line.child(text(body).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        line = line.child(text(body).font(sans(13.0, 400.0, 18.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     line
 }
 
 /// One row of a card: the open button over its words, then whatever sits beside it (Stop).
-fn card_row(t: &Tokens, key: String, label: String, last: bool, open: El, side: Option<El>) -> El {
-    let c = &t.colors;
-    let mut out = row().key(format!("{key}-item")).w_full().min_w(0.0).gap(12.0).items_center().py(ROW_PAD[0]).pl(ROW_PAD[1]).pr(8.0);
-    if !last {
-        out = out.border_sides([0.0, 0.0, 0.5, 0.0], c.border);
-    }
-    out.child(open.key(key).role("button").label(label)).children(side)
+fn card_row(key: String, label: String, guides: Vec<El>, open: El, side: Option<El>) -> El {
+    row().key(format!("{key}-item")).w_full().min_w(0.0).gap(12.0).items_center().pr(8.0).children(guides).child(open.key(key).role("button").label(label)).children(side)
 }
 
-fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &TrayRow<'_>, last: bool, lenses: Lenses<S>, actions: &Actions<S>) -> El {
+fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &TrayRow<'_>, lenses: Lenses<S>, actions: &Actions<S>) -> El {
     let tool = r.tool;
     let c = &t.colors;
     let id = tool_id(tool);
@@ -75,10 +72,10 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     let stopping = r.status == Status::Running && sid.as_deref().is_some_and(|s| (lenses.reader)(state).is_stopping(s));
     let tools = (lenses.acp)(state).tool_calls.get(spec.session).map(Vec::as_slice).unwrap_or_default();
     let children = child_calls(tools, &id);
-    // A running row says how long and how much (the progress line is the desktop tray's); a
+    // A running row says how long, where and how much (the progress line is the desktop tray's); a
     // settled one leads with its elapsed time, then its result.
     let rest: Vec<String> = if r.status == Status::Running {
-        usage_parts(tool, &children).into_iter().chain(workspace_chip(tool).filter(|c| !c.is_empty())).collect()
+        workspace_chip(tool).filter(|c| !c.is_empty()).into_iter().chain(usage_parts(tool, &children)).collect()
     } else {
         detail(tool, r.status, &children, false).map(|(line, _)| line).into_iter().collect()
     };
@@ -92,11 +89,13 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     };
     let mark = status_mark(t, &format!("agents-sheet-{id}-mark"), mark_kind(r.status, waiting), Ground::Muted, spec.still);
     let well = avatar(t, true, glyph(t, state, spec.session, tool, lenses, 18.0), Some(mark));
-    let words = super::agents_tray_parts::words().child(text(name.clone()).font(sans(15.0, 500.0, 22.5)).color(c.foreground).single_line().truncate().min_w(0.0)).child(line);
-    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
+    let name_el = text(name.clone()).font(sans(15.0, 500.0, 22.0)).color(c.foreground).single_line().truncate();
+    let words = super::agents_tray_parts::words().child(title_line(t, name_el, &id, r.nest.children, Ground::Muted)).child(line);
+    let inset = ROW_PAD[1] + PHONE_INDENT.step * r.nest.depth as f32;
+    let open = row().grow(1.0).min_w(0.0).gap(12.0).pl(inset).py(ROW_PAD[0]).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (session, open_id, before) = (spec.session.to_owned(), id.clone(), actions.row.clone());
     let siblings: Vec<String> = spec.tray.rows.iter().map(|r| tool_id(r.tool)).collect();
-    let open = open.on_press(move |s: &mut S, tx: &mut Tx| {
+    let open = open.append_control_description(nest_words(&r.nest)).on_press(move |s: &mut S, tx: &mut Tx| {
         before(s, tx);
         (lenses.reader_mut)(s).open_subagent(&session, &open_id, &siblings);
     });
@@ -106,10 +105,10 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         let button = stop_button(t, format!("agents-sheet-stop-{id}"), format!("Stop {name}"), stopping, PHONE_STOP, spec.still);
         if stopping { button } else { button.on_press(move |s: &mut S| ask(s, Some(StopAsk { session: session.clone(), subagent_id: sid.clone() }))) }
     });
-    card_row(t, format!("agents-sheet-row-{id}"), name, last, open, stop)
+    card_row(format!("agents-sheet-row-{id}"), name, guides(t, &format!("agents-sheet-{id}"), &r.nest, PHONE_INDENT), open, stop)
 }
 
-fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, last: bool, actions: &Actions<S>) -> El {
+fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, actions: &Actions<S>) -> El {
     let c = &t.colors;
     let id = command.tool_call_id.clone();
     let name = if !command.title.is_empty() { command.title.clone() } else { command.command.clone().unwrap_or_else(|| "Command".to_owned()) };
@@ -121,16 +120,15 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     let elapsed = Some(background::elapsed(end - command.started_ms));
     let line: Vec<String> = command.command.iter().map(|line| format!("{line} ·")).chain(elapsed).collect();
     let words = super::agents_tray_parts::words()
-        .child(text(name.clone()).font(sans(15.0, 500.0, 22.5)).color(title_ink).single_line().truncate().min_w(0.0))
+        .child(text(name.clone()).font(sans(15.0, 500.0, 22.0)).color(title_ink).single_line().truncate().min_w(0.0))
         .child(text(line.join(" ")).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
-    let open = row().grow(1.0).min_w(0.0).gap(12.0).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
+    let open = row().grow(1.0).min_w(0.0).gap(12.0).pl(ROW_PAD[1]).py(ROW_PAD[0]).items_center().press(t.colors.foreground.alpha(ROW_HOVER + ROW_PRESS)).child(well).child(words);
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
-    card_row(t, format!("agents-sheet-command-{id}"), name, last, open, None)
+    card_row(format!("agents-sheet-command-{id}"), name, Vec::new(), open, None)
 }
 
-/// A card of rows (`GROUP_CLASS`): `muted`, a 12 radius, ringed by the popover edge, a hairline
-/// between rows.
+/// A card of rows (`GROUP_CLASS`): `muted`, a 12 radius, ringed by the popover edge.
 fn group(t: &Tokens, rows: Vec<El>) -> El {
     let c = &t.colors;
     col().w_full().radius(12.0).fill(c.muted).clip_rounded(12.0).box_shadow(super::agents_tray_parts::ring(0.5, c.popover_edge)).children(rows)
@@ -153,8 +151,7 @@ pub fn body<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: 
     let both = !tray.rows.is_empty() && !tray.commands.is_empty();
     let mut out = col().key(format!("{KEY}-body")).w_full().gap(12.0);
     if !tray.rows.is_empty() {
-        let count = tray.rows.len();
-        let rows = tray.rows.iter().enumerate().map(|(n, r)| subagent_row(t, state, spec, r, n + 1 == count, lenses, actions)).collect();
+        let rows = tray.rows.iter().map(|r| subagent_row(t, state, spec, r, lenses, actions)).collect();
         let mut section = col().w_full().gap(6.0);
         if both {
             section = section.child(label(t, "Subagents"));
@@ -162,8 +159,7 @@ pub fn body<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: 
         out = out.child(section.child(group(t, rows)));
     }
     if !tray.commands.is_empty() {
-        let count = tray.commands.len();
-        let rows = tray.commands.iter().enumerate().map(|(n, c)| command_row(t, spec, c, n + 1 == count, actions)).collect();
+        let rows = tray.commands.iter().map(|c| command_row(t, spec, c, actions)).collect();
         let mut section = col().w_full().gap(6.0);
         if both {
             section = section.child(label(t, "Background"));

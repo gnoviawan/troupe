@@ -59,6 +59,8 @@ mod agents_tray_tests;
 #[cfg(test)]
 mod agents_tray_view_tests;
 #[cfg(test)]
+mod agents_tray_nest_tests;
+#[cfg(test)]
 mod approvals_tests;
 #[cfg(test)]
 mod attachments_tests;

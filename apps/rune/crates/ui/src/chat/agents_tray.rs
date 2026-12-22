@@ -8,11 +8,13 @@
 //! - Commands: what the agent left running, plus the ended ones until the next prompt turn
 //!   starts (the host drops them then).
 //! - Hidden when both lists are empty.
+//! - A subagent another subagent started sits under it, one level in (`nest`): parents keep the
+//!   order above and so do the children of one parent.
 
 use serde_json::Value;
 
 use super::background::Command;
-use super::subagents::{ParentTurn, Status, can_stop, count_parts, duration_ms, status, subagent_id, tool_id};
+use super::subagents::{ParentTurn, Status, can_stop, count_parts, duration_ms, parent_id, status, subagent_id, tool_id};
 
 type Object = model::acp::types::Object;
 
@@ -57,6 +59,24 @@ pub struct TrayRow<'a> {
     pub tool: &'a Object,
     pub parent: ParentTurn,
     pub status: Status,
+    pub nest: Nest<'a>,
+}
+
+/// How many levels a row can sit in: a chat's own subagent and three below it, the host's limit.
+/// A deeper one stays on the last level, so its words keep their room.
+pub const MAX_INDENT: usize = 3;
+
+/// A row's place under the subagent that started it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Nest<'a> {
+    /// Levels in from the chat's own subagents, at most [`MAX_INDENT`].
+    pub depth: usize,
+    /// The dispatch that started this one, when it is a row too.
+    pub under: Option<&'a Object>,
+    /// How many of the tray's rows this one started itself.
+    pub children: usize,
+    /// Per level, whether its guide line runs on to a row further down.
+    pub runs_on: [bool; MAX_INDENT],
 }
 
 /// What the tray shows for one chat (`AgentsTrayData`).
@@ -122,11 +142,48 @@ pub fn tray<'a>(state: &'a model::acp::State, session_id: &str) -> Tray<'a> {
         .chain(earlier)
         .map(|tool| {
             let parent = parent(tool);
-            TrayRow { tool, parent, status: status(tool, parent, agent_live) }
+            TrayRow { tool, parent, status: status(tool, parent, agent_live), nest: Nest::default() }
         })
         .collect();
+    let rows = nest(rows);
     let commands = state.sessions.get(session_id).map(super::background::commands).unwrap_or_default();
     Tray { rows, commands, background_running: background.len(), turn_active }
+}
+
+/// Puts each row under the row whose dispatch started it (`parentToolCallId`), depth first, with
+/// every list of siblings in the order it came in. A row whose parent is no row (trimmed, or
+/// settled in an older turn) is flat, and so is one whose parents never reach a top row.
+fn nest(rows: Vec<TrayRow<'_>>) -> Vec<TrayRow<'_>> {
+    let ids: std::collections::HashMap<String, usize> = rows.iter().enumerate().rev().map(|(n, r)| (tool_id(r.tool), n)).collect();
+    let up: Vec<Option<usize>> = rows.iter().map(|r| parent_id(r.tool).and_then(|id| ids.get(id)).copied()).collect();
+    let reaches_top = |row: usize| std::iter::successors(Some(row), |n| up[*n]).take(rows.len() + 1).count() <= rows.len();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    let mut tops: Vec<usize> = Vec::new();
+    for row in 0..rows.len() {
+        match up[row] {
+            Some(parent) if reaches_top(row) => children[parent].push(row),
+            _ => tops.push(row),
+        }
+    }
+    let mut out: Vec<TrayRow<'_>> = Vec::with_capacity(rows.len());
+    let mut next: Vec<(usize, usize, Option<usize>)> = tops.into_iter().rev().map(|n| (n, 0, None)).collect();
+    while let Some((n, depth, under)) = next.pop() {
+        let nest = Nest { depth, under: under.map(|p| rows[p].tool), children: children[n].len(), ..Nest::default() };
+        out.push(TrayRow { nest, ..rows[n] });
+        next.extend(children[n].iter().rev().map(|child| (*child, (depth + 1).min(MAX_INDENT), Some(n))));
+    }
+    // From the last row up: a level's line runs on while a row of that level follows before the
+    // tree steps out past it.
+    let mut open = [false; MAX_INDENT];
+    for row in out.iter_mut().rev() {
+        let depth = row.nest.depth;
+        row.nest.runs_on[..depth].copy_from_slice(&open[..depth]);
+        open[depth..].fill(false);
+        if depth > 0 {
+            open[depth - 1] = true;
+        }
+    }
+    out
 }
 
 fn plural(count: usize, noun: &str) -> String {

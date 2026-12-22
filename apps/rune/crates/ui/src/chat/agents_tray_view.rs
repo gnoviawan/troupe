@@ -23,7 +23,9 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::agents_tray::{Tray, TrayRow};
-use super::agents_tray_parts::{Ground, Stack, avatar, avatar_stack, glyph, mark_kind, spinner, status_mark, stop_button, DESKTOP_STOP, ROW_HOVER, ROW_PRESS};
+use super::agents_tray_parts::{
+    DESKTOP_INDENT, DESKTOP_STOP, Ground, ROW_HOVER, ROW_PRESS, Stack, avatar, avatar_stack, glyph, guides, mark_kind, nest_words, spinner, status_mark, stop_button, title_line,
+};
 use super::background::{self, Command};
 use super::subagents::{
     Status, can_stop, child_calls, detail, duration_ms, subagent_id, title, tool_id, waiting as is_waiting, workspace_chip,
@@ -53,7 +55,8 @@ pub struct Spec<'a> {
     pub now_ms: f64,
     /// Reduced motion.
     pub still: bool,
-    /// The pane is narrower than 34rem (`@max-[34rem]`): the open strip drops its hint.
+    /// The pane is narrower than 34rem (`@max-[34rem]`): the open strip drops its hint, and a
+    /// row's workspace reads in its line instead of a chip.
     pub narrow: bool,
 }
 
@@ -138,11 +141,11 @@ fn stop_slot() -> El {
 
 /// One row: the open part (avatar, words, chip, status, elapsed) then the Stop slot.
 #[allow(clippy::too_many_arguments)]
-fn tray_row(t: &Tokens, key: String, label: String, selected: bool, open: El, stop: Option<El>) -> El {
+fn tray_row(t: &Tokens, key: String, label: String, selected: bool, guides: Vec<El>, open: El, stop: Option<El>) -> El {
     let c = &t.colors;
     // The wash under the pointer is the whole row's; a press lands on the open part, which is the button.
     let open = open.key(key.clone()).role("button").label(label).press(c.foreground.alpha(ROW_PRESS));
-    let mut outer = row().key(format!("{key}-item")).w_full().min_w(0.0).items_center().pr(4.0).radius(8.0).child(open);
+    let mut outer = row().key(format!("{key}-item")).w_full().min_w(0.0).items_center().pr(4.0).radius(8.0).children(guides).child(open);
     outer = if selected { outer.fill(c.foreground.alpha(0.10)) } else { outer.hover(c.foreground.alpha(ROW_HOVER)) };
     outer.child(stop.unwrap_or_else(stop_slot))
 }
@@ -179,8 +182,16 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         Some(line) if r.status == Status::Running => Some(reader.throttled_detail(&id, &line, spec.now_ms)),
         other => other,
     };
+    let workspace = workspace_chip(tool).filter(|c| !c.is_empty());
+    // A narrow pane has no room for the chip beside the title: the workspace ends the line under it.
+    let (chip_label, line_label) = if spec.narrow { (None, workspace) } else { (workspace, None) };
+    let text_line = match line_label {
+        Some(label) => Some(text_line.into_iter().chain([label]).collect::<Vec<_>>().join(" · ")),
+        None => text_line,
+    };
     let word = status_word(t, r.status, waiting, stopping);
-    let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0));
+    let name_el = text(name.clone()).font(TEXT_SM_MEDIUM).color(c.foreground).single_line().truncate();
+    let mut words = super::agents_tray_parts::words().child(title_line(t, name_el, &id, r.nest.children, Ground::Popover));
     words = words.children(detail_line(t, &format!("subagent-{id}"), word, text_line.as_deref(), spec.still));
     let mark = status_mark(t, &format!("subagent-{id}-mark"), mark_kind(r.status, waiting), Ground::Popover, spec.still);
     // The avatar flies to the detail's header icon and back (`layoutId`, on `CHAT_SPRING_SOFT`):
@@ -191,14 +202,15 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
     if !held && (lenses.reader)(state).subagent_avatar_flies(spec.session) {
         well = well.matched(tray_motion::avatar_id(spec.session, &id)).matched_motion(tray_motion::avatar_morph(spec.still));
     }
-    let mut open = row().grow(1.0).min_w(0.0).gap(12.0).pl(8.0).py(8.0).items_center().radius(8.0).focusable(true).child(well).child(words);
-    open = open.children(workspace_chip(tool).filter(|c| !c.is_empty()).map(|label| chip(t, label)));
+    let inset = 8.0 + DESKTOP_INDENT.step * r.nest.depth as f32;
+    let mut open = row().grow(1.0).min_w(0.0).gap(12.0).pl(inset).py(8.0).items_center().radius(8.0).focusable(true).child(well).child(words);
+    open = open.children(chip_label.map(|label| chip(t, label)));
     open = open.child(elapsed_cell(t, format!("subagent-elapsed-{id}"), duration_ms(tool, r.status, spec.now_ms)));
     let (session, before) = (spec.session.to_owned(), actions.open.clone());
     let open_id = id.clone();
     // The panel's Previous and Next walk the tray's own list (`siblings`).
     let siblings: Vec<String> = spec.tray.rows.iter().map(|r| tool_id(r.tool)).collect();
-    let open = open.on_press(move |s: &mut S, tx: &mut Tx| {
+    let open = open.append_control_description(nest_words(&r.nest)).on_press(move |s: &mut S, tx: &mut Tx| {
         before(s, tx, &open_id);
         (lenses.reader_mut)(s).open_subagent(&session, &open_id, &siblings);
     });
@@ -207,7 +219,7 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         let button = stop_button(t, format!("agents-tray-stop-{id}"), format!("Stop {name}"), stopping, DESKTOP_STOP, spec.still).ml(12.0);
         if stopping { button } else { button.on_press(move |s: &mut S| (lenses.stop_subagent)(s, session.clone(), sid.clone())) }
     });
-    tray_row(t, format!("subagent-row-{id}"), name, spec.selected == Some(id.as_str()), open, stop)
+    tray_row(t, format!("subagent-row-{id}"), name, spec.selected == Some(id.as_str()), guides(t, &format!("subagent-{id}"), &r.nest, DESKTOP_INDENT), open, stop)
 }
 
 /// `BackgroundCommandRow` in the tray: a terminal glyph with a spinner mark while it runs, its
@@ -242,7 +254,7 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
         .child(elapsed_cell(t, format!("command-elapsed-{id}"), elapsed));
     let (press, tool) = (actions.command.clone(), id.clone());
     let open = open.on_press(move |s: &mut S, tx: &mut Tx| press(s, tx, tool.clone()));
-    tray_row(t, format!("agents-tray-command-{id}"), name, false, open, None)
+    tray_row(t, format!("agents-tray-command-{id}"), name, false, Vec::new(), open, None)
 }
 
 /// A section's label (`SECTION_LABEL`).
@@ -291,7 +303,7 @@ fn rows<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, lenses: Lens
         }
         list = list.child(section);
     }
-    list
+    crate::base::scroll_area::list_bar(t, list)
 }
 
 /// The strip's chevron: it turns 180 degrees over 250 ms (`CHEVRON_TRANSITION`) while open; the
