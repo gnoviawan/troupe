@@ -2950,6 +2950,8 @@ mod diff_stat_tests;
 #[cfg(test)]
 mod jsonl_tests;
 #[cfg(test)]
+mod command_list_props_tests;
+#[cfg(test)]
 mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
