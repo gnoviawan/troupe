@@ -238,3 +238,164 @@ fn a_long_running_host_pings_at_start_and_spreads_the_next_day_over_an_hour() {
     restarted.queue_daily_ping(midnight + chrono::Duration::minutes(60));
     assert_eq!(queued_names(&restarted), vec!["daily_ping"]);
 }
+
+fn an_exception() -> TelemetryEvent {
+    TelemetryEvent::Exception(super::exception::ExceptionReport::panic(
+        "boom",
+        "src/lib.rs:1:1",
+        "",
+    ))
+}
+
+#[test]
+fn error_reports_are_recorded_only_after_they_are_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry.record(an_exception());
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "undecided records nothing"
+    );
+
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    telemetry.record(an_exception());
+    assert_eq!(queued_names(&telemetry), vec!["$exception"]);
+
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "denying drops queued reports"
+    );
+}
+
+#[test]
+fn only_uncaught_and_error_boundary_errors_are_sent_from_the_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    let error = |source| super::exception::FrontendError {
+        source,
+        error_type: None,
+        message: "paste move failed for plan.docx",
+        frames: &[],
+    };
+
+    assert!(!telemetry.record_frontend(&error(Some("file-explorer"))));
+    assert!(!telemetry.record_frontend(&error(None)));
+    assert!(queued_names(&telemetry).is_empty(), "a log line stays local");
+
+    assert!(telemetry.record_frontend(&error(Some("window.onerror"))));
+    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane"))));
+    assert_eq!(queued_names(&telemetry), vec!["$exception", "$exception"]);
+}
+
+#[test]
+fn the_limiter_caps_each_error_event_per_minute() {
+    let mut limiter = super::sender::Limiter::default();
+    let spec = an_exception().spec();
+    let admitted = (0..40).filter(|_| limiter.admit(spec, 120)).count();
+    assert_eq!(admitted, super::sender::PER_NAME_PER_MINUTE as usize);
+    assert!(limiter.admit(spec, 180), "a new minute admits again");
+}
+
+fn a_panic() -> super::crash::Panic {
+    super::crash::Panic {
+        thread: "main".into(),
+        location: "src/app.rs:1:1".into(),
+        message: "boom".into(),
+        backtrace: String::new(),
+    }
+}
+
+fn crash_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir.join("spool")).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| super::crash::is_crash_file(&entry.path()))
+            .count()
+    })
+}
+
+fn grant_errors(telemetry: &Telemetry) {
+    telemetry
+        .update(&ConsentChange {
+            errors: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_panic_writes_a_crash_record_only_while_error_reports_are_granted() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 0, "undecided");
+
+    grant_errors(&telemetry);
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 1, "granted");
+
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::DoNotTrack),
+    };
+    super::crash::record(&telemetry, &a_panic());
+    assert_eq!(crash_files(dir.path()), 1, "off switch set");
+}
+
+#[test]
+fn a_panic_reaches_the_local_log_before_its_crash_record_is_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    let mut files_when_logged = None;
+    super::crash::log_then_record(&a_panic(), Some(&telemetry), |_| {
+        files_when_logged = Some(crash_files(dir.path()));
+    });
+    assert_eq!(files_when_logged, Some(0));
+    assert_eq!(crash_files(dir.path()), 1);
+}
+
+#[test]
+fn a_panic_while_the_state_lock_is_held_writes_no_crash_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    let held = telemetry.state.lock();
+    super::crash::record(&telemetry, &a_panic());
+    drop(held);
+    assert_eq!(crash_files(dir.path()), 0);
+}
+
+#[test]
+fn turning_error_reports_off_deletes_saved_crashes() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let errors = |choice| ConsentChange {
+        errors: Some(choice),
+        ..ConsentChange::default()
+    };
+    telemetry.update(&errors(Choice::Granted)).unwrap();
+    let saved = super::crash::write(
+        &dir.path().join("spool"),
+        &super::crash::CrashRecord {
+            captured_at_ms: Utc::now().timestamp_millis(),
+            event: serde_json::json!({ "event": "$exception" }),
+        },
+    )
+    .unwrap();
+
+    telemetry.update(&errors(Choice::Denied)).unwrap();
+
+    assert!(!saved.exists());
+}

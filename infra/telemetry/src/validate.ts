@@ -6,9 +6,12 @@ export type PropertyType =
   | 'integer'
   | 'number'
   | 'boolean'
+  | 'exception_list'
   | readonly string[]
 export type Catalog = ReadonlyMap<string, ReadonlyMap<string, PropertyType>>
-export type PropertyValue = string | number | boolean
+/** A PostHog `$exception_list`, checked key by key against `EXCEPTION`. */
+export type ExceptionList = readonly Readonly<Record<string, unknown>>[]
+export type PropertyValue = string | number | boolean | ExceptionList
 
 export interface IngestEvent {
   event: string
@@ -28,6 +31,7 @@ export type RejectReason =
   | 'unknown_property'
   | 'invalid_property'
   | 'string_too_long'
+  | 'property_too_large'
   | 'timestamp_out_of_range'
 
 export type ParseResult =
@@ -37,10 +41,13 @@ export type ParseResult =
 export const MAX_BODY_BYTES = 256 * 1024
 export const MAX_EVENTS = 50
 export const MAX_STRING_LENGTH = 512
+export const MAX_EXCEPTIONS = 4
+export const MAX_FRAMES = 50
+export const MAX_EXCEPTION_LIST_BYTES = 64 * 1024
 const MAX_EVENT_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_EVENT_LEAD_MS = 24 * 60 * 60 * 1000
 
-const SCALAR_TYPES = new Set(['string', 'semver', 'integer', 'number', 'boolean'])
+const NAMED_TYPES = new Set(['string', 'semver', 'integer', 'number', 'boolean', 'exception_list'])
 const EVENT_FIELDS = new Set(['event', 'distinct_id', 'uuid', 'timestamp', 'properties'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.\d{1,8})?)?$/
@@ -52,7 +59,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parsePropertyType(raw: unknown, where: string): PropertyType {
-  if (typeof raw === 'string' && SCALAR_TYPES.has(raw)) return raw as PropertyType
+  if (typeof raw === 'string' && NAMED_TYPES.has(raw)) return raw as PropertyType
   if (Array.isArray(raw) && raw.length > 0 && raw.every((v) => typeof v === 'string')) {
     return raw as string[]
   }
@@ -75,7 +82,10 @@ export function parseCatalog(raw: unknown): Catalog {
 
 export const CATALOG = parseCatalog(catalogJson)
 
-function matchesType(type: PropertyType, value: unknown): value is PropertyValue {
+function matchesType(
+  type: Exclude<PropertyType, 'exception_list'>,
+  value: unknown
+): value is PropertyValue {
   if (typeof type !== 'string') return typeof value === 'string' && type.includes(value)
   switch (type) {
     case 'string':
@@ -89,6 +99,97 @@ function matchesType(type: PropertyType, value: unknown): value is PropertyValue
     case 'number':
       return typeof value === 'number' && Number.isFinite(value)
   }
+}
+
+type FieldType =
+  | 'string'
+  | 'boolean'
+  | 'position'
+  | readonly string[]
+  | { readonly fields: Shape }
+  | { readonly listOf: Shape; readonly max: number }
+type Shape = Readonly<Record<string, { readonly type: FieldType; readonly required: boolean }>>
+
+const FRAME: Shape = {
+  platform: { type: ['custom'], required: true },
+  lang: { type: ['rust', 'javascript'], required: true },
+  function: { type: 'string', required: true },
+  filename: { type: 'string', required: false },
+  lineno: { type: 'position', required: false },
+  colno: { type: 'position', required: false },
+  resolved: { type: 'boolean', required: false },
+  in_app: { type: 'boolean', required: false }
+}
+
+const EXCEPTION: Shape = {
+  type: { type: 'string', required: true },
+  value: { type: 'string', required: true },
+  mechanism: {
+    type: {
+      fields: {
+        handled: { type: 'boolean', required: false },
+        synthetic: { type: 'boolean', required: false }
+      }
+    },
+    required: false
+  },
+  stacktrace: {
+    type: {
+      fields: {
+        type: { type: ['raw'], required: true },
+        frames: { type: { listOf: FRAME, max: MAX_FRAMES }, required: true }
+      }
+    },
+    required: false
+  }
+}
+
+const EXCEPTION_LIST: FieldType = { listOf: EXCEPTION, max: MAX_EXCEPTIONS }
+
+function isEnum(type: FieldType): type is readonly string[] {
+  return Array.isArray(type)
+}
+
+function checkField(type: FieldType, value: unknown): RejectReason | null {
+  if (type === 'string') {
+    if (typeof value !== 'string') return 'invalid_property'
+    return value.length > MAX_STRING_LENGTH ? 'string_too_long' : null
+  }
+  if (type === 'boolean') return typeof value === 'boolean' ? null : 'invalid_property'
+  if (type === 'position') {
+    return Number.isSafeInteger(value) && (value as number) >= 0 ? null : 'invalid_property'
+  }
+  if (isEnum(type)) {
+    return typeof value === 'string' && type.includes(value) ? null : 'invalid_property'
+  }
+  if ('listOf' in type) {
+    if (!Array.isArray(value) || value.length === 0 || value.length > type.max) {
+      return 'invalid_property'
+    }
+    for (const item of value) {
+      const reason = checkField({ fields: type.listOf }, item)
+      if (reason) return reason
+    }
+    return null
+  }
+  if (!isRecord(value)) return 'invalid_property'
+  if (Object.keys(value).some((key) => !Object.hasOwn(type.fields, key))) return 'invalid_property'
+  for (const [key, field] of Object.entries(type.fields)) {
+    if (value[key] === undefined) {
+      if (field.required) return 'invalid_property'
+      continue
+    }
+    const reason = checkField(field.type, value[key])
+    if (reason) return reason
+  }
+  return null
+}
+
+function checkExceptionList(value: unknown): RejectReason | null {
+  const reason = checkField(EXCEPTION_LIST, value)
+  if (reason) return reason
+  const bytes = new TextEncoder().encode(JSON.stringify(value)).length
+  return bytes > MAX_EXCEPTION_LIST_BYTES ? 'property_too_large' : null
 }
 
 function parseTimestamp(raw: unknown): number | null {
@@ -128,6 +229,12 @@ function parseEvent(
   for (const [key, value] of Object.entries(properties)) {
     const type = allowed.get(key)
     if (type === undefined) return { ok: false, reason: 'unknown_property' }
+    if (type === 'exception_list') {
+      const reason = checkExceptionList(value)
+      if (reason) return { ok: false, reason }
+      props[key] = value as ExceptionList
+      continue
+    }
     if (typeof value === 'string' && value.length > MAX_STRING_LENGTH) {
       return { ok: false, reason: 'string_too_long' }
     }

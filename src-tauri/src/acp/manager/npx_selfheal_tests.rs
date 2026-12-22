@@ -354,6 +354,17 @@ fn preserve_first_stderr_tail_appends_only_when_retry_lacks_stderr() {
 }
 
 #[cfg(unix)]
+fn agent_failures_reported() -> usize {
+    use crate::telemetry::catalog::TelemetryEvent;
+    crate::telemetry::RECORDED.with_borrow(|events| {
+        events
+            .iter()
+            .filter(|event| matches!(event, TelemetryEvent::AgentFailed(_)))
+            .count()
+    })
+}
+
+#[cfg(unix)]
 fn write_fake_npx_script(bin_dir: &Path, python: &str, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
@@ -442,6 +453,7 @@ for line in sys.stdin:
         entry_dir.join("package.json").exists(),
         "retry should have repopulated package.json"
     );
+    assert_eq!(agent_failures_reported(), 0, "a healed spawn is no failure");
 
     manager.kill_all().await;
 }
@@ -500,6 +512,11 @@ sys.exit(1)
     assert!(
         err.contains("_npx/2226a678236ff29a/package.json"),
         "expected first-attempt stderr tail to be preserved, got: {err}"
+    );
+    assert_eq!(
+        agent_failures_reported(),
+        1,
+        "one failed spawn reports once, after its retry"
     );
 }
 

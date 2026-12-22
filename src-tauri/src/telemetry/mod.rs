@@ -1,4 +1,6 @@
 pub mod catalog;
+pub mod crash;
+pub mod exception;
 pub mod policy;
 pub mod scrub;
 pub mod sender;
@@ -7,6 +9,10 @@ pub mod state;
 
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod crash_tests;
+#[cfg(test)]
+mod exception_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
@@ -29,7 +35,7 @@ use tokio::sync::Notify;
 use catalog::{DailyPing, EventSpec, Surface, TelemetryEvent, Tier};
 use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
-use state::{Choice, TelemetryState};
+use state::{Choice, InstallId, TelemetryState};
 
 static INSTALLED: OnceLock<Arc<Telemetry>> = OnceLock::new();
 
@@ -103,10 +109,31 @@ pub fn installed() -> Option<Arc<Telemetry>> {
     INSTALLED.get().cloned()
 }
 
-pub fn record(event: TelemetryEvent) {
-    if let Some(telemetry) = installed() {
-        telemetry.record(event);
-    }
+#[cfg(test)]
+thread_local! {
+    /// Every event this test thread passed to [`record`]. Tests cannot install
+    /// their own global, so they read call sites' reports from here.
+    pub(crate) static RECORDED: std::cell::RefCell<Vec<TelemetryEvent>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `true` when the event was queued to send.
+pub fn record(event: TelemetryEvent) -> bool {
+    #[cfg(test)]
+    RECORDED.with_borrow_mut(|events| events.push(event.clone()));
+    installed().is_some_and(|telemetry| telemetry.record(event))
+}
+
+pub fn record_agent_failure(
+    agent: catalog::AgentKind,
+    class: catalog::AgentFailureClass,
+    stage: catalog::AgentStage,
+) {
+    record(TelemetryEvent::AgentFailed(catalog::AgentFailure {
+        agent,
+        class,
+        stage,
+    }));
 }
 
 fn utc_day(now: DateTime<Utc>) -> i64 {
@@ -167,6 +194,19 @@ impl Telemetry {
         }
     }
 
+    /// `None` unless error reports are granted. `try_lock`: the panic may have
+    /// struck while this thread held a lock; blocking in the hook would hang
+    /// the process.
+    fn crash_install_id(&self) -> Option<InstallId> {
+        let state = self.state.try_lock()?;
+        let env = self.env.try_lock()?;
+        policy::allowed(Tier::Errors, &state, &env).then_some(state.install_id)
+    }
+
+    fn errors_allowed(&self) -> bool {
+        policy::allowed(Tier::Errors, &self.state.lock(), &self.env.lock())
+    }
+
     fn spooled_event_allowed(&self, name: &str) -> bool {
         catalog::CATALOG
             .iter()
@@ -174,29 +214,38 @@ impl Telemetry {
             .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
     }
 
-    pub fn record(&self, event: TelemetryEvent) {
+    pub fn record(&self, event: TelemetryEvent) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
-            return;
+            return false;
         }
         let install_id = state.install_id;
         drop(state);
         let spec = event.spec();
         let mut pending = self.pending.lock();
         if !pending.limiter.admit(spec, now.timestamp().max(0) as u64) || !sender::sampled(spec) {
-            return;
+            return false;
         }
         pending.queue.push(Queued::new(event, install_id, now));
         if pending.queue.len() >= sender::BATCH_FLUSH_AT {
             self.wake.notify_one();
         }
+        true
+    }
+
+    /// Scrubbing is skipped while error reports are off.
+    pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
+        self.errors_allowed()
+            && exception::ExceptionReport::frontend(error)
+                .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
         let env = *self.env.lock();
         let mut state = self.state.lock();
         let usage_before = policy::allowed(Tier::Usage, &state, &env);
+        let errors_before = policy::allowed(Tier::Errors, &state, &env);
         let mut next = state.clone();
         if let Some(anonymous) = change.anonymous {
             next.anonymous = anonymous;
@@ -240,12 +289,16 @@ impl Telemetry {
             self.wake.notify_one();
         }
         drop(pending);
+        if errors_before && !policy::allowed(Tier::Errors, &next, &env) {
+            crash::clear(&self.spool_dir());
+        }
         Ok(self.view())
     }
 
     pub async fn run(self: Arc<Self>) {
         let config_off = self.config_off;
         let env = tokio::task::spawn_blocking(move || {
+            scrub::precompile_for_panic_hook();
             EnvSwitches::resolve(
                 |name| process_var(name).or_else(|| crate::pty::env_refresh::login_shell_var(name)),
                 config_off,
@@ -276,9 +329,12 @@ impl Telemetry {
                 Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     let keep = |name: &str| self.spooled_event_allowed(name);
-                    if spool::drain(&self.spool_dir(), &transport, keep)
-                        .await
-                        .stalled
+                    let crashes =
+                        crash::drain(&self.spool_dir(), &transport, || self.errors_allowed()).await;
+                    if crashes.stalled
+                        || spool::drain(&self.spool_dir(), &transport, keep)
+                            .await
+                            .stalled
                     {
                         next_spool_try = now + backoff.next_delay();
                     } else {
@@ -325,11 +381,7 @@ impl Telemetry {
     async fn flush(&self, transport: &Transport) -> Flushed {
         let mut flushed = Flushed::Empty;
         loop {
-            let batch: Vec<Queued> = {
-                let mut pending = self.pending.lock();
-                let take = pending.queue.len().min(sender::BATCH_MAX);
-                pending.queue.drain(..take).collect()
-            };
+            let batch: Vec<Queued> = sender::take_batch(&mut self.pending.lock().queue);
             if batch.is_empty() {
                 return flushed;
             }
