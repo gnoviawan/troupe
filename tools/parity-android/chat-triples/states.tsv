@@ -1,0 +1,13 @@
+state	mockup	android	pwa
+agent-picker	c-agent-picker	chat-states/states-agent-sheet.png	live-agent-picker.png
+composer-typing	chat-working	chat-states/states-composer-typing.png	composer-typing.png
+live-strip	chat-working	chat-states/states-strip-idle.png	strip.png
+live-strip-running	chat-working	work-surface/strip.png	strip.png
+markdown-reply		chat-states/states-markdown.png	markdown.png
+markdown-reply-table		chat-states/states-markdown-2.png	markdown-2.png
+attach	c-attach	chat-states/states-attach.png	composer-attach.png
+attach-menu	c-attach	settings-menus/menus-attach.png	composer-attach.png
+failed-turn	d-failed-turn	chat-states/states-failed.png	chat-error.png
+thinking	c-thinking	chat-states/states-thinking.png	sending.png
+chat-open		chat-open/chat-open.png	chat-open.png
+send		send/send.png	send.png

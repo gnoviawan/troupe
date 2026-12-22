@@ -49,6 +49,9 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
 
+/** The PWA's 14px action glyph (`icon-action-button.tsx:53,61`); at 18dp Retry's dashed circle read as a spinner. */
+private val ActionGlyph = 14.dp
+
 /** What a message row needs from the screen beyond its own data. */
 internal class MessageCallbacks(
     val onEvent: (TranscriptEvent) -> Unit,
@@ -100,11 +103,11 @@ internal fun UserMessage(
                 }
                 if (!selecting) {
                     ActionRow(alignEnd = true, visible = revealed) {
-                        CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = 18.dp)
+                        CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = ActionGlyph)
                         if (canEdit) {
-                            IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = 18.dp)
+                            IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = ActionGlyph)
                         }
-                        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = 18.dp)
+                        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = ActionGlyph)
                     }
                 }
             }
@@ -160,11 +163,11 @@ internal fun AssistantMessage(
             }
             if (hasActions && !selecting) {
                 ActionRow(alignEnd = false, visible = revealed) {
-                    CopyAction(onCopy = copy, size = 44.dp, glyph = 18.dp)
+                    CopyAction(onCopy = copy, size = 44.dp, glyph = ActionGlyph)
                     if (row.retryOffered) {
-                        IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = 18.dp)
+                        IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = ActionGlyph)
                     }
-                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = 18.dp)
+                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = ActionGlyph)
                 }
             }
             if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.turnText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
