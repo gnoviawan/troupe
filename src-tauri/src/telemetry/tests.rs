@@ -268,6 +268,7 @@ fn an_exception() -> TelemetryEvent {
         "boom",
         "src/lib.rs:1:1",
         "",
+        None,
     ))
 }
 
@@ -338,6 +339,7 @@ fn a_panic() -> super::crash::Panic {
         location: "src/app.rs:1:1".into(),
         message: "boom".into(),
         backtrace: String::new(),
+        addressed_backtrace: String::new(),
     }
 }
 

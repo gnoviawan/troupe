@@ -8,12 +8,15 @@ export type PropertyType =
   | 'number'
   | 'boolean'
   | 'exception_list'
+  | 'debug_images'
   | readonly string[]
   | { readonly list: readonly string[] }
 export type Catalog = ReadonlyMap<string, ReadonlyMap<string, PropertyType>>
 /** A PostHog `$exception_list`, checked key by key against `EXCEPTION`. */
 export type ExceptionList = readonly Readonly<Record<string, unknown>>[]
-export type PropertyValue = string | number | boolean | ExceptionList
+/** A PostHog `$debug_images`, checked key by key against `DEBUG_IMAGE`. */
+export type DebugImages = readonly Readonly<Record<string, unknown>>[]
+export type PropertyValue = string | number | boolean | ExceptionList | DebugImages
 
 export interface IngestEvent {
   event: string
@@ -56,7 +59,8 @@ const NAMED_TYPES = new Set([
   'integer',
   'number',
   'boolean',
-  'exception_list'
+  'exception_list',
+  'debug_images'
 ])
 const EVENT_FIELDS = new Set(['event', 'distinct_id', 'uuid', 'timestamp', 'properties'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -105,7 +109,7 @@ export function parseCatalog(raw: unknown): Catalog {
 export const CATALOG = parseCatalog(catalogJson)
 
 function matchesType(
-  type: Exclude<PropertyType, 'exception_list'>,
+  type: Exclude<PropertyType, 'exception_list' | 'debug_images'>,
   value: unknown
 ): value is PropertyValue {
   if (typeof type === 'object' && 'list' in type) {
@@ -135,20 +139,29 @@ type FieldType =
   | 'string'
   | 'boolean'
   | 'position'
+  | RegExp
   | readonly string[]
   | { readonly fields: Shape }
   | { readonly listOf: Shape; readonly max: number }
 type Shape = Readonly<Record<string, { readonly type: FieldType; readonly required: boolean }>>
 
+const HEX_ADDRESS = /^0x[0-9a-f]{1,16}$/
+/** ELF ids are lower case and Mach-O ids upper case, and PostHog compares them by case. */
+const DEBUG_ID =
+  /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})$/
+const CHUNK_ID = /^assets\/[A-Za-z0-9_.-]{1,200}\.js$/
+
 const FRAME: Shape = {
-  platform: { type: ['custom'], required: true },
+  platform: { type: ['custom', 'native', 'web:javascript'], required: true },
   lang: { type: ['rust', 'javascript'], required: true },
   function: { type: 'string', required: true },
   filename: { type: 'string', required: false },
   lineno: { type: 'position', required: false },
   colno: { type: 'position', required: false },
   resolved: { type: 'boolean', required: false },
-  in_app: { type: 'boolean', required: false }
+  in_app: { type: 'boolean', required: false },
+  instruction_addr: { type: HEX_ADDRESS, required: false },
+  chunk_id: { type: CHUNK_ID, required: false }
 }
 
 const EXCEPTION: Shape = {
@@ -176,6 +189,15 @@ const EXCEPTION: Shape = {
 
 const EXCEPTION_LIST: FieldType = { listOf: EXCEPTION, max: MAX_EXCEPTIONS }
 
+/** Only the program that crashed. No key can hold a path or name another library. */
+const DEBUG_IMAGE: Shape = {
+  debug_id: { type: DEBUG_ID, required: true },
+  image_addr: { type: HEX_ADDRESS, required: true },
+  image_size: { type: 'position', required: true }
+}
+
+const DEBUG_IMAGES: FieldType = { listOf: DEBUG_IMAGE, max: 1 }
+
 function isEnum(type: FieldType): type is readonly string[] {
   return Array.isArray(type)
 }
@@ -188,6 +210,9 @@ function checkField(type: FieldType, value: unknown): RejectReason | null {
   if (type === 'boolean') return typeof value === 'boolean' ? null : 'invalid_property'
   if (type === 'position') {
     return Number.isSafeInteger(value) && (value as number) >= 0 ? null : 'invalid_property'
+  }
+  if (type instanceof RegExp) {
+    return typeof value === 'string' && type.test(value) ? null : 'invalid_property'
   }
   if (isEnum(type)) {
     return typeof value === 'string' && type.includes(value) ? null : 'invalid_property'
@@ -264,6 +289,12 @@ function parseEvent(
       const reason = checkExceptionList(value)
       if (reason) return { ok: false, reason }
       props[key] = value as ExceptionList
+      continue
+    }
+    if (type === 'debug_images') {
+      const reason = checkField(DEBUG_IMAGES, value)
+      if (reason) return { ok: false, reason }
+      props[key] = value as DebugImages
       continue
     }
     if (typeof value === 'string' && value.length > MAX_STRING_LENGTH) {
