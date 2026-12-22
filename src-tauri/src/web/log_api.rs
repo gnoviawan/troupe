@@ -131,6 +131,25 @@ pub struct FrontendErrorRequest {
     pub page_age_ms: Option<f64>,
 }
 
+impl FrontendErrorRequest {
+    fn error(&self) -> FrontendError<'_> {
+        FrontendError {
+            client: self.client.as_deref().and_then(ClientKind::from_wire),
+            source: self.source.as_deref(),
+            error_type: self.error_type.as_deref(),
+            message: &self.message,
+            frames: self.frames.as_deref().unwrap_or_default(),
+            location: self.location.as_deref(),
+            stack: self.stack.as_deref(),
+            build: ClientBuild {
+                version: self.version.as_deref(),
+                os: self.os.as_deref(),
+                page_age_ms: self.page_age_ms,
+            },
+        }
+    }
+}
+
 async fn frontend_error(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -166,20 +185,7 @@ async fn frontend_error(
     }
 
     client::record_frontend(
-        &FrontendError {
-            client: req.client.as_deref().and_then(ClientKind::from_wire),
-            source: req.source.as_deref(),
-            error_type: req.error_type.as_deref(),
-            message: &req.message,
-            frames: req.frames.as_deref().unwrap_or_default(),
-            location: req.location.as_deref(),
-            stack: req.stack.as_deref(),
-            build: ClientBuild {
-                version: req.version.as_deref(),
-                os: req.os.as_deref(),
-                page_age_ms: req.page_age_ms,
-            },
-        },
+        &req.error(),
         Occurrence::parse(req.report_id.as_deref(), req.age_ms, chrono::Utc::now()),
     );
     let context = sanitize_log_field(&req.source.unwrap_or_else(|| "renderer".to_string()));

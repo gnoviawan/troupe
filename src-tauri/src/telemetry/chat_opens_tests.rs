@@ -315,6 +315,28 @@ fn the_opens_name_the_build_that_measured_them() {
 }
 
 #[test]
+fn the_opens_of_a_page_that_this_run_served_name_the_host() {
+    super::mark_process_start();
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = consented(dir.path());
+    let page = ChatsOpenedReport {
+        page_age_ms: Some(0.0),
+        ..opens(ClientKind::ReactWeb, &[250.0])
+    };
+    telemetry.count_chat_opens(&page, monday());
+
+    telemetry.queue_daily_totals(tuesday());
+    assert_eq!(
+        programs(&take_queue(&telemetry)),
+        [json!({
+            "client": "react-web",
+            "version": env!("CARGO_PKG_VERSION"),
+            "surface": "server",
+        })]
+    );
+}
+
+#[test]
 fn counts_from_before_builds_were_kept_apart_are_still_sent() {
     let dir = tempfile::tempdir().unwrap();
     consented(dir.path()).count_chat_opens(&rune_desktop("0.0.9"), monday());
