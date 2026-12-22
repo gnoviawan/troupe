@@ -90,7 +90,11 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get)
     const answered = lastRequest.then(() =>
       settledOrStalled(
         request().then((reply) => {
-          if (!reply.success) return reply
+          if (!reply.success) {
+            // A late save may have landed although its reply was lost.
+            if (late) onSaved?.(ticket, late)
+            return reply
+          }
           if (ticket > appliedTicket) {
             appliedTicket = ticket
             hearView(ticket, get().view, reply.data)

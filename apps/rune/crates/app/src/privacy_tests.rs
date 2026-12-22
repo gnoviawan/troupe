@@ -189,7 +189,58 @@ fn the_notices_switch_and_link_save_and_open_settings() {
     tap(&mut rt, "privacy-notice-settings");
     assert_eq!(rt.state.settings_page().id, "privacy");
     assert!(!rt.state.session.privacy.notice.open);
-    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true })));
+    assert_eq!(saves(&rt.state).len(), 2);
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "usage": "denied" })), "the link saves the failed press again");
+}
+
+/// Long past the notice's 4 s, with every tick drawn.
+fn wait_out_the_notice(rt: &mut Runtime<State>) {
+    let from = rt.state.now;
+    for step in 1..=20_i32 {
+        rt.state.privacy_tick(from + f64::from(step));
+        redraw(rt);
+    }
+}
+
+#[test]
+fn the_notice_never_records_itself_after_a_switch_off_that_failed() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    tap(&mut rt, "privacy-notice-usage");
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    wait_out_the_notice(&mut rt);
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied" })]);
+    assert!(present(&rt, "privacy-notice-error"));
+}
+
+#[test]
+fn the_notice_never_records_itself_after_a_switch_off_that_stalled() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    tap(&mut rt, "privacy-notice-usage");
+    rt.state.privacy_tick(rt.state.now + STALLED_SECS);
+    wait_out_the_notice(&mut rt);
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied" })]);
+    assert!(present(&rt, "privacy-notice-error"));
+}
+
+#[test]
+fn got_it_saves_a_switch_off_that_failed() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    tap(&mut rt, "privacy-notice-usage");
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    redraw(&mut rt);
+    tap(&mut rt, "privacy-notice-got-it");
+    assert_eq!(saves(&rt.state).len(), 2);
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "usage": "denied" })));
+}
+
+#[test]
+fn a_switch_press_on_the_notice_saves_no_error_reports_answer_from_onboarding() {
+    for (usage, saved) in [(true, "denied"), (false, "granted")] {
+        let mut rt = noticed_workspace((1280.0, 900.0));
+        rt.state.session.privacy.unsaved = Some(Answers { usage, errors: true });
+        rt.state.privacy_notice_toggle();
+        assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": saved })]);
+    }
 }
 
 #[test]
@@ -325,17 +376,29 @@ fn a_late_grant_is_refused_again_after_another_device_refused_it() {
 }
 
 #[test]
-fn a_late_grant_is_refused_again_when_the_newer_refusal_failed() {
+fn a_late_grant_is_refused_again_when_the_newer_refusal_failed_and_only_that() {
     let mut s = connected();
-    let usage = |usage| Change { usage: Some(usage), ..Default::default() };
-    s.privacy_change(usage(Choice::Granted));
+    s.privacy_change(Change { usage: Some(Choice::Granted), errors: Some(Choice::Granted), ..Default::default() });
     let stalled = s.session.privacy.issued;
-    s.privacy_change(usage(Choice::Denied));
+    s.privacy_change(Change { usage: Some(Choice::Denied), ..Default::default() });
     s.privacy_tick(s.now + STALLED_SECS);
     answer(&mut s, Err(HttpError::Network("down".into())));
     s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
     assert_eq!(saves(&s).len(), 3);
     assert_eq!(saves(&s).last(), Some(&json!({ "usage": "denied" })));
+}
+
+#[test]
+fn a_late_grant_whose_reply_was_lost_is_refused_again() {
+    let mut s = connected();
+    let usage = |usage| Change { usage: Some(usage), ..Default::default() };
+    s.privacy_change(usage(Choice::Granted));
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_change(usage(Choice::Denied));
+    answer(&mut s, Ok(answered_view("denied")));
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Err(HttpError::Network("lost".into())));
+    assert_eq!(saves(&s), [json!({ "usage": "granted" }), json!({ "usage": "denied" }), json!({ "usage": "denied" })]);
 }
 
 #[test]
