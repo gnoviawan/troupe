@@ -14,8 +14,8 @@
 //!
 //! In both cases `path_permitted` must admit the path exactly when that location is inside
 //! the root. One difference is allowed: `resolve` refuses (`None`) a walk that climbs past `/`,
-//! where the OS stays at `/`. A refusal only denies, so it is allowed for a location outside
-//! the root.
+//! where the OS stays at `/`. A refusal only denies, so it is allowed for exactly that walk,
+//! when it lands outside the root.
 
 #![cfg(unix)]
 
@@ -91,6 +91,26 @@ fn os_location(full: &Path) -> Option<PathBuf> {
     parent.is_dir().then(|| parent.join(name))
 }
 
+/// Whether walking `full` the way the OS does takes a `..` at `/`, where the OS stays put:
+/// each `..` leaves the real (symlink-followed) location of the path so far.
+fn climbs_past_root(full: &Path) -> bool {
+    let mut current = PathBuf::from("/");
+    for component in full.components() {
+        match component {
+            Component::Normal(name) => current.push(name),
+            Component::ParentDir => {
+                let real = current.canonicalize().unwrap_or_else(|_| current.clone());
+                match real.parent() {
+                    Some(parent) => current = parent.to_path_buf(),
+                    None => return true,
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -106,9 +126,14 @@ proptest! {
         let inside = landed.starts_with(&root);
         match resolve(&root, &full) {
             Some(resolved) => prop_assert_eq!(resolved, landed, "{:?}", parts),
-            // `resolve` refuses a walk that climbs past `/`, where the OS stays at `/`: a
-            // refusal, so allowed only for a location outside the root.
-            None => prop_assert!(!inside, "{:?} refused but lands at {:?}", parts, landed),
+            // `resolve` refuses a walk that climbs past `/`, where the OS stays at `/`. Only
+            // that walk may be refused, and only when it lands outside the root.
+            None => prop_assert!(
+                climbs_past_root(&full) && !inside,
+                "{:?} refused but lands at {:?}",
+                parts,
+                landed
+            ),
         }
         prop_assert_eq!(path_permitted(&root, &full), inside, "{:?}", parts);
     }
