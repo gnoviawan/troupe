@@ -48,15 +48,19 @@ fn watch_updates_replace_the_ledger_and_collapse_what_resolved_here() {
     // p1 is answered on another device, p2 expires: both leave the pending list.
     let mut answered = entry("p1", "answered", 1);
     answered["answer"] = json!({"optionId":"once","at":5,"deviceName":"Dina's phone","edited":false});
-    a.apply(&ledger(vec![answered, entry("p2", "expired", 2), entry("p3", "pending", 3)])).unwrap();
+    let resolved = a.apply(&ledger(vec![answered.clone(), entry("p2", "expired", 2), entry("p3", "pending", 3)])).unwrap();
     assert_eq!(a.pending().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["p3"]);
     // Answered collapses to a line; expired drops out.
-    let collapsed: Vec<&str> = a.collapsed().map(|r| r.request_id.as_str()).collect();
-    assert_eq!(collapsed, ["p1"]);
+    assert_eq!(resolved, [Resolved { id: "p1".into(), was_pending: true, auto: false }]);
     assert_eq!(a.result_line(a.get("p1").unwrap()), "Sent · from Dina's phone");
-    // An entry the ledger pruned stops being remembered.
-    a.apply(&ledger(vec![entry("p3", "pending", 3)])).unwrap();
-    assert_eq!(a.collapsed().count(), 0);
+    // The same ledger again resolves nothing new.
+    assert!(a.apply(&ledger(vec![answered, entry("p3", "pending", 3)])).unwrap().is_empty());
+    // A rule that allowed something never waited here, and still says so.
+    let auto = a.apply(&ledger(vec![entry("p4", "auto_allowed", 4), entry("p3", "pending", 3)])).unwrap();
+    assert_eq!(auto, [Resolved { id: "p4".into(), was_pending: false, auto: true }]);
+    // The first ledger of a link that saw nothing before has no news.
+    let mut fresh = Approvals::default();
+    assert!(fresh.apply(&ledger(vec![entry("p4", "auto_allowed", 4)])).unwrap().is_empty());
 }
 
 #[test]
@@ -83,6 +87,15 @@ fn options_map_to_once_buttons_and_never_offer_allow_always() {
     let offer = r.offer(true);
     assert_eq!(offer.allow, None);
     assert!(!offer.edit, "edit needs a reject_once option");
+    assert!(!offer.answerable(), "the chat's own prompt has to ask");
+    // One once option is not enough: the card could not say no.
+    let mut no_reject = entry("p", "pending", 1);
+    no_reject["options"] = json!([
+        {"optionId":"once","name":"Allow","kind":"allow_once"},
+        {"optionId":"never","name":"Never","kind":"reject_always"}
+    ]);
+    let r: ApprovalRequest = serde_json::from_value(no_reject).unwrap();
+    assert!(!r.offer(true).answerable());
 }
 
 #[test]
@@ -134,6 +147,79 @@ fn always_asks_hides_the_rule_switch() {
 }
 
 #[test]
+fn the_hosts_always_asks_answer_wins_over_the_guess() {
+    let cats: Vec<AlwaysAsk> = serde_json::from_value(json!([
+        {"id":"payments","label":"Paying, refunding or making payment links"}
+    ]))
+    .unwrap();
+    let with = |title: &str, told: Value| -> ApprovalRequest {
+        let mut v = entry("p", "pending", 1);
+        v["title"] = json!(title);
+        v["alwaysAsks"] = told;
+        serde_json::from_value(v).unwrap()
+    };
+    // The host says so, whatever the words are.
+    let told = with("Send reply to Pak Budi", json!("payments"));
+    assert_eq!(told.always_asks(&cats).as_deref(), Some("Paying, refunding or making payment links"));
+    assert!(!told.rule_switch(Support::Yes, &cats));
+    // null is an answer too: no guard fired, so the word "invoice" means nothing.
+    let clear = with("Send invoice 0412 reminder", Value::Null);
+    assert_eq!(clear.always_asks(&cats), None);
+    assert!(clear.rule_switch(Support::Yes, &cats));
+    // A category this client has no label for still asks.
+    assert!(with("Send", json!("unverified")).always_asks(&[]).is_some());
+}
+
+#[test]
+fn a_draft_fills_the_preview_and_seeds_edit() {
+    let mut v = entry("p", "pending", 1);
+    v["draft"] = json!("Halo Pak Budi,\n\nMaaf.");
+    v["draftTruncated"] = json!(false);
+    let r: ApprovalRequest = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi,\n\nMaaf.".into())));
+    assert_eq!(r.edit_seed(), "Halo Pak Budi,\n\nMaaf.");
+    assert_eq!(r.draft_note(true), None);
+
+    v["draftTruncated"] = json!(true);
+    let cut: ApprovalRequest = serde_json::from_value(v.clone()).unwrap();
+    assert!(cut.draft_note(false).is_some(), "a cut draft says so on the card");
+    assert!(cut.draft_note(true).is_some(), "and in the editor");
+
+    v["draftTruncated"] = json!(false);
+    v["draft"] = json!("The code is [redacted].");
+    let masked: ApprovalRequest = serde_json::from_value(v).unwrap();
+    assert!(masked.draft_note(true).unwrap().contains("[redacted]"));
+}
+
+#[test]
+fn a_cut_or_broken_shape_never_shows_its_json() {
+    for raw in [
+        r#"[{"fieldBytes":2,"value":"[text: 120 bytes]"},{"fieldBytes":4,"val"#,
+        r#"{"a":"[text: 9"#,
+        "\"[text: 5 by",
+    ] {
+        let mut v = entry("p", "pending", 1);
+        v["preview"] = json!(raw);
+        let r: ApprovalRequest = serde_json::from_value(v).unwrap();
+        let Some(Preview::Shape(words)) = r.preview_line() else { panic!("a shape: {raw}") };
+        assert!(words.starts_with("Contents not shown") && !words.contains(['{', '[', '"']), "{words}");
+        assert_eq!(r.edit_seed(), "");
+    }
+}
+
+#[test]
+fn an_undelivered_edit_is_a_failure_not_an_edit() {
+    let mut a = Approvals::default();
+    let mut v = entry("e", "answered", 1);
+    v["answer"] = json!({"optionId":"no","at":2,"edited":true,"followUp":"not_delivered"});
+    a.apply(&ledger(vec![v])).unwrap();
+    assert_eq!(
+        a.failure(a.get("e").unwrap(), "Mia").as_deref(),
+        Some("Not sent: Mia isn't running. Your version wasn't delivered")
+    );
+}
+
+#[test]
 fn result_lines_name_the_outcome_and_device() {
     let mut a = Approvals::default();
     let mut edited = entry("e", "answered", 1);
@@ -143,13 +229,11 @@ fn result_lines_name_the_outcome_and_device() {
     let mut auto = entry("auto", "auto_allowed", 1);
     auto["answer"] = Value::Null;
     a.apply(&ledger(vec![edited, rejected, auto])).unwrap();
-    assert_eq!(a.result_line(a.get("e").unwrap()), "Edited");
+    assert_eq!(a.result_line(a.get("e").unwrap()), "Edit queued");
     assert_eq!(a.result_line(a.get("x").unwrap()), "Didn't send");
-    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed by a rule");
+    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed without asking");
     a.note_rules(&json!({"rules":[{"id":"r","memberId":"leo","label":"Gmail replies","match":{"mcpServer":"gmail"},"enabled":true}]}));
     assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed by rule Gmail replies");
-    // A rule-allowed request shows in its chat even though it was never pending here.
-    assert_eq!(a.last_result_in("chat-leo").unwrap().request_id, "auto");
 }
 
 #[test]
@@ -163,13 +247,13 @@ fn unknown_command_is_recognised_in_code_or_message() {
 #[test]
 fn preview_shapes_read_as_counts_and_text_seeds_edit() {
     let r: ApprovalRequest = serde_json::from_value(entry("p", "pending", 1)).unwrap();
-    assert_eq!(r.preview_line().as_deref(), Some("1 field · 1 text (120 bytes)"));
+    assert_eq!(r.preview_line(), Some(Preview::Shape("Contents not shown · 1 detail, 120 bytes of text".into())));
     assert_eq!(r.edit_seed(), "", "a shape is not draft text");
     let mut v = entry("p", "pending", 1);
     v["preview"] = json!("Halo Pak Budi, maaf atas keterlambatannya.");
     let r: ApprovalRequest = serde_json::from_value(v).unwrap();
     assert_eq!(r.edit_seed(), "Halo Pak Budi, maaf atas keterlambatannya.");
-    assert_eq!(r.preview_line().as_deref(), Some("Halo Pak Budi, maaf atas keterlambatannya."));
+    assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi, maaf atas keterlambatannya.".into())));
 }
 
 #[test]

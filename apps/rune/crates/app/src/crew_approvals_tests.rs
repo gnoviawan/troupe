@@ -61,7 +61,7 @@ fn ledger(s: &State) -> Value {
                 "memberId": r.member_id, "createdAt": r.created_at, "toolCallId": r.tool_call_id,
                 "kind": r.kind, "title": r.title, "toolName": r.tool_name, "mcpServer": r.mcp_server,
                 "options": r.options.iter().map(|o| json!({"optionId": o.option_id, "name": o.name, "kind": o.kind})).collect::<Vec<_>>(),
-                "preview": r.preview, "state": "pending", "answer": null
+                "preview": r.preview, "draft": r.draft, "state": "pending", "answer": null
             })
         })
         .collect();
@@ -235,39 +235,245 @@ fn unknown_rule_commands_hide_the_switch_and_edit() {
     assert!(!present(&rt, "crew-approval-edit-perm-mia"));
 }
 
+/// The scene's one request, answered with an edit, as the host reports it.
+fn edited(s: &State, follow_up: &str) -> Value {
+    let mut list = ledger(s);
+    list[0]["state"] = json!("answered");
+    list[0]["answer"] = json!({"optionId": "reject", "at": 1, "edited": true, "followUp": follow_up});
+    list
+}
+
+fn label(rt: &rune::Runtime<State>, key: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .find(|e| !e.exiting && e.key.as_deref() == Some(key))
+        .and_then(|e| e.label)
+        .unwrap_or_else(|| panic!("no label on {key}"))
+}
+
+fn type_edit(s: &mut State, words: &str) {
+    s.crew_ui.approval.edits.insert("perm-mia".into(), rune::TextEdit::new(words));
+}
+
 #[test]
 fn an_edit_whose_follow_up_was_not_delivered_says_so() {
+    // The host resolves the request first; its ledger push can land on either side of the reply.
+    for ledger_first in [true, false] {
+        let mut s = State::default();
+        crate::crew::approval_edit_scene(&mut s);
+        assert!(s.crew_ui.approval.edits["perm-mia"].text.starts_with("Halo Pak Budi"), "the draft seeds Edit");
+        type_edit(&mut s, "Halo Pak Budi, ongkir gratis.");
+        s.crew_approval_edit_submit("perm-mia");
+        let edits = raw_calls(&s, "crew_request_edit");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].1, json!({"requestId": "perm-mia", "text": "Halo Pak Budi, ongkir gratis."}));
+        let frame = requests_frame(edited(&s, "not_delivered"));
+        let reply = Output::Reply {
+            call: edits[0].0,
+            result: err(model::crew_requests::FOLLOW_UP_NOT_DELIVERED, "the chat's agent is not running"),
+        };
+        s.session.chat.acp.pending_permissions.remove("perm-mia");
+        if ledger_first {
+            s.apply(frame);
+            s.apply(reply);
+        } else {
+            s.apply(reply);
+            s.apply(frame);
+        }
+        assert!(s.crew_ui.approval.editing.is_empty());
+
+        let mut rt = runtime_with(s, DESKTOP);
+        assert!(!present(&rt, "crew-approval-perm-mia"), "the request is resolved: no card");
+        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia isn't running. Your version wasn't delivered"));
+        // Today keeps the failure past the usual few seconds, until it is dismissed.
+        rt.update(|s, tx| {
+            s.open_crew_page(model::crew::CrewPage::Today);
+            s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS + 1.0, tx);
+        });
+        rt.settle_all();
+        assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
+        tap(&mut rt, "crew-approval-dismiss-perm-mia");
+        rt.settle_all();
+        assert!(!present(&rt, "crew-waiting"));
+    }
+}
+
+#[test]
+fn a_queued_edit_that_fails_later_turns_into_a_failure() {
     let mut s = State::default();
     crate::crew::approval_edit_scene(&mut s);
-    assert!(s.crew_ui.approval.edit.text.starts_with("Halo Pak Budi"), "plain preview seeds Edit");
-    s.crew_ui.approval.edit = rune::TextEdit::new("Halo Pak Budi, ongkir gratis.");
-    s.crew_approval_edit_submit();
-    let edits = raw_calls(&s, "crew_request_edit");
-    assert_eq!(edits.len(), 1);
-    assert_eq!(edits[0].1, json!({"requestId": "perm-mia", "text": "Halo Pak Budi, ongkir gratis."}));
-    s.apply(Output::Reply {
-        call: edits[0].0,
-        result: err(model::crew_requests::FOLLOW_UP_NOT_DELIVERED, "the chat's agent is not running"),
-    });
-    assert_eq!(s.crew_ui.approval.editing, None);
-    assert_eq!(
-        s.crew_ui.approvals.errors.get("perm-mia").map(String::as_str),
-        Some(model::crew_requests::FOLLOW_UP_COPY)
-    );
-    let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-approval-error-perm-mia"));
+    s.session.chat.acp.pending_permissions.remove("perm-mia");
+    let (queued, failed) = (edited(&s, "queued"), edited(&s, "not_delivered"));
+    s.apply(requests_frame(queued));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Edit queued"));
+    rt.update(|s, _| s.apply(requests_frame(failed)));
+    rt.frame(0.05);
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
 }
 
 #[test]
 fn a_blank_or_oversized_edit_is_not_sent() {
     let mut s = State::default();
     crate::crew::approval_edit_scene(&mut s);
-    s.crew_ui.approval.edit = rune::TextEdit::new("   ");
-    s.crew_approval_edit_submit();
-    s.crew_ui.approval.edit = rune::TextEdit::new("x".repeat(model::crew_requests::MAX_EDIT_BYTES + 1));
-    s.crew_approval_edit_submit();
+    type_edit(&mut s, "   ");
+    s.crew_approval_edit_submit("perm-mia");
+    // Bytes, not letters: half the limit in two-byte letters, plus one.
+    let long = "é".repeat(model::crew_requests::MAX_EDIT_BYTES / 2 + 1);
+    type_edit(&mut s, &long);
+    s.crew_approval_edit_submit("perm-mia");
     assert!(raw_calls(&s, "crew_request_edit").is_empty());
-    assert!(s.crew_ui.approvals.errors.contains_key("perm-mia"));
+    assert!(s.crew_ui.approvals.errors["perm-mia"].contains("2 bytes"));
+    assert_eq!(s.crew_ui.approval.edits["perm-mia"].text, long, "nothing is cut");
+    let rt = runtime_with(s, DESKTOP);
+    let hint = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-edit-hint")).and_then(|e| e.text);
+    assert_eq!(hint.as_deref(), Some("Too long: 8194 / 8192 bytes"));
+}
+
+#[test]
+fn a_new_arrival_never_replaces_the_open_card() {
+    let mut s = State::default();
+    crate::crew::today_waiting_scene(&mut s);
+    let mut list = ledger(&s);
+    let mut newer = list[0].clone();
+    newer["requestId"] = json!("perm-new");
+    newer["toolCallId"] = json!("call-new");
+    newer["createdAt"] = json!(newer["createdAt"].as_u64().unwrap() + 60_000);
+    list.as_array_mut().unwrap().push(newer);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approval-send-perm-leo"));
+    rt.update(|s, _| s.apply(requests_frame(list)));
+    rt.frame(0.05);
+    assert!(present(&rt, "crew-approval-send-perm-leo"), "the open card stays");
+    assert!(present(&rt, "crew-approval-row-perm-new"), "the new one is a row");
+    assert!(!present(&rt, "crew-approval-perm-new"));
+}
+
+#[test]
+fn the_last_answer_shows_its_result_for_a_few_seconds() {
+    let mut s = State::default();
+    crate::crew::today_waiting_scene(&mut s);
+    let mut leo = ledger(&s).as_array().unwrap().iter().find(|r| r["requestId"] == "perm-leo").unwrap().clone();
+    s.apply(requests_frame(json!([leo.clone()])));
+    leo["state"] = json!("answered");
+    leo["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+    s.apply(requests_frame(json!([leo])));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(label(&rt, "crew-approval-result-perm-leo").starts_with("Sent"));
+    rt.update(|s, tx| {
+        s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS - 0.5, tx);
+    });
+    rt.settle_all();
+    assert!(present(&rt, "crew-waiting"));
+    rt.update(|s, tx| {
+        s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS + 0.1, tx);
+    });
+    rt.settle_all();
+    assert!(!present(&rt, "crew-waiting"), "then the group hides");
+}
+
+#[test]
+fn the_chat_result_clears_when_the_user_writes_again() {
+    let mut s = State::default();
+    crate::crew::approval_chat_scene(&mut s);
+    s.session.chat.acp.pending_permissions.remove("perm-mia");
+    let mut list = ledger(&s);
+    list[0]["state"] = json!("answered");
+    list[0]["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+    s.apply(requests_frame(list));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approval-result-perm-mia"));
+    rt.update(|s, tx| {
+        let said = serde_json::from_value(json!({
+            "id": "u3", "role": "user", "blocks": [{"type": "text", "text": "Thanks"}],
+            "streaming": false, "timestamp": crate::ids::now_ms() + 1_000.0
+        }))
+        .expect("a message");
+        s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").push(said);
+        s.crew_approvals_tick(0.1, tx);
+    });
+    rt.settle_all();
+    assert!(!present(&rt, "crew-approval-result-perm-mia"));
+}
+
+#[test]
+fn a_reconnect_keeps_a_half_typed_edit_and_the_rule_switch() {
+    let mut s = State::default();
+    crate::crew::approval_edit_scene(&mut s);
+    type_edit(&mut s, "Halo Pak Budi, ongkir");
+    s.crew_approval_rule_toggle("perm-mia");
+    let frame = requests_frame(ledger(&s));
+    s.crew.host = Some(s.host_switcher.active_host_id.clone());
+    s.begin();
+    s.apply(frame);
+    assert!(s.crew_ui.approval.editing.contains("perm-mia"));
+    assert_eq!(s.crew_ui.approval.edits["perm-mia"].text, "Halo Pak Budi, ongkir");
+    assert!(s.crew_ui.approval.rule_on.contains("perm-mia"));
+
+    // Another host may reuse request ids: nothing crosses.
+    s.crew.host = Some("another-host".into());
+    s.begin();
+    assert!(s.crew_ui.approval.edits.is_empty() && s.crew_ui.approval.rule_on.is_empty());
+    assert!(s.crew_ui.approvals.requests.is_empty());
+}
+
+#[test]
+fn edit_opens_with_focus_and_cancel_hands_it_back() {
+    let mut s = State::default();
+    crate::crew::approval_chat_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-approval-edit-perm-mia");
+    rt.settle_all();
+    let focused = |rt: &rune::Runtime<State>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused(&rt).as_deref(), Some("crew-approval-edit-field-perm-mia"));
+    tap(&mut rt, "crew-approval-edit-cancel");
+    rt.settle_all();
+    assert_eq!(focused(&rt).as_deref(), Some("crew-approval-edit-perm-mia"));
+}
+
+#[test]
+fn an_edit_this_device_may_not_send_closes_and_reads_read_only() {
+    let mut s = State::default();
+    crate::crew::approval_edit_scene(&mut s);
+    s.crew_approval_edit_submit("perm-mia");
+    let (call, _) = raw_calls(&s, "crew_request_edit")[0];
+    s.apply(Output::Reply { call, result: err(model::crew_requests::APPROVE_NOT_ALLOWED, "view only") });
+    assert!(s.crew_ui.approval.editing.is_empty());
+    let rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-approval-edit-field-perm-mia"));
+    assert!(present(&rt, "crew-approval-readonly-perm-mia"));
+}
+
+#[test]
+fn a_request_without_once_options_keeps_the_chats_own_prompt() {
+    let mut s = State::default();
+    crate::crew::approval_chat_scene(&mut s);
+    let mut list = ledger(&s);
+    list[0]["options"] = json!([{"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"}]);
+    s.apply(requests_frame(list));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "permission-perm-mia"));
+    assert!(!present(&rt, "crew-approval-perm-mia"));
+}
+
+#[test]
+fn a_shape_only_request_shows_its_summary_and_an_empty_edit() {
+    let mut s = State::default();
+    crate::crew::approval_shape_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    let words = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-approval-preview-perm-mia")).and_then(|e| e.text);
+    assert!(words.expect("a preview").starts_with("Contents not shown"));
+    tap(&mut rt, "crew-approval-edit-perm-mia");
+    assert_eq!(rt.state.crew_ui.approval.edits["perm-mia"].text, "");
+}
+
+#[test]
+fn the_hosts_always_asks_hides_the_switch() {
+    let mut s = State::default();
+    crate::crew::approval_payment_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approval-always-perm-mia"));
+    assert!(!present(&rt, "crew-approval-rule-perm-mia"));
 }
 
 #[test]
@@ -295,6 +501,9 @@ fn phone_cards_stack_and_keep_every_control() {
     }
     let mut s = State::default();
     crate::crew::approval_chat_scene(&mut s);
-    let rt = runtime_with(s, PHONE);
+    let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-approval-rule-switch-perm-mia"));
+    // A long draft folds to three lines with a way to read the rest.
+    tap(&mut rt, "crew-approval-more-perm-mia");
+    assert!(rt.state.crew_ui.approval.preview_open.contains("perm-mia"));
 }

@@ -169,7 +169,12 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         spec.fold = view::Fold::Off;
         spec.foot = view::Foot::Member { name: member.name.clone() };
         if ordinary && spec.suggestion.is_none() {
-            spec.placeholder = format!("Message {}", member.name);
+            let asks = matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
+            spec.placeholder = if asks {
+                format!("Or tell {} what to change…", member.name)
+            } else {
+                format!("Message {}", member.name)
+            };
         }
     }
     // A field that takes no input offers nothing (`enabled: !disabled`).

@@ -89,9 +89,13 @@ pub struct ApprovalRequest {
     /// The words a message-like tool will send, when the host shares them.
     #[serde(default)]
     pub draft: Option<String>,
-    /// The Always-asks category the host put this request in, when it says.
-    #[serde(default, rename = "alwaysAsks")]
-    pub always_asks_id: Option<String>,
+    /// The host cut `draft` at its size limit.
+    #[serde(default)]
+    pub draft_truncated: bool,
+    /// The Always-asks category the host put this request in. The outer None is a host that
+    /// does not say; `Some(None)` is a host that says no guard fired.
+    #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
+    pub always_asks_id: Option<Option<String>>,
     #[serde(default)]
     pub state: RequestState,
     #[serde(default)]
@@ -114,6 +118,11 @@ pub struct Rule {
     pub matcher: RuleMatch,
     #[serde(default = "yes")]
     pub enabled: bool,
+}
+
+/// A field that is there, `null` included.
+fn told<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }
 
 const fn yes() -> bool {
@@ -182,11 +191,11 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// Whether the card can answer at all. Without a once option the chat's own prompt,
-    /// which draws every option, has to.
+    /// Whether the card can answer both ways. Without a once option to allow or to reject,
+    /// the chat's own prompt, which draws every option, has to.
     #[must_use]
     pub fn answerable(&self) -> bool {
-        self.allow.is_some() || self.reject.is_some()
+        self.allow.is_some() && self.reject.is_some()
     }
 }
 
@@ -240,6 +249,21 @@ impl ApprovalRequest {
         self.draft.as_deref().map(str::trim).filter(|d| !d.is_empty())
     }
 
+    /// What to know about the draft before acting on it: the host cut its end, or masked parts
+    /// of it. Edit sends exactly what its field holds, so neither may pass unsaid.
+    #[must_use]
+    pub fn draft_note(&self, editing: bool) -> Option<&'static str> {
+        let draft = self.drafted()?;
+        let masked = draft.contains("[redacted]");
+        match (editing, self.draft_truncated, masked) {
+            (false, true, _) => Some("Only the start of the message is shown."),
+            (true, true, false) => Some("Only the start of the message is here. Add the rest before you send."),
+            (true, true, true) => Some("Only the start of the message is here, with private details hidden. Fill in both before you send."),
+            (true, false, true) => Some("Private details are hidden. Replace each [redacted] before you send."),
+            (_, false, _) => None,
+        }
+    }
+
     /// The request answers someone ("Send reply" rather than "Send").
     #[must_use]
     pub fn replies(&self) -> bool {
@@ -279,7 +303,8 @@ impl ApprovalRequest {
     /// payment words and deletes.
     #[must_use]
     pub fn always_asks(&self, categories: &[AlwaysAsk]) -> Option<String> {
-        if let Some(id) = self.always_asks_id.as_deref().filter(|id| !id.is_empty()) {
+        if let Some(told) = &self.always_asks_id {
+            let id = told.as_deref().filter(|id| !id.is_empty())?;
             let label = categories.iter().find(|c| c.id == id).map(|c| c.label.as_str());
             return Some(label.filter(|l| !l.is_empty()).unwrap_or("Your crew always asks for this").to_owned());
         }
@@ -356,7 +381,8 @@ impl ApprovalRequest {
         if parts.is_empty() {
             return (!parses).then(|| Preview::Shape("Contents not shown".to_owned()));
         }
-        let more = if parses { "" } else { " or more" };
+        // The host folds the fields that did not fit into one "N more fields" entry.
+        let more = if parses && !p.contains(" more fields\"") { "" } else { " or more" };
         Some(Preview::Shape(format!("Contents not shown · {}{more}", parts.join(", "))))
     }
 }

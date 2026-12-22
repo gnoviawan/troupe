@@ -115,6 +115,8 @@ impl State {
         if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
             self.crew_ui.approvals.view_only = !can;
         }
+        // The card on screen stays open when this frame brings a newer request.
+        self.crew_today_pin();
         match self.crew_ui.approvals.apply(value) {
             Ok(resolved) => {
                 let pending = self.crew_ui.approvals.pending_count();
@@ -197,11 +199,16 @@ impl State {
         self.crew_ui.approval.results = results;
     }
 
-    /// Pin Today's open card and retire the result lines that had their time.
-    pub(crate) fn crew_approvals_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+    /// Keep the card Today shows open until it is answered or another is picked.
+    fn crew_today_pin(&mut self) {
         let today = self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
         let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
         self.crew_ui.approval.expanded = open;
+    }
+
+    /// Pin Today's open card and retire the result lines that had their time.
+    pub(crate) fn crew_approvals_tick(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        self.crew_today_pin();
         if self.crew_ui.approval.results.is_empty() {
             return false;
         }
