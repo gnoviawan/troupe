@@ -505,7 +505,7 @@ impl State {
                 scope: String::new(),
             });
         }
-        self.crew_approvals_link();
+        self.crew_requests_watch();
         self.call(
             WsRequestType::StoreRead,
             json!({ "key": self.device_key(shell_layout::KEY) }),
@@ -545,6 +545,7 @@ impl State {
         self.palette_link_reset();
         // Last, so the boot reads keep their call numbers.
         self.sidebar_begin();
+        self.crew_approvals_probe();
     }
 
     /// A watched store key changed (`StoreWatchState`: `exists` and the stored `value`). While

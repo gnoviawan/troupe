@@ -46,12 +46,17 @@ pub(crate) enum ApprovalCall {
 }
 
 impl State {
-    /// A new link: watch the ledger and ask what this host supports.
-    pub(crate) fn crew_approvals_link(&mut self) {
+    /// A new link: watch the request ledger (a push, never a poll).
+    pub(crate) fn crew_requests_watch(&mut self) {
         self.send(client::ws::Command::Watch {
             watch: WsWatchName::Crew,
             scope: SCOPE.to_owned(),
         });
+    }
+
+    /// A new link: ask what this host supports. Sent after the boot reads so their call
+    /// numbers stay put.
+    pub(crate) fn crew_approvals_probe(&mut self) {
         self.raw_call("crew_always_asks", json!({}), Pending::Crew(Call::Approval(ApprovalCall::AlwaysAsks)));
         self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
     }
