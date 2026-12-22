@@ -17,6 +17,7 @@ mod glyphs;
 mod input;
 pub mod menu;
 mod menu_view;
+mod mode_menu;
 pub mod mentions;
 pub mod queue;
 pub mod selector;
@@ -37,6 +38,10 @@ mod field_tests;
 mod mentions_tests;
 #[cfg(test)]
 mod menu_tests;
+#[cfg(test)]
+mod menu_view_tests;
+#[cfg(test)]
+mod mode_menu_tests;
 #[cfg(test)]
 mod queue_tests;
 #[cfg(test)]

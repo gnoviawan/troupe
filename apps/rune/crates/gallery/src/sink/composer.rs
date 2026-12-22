@@ -38,7 +38,7 @@ pub fn section(c: &Ctx) -> El {
     row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.icons, name)))))
 }
 
-fn hooks() -> Hooks<State> {
+pub(super) fn hooks() -> Hooks<State> {
     let edit: Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit> = Rc::new(|s| &mut s.sink_draft);
     Hooks {
         edit,
@@ -86,16 +86,22 @@ fn pills() -> TextEdit {
 
 /// The composer in one of [`STATES`].
 pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
-    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
-    let phone = place == Place::Phone;
-    let narrow = name == "narrow";
-    let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let edit = match name {
         "draft" | "phone draft" => TextEdit::new("Move the mode chip into the row under the card\nand keep the account chip"),
         "queueing" => TextEdit::new("Then check the foot row too"),
         "pills" => pills(),
         _ => TextEdit::new(""),
     };
+    let key = format!("sink-composer-{}", name.replace([' ', ','], "-"));
+    draw(t, icons, &key, name, &edit, &hooks(), |_| {})
+}
+
+/// [`state`] holding `edit`, with what `change` sets on it.
+pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str, edit: &TextEdit, hooks: &Hooks<State>, change: impl FnOnce(&mut Spec)) -> El {
+    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
+    let phone = place == Place::Phone;
+    let narrow = name == "narrow";
+    let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let attachments = match name {
         "attachments" => vec![
             Attachment::Image { id: "a".into(), name: "screen.png".into(), mime_type: "image/png".into(), base64: String::new() },
@@ -106,18 +112,17 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let busy = matches!(name, "running" | "queueing");
     let bypass = name == "near limit, bypass";
     let fields = Fields::of(Sample::Main);
-    let key = format!("sink-composer-{}", name.replace([' ', ','], "-"));
     let selector = (!phone).then(|| {
-        let mut chip = samples::spec(Sample::Main, &key, &fields);
+        let mut chip = samples::spec(Sample::Main, key, &fields);
         chip.open = false;
         chip.agent_icons = Some(icons);
         chip
     });
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
-    let spec = Spec {
-        key,
+    let mut spec = Spec {
+        key: key.to_owned(),
         chat: name != "phone launcher",
-        edit: &edit,
+        edit,
         place,
         one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
         narrow,
@@ -173,5 +178,6 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
         usage: bypass.then_some(UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
     };
-    composer(t, spec, &hooks())
+    change(&mut spec);
+    composer(t, spec, hooks)
 }
