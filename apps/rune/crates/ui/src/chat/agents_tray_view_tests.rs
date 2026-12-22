@@ -354,6 +354,9 @@ fn the_stack_shows_three_avatars_then_plus_n_then_the_terminal() {
         let avatar = find(&rt, &format!("agents-tray-c1-stack-t{n}")).expect("an avatar");
         assert_eq!((avatar.rect[2], avatar.rect[3]), (16.0, 16.0), "16-point stack avatars");
     }
+    let (first, second) = (find(&rt, "agents-tray-c1-stack-t0").unwrap().rect, find(&rt, "agents-tray-c1-stack-t1").unwrap().rect);
+    // A 10-point glyph ends 3 points in; the next tile and its 1.5-point ring stay off it.
+    assert!(second[0] - 1.5 >= first[0] + 13.0, "no glyph is cut: {first:?} {second:?}");
     let more = find(&rt, "agents-tray-c1-stack-more").expect("then +N");
     assert_eq!(more.rect[3], 16.0, "a 16-point chip");
     assert!(find(&rt, "agents-tray-c1-stack-commands").is_some(), "then the terminal for commands");

@@ -113,12 +113,16 @@ pub fn glyph<S: 'static>(t: &Tokens, state: &S, session: &str, tool: &model::acp
     }
 }
 
+/// How far a tile of the header's stack covers the one before it. With its ring that is the 3 points
+/// between a tile's edge and its glyph, so no glyph is cut.
+const STACK_OVERLAP: f32 = 1.5;
+
 /// One avatar of the header's stack (`STACK_AVATAR`): 16 points, a 4 radius on `muted`, ringed
 /// 1.5 points by the popover so the overlap reads.
 fn stack_avatar(t: &Tokens, key: String, overlap: bool, inner: El) -> El {
     let c = &t.colors;
     let well = row().key(key).size(16.0, 16.0).center().radius(4.0).fill(c.muted).box_shadow(ring(1.5, c.popover)).child(inner);
-    if overlap { well.ml(-3.0) } else { well }
+    if overlap { well.ml(-STACK_OVERLAP) } else { well }
 }
 
 /// What the stack shows: each subagent's glyph (three at most, then "+N") and the terminal for
@@ -156,7 +160,7 @@ pub fn avatar_stack(t: &Tokens, stack: Stack<'_>) -> El {
             .fill(c.muted)
             .box_shadow(ring(1.5, c.popover))
             .child(text(format!("+{more}")).font(TEXT_XS).color(c.muted_foreground).single_line());
-        out = out.child(if index > 0 { chip.ml(-3.0) } else { chip });
+        out = out.child(if index > 0 { chip.ml(-STACK_OVERLAP) } else { chip });
         index += 1;
     }
     if stack.commands {

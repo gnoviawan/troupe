@@ -28,9 +28,8 @@ use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDI
 /// The steps' and the result's prose: 15 on a 1.6 line (`Step Text`, `Result Text`).
 pub const PROSE_TEXT: rune::TextStyle = TEXT_TOUCH;
 
-/// The widest the chat and the parent subagent draw in a nested run's breadcrumb, so its own
-/// title keeps the room.
-const CRUMB_MAX_W: f32 = 150.0;
+/// How much sooner the run's parents give way in the breadcrumb than its own title.
+const PARENT_SHRINK: f32 = 8.0;
 
 /// What the open detail shows beyond the panel's own spec.
 pub struct DetailSpec<'a> {
@@ -271,17 +270,17 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
         .truncate()
         .min_w(0.0)
         .transition(swap);
-    let crumb = |key: &'static str, words: String| text(words).key(key).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+    let crumb = |key: &'static str, words: String| text(words).key(key).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate().shrink_by(PARENT_SHRINK).min_w(24.0);
     let slash = || text("/").font(TEXT_TOUCH).color(c.muted_foreground).single_line().a11y_hidden();
     let chat = crumb("subagent-crumb-chat", chat_title.to_owned());
     let mut crumbs = row().grow(1.0).min_w(0.0).gap(6.0).items_center();
     // A nested run names the subagent that started it between the chat and itself.
     crumbs = match parent_of(ctx.tools(state), p.tool) {
         Some(parent) => crumbs
-            .child(chat.max_w(CRUMB_MAX_W))
+            .child(chat)
             .child(slash())
-            .child(crumb("subagent-crumb-parent", title(parent)).max_w(CRUMB_MAX_W)),
-        None => crumbs.child(chat.max_w_frac(0.45)),
+            .child(crumb("subagent-crumb-parent", title(parent))),
+        None => crumbs.child(chat),
     };
     let mut top = row().w_full().gap(8.0).items_center().child(back_button(t, p.session, back)).child(crumbs.child(slash()).child(title_el));
     if p.total > 1 {

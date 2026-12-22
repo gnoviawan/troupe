@@ -228,11 +228,15 @@ fn a_parents_line_leaves_the_child_runs_to_their_own_rows() {
 }
 
 #[test]
-fn a_list_cut_off_at_its_height_keeps_a_4_point_bar_up() {
+fn a_list_cut_off_at_its_height_keeps_a_thin_bar_up_clear_of_stop() {
     let many = |n: usize| chat((0..n).map(|i| running(&format!("r{i}"), None)).collect());
+    let edge = |r: [f32; 4]| r[0] + r[2];
+    let rt = runtime(false, 816.0, many(14));
+    let card = rect(&rt, "agents-tray-c1-card");
     let bar = |n: usize| runtime(false, 816.0, many(n)).elements().into_iter().filter(|e| e.key.as_deref() == Some("thumb") && e.rect[2] > 0.0).map(|e| e.rect).collect::<Vec<_>>();
     let long = bar(14);
     assert_eq!(long.len(), 1, "a thumb shows with no hover: {long:?}");
-    assert_eq!(long[0][2], 4.0);
+    assert_eq!(long[0][2], 3.0);
+    assert_eq!(edge(card) - edge(long[0]), 1.0, "at the card's edge, 4 points from the Stop buttons");
     assert!(bar(3).iter().all(|r| r[3] == 0.0), "a list that fits has none");
 }

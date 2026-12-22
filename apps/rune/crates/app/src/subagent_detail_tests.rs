@@ -361,3 +361,25 @@ fn the_phone_detail_names_the_parent_too() {
     let texts = crate::subagent_panel_tests::texts(&rt);
     assert!(texts.iter().any(|t| t == "Subagent of Explore the router · 2 of 2"), "{texts:?}");
 }
+
+#[test]
+fn the_breadcrumb_is_whole_while_there_is_room() {
+    let mut rt = working_first();
+    let parent = "Explore the router";
+    step(&mut rt, dispatch("termul-subagent:child-nested", "Read the tests", json!({ "parent": FIRST }), 31));
+    rt.update_if(|s, _| {
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").title = Some("Clean up the composer toolbar".into());
+        true
+    });
+    open_first(&mut rt);
+    rt.update_if(|_, tx| {
+        tx.focus(BACK, false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    let (chat, from) = (live(&rt, "subagent-crumb-chat").expect("the chat"), live(&rt, "subagent-crumb-parent").expect("the parent"));
+    assert_eq!(from.text.as_deref(), Some(parent));
+    assert!(!chat.text_cut && !from.text_cut, "{:?} {:?}", chat.rect, from.rect);
+}
