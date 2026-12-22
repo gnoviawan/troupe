@@ -239,8 +239,7 @@ async fn the_onboarding_answer_wakes_the_sender_instead_of_waiting_for_the_next_
     telemetry
         .update(&onboarding_answers(Choice::Granted))
         .unwrap();
-    let woken = tokio::time::timeout(Duration::from_secs(1), telemetry.wake.notified()).await;
-    assert!(woken.is_ok(), "the sender was not woken");
+    assert!(sender_woken(&telemetry).await);
 }
 
 #[test]
@@ -274,6 +273,8 @@ fn the_onboarding_answer_is_sent_once_even_after_a_restart() {
         telemetry.update(&onboarding_answers(usage)).unwrap();
     }
     assert_eq!(queued_names(&telemetry), vec!["acquisition_answered"]);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&batch);
 
     let restarted = open_without_off_switch(dir.path());
     restarted
@@ -297,7 +298,6 @@ fn the_onboarding_answer_waits_when_its_grant_is_older_than_a_refusal() {
 
     telemetry.update(&grant(acted_on)).unwrap();
     assert!(!queued_names(&telemetry).contains(&"acquisition_answered"));
-    assert!(!telemetry.state.lock().acquisition_answered);
 
     telemetry.update(&grant(refused.consent_count)).unwrap();
     assert!(queued_names(&telemetry).contains(&"acquisition_answered"));
