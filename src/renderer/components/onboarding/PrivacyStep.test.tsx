@@ -41,7 +41,53 @@ async function renderLoaded(onNext = vi.fn()) {
   return onNext
 }
 
+function pickSource(name: string): void {
+  fireEvent.click(screen.getByRole('combobox', { name: 'How did you hear about Troupe?' }))
+  fireEvent.click(screen.getByRole('option', { name }))
+}
+
 describe('PrivacyStep', () => {
+  it('sends the picked source with the usage grant', async () => {
+    const onNext = await renderLoaded()
+    pickSource('YouTube')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1))
+    expect(mocks.set).toHaveBeenCalledWith({
+      noticed: true,
+      usage: 'granted',
+      errors: 'denied',
+      heard_from: 'youtube'
+    })
+  })
+
+  it('sends no source after the answer is cleared', async () => {
+    const onNext = await renderLoaded()
+    pickSource('YouTube')
+    pickSource('Prefer not to say')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1))
+    expect(mocks.set).toHaveBeenCalledWith({ noticed: true, usage: 'granted', errors: 'denied' })
+  })
+
+  it('sends no source when usage is denied after picking one', async () => {
+    const onNext = await renderLoaded()
+    pickSource('YouTube')
+    fireEvent.click(screen.getByRole('switch', { name: 'Share usage stats' }))
+    expect(screen.queryByRole('combobox', { name: 'How did you hear about Troupe?' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1))
+    expect(mocks.set).toHaveBeenCalledWith({ noticed: true, usage: 'denied', errors: 'denied' })
+  })
+
+  it('does not ask for a source while an off switch is set', async () => {
+    mocks.get.mockResolvedValue({
+      success: true,
+      data: { ...FRESH, disabled_by: 'env', disabled_by_var: 'DO_NOT_TRACK' }
+    })
+    await renderLoaded()
+    expect(screen.queryByRole('combobox', { name: 'How did you hear about Troupe?' })).toBeNull()
+  })
+
   it('shows usage on and error reports off', async () => {
     await renderLoaded()
     expect(await screen.findByRole('switch', { name: 'Share usage stats' })).toBeChecked()
