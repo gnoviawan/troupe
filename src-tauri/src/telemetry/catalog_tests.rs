@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use chrono::{TimeZone, Utc};
 use serde_json::{json, Value};
 
+use super::agent_usage::{AgentUsage, TokenCounts};
 use super::catalog::{
     catalog_json, event_docs_json, join_within, AgentFailure, AgentFailureClass, AgentKind,
     AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource,
     OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
     Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
+use super::model_kind::ModelKind;
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
 
@@ -196,6 +198,12 @@ fn samples() -> Vec<TelemetryEvent> {
         TelemetryEvent::Heartbeat(Heartbeat {
             idle_rss_mb: Some(120),
             ..Heartbeat::default()
+        }),
+        TelemetryEvent::AgentUsageDaily(AgentUsage {
+            agent: AgentKind::ClaudeAcp,
+            model: ModelKind::Default,
+            turns: 3,
+            tokens: Some(TokenCounts::default()),
         }),
         TelemetryEvent::InstallOwnerObserved(OwnerHash::parse(OWNER_HASH).unwrap()),
         TelemetryEvent::OnboardingStep {
@@ -395,6 +403,16 @@ fn the_chat_and_heartbeat_agent_list_is_the_one_closed_list() {
     let listed = catalog_json()["chat_started"]["agent"].clone();
     assert_eq!(listed, json!(AgentKind::VALUES));
     assert!(AgentKind::VALUES.contains(&"custom"));
+}
+
+#[test]
+fn daily_agent_usage_takes_only_listed_agents_and_models() {
+    let row = catalog_json()["agent_usage_daily"].clone();
+    assert_eq!(row["agent"], json!(AgentKind::VALUES));
+    assert_eq!(row["model"], json!(ModelKind::VALUES));
+    assert_eq!(row["tokens_reported"], "boolean");
+    assert_eq!(row["turns"], "integer");
+    assert!(ModelKind::VALUES.contains(&"custom"));
 }
 
 #[test]

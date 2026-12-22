@@ -187,6 +187,7 @@ async fn run_usage_command(
             Vec::new(),
             SessionCreationContext {
                 ephemeral: true,
+                quota_probe: true,
                 tool_allowlist: Some(ToolAllowlist::default()),
                 ..SessionCreationContext::default()
             },

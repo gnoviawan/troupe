@@ -63,6 +63,21 @@ fn the_copy_and_the_outcomes_read_as_reacts() {
 }
 
 #[test]
+fn what_usage_stats_hold_reads_word_for_word_as_reacts() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../src/renderer/components/settings/privacy/privacy-copy.ts");
+    let react = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let react = react.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (key, names) in [
+        ("usage.description", "features, agents and models you use, how many turns and tokens"),
+        ("answers.usage.description", "features, agents and models you use, how much"),
+    ] {
+        assert!(copy(key).contains(names), "{key}");
+        assert!(react.contains(&format!("'{key}': '{}'", copy(key))), "{key}");
+    }
+}
+
+#[test]
 fn answers_saved_without_a_user_action_grant_nothing() {
     let body = |usage, errors| serde_json::to_value(Answers { usage, errors }.refusals()).unwrap();
     assert_eq!(body(true, true), json!({ "noticed": true }));

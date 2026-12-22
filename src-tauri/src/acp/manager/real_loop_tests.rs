@@ -308,10 +308,10 @@ pub(crate) fn find_python() -> Option<&'static str> {
 }
 
 /// Applies the 1 s idle window for the lifetime of the guard.
-struct IdleTimeoutGuard;
+pub(crate) struct IdleTimeoutGuard;
 
 impl IdleTimeoutGuard {
-    fn set(secs: u64) -> Self {
+    pub(crate) fn set(secs: u64) -> Self {
         set_turn_idle_timeout_override(Some(secs));
         Self
     }
