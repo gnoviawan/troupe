@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -31,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -97,6 +100,7 @@ private val RowShape = RoundedCornerShape(10.dp)
 @Composable
 fun BoxScope.ChatMenu(menu: ShellSheet.ChatMenu, onEvent: (ShellEvent) -> Unit) {
     val colors = TroupeTheme.colors
+    LowerKeyboard()
     BackHandler { onEvent(ShellEvent.CloseSheet) }
     Box(
         Modifier
@@ -164,6 +168,7 @@ fun deleteConfirmCopy(hostName: String?): DeleteConfirmCopy = DeleteConfirmCopy(
 @Composable
 fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
     val colors = TroupeTheme.colors
+    LowerKeyboard()
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
@@ -188,5 +193,20 @@ fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
             variant = TroupeButtonVariant.Secondary,
             modifier = Modifier.fillMaxWidth().height(48.dp),
         )
+    }
+}
+
+/**
+ * Takes focus off the composer and lowers the keyboard when the menu or the confirm opens. The
+ * sheet sits at the bottom of the edge-to-edge window, so a raised keyboard would hide it under a
+ * dimmed screen with no way to answer.
+ */
+@Composable
+private fun LowerKeyboard() {
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.clearFocus()
+        keyboard?.hide()
     }
 }
