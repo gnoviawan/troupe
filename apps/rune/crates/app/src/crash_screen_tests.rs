@@ -8,7 +8,9 @@ use crate::State;
 use crate::tests::loaded;
 
 fn runtime() -> Runtime<State> {
-    let mut slot = Some(loaded());
+    let mut state = loaded();
+    state.push.store = std::sync::Arc::new(crate::push_tests::MemoryStore::default());
+    let mut slot = Some(state);
     let spec = AppSpec { poll: Some(crate::poll), ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, crate::view) };
     let mut rt = crate::app_with(spec).init(move || slot.take().expect("one state")).headless_runtime((1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
@@ -71,4 +73,18 @@ fn a_panic_right_after_try_again_keeps_the_screen_up() {
     crash(&mut rt, "second");
     assert!(present(&rt, "crash-screen"));
     assert!(rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t.contains("second")));
+}
+
+#[test]
+fn the_host_hears_of_a_caught_panic_once_not_of_its_repeats() {
+    const FILE: &str = "Troupe closed unexpectedly\n\nVersion: 0.8.0\nOS: linux x86_64\nTime: 2999-01-01T00:00:00Z\n\nMessage:\npanicked at crates/app/src/view.rs:12:5:\nboom\n\nBacktrace:\n   0: troupe_app::view\n";
+    crate::crash_screen::set_recovered_hook(|| Some(FILE.to_owned()));
+    let mut rt = runtime();
+    crash(&mut rt, "first");
+    crate::tests::tap(&mut rt, "crash-screen-retry");
+    rt.frame(0.016);
+    crash(&mut rt, "second");
+    rt.frame(0.016);
+    let sources: Vec<_> = rt.state.client_reports.sent.iter().filter_map(|r| r.body.as_ref()).map(|body| body["source"].clone()).collect();
+    assert_eq!(sources, ["rune.recovered-panic"]);
 }

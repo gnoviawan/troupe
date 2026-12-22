@@ -117,6 +117,7 @@ mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
 mod chat_view;
+mod client_reports;
 mod client_switch;
 #[cfg(test)]
 mod client_switch_tests;
@@ -762,6 +763,8 @@ pub struct State {
     pub device_trust: device_trust::DeviceTrustUi,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
+    /// Crashes the host has not taken yet.
+    pub(crate) client_reports: client_reports::ClientReports,
     /// Settings → About: the web client's server settings and the log copy.
     pub about: settings_server::AboutUi,
     /// The web client's setup wizard, token screen and first-run onboarding.
@@ -914,6 +917,7 @@ impl Default for State {
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),
+            client_reports: client_reports::ClientReports::default(),
             about: settings_server::AboutUi::default(),
             first_run: first_run::FirstRun::default(),
             ssh: ssh::SshUi::default(),
@@ -1266,6 +1270,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_troupe_mcp = state.troupe_mcp_tick(now);
     let (privacy_changed, next_privacy) = state.privacy_tick(now);
     changed |= privacy_changed;
+    let next_client_report = state.client_reports_tick(now);
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
@@ -1353,6 +1358,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_catalog,
         next_troupe_mcp,
         next_privacy,
+        next_client_report,
         next_troupe_connect,
         next_remote_access,
         next_add_computer,

@@ -1,0 +1,284 @@
+//! What this client tells its host about itself: a crash (`POST /log/frontend-error`, as React's
+//! `log-api.ts` reports an error) and how long opened chats took to show (React's
+//! `chat-open-timing.ts`). The host decides whether any of it leaves the computer. On the web the
+//! page reports the crash itself (`errorReporter` in `index.html`), because the app is gone.
+
+use std::cell::{Cell, RefCell};
+
+use client::http::{HttpError, HttpRequest, Method};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::State;
+use crate::bug_report::CRASH_KEY;
+use crate::host::Fetch;
+use crate::ids::now_ms;
+
+const CLIENT: &str = if cfg!(target_arch = "wasm32") { "rune-web" } else { "rune-desktop" };
+
+/// Quick opens in a row travel in one request (`REPORT_AFTER_MS`).
+pub(crate) const REPORT_AFTER_SECS: f64 = 30.0;
+/// Longer than any open that worked: the chat failed first, or the computer slept
+/// (`MAX_LATENCY_MS`).
+const MAX_LATENCY_MS: f64 = 60_000.0;
+
+pub(crate) const UNSENT_CRASHES_KEY: &str = "troupe.unsentCrashes";
+pub(crate) const RETRY_SECS: f64 = 60.0;
+const MAX_UNSENT: usize = 5;
+/// The host drops an older one.
+const MAX_CRASH_AGE_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+/// Room for far more frames than the host keeps.
+const MAX_STACK_BYTES: usize = 24 * 1024;
+const MAX_MESSAGE_BYTES: usize = 2 * 1024;
+
+/// What a report was, for its answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientReport {
+    ChatsOpened,
+    /// By its report id.
+    Crash(String),
+}
+
+/// The opens of one computer's chats.
+#[derive(Debug, Default)]
+pub struct ChatOpens {
+    /// The chat the user asked for last, and when.
+    asked: RefCell<Option<(String, f64)>>,
+    latencies: RefCell<Vec<f64>>,
+    report_at: Cell<Option<f64>>,
+}
+
+impl ChatOpens {
+    fn ask(&self, session_id: &str, now_ms: f64) {
+        *self.asked.borrow_mut() = Some((session_id.to_owned(), now_ms));
+    }
+
+    /// The view build drew the chat's messages. Called for every build, so the usual case is one
+    /// comparison.
+    pub(crate) fn shown(&self, session_id: &str) {
+        let asked = self.asked.borrow_mut().take_if(|asked| asked.0 == session_id);
+        if let Some((_, at)) = asked {
+            let latency = now_ms() - at;
+            if latency <= MAX_LATENCY_MS {
+                self.latencies.borrow_mut().push(latency.max(0.0).round());
+            }
+        }
+    }
+}
+
+/// A crash waiting for its host to take it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Crash {
+    id: String,
+    /// The computer the app showed when the crash was read: the choice to send is that host's.
+    host: String,
+    at_ms: f64,
+    recovered: bool,
+    message: String,
+    location: Option<String>,
+    stack: String,
+}
+
+impl Crash {
+    /// Reads the desktop's crash file (`logs::crash_text`).
+    fn parse(text: &str, host: &str, recovered: bool) -> Option<Self> {
+        let (head, rest) = text.split_once("\n\nMessage:\n")?;
+        let time = head.lines().find_map(|line| line.strip_prefix("Time: "))?;
+        let at_ms = crate::git_history::parse_iso(time)?;
+        let (message, stack) = rest.split_once("\n\nBacktrace:\n").unwrap_or((rest, ""));
+        let panicked = message.strip_prefix("panicked at ").and_then(|at| at.split_once(":\n"));
+        let (location, message) = panicked.map_or((None, message), |(location, message)| (Some(location.to_owned()), message));
+        Some(Self {
+            id: crate::ids::uuid(),
+            host: host.to_owned(),
+            at_ms,
+            recovered,
+            message: head_of(message, MAX_MESSAGE_BYTES).to_owned(),
+            location,
+            stack: head_of(stack, MAX_STACK_BYTES).to_owned(),
+        })
+    }
+
+    fn request(&self, now_ms: f64) -> HttpRequest {
+        HttpRequest {
+            method: Method::Post,
+            path: "/log/frontend-error".into(),
+            body: Some(json!({
+                "level": "error",
+                "client": CLIENT,
+                "source": if self.recovered { "rune.recovered-panic" } else { "rune.panic" },
+                "message": self.message,
+                "location": self.location,
+                "stack": self.stack,
+                "reportId": self.id,
+                "ageMs": (now_ms - self.at_ms).max(0.0),
+            })),
+            command_id: None,
+        }
+    }
+}
+
+fn head_of(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// The crashes no host has answered for yet. They outlive the app in the device's store.
+#[derive(Debug, Default)]
+pub struct ClientReports {
+    unsent: Option<Vec<Crash>>,
+    next_try: f64,
+    #[cfg(test)]
+    pub sent: Vec<HttpRequest>,
+}
+
+/// Whether the same request can end differently later. The host's own refusal is final.
+fn may_be_taken_later(error: &HttpError) -> bool {
+    match error {
+        HttpError::Network(_) | HttpError::InProgress => true,
+        HttpError::Refused { status, code, .. } => {
+            *status == 401 || *status >= 500 || code == "RATE_LIMITED" || code == crate::host_plaintext::E2EE_ONLY_CODE
+        }
+    }
+}
+
+impl State {
+    /// The user opens a chat from a list, a link or a notification. One that is on screen has
+    /// nothing to open.
+    pub(crate) fn chat_open_asked(&mut self, session_id: &str) {
+        let chat = &self.session.chat;
+        if chat.drawn.borrow().iter().any(|drawn| drawn == session_id) {
+            return;
+        }
+        chat.opens.ask(session_id, now_ms());
+        if chat.opens.report_at.get().is_none() {
+            chat.opens.report_at.set(Some(self.now + REPORT_AFTER_SECS));
+        }
+    }
+
+    fn send_report(&mut self, request: HttpRequest, report: ClientReport) {
+        #[cfg(test)]
+        self.client_reports.sent.push(request.clone());
+        if let Some(host) = &mut self.session.host {
+            host.request(request, Fetch::ClientReport(report));
+        }
+    }
+
+    fn unsent_crashes(&mut self) -> &mut Vec<Crash> {
+        let store = &self.push.store;
+        self.client_reports.unsent.get_or_insert_with(|| {
+            let kept = store.get_item(UNSENT_CRASHES_KEY);
+            kept.and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+        })
+    }
+
+    fn keep_crashes(&mut self) {
+        let unsent = self.unsent_crashes();
+        let kept = if unsent.is_empty() { None } else { serde_json::to_string(unsent).ok() };
+        let written = match kept {
+            Some(kept) => self.push.store.set_item(UNSENT_CRASHES_KEY, &kept),
+            None => self.push.store.remove_item(UNSENT_CRASHES_KEY),
+        };
+        if let Err(e) = written {
+            log::warn!("[client-reports] could not keep the unsent crashes on this device: {e}");
+        }
+    }
+
+    /// Takes the text of a crash file for the host the window shows. `recovered`: the crash
+    /// screen caught the panic and the window kept running.
+    pub(crate) fn report_crash_file(&mut self, text: &str, recovered: bool) {
+        let Some(crash) = Crash::parse(text, &self.host_switcher.active_host_id, recovered) else {
+            log::warn!("[client-reports] the crash file is not in the expected form; not reported");
+            return;
+        };
+        let unsent = self.unsent_crashes();
+        unsent.push(crash);
+        let over = unsent.len().saturating_sub(MAX_UNSENT);
+        unsent.drain(..over);
+        self.client_reports.next_try = 0.0;
+        self.keep_crashes();
+    }
+
+    fn send_next_crash(&mut self, now: f64) -> Option<f64> {
+        let no_host = self.session.host.is_none() && !cfg!(test);
+        // The prompt says what happened before anything goes out.
+        if self.unsent_crashes().is_empty() || no_host || self.overlays.is_open(CRASH_KEY) {
+            return None;
+        }
+        if now < self.client_reports.next_try {
+            return Some(self.client_reports.next_try);
+        }
+        let now_ms = now_ms();
+        let unsent = self.unsent_crashes();
+        let before = unsent.len();
+        unsent.retain(|crash| now_ms - crash.at_ms <= MAX_CRASH_AGE_MS);
+        if unsent.len() < before {
+            self.keep_crashes();
+        }
+        let host = self.host_switcher.active_host_id.clone();
+        let crash = self.unsent_crashes().iter().find(|crash| crash.host == host)?;
+        let (request, id) = (crash.request(now_ms), crash.id.clone());
+        self.client_reports.next_try = now + RETRY_SECS;
+        self.send_report(request, ClientReport::Crash(id));
+        Some(self.client_reports.next_try)
+    }
+
+    fn send_chat_opens(&mut self, now: f64) -> Option<f64> {
+        let opens = &self.session.chat.opens;
+        let at = opens.report_at.get()?;
+        if now < at {
+            return Some(at);
+        }
+        opens.report_at.set(None);
+        let latencies = opens.latencies.take();
+        if !latencies.is_empty() {
+            let request = HttpRequest {
+                method: Method::Post,
+                path: format!("{}/chats-opened", model::privacy::ROUTE),
+                body: Some(json!({ "client": CLIENT, "latencies_ms": latencies })),
+                command_id: None,
+            };
+            self.send_report(request, ClientReport::ChatsOpened);
+        }
+        None
+    }
+
+    pub(crate) fn client_reports_tick(&mut self, now: f64) -> Option<f64> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(host) = &self.session.host {
+            host.publish_report_target();
+        }
+        let crash = self.send_next_crash(now);
+        let opens = self.send_chat_opens(now);
+        [crash, opens].into_iter().flatten().reduce(f64::min)
+    }
+
+    pub(crate) fn client_reported(&mut self, report: ClientReport, result: Result<Value, HttpError>) {
+        match report {
+            ClientReport::ChatsOpened => {
+                if let Err(e) = result {
+                    log::warn!("[client-reports] chat open times not reported: {}", crate::settings_policy::failure_of(e).code);
+                }
+            }
+            ClientReport::Crash(id) => {
+                if let Err(e) = result {
+                    let again = may_be_taken_later(&e);
+                    log::info!("[client-reports] crash not taken: {}; {}", crate::settings_policy::failure_of(e).code, if again { "it goes again" } else { "dropped" });
+                    if again {
+                        return;
+                    }
+                }
+                self.unsent_crashes().retain(|crash| crash.id != id);
+                self.keep_crashes();
+                self.client_reports.next_try = 0.0;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "client_reports_tests.rs"]
+mod tests;
