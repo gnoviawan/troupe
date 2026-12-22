@@ -73,6 +73,7 @@ jobs:
         if: steps.key.outputs.run == 'true'
         env:
           VERSION: ${{ inputs.version }}
+          TOO_LARGE: ${{ github.event_name == 'pull_request' && 'error' || 'warning' }}
           HOG_DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           HOG_NO_TELEMETRY: '1'
           HOG_HOST: https://eu.posthog.com
@@ -95,11 +96,17 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
           jq -r '
-            (.symbolSets[] | select(.size > 100 * 1024 * 1024)
-              | "\(.path) is over the 100 MB PostHog accepts, so its frames stay unreadable"),
             (.skipped[] | select(.intended | not) | "\(.path) was skipped: \(.reason)"),
             .warnings[]
             | "::warning::" + gsub("\n"; " ")' "$report"
+
+          # An oversized file stops a pull request, and only warns on a release.
+          too_large="$(jq -r '.symbolSets[] | select(.size > 100 * 1024 * 1024)
+            | "\(.path) packs to \(.size / 1e6 | round) MB. PostHog accepts 100, so its frames stay unreadable."' "$report")"
+          if [[ -n "$too_large" ]]; then
+            sed "s/^/::$TOO_LARGE::/" <<< "$too_large"
+            if [[ "$TOO_LARGE" == error ]]; then exit 1; fi
+          fi
 
           missing="$(jq -r '["js", "elf", "dsym"] - [.symbolSets[].kind] | join(", ")' "$report")"
           if [[ -n "$missing" ]]; then

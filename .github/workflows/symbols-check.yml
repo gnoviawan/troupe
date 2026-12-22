@@ -26,7 +26,6 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     env:
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
       TERMUL_ALLOW_MISSING_CANVAS_BUNDLE: '1'
     steps:
       - name: Checkout
@@ -51,6 +50,9 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+
+      - name: Keep line tables for the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -89,6 +91,23 @@ jobs:
           test "$(build_id "$binary")" = "$(build_id "$debug")"
           "$binary" openapi > /dev/null
 
+      - name: Resolve a frame of our own code
+        run: |
+          debug=symbols/native/troupe-server-x64.debug
+          nm -C "$debug" > "$RUNNER_TEMP/names"
+          for function in \
+            termul_manager_lib::telemetry::crash::install_panic_hook \
+            troupe_update::swap::atomic_swap; do
+            address="$(awk -v name="$function" '$3 == name {print $1}' "$RUNNER_TEMP/names")"
+            frame="$(addr2line -Cfe "$debug" "0x$address")"
+            echo "$frame"
+            location="${frame##*$'\n'}"
+            file="${location%%:*}"
+            line="${location#*:}"
+            test "${frame%%$'\n'*}" = "$function"
+            sed -n "${line%% *}p" "$file" | grep -F "fn ${function##*::}("
+          done
+
       - name: Keep the debug symbols
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
@@ -102,6 +121,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
@@ -112,10 +136,8 @@ jobs:
           cargo new --vcs none symbols-fixture
           cd symbols-fixture
           cargo build --release --target-dir plain
-          CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
-          CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
-          CARGO_PROFILE_RELEASE_STRIP=debuginfo \
-            cargo build --release --target-dir split
+          node ../scripts/telemetry/collect-symbols.mjs profile Cargo.lock >> "$CARGO_HOME/config.toml"
+          cargo build --release --target-dir split
           mkdir -p ../symbols/native
           cp -RL split/release/symbols-fixture.dSYM ../symbols/native/macos-fixture.dSYM
 
@@ -130,6 +152,7 @@ jobs:
           uuid() { dwarfdump --uuid "$1" | awk '{print $2}'; }
           test -n "$(uuid "$binary")"
           test "$(uuid "$binary")" = "$(uuid symbols/native/macos-fixture.dSYM)"
+          dwarfdump --debug-line symbols/native/macos-fixture.dSYM | grep -F main.rs
 
       - name: Keep the dSYM
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0

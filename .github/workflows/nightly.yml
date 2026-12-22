@@ -316,6 +316,9 @@ jobs:
     # 2026-12-18. A wedged runner otherwise sits for the 6-hour default until
     # GitHub drops it (#1617).
     timeout-minutes: 150
+    env:
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ needs.prepare.outputs.publish == 'true' && secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -413,13 +416,7 @@ jobs:
       # so Windows keeps the default profile.
       - name: Keep line tables for the debug symbols
         if: matrix.platform != 'windows-x64'
-        shell: bash
-        run: |
-          echo 'CARGO_PROFILE_RELEASE_DEBUG=line-tables-only' >> "$GITHUB_ENV"
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            echo 'CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed' >> "$GITHUB_ENV"
-            echo 'CARGO_PROFILE_RELEASE_STRIP=debuginfo' >> "$GITHUB_ENV"
-          fi
+        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
 
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -672,8 +669,8 @@ jobs:
       cancel-in-progress: true
     runs-on: ${{ matrix.runner }}
     env:
-      # Split off before signing, as in the build job.
-      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ needs.prepare.outputs.publish == 'true' && secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -742,6 +739,10 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           targets: ${{ matrix.rust_target }}
+
+      # Split off before signing, as in the build job.
+      - name: Keep line tables for the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
 
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
