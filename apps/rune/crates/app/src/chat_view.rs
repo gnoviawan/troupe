@@ -268,6 +268,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         }
     }
     let phone = place == ui::composer::view::Place::Phone;
+    s.session.chat.motion.observe_phone(phone);
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
     let start = crate::chat_start::shown(s, t, session_id);
@@ -336,7 +337,6 @@ pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
 fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let entries = s.session.chat.acp.plans.get(session_id).filter(|e| !e.is_empty())?;
     let reader = &s.session.chat.reader;
-    s.session.chat.motion.observe_phone(phone);
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
     let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
