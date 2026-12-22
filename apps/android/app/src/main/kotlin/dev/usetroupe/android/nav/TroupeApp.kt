@@ -251,6 +251,8 @@ fun TroupeApp(
                         if (!shareMedia(context, nav.item)) Toast.makeText(context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
                     }
                     ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
+                    // The switched chat's new session replaces it on screen, so Back skips the old one.
+                    is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.openChat(it, nav.chatId) }
                 }
             }
         }

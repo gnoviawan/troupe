@@ -12,14 +12,21 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchChain
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
@@ -71,6 +78,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -112,6 +120,9 @@ sealed interface ChatNav {
 
     /** The lightbox's Share: the reply's media file to the system share sheet. */
     data class ShareMedia(val item: ReplyMediaItem) : ChatNav
+
+    /** The chat on screen switched agents and continues as [chatId]: that chat takes its place. */
+    data class Continue(val chatId: String) : ChatNav
 
     /** "Open in Git" on the Work sheet's Changes tab: the Files tab and its git changes. */
     data object OpenGit : ChatNav
@@ -175,6 +186,7 @@ private data class ChatInputs(
     val prompt: PromptState,
     val controls: SessionControls,
     val entries: List<ComposerAgentEntry>,
+    val switch: SwitchState = SwitchState.Idle,
 )
 
 /** One update's inputs with the work projection of its model, computed once for the transcript and the work chrome. */
@@ -225,6 +237,12 @@ class ChatViewModel(
     private var openJob: Job? = null
     private val followed = HashSet<String>()
 
+    /** The composer draft of each switch send in flight, by chat: a refusal puts it back. */
+    private val switchDrafts = HashMap<String, ComposerDraft>()
+
+    /** A notice for a chat a switch moves to (title, message), shown when that chat opens. */
+    private val carried = HashMap<String, Pair<String, String>>()
+
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
 
@@ -240,6 +258,7 @@ class ChatViewModel(
                 combine(chat, ws.projects, model, ws.prompt(sid), ws.controls(sid)) { c, p, m, pr, ctl ->
                     ChatInputs(ws, c, p, m, pr, ctl, emptyList())
                 }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
+                    .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -431,6 +450,9 @@ class ChatViewModel(
                 .distinctUntilChanged()
                 .collect { newer -> if (newer != null) follow(SessionId(newer)) }
         }
+        viewModelScope.launch {
+            sessions.workspace.flatMapLatest { it?.switchOutcomes ?: emptyFlow() }.collect(::onSwitchOutcome)
+        }
     }
 
     /**
@@ -450,7 +472,7 @@ class ChatViewModel(
         val previous = chatId.value
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
-        local.value = ComposerLocal()
+        local.value = id?.let { carried.remove(it) }?.let { (title, message) -> ComposerLocal(localError = message, localErrorTitle = title) } ?: ComposerLocal()
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
         modelSource.value = null
@@ -688,6 +710,7 @@ class ChatViewModel(
     }
 
     private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent) {
+        if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
         val agent = ws.agentFor(id) ?: return
         when (event) {
             is ModelPickerEvent.SelectModel -> viewModelScope.launch { ws.setModel(id, agent, event.modelId) }
@@ -705,13 +728,80 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * A tap on an agent tile in the open chat's sheet. Another Ready agent arms a switch for the next
+     * send and closes the sheet; the chat's own agent cancels an armed switch. A block other than a
+     * running turn refuses with the PWA's reason (`armAgentSwitch`); a running turn blocks the send
+     * instead, because it is the one block that clears on its own.
+     */
+    fun onPickAgent(agentId: String) {
+        val ws = sessions.workspace.value ?: return
+        val id = chatId.value?.let(::SessionId) ?: return
+        val picker = composer.value.picker
+        if (agentId == picker.agentId) return ws.cancelSwitch(id)
+        val agent = picker.agents.firstOrNull { it.id == agentId && it.group == AgentGroup.Ready } ?: return
+        if (ws.switchState(id).value is SwitchState.Running) return
+        val block = ws.armSwitch(id, SwitchTarget(agent.id, agent.name), gateInputs(ws, id))
+        local.update { l ->
+            l.copy(pickerOpen = false, pickerPath = emptyList(), viewingAgentId = null)
+                .let { if (block == null) it else it.copy(localError = switchRefusal(block), localErrorTitle = SWITCH_REFUSED) }
+        }
+    }
+
+    /** What the switch gate reads, from the chat as it is now (`switchBlockedReason`'s inputs). */
+    private fun gateInputs(ws: HostWorkspace, id: SessionId): SwitchGateInputs {
+        val model = transcriptModel()
+        val prompt = ws.prompt(id).value
+        val chat = ws.chats.value.firstOrNull { it.id == id }
+        val live = ws.agentFor(id)
+        val subagents = model?.let { m -> WorkMapping.subagents(m, projections.of(m)?.calls.orEmpty(), live != null, canControl = false, nowMs = clock()) }
+        val commands = WorkMapping.backgroundCommandsFor(live, ws.backgroundCommands(id), model?.backgroundCommands)?.commands
+        return SwitchGateInputs(
+            turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
+            restoring = model == null || model.fromCache || opening.value != ChatMapping.Opening.Open,
+            queued = prompt.queued.isNotEmpty(),
+            permission = model?.pendingPermissions?.isNotEmpty() == true,
+            question = model?.pendingQuestions?.isNotEmpty() == true,
+            backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
+            backgroundCommands = commands?.any { it.state == BackgroundCommandState.Running } == true,
+        )
+    }
+
+    /** A switch send or cancel came back. Only the chat on screen shows it, except a notice for the chat it moved to. */
+    private fun onSwitchOutcome(outcome: SwitchOutcome) {
+        val restore = switchDrafts.remove(outcome.chatId.value)
+        val onScreen = outcome.chatId.value == chatId.value
+        val refusal = when (outcome) {
+            is SwitchOutcome.Switched -> {
+                if (outcome.handoffError != null) carried[outcome.to.value] = SEND_FAILED to "$HANDOFF_FAILED ${outcome.handoffError}"
+                if (!outcome.markerSaved) carried[outcome.to.value] = SWITCH_SAVED_TITLE to MARKER_NOT_SAVED
+                if (onScreen) _nav.tryEmit(ChatNav.Continue(outcome.to.value))
+                null
+            }
+            is SwitchOutcome.Refused -> switchRefusal(outcome.block)
+            is SwitchOutcome.RolledBack -> "$SWITCH_PREFIX ${outcome.message}"
+            is SwitchOutcome.Interrupted -> "$SWITCH_PREFIX ${outcome.message}"
+            is SwitchOutcome.Cancelled -> null
+        }
+        if (refusal == null || !onScreen) return
+        local.update { it.copy(draft = restore ?: it.draft, localError = refusal, localErrorTitle = SEND_FAILED) }
+    }
+
     /** Sends plain [text] (a retry or "ask to fix"), which comes back into the composer if it does not go out. */
     private fun sendText(ws: HostWorkspace, id: SessionId, text: String) {
         if (text.isNotBlank()) send(ws, id, OutgoingPrompt(text), restore = ComposerDraft(text))
     }
 
-    /** Sends [prompt]; when it does not go out, [restore] comes back into the composer. */
+    /**
+     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. An armed
+     * switch takes the send instead, and a running one ignores it.
+     */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
+        when (ws.switchState(id).value) {
+            SwitchState.Idle -> Unit
+            is SwitchState.Running -> return
+            is SwitchState.Armed, is SwitchState.Failed -> return switchAndSend(ws, id, prompt, restore)
+        }
         local.update { it.copy(draft = ComposerDraft(), editing = false, sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
         viewModelScope.launch {
             val agent = ensureAgent(ws, id)
@@ -726,6 +816,17 @@ class ChatViewModel(
                 else -> local.update { it.copy(sending = false) }
             }
         }
+    }
+
+    /**
+     * Runs the armed switch with [prompt] as the new agent's first message (`slices/prompt.ts`
+     * `sendPrompt` intercepting a send while `switching`). [ensureAgent] is skipped: it would reopen
+     * the old agent for nothing.
+     */
+    private fun switchAndSend(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
+        switchDrafts[id.value] = restore
+        local.update { it.copy(draft = ComposerDraft(), editing = false, localError = null, dismissedError = null) }
+        ws.runSwitch(id, prompt, gateInputs(ws, id))
     }
 
     /** The chat's live agent, reopening the chat first when no agent owns it (W2 `openChat`). */
@@ -816,10 +917,8 @@ class ChatViewModel(
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
-        // An open chat stays on its agent: this client cannot switch it, so the sheet offers no
-        // other provider to pick.
+        val armed = i.switch.armedTarget
         val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
-            .let { it.copy(agents = it.agents.filter { agent -> agent.id == agentKey }) }
             .copy(
                 sheetOpen = l.pickerOpen,
                 path = l.pickerPath,
@@ -827,13 +926,21 @@ class ChatViewModel(
                 providerQuery = l.providerQuery,
                 viewingAgentId = l.viewingAgentId ?: agentKey,
             )
+            .let { p ->
+                if (armed == null) {
+                    p
+                } else {
+                    val target = i.entries.firstOrNull { it.configId == armed.configId }
+                    p.copy(label = "→ ${armed.name}", effortLabel = ARMED_HINT, agentLogo = target?.let(ChatMapping::logo) ?: p.agentLogo)
+                }
+            }
         return ComposerUiState(
             draft = l.draft,
             picker = picker,
             enabled = !viewOnly,
             disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",
             busy = busy,
-            sending = l.sending,
+            sending = l.sending || i.switch is SwitchState.Running,
             queue = ChatMapping.queue(i.prompt),
             permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
@@ -841,7 +948,7 @@ class ChatViewModel(
             },
             notice = notice,
             sheet = l.sheet,
-            agentName = agentName,
+            agentName = armed?.name ?: agentName,
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
             editing = l.editing && !viewOnly,
             assist = ComposerAssist(
@@ -872,6 +979,15 @@ class ChatViewModel(
         const val DISCARD_FAILED = "Couldn't discard the changes"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
         const val PARENT_AGENT = "the parent agent"
+        const val ARMED_HINT = "next message"
+        const val SWITCH_PREFIX = "Could not switch agent:"
+        const val SWITCH_REFUSED = "The agent was not switched."
+        const val SWITCH_SAVED_TITLE = "The switch was not saved."
+        const val HANDOFF_FAILED = "Could not deliver the handoff prompt:"
+        const val MARKER_NOT_SAVED = "Could not save the switch marker. The conversation continues on the new agent, " +
+            "but reopening this chat reconnects to the original agent."
+
+        fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 

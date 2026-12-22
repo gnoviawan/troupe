@@ -1,0 +1,49 @@
+# S2: switch the seeded chat from Fake Longrun to Fake Second on the phone, the way the PWA does.
+# Tapping the second agent's tile arms the switch: the pill reads "→ Fake Second". The next
+# message runs it (spawn, create, record_agent_switch, the handoff send), the new chat takes the
+# old one's place, and its first turn sits under the handoff divider. Home keeps one row for the
+# conversation. The seeded chat holds [REPLY:n] turns only: the summary quotes earlier prompts and
+# the fake acts on a marker anywhere in the text.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/open-agent-sheet.yaml
+    env:
+      AGENT: Fake Longrun
+      TILE: Fake Second
+- takeScreenshot: switch-agent-sheet
+- tapOn: "Fake Second"
+- extendedWaitUntil:
+    visible: "→ Fake Second"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: switch-agent-armed
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:40] S2 after switch"
+# The second agent answers the handoff. Its reply quotes the prompt it got, which the transcript
+# draws as markdown paragraphs: the handoff header, the preamble naming the first agent, the
+# summary, a rule, then the draft. So the header and the preamble each get their own node.
+- extendedWaitUntil:
+    visible: "Replied to: # Conversation handoff"
+    timeout: 60000
+- assertVisible: "You are taking over a conversation previously handled by Fake Longrun\\. .*"
+- assertVisible: "\\[REPLY:40\\] S2 after switch"
+- assertNotVisible: "→ Fake Second"
+- takeScreenshot: switch-agent-chat
+# The divider names both agents, above the new turn.
+- scrollUntilVisible:
+    element: "Handoff: Fake Longrun to Fake Second"
+    direction: UP
+    timeout: 20000
+- takeScreenshot: switch-agent-divider
+# One row: the new chat stands for the whole conversation, and Back skips the old chat.
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*S2 after switch, .*"
+    timeout: 30000
+- assertNotVisible: "(?s).*Seeded chat from the fixture, .*"
+- takeScreenshot: switch-agent-home

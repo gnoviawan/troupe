@@ -1,5 +1,11 @@
 package dev.usetroupe.android.session
 
+import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.domain.SwitchBlock
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -37,6 +43,7 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -85,8 +92,25 @@ interface HostWorkspace {
     /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
     fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
 
-    /** [blocks] carry the composer's attachments, mentions and skills when the prompt has any. */
+    /**
+     * [blocks] carry the composer's attachments, mentions and skills when the prompt has any. A chat
+     * that still owes the handoff of an agent switch sends it in front of the draft.
+     */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult
+
+    /** [chatId]'s agent switch (`AgentSwitches`); the flow is stable per chat. */
+    fun switchState(chatId: SessionId): StateFlow<SwitchState>
+
+    /** What each switch send or cancel came to. */
+    val switchOutcomes: SharedFlow<SwitchOutcome>
+
+    /** Points [chatId]'s next send at [target]; a returned block left it unarmed. */
+    fun armSwitch(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock?
+
+    fun cancelSwitch(chatId: SessionId)
+
+    /** Runs [chatId]'s armed switch with [draft] as the new agent's first message. */
+    fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs)
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
 
@@ -187,7 +211,18 @@ class DomainWorkspace(
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult =
-        domain.actions.submit(chatId, agentId, text, blocks)
+        domain.switches.submit(chatId, agentId, text, blocks)
+
+    override fun switchState(chatId: SessionId): StateFlow<SwitchState> = domain.switches.state(chatId)
+
+    override val switchOutcomes: SharedFlow<SwitchOutcome> get() = domain.switches.outcomes
+
+    override fun armSwitch(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? =
+        domain.switches.arm(chatId, target, gate)
+
+    override fun cancelSwitch(chatId: SessionId) = domain.switches.cancel(chatId)
+
+    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs) = domain.switches.send(chatId, draft, gate)
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
 

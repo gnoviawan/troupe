@@ -2,7 +2,14 @@ package dev.usetroupe.android.fakes
 
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
+import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.SwitchBlock
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.switchGate
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.PromptBlocks
@@ -58,6 +65,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonElement
@@ -128,6 +136,15 @@ object Fixtures {
         configId = "acp-registry:claude-acp",
         name = "Claude Code",
         config = StoredAgentConfig(id = "acp-registry:claude-acp", name = "Claude Code", command = "npx"),
+        status = AgentStatus.Ready,
+    )
+
+    /** A second Ready agent, for switching a chat. */
+    val gemini = ComposerAgentEntry(
+        id = "gemini-cli",
+        configId = "acp-registry:gemini-cli",
+        name = "Gemini CLI",
+        config = StoredAgentConfig(id = "acp-registry:gemini-cli", name = "Gemini CLI", command = "npx"),
         status = AgentStatus.Ready,
     )
 
@@ -500,6 +517,53 @@ class FakeWorkspace(
         submittedBlocks += blocks
         return SubmitResult.Sent(TurnId("t-${submitted.size}"))
     }
+
+    private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()
+    override val switchOutcomes = MutableSharedFlow<SwitchOutcome>(extraBufferCapacity = 8)
+
+    /** Each switch send that reached the gate, as (chat id, draft). */
+    val switchSends = mutableListOf<Pair<String, OutgoingPrompt>>()
+
+    /** What a switch send with the gate open comes to; the default continues the chat as `c-switched`. */
+    var switchResult: (SessionId) -> SwitchOutcome = { SwitchOutcome.Switched(it, SessionId("c-switched"), markerSaved = true, handoffError = null) }
+
+    fun switchFlow(chatId: String): MutableStateFlow<SwitchState> = switchFlows.getOrPut(chatId) { MutableStateFlow(SwitchState.Idle) }
+
+    override fun switchState(chatId: SessionId): StateFlow<SwitchState> = switchFlow(chatId.value)
+
+    override fun armSwitch(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? {
+        val block = gateOf(chatId, target, gate)?.takeUnless { it == SwitchBlock.TurnRunning }
+        switchFlow(chatId.value).value = if (block == null) SwitchState.Armed(target) else SwitchState.Idle
+        return block
+    }
+
+    override fun cancelSwitch(chatId: SessionId) {
+        val flow = switchFlow(chatId.value)
+        if (flow.value !is SwitchState.Armed) return
+        flow.value = SwitchState.Idle
+        switchOutcomes.tryEmit(SwitchOutcome.Cancelled(chatId))
+    }
+
+    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs) {
+        val flow = switchFlow(chatId.value)
+        val target = flow.value.armedTarget ?: return
+        switchSends += chatId.value to draft
+        val block = gateOf(chatId, target, gate)
+        if (block != null) {
+            if (block != SwitchBlock.TurnRunning) flow.value = SwitchState.Idle
+            switchOutcomes.tryEmit(SwitchOutcome.Refused(chatId, block))
+            return
+        }
+        flow.value = SwitchState.Idle
+        switchOutcomes.tryEmit(switchResult(chatId))
+    }
+
+    private fun gateOf(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? = switchGate(
+        gate,
+        chats.value.firstOrNull { it.id == chatId }?.agentConfigId,
+        target,
+        agentEntries.value.firstOrNull { it.configId == target.configId },
+    )
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) {
         val flow = prompts[chatId.value] ?: return
