@@ -74,6 +74,19 @@ fn draws_every_primitive() {
     assert!(missing.is_empty(), "the kitchen sink draws no {missing:?}: add a cell for each");
 }
 
+/// The agents tray's cells draw the same nested runs on the desktop and on the phone.
+#[test]
+fn draws_the_nested_agents_tray_and_its_sheet() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let left = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[0]);
+    let steps = |of: &dyn Fn(&str) -> String| ["audit", "parity", "diff", "fonts"].map(|run| left(&of(run)).unwrap_or_else(|| panic!("no {run}")));
+    let words = steps(&|run| format!("subagent-termul-subagent:{run}-detail"));
+    assert!(words.windows(2).all(|w| w[1] > w[0]), "each level steps in on the desktop: {words:?}");
+    let words = steps(&|run| format!("agents-sheet-termul-subagent:{run}-detail"));
+    assert!(words.windows(2).all(|w| w[1] > w[0]), "and on the phone: {words:?}");
+}
+
 #[test]
 fn builds_in_both_appearances() {
     for light in [false, true] {

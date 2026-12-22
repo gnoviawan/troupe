@@ -1,7 +1,7 @@
 //! The working copy under a composer's card: a running chat's read-only label, the
 //! launcher's context strip in the desktop foot row (`LauncherContextStrip`: the Workspace
 //! pick of Current checkout, Existing worktree or New worktree, then the branch, the worktree
-//! or the base branch), and the phone launcher's strip under the card.
+//! or the base branch), and the phone launcher's, split between the ends of its row.
 
 use std::rc::Rc;
 
@@ -10,7 +10,8 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Menu, MenuItem, Placement};
-use crate::type_::{TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
+use crate::pointer::TOUCH_TARGET;
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 /// The Workspace pick (`LaunchIsolationMode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -113,12 +114,10 @@ pub enum Foot {
     Quick,
 }
 
-/// `ROW_TRIGGER_CLASS`: a 24 px ghost select trigger (12 px icon, medium label, chevron).
+/// A ghost select trigger: icon, label, chevron. On the phone, where the row has little width, the
+/// icon goes and a finger gets 44 points.
 fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(String, bool)>, aria: &str, phone: bool) -> El {
     let c = &t.colors;
-    // `ROW_TRIGGER_CLASS` on the desktop (12/16, medium); `PHONE_CONTEXT_ROW_CLASS` on the
-    // phone: 40 px with `text-sm` (15/24 under React's phone text floor) and regular weight.
-    let (h, font, glyph) = if phone { (40.0, TEXT_TOUCH, 16.0) } else { (24.0, TEXT_XS_MEDIUM, 12.0) };
     let mut words = String::new();
     let mut spans = Vec::new();
     for (part, muted) in label {
@@ -128,42 +127,41 @@ fn trigger(t: &Tokens, key: String, lead: &'static rune::Icon, label: Vec<(Strin
             spans.push(rune::Span::new(start, words.len()).color(c.muted_foreground).weight(400.0));
         }
     }
-    row()
+    let label = text(words)
+        .font(if phone { TEXT_TOUCH } else { TEXT_XS })
+        .color(if phone { c.muted_foreground } else { c.secondary_foreground })
+        .spans(spans)
+        .single_line()
+        .truncate()
+        .min_w(0.0);
+    let trigger = row()
         .key(key)
         .role("button")
         .label(aria.to_owned())
         .focusable(true)
-        .h(h)
-        .px(8.0)
-        .gap(6.0)
         .items_center()
         .min_w(0.0)
-        .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
-        .child(icon(lead, glyph).color(c.secondary_foreground))
-        .child(
-            text(words)
-                .font(font)
-                .color(c.secondary_foreground)
-                .spans(spans)
-                .single_line()
-                .truncate()
-                .min_w(0.0),
-        )
-        .child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground))
+        .radius(8.0)
+        .hover(c.foreground.alpha(0.06));
+    let trigger = if phone {
+        trigger.h(TOUCH_TARGET).my(-4.0).px(4.0).gap(4.0).child(label)
+    } else {
+        trigger.h(28.0).px(6.0).gap(6.0).child(icon(lead, 14.0).color(c.secondary_foreground)).child(label)
+    };
+    trigger.child(super::controls::chevron(c.muted_foreground))
 }
 
 fn read_only(t: &Tokens, key: String, lead: &'static rune::Icon, label: &str, phone: bool) -> El {
     let c = &t.colors;
-    let (h, font, glyph) = if phone { (40.0, TEXT_TOUCH, 16.0) } else { (24.0, TEXT_XS, 12.0) };
+    let (gap, font) = if phone { (4.0, TEXT_TOUCH) } else { (6.0, TEXT_XS) };
     row()
         .key(key)
-        .h(h)
-        .px(8.0)
-        .gap(6.0)
+        .h(28.0)
+        .px(if phone { 4.0 } else { 6.0 })
+        .gap(gap)
         .items_center()
         .min_w(0.0)
-        .child(icon(lead, glyph).color(c.muted_foreground))
+        .child(icon(lead, 14.0).color(c.muted_foreground))
         .child(text(label.to_owned()).font(font).color(c.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
@@ -172,8 +170,8 @@ fn named(name: &str) -> &'static rune::Icon {
 }
 
 /// The strip's items: optional Troupe Connect Computer + GitHub Repository pickers, then
-/// (for a git project) the Workspace select and branch/worktree/base-branch select.
-fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, layer: &mut Vec<El>, phone: bool) -> Vec<El> {
+/// (for a git project) the Workspace select; and what it leads to, the branch, worktree or base.
+fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, layer: &mut Vec<El>, phone: bool) -> (Vec<El>, Vec<El>) {
     let toggle = |menu: StripMenu| {
         let on = on.clone();
         let next = if w.open == Some(menu) { None } else { Some(menu) };
@@ -300,7 +298,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
     }
 
     if !w.is_git_repo {
-        return out;
+        return (out, Vec::new());
     }
 
     let (lead, label) = match w.mode {
@@ -329,9 +327,10 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         .on_close(close.clone())
         .build(t, layer, mode_trigger);
     out.push(mode_menu);
+    let mut place = Vec::new();
     match w.mode {
         Mode::Current => {
-            out.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.unwrap_or("Detached HEAD"), phone));
+            place.push(read_only(t, format!("{key}-branch"), &i::GIT_BRANCH, branch.unwrap_or("Detached HEAD"), phone));
         }
         Mode::Existing => {
             let label = w
@@ -349,7 +348,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
                 }
                 menu = menu.item(item);
             }
-            out.push(menu.open(w.open == Some(StripMenu::Worktree)).on_close(close.clone()).build(t, layer, shown));
+            place.push(menu.open(w.open == Some(StripMenu::Worktree)).on_close(close.clone()).build(t, layer, shown));
         }
         Mode::New => {
             let label = match &w.base {
@@ -361,9 +360,9 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
             for (value, label) in &w.bases {
                 menu = menu.item(MenuItem::new(label.clone()).checked(w.base.as_ref() == Some(value)).on_select(pick(WorkspaceAct::Base(value.clone()))));
             }
-            out.push(menu.open(w.open == Some(StripMenu::Base)).on_close(close).build(t, layer, shown));
+            place.push(menu.open(w.open == Some(StripMenu::Base)).on_close(close).build(t, layer, shown));
             if w.base.is_none() && w.detached {
-                out.push(
+                place.push(
                     text("Detached HEAD - pick a base")
                         .key(format!("{key}-detached"))
                         .font(TEXT_XS)
@@ -375,11 +374,12 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
             }
         }
     }
-    out
+    (out, place)
 }
 
-/// The desktop foot row's working copy: a chat's read-only label, or the launcher's strip.
-pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> El {
+/// The desktop foot row's working copy: a chat's read-only label, or the launcher's strip. A
+/// `narrow` label leaves the branch to its tooltip.
+pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, narrow: bool, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     match foot {
         Foot::Chat { worktree, branch } => {
@@ -388,6 +388,7 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWo
                 Some(b) => format!("{name} · {b}"),
                 None => name.to_owned(),
             };
+            let words = if narrow { name.to_owned() } else { label.clone() };
             let lead = if worktree.is_some() { named("FolderGit2") } else { &i::FOLDER };
             row()
                 .key("worktree")
@@ -397,33 +398,23 @@ pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWo
                 .items_center()
                 .min_w(0.0)
                 .child(icon(lead, 14.0).color(c.muted_foreground))
-                .child(text(label).font(TEXT_XS).color(c.muted_foreground).truncate())
+                .help(label)
+                .child(text(words).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0))
         }
         Foot::Quick | Foot::Launcher { workspace: None, .. } => row().key("worktree").h(28.0),
-        Foot::Launcher { branch, workspace: Some(w) } => row()
-            .key("worktree")
-            .h(28.0)
-            .gap(2.0)
-            .items_center()
-            .min_w(0.0)
-            .children(strip(t, key, branch.as_deref(), w, on, layer, false)),
+        Foot::Launcher { branch, workspace: Some(w) } => {
+            let (picks, place) = strip(t, key, branch.as_deref(), w, on, layer, false);
+            row().key("worktree").h(28.0).gap(2.0).items_center().min_w(0.0).children(picks).children(place)
+        }
     }
 }
 
-/// The phone launcher's strip (`PHONE_CONTEXT_ROW_CLASS`): the Workspace pick at the start and
-/// its branch, worktree or base at the end, 40 points tall with 14-point text and 16-point
-/// icons. None for a folder that is not a git repo.
-pub(super) fn phone_strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, workspace: Option<&Workspace>, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> Option<El> {
-    let w = workspace?;
-    let items = strip(t, &format!("{key}-strip"), branch, w, on, layer, true);
-    Some(
-        row()
-            .key(format!("{key}-strip"))
-            .w_full()
-            .h(40.0)
-            .px(6.0)
-            .items_center()
-            .justify_between()
-            .children(items),
-    )
+/// The phone launcher's working copy: the pickers for the start of the row, and what they lead to
+/// (the branch, worktree or base) for its end. Both empty for a chat, and for a folder that is not
+/// a git repo.
+pub(super) fn phone_strip<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> (Vec<El>, Vec<El>) {
+    let Foot::Launcher { branch, workspace: Some(w) } = foot else {
+        return (Vec::new(), Vec::new());
+    };
+    strip(t, &format!("{key}-strip"), branch.as_deref(), w, on, layer, true)
 }

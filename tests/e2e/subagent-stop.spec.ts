@@ -125,16 +125,16 @@ test.describe('phone', () => {
     const sheet = page.getByRole('dialog').filter({ has: page.locator('[data-subagent-row]') })
     const stop = sheet.getByRole('button', { name: 'Stop Review the store' })
     // The 36px button carries a 44px touch target: its ::after reaches 4px past
-    // each edge. A point 3px outside every corner must still hit the button.
+    // each edge. A point 3.9px outside every corner must still hit the button.
     const box = await stop.boundingBox()
     if (!box) throw new Error('the row Stop button has no box')
     const reach = await page.evaluate(
       ({ x, y, width, height }) =>
         [
-          [x - 3, y - 3],
-          [x + width + 3, y - 3],
-          [x - 3, y + height + 3],
-          [x + width + 3, y + height + 3]
+          [x - 3.9, y - 3.9],
+          [x + width + 3.9, y - 3.9],
+          [x - 3.9, y + height + 3.9],
+          [x + width + 3.9, y + height + 3.9]
         ].map(
           ([px, py]) => document.elementFromPoint(px, py)?.closest('[data-subagent-stop]') !== null
         ),

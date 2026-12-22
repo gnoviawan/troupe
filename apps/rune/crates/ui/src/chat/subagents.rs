@@ -369,14 +369,15 @@ pub fn usage_parts(tool: &model::acp::types::Object, children: &[&model::acp::ty
 /// `subagentDetail`: the row's one line, what the subagent is doing, and whether it reads
 /// destructive. While running: the newest tool call (else the newest line of text), then its
 /// tool and token counts; a subagent being stopped (`stopping`) drops the progress and keeps the
-/// counts. Settled: the error or the result's first line. It names no child agent or model.
+/// counts. Settled: the error or the result's first line, else what the run used. It names no child agent or model.
 pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&model::acp::types::Object], stopping: bool) -> Option<(String, bool)> {
     let mut parts: Vec<String> = Vec::new();
     let failed = status == Status::Failed;
     match status {
         Status::Running => {
             if !stopping {
-                let progress = match children.last() {
+                // A subagent it started says its own work in its own row.
+                let progress = match children.iter().rev().find(|c| record(c).is_none()) {
                     Some(latest) => {
                         let d = super::tool_call::describe(latest);
                         Some(format!("{} {}", d.verb, d.primary).trim().to_owned())
@@ -394,17 +395,34 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
                 None
             };
             parts.extend(error.or_else(|| result_text(tool).as_deref().and_then(first_line).map(str::to_owned)));
+            if parts.is_empty() {
+                parts.extend(usage_parts(tool, children));
+            }
         }
     }
     parts.retain(|p| !p.is_empty());
     (!parts.is_empty()).then(|| (parts.join(" · "), failed))
 }
 
+/// The dispatch that started this subagent (`parentToolCallId`), for one another subagent runs.
+#[must_use]
+pub fn parent_id(tool: &model::acp::types::Object) -> Option<&str> {
+    tool.get("parentToolCallId").and_then(Value::as_str).filter(|id| !id.is_empty())
+}
+
+/// The subagent that started `tool`, while the chat still holds its dispatch.
+#[must_use]
+pub fn parent_of<'a>(tools: &'a [model::acp::types::Object], tool: &model::acp::types::Object) -> Option<&'a model::acp::types::Object> {
+    let id = parent_id(tool)?;
+    tools.iter().find(|t| t.get("toolCallId").and_then(Value::as_str) == Some(id) && record(t).is_some())
+}
+
 /// True while the subagent is still going and will report to this chat when it ends: a
 /// foreground run, or an orchestrated one (its settle card lands in the chat). A background launch
-/// reports to the agent, not to this chat (`reportsBackToChat`).
+/// reports to the agent, not to this chat (`reportsBackToChat`), and one another subagent started
+/// reports to that subagent.
 pub fn reports_back(tool: &model::acp::types::Object, status: Status) -> bool {
-    status == Status::Running && record(tool).is_some() && (!background(tool) || record_str(tool, &["source"]) == Some("orchestrated"))
+    status == Status::Running && record(tool).is_some() && parent_id(tool).is_none() && (!background(tool) || record_str(tool, &["source"]) == Some("orchestrated"))
 }
 
 /// The non-zero counts, in `COUNT_ORDER` (working, done, failed, stopped).

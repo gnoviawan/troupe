@@ -11,7 +11,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::subagents::{
-    ParentTurn, Status, avatar_frame, background, can_stop, child_calls, duration_ms, elapsed_text, last_message, now_ms, record, record_num,
+    ParentTurn, Status, avatar_frame, background, can_stop, child_calls, duration_ms, elapsed_text, last_message, now_ms, parent_of, record, record_num,
     record_str, result_text, status, status_label, subagent_id, title, tool_id, type_chip, waiting,
 };
 use super::{Ctx, Lenses};
@@ -474,7 +474,7 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
             }
         }
     };
-    let mut place = "Subagent of this chat".to_owned();
+    let mut place = parent_of(ctx.tools(state), p.tool).map_or_else(|| "Subagent of this chat".to_owned(), |parent| format!("Subagent of {}", title(parent)));
     if p.total > 1 {
         place.push_str(&format!(" · {} of {}", p.index + 1, p.total));
     }

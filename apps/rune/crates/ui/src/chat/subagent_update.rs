@@ -1,6 +1,6 @@
 //! `SubagentUpdateEvent`: a host-recorded batch of orchestrated sub-agent updates (a wake
 //! prompt with `_meta["troupe.dev/subagentUpdate"]`) drawn as a timeline event, not a user
-//! bubble. A pill between two rules counts the updates by kind and folds a list of rows: each
+//! bubble. A chip between two rules counts the updates by kind and folds a list of rows: each
 //! sub-agent's avatar, title and status, its branch and diff stat, its excerpt, error, message
 //! or question, and answer buttons while the question is open. "Show prompt" reveals the
 //! durable prompt text. The event carries no message actions. It opens by itself while one of
@@ -12,6 +12,7 @@ use rune::{Color, El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::agents_tray_parts::ring;
 use super::{Lenses, Reader};
 use crate::type_::{MONO_XS_RELAXED, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
@@ -112,7 +113,7 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
         .size(28.0, 28.0)
         .center()
         .radius(14.0)
-        .border(1.0, c.border)
+        .box_shadow(ring(1.0, c.border))
         .fill(c.muted)
         .a11y_hidden()
         .child((lenses.agent_glyph)(state, t, agent, item.config_id.as_deref(), Some(item.agent_name.as_str()), 16.0));
@@ -127,10 +128,11 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
     if let UpdateKind::Settled { branch, diff_stat, .. } = &item.kind
         && (branch.is_some() || diff_stat.is_some())
     {
-        let mut meta = row().min_w(0.0).gap(6.0).items_center();
+        let mut meta = row().w_full().min_w(0.0).gap(6.0).items_center();
         if let Some(branch) = branch {
             meta = meta.child(
                 row()
+                    .shrink()
                     .min_w(0.0)
                     .gap(4.0)
                     .items_center()
@@ -139,7 +141,7 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
             );
         }
         if let Some(stat) = diff_stat {
-            meta = meta.child(text(stat.clone()).font(TEXT_XS).color(c.muted_foreground));
+            meta = meta.child(text(stat.clone()).font(TEXT_XS).color(c.muted_foreground).single_line());
         }
         lines = lines.child(meta);
     }
@@ -214,13 +216,14 @@ pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str,
         badges = badges.child(b);
     }
     let pill = row()
+        .key(format!("subagent-update-chip-{message_id}"))
         .gap(6.0)
         .items_center()
+        .h(22.0)
         .px(10.0)
-        .py(2.0)
-        .radius(crate::paint::PILL)
-        .border(1.0, c.border.alpha(0.6))
-        .fill(c.muted.alpha(0.4))
+        .radius(6.0)
+        .box_shadow(ring(1.0, c.border))
+        .fill(c.card)
         .child(icon(&i::BOT, 12.0).color(c.muted_foreground).a11y_hidden())
         .child(text(title.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
         .child(badges)

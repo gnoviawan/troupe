@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
 use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip};
+use ui::overlay::Placement;
 use ui::type_::TEXT_XS;
 use ui::Button;
 
@@ -231,7 +232,7 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
                 open: s.subagents_ui.mode_menu.as_deref() == Some(id.as_str()),
             };
             let on: OnControl<State> = Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));
-            vec![row().key("mode-field").child(mode_chip(t, "subagent-profile", &view, false, &on, layer))]
+            vec![row().key("mode-field").child(mode_chip(t, "subagent-profile", &view, Placement::TopStart, &on, layer))]
         }
         ModeField::Loading => vec![note("Loading modes…")],
         ModeField::None => vec![note("This agent has no modes.")],

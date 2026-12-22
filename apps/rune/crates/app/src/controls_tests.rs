@@ -290,7 +290,7 @@ fn an_older_chats_composer_is_disabled_and_reads_read_only() {
     // The placeholder outranks a stopped chat's and the launcher's.
     use ui::composer::view::Place;
     for place in [Place::Chat, Place::Phone] {
-        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), place), "This older chat is read-only");
+        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), true, place), "This older chat is read-only");
     }
-    assert_ne!(crate::composer_view::placeholder(false, false, None, Place::Chat), "This older chat is read-only");
+    assert_ne!(crate::composer_view::placeholder(false, false, None, false, Place::Chat), "This older chat is read-only");
 }

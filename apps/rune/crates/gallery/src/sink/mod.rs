@@ -4,8 +4,10 @@
 //! carries its own styling. Sections follow the order a reader checks a system in: colour by
 //! job, type, shape, motion, icons, components, then one screen built from all of it.
 
+pub(crate) mod agents;
 mod color;
 mod components;
+pub(crate) mod composer;
 mod motion;
 mod selector;
 mod shape;
@@ -45,6 +47,8 @@ pub fn page(c: &Ctx) -> El {
                 .child(section(t, "Icons", "Every icon of components/icons at the 16 px the product draws.", icons(c)))
                 .child(section(t, "Components", "Every primitive in ui/src/base and ui/src/overlay with the states it has. Triggers open their surfaces.", components::section(c)))
                 .child(section(t, "Agent and model panel", "The composer's selector in each of its states, on sample data. Presses do nothing here.", selector::section(c)))
+                .child(section(t, "Agents tray", "Subagents and the ones they started, as the chat shows them above its composer and in the phone's sheet.", agents::section(c)))
+                .child(section(t, "Composer", "The chat composer in the states of its shell: one line while it is empty, two with content.", composer::section(c)))
                 .child(section(t, "Together", "One chat pane built only from the parts above. Plain markup marks a part the system has no component for.", together::section(c))),
         )
 }

@@ -2,40 +2,11 @@ use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::State;
 use crate::composer::Host;
-use crate::composer_fold::{Focus, FoldFacts, next_open};
 
 const KEY: &str = "composer-chat-chat-1";
 
-fn facts() -> FoldFacts {
-    FoldFacts { has_content: false, menu_open: false, window_focused: true, quiet: false }
-}
-
-#[test]
-fn focus_is_read_from_the_composer_key() {
-    assert_eq!(Focus::of(Some("composer-chat-a-field"), "composer-chat-a"), Focus::Field);
-    assert_eq!(Focus::of(Some("composer-chat-a-send"), "composer-chat-a"), Focus::Control);
-    assert_eq!(Focus::of(Some("composer-chat-ab-field"), "composer-chat-a"), Focus::Outside, "another chat's composer");
-    assert_eq!(Focus::of(None, "composer-chat-a"), Focus::Outside);
-}
-
-#[test]
-fn only_the_field_opens_it_and_focus_leaving_folds_it() {
-    assert!(next_open(false, Focus::Field, facts()));
-    assert!(!next_open(false, Focus::Field, FoldFacts { quiet: true, ..facts() }), "a menu handing focus back");
-    assert!(!next_open(false, Focus::Control, facts()), "the controls work from the one-line row");
-    assert!(next_open(true, Focus::Control, facts()));
-    assert!(!next_open(true, Focus::Outside, facts()));
-    assert!(next_open(true, Focus::Outside, FoldFacts { has_content: true, ..facts() }), "a draft keeps it open");
-    assert!(next_open(true, Focus::Outside, FoldFacts { menu_open: true, ..facts() }), "focus in its menu");
-    assert!(next_open(true, Focus::Outside, FoldFacts { window_focused: false, ..facts() }), "switching apps");
-}
-
-/// What the app's poll runs each frame for the fold, then time for the glide to land.
-fn tick(rt: &mut Runtime<State>, t: &mut f64) {
-    rt.update_if(|s, tx| {
-        let focused = tx.focused().map(str::to_owned);
-        s.composer_fold_tick(focused.as_deref(), tx)
-    });
+/// A frame, late enough for anything moving to land.
+fn step(rt: &mut Runtime<State>, t: &mut f64) {
     *t += 1.0;
     rt.frame(*t);
 }
@@ -52,22 +23,11 @@ fn one_line(rt: &Runtime<State>) -> bool {
     (field - send).abs() < 4.0
 }
 
-/// Focus leaves for somewhere outside the composer.
-fn blur(rt: &mut Runtime<State>, t: &mut f64) {
-    rt.update_if(|_, tx| {
-        tx.blur();
-        true
-    });
-    *t += 0.1;
-    rt.frame(*t);
-    tick(rt, t);
-}
-
 fn type_text(rt: &mut Runtime<State>, text: &str, t: &mut f64) {
     for c in text.chars() {
         rt.key(KeyEvent { key: Key::Text(c.to_string()), mods: Mods::default() });
     }
-    tick(rt, t);
+    step(rt, t);
 }
 
 /// `claude_chat` with a quiet host: until a host is set the field is disabled, and a disabled
@@ -83,40 +43,60 @@ fn chat_with_host() -> Runtime<State> {
     rt
 }
 
-#[test]
-fn a_docked_chat_composer_rests_on_one_line_and_opens_on_focus() {
+/// A chat with history, on a desktop, with its composer drawn.
+fn docked(t: &mut f64) -> Runtime<State> {
     let mut rt = chat_with_host();
     rt.update_if(|s, _| {
         crate::tests::with_history(s, "chat-1");
         true
     });
+    step(&mut rt, t);
+    rt
+}
+
+fn focused(rt: &mut Runtime<State>) -> Option<String> {
+    let mut key = None;
+    rt.update(|_, tx| key = tx.focused().map(str::to_owned));
+    key
+}
+
+#[test]
+fn content_gives_the_prompt_its_own_row_and_focus_does_not() {
     let mut t = 10.0;
-    tick(&mut rt, &mut t);
-    assert!(one_line(&rt), "at rest the field sits on the toolbar's line: {:?}", rows(&rt));
-    assert!(rt.find(&format!("{KEY}-agent")).is_some(), "the model chip stays at rest");
+    let mut rt = docked(&mut t);
+    assert!(one_line(&rt), "empty, the field sits between Add and Send: {:?}", rows(&rt));
+    assert!(rt.find(&format!("{KEY}-agent")).is_some(), "the model chip stays");
 
     crate::tests::tap(&mut rt, &format!("{KEY}-field"));
-    tick(&mut rt, &mut t);
-    let (field, send) = rows(&rt);
-    assert!(field < send - 10.0, "focus opens it into two rows: field {field}, send {send}");
+    step(&mut rt, &mut t);
+    assert!(one_line(&rt), "focus alone moves nothing");
 
-    // A draft keeps it open when focus leaves.
     type_text(&mut rt, "hi", &mut t);
-    blur(&mut rt, &mut t);
-    assert!(!one_line(&rt), "a draft keeps it open");
-    crate::tests::tap(&mut rt, &format!("{KEY}-field"));
-    tick(&mut rt, &mut t);
+    let (field, send) = rows(&rt);
+    assert!(field < send - 10.0, "a draft gets its own row: field {field}, send {send}");
+    assert_eq!(focused(&mut rt).as_deref(), Some(&*format!("{KEY}-field")), "typing goes on in the moved field");
+    assert_eq!(rt.state.draft(&Host::Chat("chat-1".into())).map(|d| d.edit.text.clone()).as_deref(), Some("hi"));
 
-    // Cleared by hand it stays open until focus leaves; then it folds.
-    let host = Host::Chat("chat-1".into());
     rt.update_if(|s, _| {
-        s.draft_mut(&host).edit.clear();
+        s.draft_mut(&Host::Chat("chat-1".into())).edit.clear();
         true
     });
-    tick(&mut rt, &mut t);
-    assert!(!one_line(&rt), "cleared by hand, still open");
-    blur(&mut rt, &mut t);
-    assert!(one_line(&rt), "empty with focus outside, it folds");
+    step(&mut rt, &mut t);
+    assert!(one_line(&rt), "cleared, it is one line again");
+}
+
+/// `motion.md`: typing moves nothing over time.
+#[test]
+fn the_first_letter_lands_the_two_rows_at_once() {
+    let mut t = 10.0;
+    let mut rt = docked(&mut t);
+    crate::tests::tap(&mut rt, &format!("{KEY}-field"));
+    step(&mut rt, &mut t);
+    rt.key(KeyEvent { key: Key::Text("h".into()), mods: Mods::default() });
+    rt.frame(t + 0.016);
+    let first = rows(&rt);
+    step(&mut rt, &mut t);
+    assert_eq!(first, rows(&rt), "the next frame already shows where they stay");
 }
 
 #[test]
@@ -139,8 +119,8 @@ fn a_narrow_pane_gives_the_prompt_its_own_row_and_keeps_send_in_the_card() {
     rt.set_viewport((1280.0, 800.0), 1.0);
     rt.invalidate();
     let mut t = 20.0;
-    tick(&mut rt, &mut t);
-    tick(&mut rt, &mut t);
+    step(&mut rt, &mut t);
+    step(&mut rt, &mut t);
     let (field, _) = rt.presented(&format!("{KEY}-field")).expect("the prompt");
     let (fw, fh) = (field[2], field[3]);
     assert!(fw > 190.0, "the prompt spans the narrow card, not a chip row: width {fw}");
@@ -157,37 +137,20 @@ fn a_narrow_pane_gives_the_prompt_its_own_row_and_keeps_send_in_the_card() {
 }
 
 #[test]
-fn a_send_folds_it_and_a_menu_handing_focus_back_keeps_it_folded() {
-    let mut rt = chat_with_host();
-    // A chat with history docks its composer; an empty chat's start composer never folds.
-    rt.update_if(|s, _| {
-        crate::tests::with_history(s, "chat-1");
-        true
-    });
+fn a_send_folds_it_and_focus_stays() {
     let mut t = 10.0;
-    tick(&mut rt, &mut t);
+    let mut rt = docked(&mut t);
     let host = Host::Chat("chat-1".into());
     crate::tests::tap(&mut rt, &format!("{KEY}-field"));
-    tick(&mut rt, &mut t);
+    step(&mut rt, &mut t);
     type_text(&mut rt, "go", &mut t);
+    assert!(!one_line(&rt));
     rt.update_if(|s, _| {
         s.composer_send(&host);
         true
     });
-    tick(&mut rt, &mut t);
+    step(&mut rt, &mut t);
     assert!(one_line(&rt), "a send folds it");
-    let mut focused = None;
-    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
-    assert_eq!(focused.as_deref(), Some(&*format!("{KEY}-field")), "focus stays in the field");
-
-    // A menu closing hands focus back without opening it.
-    blur(&mut rt, &mut t);
-    rt.update_if(|s, tx| {
-        s.refocus_field_quietly(&host, tx);
-        true
-    });
-    tick(&mut rt, &mut t);
-    tick(&mut rt, &mut t);
-    assert!(one_line(&rt), "a quiet refocus keeps one line");
+    assert_eq!(focused(&mut rt).as_deref(), Some(&*format!("{KEY}-field")), "focus stays in the field");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("esc to stop")), "the turn runs");
 }
-

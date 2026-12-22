@@ -4,15 +4,19 @@
 //! recorded from `lib/composer/` (`tools/parity/vectors/composer.ts`).
 
 pub mod account_chip;
+mod actions;
 pub mod agent_menu;
 pub mod attach;
-mod beam;
+mod attachments;
 pub mod connectors;
 pub mod controls;
 pub mod field;
 pub mod limit_dock;
 mod foot;
+mod glyphs;
+mod input;
 pub mod menu;
+mod menu_view;
 pub mod mentions;
 pub mod queue;
 pub mod selector;
@@ -28,8 +32,6 @@ mod attach_tests;
 #[cfg(test)]
 mod connectors_tests;
 #[cfg(test)]
-mod beam_tests;
-#[cfg(test)]
 mod field_tests;
 #[cfg(test)]
 mod mentions_tests;
@@ -39,6 +41,8 @@ mod menu_tests;
 mod queue_tests;
 #[cfg(test)]
 mod serialize_tests;
+#[cfg(test)]
+mod view_tests;
 
 pub use doc::{Doc, Part, Pill, context_preview, conversation_title_text, is_js_space, js_trim, parse_display};
 pub use send::{Attachment, ChatContexts, MissingSkillPath, Send, compose, file_url, guess_mime_type, has_pill_tokens, retry_skills, retry_wire_blocks, retry_wire_blocks_with_notes, CanvasRetry};

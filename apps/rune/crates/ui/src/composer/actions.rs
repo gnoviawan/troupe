@@ -1,0 +1,117 @@
+//! The composer card's two buttons: Add (its menu, or the phone's sheet) and Send, which is Stop
+//! while a turn runs and the draft is empty.
+
+use rune::{El, Tx, text};
+use theme::Tokens;
+use theme::icons as i;
+
+use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon};
+use crate::overlay::{Menu, MenuItem, Placement};
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
+use crate::{Button, ButtonSize, ButtonVariant};
+
+pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send: bool, hooks: &Hooks<S>) -> El {
+    let phone = spec.place == Place::Phone;
+    let size = if phone { 36.0 } else { 32.0 };
+    let key = format!("{}-send", spec.key);
+    if spec.busy && !can_send {
+        let cancel = hooks.cancel.clone();
+        return Button::icon_only(&i::SQUARE, "Cancel turn", ButtonSize::IconSm)
+            .variant(ButtonVariant::Composer)
+            .side(size)
+            .glyph(12.0)
+            .build(t)
+            .key(key)
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| cancel(s, tx));
+    }
+    let send = hooks.send.clone();
+    let label = if spec.busy { "Queue message" } else { "Send message" };
+    Button::icon_only(&i::ARROW_UP, label, ButtonSize::IconSm)
+        .variant(ButtonVariant::Composer)
+        .disabled(!can_send)
+        .side(size)
+        .glyph(if phone { 20.0 } else { 18.0 })
+        .build(t)
+        .key(key)
+        .on_press(move |s: &mut S, tx: &mut rune::Tx| send(s, tx))
+}
+
+/// What the button beside it does while a turn runs: Esc stops the turn (a phone has no Esc key),
+/// and a draft waits for the turn to end.
+pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
+    let words = match (spec.busy, can_send) {
+        (true, true) => "Sends after this turn",
+        (true, false) if spec.place != Place::Phone => "esc to stop",
+        _ => return None,
+    };
+    let font = if spec.place == Place::Phone { TEXT_TOUCH } else { TEXT_XS };
+    Some(text(words).key(format!("{}-send-hint", spec.key)).font(font).color(t.colors.muted_foreground).single_line())
+}
+
+pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    // `text-muted-foreground hover:text-foreground` on the ghost's wash. Not `disabled`: a closed
+    // session keeps the button (and its menu's attach rows) and only drops it from the tab order.
+    let add = |side: f32, glyph: f32| {
+        Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
+            .variant(ButtonVariant::Ghost)
+            .side(side)
+            .glyph(glyph)
+            .rest_ink(c.muted_foreground)
+            .build(t)
+            .key(format!("{}-add", spec.key))
+            .focusable(!spec.disabled)
+    };
+    if spec.place == Place::Phone {
+        let sheet = hooks.add_sheet.clone();
+        return add(36.0, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
+    }
+    let open = hooks.add_menu.clone();
+    let trigger = add(32.0, 18.0).on_press(move |s: &mut S| open(s, true));
+    let pick = |id: &'static str| {
+        let add = hooks.add.clone();
+        move |s: &mut S, tx: &mut Tx| add(s, id, tx)
+    };
+    let mut tools = Menu::new(format!("{}-tools", spec.key))
+        .label("Ask the agent to use")
+        .width(256.0)
+        .open(spec.tools_open)
+        // Resting on another row of the add menu closes it.
+        .on_close({
+            let add = hooks.add.clone();
+            move |s: &mut S| add(s, TOOLS_CLOSE, &mut Tx::default())
+        });
+    for tool in super::wire::TOOLS {
+        tools = tools.item(
+            MenuItem::new(tool.label)
+                .icon(tool_icon(tool.id))
+                .description(tool.description)
+                .on_select_tx(pick(tool.id)),
+        );
+    }
+    let close = hooks.add_menu.clone();
+    Menu::new(format!("{}-add-menu", spec.key))
+        .name("Add to chat")
+        .width(224.0)
+        .placement(Placement::TopStart)
+        .item(
+            MenuItem::new("Add files or photos")
+                .icon(&i::PAPERCLIP)
+                .on_select_tx(pick("attach")),
+        )
+        .item(MenuItem::new("Mention").icon(&i::AT_SIGN).shortcut("@").on_select_tx(pick("@")))
+        .item(MenuItem::new("Slash commands").icon(&i::TERMINAL).shortcut("/").on_select_tx(pick("/")))
+        .separator()
+        .item(
+            MenuItem::new("Troupe tools")
+                .icon(&i::WRENCH)
+                .disabled(spec.disabled)
+                .submenu(tools)
+                .on_select_tx(pick("tools"))
+                // The pointer opens it without taking focus into it, as Radix's `SubTrigger`.
+                .on_hover_open(pick(TOOLS_HOVER)),
+        )
+        .open(spec.add_open)
+        .on_close(move |s: &mut S| close(s, false))
+        .build(t, layer, trigger)
+}
