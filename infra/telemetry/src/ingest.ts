@@ -43,6 +43,7 @@ const ERROR_STATUS: Record<ErrorCode, number> = {
   unknown_property: 400,
   invalid_property: 400,
   string_too_long: 400,
+  property_too_large: 400,
   timestamp_out_of_range: 400,
   not_found: 404,
   method_not_allowed: 405,

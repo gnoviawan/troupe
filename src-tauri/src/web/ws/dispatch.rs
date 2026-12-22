@@ -22,6 +22,39 @@ pub(super) async fn cleanup_connection_subscriptions(
     );
 }
 
+/// The approve capability check shared by agent permission tickets and host
+/// tickets. `Write` is enforced before dispatch; this adds the live registry
+/// capability for signed device principals. Host-local always may approve and
+/// legacy principals keep their previous behavior. The helper itself lives in
+/// `auth::devices` so the durable-approval commands can call the same rule.
+/// Ledgered approval commands are refused before `execute_request` records
+/// them, so a later resend does not replay `APPROVE_NOT_ALLOWED`.
+pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Option<WsReply> {
+    match request.type_.as_str() {
+        "respond_permission"
+        | "crew_request_edit"
+        | "crew_rule_from_request"
+        | "answer_mcp_install" => approve_capability_refusal(&request.id, env),
+        _ => None,
+    }
+}
+
+pub(in crate::web::ws) fn approve_capability_refusal(id: &str, env: &HandlerEnv) -> Option<WsReply> {
+    let principal = env.principal.get()?.clone();
+    // Host-local and legacy principals keep the write check they already passed.
+    principal.signed_device()?;
+    let Some(auth) = env.remote_auth() else {
+        return Some(WsReply::err_with_code(
+            id,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+            crate::web::auth::devices::DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+        ));
+    };
+    crate::web::auth::devices::ensure_can_approve(&principal, &auth)
+        .err()
+        .map(|error| WsReply::err_with_code(id, error.code, error.message))
+}
+
 /// Route one validated post-auth request to its handler and return the reply.
 /// The caller has already passed the pre-auth gate and the required-capability
 /// check; `authenticate` is idempotent here.
@@ -73,6 +106,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "devices.approve" => handle_devices_approve(id, &req.payload, env).await,
         "devices.reject" => handle_devices_reject(id, &req.payload, env).await,
         "devices.set_access" => handle_devices_set_access(id, &req.payload, env).await,
+        "device_set_can_approve" => handle_device_set_can_approve(id, &req.payload, env).await,
         "devices.restore" => handle_devices_restore(id, &req.payload, env).await,
         "devices.forget" => handle_devices_forget(id, &req.payload, env).await,
         "devices.request_changes" => handle_devices_request_changes(id, &req.payload, env).await,
@@ -142,26 +176,27 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // decision through the server-side rendezvous (first-response-wins,
         // TOCTOU re-validation, at-most-one) to `AcpManager::respond_permission`,
         // which resolves the agent's `Responder` on the driver thread.
-        "respond_permission"
-            if crate::web::PermissionRendezvous::is_host_ticket(
-                req.payload["requestId"].as_str().unwrap_or_default(),
-            ) =>
-        {
-            handle_respond_host_ticket(id, &req.payload, env)
-        }
         "respond_permission" => {
-            let reply = handle_respond_permission(id, &req.payload, relay, env.connection_id).await;
-            if reply.ok {
-                if let Some(store) = crate::crew::installed() {
-                    let request_id = req.payload["requestId"].as_str().unwrap_or_default();
-                    let option = req.payload["optionId"].as_str().map(str::to_string);
-                    if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
-                        log::warn!("[crew-approvals] device attribution could not be saved");
+            if let Some(reply) = approve_capability_refusal(&id, env) {
+                reply
+            } else if crate::web::PermissionRendezvous::is_host_ticket(
+                req.payload["requestId"].as_str().unwrap_or_default(),
+            ) {
+                handle_respond_host_ticket(id, &req.payload, env)
+            } else {
+                let reply = handle_respond_permission(id, &req.payload, relay, env.connection_id).await;
+                if reply.ok {
+                    if let Some(store) = crate::crew::installed() {
+                        let request_id = req.payload["requestId"].as_str().unwrap_or_default();
+                        let option = req.payload["optionId"].as_str().map(str::to_string);
+                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
+                            log::warn!("[crew-approvals] device attribution could not be saved");
+                        }
                     }
                 }
+                relay.refresh_pending_chat_activity();
+                reply
             }
-            relay.refresh_pending_chat_activity();
-            reply
         }
         "browser_stop" => handle_browser_stop(id, &req.payload, env),
         // Issue #411: `answer_question` — route the browser's structured-question

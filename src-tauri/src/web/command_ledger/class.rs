@@ -252,6 +252,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
     ("devices.set_access", CommandClass::idempotent()),
+    // The owner expects every capability flip to be acknowledged exactly
+    // once; a resend of the same commandId replays the first outcome.
+    ("device_set_can_approve", CommandClass::command(Replay::Payload)),
     ("devices.restore", CommandClass::idempotent()),
     ("devices.forget", CommandClass::idempotent()),
     // The reply carries the comparison code, so not even a receipt keeps it.
@@ -402,6 +405,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
+        "device_set_can_approve" => &["deviceId", "canApprove"],
         "answer_question" => &["agentId", "questionId"],
         "answer_mcp_install" => &["requestId"],
         "browser_stop" => &["sessionId"],

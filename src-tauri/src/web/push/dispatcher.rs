@@ -630,7 +630,8 @@ impl Dispatcher {
                 self.state.lock().stats.dropped_expired += 1;
                 continue;
             }
-            if (self.policy)().is_off() {
+            let remote_policy = (self.policy)();
+            if remote_policy.is_off() {
                 self.state.lock().stats.dropped_policy_off += 1;
                 continue;
             }
@@ -684,10 +685,42 @@ impl Dispatcher {
                 continue;
             }
 
-            let encoded = match payload::encode(
+            // Host tickets are not answered by the push endpoint, and a service
+            // worker can only post the action to an origin this host serves.
+            // Answering from the hosted relay origin is a follow-up.
+            let may_answer = job.event.kind == Kind::PermissionNeeded
+                && !remote_policy.forces_view_only()
+                && !crate::web::permissions::PermissionRendezvous::is_host_ticket(&job.event.id)
+                && auth
+                    .device(&job.subscription.device_id)
+                    .is_some_and(|device| device.may_approve())
+                && crate::web::auth::routes::serves_origin(auth.dir(), &job.subscription.origin);
+            let mint = |approve: bool| {
+                let permission = job.event.permission.as_ref().filter(|_| may_answer)?;
+                let allow_once = permission.allow_once.as_deref()?;
+                match auth.push_answers.mint_at(
+                    &job.host_id,
+                    &job.event.id,
+                    &job.subscription.device_id,
+                    approve.then_some(allow_once),
+                    permission.reject_once.as_deref(),
+                    now_ms,
+                ) {
+                    Ok(token) => Some(token),
+                    Err(_) => {
+                        tracing::warn!(
+                            target: "termul::web::push",
+                            "push answer token unavailable; sending without actions"
+                        );
+                        None
+                    }
+                }
+            };
+            let encoded = match payload::encode_with_answer(
                 &job.host_id,
                 &job.event,
                 job.subscription.hide_content,
+                mint,
             ) {
                 Ok(bytes) => bytes,
                 Err(code) => {
