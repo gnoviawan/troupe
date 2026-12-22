@@ -27,18 +27,27 @@ fn open(disk: &str) -> Runtime<Editors> {
     rt
 }
 
+/// Presses `key` as a mouse does, over it first, then lands the motion the press starts: a row
+/// that still glides is not where [`Runtime::find`] says it is.
 fn tap(rt: &mut Runtime<Editors>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
-    rt.frame(0.032);
+    rt.settle_all();
+    rt.frame(0.016);
 }
 
-/// [`open`], with the properties unfolded.
+/// [`open`], with the properties unfolded and the fold's motion done, so a tap lands on its row.
 fn open_rows(disk: &str) -> Runtime<Editors> {
     let mut rt = open(disk);
     tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    rt.settle_all();
+    for _ in 0..60 {
+        rt.frame(0.016);
+    }
     rt
 }
 
