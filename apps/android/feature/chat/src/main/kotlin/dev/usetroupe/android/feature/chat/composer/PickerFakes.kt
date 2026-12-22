@@ -40,6 +40,7 @@ object PickerFakes {
         agentName = "Claude Code",
         agentLogo = claudeLogo,
         label = "Sonnet 4.5",
+        effortLabel = "High",
         agents = agents,
         models = ModelListState.Loaded(
             listOf(

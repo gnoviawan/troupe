@@ -148,19 +148,56 @@ internal fun PickerChip(
     }
 }
 
-/** The chat's model chip (`chat-working`): the agent's logo, the model name and a chevron. */
+private val PillShape = RoundedCornerShape(10.dp)
+
+/**
+ * The chat's model pill under the composer, as the web client's phone pill
+ * (`agent-model-selector/mobile/MobileModelPill.tsx`, labels from `AgentModelSelector.tsx:235-294`):
+ * a borderless 36dp ghost chip, radius 10, 4dp left and 6dp right, gap 6; the agent's glyph at
+ * 14dp, the label in 14/20 `muted-foreground` (truncates), the effort after it only when a model
+ * is known, then a 12dp chevron, or a spinner while [ModelPickerState.pending]. The label is the
+ * model's name, else the status or the agent's name ([ModelPickerState.label]). Pressed fill
+ * `foreground` at 6%; the hit area is 48dp tall.
+ */
 @Composable
 internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    PickerChip(
-        label = picker.label,
-        description = pillDescription(picker),
-        onClick = onClick,
-        modifier = modifier,
-        logo = picker.logo,
-        showLogo = true,
-        enabled = picker.enabled,
-        pending = picker.pending,
+    val colors = TroupeTheme.colors
+    val enabled = picker.enabled
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val bg by animateColorAsState(
+        if (pressed && enabled) colors.foreground.copy(alpha = 0.06f) else colors.foreground.copy(alpha = 0f),
+        tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
+        label = "pill",
     )
+    val ink = if (enabled) colors.mutedForeground else colors.disabledForeground
+    val text = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = pillDescription(picker) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .height(36.dp)
+                .background(bg, PillShape)
+                .padding(start = 4.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AgentGlyph(logo = picker.logo, size = 14.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
+            Text(picker.label, style = text, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            val effort = picker.effortLabel?.takeIf { picker.modelName != null }
+            if (effort != null) Text(effort, style = text, color = ink, maxLines = 1)
+            if (picker.pending) {
+                TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
+            } else {
+                Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = ink, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
 }
 
 private fun ModelPickerState.routeFor(key: String?): ModelSheetRoute? = when {
