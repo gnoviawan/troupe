@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 65, tested 22, todo 773.
+Progress on rows that aren't skipped: no property 3, partial 66, tested 23, todo 771.
 
 ## Rows
 
@@ -491,7 +491,7 @@ Progress on rows that aren't skipped: no property 3, partial 65, tested 22, todo
 | `5860540f7` | 2026-10-17 | #1282 | mcp | needs Rune check | todo |  |  | fix(mcp): re-probe after an OAuth change once the in-flight probe ends (#1282) |
 | `987ba877a` | 2026-10-17 | #1121 | acp | in scope | todo |  |  | fix(acp): run agent chats and the Claude auth preflight with the project env (#1121) |
 | `7631dffba` | 2026-10-17 | #1205 | acp | in scope | todo |  |  | fix(acp): refuse http redirects and cap the body on the registry fetch (#1205) |
-| `2eec145a3` | 2026-10-17 | #1206 | acp | in scope | todo |  |  | fix(acp): sweep browser-shim dirs left by killed hosts (#1206) |
+| `2eec145a3` | 2026-10-17 | #1206 | acp | in scope | tested | Over random shim roots of live (lock held), dead (lock free), live and dead staging, and legacy (no lock) host dirs, sweeping removes exactly the dead non-staging dirs and never a live, staging or legacy one or its contents, and a claimed dir survives sweeps while held and is swept once dropped (real files and locks, sweeping until done to tolerate a forked child briefly holding a dead lock; in a harness of the production code and in CI). The manager's call into the sweep is one line, not separately tested | `a_sweep_removes_exactly_the_dead_hosts_dirs`, `a_claimed_dir_is_swept_only_after_its_host_is_gone` in `src-tauri/src/acp/browser_shim/sweep_props_tests.rs` | fix(acp): sweep browser-shim dirs left by killed hosts (#1206) |
 | `4103e3ff3` | 2026-10-17 | #1211 | acp | needs Rune check | todo |  |  | fix(acp): attach to a discovered session's live turn instead of failing the reopen (#1211) |
 | `f42b20684` | 2026-10-17 | #1223 | chat | needs Rune check | todo |  |  | fix(chat): link file paths and resolve images in subagent details (#1223) |
 | `6d9beb101` | 2026-10-17 | #1242 | mobile | needs Rune check | todo |  |  | fix(mobile): return focus after a sheet hands off to settings or New project (#1242) |
