@@ -279,7 +279,7 @@ impl State {
                     self.selector_announce(host, tx);
                 }
             }
-            SelectorAct::SelectTab(config_id) => self.selector_open_agent(host, &config_id, tx),
+            SelectorAct::SelectTab(config_id) => self.selector_open_agent(host, &config_id),
             SelectorAct::ShowMore => self.draft_mut(host).selector.show_more(),
             SelectorAct::OpenSetup(config_id) => {
                 self.clear_setup_keys(host);
@@ -499,7 +499,7 @@ impl State {
                         self.selector_pick(host, config_id.as_deref(), &model_id, None, tx);
                     }
                     Some(SearchRow::Agent(config_id)) => {
-                        self.selector_open_agent(host, &config_id, tx)
+                        self.selector_open_agent(host, &config_id)
                     }
                     None => {}
                 }
@@ -651,8 +651,9 @@ impl State {
     }
 
     /// `openAgent`: the launcher selects that agent; a chat only shows its models. An agent not
-    /// set up opens its setup.
-    fn selector_open_agent(&mut self, host: &Host, config_id: &str, tx: &mut Tx) {
+    /// set up opens its setup. One not installed cannot be selected yet: the launcher shows its
+    /// install view and starts the install its row offers.
+    pub(crate) fn selector_open_agent(&mut self, host: &Host, config_id: &str) {
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx, false);
         let Some(tab) = tab_in(&projection, config_id) else {
@@ -663,13 +664,14 @@ impl State {
             self.draft_mut(host).selector.open_setup(tab.config_id);
             return;
         }
-        if matches!(host, Host::Launcher(_)) {
+        let launcher = matches!(host, Host::Launcher(_));
+        if launcher && sel::is_installed_tab(&tab) {
             let ui = &mut self.draft_mut(host).selector;
             ui.confirm = None;
             ui.view = None;
             ui.query.clear();
             self.draft_mut(host).selector_search = fresh_search();
-            self.select_launcher_agent(host, &tab.config_id, tx);
+            self.select_launcher_agent(host, &tab.config_id);
             self.read_catalog(&tab.config_id);
             self.selector_load_models(host);
             self.selector_refresh_stale(host);
@@ -680,13 +682,19 @@ impl State {
         draft.selector.open_agent_view(&tab, current.as_deref());
         draft.selector.query.clear();
         draft.selector_search = fresh_search();
+        if launcher {
+            if tab.entry.as_ref().is_some_and(|entry| entry.installable) {
+                self.selector_install(host, &tab.config_id);
+            }
+            return;
+        }
         self.read_catalog(&tab.config_id);
         self.selector_load_models(host);
         self.selector_refresh_stale(host);
     }
 
     /// The launcher's agent for its next chat (`rememberLastSelectedAgent`).
-    fn select_launcher_agent(&mut self, host: &Host, config_id: &str, _tx: &mut Tx) {
+    pub(crate) fn select_launcher_agent(&mut self, host: &Host, config_id: &str) {
         if !self.session.composer.agents.iter().any(|a| a.id == config_id) {
             return;
         }
@@ -799,7 +807,7 @@ impl State {
                 self.arm_model_pick(&session, &config_id, pick);
             }
             Host::Launcher(_) => {
-                self.select_launcher_agent(host, &config_id, tx);
+                self.select_launcher_agent(host, &config_id);
                 self.launcher_model_pick(host, &config_id, model_id, pick.values, &known);
                 self.draft_mut(host).selector.view = None;
             }
