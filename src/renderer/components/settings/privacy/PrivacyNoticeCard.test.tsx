@@ -64,6 +64,7 @@ async function advanceCommittingEachStep(ms = 0): Promise<void> {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   useTelemetryConsentStore.setState({ view: null, noticePress: null })
   vi.clearAllMocks()
   unsavedOnboardingAnswers.clear()
@@ -259,6 +260,82 @@ describe('PrivacyNoticeCard', () => {
     fireEvent.click(screen.getByRole('button', { name: button }))
     await waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(2))
     expect(mocks.set).toHaveBeenLastCalledWith({ noticed: true, usage: 'denied' })
+  })
+
+  it.each([
+    'Got it',
+    'Privacy settings'
+  ])('%s does not send a switch-on that failed again', async (button) => {
+    unsavedOnboardingAnswers.keep({ usage: false, errors: false })
+    mocks.set.mockResolvedValueOnce(FAILED)
+    renderWithToaster()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Share usage stats' }))
+    await screen.findByRole('alert')
+    expect(screen.getByRole('switch', { name: 'Share usage stats' })).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(2))
+    expect(mocks.set.mock.calls).toEqual([
+      [{ noticed: true, usage: 'granted' }],
+      [{ noticed: true, usage: 'denied', errors: 'denied' }]
+    ])
+  })
+
+  /** Everything the page holds in memory is gone. */
+  async function reloadPage(page: { unmount(): void }) {
+    page.unmount()
+    useTelemetryConsentStore.setState({ view: null, noticePress: null })
+    unsavedOnboardingAnswers.clear()
+    const reloaded = renderWithToaster()
+    await advanceCommittingEachStep()
+    return reloaded
+  }
+
+  it('does not record itself after a reload that follows a failed switch-off', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    mocks.set.mockResolvedValueOnce(FAILED)
+    const page = renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    const reloaded = await reloadPage(page)
+    await advanceCommittingEachStep(NOTICE_SEEN_AFTER_MS * 3)
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save the change.')
+
+    mocks.set.mockResolvedValueOnce(FAILED)
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+    await advanceCommittingEachStep()
+    expect(mocks.set).toHaveBeenCalledTimes(2)
+    expect(mocks.set).toHaveBeenLastCalledWith({ noticed: true, usage: 'denied' })
+    await reloadPage(reloaded)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('does not record itself after a reload while the switch-off hangs', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    mocks.set.mockReturnValueOnce(new Promise(() => {}))
+    const page = renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    await reloadPage(page)
+    await advanceCommittingEachStep(STALLED_REQUEST_MS + NOTICE_SEEN_AFTER_MS * 3)
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+  })
+
+  it('opens untouched after a reload once the host took the switch-off', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    mocks.set.mockResolvedValueOnce(FAILED)
+    const page = renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    await switchOff()
+    const wiped = fakeTelemetryHost(UPGRADED)
+    mocks.get.mockImplementation(() => wiped.get())
+    await reloadPage(page)
+    expect(screen.getByTestId('privacy-notice')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it.each([
