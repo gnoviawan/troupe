@@ -281,13 +281,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::overlay::root(page, c.layer.into_inner())
 }
 
-/// A system back press closes the top overlay; toasts leave on time.
+/// A system back press closes the top overlay; toasts leave on time; an agent logo replaces its
+/// fallback once it has decoded.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     for _ in 0..history::take_back_presses() {
         changed |= s.overlays.pop().is_some();
     }
     changed |= s.toasts.expire(now);
+    let logos = s.agents.icons.revision();
+    changed |= std::mem::replace(&mut s.agents.drawn, logos) != logos;
     if let Some(due) = s.toasts.next_expiry() {
         tx.wake_at(due);
     }
@@ -303,13 +306,18 @@ pub fn start() {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: registry::SETTERS,
-        setup: Some(|_, wake| history::install(wake)),
+        setup: Some(|s: &mut State, wake| {
+            s.agents.icons = ui::agent_icon::AgentIcons::new(wake.clone());
+            history::install(wake);
+        }),
         poll: Some(poll),
         ..AppSpec::new("Troupe gallery", (1280.0, 900.0), State::default, view)
     };
     // Chromium's text on Linux: the autohinted outline on whole-pixel pens (R0 measured it the
     // closest to the web client).
     let app = rune::App::new(spec).font_smoothing(FontSmoothing::HintedGpu);
+    // `--settle` waits for the agent logos, which decode off the main thread.
+    let app = app.settle_ready(std::time::Duration::from_secs(5), |s: &State| s.agents.shows_logos());
     // The web target has no system fonts: CJK and emoji glyphs draw as boxes until these arrive.
     // They load after the first frame (`scripts/rune/fetch-web-fonts.mjs` puts them there).
     #[cfg(target_arch = "wasm32")]

@@ -85,6 +85,8 @@ fn draws_the_nested_agents_tray_and_its_sheet() {
     assert!(words.windows(2).all(|w| w[1] > w[0]), "each level steps in on the desktop: {words:?}");
     let words = steps(&|run| format!("agents-sheet-termul-subagent:{run}-detail"));
     assert!(words.windows(2).all(|w| w[1] > w[0]), "and on the phone: {words:?}");
+    assert!(left("subagent-update-wake-0-open").is_some(), "an update opens a run the chat holds");
+    assert!(left("subagent-update-wake-1").is_some() && left("subagent-update-wake-1-open").is_none(), "and one it dropped is plain");
 }
 
 #[test]
