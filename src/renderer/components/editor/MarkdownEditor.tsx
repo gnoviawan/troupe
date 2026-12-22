@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { FrontmatterProperties } from '@/components/editor/FrontmatterProperties'
 import { requestExternalLinkOpen } from '@/components/external-link/ExternalLinkConfirm'
 import { useBlockNote } from '@/hooks/use-blocknote'
+import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import {
   registerEditorContentFlusher,
   unregisterEditorContentFlusher
@@ -158,7 +159,9 @@ export function MarkdownEditor({
   }, [])
 
   const isDark = useIsDark()
-  const fullWidth = useMarkdownFullWidth()
+  // A phone has no width toggle, so its document always fills the pane.
+  const isMobileWebShell = useMobileWebShell()
+  const fullWidth = useMarkdownFullWidth() || isMobileWebShell
   // Callback ref: the outline observes the scroll root once it mounts.
   const [blockNoteContainer, setBlockNoteContainer] = useState<HTMLDivElement | null>(null)
 

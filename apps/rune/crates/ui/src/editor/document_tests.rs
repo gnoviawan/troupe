@@ -2,7 +2,7 @@
 //! boxed and full-width columns.
 
 use model::editor::{Event, Read, markdown as md, sha256_hex};
-use rune::{El, Env, Runtime};
+use rune::{El, Env, Key, KeyEvent, Mods, Runtime};
 
 use super::document::{Flow, Page, flow, gap};
 use super::{Editors, PreviewHost};
@@ -43,6 +43,10 @@ fn a_block_of_prose_is_told_apart_by_its_first_lines() {
     assert_eq!(one("- - -\n"), Flow::Rule);
     assert_eq!(one("| a | b |\n|---|:-:|\n| 1 | 2 |\n"), Flow::Table);
     assert_eq!(one("a | b\n--- | ---\n"), Flow::Table);
+    assert_eq!(one("   | a | b |\n   |---|---|\n"), Flow::Table);
+    for indent in ["    ", "\t", "  \t"] {
+        assert_eq!(one(&format!("{indent}| a | b |\n{indent}|---|---|\n")), Flow::Frame, "{indent:?} makes it code");
+    }
     assert_eq!(one("Title\n=====\n"), Flow::Heading(1));
     assert_eq!(one("Part\n---\n"), Flow::Heading(2));
     assert_eq!(one("```rs\nfn a() {}\n```\n"), Flow::Frame);
@@ -90,6 +94,7 @@ fn the_boxed_column_holds_its_measure_and_the_full_one_fills_the_pane() {
         assert_eq!(narrow.text_width(400.0), 368.0);
     }
     assert!(Page::new(0.0, true, false).narrow, "before the first layout a phone is narrow");
+    assert_eq!(Page::new(844.0, true, false), Page::new(844.0, true, true), "a phone on its side fills the pane");
 }
 
 /// The editors and the setting the app keeps for them.
@@ -152,6 +157,40 @@ fn the_source_view_leaves_the_toggle_in_place_and_inert() {
     assert_eq!(rt.find(&toggle), Some(before));
     tap(&mut rt, &toggle);
     assert!(!rt.state.full);
+}
+
+fn text(rt: &Runtime<App>) -> String {
+    rt.state.editors.docs.docs[PATH].editor.text()
+}
+
+fn press(rt: &mut Runtime<App>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    settle(rt);
+}
+
+fn focus(rt: &mut Runtime<App>, key: &str) {
+    let to = key.to_owned();
+    rt.update(move |_, tx| tx.focus(to, true));
+    settle(rt);
+    assert!(rt.elements().iter().any(|e| e.focused && e.key.as_deref() == Some(key)), "{key} has focus");
+}
+
+#[test]
+fn keys_on_a_focused_control_never_edit_the_document() {
+    let src = "---\ntitle: Doc\n---\n\nwords\n\n```rs\nfn a() {}\n```\n";
+    let mut rt = open(src);
+    let copy = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).find(|k| k.starts_with("copy:") && k.ends_with("-action"));
+    for control in [copy.expect("a Copy button on the fence"), format!("fm-toggle-{PATH}")] {
+        focus(&mut rt, &control);
+        for key in [Key::Text("x".into()), Key::Delete, Key::Backspace, Key::Enter] {
+            press(&mut rt, key);
+            assert_eq!(text(&rt), src, "{control}");
+        }
+    }
+    assert!(rt.state.editors.fm[PATH].open, "Enter still opens the properties");
+    focus(&mut rt, &super::surface_key(PATH));
+    press(&mut rt, Key::Text("x".into()));
+    assert_ne!(text(&rt), src, "the document itself still types");
 }
 
 #[test]

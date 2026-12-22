@@ -38,7 +38,8 @@ interface RemoveButtonProps {
   className?: string
 }
 
-/** A row's or a chip's remove button. With a mouse it shows on hover or focus. */
+/** A row's or a chip's remove button. With a mouse it shows on hover or focus. On touch it is
+ * 28px wide and answers a finger over 44px. */
 function RemoveButton({ label, onClick, className }: RemoveButtonProps): React.JSX.Element {
   return (
     <button
@@ -47,8 +48,9 @@ function RemoveButton({ label, onClick, className }: RemoveButtonProps): React.J
       title={label}
       onClick={onClick}
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground transition-[opacity,background-color] duration-150 ease-out hover:bg-foreground/[0.06]',
-        'opacity-0 focus-visible:opacity-100 pointer-coarse:w-7 pointer-coarse:opacity-100',
+        'relative flex size-5 shrink-0 items-center justify-center rounded-[5px] text-muted-foreground transition-[opacity,background-color] duration-150 ease-out hover:bg-foreground/[0.06]',
+        'opacity-0 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100',
+        "pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']",
         FOCUS_RING_CLASS,
         className
       )}
@@ -219,7 +221,7 @@ export function FrontmatterProperties({
                       id={fieldId}
                       role="group"
                       aria-labelledby={labelId}
-                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-[3px]"
+                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-[3px] pointer-coarse:gap-y-4 pointer-coarse:py-2"
                     >
                       {value.map((item, index) => (
                         <span
@@ -231,7 +233,7 @@ export function FrontmatterProperties({
                           <RemoveButton
                             label={`Remove ${item} from ${key}`}
                             onClick={() => removeArrayItem(key, index)}
-                            className="absolute top-px right-px bg-muted hover:bg-muted group-hover/chip:opacity-100 pointer-coarse:static"
+                            className="absolute top-px right-px bg-muted hover:bg-muted group-hover/chip:opacity-100 pointer-coarse:relative pointer-coarse:inset-auto"
                           />
                         </span>
                       ))}
@@ -268,7 +270,7 @@ export function FrontmatterProperties({
                 <RemoveButton
                   label={`Remove ${key}`}
                   onClick={() => removeKey(key)}
-                  className="mt-1 group-hover/row:opacity-100 pointer-coarse:mt-0 pointer-coarse:h-11"
+                  className="mt-1 group-hover/row:opacity-100 pointer-coarse:mt-2"
                 />
               </div>
             )

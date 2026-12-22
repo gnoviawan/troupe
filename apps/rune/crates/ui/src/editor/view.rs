@@ -160,7 +160,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     // only when its box changes, so the key names what else the width depends on: switching the
     // view or the column leaves the box alone.
     let ruler = el()
-        .key(format!("editor-ruler-{path}-{preview}-{}-{}", page.narrow, host.full_width))
+        .key(format!("editor-ruler-{path}-{preview}-{}-{}", page.narrow, page.measure.is_none()))
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .transition(rune::Transition::none())
         .a11y_hidden()
@@ -282,8 +282,14 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
 
 fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let editors = lens(s);
-    editors.focused = Some(path.to_owned());
-    let outcome = editors.key(path, key);
+    // A focused control inside the surface (Copy, Properties) sends its keys here first. It keeps
+    // them, so typing or Enter on it never edits the document; save and find still work.
+    let outcome = if tx.focused() == Some(surface_key(path).as_str()) {
+        editors.focused = Some(path.to_owned());
+        editors.key(path, key)
+    } else {
+        editors.field_chord(path, key)
+    };
     let reveal = editors.panes.get_mut(path).is_some_and(|p| std::mem::take(&mut p.reveal));
     if reveal && let Some(doc) = editors.docs.docs.get(path) {
         let line = doc.editor.rope().char_to_line(doc.editor.selection().head);

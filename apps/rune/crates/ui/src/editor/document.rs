@@ -28,7 +28,9 @@ pub(super) struct Page {
 
 impl Page {
     /// The column for a pane `width` points wide. A pane not laid out yet (0) follows `phone`.
+    /// A phone has no width toggle, so its text always fills the pane.
     pub fn new(width: f32, phone: bool, full_width: bool) -> Page {
+        let full_width = full_width || phone;
         let narrow = if width > 0.0 { width <= NARROW } else { phone };
         Page {
             narrow,
@@ -78,6 +80,9 @@ pub(super) fn flow(block: &Block, src: &str) -> Flow {
 }
 
 fn prose_flow(src: &str) -> Flow {
+    if is_indented_code(src) {
+        return Flow::Frame;
+    }
     let mut lines = src.lines().map(str::trim);
     let first = lines.next().unwrap_or("");
     let second = lines.next().unwrap_or("");
@@ -97,6 +102,12 @@ fn prose_flow(src: &str) -> Flow {
         Some(level) => Flow::Heading(level),
         None => Flow::Text,
     }
+}
+
+/// The first line starts four or more columns in, a tab reaching the next multiple of four.
+fn is_indented_code(src: &str) -> bool {
+    let spaces = src.chars().take_while(|c| *c == ' ').count();
+    spaces >= 4 || src[spaces..].starts_with('\t')
 }
 
 /// `---`, `***` or `___`, spaces allowed between the marks.

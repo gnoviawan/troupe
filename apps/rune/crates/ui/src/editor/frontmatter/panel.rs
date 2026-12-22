@@ -11,7 +11,7 @@ use super::{Edit, Entry, File, Value, field_key, parse, summary};
 use crate::base::shimmer_text::reduced_motion;
 use crate::base::{Button, ButtonSize, ButtonVariant};
 use crate::chat::turn;
-use crate::pointer::coarse;
+use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
 use crate::type_::{MONO_TOUCH, MONO_XS, TEXT_BASE, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The panel's sizes, which a finger and a narrow pane change.
@@ -38,6 +38,9 @@ impl Look {
         }
     }
 }
+
+/// A chip's height on touch, and the square its remove button is drawn in.
+const TOUCH_REMOVE: f32 = 28.0;
 
 /// `FrontmatterProperties` for the front matter block `src`, in a `narrow` page or a wide one.
 pub fn panel<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, src: &str, narrow: bool) -> El {
@@ -149,20 +152,19 @@ fn row_for<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pat
         )
 }
 
-/// A row's or a chip's remove button. With a mouse it shows on the row's hover or on focus.
+/// A row's or a chip's remove button. With a mouse it shows on the row's hover or on focus. On
+/// touch it takes 28 points of the layout and answers a finger over [`TOUCH_TARGET`].
 fn x_button(t: &'static Tokens, label: String, look: Look) -> El {
     let c = &t.colors;
-    let button = row()
-        .role("button")
-        .help(label.clone())
-        .label(label)
-        .center()
-        .radius(5.0)
-        .hover(c.foreground.alpha(0.06))
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(icon(&i::X, 12.0).color(c.muted_foreground).a11y_hidden());
-    if look.touch { button.size(28.0, look.row) } else { button.size(20.0, 20.0).group_opacity(0.0, 1.0) }
+    let glyph = icon(&i::X, 12.0).color(c.muted_foreground).a11y_hidden();
+    let button = if look.touch {
+        let drawn = row().size(TOUCH_REMOVE, TOUCH_REMOVE).center().child(glyph);
+        hit_area(drawn, TOUCH_REMOVE, TOUCH_REMOVE, TOUCH_TARGET, TOUCH_TARGET).focus_ring(2.0, (TOUCH_REMOVE - TOUCH_TARGET) / 2.0, c.focus_ring)
+    } else {
+        let hover = c.foreground.alpha(0.06);
+        row().size(20.0, 20.0).center().hover(hover).focus_ring(2.0, 0.0, c.focus_ring).group_opacity(0.0, 1.0).child(glyph)
+    };
+    button.role("button").help(label.clone()).label(label).radius(5.0).focusable(true)
 }
 
 fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, entry: &Entry, look: Look) -> El {
@@ -242,8 +244,9 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
         .grow(1.0)
         .min_w(0.0)
         .min_h(look.row)
-        .py(3.0)
-        .gap(4.0)
+        .py(if look.touch { 8.0 } else { 3.0 })
+        // On touch, two lines of chips keep their 44 point remove buttons apart.
+        .gaps(if look.touch { TOUCH_TARGET - TOUCH_REMOVE } else { 4.0 }, 4.0)
         .items_center()
         .flex_wrap();
     if items.is_empty() {
@@ -261,7 +264,7 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
             .hover_group()
             .shrink()
             .min_w(0.0)
-            .h(if look.touch { 28.0 } else { 22.0 })
+            .h(if look.touch { TOUCH_REMOVE } else { 22.0 })
             .pl(8.0)
             .pr(if look.touch { 0.0 } else { 8.0 })
             .items_center()
@@ -271,7 +274,7 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
         // With a mouse the button covers the chip's end while it shows, so the chip never
         // changes width under the pointer.
         chip = if look.touch {
-            chip.child(remove.h(28.0))
+            chip.child(remove)
         } else {
             chip.child(remove.fill(c.muted).pin(None, Some(1.0), Some(1.0), None))
         };

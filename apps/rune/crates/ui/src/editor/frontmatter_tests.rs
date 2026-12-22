@@ -124,6 +124,18 @@ fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
 }
 
 #[test]
+fn on_touch_every_remove_button_answers_a_finger_over_44_points() {
+    crate::pointer::sync_coarse(true);
+    let rt = open_rows(DOC);
+    let removes: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Remove "))).map(|e| (e.label, e.rect)).collect();
+    crate::pointer::sync_coarse(false);
+    assert_eq!(removes.len(), 6, "four rows and two chips: {removes:?}");
+    for (label, [_, _, w, h]) in removes {
+        assert!(w >= 44.0 && h >= 44.0, "{label:?} is {w}x{h}");
+    }
+}
+
+#[test]
 fn a_commit_keeps_the_field_that_just_took_focus() {
     let path = "/p/docs/meta.md";
     let mut rt = open(DOC);
