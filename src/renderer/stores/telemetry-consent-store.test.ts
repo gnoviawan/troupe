@@ -56,6 +56,38 @@ function fakeHost(initial: TelemetryView) {
   }
 }
 
+function heldHost(initial: TelemetryView) {
+  let state = initial
+  const held: Array<() => void> = []
+  mocks.get.mockImplementation(
+    () =>
+      new Promise<IpcResult<TelemetryView>>((resolve) => {
+        held.push(() => resolve({ success: true, data: state }))
+      })
+  )
+  mocks.set.mockImplementation(
+    (change: TelemetryConsentChange) =>
+      new Promise<IpcResult<TelemetryView>>((resolve) => {
+        held.push(() => {
+          state = {
+            ...state,
+            usage: change.usage ?? state.usage,
+            noticed_at_ms: change.noticed ? 1 : state.noticed_at_ms
+          }
+          resolve({ success: true, data: state })
+        })
+      })
+  )
+  return {
+    get state() {
+      return state
+    },
+    serve(index: number) {
+      held[index]?.()
+    }
+  }
+}
+
 beforeEach(() => {
   useTelemetryConsentStore.setState({ view: null })
   vi.clearAllMocks()
@@ -120,6 +152,104 @@ describe('useTelemetryConsentStore', () => {
       await reading
 
       expect(useTelemetryConsentStore.getState().view).toEqual({ ...VIEW, usage: 'granted' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a write that answers after its stall and after a newer read still ends at the host state', async () => {
+    vi.useFakeTimers()
+    try {
+      const host = heldHost(VIEW)
+      const { load, change } = useTelemetryConsentStore.getState()
+
+      void change({ usage: 'denied', noticed: true })
+      void load()
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      host.serve(1)
+      await vi.advanceTimersByTimeAsync(0)
+      host.serve(0)
+      await vi.advanceTimersByTimeAsync(0)
+      host.serve(2)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(host.state).toEqual({ ...VIEW, usage: 'denied', noticed_at_ms: 1 })
+      expect(useTelemetryConsentStore.getState().view).toEqual(host.state)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('sends the last choice again when an older save lands after its stall and undoes it', async () => {
+    vi.useFakeTimers()
+    try {
+      const host = heldHost(VIEW)
+      const { change } = useTelemetryConsentStore.getState()
+
+      void change({ usage: 'granted', noticed: true })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      void change({ usage: 'denied', noticed: true })
+      await vi.advanceTimersByTimeAsync(0)
+      host.serve(1)
+      await vi.advanceTimersByTimeAsync(0)
+      host.serve(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(host.state.usage).toBe('granted')
+      for (const index of [2, 3]) {
+        host.serve(index)
+        await vi.advanceTimersByTimeAsync(0)
+      }
+
+      expect(host.state.usage).toBe('denied')
+      expect(useTelemetryConsentStore.getState().view?.usage).toBe('denied')
+      expect(mocks.set).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('after a hang, queued requests still go to the host one at a time', async () => {
+    vi.useFakeTimers()
+    try {
+      const host = heldHost(VIEW)
+      const { load, change } = useTelemetryConsentStore.getState()
+
+      void change({ usage: 'denied' })
+      void load()
+      void load()
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      expect(mocks.get).toHaveBeenCalledTimes(1)
+
+      host.serve(1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.get).toHaveBeenCalledTimes(2)
+      host.serve(2)
+      await vi.advanceTimersByTimeAsync(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a read that never answers gives its caller a stalled failure', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.get.mockReturnValue(new Promise(() => {}))
+      let result: IpcResult<TelemetryView> | undefined
+      void useTelemetryConsentStore
+        .getState()
+        .load()
+        .then((reply) => {
+          result = reply
+        })
+
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS - 1)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toEqual({
+        success: false,
+        code: 'TELEMETRY_STALLED',
+        error: 'The host did not answer in time.'
+      })
     } finally {
       vi.useRealTimers()
     }

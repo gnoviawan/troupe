@@ -1,0 +1,314 @@
+//! The consent queue, the onboarding step and the one-time notice, against
+//! `telemetry-consent-store.ts`, `PrivacyStep.tsx` and `PrivacyNoticeCard.tsx`.
+
+use client::http::HttpError;
+use model::privacy::{Change, Choice};
+use model::setup::{Decision, PRIVACY_STEP, PROJECT_STEP};
+use rune::Runtime;
+use serde_json::{Value, json};
+
+use super::{PrivacyFetch, SEEN_SECS, STALLED_SECS, StepFailure};
+use crate::State;
+use crate::tests::{connected, loaded, present, runtime_with, tap};
+
+fn view(noticed: bool) -> Value {
+    json!({
+        "install_id": "11111111-2222-4333-8444-555555555555", "anonymous": true, "usage": "undecided", "errors": "undecided",
+        "noticed_at_ms": if noticed { json!(1) } else { Value::Null }, "disabled_by": null, "disabled_by_var": null
+    })
+}
+
+fn failure(code: &str) -> HttpError {
+    HttpError::Refused { code: code.into(), message: "no".into(), status: 403 }
+}
+
+fn answer(s: &mut State, result: Result<Value, HttpError>) {
+    let seq = s.session.privacy.issued;
+    s.privacy_fetched(PrivacyFetch::Consent(seq), result);
+}
+
+fn redraw(rt: &mut Runtime<State>) {
+    rt.update_if(|_, _| true);
+    rt.frame(0.05);
+    rt.frame(1.0);
+}
+
+/// The saves that change something: the empty one before the notice only asks whether this device may save.
+fn saves(s: &State) -> Vec<Value> {
+    let sent = s.session.privacy.sent.iter().filter(|r| r.path == "/api/telemetry");
+    sent.filter_map(|r| r.body.clone()).filter(|body| *body != json!({})).collect()
+}
+
+/// Asks for the notice of a host that never showed it, on a device that may save.
+fn open_notice(s: &mut State) {
+    s.privacy_check_notice();
+    answer(s, Ok(view(false)));
+    assert!(!s.session.privacy.notice.open, "not before the host admits a save");
+    answer(s, Ok(view(false)));
+    assert!(s.session.privacy.notice.open);
+}
+
+fn steps(s: &State) -> Vec<Value> {
+    s.session.privacy.sent.iter().filter(|r| r.path == "/api/telemetry/onboarding-step").filter_map(|r| r.body.clone()).collect()
+}
+
+fn on_privacy_step(size: (f32, f32)) -> Runtime<State> {
+    let mut s = connected();
+    s.first_run.latched = Some(Decision::Show);
+    s.onboarding_step(PRIVACY_STEP);
+    runtime_with(s, size)
+}
+
+#[test]
+fn continue_waits_for_the_read_then_saves_the_defaults() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    assert!(present(&rt, "privacy-loading"));
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP, "nothing to save before the host answers");
+    assert!(saves(&rt.state).is_empty());
+
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    assert!(!present(&rt, "privacy-loading"));
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "granted", "errors": "denied" })]);
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP, "it goes on once the answers are saved");
+    answer(&mut rt.state, Ok(view(true)));
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(steps(&rt.state), [json!({ "step": "privacy", "outcome": "completed" })]);
+}
+
+#[test]
+fn the_steps_switches_set_what_continue_saves() {
+    let mut rt = on_privacy_step((390.0, 844.0));
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    tap(&mut rt, "onboarding-privacy-errors-switch");
+    rt.state.privacy_step_next();
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied", "errors": "granted" })]);
+}
+
+#[test]
+fn a_read_that_never_answers_ends_in_an_error_and_continue_goes_on() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    rt.state.privacy_tick(rt.state.now + STALLED_SECS);
+    redraw(&mut rt);
+    assert!(present(&rt, "privacy-read-error"));
+    tap(&mut rt, "privacy-read-error-retry");
+    assert_eq!(rt.state.session.privacy.issued, 2, "Try again reads again");
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(steps(&rt.state), [json!({ "step": "privacy", "outcome": "skipped" })]);
+}
+
+#[test]
+fn a_failed_save_keeps_the_answers_for_the_notice() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    tap(&mut rt, "onboarding-privacy-continue");
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    redraw(&mut rt);
+    assert_eq!(rt.state.session.privacy.step.failure, Some(StepFailure::NotSaved));
+    assert!(present(&rt, "privacy-save-error"));
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+
+    let s = &mut rt.state;
+    open_notice(s);
+    s.privacy_notice_close("Got it");
+    assert_eq!(
+        saves(s).last(),
+        Some(&json!({ "noticed": true, "usage": "denied", "errors": "denied" })),
+        "Got it saves the onboarding answers"
+    );
+}
+
+#[test]
+fn a_view_only_device_goes_on_without_a_save() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-continue");
+    answer(&mut rt.state, Err(failure("FORBIDDEN")));
+    redraw(&mut rt);
+    assert!(present(&rt, "privacy-view-only"));
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(saves(&rt.state).len(), 1);
+}
+
+fn noticed_workspace(size: (f32, f32)) -> Runtime<State> {
+    let mut s = loaded();
+    s.first_run.latched = Some(Decision::Skip);
+    s.notify.visible = true;
+    open_notice(&mut s);
+    runtime_with(s, size)
+}
+
+#[test]
+fn the_notice_records_itself_once_seen_and_stays_until_closed() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    assert!(present(&rt, crate::privacy_notice::KEY));
+    rt.state.privacy_tick(10.0);
+    rt.state.privacy_tick(10.0 + SEEN_SECS - 0.1);
+    assert!(saves(&rt.state).is_empty(), "not seen long enough yet");
+    rt.state.privacy_tick(10.0 + SEEN_SECS);
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true })]);
+    answer(&mut rt.state, Ok(view(true)));
+    redraw(&mut rt);
+    assert!(present(&rt, "privacy-notice"), "it stays until the user closes it");
+    tap(&mut rt, "privacy-notice-got-it");
+    assert!(!rt.state.session.privacy.notice.open);
+    assert_eq!(saves(&rt.state).len(), 1, "already recorded");
+}
+
+#[test]
+fn a_notice_in_a_hidden_window_is_not_seen() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    rt.state.privacy_tick(10.0);
+    rt.state.notify.visible = false;
+    rt.state.privacy_tick(10.0 + SEEN_SECS);
+    rt.state.notify.visible = true;
+    rt.state.privacy_tick(20.0);
+    rt.state.privacy_tick(20.0 + SEEN_SECS - 0.1);
+    assert!(saves(&rt.state).is_empty(), "the time starts again when the window shows");
+}
+
+#[test]
+fn the_notices_switch_and_link_save_and_open_settings() {
+    let mut rt = noticed_workspace((390.0, 844.0));
+    tap(&mut rt, "privacy-notice-usage");
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied" })]);
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    redraw(&mut rt);
+    assert!(present(&rt, "privacy-notice-error"));
+    assert!(rt.state.session.privacy.notice_answers().usage, "a failed save puts the switch back");
+    tap(&mut rt, "privacy-notice-settings");
+    assert_eq!(rt.state.settings_page().id, "privacy");
+    assert!(!rt.state.session.privacy.notice.open);
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true })));
+}
+
+#[test]
+fn a_host_that_was_told_shows_no_notice() {
+    let mut s = connected();
+    s.first_run.latched = Some(Decision::Skip);
+    s.privacy_check_notice();
+    answer(&mut s, Ok(view(true)));
+    assert!(!s.session.privacy.notice.open);
+    s.privacy_check_notice();
+    let mut off = view(false);
+    off["disabled_by"] = json!("env");
+    answer(&mut s, Ok(off));
+    assert!(!s.session.privacy.notice.open, "an off switch makes it moot");
+}
+
+#[test]
+fn a_device_that_may_only_view_gets_no_notice() {
+    let mut s = connected();
+    s.first_run.latched = Some(Decision::Skip);
+    s.privacy_check_notice();
+    answer(&mut s, Ok(view(false)));
+    assert_eq!(s.session.privacy.sent.last().and_then(|r| r.body.clone()), Some(json!({})), "an empty save asks first");
+    answer(&mut s, Err(failure("FORBIDDEN")));
+    assert!(!s.session.privacy.notice.open);
+    assert!(saves(&s).is_empty());
+}
+
+fn answered_view(usage: &str) -> Value {
+    let mut view = view(true);
+    view["usage"] = json!(usage);
+    view["errors"] = json!("denied");
+    view
+}
+
+/// Continue stalls with usage on, then the user turns usage off. Returns the stalled save's number.
+fn stalled_with_usage_then_off(rt: &mut Runtime<State>) -> u64 {
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(rt);
+    tap(rt, "onboarding-privacy-continue");
+    let stalled = rt.state.session.privacy.issued;
+    rt.state.privacy_tick(rt.state.now + STALLED_SECS);
+    redraw(rt);
+    tap(rt, "onboarding-privacy-usage-switch");
+    stalled
+}
+
+#[test]
+fn turning_usage_off_wins_over_a_stalled_save_that_lands_after_the_step() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    let stalled = stalled_with_usage_then_off(&mut rt);
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(saves(&rt.state).len(), 1, "it went on without a save");
+
+    rt.state.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    let off = json!({ "noticed": true, "usage": "denied", "errors": "denied" });
+    assert_eq!(saves(&rt.state).last(), Some(&off));
+    answer(&mut rt.state, Ok(answered_view("denied")));
+    assert_eq!(saves(&rt.state).len(), 2, "once is enough");
+}
+
+#[test]
+fn turning_usage_off_wins_over_a_stalled_save_that_lands_on_the_step() {
+    let mut rt = on_privacy_step((1280.0, 900.0));
+    let stalled = stalled_with_usage_then_off(&mut rt);
+    rt.state.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    assert_eq!(saves(&rt.state).len(), 1, "the switch is not an answer until the user goes on");
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "usage": "denied", "errors": "denied" })));
+}
+
+#[test]
+fn a_newer_save_wins_over_a_stalled_one_that_lands_after_it() {
+    let mut s = connected();
+    let usage = |usage| Change { usage: Some(usage), ..Default::default() };
+    s.privacy_change(usage(Choice::Granted));
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_change(usage(Choice::Denied));
+    answer(&mut s, Ok(answered_view("denied")));
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    answer(&mut s, Ok(answered_view("granted")));
+    assert_eq!(saves(&s).len(), 3);
+    assert_eq!(saves(&s).last(), Some(&json!({ "usage": "denied" })));
+}
+
+fn height(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect[3]
+}
+
+#[test]
+fn a_phone_gets_44_px_targets_on_the_step() {
+    let mut rt = on_privacy_step((390.0, 844.0));
+    rt.state.privacy_tick(rt.state.now + STALLED_SECS);
+    redraw(&mut rt);
+    for key in ["privacy-read-error-retry", "privacy-docs", "onboarding-privacy-continue"] {
+        assert!(height(&rt, key) >= 44.0, "{key}: {}", height(&rt, key));
+    }
+    rt.state.privacy_reload();
+    answer(&mut rt.state, Ok(view(false)));
+    rt.state.privacy_step_save();
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    redraw(&mut rt);
+    assert!(height(&rt, "privacy-save-error-retry") >= 44.0);
+}
+
+#[test]
+fn requests_go_one_at_a_time_and_a_late_answer_is_read_again() {
+    let mut s = connected();
+    s.privacy_page_opened();
+    s.privacy_change(Change { anonymous: Some(false), ..Default::default() });
+    assert_eq!(s.session.privacy.sent.len(), 1, "the change waits for the read");
+    s.privacy_tick(s.now + STALLED_SECS);
+    assert_eq!(s.session.privacy.sent.len(), 2, "a hung read lets the change go");
+    s.privacy_fetched(PrivacyFetch::Consent(2), Ok(view(true)));
+    s.privacy_fetched(PrivacyFetch::Consent(1), Ok(view(false)));
+    assert!(s.session.privacy.view.as_ref().is_some_and(|v| v.noticed_at_ms.is_some()), "the late answer does not replace the newer one");
+    assert_eq!(s.session.privacy.sent.len(), 3, "the host is asked once more");
+    assert_eq!(s.session.privacy.error, None, "the change went through");
+}

@@ -19,3 +19,12 @@ export interface TelemetryConsentChange {
   noticed?: boolean
   reset_install_id?: boolean
 }
+
+export type TelemetryOnboardingStep = 'welcome' | 'agents' | 'privacy' | 'project'
+
+export type TelemetryStepOutcome = 'completed' | 'skipped'
+
+export interface TelemetryOnboardingStepReport {
+  step: TelemetryOnboardingStep
+  outcome: TelemetryStepOutcome
+}

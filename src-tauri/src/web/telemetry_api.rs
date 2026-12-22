@@ -3,10 +3,10 @@ use std::net::SocketAddr;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, State};
 use axum::http::request::Parts;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::telemetry::{ConsentChange, Telemetry, TelemetryView};
+use crate::telemetry::{ConsentChange, OnboardingStepReport, Telemetry, TelemetryView};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -20,15 +20,16 @@ pub struct TelemetryRouteState {
 pub fn telemetry_router<S>(state: TelemetryRouteState) -> Router<S> {
     Router::new()
         .route("/api/telemetry", get(get_consent).put(put_consent))
+        .route("/api/telemetry/onboarding-step", post(post_onboarding_step))
         .with_state(state)
 }
 
-fn caller(
+fn caller<T>(
     state: &TelemetryRouteState,
     parts: &Parts,
     peer: SocketAddr,
     write: bool,
-) -> Result<std::sync::Arc<Telemetry>, Box<Json<IpcBody<TelemetryView>>>> {
+) -> Result<std::sync::Arc<Telemetry>, Box<Json<IpcBody<T>>>> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
         || (!state.token_gated
             && crate::web::capabilities::transport_peer(parts, peer)
@@ -93,4 +94,24 @@ async fn put_consent(
             ))
         }
     }
+}
+
+async fn post_onboarding_step(
+    State(state): State<TelemetryRouteState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    parts: Parts,
+    report: Result<Json<OnboardingStepReport>, JsonRejection>,
+) -> Json<IpcBody<()>> {
+    let telemetry = match caller(&state, &parts, peer, false) {
+        Ok(telemetry) => telemetry,
+        Err(refused) => return *refused,
+    };
+    let Ok(Json(report)) = report else {
+        return Json(IpcBody::err(
+            "malformed onboarding step",
+            "INVALID_ONBOARDING_STEP",
+        ));
+    };
+    telemetry.record(report.event());
+    Json(IpcBody::ok(()))
 }

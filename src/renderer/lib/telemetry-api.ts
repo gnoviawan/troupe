@@ -2,9 +2,12 @@ import type { IpcResult } from '@shared/types/ipc.types'
 import type {
   TelemetryChoice,
   TelemetryConsentChange,
+  TelemetryOnboardingStep,
+  TelemetryOnboardingStepReport,
+  TelemetryStepOutcome,
   TelemetryView
 } from '@shared/types/telemetry.types'
-import { getJson, putJson } from './ipc/http'
+import { getJson, postJson, putJson } from './ipc/http'
 import { invokeIpc } from './ipc/tauri'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
@@ -14,16 +17,19 @@ const ROUTE = '/api/telemetry'
 export interface TelemetryApi {
   get(): Promise<IpcResult<TelemetryView>>
   set(change: TelemetryConsentChange): Promise<IpcResult<TelemetryView>>
+  reportOnboardingStep(report: TelemetryOnboardingStepReport): Promise<IpcResult<null>>
 }
 
 export const desktopTelemetryApi: TelemetryApi = {
   get: () => invokeIpc('telemetry_get'),
-  set: (change) => invokeIpc('telemetry_set', { change })
+  set: (change) => invokeIpc('telemetry_set', { change }),
+  reportOnboardingStep: (report) => invokeIpc('telemetry_onboarding_step', { report })
 }
 
 export const webTelemetryApi: TelemetryApi = {
   get: () => getJson(ROUTE),
-  set: (change) => putJson(ROUTE, change)
+  set: (change) => putJson(ROUTE, change),
+  reportOnboardingStep: (report) => postJson(`${ROUTE}/onboarding-step`, report)
 }
 
 function transport(): TelemetryApi {
@@ -42,7 +48,22 @@ export const telemetryApi: TelemetryApi = {
       })
     }
     return result
-  }
+  },
+  reportOnboardingStep: (report) => transport().reportOnboardingStep(report)
+}
+
+export function reportOnboardingStep(
+  step: TelemetryOnboardingStep,
+  outcome: TelemetryStepOutcome
+): void {
+  void telemetryApi.reportOnboardingStep({ step, outcome }).then((result) => {
+    if (result.success) return
+    void logFrontendError({
+      level: 'warn',
+      source: 'telemetry-api',
+      message: `onboarding step ${step} not reported: code=${result.code}`
+    })
+  })
 }
 
 export interface PrivacyAnswers {

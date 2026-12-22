@@ -1,0 +1,73 @@
+use serde_json::{Value, json};
+
+use super::{Answers, Change, Choice, StepOutcome, View, copy, never_sent};
+
+fn view(patch: Value) -> View {
+    let mut body = json!({
+        "install_id": "3f9c2e71-8a4d-4b0e-9d6a-1c5f7e0ba21b",
+        "anonymous": true,
+        "usage": "granted",
+        "errors": "undecided",
+        "noticed_at_ms": null,
+        "disabled_by": null,
+        "disabled_by_var": null
+    });
+    for (key, value) in patch.as_object().expect("a patch object") {
+        body[key] = value.clone();
+    }
+    serde_json::from_value(body).expect("a host view")
+}
+
+#[test]
+fn a_fresh_host_answers_usage_on_errors_off_and_waits_for_the_notice() {
+    let fresh = view(json!({}));
+    assert_eq!(fresh.answers(), Answers { usage: true, errors: false });
+    assert!(fresh.needs_notice());
+    assert!(!fresh.usage_on(), "usage stats wait for the notice");
+    let noticed = view(json!({ "noticed_at_ms": 1 }));
+    assert!(!noticed.needs_notice());
+    assert!(noticed.usage_on());
+    assert!(!view(json!({ "noticed_at_ms": 1, "usage": "denied" })).usage_on());
+}
+
+#[test]
+fn a_change_carries_only_the_fields_it_sets() {
+    let body = |change: Change| serde_json::to_value(change).unwrap();
+    assert_eq!(body(Change { anonymous: Some(false), ..Change::default() }), json!({ "anonymous": false }));
+    assert_eq!(body(Change { reset_install_id: Some(true), ..Change::default() }), json!({ "reset_install_id": true }));
+    assert_eq!(body(Answers::DEFAULT.change()), json!({ "noticed": true, "usage": "granted", "errors": "denied" }));
+    assert_eq!(Choice::answered(true), Choice::Granted);
+}
+
+#[test]
+fn an_off_switch_names_its_variable_and_needs_no_notice() {
+    let code = |by: &str, var: Value| {
+        let view = view(json!({ "disabled_by": by, "disabled_by_var": var }));
+        assert!(!view.needs_notice());
+        view.off_reason().expect("a reason").code
+    };
+    assert_eq!(code("env", json!("DO_NOT_TRACK")), "DO_NOT_TRACK");
+    assert_eq!(code("env", json!("TROUPE_TELEMETRY")), "TROUPE_TELEMETRY=off");
+    assert_eq!(code("ci", json!("GITHUB_ACTIONS")), "GITHUB_ACTIONS");
+    assert_eq!(code("ci", Value::Null), "CI");
+    assert_eq!(code("config", Value::Null), "telemetry.enabled");
+    assert_eq!(view(json!({})).off_reason(), None);
+}
+
+#[test]
+fn the_copy_and_the_outcomes_read_as_reacts() {
+    assert_eq!(copy("notice.title"), "Troupe now shares usage stats");
+    assert_eq!(never_sent().collect::<Vec<_>>(), ["Code", "Prompts", "File paths", "Project names", "Your name or email"]);
+    assert_eq!(serde_json::to_value(StepOutcome::picked(true)).unwrap(), json!("completed"));
+    assert_eq!(serde_json::to_value(StepOutcome::picked(false)).unwrap(), json!("skipped"));
+}
+
+#[test]
+fn a_later_change_wins_field_by_field_and_a_reset_is_not_repeated() {
+    let reset = Change { anonymous: Some(false), reset_install_id: Some(true), ..Change::default() };
+    let both = reset.then(Answers::ALL_OFF.change());
+    assert_eq!(both, Change { anonymous: Some(false), ..Answers::ALL_OFF.change() });
+    assert!(!both.holds_in(&view(json!({ "anonymous": false }))));
+    assert!(both.holds_in(&view(json!({ "anonymous": false, "usage": "denied", "errors": "denied" }))));
+    assert!(Change::default().holds_in(&view(json!({}))));
+}

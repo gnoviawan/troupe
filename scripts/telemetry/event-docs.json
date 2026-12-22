@@ -75,6 +75,10 @@
     "sent_when": "Each time you install an MCP server",
     "tier": "Usage stats"
   },
+  "onboarding_step": {
+    "sent_when": "Each time you leave an onboarding step forward",
+    "tier": "Usage stats"
+  },
   "telemetry_opted_out": {
     "sent_when": "Each time you turn usage stats off after the notice",
     "tier": "Usage stats"
