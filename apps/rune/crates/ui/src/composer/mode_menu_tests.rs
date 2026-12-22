@@ -20,7 +20,7 @@ const CLAUDE: &[(&str, &str, &str)] = &[
 
 fn view(s: &App, _: &mut Cx<App>) -> El {
     let mode = |&(id, name, says): &(&str, &str, &str)| ModeRow { id: id.into(), name: name.into(), description: Some(says.into()) };
-    let model = ModeView { current: "default".into(), modes: s.modes.iter().map(mode).collect(), agent_name: Some("Claude Code".into()), open: true };
+    let model = ModeView { current: "default".into(), modes: s.modes.iter().map(mode).collect(), agent_name: Some("Claude Code".into()), open: true, disabled: false };
     let on: OnControl<App> = Rc::new(|s, act| s.acts.push(act));
     let mut layer = Vec::new();
     let chip = mode_chip(theme::tokens("termul", true), "c", &model, true, Placement::BottomStart, &on, &mut layer);

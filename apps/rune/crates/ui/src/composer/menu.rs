@@ -318,6 +318,11 @@ pub struct Section {
 }
 
 impl Section {
+    /// Whether it is a line of words alone.
+    pub(super) fn is_note(&self) -> bool {
+        self.heading.is_none() && self.items.is_empty() && self.notice.is_some()
+    }
+
     fn of(heading: Option<String>, items: Vec<Item>) -> Section {
         Section { heading, notice: None, items, rank: 0.0 }
     }

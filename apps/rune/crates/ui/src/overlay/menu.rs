@@ -480,6 +480,7 @@ pub struct Menu {
     min_width: f32,
     max_height: Option<f32>,
     at: Option<PointerPress>,
+    anchor_to: Option<String>,
     name: Option<String>,
     touch: bool,
     panel: bool,
@@ -501,6 +502,7 @@ impl Menu {
             min_width: 128.0,
             max_height: None,
             at: None,
+            anchor_to: None,
             name: None,
             touch: false,
             panel: false,
@@ -545,6 +547,12 @@ impl Menu {
     /// [`Placement::RightEnd`] beside the whole parent menu with their bottoms in line.
     pub fn placement(mut self, p: Placement) -> Self {
         self.placement = p;
+        self
+    }
+    /// Opens from the element keyed `key` in place of the trigger, such as the whole card the
+    /// trigger is in, so the menu clears all of it.
+    pub fn anchor_to(mut self, key: impl Into<String>) -> Self {
+        self.anchor_to = Some(key.into());
         self
     }
     /// A fixed width (`w-56`); otherwise the rows set it, `min_width` at least.
@@ -681,7 +689,7 @@ impl Menu {
                 layer.push(el().key(point.clone()).absolute(p.x, p.y).size(0.0, 0.0));
                 (point, 0.0)
             }
-            None => (anchor_key.clone(), 4.0),
+            None => (self.anchor_to.clone().unwrap_or_else(|| anchor_key.clone()), 4.0),
         };
         let placement = if context { Placement::BottomStart } else { self.placement };
         // Submenus anchor to rows inside this surface, so they mount after it.

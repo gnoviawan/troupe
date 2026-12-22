@@ -130,3 +130,12 @@ fn rows_and_back_grow_for_a_finger() {
     crate::pointer::sync_coarse(false);
     assert!(element(&rt, "c-row-0").rect[3] >= 44.0 && element(&rt, "c-menu-back").rect[3] >= 44.0);
 }
+
+#[test]
+fn what_is_not_listed_is_said_under_the_rows_not_among_them() {
+    let entries = (0..284).map(|n| entry(&format!("file-{n}.rs"), false)).collect();
+    let listing = Listing::Ready(entries);
+    let rt = draw(mention(Panel::Explorer(ROOT.into()), "", Some(listing), &[], CanvasListing::Loading), Some("Explorer"), "");
+    let (list, more) = (element(&rt, "c-list").rect, words(&rt, "84 more not shown. Type a name to search.").rect);
+    assert!(more[1] >= list[1] + list[3], "under the scroller: {list:?} {more:?}");
+}

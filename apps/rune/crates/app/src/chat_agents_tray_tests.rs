@@ -227,11 +227,11 @@ fn the_transcript_draws_no_inline_subagent_cards() {
 
 // The phone.
 
-fn phone_chat() -> Runtime<State> {
+pub(crate) fn phone_chat(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         if s.session.host.is_none() {
@@ -260,7 +260,7 @@ fn phone_chat() -> Runtime<State> {
 
 #[test]
 fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
-    let mut rt = phone_chat();
+    let mut rt = phone_chat((390.0, 844.0));
     assert!(element(&rt, TOGGLE).is_some(), "the phone shows the strip too");
     tap_settled(&mut rt, TOGGLE);
     assert_eq!(rt.state.session.chat.agents_sheet.as_deref(), Some(CHAT));
@@ -283,7 +283,7 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
 
 #[test]
 fn a_stop_confirm_for_a_subagent_that_settled_goes_away() {
-    let mut rt = phone_chat();
+    let mut rt = phone_chat((390.0, 844.0));
     tap_settled(&mut rt, TOGGLE);
     tap_settled(&mut rt, "agents-sheet-stop-a");
     assert!(rt.state.session.chat.subagent_stop_ask.is_some());

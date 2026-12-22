@@ -188,7 +188,11 @@ pub struct Spec<'a> {
     /// working copy drops its branch.
     pub narrow: bool,
     pub busy: bool,
+    /// A permission or consent card over the composer waits on the user, with the main action.
+    pub card_waits: bool,
     pub disabled: bool,
+    /// Nothing can be added or picked: a read-only chat, or one that is starting.
+    pub locked: bool,
     pub placeholder: String,
     /// The agent chip's text, when the host shows one.
     pub agent: Option<String>,
@@ -354,6 +358,7 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
         card.child(toolbar.padding(edge).gap(4.0).child(start).child(prompt).child(end))
     } else {
         let prompt_pad = match (phone, spec.attachments.is_empty()) {
+            _ if spec.history.is_some() => [7.0, 16.0, 4.0, 16.0],
             (true, _) => [12.0, 16.0, 2.0, 16.0],
             (false, true) => [14.0, 16.0, 4.0, 16.0],
             (false, false) => [12.0, 16.0, 4.0, 16.0],
@@ -404,7 +409,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
         (_, true) => (32.0, 2.0, 8.0, 2.0),
         _ => (32.0, 6.0, 16.0, 2.0),
     };
-    let copy = working_copy(t, &spec.key, &spec.foot, spec.narrow, phone, &hooks.workspace);
+    let copy = working_copy(t, &spec.key, &spec.foot, spec.narrow, phone, spec.locked, &hooks.workspace);
     let ring = spec.usage.as_ref().filter(|u| u.shown());
     let mode = shown_mode(spec).filter(|_| !spec.narrow);
     let model = model_size(spec);

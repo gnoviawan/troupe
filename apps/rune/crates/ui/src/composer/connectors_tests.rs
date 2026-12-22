@@ -26,7 +26,7 @@ fn an_unknown_server_is_a_letter_and_github_is_not() {
 
 fn menu(_: &(), _: &mut Cx<()>) -> El {
     let server = |name: &str, on: bool| ConnectorRow { id: name.into(), name: name.into(), on, needs_sign_in: !on, icon: None };
-    let model = Connectors { rows: vec![server("GitHub", true), server("Linear", false)], footnote: Footnote::NextChat, open: true };
+    let model = Connectors { rows: vec![server("GitHub", true), server("Linear", false)], footnote: Footnote::NextChat, open: true, disabled: false };
     let on: OnConnectors<()> = Rc::new(|_, _| {});
     let mut layer = Vec::new();
     let chip = button(theme::tokens("termul", true), "c", &model, &on, &mut layer);

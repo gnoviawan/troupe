@@ -12,6 +12,8 @@ struct S {
     kind: &'static str,
     w: f32,
     phone: bool,
+    /// The room over the notice.
+    above: f32,
 }
 
 fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
@@ -44,11 +46,15 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
             target: "work".into(),
         }),
     };
-    rune::col().h(600.0).pt(300.0).child(rune::col().w(s.w).child(notice))
+    rune::col().h(600.0).pt(s.above).child(rune::col().w(s.w).child(notice))
 }
 
 fn draw(kind: &'static str, w: f32, phone: bool) -> Runtime<S> {
-    let mut rt = Runtime::new(S { kind, w, phone }, view, (800.0, 600.0), Env::new(true, 1.0));
+    draw_under(300.0, kind, w, phone)
+}
+
+fn draw_under(above: f32, kind: &'static str, w: f32, phone: bool) -> Runtime<S> {
+    let mut rt = Runtime::new(S { kind, w, phone, above }, view, (800.0, 600.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt
 }
@@ -122,4 +128,18 @@ fn the_account_menu_marks_the_chosen_account_and_names_the_exhausted_one() {
             ("menuitem".to_owned(), "Personal Resets in 2h 40m".to_owned(), false),
         ]
     );
+}
+
+#[test]
+fn the_account_menu_opens_over_the_whole_notice_and_stays_on_screen() {
+    let menu = |above| {
+        let mut rt = draw_under(above, "menu", 768.0, false);
+        rt.frame(0.016);
+        rt.settle_all();
+        (rect(&rt, "n-accounts-menu"), rect(&rt, "n"))
+    };
+    let (list, notice) = menu(300.0);
+    assert!(list[1] + list[3] <= notice[1], "clear of the notice: {list:?} {notice:?}");
+    let (list, _) = menu(10.0);
+    assert!(list[1] >= 0.0 && list[1] + list[3] <= 600.0, "on screen with no room above: {list:?}");
 }

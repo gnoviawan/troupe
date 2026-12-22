@@ -10,7 +10,7 @@ use theme::Tokens;
 use theme::icons as i;
 use model::worktrees::OUTSIDE_PROJECT_ROOT_REASON;
 
-use super::controls::{chevron, chip};
+use super::controls::{chevron, chip, off};
 use super::foot_fit::{Line, Name, Status, text_width};
 use crate::base::button::GHOST_PRESS;
 use crate::overlay::{Menu, MenuItem, Placement};
@@ -285,7 +285,7 @@ fn named(name: &str) -> &'static rune::Icon {
 
 /// The strip's items: optional Troupe Connect Computer + GitHub Repository pickers, then
 /// (for a git project) the Workspace select; and what it leads to, the branch, worktree or base.
-fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, phone: bool) -> WorkingCopy<'a> {
+fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Workspace, on: &OnWorkspace<S>, phone: bool, locked: bool) -> WorkingCopy<'a> {
     let pick = |act: WorkspaceAct| {
         let on = on.clone();
         move |s: &mut S| on(s, act.clone())
@@ -305,7 +305,10 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
         Item {
             name: Some(trigger.name()),
             status: trigger.status(),
-            draw: Box::new(move |shown, layer| menu.build(t, layer, trigger.draw(t, shown.named).on_press(toggle))),
+            draw: Box::new(move |shown, layer| {
+                let trigger = trigger.draw(t, shown.named);
+                menu.build(t, layer, if locked { off(trigger) } else { trigger.on_press(toggle) })
+            }),
         }
     };
     // A row that is off keeps its place and says why; it takes no press.
@@ -399,7 +402,7 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
 
 /// A composer's working copy: a chat's read-only label, or the launcher's strip. A `narrow` label
 /// leaves the branch to its tooltip. The phone shows none for a chat.
-pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
+pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, locked: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
     match foot {
         Foot::Chat { worktree, branch } if !phone => {
             let name = worktree.as_deref().unwrap_or("Current checkout").to_owned();
@@ -411,8 +414,8 @@ pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot
             let words = if narrow { name } else { full.clone() };
             WorkingCopy { picks: vec![read_only(t, format!("{key}-worktree"), lead, words, full, false)], place: Vec::new() }
         }
-        Foot::Launcher { branch, workspace: Some(w) } if phone => strip(t, &format!("{key}-strip"), branch.as_deref(), w, on, true),
-        Foot::Launcher { branch, workspace: Some(w) } => strip(t, key, branch.as_deref(), w, on, false),
+        Foot::Launcher { branch, workspace: Some(w) } if phone => strip(t, &format!("{key}-strip"), branch.as_deref(), w, on, true, locked),
+        Foot::Launcher { branch, workspace: Some(w) } => strip(t, key, branch.as_deref(), w, on, false, locked),
         _ => WorkingCopy::default(),
     }
 }

@@ -278,6 +278,7 @@ fn account_menu<S: 'static>(t: &'static Tokens, spec: &LimitDock, menu: &Menu, o
     let mut list = Accounts::new(format!("{}-accounts", spec.key))
         .name("Accounts")
         .width(if phone { 300.0 } else { 260.0 })
+        .anchor_to(spec.key.clone())
         .placement(Placement::TopStart)
         .touch(phone)
         .open(menu.open);

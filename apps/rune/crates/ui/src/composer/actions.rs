@@ -5,6 +5,7 @@ use rune::{El, Tx, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::controls::CHIP_OPEN;
 use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon, waits};
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::pointer::TOUCH_TARGET;
@@ -18,7 +19,8 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
     if spec.busy && !can_send {
         let cancel = hooks.cancel.clone();
         return Button::icon_only(&super::glyphs::STOP, "Cancel turn", ButtonSize::IconSm)
-            .variant(ButtonVariant::Composer)
+            // One blue button at a time: a card that waits on the user has it.
+            .variant(if spec.card_waits { ButtonVariant::Secondary } else { ButtonVariant::Composer })
             .side(size)
             .reach(reach)
             .glyph(12.0)
@@ -42,13 +44,14 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
 
 /// What the button beside it does while a turn runs: Esc stops the turn (a phone has no Esc key),
 /// and a draft waits for the turn to end. While a stopped chat reopens, that Send still takes a
-/// draft, and that a queued prompt goes once it is back.
+/// draft, and that a queued prompt goes once it is back. No word on Esc while it closes the model
+/// panel, or while a card waits on the user.
 pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
     let words = match (spec.busy, can_send) {
         (false, true) if spec.resuming => "Resuming…",
         (false, false) if spec.resuming && !spec.queue.is_empty() => "Sends when the chat is ready",
         (true, true) => "Sends after this turn",
-        (true, false) if spec.place != Place::Phone => "esc to stop",
+        (true, false) if spec.place != Place::Phone && !spec.card_waits && !spec.selector.as_ref().is_some_and(|s| s.open) => "esc to stop",
         _ => return None,
     };
     let font = if spec.place == Place::Phone { TEXT_TOUCH } else { TEXT_XS };
@@ -58,20 +61,27 @@ pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
 
 pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    // `text-muted-foreground hover:text-foreground` on the ghost's wash. Not `disabled`: a closed
-    // session keeps the button (and its menu's attach rows) and only drops it from the tab order.
+    // `text-muted-foreground hover:text-foreground` on the ghost's wash. A closed session keeps the
+    // button (and its menu's attach rows) and only drops it from the tab order.
     let add = |side: f32, reach: f32, glyph: f32| {
-        Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
+        let button = Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
+            // It keeps its place while the chat takes nothing.
+            .disabled(spec.locked)
             .side(side)
             .reach(reach)
             .glyph(glyph)
-            .rest_ink(c.muted_foreground)
+            .rest_ink(if spec.add_open { c.foreground } else { c.muted_foreground });
+        let button = if spec.add_open { button.fill(c.foreground.alpha(CHIP_OPEN)) } else { button };
+        button
             .build(t)
             .key(format!("{}-add", spec.key))
             .focusable(!spec.disabled)
             .press_on_return()
     };
+    if spec.locked {
+        return if spec.place == Place::Phone { add(36.0, TOUCH_TARGET, 20.0) } else { add(32.0, 32.0, 18.0) };
+    }
     if spec.place == Place::Phone {
         let sheet = hooks.add_sheet.clone();
         return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
@@ -105,6 +115,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         .name("Add to chat")
         .width(256.0)
         .panel()
+        .anchor_to(format!("{}-card", spec.key))
         .placement(Placement::TopStart)
         .item(
             MenuItem::new("Add files or photos")

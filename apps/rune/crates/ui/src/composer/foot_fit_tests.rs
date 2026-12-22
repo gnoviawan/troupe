@@ -129,3 +129,14 @@ fn a_chats_working_copy_gives_way_to_its_chips() {
         assert_eq!(rect(&rt, "c-foot")[3], 32.0, "one line at {width}");
     }
 }
+
+/// Board 95: the short status frees the room, so every name stays.
+#[test]
+fn a_status_shortens_before_a_name_goes() {
+    let detached = Workspace { computers: Vec::new(), computer: None, repos: Vec::new(), repo: None, ..crowded() };
+    let short_with_every_name = (400..816).step_by(4).any(|width| {
+        let (_, shown) = foot(launcher(detached.clone(), width as f32));
+        ["New worktree", "Base branch", "Detached HEAD", "Opus 4.5"].iter().all(|words| text(&shown, words).is_some())
+    });
+    assert!(short_with_every_name);
+}

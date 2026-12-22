@@ -54,6 +54,8 @@ pub struct ModeView {
     pub modes: Vec<ModeRow>,
     pub agent_name: Option<String>,
     pub open: bool,
+    /// The mode cannot change now: a read-only chat, or one that is starting.
+    pub disabled: bool,
 }
 
 /// The context window the agent reports (`SessionUsage`).
@@ -109,10 +111,17 @@ pub(super) fn chip(t: &Tokens, key: String, label: String, open: bool) -> El {
         .radius(8.0)
         .hover(c.foreground.alpha(0.06))
         .press(c.foreground.alpha(crate::base::button::GHOST_PRESS));
-    if open { chip.fill(c.foreground.alpha(0.1)) } else { chip }
+    if open { chip.fill(c.foreground.alpha(CHIP_OPEN)) } else { chip }
 }
 
 const CHIP_H: f32 = 28.0;
+/// The wash of a control whose menu is open.
+pub(super) const CHIP_OPEN: f32 = 0.1;
+
+/// A chip that takes no press now.
+pub(super) fn off(chip: El) -> El {
+    chip.disabled(true).opacity(0.5)
+}
 
 /// The chevron that ends a chip with a menu.
 pub(super) fn chevron(ink: rune::Color) -> El {
@@ -152,8 +161,8 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, nam
         .children(named.then(|| text(words.clone()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0)))
         .child(chevron(ink))
         .shrink()
-        .min_w(0.0)
-        .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
+        .min_w(0.0);
+    chip = if view.disabled { off(chip) } else { chip.on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open))) };
     if !named {
         chip = chip.help(format!("Mode: {words}"));
     }

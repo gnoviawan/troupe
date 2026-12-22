@@ -143,3 +143,60 @@ fn a_narrow_pane_shows_the_short_placeholder_whole() {
     settle(&mut rt);
     assert!(shown(&rt, PHONE_PLACEHOLDER) && !shown(&rt, PLACEHOLDER));
 }
+
+#[test]
+fn stop_names_no_key_while_a_card_waits() {
+    let mut rt = busy_chat();
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    rt.update_if(|s, _| {
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
+        true
+    });
+    settle(&mut rt);
+    let hint = |rt: &Runtime<State>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("esc to stop"));
+    assert!(hint(&rt), "a turn that runs alone");
+    ask(&mut rt, permission());
+    assert!(!hint(&rt), "a permission");
+    let mut rt = busy_chat();
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    ask(&mut rt, consent());
+    assert!(crate::chat_docks::card_waits(&rt.state, "chat-1") && !hint(&rt), "a consent");
+}
+
+/// A long command on the smallest phone: what is asked scrolls, the answers and the composer stay.
+#[test]
+fn a_permission_on_a_short_phone_leaves_the_composer_on_screen() {
+    let mut rt = crate::chat_agents_tray::tests::phone_chat((320.0, 568.0));
+    rt.state.session.host = Some(crate::host::Host::quiet());
+    let mut long = permission();
+    long["_onPermissionRequest"][0]["toolCall"]["rawInput"]["command"] = json!("bun run test src/renderer/components/chat/composer ".repeat(12));
+    ask(&mut rt, long);
+    let whole = |key: &str| {
+        let r = rect(&rt, key);
+        assert!(r[1] >= 0.0 && bottom(r) <= 568.0, "{key} is on screen: {r:?}");
+        r
+    };
+    let composer = whole(COMPOSER);
+    let field = whole("composer-chat-chat-1-field");
+    assert!(field[3] >= 24.0, "the field keeps its height: {field:?}");
+    for option in ["permission-option-once", "permission-option-no"] {
+        assert!(bottom(whole(option)) <= composer[1], "{option} is reachable over the composer");
+    }
+    let asked = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("permission-asked")).expect("what is asked");
+    assert!(asked.scroll_axes[1], "the rest scrolls");
+}
+
+#[test]
+fn an_older_chat_offers_only_its_connectors() {
+    let mut rt = crate::composer_accounts_tests::claude_chat();
+    rt.update_if(|s, _| {
+        let chat = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        chat.rest.insert("projectId".into(), json!("__unassigned__"));
+        true
+    });
+    settle(&mut rt);
+    let off = |rt: &Runtime<State>, part: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("composer-chat-chat-1-{part}"))).map(|e| e.disabled);
+    assert!(rt.state.session.chat.acp.is_older_chat("chat-1"));
+    assert_eq!((off(&rt, "add"), off(&rt, "connectors")), (Some(true), Some(false)));
+    assert_ne!(off(&rt, "mode"), Some(false));
+}

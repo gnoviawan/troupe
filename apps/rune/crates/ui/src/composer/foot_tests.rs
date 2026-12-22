@@ -30,7 +30,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> El {
         s.acts.push(act);
     });
     let mut layer = Vec::new();
-    let copy = working_copy(t, "c", &foot, false, s.phone, &on);
+    let copy = working_copy(t, "c", &foot, false, s.phone, false, &on);
     let fit = Row { place: copy.line(), status: copy.status(), ..Row::default() }.fit(Some(s.width));
     let (picks, place) = copy.draw(&fit.place, fit.short_status, &mut layer);
     let row = rune::row().w_full().gap(super::foot::GAP).items_center().children(picks.items).children(place.items);

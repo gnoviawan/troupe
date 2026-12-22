@@ -34,6 +34,11 @@ pub(super) struct App {
     queue: Vec<&'static str>,
     steer: Option<bool>,
     resuming: bool,
+    card_waits: bool,
+    locked: bool,
+    add_open: bool,
+    panel_open: bool,
+    history: bool,
 }
 
 impl Default for App {
@@ -56,6 +61,11 @@ impl Default for App {
             queue: Vec::new(),
             steer: Some(false),
             resuming: false,
+            card_waits: false,
+            locked: false,
+            add_open: false,
+            panel_open: false,
+            history: false,
         }
     }
 }
@@ -119,7 +129,9 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         one_row: empty && !s.narrow,
         narrow: s.narrow,
         busy: s.busy,
-        disabled: false,
+        card_waits: s.card_waits,
+        disabled: s.locked,
+        locked: s.locked,
         placeholder: PLACEHOLDER.into(),
         agent: Some("Opus".into()),
         agent_visual: None,
@@ -127,7 +139,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         agent_icons: None,
         agent_open: false,
         switch: None,
-        selector: s.selector.as_ref().map(|fields| SelectorSpec { open: false, phone_sheet: s.place == Place::Phone, ..samples::spec(samples::Sample::Main, "c", fields) }),
+        selector: s.selector.as_ref().map(|fields| SelectorSpec { open: s.panel_open, phone_sheet: s.place == Place::Phone, ..samples::spec(samples::Sample::Main, "c", fields) }),
         foot: s.foot.clone(),
         connectors: Connectors { rows: (0..3).map(connector).collect(), ..Connectors::default() },
         attachments: &s.attachments,
@@ -135,7 +147,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         attachment_hover: None,
         drop_active: false,
         menu: s.menu.clone(),
-        add_open: false,
+        add_open: s.add_open,
         tools_open: false,
         matched: None,
         queue: s.queue.iter().map(|q| QueueRow { id: (*q).into(), summary: (*q).into(), editable: true }).collect(),
@@ -143,7 +155,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         queue_announcement: String::new(),
         queue_steer_joins_turn: s.steer,
         resuming: s.resuming,
-        history: None,
+        history: s.history.then_some((2, 5)),
         suggestion: None,
         prompt: s.prompt.then(|| rune::el().key("notice").w_full().h(40.0)).into_iter().collect(),
         mode: Some(ModeView {
@@ -151,6 +163,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
             modes: vec![mode("default", "Default"), mode("acceptEdits", "Accept edits"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
+            disabled: s.locked,
         }),
         usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
@@ -411,4 +424,74 @@ fn a_narrow_foot_does_not_cut_a_fingers_targets() {
     rt.pointer_up(x + w / 2.0, y + 2.0);
     rt.frame(0.016);
     assert_eq!(rt.state.opened, ["c-connectors"], "the top of its hit box, over the row");
+}
+
+/// What `key` draws on, or none.
+fn fill(rt: &Runtime<App>, key: &str) -> rune::Color {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not drawn")).fill
+}
+
+#[test]
+fn stop_goes_quiet_while_a_card_waits_on_the_user() {
+    let busy = |card_waits| draw(App { busy: true, card_waits, ..App::default() });
+    let (alone, waiting) = (busy(false), busy(true));
+    assert!(texts(&alone).contains(&"esc to stop".to_owned()));
+    let ink = fill(&alone, "c-send");
+    assert!((ink.r - ink.b).abs() > 0.1, "blue: {ink:?}");
+    assert!(!texts(&waiting).contains(&"esc to stop".to_owned()), "Esc is the card's to name");
+    let ink = fill(&waiting, "c-send");
+    assert!((ink.r - ink.b).abs() < 0.01, "neutral, as the card has the one blue button: {ink:?}");
+    assert_eq!(label(&waiting, "c-send").as_deref(), Some("Cancel turn"), "it still stops the turn");
+}
+
+#[test]
+fn esc_is_not_offered_to_stop_while_it_closes_the_model_panel() {
+    let fields = samples::Fields::of(samples::Sample::Main);
+    let rt = draw(App { busy: true, panel_open: true, selector: Some(fields), ..App::default() });
+    assert!(!texts(&rt).contains(&"esc to stop".to_owned()));
+}
+
+#[test]
+fn a_locked_composer_offers_nothing_to_add_or_pick() {
+    let mut rt = draw(App { locked: true, ..App::default() });
+    for key in ["c-add", "c-mode"] {
+        let e = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is not drawn"));
+        assert!(e.disabled && !e.focusable, "{key} is off");
+    }
+    for key in ["c-add", "c-mode"] {
+        let [x, y, w, h] = rect(&rt, key);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    }
+    assert!(rt.state.opened.is_empty());
+}
+
+#[test]
+fn the_add_menu_clears_the_card_and_starts_at_its_edge() {
+    let app = App { add_open: true, ..App::default() };
+    let mut rt = Runtime::new(app, |s: &App, cx: &mut rune::Cx<App>| rune::col().pt(400.0).pl(20.0).child(view(s, cx)), (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    let (menu, card) = (rect(&rt, "c-add-menu-menu"), rect(&rt, "c-card"));
+    assert!(menu[1] + menu[3] <= card[1] - 3.0, "over the card: {menu:?} {card:?}");
+    assert_eq!(menu[0], card[0], "flush with its edge");
+    assert!(fill(&rt, "c-add").a > 0.0, "the button shows its menu is open");
+}
+
+#[test]
+fn a_recalled_prompt_sits_close_under_its_place_in_the_history() {
+    let mut app = draft("Read the plan first");
+    app.history = true;
+    let rt = draw(app);
+    let (hint, field) = (rect(&rt, "c-history"), rect(&rt, "c-field"));
+    assert!(field[1] - (hint[1] + hint[3]) <= 7.0, "{hint:?} {field:?}");
+}
+
+/// The queue's text starts on the field's own.
+#[test]
+fn a_queued_prompt_lines_up_with_the_field() {
+    let rt = draw(App { queue: vec!["one"], ..App::default() });
+    let queued = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("one")).expect("the row").rect;
+    let number = rt.elements().iter().filter(|e| e.path.contains("c-queue")).map(|e| (e.key.clone(), e.text.clone(), e.rect)).collect::<Vec<_>>();
+    assert_eq!(queued[0], 36.0, "{number:?}");
 }

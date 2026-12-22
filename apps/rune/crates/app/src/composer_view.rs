@@ -60,6 +60,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
     };
     // An older chat opens read-only (`olderReadOnly`): its composer is off and says why.
     let older = matches!(host, Host::Chat(id) if s.session.chat.acp.is_older_chat(id));
+    let starting = launching.is_some();
     let narrow = place != Place::Phone && s.composer_narrow(host);
     let placeholder = placeholder(older, stopped.is_some() && !codex, launching, busy, narrow || place == Place::Phone);
     let (reopening, resuming) = match host {
@@ -85,6 +86,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         },
         narrow,
         busy,
+        card_waits: matches!(host, Host::Chat(id) if crate::chat_docks::card_waits(s, id)),
+        locked: older || starting,
         // A chat's draft waits for its transcript: the model refuses a prompt for a session it
         // has not installed, and Send clears the draft.
         disabled: s.session.host.is_none()
@@ -104,7 +107,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         switch: s.switch_view(host),
         selector: s.selector_spec(host, place),
         foot: s.foot(host),
-        connectors: s.connectors(host),
+        connectors: ui::composer::connectors::Connectors { disabled: starting, ..s.connectors(host) },
         attachments: &draft.attachments,
         thumbs: s.attachment_thumbs(&draft.attachments),
         attachment_hover: draft.attachment_hover,
@@ -143,7 +146,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
             // On the desktop [`launcher`] draws it under the composer.
             Host::Launcher(id) => s.launcher_worktree_card(t, id).filter(|_| place == Place::Phone).into_iter().collect(),
         },
-        mode: s.mode_view(host),
+        mode: s.mode_view(host).map(|mode| ui::composer::controls::ModeView { disabled: older || starting, ..mode }),
         usage: s.usage_view(host),
         cta: s.launcher_update_cta(t, host, place == Place::Phone),
     };

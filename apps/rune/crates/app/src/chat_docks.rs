@@ -38,9 +38,9 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     // The tray holds a 38-point slot (its strip and the 6-point gap) above the topmost card, in the
     // same column and as wide; opened, it grows upward over the chat.
     let tray = (name == "composer-dock").then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
-    let stack = col().w_full().children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
+    let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
-    gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, 24.0, stack)
+    gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, 24.0, stack).shrink().min_h(0.0)
 }
 
 /// The cards that wait on the user over the composer, each with its gap under it: the browser and
@@ -54,12 +54,18 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
         .collect()
 }
 
+/// Whether a permission or consent card over the composer waits on the user.
+pub(crate) fn card_waits(s: &State, session_id: &str) -> bool {
+    permission_request(s, session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
+}
+
 /// The chat's oldest permission request, while the composer is on screen under it.
+fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
+    s.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session_id).filter(|_| !standing_in(s, session_id))
+}
+
 fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    if standing_in(s, session_id) {
-        return None;
-    }
-    let request = s.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session_id)?;
+    let request = permission_request(s, session_id)?;
     // `askingOrchestratedSubagent`: an orchestrated child's request names it.
     let child = s.session.chat.acp.asking_subagent(session_id, &request.agent_id);
     let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {
@@ -67,7 +73,8 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
         glyph: (lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
     });
     let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, lenses());
-    Some(col().key(format!("permission-dock-{session_id}")).w_full().child(card))
+    // The one card that gives way in a window too short for it: its details scroll.
+    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card))
 }
 
 /// Whether a card stands in the composer's place.
@@ -82,22 +89,28 @@ pub(crate) fn pending_question<'s>(s: &'s State, session_id: &str) -> Option<&'s
     s.session.chat.acp.pending_questions.values().find(|q| q.session_id == session_id)
 }
 
-/// `BrowserConsentCard` over the composer while a host ticket for this chat waits, unless the
+/// The browser consent this chat's `BrowserConsentCard` asks, while a host ticket waits, unless the
 /// focused browser pane's consent strip already hosts it (`useConsentStripHost`).
-fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+fn browser_ticket<'s>(s: &'s State, session_id: &str) -> Option<&'s serde_json::Value> {
     let closed = s.session.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed);
-    let request_of = |v: &serde_json::Value| v.get("requestId").and_then(serde_json::Value::as_str).map(str::to_owned);
     // The strip the last view drew hosts its ticket (`useConsentStripHost`); a strip not on
     // screen (another route, an SSH workspace, the quick chat) hosts nothing.
     let hosted = s.session.strips.strip_last.borrow().clone();
-    let ticket = s
-        .session.chat
+    s.session.chat
         .acp
         .pending_browser_consents
         .values()
         .filter(|v| hosted.is_none() || request_of(v) != hosted)
         .find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id))
-        .filter(|_| !closed)?;
+        .filter(|_| !closed)
+}
+
+fn request_of(ticket: &serde_json::Value) -> Option<String> {
+    ticket.get("requestId").and_then(serde_json::Value::as_str).map(str::to_owned)
+}
+
+fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+    let ticket = browser_ticket(s, session_id)?;
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
     let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(crate::consent_host::Surface::Chat, &id));
     let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| {

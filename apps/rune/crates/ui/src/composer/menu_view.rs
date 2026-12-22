@@ -146,10 +146,15 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
         .w_full()
         .max_h(LIST_MAX)
         .scroll(rune::ScrollSpec { stick_bottom: false });
+    // A last line about what is not listed stays in view under the rows.
+    let (sections, more) = match menu.sections.split_last() {
+        Some((last, rest)) if last.is_note() && rest.iter().any(|s| !s.items.is_empty()) => (rest, last.notice.as_deref()),
+        _ => (&menu.sections[..], None),
+    };
     let mut n = 0;
-    for (s, section) in menu.sections.iter().enumerate() {
+    for (s, section) in sections.iter().enumerate() {
         let mut group = col().key(format!("{key}-section-{s}")).w_full();
-        if s > 0 && parted(&menu.sections[s - 1], section) {
+        if s > 0 && parted(&sections[s - 1], section) {
             group = group.child(panel_divider(t).key(format!("{key}-divider-{s}")));
         }
         group = group.children(section.heading.clone().map(|h| panel_label(t, h, pointer::coarse()))).children(section.notice.as_deref().map(|words| notice(t, words)));
@@ -166,4 +171,5 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
     crate::overlay::popover_surface(t, surface, 12.0)
         .children(menu.title.as_deref().map(|title| back_row(t, key, title, &menu.crumb, hooks)))
         .child(list)
+        .children(more.map(|words| notice(t, words).key(format!("{key}-more"))))
 }

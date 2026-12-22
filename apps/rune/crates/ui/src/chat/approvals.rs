@@ -203,15 +203,17 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .pb(12.0)
         .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
-    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().child(head);
+    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
+    // In a window too short for the card what is asked scrolls, and the answers stay.
+    let mut asked = col().key("permission-asked").w_full().shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
-        card = card.child(terminal(t, words, prompt, phone));
+        asked = asked.child(terminal(t, words, prompt, phone));
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
-        card = card.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET).pb(12.0));
+        asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET).pb(12.0));
     }
-    card = card.child(col().w_full().px(INSET).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    card = card.child(asked).child(col().w_full().px(INSET).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
     if has_reject {
         card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }

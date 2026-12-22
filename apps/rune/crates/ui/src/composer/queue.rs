@@ -149,6 +149,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             .key(format!("{key}-queue-steer-{n}"))
             .label(named("Steer"))
             .help(steer_hint(joins))
+            .help_side(rune::Side::Top)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx))
     });
     let mut actions = row().gap(ACTION_GAP + 2.0 * finger_reach()).items_center().children(steer);
@@ -177,7 +178,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .min_h(row_height(spec.phone))
         .pl(6.0)
         .pr(4.0)
-        .gap(8.0)
+        .gap(6.0)
         .items_center()
         .radius(8.0)
         .hover(c.foreground.alpha(0.06))

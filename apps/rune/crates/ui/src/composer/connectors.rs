@@ -8,7 +8,7 @@ use rune::{El, Image, SurfaceFit, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::controls::{chevron, chip};
+use super::controls::{chevron, chip, off};
 use super::foot_fit::text_width;
 use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{Menu, MenuItem, Placement};
@@ -42,6 +42,8 @@ pub struct Connectors {
     pub rows: Vec<ConnectorRow>,
     pub footnote: Footnote,
     pub open: bool,
+    /// The chat is starting on the list as it is.
+    pub disabled: bool,
 }
 
 impl Connectors {
@@ -174,11 +176,13 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
         .help("Connectors")
         .child(icon(&i::PLUG, 14.0).color(ink))
         .child(text(on_count.to_string()).font(tabular(TEXT_XS)).color(ink))
-        .child(chevron(ink))
-        .on_press({
-            let (on, next) = (on.clone(), !model.open);
-            move |s: &mut S| on(s, ConnectorsAct::Open(next))
-        });
+        .child(chevron(ink));
+    let trigger = if model.disabled {
+        off(trigger)
+    } else {
+        let (on, next) = (on.clone(), !model.open);
+        trigger.on_press(move |s: &mut S| on(s, ConnectorsAct::Open(next)))
+    };
     let act = |a: ConnectorsAct| {
         let on = on.clone();
         move |s: &mut S| on(s, a.clone())

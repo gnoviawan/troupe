@@ -1,6 +1,7 @@
 //! How the row under the card shares its width. What went wrong and what still has to happen (a
-//! detached HEAD, a repository to download) comes first, whole. The effort goes before any name is
-//! cut, a cut name keeps a readable start, and a chip without room for one shows its icon alone. A
+//! detached HEAD, a repository to download) always shows. The effort goes before any name is cut, a
+//! cut name keeps a readable start, the status shortens before a name goes, and a chip without room
+//! for one shows its icon alone. A
 //! row too narrow even for that puts the working copy on a line of its own.
 
 use rune::TextStyle;
@@ -65,10 +66,14 @@ impl Line {
         self.fixed + self.names.iter().zip(named).map(|(n, &named)| n.least(named)).sum::<f32>()
     }
 
-    /// Which names show in `width`; none when not even the icons fit.
-    fn share(&self, width: f32) -> Option<Vec<bool>> {
+    /// Which names show in `width` beside the status, and whether that is short: it shortens before
+    /// a name goes. None when not even the icons fit.
+    fn share(&self, width: f32, status: Status) -> Option<(Vec<bool>, bool)> {
         let len = self.names.len();
-        (0..=len).map(|gone| (0..len).map(|n| n >= gone).collect::<Vec<_>>()).find(|named| self.least(named) <= width)
+        (0..=len).map(|gone| (0..len).map(|n| n >= gone).collect::<Vec<_>>()).find_map(|named| {
+            let room = width - self.least(&named);
+            [(status.whole, false), (status.short, true)].into_iter().find(|(status, _)| *status <= room).map(|(_, short)| (named, short))
+        })
     }
 }
 
@@ -118,17 +123,13 @@ impl Row {
         if all.full() + self.status.whole + self.effort <= width {
             return shown(vec![true; all.names.len()], true, false, Lines::One);
         }
-        for (short, status) in [(false, self.status.whole), (true, self.status.short)] {
-            if let Some(named) = all.share(width - status) {
-                return shown(named, false, short, Lines::One);
-            }
+        if let Some((named, short)) = all.share(width, self.status) {
+            return shown(named, false, short, Lines::One);
         }
-        let place = self.place.share(width - self.status.whole);
-        let short = place.is_none();
-        let place = place.or_else(|| self.place.share(width - self.status.short));
+        let place = self.place.share(width, self.status);
         let lines = if place.is_some() { Lines::Two } else { Lines::Wrapped };
-        let place = place.unwrap_or_else(|| vec![false; self.place.names.len()]);
-        let chips = self.chips.share(width).unwrap_or_else(|| vec![false; self.chips.names.len()]);
+        let (place, short) = place.unwrap_or_else(|| (vec![false; self.place.names.len()], true));
+        let chips = self.chips.share(width, Status::default()).map_or_else(|| vec![false; self.chips.names.len()], |(named, _)| named);
         shown([place, chips].concat(), self.chips.full() + self.effort <= width, short, lines)
     }
 }

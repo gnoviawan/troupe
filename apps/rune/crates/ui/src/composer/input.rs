@@ -209,7 +209,7 @@ pub(super) fn suggestion_hint<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks
     // flow, so the field does not grow).
     let chip = pad(row(), [0.0, 8.0, 0.0, 8.0])
         .radius(6.0)
-        .border(1.0, c.border)
+        .border(1.0, c.field_border)
         .child(text("Use").font(TEXT_TOUCH_MEDIUM).color(c.foreground));
     let use_button = row()
         .key(format!("{}-suggestion-use", spec.key))

@@ -130,6 +130,7 @@ fn modes(open: bool) -> ModeView {
         ],
         agent_name: Some("Claude Code".into()),
         open,
+        disabled: false,
     }
 }
 
@@ -142,7 +143,7 @@ fn connectors(name: &str, open: bool) -> Connectors {
         "connectors blocked" => (started, Footnote::ReloadChat { blocked: Some("Wait until this reply finishes.".into()) }),
         _ => (vec![server("GitHub", true), server("Notion", true), server("Playwright", true), server("Linear", false)], Footnote::ReloadChat { blocked: None }),
     };
-    Connectors { rows, footnote, open }
+    Connectors { rows, footnote, open, disabled: false }
 }
 
 const ROOT: &str = "/w/troupe";

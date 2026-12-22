@@ -173,6 +173,8 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         one_row: !start && !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && (suggestion.is_some() || queued > 0)),
         narrow,
         busy,
+        card_waits: false,
+        locked: matches!(name, "read-only" | "launcher, starting"),
         disabled: matches!(name, "read-only" | "launcher, starting") || stopped,
         placeholder: match () {
             _ if suggestion.is_some() => String::new(),
@@ -197,6 +199,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         },
         connectors: Connectors {
             rows: ["GitHub", "Notion", "Gmail"].map(|n| ConnectorRow { id: n.into(), name: n.into(), on: true, needs_sign_in: false, icon: None }).into(),
+            disabled: name == "launcher, starting",
             ..Connectors::default()
         },
         thumbs: attachments.iter().map(|_| None).collect(),
@@ -220,6 +223,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
+            disabled: matches!(name, "read-only" | "launcher, starting"),
         }),
         usage: (bypass || context).then_some(UsageView {
             used: 168_000.0,
