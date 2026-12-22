@@ -15,10 +15,10 @@ use theme::icons as i;
 
 use super::Lenses;
 use super::elicitation::{Field, Form, Hooks};
-use super::prompt_card::{Weight, answer, panel};
+use super::prompt_card::{Weight, answer, panel, small};
 use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, page_button, prompt, resume_button, send, window_button};
 use crate::base::diff_stat_counts::tabular;
-use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_XS};
+use crate::type_::{TEXT_BASE, TEXT_SM};
 
 const CUSTOM_SUFFIX: &str = "_custom";
 
@@ -375,7 +375,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             let (h, rid) = (cx.hooks, cx.id.clone());
             page_button(t, glyph, label, off, phone).key(format!("elicitation-q-{key}")).on_press(move |s: &mut S| (h.form)(s, &rid).step = to)
         };
-        let place = text(place).font(tabular(TEXT_XS)).color(c.muted_foreground);
+        let place = text(place).font(tabular(small(phone))).color(c.muted_foreground);
         controls.push(
             row()
                 .gap(2.0)
@@ -397,7 +397,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     }));
 
     let notes: Vec<&str> = note.as_deref().into_iter().chain(multi.then_some("Select all that apply.")).collect();
-    let asked = prompt(t, (title != heading).then_some(title.as_str()), text(heading.clone()).key("elicitation-q-heading"), &notes);
+    let asked = prompt(t, (title != heading).then_some(title.as_str()), text(heading.clone()).key("elicitation-q-heading"), &notes, phone);
     let mut rows: Vec<El> = q
         .options
         .iter()
@@ -437,7 +437,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     let body = if count > 0 {
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows))
     } else {
-        col().w_full().child(asked).child(no_choices(t))
+        col().w_full().child(asked).child(no_choices(t, phone))
     };
 
     let last = index + 1 == total;

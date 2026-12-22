@@ -3,14 +3,13 @@
 //! the foreground, or reads the clipboard. Each option sends exactly the option pressed, once
 //! the card armed (`useConsentArmed`).
 
-use rune::{El, col, row, text};
+use rune::{El, col, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
 use super::consent::answers;
-use super::prompt_card::{INSET, Ink, fact, facts, panel, tag};
-use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH};
+use super::prompt_card::{INSET, Ink, consent_head, fact, facts, panel, tag};
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
@@ -63,23 +62,20 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>,
         Place::Chat => "comu-consent",
         Place::Corner => "comu-consent-corner",
     };
-    let c = &t.colors;
     let action = s(ticket, "action");
     let app_name = s(ticket, "appName");
     let heading = title(action, app_name);
     let line = |label: &str, value: &str, ink: Ink| fact(t, label, &[(value.to_owned(), ink)], phone);
     let lines = vec![line("Target", app_name, Ink::Strong), line("Identifier", s(ticket, "appId"), Ink::Code), line("Tool", s(ticket, "toolName"), Ink::Code)];
-    let badge = tag(t, Some(&i::MONITOR), "Computer Use");
-    let (heading_font, body_font) = if phone { (TEXT_BASE_MEDIUM, TEXT_TOUCH) } else { (TEXT_SM_MEDIUM, TEXT_SM) };
+    let badge = tag(t, Some(&i::MONITOR), "Computer Use", phone);
     let body = col()
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .px(INSET)
-        .pt(16.0)
+        .pt(14.0)
         .pb(12.0)
-        .child(row().w_full().gap(8.0).items_start().child(text(heading.clone()).font(heading_font).color(c.foreground).wrap().grow(1.0).min_w(0.0)).child(badge))
-        .child(text(summary(agent, action, app_name)).font(body_font).color(c.muted_foreground).wrap())
-        .child(facts(t, lines).mt(4.0));
+        .child(consent_head(t, heading.clone(), Some(badge), text(summary(agent, action, app_name)).wrap(), phone))
+        .child(facts(t, lines));
     let card = col().key(format!("{prefix}-{}", s(ticket, "requestId"))).role("region").label(heading).w_full().child(body);
     panel(t, card.child(answers(t, ticket, prefix, |option| option_label(option, action), phone, armed, answer)))
 }

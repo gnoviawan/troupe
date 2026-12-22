@@ -8,8 +8,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use super::prompt_card::{INSET, Ink, Weight, answer, fact, facts, footer, panel};
-use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH};
+use super::prompt_card::{INSET, Ink, Weight, answer, consent_head, fact, facts, footer, panel};
 
 fn s<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
@@ -90,7 +89,6 @@ pub(super) fn answers<S: 'static>(t: &Tokens, ticket: &Value, prefix: &str, name
 
 /// The card for `ticket`, from `agent`; `answer` sends the pressed option.
 pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: bool, armed: bool, answer: fn(&mut S, String, String)) -> El {
-    let c = &t.colors;
     let request = s(ticket, "requestId").unwrap_or_default();
     let action = s(ticket, "action").unwrap_or("navigate");
     let file = s(ticket, "targetKind") == Some("file");
@@ -128,8 +126,7 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: &str, phone: 
         .px(INSET)
         .pt(14.0)
         .pb(12.0)
-        .child(text(title(action, file)).font(TEXT_BASE_MEDIUM).color(c.foreground).wrap())
-        .child(text(said).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.muted_foreground).wrap_anywhere())
+        .child(consent_head(t, title(action, file).to_owned(), None, text(said).wrap_anywhere(), phone))
         .child(facts(t, lines));
     let card = col().key(format!("browser-consent-{request}")).role("region").label(title(action, file)).w_full().child(body);
     panel(t, card.child(answers(t, ticket, "browser-consent", |option| option_label(option, action, file), phone, armed, answer)))

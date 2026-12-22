@@ -184,7 +184,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
     }
     let count = rows.len();
     let body = if rows.is_empty() {
-        no_choices(t)
+        no_choices(t, phone)
     } else {
         // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(choices(&heading, multi, rows))
@@ -196,7 +196,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         .w_full()
         .on_key(on_key)
         .child(header(t, &[Mark::Current], vec![minimize, close], phone))
-        .child(prompt(t, None, text(heading), notes))
+        .child(prompt(t, None, text(heading), notes, phone))
         .child(body);
     if count > 0 {
         let status = (multi && !picked.is_empty()).then(|| format!("{} selected", picked.len()));

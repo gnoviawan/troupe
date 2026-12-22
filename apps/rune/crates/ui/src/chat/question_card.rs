@@ -6,9 +6,10 @@ use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::prompt_card::{Weight, answer, tag};
+use super::prompt_card::{Weight, answer, small, tag};
+use crate::base::field_edge;
 use crate::base::button::{GHOST_HOVER, GHOST_PRESS};
-use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// A question's place in its batch.
@@ -60,17 +61,17 @@ pub fn header(t: &Tokens, marks: &[Mark], controls: Vec<El>, phone: bool) -> El 
 }
 
 /// The question: what it is about, its words, and the notes under them.
-pub fn prompt(t: &Tokens, eyebrow: Option<&str>, heading: El, notes: &[&str]) -> El {
-    let small = |words: &str| text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap();
+pub fn prompt(t: &Tokens, eyebrow: Option<&str>, heading: El, notes: &[&str], phone: bool) -> El {
+    let note = |words: &str| text(words.to_owned()).font(small(phone)).color(t.colors.muted_foreground).wrap();
     col()
         .w_full()
         .gap(4.0)
         .px(16.0)
         .pt(12.0)
         .pb(8.0)
-        .children(eyebrow.map(|e| small(e).a11y_hidden()))
+        .children(eyebrow.map(|e| note(e).a11y_hidden()))
         .child(heading.font(TEXT_BASE_MEDIUM).color(t.colors.foreground).wrap())
-        .children(notes.iter().map(|n| small(n)))
+        .children(notes.iter().map(|n| note(n)))
 }
 
 /// `parseOptionLabel`: a trailing "(Recommended)" becomes the badge.
@@ -83,10 +84,11 @@ pub fn option_label(label: &str) -> (&str, bool) {
 }
 
 /// `RowKey`: the option's number, which doubles as its shortcut. A picked row fills it.
-fn number(t: &Tokens, n: usize, picked: bool) -> El {
+fn number(t: &Tokens, n: usize, picked: bool, phone: bool) -> El {
     let c = &t.colors;
-    let (fill, ink, font) = if picked { (c.primary_fill, c.primary_foreground, TEXT_XS_MEDIUM) } else { (c.muted, c.muted_foreground, TEXT_XS) };
-    row().h(18.0).min_w(18.0).px(4.0).center().radius(4.0).fill(fill).child(text(n.to_string()).font(font).color(ink)).a11y_hidden()
+    let (fill, ink, font) = if picked { (c.primary_fill, c.primary_foreground, if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }) } else { (c.muted, c.muted_foreground, small(phone)) };
+    let side = if phone { 24.0 } else { 18.0 };
+    row().h(side).min_w(side).px(4.0).center().radius(4.0).fill(fill).child(text(n.to_string()).font(font).color(ink)).a11y_hidden()
 }
 
 /// The check of a row that several can hold.
@@ -114,10 +116,10 @@ pub fn choice(t: &Tokens, o: Choice<'_>) -> El {
     let c = &t.colors;
     let (words, recommended) = option_label(o.label);
     let label = text(words.to_owned()).font(if o.phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap().min_w(0.0).shrink();
-    let badge = recommended.then(|| tag(t, None, "Recommended"));
+    let badge = recommended.then(|| tag(t, None, "Recommended", o.phone));
     let mut body = col().grow(1.0).min_w(0.0).gap(2.0).child(row().w_full().gap(6.0).items_center().flex_wrap().child(label).children(badge));
     if let Some(d) = o.description {
-        body = body.child(text(d.to_owned()).font(TEXT_XS).color(if o.picked { c.foreground } else { c.muted_foreground }).wrap());
+        body = body.child(text(d.to_owned()).font(small(o.phone)).color(if o.picked { c.foreground } else { c.muted_foreground }).wrap());
     }
     // The number and the check stand on the label's line.
     let line = if o.phone { 24.0 } else { 20.0 };
@@ -136,7 +138,7 @@ pub fn choice(t: &Tokens, o: Choice<'_>) -> El {
         .radius(10.0)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .child(beside(number(t, o.n, o.picked)))
+        .child(beside(number(t, o.n, o.picked, o.phone)))
         .child(body)
         .children(o.multi.then(|| beside(check(t, o.picked))));
     if o.picked { r.fill(c.foreground.alpha(crate::overlay::menu::MENU_PICKED)) } else { r.hover(c.foreground.alpha(GHOST_HOVER)).press(c.foreground.alpha(GHOST_PRESS)) }
@@ -144,7 +146,7 @@ pub fn choice(t: &Tokens, o: Choice<'_>) -> El {
 
 /// The row that takes the user's own words in `field`, numbered after the last option.
 pub fn own_answer(t: &Tokens, n: usize, typed: bool, field: El, phone: bool) -> El {
-    row()
+    let line = row()
         .w_full()
         .h(if phone { 44.0 } else { 40.0 })
         .mt(4.0)
@@ -152,10 +154,9 @@ pub fn own_answer(t: &Tokens, n: usize, typed: bool, field: El, phone: bool) -> 
         .px(8.0)
         .items_center()
         .radius(10.0)
-        .border(0.5, t.colors.border)
-        .focus_within_ring(1.0, -1.0, t.colors.focus_ring)
-        .child(number(t, n, typed))
-        .child(field.grow(1.0).min_w(0.0))
+        .child(number(t, n, typed, phone))
+        .child(field.grow(1.0).min_w(0.0));
+    field_edge(t, line)
 }
 
 /// The rows, named for assistive tech as one group.
@@ -164,8 +165,8 @@ pub fn choices(label: &str, multi: bool, rows: Vec<El>) -> El {
 }
 
 /// "The agent provided no options.", in place of the rows.
-pub fn no_choices(t: &Tokens) -> El {
-    text("The agent provided no options.").font(TEXT_XS).color(t.colors.muted_foreground).px(16.0).pb(12.0)
+pub fn no_choices(t: &Tokens, phone: bool) -> El {
+    text("The agent provided no options.").font(small(phone)).color(t.colors.muted_foreground).px(16.0).pb(12.0)
 }
 
 /// The foot of the card: what the keys do (`rows` is how many the digits reach), how many are
@@ -173,14 +174,14 @@ pub fn no_choices(t: &Tokens) -> El {
 /// keys to name.
 pub fn footer(t: &Tokens, rows: usize, status: Option<String>, buttons: Vec<El>, phone: bool) -> El {
     let c = &t.colors;
-    let small = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground);
+    let note = |words: String| text(words).font(small(phone)).color(c.muted_foreground);
     let hint = (rows > 0 && !phone).then(|| {
         let digits = if rows > 1 { format!("1–{}", rows.min(9)) } else { "1".to_owned() };
-        small(format!("↑↓ move · {digits} pick · esc close")).a11y_hidden()
+        note(format!("↑↓ move · {digits} pick · esc close")).a11y_hidden()
     });
     // The status takes the room between, so it stands beside the buttons; on a line of their own
     // the buttons take it and keep the right edge.
-    let status = status.map(|s| row().key("question-status").grow(99.0).justify_end().child(small(s)));
+    let status = status.map(|s| row().key("question-status").grow(99.0).justify_end().child(note(s)));
     row()
         .w_full()
         .gap(12.0)
@@ -234,7 +235,7 @@ pub fn folded(t: &Tokens, heading: &str, marks: &[Mark], place: Option<String>, 
         .w(0.0)
         .grow(1.0)
         .min_w(84.0)
-        .child(text(title(marks.len())).font(TEXT_XS).color(c.muted_foreground).single_line().truncate())
+        .child(text(title(marks.len())).font(small(phone)).color(c.muted_foreground).single_line().truncate())
         .child(text(heading.to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).single_line().truncate());
     row()
         .key("question-minimized")
@@ -247,6 +248,6 @@ pub fn folded(t: &Tokens, heading: &str, marks: &[Mark], place: Option<String>, 
         .child(icon(&i::MESSAGE_QUESTION, 16.0).color(c.primary).a11y_hidden())
         .child(words)
         .children((batch && !phone).then(|| progress(t, marks, Some(16.0))))
-        .children(place.map(|p| text(p).font(TEXT_XS).color(c.muted_foreground)))
+        .children(place.map(|p| text(p).font(small(phone)).color(c.muted_foreground)))
         .child(resume)
 }

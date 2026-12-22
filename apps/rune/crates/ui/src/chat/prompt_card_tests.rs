@@ -60,12 +60,20 @@ fn show(width: f32, form: Form, draw: impl Fn(&S, &'static Tokens) -> El + 'stat
 }
 
 fn permission(width: f32, call: Value, options: Value) -> Runtime<S> {
+    permission_on(false, width, call, options)
+}
+
+fn permission_on(phone: bool, width: f32, call: Value, options: Value) -> Runtime<S> {
     let p = json!({ "requestId": "p", "agentId": "a", "sessionId": "s", "options": options, "toolCall": call });
     let p = serde_json::from_value(p).expect("a permission request");
-    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, false, lenses()))
+    show(width, Form::default(), move |_, t| permission_prompt(t, &p, None, phone, lenses()))
 }
 
 fn question(width: f32, multi: bool) -> Runtime<S> {
+    question_on(false, width, multi)
+}
+
+fn question_on(phone: bool, width: f32, multi: bool) -> Runtime<S> {
     let q = json!({
         "questionId": "q", "agentId": "a", "sessionId": "s", "question": "Which branch?", "allowFreeText": true, "multiSelect": multi,
         "options": [{ "value": "dev", "label": "dev (Recommended)", "description": "The current checkout" }, { "value": "main", "label": "main" }],
@@ -73,14 +81,18 @@ fn question(width: f32, multi: bool) -> Runtime<S> {
     let q = serde_json::from_value(q).expect("a question");
     show(width, Form::default(), move |s, t| {
         let picks = &s.reader.picks;
-        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), false, lenses())
+        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), phone, lenses())
     })
 }
 
 fn request(width: f32, form: Form, request: Value) -> Runtime<S> {
+    request_on(false, width, form, request)
+}
+
+fn request_on(phone: bool, width: f32, form: Form, request: Value) -> Runtime<S> {
     let p = serde_json::from_value(request).expect("a request");
     let hooks = Hooks { toast: |_: &mut S, _: &str| {}, request_link: |_: &mut S, _: &str| {}, form: |s: &mut S, _: &str| &mut s.form };
-    show(width, form, move |s, t| prompt(t, &p, &s.form, false, lenses(), hooks, &mut Vec::new()))
+    show(width, form, move |s, t| prompt(t, &p, &s.form, phone, lenses(), hooks, &mut Vec::new()))
 }
 
 fn batch() -> Value {
@@ -135,6 +147,17 @@ fn holds(rt: &Runtime<S>) {
             let over = |i: usize| (a.rect[i] + a.rect[i + 2]).min(b.rect[i] + b.rect[i + 2]) - a.rect[i].max(b.rect[i]);
             assert!(over(0) <= 0.5 || over(1) <= 0.5, "{:?} lies over {:?}: {:?} {:?}", a.text, b.text, a.rect, b.rect);
         }
+    }
+}
+
+/// [`holds`], with every word at the phone's text size at least. A `Button` sets its own 14/500.
+fn holds_on_a_phone(rt: &Runtime<S>) {
+    holds(rt);
+    let buttons: Vec<String> = all(rt).into_iter().filter(|e| e.role == "button").map(|e| e.path).collect();
+    for e in all(rt).iter().filter(|e| e.text.as_deref().is_some_and(|w| !w.is_empty())) {
+        let (size, weight) = e.text_style.as_ref().map(|s| (s.size, s.weight)).expect("a text style");
+        let on_a_button = (size, weight) == (14.0, 500.0) && buttons.iter().any(|b| e.path.starts_with(b));
+        assert!(size >= 15.0 || on_a_button, "{:?} is {size} points on a phone", e.text);
     }
 }
 
@@ -271,4 +294,65 @@ fn consent_and_suggestion_cards_hold_in_a_300_point_pane() {
         let answers = suggestion::Answers { create: |_: &mut S, _| {}, later: |_, _| {}, dismiss: |_, _| {} };
         suggestion::card(t, "s", "You have asked this on 4 days. Make it a background automation?", false, true, false, answers)
     }));
+}
+
+#[test]
+fn every_card_keeps_the_phones_text_size_on_a_320_point_phone() {
+    // The cards' width on a 320 point phone.
+    const PHONE: f32 = 304.0;
+    let nothing: fn(&mut S, String, String) = |_, _, _| {};
+    let call = json!({ "title": "Run composer tests", "rawInput": { "command": "bun run test composer" } });
+    holds_on_a_phone(&permission_on(true, PHONE, call, three_options()));
+    holds_on_a_phone(&permission_on(true, PHONE, json!({ "title": "Write src/tray/mod.rs" }), three_options()));
+
+    let mut rt = question_on(true, PHONE, true);
+    holds_on_a_phone(&rt);
+    tap(&mut rt, "question-option-0");
+    holds_on_a_phone(&rt);
+    tap(&mut rt, "question-minimize-q");
+    holds_on_a_phone(&rt);
+
+    holds_on_a_phone(&request_on(true, PHONE, Form { step: 2, skipped: ["one".to_owned()].into(), ..Form::default() }, batch()));
+    holds_on_a_phone(&request_on(true, PHONE, Form { step: 1, minimized: true, ..Form::default() }, batch()));
+    let fields = json!([
+        { "name": "tags", "kind": "multi-enum", "description": "Where it runs", "options": [{ "value": "a", "label": "macOS", "description": "Both chips" }] },
+        { "name": "name", "kind": "string", "required": true },
+    ]);
+    let form = Form { error: Some(("name".to_owned(), "Name is required".to_owned())), ..Form::default() };
+    let rt = request_on(true, PHONE, form, json!({ "requestId": "r", "agentId": "a", "sessionId": "s", "mode": "form", "message": "Pick", "fields": fields }));
+    assert!(says(&rt, "Name is required"));
+    holds_on_a_phone(&rt);
+
+    let ticket = json!({
+        "requestId": "c", "action": "local_network", "origin": "http://localhost:5173", "targetUrl": "http://localhost:5173/",
+        "appName": "Figma", "appId": "com.figma.Desktop", "toolName": "get_window_state", "options": ["deny", "allow_session", "allow_project"],
+    });
+    let (web, app) = (ticket.clone(), ticket);
+    holds_on_a_phone(&show(PHONE, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", true, true, nothing)));
+    holds_on_a_phone(&show(PHONE, Form::default(), move |_, t| comu_consent::card(t, &app, None, true, comu_consent::Place::Chat, true, nothing)));
+}
+
+#[test]
+fn both_consent_cards_head_alike() {
+    let nothing: fn(&mut S, String, String) = |_, _, _| {};
+    let ticket = json!({
+        "requestId": "c", "action": "navigate", "origin": "https://example.com", "targetUrl": "https://example.com/",
+        "appName": "Figma", "appId": "com.figma.Desktop", "toolName": "get_window_state", "options": ["deny", "allow_session"],
+    });
+    let (web, app) = (ticket.clone(), ticket);
+    let head = |rt: Runtime<S>| {
+        let e = at(&rt, "consent-heading");
+        let style = e.text_style.expect("a text style");
+        (e.rect[0], style.size, style.weight)
+    };
+    let web = head(show(768.0, Form::default(), move |_, t| consent::card(t, &web, "Claude Code", false, true, nothing)));
+    let app = head(show(768.0, Form::default(), move |_, t| comu_consent::card(t, &app, None, false, comu_consent::Place::Chat, true, nothing)));
+    assert_eq!(web, app);
+}
+
+#[test]
+fn the_own_answers_field_has_an_edge_that_reads() {
+    let c = &theme::tokens("termul", true).colors;
+    let rt = question(768.0, false);
+    assert!(all(&rt).iter().any(|e| e.border_color == Some(c.field_border) && e.rect[3] == 40.0));
 }

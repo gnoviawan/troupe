@@ -16,13 +16,13 @@ use theme::icons as i;
 
 use super::Lenses;
 use super::elicitation_questions::{question_shape, stepper};
-use super::prompt_card::{INSET, Weight, answer, footer, panel};
+use super::prompt_card::{INSET, Weight, answer, footer, panel, small};
 use super::question_card::check;
 use crate::Input;
 use crate::base::button::{GHOST_HOVER, GHOST_PRESS};
 use crate::overlay::Select;
 use crate::overlay::menu::MENU_PICKED;
-use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH, TEXT_XS};
+use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH};
 
 /// One field of the form (`ElicitationField`).
 #[derive(Clone, Debug, PartialEq)]
@@ -272,7 +272,7 @@ fn check_row<S: 'static>(t: &Tokens, o: CheckRow, boxed: bool, press: impl Fn(&m
         .grow(1.0)
         .min_w(0.0)
         .child(text(label.clone()).font(body).color(c.foreground).wrap_anywhere())
-        .children(description.map(|d| text(d.to_owned()).font(TEXT_XS).color(if on { c.foreground } else { c.muted_foreground }).wrap_anywhere()));
+        .children(description.map(|d| text(d.to_owned()).font(small(phone)).color(if on { c.foreground } else { c.muted_foreground }).wrap_anywhere()));
     let mark = row().h(if phone { 24.0 } else { 20.0 }).items_center().child(check(t, on));
     let r = row()
         .key(key)
@@ -313,14 +313,14 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         let note = fields.iter().all(|f| f.description.as_deref() != Some(message.as_str())).then(|| message.clone()).filter(|m| !m.is_empty());
         return stepper(t, &id, shape, note, p.allow_other == Some(true), form, phone, lenses, hooks);
     }
-    let small = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground).wrap();
+    let caption = |words: String| text(words).font(small(phone)).color(c.muted_foreground).wrap();
     let head = col()
         .w_full()
         .gap(4.0)
         .px(INSET)
         .pt(14.0)
         .pb(10.0)
-        .child(small("Request from the agent".to_owned()))
+        .child(caption("Request from the agent".to_owned()))
         .child(text(message.clone()).font(TEXT_BASE_MEDIUM).color(c.foreground).wrap());
     let mut body = col().w_full().px(INSET).pb(14.0).gap(14.0);
     if mode == "url"
@@ -333,7 +333,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
         for f in &fields {
             let caption = {
                 let label = text(f.label().to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap();
-                col().w_full().child(label).children(f.description.clone().map(small))
+                col().w_full().child(label).children(f.description.clone().map(caption))
             };
             let (rid, name) = (id.clone(), f.name.clone());
             let control = match f.kind.as_str() {
@@ -408,7 +408,7 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
             };
             let mut block = col().w_full().gap(6.0).child(caption).child(control);
             if let Some((_, why)) = form.error.as_ref().filter(|(e, _)| phone && e == &f.name) {
-                block = block.child(text(why.clone()).key(format!("elicitation-error-{}", f.name)).font(TEXT_XS).color(c.destructive).role("alert"));
+                block = block.child(text(why.clone()).key(format!("elicitation-error-{}", f.name)).font(small(phone)).color(c.destructive).role("alert"));
             }
             body = body.child(block);
         }

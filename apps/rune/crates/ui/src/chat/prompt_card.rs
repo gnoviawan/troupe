@@ -1,11 +1,11 @@
 //! What the cards that wait on the user share: the panel, the action row with its three weights
 //! of answer, the footer that carries it, and the box of facts a consent card shows.
 
-use rune::{El, Icon, Shadow, col, icon, row, text};
+use rune::{El, Icon, Shadow, TextStyle, col, icon, row, text};
 use theme::Tokens;
 
 use crate::paint::shadows;
-use crate::type_::{MONO_TOUCH, MONO_XS, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{MONO_TOUCH, MONO_XS, TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
 /// The card's inset, left and right.
@@ -26,7 +26,7 @@ pub fn inset(t: &Tokens, radius: f32) -> El {
 
 /// A short word about what it stands beside ("Recommended", "Computer Use", "secret"), on any
 /// ground of a card, a picked row's too.
-pub fn tag(t: &Tokens, glyph: Option<&'static Icon>, words: &str) -> El {
+pub fn tag(t: &Tokens, glyph: Option<&'static Icon>, words: &str, phone: bool) -> El {
     let c = &t.colors;
     row()
         .min_h(20.0)
@@ -36,7 +36,24 @@ pub fn tag(t: &Tokens, glyph: Option<&'static Icon>, words: &str) -> El {
         .radius(4.0)
         .fill(c.muted)
         .children(glyph.map(|g| icon(g, 12.0).color(c.primary)))
-        .child(text(words.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
+        .child(text(words.to_owned()).font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground).single_line())
+}
+
+/// The font of a card's small print: a caption, a description, an error.
+pub fn small(phone: bool) -> TextStyle {
+    if phone { TEXT_TOUCH } else { TEXT_XS }
+}
+
+/// The words of a consent card over its facts: what the agent asks for, with a `badge` beside it,
+/// and what that means.
+pub fn consent_head(t: &Tokens, heading: String, badge: Option<El>, summary: El, phone: bool) -> El {
+    let c = &t.colors;
+    let heading = text(heading).key("consent-heading").font(TEXT_BASE_MEDIUM).color(c.foreground).wrap().min_w(0.0).shrink();
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(row().w_full().gap(8.0).items_center().justify_between().flex_wrap().child(heading).children(badge))
+        .child(summary.font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.muted_foreground))
 }
 
 /// How much an answer weighs.

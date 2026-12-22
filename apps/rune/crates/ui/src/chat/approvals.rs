@@ -12,9 +12,9 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::Lenses;
-use super::prompt_card::{INSET, Weight, actions, answer, inset, panel};
+use super::prompt_card::{INSET, Weight, actions, answer, inset, panel, small};
 pub use super::question::{minimize_key, option_key, other_key, question_card, question_is_multi, resume_key};
-use crate::type_::{MONO_SM, MONO_TOUCH, MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
+use crate::type_::{MONO_SM, MONO_TOUCH, MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM};
 
 /// One option of a permission request (`PermissionOption`).
 struct Choice {
@@ -163,7 +163,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     };
     let body = if phone { TEXT_TOUCH } else { TEXT_SM };
     let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
-    let name = text(title).font(MONO_XS).color(c.foreground).min_w(0.0).shrink();
+    let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
     // The block below says it in full; without one the chip wraps instead of cutting.
     let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
     let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
@@ -183,7 +183,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .child(text("Approval needed").font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
     if let Some(a) = asking {
         // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
-        heading = heading.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden()).child(
+        heading = heading.child(text("·").font(small(phone)).color(c.muted_foreground).a11y_hidden()).child(
             row()
                 .key("permission-asking")
                 .min_w(0.0)
@@ -191,7 +191,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
                 .gap(6.0)
                 .items_center()
                 .child(a.glyph)
-                .child(text(a.child.title.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).shrink()),
+                .child(text(a.child.title.clone()).font(small(phone)).color(c.muted_foreground).single_line().truncate().min_w(0.0).shrink()),
         );
     }
     let head = row()
@@ -201,7 +201,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         .px(INSET)
         .pt(16.0)
         .pb(12.0)
-        .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.12)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
+        .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().child(head);
     if let Some((words, prompt)) = block {
@@ -213,7 +213,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     }
     card = card.child(col().w_full().px(INSET).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
     if has_reject {
-        card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(TEXT_XS).px(INSET).pb(12.0));
+        card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }
     panel(t, card)
 }

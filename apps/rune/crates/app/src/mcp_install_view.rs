@@ -96,7 +96,7 @@ pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
         for (i, v) in values.iter().enumerate() {
             let mut name = row().key("name").gap(6.0).items_center().flex_wrap().child(verbatim(t, v["name"].as_str().unwrap_or_default(), false));
             if v["isSecret"].as_bool() == Some(true) {
-                name = name.child(tag(t, None, "secret"));
+                name = name.child(tag(t, None, "secret", false));
             }
             if v["origin"].as_str() == Some("file") {
                 name = name.child(Badge::new("from file").variant(BadgeVariant::Outline).build(t));
