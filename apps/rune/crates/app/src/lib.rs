@@ -1203,7 +1203,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
-        state.refocus_field_quietly(&host, tx);
+        state.refocus_field(&host, tx);
     }
     changed |= state.new_project_tick();
     state.new_project_flush();

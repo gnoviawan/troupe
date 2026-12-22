@@ -27,7 +27,7 @@ impl State {
     }
 
     /// Hand focus back to the prompt: a menu or a picker closed.
-    pub(crate) fn refocus_field_quietly(&mut self, host: &Host, tx: &mut Tx) {
+    pub(crate) fn refocus_field(&mut self, host: &Host, tx: &mut Tx) {
         tx.focus(format!("{}-field", host.key()), false);
     }
 }
