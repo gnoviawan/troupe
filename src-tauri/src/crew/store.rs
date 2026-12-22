@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::home::{is_parked_name, parked_name_blocks, CrewHomes, LET_GO_DIR};
+use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
@@ -56,6 +56,8 @@ pub struct CrewStore {
     /// Why the record must never be written (a newer schema, an unreadable
     /// file, a backup that failed). It still loads for reading.
     read_only: Option<String>,
+    /// The record was there at boot and all of it loaded.
+    whole: bool,
     pub(super) writer: Mutex<()>,
     state: Mutex<CrewState>,
     /// Derived from `state` each time it is stored.
@@ -92,6 +94,7 @@ impl CrewStore {
         let Loaded {
             mut state,
             read_only,
+            whole,
         } = load(&path);
         if read_only.is_none()
             && !state.pending_moves.is_empty()
@@ -121,6 +124,7 @@ impl CrewStore {
             path,
             homes,
             read_only,
+            whole,
             writer: Mutex::new(()),
             chats: Mutex::new(ChatIndex::of(&state)),
             last_hire: Mutex::new(
@@ -423,27 +427,61 @@ impl CrewStore {
         }
     }
 
-    /// Whether `id` left the crew through a let-go, as its chat, its pending
-    /// folder move or its parked folder shows. An id that is only missing
-    /// (say, a damaged record loaded as an empty crew) was not let go.
+    /// When `id` was last let go (epoch ms), or `None` without proof of it.
+    /// Proof is a let-go folder name of exactly this id (see
+    /// [`let_go_stamp`]), on disk or in the record. There is none for a
+    /// member on the crew, nor when the record was missing, damaged or
+    /// read-only at boot: a member it does not name may still exist.
     #[must_use]
-    pub fn was_let_go(&self, id: &MemberId) -> bool {
+    pub fn let_go_at(&self, id: &MemberId) -> Option<u64> {
+        if !self.whole {
+            return None;
+        }
         let state = self.state();
         if state.member(id.as_str()).is_some() {
-            return false;
+            return None;
         }
-        state
+        let kept = state
             .retained_chats
             .iter()
-            .any(|kept| kept.member_id == id.as_str())
-            || state
-                .pending_moves
-                .iter()
-                .any(|moving| moving.id == id.as_str())
-            || self
-                .homes
-                .parked_names()
-                .is_ok_and(|names| names.iter().any(|name| is_parked_name(id, name)))
+            .filter(|kept| kept.member_id == id.as_str())
+            .filter_map(|kept| kept.home.clone());
+        let moving = state
+            .pending_moves
+            .iter()
+            .filter(|moving| moving.id == id.as_str())
+            .filter_map(|moving| moving.to.strip_prefix(LET_GO_DIR)?.strip_prefix('/'))
+            .map(str::to_string);
+        let now = now_ms();
+        self.homes
+            .parked_names()
+            .unwrap_or_default()
+            .into_iter()
+            .chain(kept)
+            .chain(moving)
+            .filter_map(|name| let_go_stamp(id, &name))
+            // A stamp from a clock that ran ahead dates nothing.
+            .filter(|at| *at <= now)
+            .max()
+    }
+
+    /// [`Self::let_go`], and the time (epoch ms) before which everything
+    /// made for `id` belonged to a hire that is over. `None` when neither
+    /// this call nor an earlier one is known to have let the member go. A
+    /// write that landed but was not synced answers an error and a time.
+    pub fn let_go_dated(&self, id: &str) -> (Result<CrewView, CrewError>, Option<u64>) {
+        let hired_at = || self.state().member(id).map(|member| member.created_at);
+        let before = hired_at();
+        let result = self.let_go(id);
+        // Taken before the second look, so a later hire is never older.
+        let now = now_ms();
+        let ended = match (before, hired_at()) {
+            (Some(_), None) => Some(now),
+            // Let go and hired again since: what the new hire made is newer.
+            (Some(old), Some(new)) => (old != new).then_some(new),
+            (None, _) => MemberId::parse(id).ok().and_then(|id| self.let_go_at(&id)),
+        };
+        (result, ended)
     }
 
     /// Refuse to hire `id` while anything an earlier hire with that id left

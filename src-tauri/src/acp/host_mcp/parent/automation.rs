@@ -350,7 +350,7 @@ async fn propose_routine(
         )?;
         // Let go since the check above: that cleanup may have missed this one.
         if crew.state().member(member.as_str()).is_none() {
-            service.delete_member_routines(&member)?;
+            service.delete_routine(&created.id)?;
             return Err(not_a_member_chat());
         }
         service.announce_proposal(&created, name);

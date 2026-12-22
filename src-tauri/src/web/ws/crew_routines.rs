@@ -307,13 +307,17 @@ fn save(
         when: asked.when,
         missed,
     };
-    let saved = service.save_routine(&member, change, draft, asked.enabled.unwrap_or(true));
+    let enabled = asked.enabled.unwrap_or(true);
+    let saved = match service.save_routine(&member, change, draft, enabled) {
+        Ok(saved) => saved,
+        Err(error) => return Ok(Err(error)),
+    };
     // Let go while this saved: that cleanup may have missed the routine.
-    if saved.is_ok() && crew.state().member(member.as_str()).is_none() {
-        service.delete_member_routines(&member)?;
+    if crew.state().member(member.as_str()).is_none() {
+        service.delete_routine(&saved.id)?;
         return Err(Refusal::unknown_member(member.as_str()));
     }
-    Ok(saved)
+    Ok(Ok(saved))
 }
 
 async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result<Value, Refusal> {

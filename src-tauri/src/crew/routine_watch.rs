@@ -57,7 +57,9 @@ pub fn routines(
 
 /// Deletes the routines of members who were let go while no automation
 /// service ran, or whose let-go crashed before it reached them. Call before
-/// the engine starts, so none of them fires.
+/// the engine starts, so none of them fires. Only what was made before a
+/// proven let-go goes: a leftover routine is hidden and fails harmlessly, a
+/// deleted one is lost.
 pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     let routines = match service.engine().store().list_member_scopes() {
         Ok(routines) => routines,
@@ -70,8 +72,11 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
         .iter()
         .filter_map(|routine| Scope::member(&routine.project_id))
         .collect();
-    for member in owners.iter().filter(|member| crew.was_let_go(member)) {
-        if let Err(error) = service.delete_member_routines(member) {
+    for member in &owners {
+        let Some(let_go_at) = crew.let_go_at(member) else {
+            continue;
+        };
+        if let Err(error) = service.delete_member_routines(member, let_go_at) {
             log::warn!("[crew-routines] leftover routines were not all deleted: {error}");
         }
     }

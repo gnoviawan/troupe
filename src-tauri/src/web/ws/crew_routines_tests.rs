@@ -260,27 +260,139 @@ async fn a_let_go_that_was_not_synced_still_deletes_the_routines() {
 }
 
 #[tokio::test]
-async fn routines_left_by_a_let_go_are_deleted_at_start() {
-    let host = host(&["rt-left", "rt-stays"]);
-    for id in ["rt-left", "rt-stays", "rt-missing"] {
-        let member = MemberId::parse(id).unwrap();
-        host.service
-            .create_routine(&member, hourly("Digest", "hi"))
-            .unwrap();
-    }
-    // Not through the request, as if no automation service ran then.
-    host.crew.let_go("rt-left").unwrap();
-    routine_watch::delete_orphans(&host.service, &host.crew);
-    let mut left: Vec<String> = host
-        .service
+async fn a_refused_let_go_deletes_no_routine() {
+    // `rt-refused` is not on the crew, as when a damaged record hides it.
+    let host = host(&["rt-refused-2"]);
+    host.crew.let_go("rt-refused-2").unwrap();
+    let hidden = MemberId::parse("rt-refused").unwrap();
+    host.service
+        .create_routine(&hidden, hourly("Digest", "hi"))
+        .unwrap();
+    let reply = super::super::crew::handle_crew_member_let_go(
+        "refused".into(),
+        &json!({ "memberId": "rt-refused" }),
+    );
+    assert_eq!(reply.err.unwrap().code, "not_found");
+    assert_eq!(scopes(&host.service), ["crew:rt-refused"]);
+}
+
+/// The scope of every routine, sorted.
+fn scopes(service: &AutomationService) -> Vec<String> {
+    let mut scopes: Vec<String> = service
         .routines()
         .unwrap()
         .into_iter()
         .map(|routine| routine.project_id)
         .collect();
-    left.sort();
-    // `rt-missing` never was let go, so its routine is kept.
-    assert_eq!(left, ["crew:rt-missing", "crew:rt-stays"]);
+    scopes.sort();
+    scopes
+}
+
+/// A crew of `writer` and `reader` in `dir` that let `writer-2` go, and a
+/// service with one routine of each that no let-go reached.
+fn left_behind(
+    dir: &std::path::Path,
+) -> (
+    AutomationService,
+    crate::automation::test_support::TestEngine,
+) {
+    let crew = CrewStore::open(dir);
+    for id in ["writer", "reader", "writer-2"] {
+        crew.upsert_member(crate::crew::test_member(id), None)
+            .unwrap();
+    }
+    crew.let_go("writer-2").unwrap();
+    let chats: Arc<dyn MemberChats> = FakeChats::delivering();
+    let te = test_engine_with_chats(Some(chats));
+    let service = AutomationService::new(te.engine.clone(), no_history());
+    for id in ["writer", "reader", "writer-2"] {
+        service
+            .create_routine(&MemberId::parse(id).unwrap(), hourly("Digest", "hi"))
+            .unwrap();
+    }
+    (service, te)
+}
+
+/// Rewrites the crew record in `dir`.
+fn edit_record(dir: &std::path::Path, edit: impl FnOnce(&mut Value)) {
+    let path = dir.join("crew.json");
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    edit(&mut record);
+    std::fs::write(&path, record.to_string()).unwrap();
+}
+
+fn drop_writer(record: &mut Value) {
+    record["members"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|member| member["id"] != "writer");
+}
+
+#[tokio::test]
+async fn routines_left_by_a_let_go_are_deleted_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, _te) = left_behind(dir.path());
+    routine_watch::delete_orphans(&service, &CrewStore::open(dir.path()));
+    assert_eq!(scopes(&service), ["crew:reader", "crew:writer"]);
+}
+
+#[tokio::test]
+async fn a_member_missing_from_a_whole_record_keeps_their_routines_at_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, _te) = left_behind(dir.path());
+    edit_record(dir.path(), drop_writer);
+    routine_watch::delete_orphans(&service, &CrewStore::open(dir.path()));
+    // The folder `writer-2-<ms>` is no proof that `writer` was let go.
+    assert_eq!(scopes(&service), ["crew:reader", "crew:writer"]);
+}
+
+#[tokio::test]
+async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
+    let damages: [(&str, fn(&std::path::Path)); 4] = [
+        ("missing", |dir| {
+            std::fs::remove_file(dir.join("crew.json")).unwrap();
+        }),
+        ("corrupt", |dir| {
+            std::fs::write(dir.join("crew.json"), "{ not json").unwrap();
+        }),
+        ("an invalid entry", |dir| {
+            edit_record(dir, |record| record["members"][0]["id"] = json!("Not An Id"));
+        }),
+        ("a newer version", |dir| {
+            edit_record(dir, |record| record["version"] = json!(9_999));
+        }),
+    ];
+    for (damage, apply) in damages {
+        let dir = tempfile::tempdir().unwrap();
+        let (service, _te) = left_behind(dir.path());
+        apply(dir.path());
+        routine_watch::delete_orphans(&service, &CrewStore::open(dir.path()));
+        assert_eq!(
+            scopes(&service),
+            ["crew:reader", "crew:writer", "crew:writer-2"],
+            "{damage}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_later_member_with_a_let_go_id_keeps_their_routines() {
+    let dir = tempfile::tempdir().unwrap();
+    let (service, te) = left_behind(dir.path());
+    let id = MemberId::parse("writer-2").unwrap();
+    let crew = CrewStore::open(dir.path());
+    let let_go_at = i64::try_from(crew.let_go_at(&id).unwrap()).unwrap();
+    te.clock.set(let_go_at + 1);
+    let newer = service.create_routine(&id, hourly("Newer", "hi")).unwrap();
+
+    // The proof of the first let-go is still there and the record does not
+    // name the later hire: only what the first hire left goes.
+    routine_watch::delete_orphans(&service, &crew);
+    assert_eq!(
+        scopes(&service),
+        ["crew:reader", "crew:writer", "crew:writer-2"]
+    );
+    assert!(service.routine(&newer.id).is_ok());
 }
 
 #[tokio::test]

@@ -536,17 +536,25 @@ impl AutomationService {
         }
     }
 
-    /// The member was let go: every routine stops and is deleted. One that
-    /// cannot be deleted does not keep the rest; the first error is answered
-    /// at the end. Otherwise answers how many were deleted.
-    pub fn delete_member_routines(&self, member: &MemberId) -> ServiceResult<usize> {
+    /// The member was let go: every routine made before `made_before` (epoch
+    /// ms) stops and is deleted. A later one is of another hire with the same
+    /// id. One that cannot be deleted does not keep the rest; the first error
+    /// is answered at the end. Otherwise answers how many were deleted.
+    pub fn delete_member_routines(
+        &self,
+        member: &MemberId,
+        made_before: u64,
+    ) -> ServiceResult<usize> {
         let routines = self
             .engine()
             .store()
             .list(Some(&Scope::member_key(member)))?;
         let mut deleted = 0;
         let mut failed = None;
-        for routine in &routines {
+        let ended = |routine: &&Automation| {
+            u64::try_from(routine.created_at).is_ok_and(|made| made < made_before)
+        };
+        for routine in routines.iter().filter(ended) {
             match self.delete_loaded(routine) {
                 Ok(()) => deleted += 1,
                 // Deleted since the list was read.

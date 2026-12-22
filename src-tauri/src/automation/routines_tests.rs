@@ -342,7 +342,7 @@ async fn letting_a_member_go_deletes_their_routines_and_cancels_the_run() {
         .unwrap();
     let run = host.service.run_routine_now(&running.id).unwrap();
 
-    assert_eq!(host.service.delete_member_routines(&ana()).unwrap(), 2);
+    assert_eq!(host.service.delete_member_routines(&ana(), u64::MAX).unwrap(), 2);
     let settled = run_settled(&host.store, &run.run_id).await;
     assert_eq!(settled.status, RunStatus::Cancelled);
     assert_eq!(host.service.routines().unwrap(), vec![kept]);
@@ -361,7 +361,7 @@ fn one_routine_that_cannot_be_deleted_does_not_keep_the_rest() {
     }
     host.store.fail_delete(&ids[0]);
     assert!(matches!(
-        host.service.delete_member_routines(&ana()),
+        host.service.delete_member_routines(&ana(), u64::MAX),
         Err(ServiceError::Internal(_))
     ));
     let left: Vec<_> = host.service.routines().unwrap();

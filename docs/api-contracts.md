@@ -1220,7 +1220,11 @@ stays `skipped`.
   line `Routine · <name>`, then a blank line and the message.
 - **Letting a member go** cancels a run in progress and deletes the member's
   routines, also when the let-go answers `CREW_WRITE_FAILED` after the member was
-  removed. Routines a let-go could not reach are deleted when the host starts.
+  removed. A refused let-go deletes nothing. Routines a let-go could not reach are
+  deleted when the host starts, if they were made before a let-go of exactly that
+  member that its parked folder or the record dates. When `crew.json` was missing,
+  damaged or read-only at that start, nothing is deleted: a leftover routine stays
+  hidden and fails `member_gone`.
 - **Only these requests** read or change a routine. Every `/api/automation*` route
   and `automation_*` command answers `not_found` for a routine's id or a routine
   run's id, and `invalid_input` for a list of a `crew:` project.
