@@ -55,8 +55,16 @@ mkdir -p "$tmp/shots" "$tmp/labels" "$out"
 out=$(cd "$out" && pwd)
 
 echo "downloading android-e2e-screenshots of run $run_id" >&2
-gh run download "$run_id" -R "$repo" -n android-e2e-screenshots -D "$tmp/shots" ||
-  die "could not download android-e2e-screenshots for run $run_id"
+# The merged artifact exists once the run's summary job ran; before that, each shard uploaded its
+# own android-e2e-screenshots-shard-<n> with the same layout below shard-<n>/.
+if ! gh run download "$run_id" -R "$repo" -n android-e2e-screenshots -D "$tmp/shots" 2>/dev/null; then
+  echo "no merged artifact yet; downloading android-e2e-screenshots-shard-*" >&2
+  gh run download "$run_id" -R "$repo" -p 'android-e2e-screenshots-shard-*' -D "$tmp/per-shard" ||
+    die "could not download android-e2e-screenshots for run $run_id"
+  for d in "$tmp"/per-shard/android-e2e-screenshots-shard-*; do
+    mv "$d" "$tmp/shots/shard-${d##*-shard-}"
+  done
+fi
 
 find_android() {
   local hit
@@ -124,15 +132,16 @@ done <<<"$rows"
 if [ "$video" = 1 ]; then
   mkdir -p "$tmp/logs"
   echo "downloading android-e2e-logs of run $run_id" >&2
-  gh run download "$run_id" -R "$repo" -n android-e2e-logs -D "$tmp/logs" ||
+  gh run download "$run_id" -R "$repo" -n android-e2e-logs -D "$tmp/logs" 2>/dev/null ||
+    gh run download "$run_id" -R "$repo" -p 'android-e2e-logs-shard-*' -D "$tmp/logs" ||
     die "could not download android-e2e-logs for run $run_id"
   found=0
-  for mp4 in "$tmp"/logs/shard-*/chat-states/*.mp4; do
-    [ -f "$mp4" ] || continue
+  # Merged: shard-<n>/chat-states/*.mp4; per shard: the Maestro output under chat-states/maestro/.
+  while IFS= read -r mp4; do
     cp "$mp4" "$out/"
     found=1
     echo "video: $out/$(basename "$mp4")" >&2
-  done
+  done < <(find "$tmp/logs" -path '*chat-states*' -name '*.mp4')
   [ "$found" = 1 ] || echo "no chat-states/*.mp4 in run $run_id" >&2
 fi
 
