@@ -20,7 +20,7 @@ use super::model::{wire_name, Automation, AutomationId, Issue, LastRun, Layout, 
 use super::schedule::{compute_next_run, ScheduleError};
 use super::scope::MEMBER_PREFIX;
 
-pub use events::{EventState, PollOutcome};
+pub use events::PollOutcome;
 pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
 
 pub const DB_FILE_NAME: &str = "automations.sqlite";
@@ -131,10 +131,11 @@ CREATE TABLE automation_event_state (
 );
 CREATE TABLE automation_event_seen (
     automation_id TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
     key_hash TEXT NOT NULL,
     seen_at INTEGER NOT NULL,
     run_id TEXT,
-    PRIMARY KEY (automation_id, key_hash)
+    PRIMARY KEY (automation_id, source_hash, key_hash)
 );
 "#];
 
@@ -255,6 +256,31 @@ impl AutomationStore {
                  WHEN NEW.id = '{id}' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
             ))
             .unwrap();
+    }
+
+    /// Makes marking the items of a run seen fail, until called with `false`.
+    #[cfg(test)]
+    pub(crate) fn fail_event_items(&self, fail: bool) {
+        let sql = if fail {
+            "CREATE TRIGGER fail_event_items BEFORE INSERT ON automation_event_seen
+             WHEN NEW.run_id IS NOT NULL BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+        } else {
+            "DROP TRIGGER fail_event_items;"
+        };
+        self.conn().unwrap().execute_batch(sql).unwrap();
+    }
+
+    /// How many items `id` remembers, of every source it had.
+    #[cfg(test)]
+    pub(crate) fn event_items_seen(&self, id: &AutomationId) -> i64 {
+        self.conn()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM automation_event_seen WHERE automation_id = ?1",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .unwrap()
     }
 
     pub fn create(&self, automation: &Automation, now_ms: i64) -> StoreResult<Automation> {

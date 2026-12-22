@@ -1,7 +1,8 @@
 //! What an event routine has already seen of its app. A generation starts
 //! each time the routine is turned on or watches something else, and its
 //! first check only takes note of what is there. Marking an item seen and
-//! recording the run it starts are one write.
+//! recording the run it starts are one write. An item is known by its key and
+//! by where it was listed: two lists may use the same keys.
 
 use std::collections::HashSet;
 
@@ -10,7 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::runs::{insert_run_in, settle_in, Cadence};
 use super::{armed_next_run, get_live, AutomationStore, StoreResult};
 use crate::automation::engine::MISSED_REASON;
-use crate::automation::events::{batch, Found, RunEvent};
+use crate::automation::events::{batch, AppItems, Found, RunEvent};
 use crate::automation::model::{Automation, AutomationId, Run, RunId, RunStatus, SettledStatus};
 use crate::automation::schedule::backoff_ms;
 use crate::automation::scope::Missed;
@@ -80,12 +81,17 @@ impl AutomationStore {
         mut run: Run,
         now_ms: i64,
     ) -> StoreResult<PollOutcome> {
+        let Some(source) = automation.event().map(AppItems::list_hash) else {
+            return Ok(PollOutcome::Stale);
+        };
         let id = &automation.id;
         let db = self.conn()?;
         let tx = db.unchecked_transaction()?;
         let Some(state) = unchanged(&tx, automation, generation)? else {
             return Ok(PollOutcome::Stale);
         };
+        let mark =
+            |items: &[&Found], run: Option<&RunId>| mark_seen(&tx, id, &source, items, run, now_ms);
         let mut listed = HashSet::new();
         let mut unseen: Vec<&Found> = Vec::new();
         for item in found {
@@ -95,8 +101,8 @@ impl AutomationStore {
             // What is still listed is remembered for longer.
             let known = tx.execute(
                 "UPDATE automation_event_seen SET seen_at = ?1
-                 WHERE automation_id = ?2 AND key_hash = ?3",
-                params![now_ms, id.as_str(), item.key_hash],
+                 WHERE automation_id = ?2 AND source_hash = ?3 AND key_hash = ?4",
+                params![now_ms, id.as_str(), source, item.key_hash],
             )?;
             if known == 0 {
                 unseen.push(item);
@@ -105,14 +111,16 @@ impl AutomationStore {
         let mut baselined_at = state.baselined_at;
         let outcome = if let Some(since) = state.baselined_at {
             // An older item that only now fits on the app's list is not new.
-            let (new, old): (Vec<&Found>, Vec<&Found>) = unseen
+            let (mut new, old): (Vec<&Found>, Vec<&Found>) = unseen
                 .into_iter()
                 .partition(|f| f.at.is_none_or(|at| at >= since - ARRIVAL_SLACK_MS));
-            mark_seen(&tx, id, &old, None, now_ms)?;
+            mark(&old, None)?;
+            // What waited longest goes first; without times the app's order stays.
+            new.sort_by_key(|f| f.at);
             if new.is_empty() {
                 PollOutcome::Quiet
             } else if state.missed && automation.missed == Missed::Skip {
-                mark_seen(&tx, id, &new, None, now_ms)?;
+                mark(&new, None)?;
                 baselined_at = Some(now_ms);
                 run.status = RunStatus::Skipped;
                 run.finished_at = Some(now_ms);
@@ -127,11 +135,11 @@ impl AutomationStore {
                 let (event, taken) = batch(&new);
                 run.event = Some(event);
                 insert_run_in(&tx, &run)?;
-                mark_seen(&tx, id, &new[..taken], Some(&run.id), now_ms)?;
+                mark(&new[..taken], Some(&run.id))?;
                 PollOutcome::Fired(Box::new(run))
             }
         } else {
-            mark_seen(&tx, id, &unseen, None, now_ms)?;
+            mark(&unseen, None)?;
             baselined_at = Some(now_ms);
             PollOutcome::Baselined(unseen.len())
         };
@@ -208,17 +216,20 @@ impl AutomationStore {
         Ok(!state.failing)
     }
 
-    /// Forgets items that were on no list for long, counted to the last
-    /// check that worked, so a host that was off does not forget what it
-    /// saw; and all of deleted routines.
-    pub fn prune_events(&self) -> StoreResult<()> {
+    /// Forgets items that were on no list for long, also those of a list the
+    /// routine no longer watches, and all of deleted routines. While a
+    /// routine is on, the time counts to its last check that worked, so a
+    /// host that was off does not forget what it saw.
+    pub fn prune_events(&self, now_ms: i64) -> StoreResult<()> {
         let db = self.conn()?;
         db.execute(
-            "DELETE FROM automation_event_seen WHERE EXISTS (
+            "DELETE FROM automation_event_seen WHERE seen_at < ?1 - ?2 AND NOT EXISTS (
                 SELECT 1 FROM automation_event_state s
+                JOIN automation a ON a.id = s.automation_id
                 WHERE s.automation_id = automation_event_seen.automation_id
-                  AND automation_event_seen.seen_at < s.last_ok_at - ?1)",
-            params![SEEN_RETENTION_MS],
+                  AND a.enabled = 1 AND a.approved_revision = a.revision
+                  AND automation_event_seen.seen_at >= s.last_ok_at - ?2)",
+            params![now_ms, SEEN_RETENTION_MS],
         )?;
         db.execute(
             "DELETE FROM automation_event_seen WHERE automation_id IN (
@@ -244,6 +255,13 @@ pub(super) fn next_slot(
     now_ms: i64,
 ) -> StoreResult<Option<i64>> {
     let slot = armed_next_run(next, now_ms);
+    if next.event().is_none() && current.is_some_and(|current| current.event().is_some()) {
+        // It checks nothing any more, so what it saw may age.
+        db.execute(
+            "DELETE FROM automation_event_state WHERE automation_id = ?1",
+            params![next.id.as_str()],
+        )?;
+    }
     let Some(watched) = next.event().filter(|_| next.armed()) else {
         return Ok(slot);
     };
@@ -316,15 +334,23 @@ fn read_state(db: &Connection, id: &AutomationId) -> StoreResult<EventState> {
 fn mark_seen(
     db: &Connection,
     id: &AutomationId,
+    source: &str,
     items: &[&Found],
     run: Option<&RunId>,
     now_ms: i64,
 ) -> StoreResult<()> {
     for item in items {
         db.execute(
-            "INSERT OR REPLACE INTO automation_event_seen (automation_id, key_hash, seen_at, run_id)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![id.as_str(), item.key_hash, now_ms, run.map(RunId::as_str)],
+            "INSERT OR REPLACE INTO automation_event_seen
+                (automation_id, source_hash, key_hash, seen_at, run_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                id.as_str(),
+                source,
+                item.key_hash,
+                now_ms,
+                run.map(RunId::as_str)
+            ],
         )?;
     }
     Ok(())

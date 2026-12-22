@@ -84,6 +84,8 @@ pub struct FakeMcp {
     pub responses: Mutex<HashMap<String, ToolResponse>>,
     /// Calls wait this long before answering.
     pub call_delay: Mutex<Option<Duration>>,
+    /// `tools/list` waits this long before answering.
+    pub list_delay: Mutex<Option<Duration>>,
     /// `tools/list` fails with this while `tools/call` still answers.
     pub list_failure: Mutex<Option<McpFailure>>,
     pub list_calls: AtomicUsize,
@@ -130,7 +132,14 @@ impl McpClient for FakeMcp {
             Some(failure) => Err(failure),
             None => self.listing(server),
         };
-        async move { listing }.boxed()
+        let delay = *self.list_delay.lock();
+        async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            listing
+        }
+        .boxed()
     }
 
     fn call_tool<'a>(

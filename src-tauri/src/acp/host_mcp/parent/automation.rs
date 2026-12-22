@@ -5,7 +5,9 @@
 //! a crew member's chat instead of a project.
 
 use std::sync::Arc;
+use std::time::Instant;
 
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -13,6 +15,7 @@ use serde_json::{json, Value};
 use super::HostPlanServer;
 use crate::acp::host_mcp::automation_tools::{
     self, AutomationApplyOpsInput, AutomationCreateInput, AutomationRefInput, AutomationTool,
+    PROPOSAL_SAVED_WITHIN,
 };
 use crate::acp::host_mcp::FrameReply;
 use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
@@ -23,6 +26,10 @@ use crate::automation::routines::{RoutineDraft, RoutineWhen};
 use crate::automation::scope::Missed;
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
 use crate::crew::model::MemberId;
+use crate::crew::CrewStore;
+
+/// One proposal is saved at a time, so a second try finds the first.
+static PROPOSING: Mutex<()> = Mutex::new(());
 
 /// The calling session as the tools see it.
 struct Caller {
@@ -327,6 +334,7 @@ async fn propose_routine(
     session_id: &str,
     input: Option<Value>,
 ) -> FrameReply {
+    let asked = Instant::now();
     let session = crate::logging::redact_session_id(session_id);
     let member = crate::crew::installed().and_then(|crew| {
         let member = crew.member_of_chat(session_id)?;
@@ -348,31 +356,7 @@ async fn propose_routine(
         }
     };
     let answered = tokio::task::spawn_blocking(move || {
-        let next_runs = match &draft.when {
-            RoutineWhen::Schedule(schedule) => service.preview(schedule)?,
-            RoutineWhen::Event(_) => Vec::new(),
-        };
-        let created = service.create_routine(
-            &member,
-            RoutineDraft {
-                name: draft.name,
-                message: draft.message,
-                when: draft.when,
-                missed: draft.missed.unwrap_or_default(),
-            },
-        )?;
-        // Let go since the check above: that cleanup may have missed this one.
-        if crew.state().member(member.as_str()).is_none() {
-            service.delete_routine(&created.id)?;
-            return Err(not_a_member_chat());
-        }
-        service.announce_proposal(&created, name);
-        Ok::<Value, Refusal>(json!({
-            "routineId": created.id,
-            "revision": created.revision,
-            "whenLabel": service.when_label(&created),
-            "nextRuns": next_runs,
-        }))
+        save_proposal(&service, &crew, &member, name, draft, asked)
     })
     .await;
     match answered {
@@ -394,19 +378,74 @@ async fn propose_routine(
     }
 }
 
+/// Saves what the member called `name` proposed at `asked`, and tells the
+/// user.
+fn save_proposal(
+    service: &AutomationService,
+    crew: &CrewStore,
+    member: &MemberId,
+    name: String,
+    draft: RoutineDraft,
+    asked: Instant,
+) -> Result<Value, Refusal> {
+    let next_runs = match &draft.when {
+        RoutineWhen::Schedule(schedule) => service.preview(schedule)?,
+        RoutineWhen::Event(_) => Vec::new(),
+    };
+    let one_at_a_time = PROPOSING.lock();
+    let waiting = match &draft.when {
+        // Asking the app takes time: the caller may be gone, or trying again.
+        RoutineWhen::Event(_) => {
+            if asked.elapsed() > PROPOSAL_SAVED_WITHIN {
+                return Err(Refusal::new(
+                    "unavailable",
+                    "the app took too long to answer; nothing was proposed, so try again",
+                ));
+            }
+            service.waiting_routine(member, &draft)?
+        }
+        RoutineWhen::Schedule(_) => None,
+    };
+    let is_new = waiting.is_none();
+    let proposed = match waiting {
+        Some(waiting) => waiting,
+        None => service.create_routine(member, draft)?,
+    };
+    drop(one_at_a_time);
+    // Let go since the check above: that cleanup may have missed this one.
+    if crew.state().member(member.as_str()).is_none() {
+        service.delete_routine(&proposed.id)?;
+        return Err(not_a_member_chat());
+    }
+    if is_new {
+        service.announce_proposal(&proposed, name);
+    }
+    Ok(json!({
+        "routineId": proposed.id,
+        "revision": proposed.revision,
+        "whenLabel": service.when_label(&proposed),
+        "nextRuns": next_runs,
+    }))
+}
+
 /// The proposed routine. The app of an event routine may be named by its
 /// name, and has to answer now: the member can still correct what is wrong.
 async fn read_proposal(
     service: &AutomationService,
     member: &MemberId,
     input: Option<Value>,
-) -> Result<ProposedRoutine, Refusal> {
+) -> Result<RoutineDraft, Refusal> {
     let mut draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
     if let RoutineWhen::Event(EventTrigger::AppItems(source)) = &mut draft.when {
         service.name_to_app(member, source);
         service.check_app(member, source).await?;
     }
-    Ok(draft)
+    Ok(RoutineDraft {
+        name: draft.name,
+        message: draft.message,
+        when: draft.when,
+        missed: draft.missed.unwrap_or_default(),
+    })
 }
 
 /// `id` when it belongs to `project`; any other automation is not found.
@@ -441,3 +480,7 @@ fn to_json(value: &impl Serialize) -> Result<Value, Refusal> {
     serde_json::to_value(value)
         .map_err(|error| Refusal::new("internal", format!("unencodable result: {error}")))
 }
+
+#[cfg(test)]
+#[path = "automation_tests.rs"]
+mod automation_tests;

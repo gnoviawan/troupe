@@ -15,7 +15,7 @@ use crate::automation::events::{self, AppItems, Found};
 use crate::automation::mcp::{is_literal, literal_argument, Literal, McpFailure, McpServerEntry};
 use crate::automation::model::{Automation, RunTrigger};
 use crate::automation::scope::{Scope, MISSED_AFTER_MS};
-use crate::automation::store::{EventState, PollOutcome, StoreResult};
+use crate::automation::store::{PollOutcome, StoreResult};
 use crate::automation::template::RenderContext;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
@@ -74,7 +74,7 @@ impl Engine {
             () = self.shutdown.cancelled() => return Ok(()),
         };
         match looked {
-            Ok(found) => self.take(automation, &state, &found, scheduled_for),
+            Ok(found) => self.take(automation, state.generation, &found, scheduled_for),
             Err(reason) => {
                 let now = self.now_ms();
                 let run = new_run(automation, RunTrigger::Event, scheduled_for, now);
@@ -206,7 +206,7 @@ impl Engine {
     fn take(
         self: &Arc<Self>,
         automation: &Automation,
-        state: &EventState,
+        generation: i64,
         found: &[Found],
         scheduled_for: i64,
     ) -> StoreResult<()> {
@@ -217,14 +217,15 @@ impl Engine {
             return Ok(());
         }
         let busy = active.contains_key(id) || self.store.has_active_run(id)?;
-        if busy && state.baselined_at.is_some() {
+        // Read again: another check may have been the first one meanwhile.
+        if busy && self.store.event_state(id)?.baselined_at.is_some() {
             return Ok(());
         }
         let now = self.now_ms();
         let run = new_run(automation, RunTrigger::Event, scheduled_for, now);
         match self
             .store
-            .commit_poll(automation, state.generation, found, run, now)?
+            .commit_poll(automation, generation, found, run, now)?
         {
             PollOutcome::Fired(run) => {
                 let items = run.event.as_ref().map_or(0, |event| event.count);

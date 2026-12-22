@@ -236,7 +236,7 @@ impl Engine {
         if let Err(error) = self.store.prune_runs(now - RUN_RETENTION_MS) {
             log::warn!("[Automation] prune failed: {error}");
         }
-        if let Err(error) = self.store.prune_events() {
+        if let Err(error) = self.store.prune_events(now) {
             log::warn!("[Automation] prune of seen items failed: {error}");
         }
     }

@@ -40,13 +40,32 @@ impl<'de> Deserialize<'de> for RoutineWhen {
     /// just that nothing matched.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = Value::deserialize(deserializer)?;
-        let read = if value["kind"] == "app_items" {
-            serde_json::from_value(value).map(Self::Event)
-        } else {
-            serde_json::from_value(value).map(Self::Schedule)
-        };
-        read.map_err(D::Error::custom)
+        if value["kind"] != "app_items" {
+            return serde_json::from_value(value)
+                .map(Self::Schedule)
+                .map_err(D::Error::custom);
+        }
+        let event: EventTrigger =
+            serde_json::from_value(value.clone()).map_err(D::Error::custom)?;
+        let read = serde_json::to_value(&event).map_err(D::Error::custom)?;
+        match unread_field(&value, &read) {
+            Some(name) => Err(D::Error::custom(format!("unknown field {name:?}"))),
+            None => Ok(Self::Event(event)),
+        }
     }
+}
+
+/// A field of `sent` that is not in `read`. A misspelled `active_hours` would
+/// otherwise have the app checked all day. Only what clients send is this
+/// strict: a stored routine with a field this host does not know still loads.
+fn unread_field<'a>(sent: &'a Value, read: &Value) -> Option<&'a str> {
+    sent.as_object()?
+        .iter()
+        .filter(|(_, field)| !field.is_null())
+        .find_map(|(name, field)| match read.get(name) {
+            Some(known) => unread_field(field, known),
+            None => Some(name.as_str()),
+        })
 }
 
 impl From<Schedule> for RoutineWhen {
@@ -367,6 +386,28 @@ impl AutomationService {
         draft: RoutineDraft,
     ) -> ServiceResult<Automation> {
         self.insert_routine(member, draft, None)
+    }
+
+    /// A routine of `member` that says the same as `draft` and still waits
+    /// for approval: the one an earlier try left.
+    pub fn waiting_routine(
+        &self,
+        member: &MemberId,
+        draft: &RoutineDraft,
+    ) -> ServiceResult<Option<Automation>> {
+        let trigger = draft.when.clone().into_trigger();
+        let same = |routine: &Automation| {
+            routine.approved_revision.is_none()
+                && is_routine(routine)
+                && routine.name == draft.name.trim()
+                && routine.trigger == trigger
+                && routine.missed == draft.missed
+                && fixed_message(&routine.graph)
+                    .is_some_and(|message| message.as_str() == draft.message.trim())
+        };
+        let scope = Scope::member_key(member);
+        let routines = self.engine().store().list(Some(&scope))?;
+        Ok(routines.into_iter().find(same))
     }
 
     /// Tells the user's open screens that `by` proposed `routine`.

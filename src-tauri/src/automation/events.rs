@@ -73,6 +73,19 @@ impl AppItems {
             && self.time == other.time
     }
 
+    /// Names the list and what tells its items apart. A key means something
+    /// only within one of these.
+    pub(super) fn list_hash(&self) -> String {
+        let list = json!([
+            self.server_id,
+            self.tool,
+            self.arguments,
+            self.items,
+            self.key
+        ]);
+        format!("{:x}", Sha256::digest(list.to_string().as_bytes()))
+    }
+
     /// Whether `now_ms` is inside the active hours.
     pub fn active_at(&self, now_ms: i64) -> bool {
         self.active_hours

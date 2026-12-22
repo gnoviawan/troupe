@@ -53,6 +53,17 @@ fn an_event_reads_back_as_it_is_written_and_a_schedule_keeps_its_errors() {
 
     let error = serde_json::from_value::<RoutineWhen>(json!({ "kind": "every" })).unwrap_err();
     assert!(error.to_string().contains("every_ms"), "{error}");
+
+    let hours = json!({ "from": "09:00", "to": "17:00", "timezone": "UTC" });
+    let mut misspelled = wire.clone();
+    misspelled["activeHours"] = hours.clone();
+    let mut inside = wire;
+    inside["active_hours"] = hours;
+    inside["active_hours"]["days"] = json!("weekdays");
+    for (wire, name) in [(misspelled, "activeHours"), (inside, "days")] {
+        let error = serde_json::from_value::<RoutineWhen>(wire).unwrap_err();
+        assert!(error.to_string().contains(name), "{error}");
+    }
 }
 
 #[test]

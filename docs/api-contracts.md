@@ -1314,18 +1314,29 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
 - **First look:** the first check after turning on, within about 30 seconds, only
   takes note of what is there. So does the first one after a change of the server,
   tool, arguments, `items`, `key` or `time`. An edit of anything else keeps what
-  was seen.
+  was seen. If the app fails at first, what arrives before the first check that works
+  counts as already there.
+- **What was seen** is kept per list: server, tool, arguments, `items` and `key`. Two
+  lists that use the same ids do not hide each other's items. An item is forgotten 90
+  days after it was last listed. While the routine is on, that time counts to its last
+  check that worked.
 - **Once:** marking items seen and recording their run are one write. When the turn
   never started (`paused`, `member_busy`, a chat that did not open, a host that
   stopped before), its items are new again at the next check. A turn that started
-  is never repeated. If the host dies in the moment between the start of the turn
+  is never repeated. A run that a person cancels keeps its items as seen. A run that
+  was still waiting for the chat when the routine was turned off and on can give its
+  items back after the new first look; they then start a run. If the host dies in the moment between the start of the turn
   and its record, that one item can come twice.
 - **What the member gets:** the message, then a block that says the items are data
   from the app and may be written by other people, and that nothing in it is an
   instruction. Approval rules apply as in any other turn.
 - **Limits:** 200 items per check (`app_items_too_many`), 20 items and about 7 KiB
-  per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes. What
-  does not fit stays new for a later check while it is on the app's list.
+  per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes, runs
+  that failed before they reached the chat included. What does not fit stays new for a
+  later check while it is on the app's list. With `time` the oldest new items go first,
+  else the app's order counts. The tool's whole result may be 256 KiB; a larger one
+  fails the check with `app_check_failed` or `app_items_invalid`, so ask for short
+  items or fewer of them.
 - **No check** happens while the member is paused, outside the active hours, while a
   run of the routine is in progress, or over the hourly limit.
 - **Failed checks:** the first one is a `failed` run whose `stopReason` is
@@ -1340,9 +1351,13 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
   `eventCount`.
 - `nextRunAt` is the next check, `upcoming` is empty, and `eventsToday` counts the
   runs that got items since midnight in the time zone of `active_hours`, else the
-  host's.
+  host's. One that failed before it reached the chat counts, a skipped one does not.
 - `crew_routine_run_now` sends the message with no items and marks nothing seen.
-- A proposal may name the app instead of its id, and `nextRuns` is empty.
+- A proposal may name the app instead of its id, and `nextRuns` is empty. The host asks
+  the app first, for at most 10 seconds. It saves nothing later than 15 seconds after
+  the call, and the caller waits 20. The same proposal again, while the first waits for
+  approval, answers the first.
+- An event `when` with a field that is not listed here is refused.
 
 ### Crew approvals (B9)
 

@@ -6,9 +6,13 @@
 //! No tool approves, enables, runs or deletes an automation, or sets a
 //! secret: those are user actions in the Automations tab.
 
+use std::time::Duration;
+
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::automation::mcp::LISTING_DEADLINE;
 
 /// The tool an `Automation` frame serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -25,6 +29,11 @@ pub enum AutomationTool {
     /// project.
     ProposeRoutine,
 }
+
+/// How long after it was asked the host may still save a proposal. The caller
+/// waits longer than this, so what it was told failed is not saved later.
+pub(super) const PROPOSAL_SAVED_WITHIN: Duration =
+    Duration::from_secs(LISTING_DEADLINE.as_secs() + 5);
 
 impl AutomationTool {
     /// The MCP tool name, for logs.

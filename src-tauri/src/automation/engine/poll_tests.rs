@@ -8,21 +8,25 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::poll::MAX_RUNS_PER_HOUR;
-use super::{RoutinePostError, RoutineTurn, MISSED_REASON};
-use crate::automation::events::{ActiveHours, AppItems, EventTrigger};
+use super::{new_run, RoutinePostError, RoutineTurn, MISSED_REASON};
+use crate::automation::events::{read_found, ActiveHours, AppItems, EventTrigger};
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
 use crate::automation::mcp::{McpFailure, ToolResponse, ToolSchema};
 use crate::automation::model::{Automation, IssueCode, Run, RunStatus, RunTrigger};
 use crate::automation::routines::{CrewRoutine, RoutineDraft, RoutineRef, RoutineWhen};
 use crate::automation::scope::Missed;
 use crate::automation::service::{AutomationService, ServiceError};
-use crate::automation::store::AutomationStore;
-use crate::automation::test_support::{no_history, test_engine_with_apps, FakeChats, TestEngine};
+use crate::automation::store::{AutomationStore, PollOutcome};
+use crate::automation::test_support::{
+    hourly, no_history, test_engine_with_apps, FakeChats, TestEngine,
+};
 use crate::crew::model::MemberId;
 
 /// 2027-01-15 08:00 UTC.
 const T0: i64 = 1_800_000_000_000;
 const EVERY: i64 = 5 * 60 * 1000;
+/// Checks in a day.
+const DAY: i64 = 24 * 60 * 60 * 1000 / EVERY;
 
 struct Host {
     te: TestEngine,
@@ -75,6 +79,14 @@ fn source() -> AppItems {
     .unwrap()
 }
 
+/// Another list of the same app.
+fn vip() -> AppItems {
+    AppItems {
+        arguments: serde_json::from_value(json!([{ "name": "in", "value": "vip" }])).unwrap(),
+        ..source()
+    }
+}
+
 fn draft(message: &str, source: AppItems) -> RoutineDraft {
     RoutineDraft {
         name: "New mail".into(),
@@ -118,15 +130,32 @@ impl Host {
 
     /// The tick at the `n`th check, and everything it led to.
     async fn check(&self, n: i64) {
+        self.tick(n);
+        self.until(|| self.te.engine.tasks.is_empty()).await;
+    }
+
+    fn tick(&self, n: i64) {
         self.te.clock.set(T0 + n * EVERY);
         self.te.engine.tick();
+    }
+
+    async fn until(&self, done: impl Fn() -> bool) {
         for _ in 0..1_500 {
-            if self.te.engine.tasks.is_empty() {
+            if done() {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("check {n} never ended");
+        panic!("it never came to that");
+    }
+
+    /// Returns while the app is still answering the `n`th check.
+    async fn while_asked(&self, n: i64) {
+        *self.app.call_delay.lock() = Some(Duration::from_secs(1));
+        let before = self.calls();
+        self.tick(n);
+        self.until(|| self.calls() > before).await;
+        *self.app.call_delay.lock() = None;
     }
 
     /// Oldest first.
@@ -240,10 +269,8 @@ async fn turning_on_again_or_watching_something_else_starts_over() {
     host.check(2).await;
     assert!(host.runs(&routine).is_empty());
 
-    let mut other = source();
-    other.arguments = serde_json::from_value(json!([{ "name": "in", "value": "vip" }])).unwrap();
     host.inbox(&["x"]);
-    host.edit(&routine, draft("Answer it.", other));
+    host.edit(&routine, draft("Answer it.", vip()));
     host.check(3).await;
     assert!(host.runs(&routine).is_empty());
     host.inbox(&["y", "x"]);
@@ -477,4 +504,199 @@ async fn an_app_is_asked_before_a_person_can_turn_the_routine_on() {
     named.server_id = " mail".into();
     host.service.name_to_app(&ana(), &mut named);
     assert_eq!(named.server_id, "srv-mail");
+}
+
+#[tokio::test]
+async fn an_id_the_last_list_used_too_is_new_on_another_list() {
+    for off_meanwhile in [false, true] {
+        let host = host();
+        host.inbox(&["1", "2", "3"]);
+        let routine = host.save(draft("Answer it.", source()));
+        host.check(0).await;
+
+        host.inbox(&["1"]);
+        if off_meanwhile {
+            host.service.enable_routine(&routine.id, false).unwrap();
+        }
+        let edited = host.edit(&routine, draft("Answer it.", vip()));
+        if off_meanwhile {
+            host.service.enable_routine(&routine.id, true).unwrap();
+        }
+        host.check(1).await;
+        assert!(host.runs(&routine).is_empty(), "off: {off_meanwhile}");
+        host.inbox(&["2", "1"]);
+        host.check(2).await;
+        assert_eq!(host.fired(&routine), [["2"]], "off: {off_meanwhile}");
+
+        // Back on the first list, only what was never seen there is new.
+        host.inbox(&["1", "2", "3"]);
+        host.edit(&edited, draft("Answer it.", source()));
+        host.check(3).await;
+        host.inbox(&["1", "2", "3", "4"]);
+        host.check(4).await;
+        assert_eq!(host.fired(&routine), [["2"], ["4"]], "off: {off_meanwhile}");
+    }
+}
+
+#[tokio::test]
+async fn an_item_is_forgotten_90_days_after_it_was_last_listed() {
+    let host = host();
+    host.inbox(&["gone", "listed"]);
+    let routine = host.save(draft("Answer it.", source()));
+    host.check(0).await;
+    host.inbox(&["listed"]);
+    for day in [30, 60, 91] {
+        host.check(day * DAY).await;
+        assert_eq!(host.te.store.event_items_seen(&routine.id), 2);
+    }
+    let now = host.te.engine.now_ms();
+    host.te.store.prune_events(now).unwrap();
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 1);
+    host.inbox(&["gone", "listed"]);
+    host.check(92 * DAY).await;
+    assert_eq!(host.fired(&routine), [["gone"]]);
+
+    // A host that was off for longer still knows them.
+    host.check(300 * DAY).await;
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 2);
+    assert_eq!(host.chats.posts.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn items_of_a_list_no_longer_watched_are_forgotten_too() {
+    let host = host();
+    host.inbox(&["1", "2", "3"]);
+    let routine = host.save(draft("Answer it.", source()));
+    host.check(0).await;
+    host.inbox(&["1"]);
+    let edited = host.edit(&routine, draft("Answer it.", vip()));
+    host.check(1).await;
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 4);
+    host.check(91 * DAY).await;
+    let now = host.te.engine.now_ms();
+    host.te.store.prune_events(now).unwrap();
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 1);
+
+    // On a schedule it watches nothing, however long it stays on.
+    host.edit(&edited, hourly("New mail", "Answer it."));
+    host.te.store.prune_events(now + 91 * DAY * EVERY).unwrap();
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_in_progress_holds_the_items_back() {
+    let host = host();
+    host.inbox(&["a"]);
+    let routine = host.save(draft("Answer it.", source()));
+    host.check(0).await;
+    let delivering = host.chats.reply.lock().take();
+    host.inbox(&["b", "a"]);
+
+    let by_hand = host.service.run_routine_now(&routine.id, None).unwrap();
+    host.tick(1);
+    host.until(|| host.te.engine.tasks.len() == 1).await;
+    assert_eq!(host.calls(), 1, "the app is not asked during a run");
+    assert!(host.service.cancel_routine_run(&by_hand.run_id).unwrap());
+    host.until(|| host.te.engine.tasks.is_empty()).await;
+
+    // One that starts while the app answers leaves the items new too.
+    host.while_asked(2).await;
+    let by_hand = host.service.run_routine_now(&routine.id, None).unwrap();
+    host.until(|| host.te.engine.tasks.len() == 1).await;
+    assert_eq!(host.runs(&routine).len(), 2, "no run beside the other");
+    assert!(host.service.cancel_routine_run(&by_hand.run_id).unwrap());
+    host.until(|| host.te.engine.tasks.is_empty()).await;
+
+    *host.chats.reply.lock() = delivering;
+    host.check(3).await;
+    host.check(4).await;
+    assert_eq!(host.fired(&routine), [["b"]]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_routine_that_changed_while_its_app_answered_uses_nothing() {
+    let host = host();
+    host.inbox(&["a"]);
+    let routine = host.save(draft("Answer it.", source()));
+    host.check(0).await;
+    host.inbox(&["b", "a"]);
+    host.while_asked(1).await;
+    host.edit(&routine, draft("Answer it kindly.", source()));
+    host.until(|| host.te.engine.tasks.is_empty()).await;
+    assert!(host.runs(&routine).is_empty());
+    host.check(2).await;
+    assert_eq!(host.fired(&routine), [["b"]]);
+
+    host.inbox(&["c", "b", "a"]);
+    host.while_asked(3).await;
+    host.service.enable_routine(&routine.id, false).unwrap();
+    host.until(|| host.te.engine.tasks.is_empty()).await;
+    assert_eq!(host.runs(&routine).len(), 1);
+    assert_eq!(host.te.store.event_items_seen(&routine.id), 2);
+}
+
+#[tokio::test]
+async fn a_run_the_host_died_on_before_its_turn_gives_the_items_back() {
+    let first = host();
+    first.inbox(&["a"]);
+    let routine = first.save(draft("Answer it.", source()));
+    first.check(0).await;
+
+    // The write of a check, and then nothing more from this host.
+    let store = first.te.store.clone();
+    let live = first.service.routine(&routine.id).unwrap();
+    let list = json!({ "messages": [{ "id": "b" }, { "id": "a" }] });
+    let found = read_found(&source(), &list).unwrap();
+    let generation = store.event_state(&routine.id).unwrap().generation;
+    let at = T0 + EVERY;
+    let run = new_run(&live, RunTrigger::Event, at, at);
+    let outcome = store.commit_poll(&live, generation, &found, run, at);
+    assert!(matches!(outcome.unwrap(), PollOutcome::Fired(_)));
+
+    let host = host_on(store);
+    host.inbox(&["b", "a"]);
+    host.te.clock.set(T0 + 2 * EVERY);
+    host.te.engine.boot();
+    host.check(2).await;
+    host.check(3).await;
+    let statuses: Vec<RunStatus> = host.runs(&routine).iter().map(|run| run.status).collect();
+    assert_eq!(statuses, [RunStatus::Failed, RunStatus::Succeeded]);
+    assert_eq!(host.fired(&routine), [["b"]]);
+}
+
+#[tokio::test]
+async fn a_write_that_fails_half_way_leaves_no_run_and_the_item_new() {
+    let host = host();
+    host.inbox(&["a"]);
+    let routine = host.save(draft("Answer it.", source()));
+    host.check(0).await;
+    host.inbox(&["b", "a"]);
+    host.te.store.fail_event_items(true);
+    host.check(1).await;
+    assert_eq!(host.calls(), 2);
+    assert!(host.runs(&routine).is_empty());
+    host.te.store.fail_event_items(false);
+    host.check(2).await;
+    assert_eq!(host.fired(&routine), [["b"]]);
+}
+
+#[tokio::test]
+async fn with_times_the_oldest_items_go_first() {
+    let host = host();
+    let mut timed = source();
+    timed.time = Some(serde_json::from_value(json!("{{item.at}}")).unwrap());
+    host.inbox(&[]);
+    let routine = host.save(draft("Answer it.", timed));
+    host.check(0).await;
+    let newest_first = (0..25).rev();
+    host.inbox_of(
+        newest_first
+            .map(|n| json!({ "id": format!("m{n}"), "at": T0 + n }))
+            .collect(),
+    );
+    host.check(1).await;
+    host.check(2).await;
+    let fired = host.fired(&routine);
+    assert_eq!(fired.iter().map(Vec::len).collect::<Vec<_>>(), [20, 5]);
+    assert_eq!((fired[0][0].as_str(), fired[1][4].as_str()), ("m0", "m24"));
 }
