@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -417,7 +415,7 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
     val project = state.projectName ?: "Quick chat"
     val enabled = state.projects.isNotEmpty() || state.workspace != null
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp).testTag("launcher-strip"),
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -427,6 +425,7 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
             detail = contextDetail(state.workspace),
             enabled = enabled,
             onClick = { onEvent(LauncherEvent.OpenProjects) },
+            modifier = Modifier.weight(1f, fill = false),
         )
         (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
     }
