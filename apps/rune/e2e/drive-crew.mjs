@@ -27,6 +27,7 @@ mkdirSync(out, { recursive: true })
 const logPath = join(out, 'drive.log')
 const summaryPath = join(out, 'summary.md')
 const steps = []
+let approvalId = ''
 let sequence = 0
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -447,6 +448,47 @@ async function run() {
     await clickKey('crew-mode/0')
     const simple = await snap('member-simple')
     return `${detailed}, ${simple}`
+  })
+
+  await step('raise a permission and see the Crew approval card in the chat', async () => {
+    const base = await waitForComposerReady()
+    // The fake agent asks the host for a tool permission and keeps its turn
+    // open long enough for the drive to answer it from Today.
+    await sendComposer(base, '[ASK:permission] [DURATION:40] check the approval card')
+    const send = await poll(
+      'the approval card Allow button',
+      { keyPrefix: 'crew-approval-send-' },
+      60_000
+    )
+    approvalId = send.key.slice('crew-approval-send-'.length)
+    await poll('the approval card', { key: `crew-approval-${approvalId}` }, 10_000)
+    return await snapSettled('chat-approval-card')
+  })
+
+  await step('answer it from Waiting on you on Today', async () => {
+    await clickKey('crew-nav-Today')
+    await poll('Waiting on you on Today', { key: 'crew-waiting' }, 15_000)
+    await poll('the Today approval card', { key: `crew-approval-${approvalId}` }, 10_000)
+    const waiting = await snapSettled('today-waiting')
+    await clickKey(`crew-approval-send-${approvalId}`)
+    await pollGone('Waiting on you', { key: 'crew-waiting' }, 20_000)
+    const answered = await snapSettled('today-answered')
+    return `${waiting}, ${answered}`
+  })
+
+  await step('see the answer reach the agent and collapse in the chat', async () => {
+    await clickKey('crew-member-ana')
+    await waitForComposerReady()
+    await poll('the agent got the allow', { contains: '[ANSWERED permission allow]' }, 30_000)
+    await poll('the one-line result', { key: `crew-approval-result-${approvalId}` }, 15_000)
+    const shot = await snapSettled('chat-approval-answered')
+    // Later steps start from an idle chat.
+    await pollAny(
+      'the long turn to finish',
+      [38, 39, 40, 41, 42, 43].map((n) => ({ contains: `over ${n}s]` })),
+      90_000
+    )
+    return shot
   })
 
   await step('walk the About tabs and shoot each', async () => {

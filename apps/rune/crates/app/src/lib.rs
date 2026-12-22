@@ -182,6 +182,8 @@ mod crew_about_tests;
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
+mod crew_approvals_tests;
+#[cfg(test)]
 mod crew_members_tests;
 #[cfg(test)]
 mod crew_code_rail_tests;
@@ -1444,6 +1446,9 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),
             ("crew-faces-done", crew::faces_done_scene),
+            ("crew-today-waiting", crew::today_waiting_scene),
+            ("crew-approval-chat", crew::approval_chat_scene),
+            ("crew-approval-edit", crew::approval_edit_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

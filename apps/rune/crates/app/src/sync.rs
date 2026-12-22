@@ -505,6 +505,7 @@ impl State {
                 scope: String::new(),
             });
         }
+        self.crew_approvals_link();
         self.call(
             WsRequestType::StoreRead,
             json!({ "key": self.device_key(shell_layout::KEY) }),
@@ -989,8 +990,14 @@ impl State {
                     }
                 }
             }
-            Output::WatchState { watch: WsWatchName::Crew, state, .. }
-            | Output::WatchDelta { watch: WsWatchName::Crew, delta: state, .. } => self.crew_watched(state),
+            Output::WatchState { watch: WsWatchName::Crew, scope, state }
+            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => {
+                if scope == crate::crew::approvals::SCOPE {
+                    self.crew_requests_watched(&state);
+                } else {
+                    self.crew_watched(state);
+                }
+            }
             Output::WatchState {
                 watch: WsWatchName::Projects,
                 state,
@@ -1082,7 +1089,11 @@ impl State {
                     self.fs_ended(&scope);
                 }
                 if watch == WsWatchName::Crew {
-                    self.crew_watch_failed(&error);
+                    if scope == crate::crew::approvals::SCOPE {
+                        self.crew_requests_refused(&error);
+                    } else {
+                        self.crew_watch_failed(&error);
+                    }
                 }
             }
             Output::Authenticated(reply) => {

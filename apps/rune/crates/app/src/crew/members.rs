@@ -54,6 +54,9 @@ pub struct Ui {
     pub collapse_pending: bool,
     /// Taps on the hire preview; each new one plays the loved reaction.
     pub face_taps: u32,
+    /// The approval request ledger and what this host supports (B9).
+    pub approvals: model::crew_requests::Approvals,
+    pub approval: super::approvals::CardUi,
 }
 
 pub struct Editor {
@@ -117,6 +120,7 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    Approval(super::approvals::ApprovalCall),
 }
 
 impl State {
@@ -132,6 +136,10 @@ impl State {
     }
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
+        // B10: a device that may view but not approve.
+        if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
+            self.crew_ui.approvals.view_only = !can;
+        }
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
@@ -418,6 +426,10 @@ impl State {
             }
             Call::MemoryRemove(id, call) => {
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+                return;
+            }
+            Call::Approval(approval) => {
+                self.crew_approval_reply(approval.clone(), result);
                 return;
             }
             _ => {}

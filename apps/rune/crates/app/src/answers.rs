@@ -39,6 +39,9 @@ impl State {
         log::warn!("[chat] an answer was refused: {}: {}", e.code, e.message);
         let resolved = e.code == "already_resolved";
         let is_permission = matches!(&answer, Answer::Permission { .. });
+        if let Answer::Permission { pending, .. } = &answer {
+            self.crew_answer_refused(&pending.request_id, &e);
+        }
         let title = match &answer {
             Answer::Permission { .. } => Some("Could not send the permission response. Try again."),
             Answer::Question { .. } => Some("Could not send your answer. Try again."),

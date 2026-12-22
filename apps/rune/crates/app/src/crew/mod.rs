@@ -3,6 +3,11 @@
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
 mod about;
+pub(crate) mod approvals;
+mod approval_card;
+mod approval_scenes;
+pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, today_waiting_scene};
+pub(crate) use approval_card::chat_card as approval_chat_card;
 pub(crate) mod about_state;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
