@@ -116,7 +116,7 @@ pub fn selector_chip<S: 'static>(
     } else {
         let on = hooks.act.clone();
         let next_open = !spec.open;
-        let mut pill = chip(t, format!("{}-agent", spec.key), label, spec.open)
+        let mut pill = chip(t, format!("{}-agent", spec.key), label, spec.open || spec.armed)
             .min_w(0.0)
             .shrink()
             .max_w(CHIP_MAX_W)
@@ -248,8 +248,7 @@ pub(super) fn search_bar<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>
         .items_center()
         .radius(8.0)
         .fill(c.card)
-        .border(1.0, c.border.alpha(0.6))
-        .hover_border(c.field_border)
+        .border(1.0, c.field_border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
         .focus_within_ring_except(refresh_key.clone())
         .child(icon(&i::SEARCH, if spec.touch { 16.0 } else { 14.0 }).color(c.muted_foreground).a11y_hidden())
@@ -260,7 +259,8 @@ pub(super) fn search_bar<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>
         let on = hooks.act.clone();
         let off = spec.disabled || spec.models_refreshing;
         let mut refresh = IconActionButton::new(&i::REFRESH_CW, format!("Refresh {name} models")).size(IconActionSize::Sm).disabled(off);
-        if spec.models_refreshing {
+        // An empty list shows its own spinner.
+        if spec.models_refreshing && !matches!(spec.projection.view, PanelView::Loading { .. }) {
             refresh = refresh.icon_element(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
         }
         let mut refresh = refresh.build(t).key(refresh_key);

@@ -122,6 +122,7 @@ fn compact_button<S: 'static>(t: &'static Tokens, compact: CompactView, hooks: &
         .build(t)
         .key(format!("{KEY}-compact"))
         .my(8.0)
+        .ml(8.0)
         .mr(12.0);
     if !off {
         b = b.on_press(send(hooks, SheetAct::Compact));

@@ -154,7 +154,7 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, glyphs: Glyphs<'_>, args
     let glyph = args.pick_config.as_deref().map(|cid| glyphs.view(t, &glyphs.data(cid), 16.0, c.foreground.alpha(0.8)));
     let mut words = col().grow(1.0).min_w(0.0).child(text(args.name.trim().to_owned()).font(TEXT_XS).color(c.foreground).single_line().truncate());
     if let Some(detail) = detail {
-        words = words.child(text(detail.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().help_when_truncated(detail));
+        words = words.child(text(detail.clone()).font(TEXT_XS).color(if args.selected { c.foreground } else { c.muted_foreground }).single_line().truncate().help_when_truncated(detail));
     }
     let mut main = row()
         .key(format!("{}-btn", args.key))
@@ -244,7 +244,7 @@ pub(super) fn agent_row<S: 'static>(
         r = r.fill(c.foreground.alpha(0.06));
     }
     if let Some(badge) = badge {
-        r = r.child(Badge::new(badge).variant(BadgeVariant::Secondary).build(t));
+        r = r.child(Badge::new(badge).variant(BadgeVariant::Neutral).build(t));
     }
     if !disabled {
         r = r.on_press(on_pick);

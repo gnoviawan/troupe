@@ -380,6 +380,7 @@ fn an_armed_chip_drops_its_chevron_and_offers_to_cancel() {
     let chip = at(&rt, "agent");
     let cancel = at(&rt, "agent-switch-cancel");
     assert!(cancel.rect[0] >= chip.rect[0] + chip.rect[2]);
+    assert!(chip.fill.a > 0.0, "the waiting switch stays marked");
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("→ GPT-5.2-Codex")));
     tap(&mut rt, "agent-switch-cancel");
     assert_eq!(rt.state.acts.last(), Some(&SelectorAct::CancelSwitch));
@@ -513,4 +514,34 @@ fn the_context_line_warns_as_it_nears_the_limit() {
         settle(&mut rt);
         assert_eq!(ink(&rt), Some(want));
     }
+}
+
+#[test]
+fn one_wait_has_one_spinner() {
+    let spinners = |sample| shown(sample).elements().into_iter().filter(|e| !e.exiting && e.loop_phase.is_some()).count();
+    assert_eq!(spinners(Sample::Loading), 1);
+}
+
+#[test]
+fn a_picked_models_detail_reads_on_its_fill() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let rt = shown(Sample::Main);
+    let picked = rt.elements().into_iter().find(|e| e.fill == c.foreground.alpha(crate::overlay::menu::MENU_PICKED) && e.rect[3] == 44.0).expect("the picked model");
+    let inks: Vec<_> = rt.elements().into_iter().filter(|e| e.text.is_some() && e.path.starts_with(&format!("{}/", picked.path))).filter_map(|e| e.text_color).collect();
+    assert!(inks.len() >= 2 && inks.iter().all(|ink| *ink == c.foreground), "its name and its detail: {inks:?}");
+}
+
+#[test]
+fn an_agents_badge_is_quiet() {
+    let t = theme::tokens(theme::DEFAULT_FAMILY, true);
+    fn draw(_: &(), _: &mut rune::Cx<()>) -> El {
+        let t = theme::tokens(theme::DEFAULT_FAMILY, true);
+        let tab = model::selector::tabs::AgentTab { config_id: "a".into(), name: "Cursor".into(), config: None, entry: None };
+        super::rows::agent_row(t, None, "row".into(), &tab, Some("Needs Node"), false, false, false, |_: &mut (), _| {})
+    }
+    let mut rt = Runtime::new((), draw, (280.0, 100.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let words = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Needs Node")).expect("the badge");
+    let pill = rt.elements().into_iter().find(|e| Some(e.path.as_str()) == words.path.rsplit_once('/').map(|p| p.0)).expect("its pill");
+    assert_eq!((pill.fill, words.text_color), (t.colors.muted, Some(t.colors.muted_foreground)));
 }

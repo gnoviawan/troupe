@@ -207,7 +207,7 @@ fn option(t: &Tokens, r: &AccountRow) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(text(r.title.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate())
-        .child(text(r.detail.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().help_when_truncated(r.detail.clone()));
+        .child(text(r.detail.clone()).font(TEXT_XS).color(if r.checked { c.foreground } else { c.muted_foreground }).single_line().truncate().help_when_truncated(r.detail.clone()));
     let mut out = plain_row(t, 44.0)
         .role("menuitemradio")
         .label(format!("{}, {}", r.title, r.detail))

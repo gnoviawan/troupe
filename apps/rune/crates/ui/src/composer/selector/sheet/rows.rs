@@ -52,9 +52,10 @@ impl Row {
 
     pub(super) fn build<S: 'static>(self, t: &Tokens, press: Option<impl Fn(&mut S, &mut Tx) + Clone + 'static>, aside: Option<El>) -> El {
         let c = &t.colors;
+        let picked = matches!(self.accessory, Accessory::Check(true));
         let mut lines = col().grow(1.0).min_w(0.0).child(self.title);
         if let Some(sub) = self.subtitle.filter(|s| !s.is_empty()) {
-            lines = lines.child(text(sub).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
+            lines = lines.child(text(sub).font(TEXT_TOUCH).color(if picked { c.foreground } else { c.muted_foreground }).wrap());
         }
         let mut main = row()
             .key(self.key)
@@ -72,7 +73,6 @@ impl Row {
         if let Some(value) = self.value {
             main = main.child(value);
         }
-        let picked = matches!(self.accessory, Accessory::Check(true));
         match self.accessory {
             Accessory::Check(on) => main = main.checked(on),
             Accessory::Chevron => main = main.child(icon(&i::CHEVRON_RIGHT, 16.0).color(c.muted_foreground).a11y_hidden()),

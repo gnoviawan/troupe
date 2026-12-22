@@ -51,7 +51,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         provider_edit: &s.fields.empty,
         mode: None,
         model_counts: BTreeMap::new(),
-        context: s.context.map(|percent| super::sheet::ContextUse { percent, compact: None }),
+        context: s.context.map(|percent| super::sheet::ContextUse { percent, compact: Some(super::sheet::CompactView { phase: model::compact::CompactPhase::Idle, blocked: false }) }),
         glyph: &|_, size| icon(&theme::icons::BOT, size),
     };
     col().w_full().px(12.0).gap(8.0).children(sheet_body(t, &spec, &hooks()).children)
@@ -218,4 +218,15 @@ fn the_search_field_shows_its_edge() {
     let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
     let rt = sheet(Sample::ManyModels, Vec::new(), samples::account(false), 390.0);
     assert!(rt.elements().iter().any(|e| e.border_color == Some(c.field_border) && e.rect[3] == 44.0));
+}
+
+#[test]
+fn compact_keeps_off_the_context_reading() {
+    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 320.0);
+    rt.update(|s, _| s.context = Some(41));
+    rt.frame(0.032);
+    rt.frame(0.048);
+    let reading = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("41%")).expect("the reading").rect;
+    let compact = at(&rt, "model-sheet-compact").rect;
+    assert!(compact[0] - (reading[0] + reading[2]) >= 8.0, "{reading:?} {compact:?}");
 }
