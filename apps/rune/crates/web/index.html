@@ -1484,6 +1484,7 @@ function installErrorReporter(page) {
         now = () => Date.now(),
         origin = global.location?.origin,
         openedAt = performance.timeOrigin,
+        loadType = performance.getEntriesByType?.('navigation')[0]?.type,
         setTimer = setTimeout,
         maxReports = 10,
         maxUnsent = 5,
@@ -1592,7 +1593,9 @@ function installErrorReporter(page) {
             frames: error.frames.slice(0, 30),
             reportId: uuid(),
             at: now(),
-            openedAt,
+            // After Back or in a restored tab the browser shows its stored copy, which can be from
+            // before an update of the host.
+            openedAt: loadType === 'back_forward' ? undefined : openedAt,
             base: host?.base ?? null,
         }];
         while (reports.length > maxUnsent) {

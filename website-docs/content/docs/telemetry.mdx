@@ -43,7 +43,7 @@ Each time Troupe starts, it sends one `app_started` event with the time that the
 
 #### Chat open times
 
-After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. If the app was updated during the day, each version has an event of its own. The event contains the version and eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
+After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. If the app was updated during the day, each version has an event of its own. The event contains the version, if Troupe knows it, and eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
 
 An open counts when you press to open a chat: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link.
 
@@ -83,7 +83,7 @@ Error reports, `app_started` and `chat_opens_daily` contain `version`, `os` and 
 
 - **The desktop app or `troupe-server`:** its own version. A crash report keeps the version that crashed, also when a newer version sends it.
 - **Troupe Rune on a desktop:** the version and operating system of the Rune app, not of the server that it connects to.
-- **A page in a browser or on a phone:** the version and the type of the server, if that server served the page since it last started. For any other page, such as one from the Troupe Connect web app, Troupe leaves them out. It never sends the operating system of the browser.
+- **A page in a browser or on a phone:** the version and the type of the server, if that server sent the page since it last started. For any other page, such as one from the Troupe Connect web app, or one that Back or a restored tab took from the browser's own copy, Troupe leaves them out. In rare cases the browser shows an older saved page because the server did not answer in time, and the event then names the server's newer version. Troupe never sends the operating system of the browser.
 
 ## Event list
 
