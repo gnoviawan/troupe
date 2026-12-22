@@ -811,4 +811,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "composer_selector_setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;

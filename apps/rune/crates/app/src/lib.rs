@@ -345,6 +345,8 @@ mod mcp_install_view;
 mod media_read;
 mod model_sheet;
 #[cfg(test)]
+mod model_sheet_install_tests;
+#[cfg(test)]
 mod model_sheet_tests;
 mod new_chat;
 #[cfg(test)]

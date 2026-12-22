@@ -11,7 +11,7 @@ use ui::composer::selector::{NavKey, SelectorAct};
 use crate::composer::Host;
 use crate::tests::loaded;
 
-const AGY: &str = "acp-registry:agy-test";
+pub(crate) const AGY: &str = "acp-registry:agy-test";
 
 fn calls_of(s: &crate::State, kind: WsRequestType) -> Vec<(u64, Value)> {
     s.session.sync
@@ -24,7 +24,7 @@ fn calls_of(s: &crate::State, kind: WsRequestType) -> Vec<(u64, Value)> {
         .collect()
 }
 
-fn agents_writes(s: &crate::State) -> Vec<(u64, Value)> {
+pub(crate) fn agents_writes(s: &crate::State) -> Vec<(u64, Value)> {
     calls_of(s, WsRequestType::StoreWrite)
         .into_iter()
         .filter(|(_, p)| p["key"] == "shared/lww/acp/agents")
@@ -32,7 +32,7 @@ fn agents_writes(s: &crate::State) -> Vec<(u64, Value)> {
 }
 
 /// Agent 1 is saved; the host's catalog lists an agent that needs an install.
-fn with_install_required() -> (crate::State, Host) {
+pub(crate) fn with_install_required() -> (crate::State, Host) {
     let mut s = loaded();
     s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
     let read = calls_of(&s, WsRequestType::StoreRead)
@@ -49,7 +49,7 @@ fn with_install_required() -> (crate::State, Host) {
     (s, Host::Launcher("p-a".into()))
 }
 
-fn install_calls(s: &crate::State) -> Vec<(u64, Value)> {
+pub(crate) fn install_calls(s: &crate::State) -> Vec<(u64, Value)> {
     calls_of(s, WsRequestType::InstallAcpAgent)
 }
 
