@@ -138,7 +138,7 @@ pub fn page(
     let back = row()
         .key("crew-about-bar")
         .w_full()
-        .h(ui::shell::TOP_ROW)
+        .h(if phone { ui::mobile::HEADER } else { ui::shell::TOP_ROW })
         .px(8.0)
         .gap(4.0)
         .items_center()
@@ -158,7 +158,7 @@ pub fn page(
         )
         .child(
             text(format!("About {}", m.name))
-                .font(sans(12.0, 500.0, 16.0))
+                .font(if phone { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) })
                 .color(t.colors.foreground),
         )
         .child(el().grow(1.0).h_full().window_drag());
