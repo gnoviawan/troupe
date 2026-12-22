@@ -260,15 +260,26 @@ sealed interface ShellSheet {
         /** Opened from the chat's own ⋮: Reload this chat applies. */
         val onScreen: Boolean = false,
     ) : ShellSheet
+
+    /** The chat on screen's header menu (v2 `J1`), from its "…". */
+    data class ChatMenu(
+        val chatId: String,
+        val title: String,
+        val canRename: Boolean = true,
+        val canDelete: Boolean = true,
+        val isOpen: Boolean = true,
+        /** The chat belongs to a project: a terminal and the files open in it. */
+        val hasProject: Boolean = false,
+    ) : ShellSheet
 }
 
-/** A phone confirm modal (the delete confirm). */
+/** The delete confirm sheet (v2 `J2`). */
 @Immutable
 data class ShellConfirm(
     val chatId: String,
     val title: String,
     val message: String,
-    val confirmLabel: String = "Delete",
+    val confirmLabel: String = "Delete chat",
 )
 
 /** Everything the shell draws. [nowMs] fixes the relative times for previews and screenshots. */

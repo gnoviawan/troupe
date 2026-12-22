@@ -3,7 +3,7 @@
 # - diff (a changed-file row opens the file's diff), diff-next (Next opens the next file),
 # - subagent (a subagent row opens it as a chat, "Subagent of <chat>"), subagent-back
 #   (back returns to the parent chat),
-# - more-sheet (the chat's More options sheet holds only rows that work), switcher (the
+# - more-sheet (the chat's header menu holds only rows that work), switcher (the
 #   Projects sheet has no settings gear, and its Add project opens a note), drawer (Home
 #   has no Sections track; the name is kept from the drawer it replaced).
 # The turn is sent from the composer so the edits' diffs stream live: the fake agent's
@@ -100,18 +100,20 @@ appId: ${APP_ID}
 - takeScreenshot: subagent-back
 - stopRecording
 
-# The chat's More options sheet: only rows that do something.
+# The chat's header menu (v2 J1): only rows that do something.
 - tapOn: "More options"
 - extendedWaitUntil:
-    visible: "Reload this chat"
+    visible: "Reload chat"
     timeout: 5000
 - assertVisible: "Close chat"
+- assertNotVisible: "Pin"
+- assertNotVisible: "Archive"
 - assertNotVisible: "Project settings"
 - assertNotVisible: "Report a bug"
 - takeScreenshot: more-sheet
 - pressKey: back
 - extendedWaitUntil:
-    notVisible: "Reload this chat"
+    notVisible: "Reload chat"
     timeout: 5000
 
 # Home, then the Projects sheet (a long press on a project chip): no settings gear, and Add

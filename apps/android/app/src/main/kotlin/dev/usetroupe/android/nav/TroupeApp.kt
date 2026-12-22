@@ -222,6 +222,11 @@ fun TroupeApp(
                     ShellNav.OpenComputers -> edit { BackStack.push(it, Route.Computers) }
                     ShellNav.OpenSearch -> tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Search) }
                     is ShellNav.Copy -> copy(context, nav.text)
+                    is ShellNav.OpenTerminal -> {
+                        tabs = tabs.select(Tab.Terminal)
+                        vms.terminal.openHere(nav.cwd)
+                    }
+                    ShellNav.OpenFiles -> tabs = tabs.select(Tab.Files)
                 }
             }
         }
