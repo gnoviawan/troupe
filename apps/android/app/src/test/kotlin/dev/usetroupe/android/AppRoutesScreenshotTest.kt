@@ -16,6 +16,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.hosts.ComputersCopy
@@ -233,7 +234,8 @@ class AppRoutesScreenshotTest {
 
     /** A restored chat whose finished turn did real work: a thought, reads, a subagent, two edits, a test run, a plan. */
     private fun workChat(): App {
-        val ws = FakeWorkspace().apply {
+        // No repository: the Changes segment counts the files this chat's calls changed.
+        val ws = FakeWorkspace(files = FakeWorkspaceApi(isRepo = false)).apply {
             live(WorkFixtures.CHAT)
             transcript(WorkFixtures.CHAT, WorkFixtures.transcript())
         }

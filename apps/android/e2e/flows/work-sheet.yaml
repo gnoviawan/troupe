@@ -1,0 +1,172 @@
+# C3: the working state and the Work sheet (chat spec v2, C and F). A long turn shows the live
+# strip and the plan dock above the composer; a message typed meanwhile joins the queue and is
+# removed again; after the turn the strip keeps its segments, which open the Work sheet. The
+# flow visits each tab, opens a diff and a subagent, then discards the chat's files.
+# Pass screenshots: queued, working (word, time and segments while the turn runs), strip (the
+# idle strip after the turn), plan-collapsed, changes ("This chat · 3 files, not committed"),
+# diff, subagents, subagent ("Subagent of <chat>", the Parent segment), background,
+# discard-confirm (the in-place confirm), discarded (the list is empty), closed.
+# Two turns from the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[BG_SHELL:240]` leaves a command running in the background (Claude `run_in_background`:
+#   a terminal and no `terminal_exit`), which the host lists in `background_commands`;
+# - `[DOCK] [WRITE] [SUBAGENTS:150]` sends a five-step plan and three edits with diffs, writes the
+#   three files into alpha-app (a git repository, so `/git/status` lists them), and runs two
+#   legacy background `Agent` dispatches for 150 s. The queue and the plan dock exist only while
+#   the turn runs, and on a slow runner each tap during a streaming turn waits 7-12 s for the UI
+#   to settle (C4.md), so the turn-bound steps come first and the turn outlasts them with room:
+#   when it ends the dock goes and the rows under a pending tap move.
+# Waits, not asserts, after every tap: the same slow settling applies to what a tap opens.
+# The legacy dispatches can still read running once the turn ends on a fresh fixture (shards.py
+# RUNS_AFTER), so the Subagents segment is matched with or without ", running".
+# The background turn goes first: a new turn hides the earlier turn's settled subagents.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: C3-work-sheet
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[BG_SHELL:240] C3 background"
+# The marker turn ends at once; a prompt sent before it does joins the queue and runs next.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DOCK] [WRITE] [SUBAGENTS:150] C3 work sheet"
+- extendedWaitUntil:
+    visible: "(?s).*I will run two reviewers in the background.*"
+    timeout: 60000
+
+# The queue: a message typed while the turn runs waits above the composer; x removes it.
+- tapOn: "Message"
+- inputText: "C3 queued follow-up"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Queued · sends when this turn ends"
+    timeout: 20000
+- assertVisible: "Remove from queue: C3 queued follow-up"
+- takeScreenshot: queued
+- tapOn: "Remove from queue: C3 queued follow-up"
+- extendedWaitUntil:
+    notVisible: "Queued · sends when this turn ends"
+    timeout: 20000
+
+# The strip hides while the keyboard is up. Only then hide it: with no keyboard, Maestro's
+# hideKeyboard presses Back and leaves the chat.
+- runFlow:
+    when:
+      notVisible: "Subagents, .*"
+    commands:
+      - hideKeyboard
+- extendedWaitUntil:
+    visible: "Subagents, 2, running"
+    timeout: 20000
+- assertVisible: "Plan, step 4 of 5"
+- assertVisible: "Background, 1, running"
+# Git is read 500 ms after the edits settle, so the count can land a moment after the strip.
+- extendedWaitUntil:
+    visible: "Changes, 3 files, new"
+    timeout: 20000
+- takeScreenshot: working
+
+# While the turn runs, the plan dock folds to one row that names the current step.
+- tapOn: "Plan, step 4 of 5"
+- extendedWaitUntil:
+    visible: "Plan, step 4 of 5, Cover login with tests"
+    timeout: 20000
+- takeScreenshot: plan-collapsed
+- tapOn: "Plan, step 4 of 5, Cover login with tests"
+
+# After the turn: no word and no plan any more, the segments stay.
+- extendedWaitUntil:
+    visible: "(?s).*Both reviewers finished.*"
+    timeout: 240000
+- extendedWaitUntil:
+    notVisible: "Plan, step .*"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Subagents, 2(, running)?"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Changes, 3 files, new"
+    timeout: 20000
+- takeScreenshot: strip
+
+# Changes: git's uncommitted files that this chat touched.
+- tapOn: "Changes, 3 files, new"
+- extendedWaitUntil:
+    visible: "This chat · 3 files, not committed"
+    timeout: 20000
+- assertVisible: "(?s)auth\\.ts, src.*"
+- assertVisible: "(?s)session\\.ts, src.*"
+- assertVisible: "Open in Git"
+- assertVisible: "Discard all"
+- takeScreenshot: changes
+
+# A file opens its diff full-screen; back lands on the sheet, still on Changes.
+- tapOn: "(?s)auth\\.ts, src.*"
+- extendedWaitUntil:
+    visible: "1 of 3"
+    timeout: 20000
+- assertVisible: "Added line 1: auth1"
+- takeScreenshot: diff
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Open in Git"
+    timeout: 20000
+
+# Subagents: a row opens the subagent's own chat; Parent comes back to the sheet.
+- tapOn: "Subagents"
+- extendedWaitUntil:
+    visible:
+      text: "Review the store, .*"
+      below: "Subagents"
+    timeout: 20000
+- takeScreenshot: subagents
+- tapOn:
+    text: "Review the store, .*"
+    below: "Subagents"
+- extendedWaitUntil:
+    visible: "(?s)Subagent of .*"
+    timeout: 20000
+- assertVisible: "Parent"
+- takeScreenshot: subagent
+- tapOn: "Parent"
+- extendedWaitUntil:
+    notVisible: "(?s)Subagent of .*"
+    timeout: 20000
+- assertVisible:
+    text: "Review the store, .*"
+    below: "Subagents"
+
+# Background: the command the first turn left running.
+- tapOn: "Background"
+- extendedWaitUntil:
+    visible: "(?s).*(sleep infinity|Run the e2e background command).*"
+    timeout: 20000
+- takeScreenshot: background
+
+# Discard all asks in place, then `POST /git/discard` reverts each file: the list empties.
+- tapOn: "Changes"
+- tapOn: "Discard all"
+- extendedWaitUntil:
+    visible: "(?s)Discard changes in 3 files\\?.*"
+    timeout: 20000
+- takeScreenshot: discard-confirm
+- tapOn: "Discard"
+- extendedWaitUntil:
+    notVisible: "(?s)auth\\.ts, src.*"
+    timeout: 20000
+- takeScreenshot: discarded
+
+# Back closes the sheet; the chat has nothing left to count but its subagents and command.
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Open in Git"
+    timeout: 20000
+- extendedWaitUntil:
+    notVisible: "Changes, .*"
+    timeout: 20000
+- assertVisible: "Subagents, 2(, running)?"
+- takeScreenshot: closed
+- stopRecording

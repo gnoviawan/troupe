@@ -14,6 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
 data class WorkFake(
     val state: ChatWorkUiState,
     val items: List<TurnTimelineItem>,
+    /** The user stopped the last turn (v2 `C6`). */
+    val stopped: Boolean = false,
 )
 
 /** The turn's activity group in a fake, with where its turn stands. */
@@ -180,7 +182,7 @@ object WorkFakes {
 
     private val working = ChatWorkUiState(
         plan = loginPlan,
-        status = StripStatus.Working("Running bun test login", sinceMs = NOW - 48_000),
+        status = StripStatus.Working("Running tests", sinceMs = NOW - 48_000),
         subagents = listOf(finder),
         changes = ChangesUiState(files = loginFiles),
         agentName = AGENT,
@@ -190,6 +192,75 @@ object WorkFakes {
     val chatWorking = WorkFake(
         state = working,
         items = turn(listOf(loginUser, loginNarration), listOf(readSpec, searchSleep, editSpec, createHelper, runLogin), active = true),
+    )
+
+    /** v2 `C1`: the live turn with no plan, so only the strip docks above the composer. */
+    val liveTurn = chatWorking.copy(state = working.copy(plan = emptyList()))
+
+    /** v2 `C2`: a thought and a command that ran, both openable. */
+    val thoughtAndOutput: WorkFake = run {
+        val user = WorkMessage.text("u-ci", MessageRole.User, "Why does it only fail on CI?", NOW - 30_000, 1)
+        val thought = WorkMessage.text(
+            "t-ci",
+            MessageRole.Thought,
+            "CI runs headless at 1280x720, so the viewport is shorter than my laptop. The footer is fixed, so on the short " +
+                "viewport it sits on top of the submit button. Locally the window is taller and the overlap never happens.",
+            NOW - 29_000,
+            2,
+        )
+        val ran = command(
+            "x-ci",
+            "bun test visual --ci",
+            NOW - 22_000,
+            NOW - 10_000,
+            3,
+            "\$ bun test visual --ci\n ✓ home renders          (1.2s)\n ✗ login fits viewport   (0.8s)\n   expected footer.top ≥ 720\n   received 642",
+            0,
+        )
+        val next = command("x-ci-2", "bun test visual", NOW - 4_000, null, 4, "", null)
+        WorkFake(
+            state = working.copy(plan = emptyList(), status = StripStatus.Working("Thinking", sinceMs = NOW - 4_000), subagents = emptyList()),
+            items = turn(listOf(user, thought), listOf(ran, next), active = true),
+        )
+    }
+
+    /** v2 `C6`: the user stopped the turn while the tests ran. */
+    val stoppedTurn = WorkFake(
+        state = working.copy(plan = emptyList(), status = StripStatus.Idle, subagents = emptyList()),
+        items = turn(listOf(loginUser, loginNarration), listOf(readSpec, searchSleep, editSpec, createHelper, runLogin), active = false),
+        stopped = true,
+    )
+
+    /** v2 `F1`: git's uncommitted files from this chat, discard allowed. */
+    val gitChanges = working.copy(
+        plan = emptyList(),
+        status = StripStatus.Idle,
+        subagents = listOf(
+            SubagentRowState("s-auth", "Audit auth pages", SubagentStatus.Done, detail = "4 files", elapsedMs = 100_000),
+            SubagentRowState("s-settings", "Audit settings pages", SubagentStatus.Done, detail = "Done", elapsedMs = 52_000),
+        ),
+        changes = ChangesUiState(
+            files = listOf(
+                ChangedFile("src/styles/layout.css", "src/styles", 3, 2, ChangedFileStatus.Modified),
+                ChangedFile("src/styles/login.css", "src/styles", 12, 1, ChangedFileStatus.Modified),
+                ChangedFile(HELPER, "tests/helpers", 1, 0, ChangedFileStatus.Untracked),
+            ),
+            source = ChangesSource.Git,
+            canDiscard = true,
+        ),
+    )
+
+    /** v2 `F5`: a dev server still running, one passed and one failed run. */
+    val backgroundV2 = gitChanges.copy(
+        background = listOf(
+            BackgroundRow(BackgroundCommand("b-dev", "Dev server", "bun run dev", NOW - 4 * 60_000, BackgroundCommandState.Running), output = "\$ vite\n✓ Ready on http://localhost:5173"),
+            BackgroundRow(BackgroundCommand("b-visual", "Visual tests", "bun test visual", NOW - 120_000, BackgroundCommandState.Ended, NOW - 82_000), exitCode = 0),
+            BackgroundRow(
+                BackgroundCommand("b-lint", "Lint", "bun run lint", NOW - 60_000, BackgroundCommandState.Ended, NOW - 54_000),
+                output = "\$ eslint src\nsrc/styles/login.css\n  1:1  error  Unexpected empty block\n✖ 1 problem",
+                exitCode = 1,
+            ),
+        ),
     )
 
     // ---- d-subagents: one running, two done ----------------------------------------------

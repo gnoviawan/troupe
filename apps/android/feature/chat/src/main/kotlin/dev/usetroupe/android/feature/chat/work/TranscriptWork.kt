@@ -15,6 +15,8 @@ data class WorkTranscriptItem(
     val item: TurnTimelineItem,
     val parentTurn: ParentTurn,
     val statusLine: String? = null,
+    /** The user stopped this turn: its running steps read "Stopped" and a notice follows them. */
+    val stopped: Boolean = false,
 ) : AgentWorkItem
 
 /**
@@ -42,5 +44,5 @@ fun TranscriptWorkRow(
     narration: NarrationContent = PlainNarration,
 ) {
     val work = row.work as? WorkTranscriptItem ?: return
-    WorkRow(work.item, work.parentTurn, modifier, work.statusLine, narration)
+    WorkRow(work.item, work.parentTurn, modifier, work.statusLine, narration, work.stopped)
 }

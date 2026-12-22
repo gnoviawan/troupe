@@ -28,7 +28,7 @@ files-git 2 100
 decisions-composer 2 224
 terminal 2 83
 
-# shard 3: 1126 s
+# shard 3: 945 s
 connect 3 176
 review 3 144
 resume 3 126
@@ -36,7 +36,6 @@ offline 3 92
 copylog 3 87
 reconnect 3 87
 stop 3 80
-work-surface 3 181
 settings-menus 3 125
 host-select 3 28
 
@@ -46,6 +45,9 @@ back 4 41
 cleartext-off 4 52
 theme 4 51
 switch-read 4 81
+
+# shard 5 (C3)
+work-sheet 5 420
 
 # shard 8 (C6)
 start-menus 8 120

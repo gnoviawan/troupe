@@ -8,7 +8,8 @@
 #   has no Sections track; the name is kept from the drawer it replaced).
 # The turn is sent from the composer so the edits' diffs stream live: the fake agent's
 # `[DOCK]` sends three edit tool calls with `diff` content (tests/e2e/fake-longrun-agent.ts
-# pushDock: src/auth.ts, src/session.ts, src/token.ts) and `[SUBAGENTS:8]` two legacy
+# pushDock: src/auth.ts, src/session.ts, src/token.ts; `[WRITE]` puts them on disk, since the
+# Changes list is git's uncommitted files) and `[SUBAGENTS:8]` two legacy
 # background `Agent` dispatches whose steps carry `_meta.claudeCode.parentToolUseId`
 # (runSubagentTurn), which the host marks with `_meta["termul/subagent"]`.
 appId: ${APP_ID}
@@ -21,7 +22,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[DOCK] [SUBAGENTS:8] U01 dead ui"
+      PROMPT: "[DOCK] [WRITE] [SUBAGENTS:8] U01 dead ui"
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 60000
@@ -37,9 +38,9 @@ appId: ${APP_ID}
 # full-screen diff.
 - tapOn: "Changes, .*"
 - extendedWaitUntil:
-    visible: "(?s).*/src/auth\\.ts, .*"
+    visible: "(?s)auth\\.ts, src.*"
     timeout: 10000
-- tapOn: "(?s).*/src/auth\\.ts, .*"
+- tapOn: "(?s)auth\\.ts, src.*"
 - extendedWaitUntil:
     visible: "1 of 3"
     timeout: 10000
@@ -60,7 +61,7 @@ appId: ${APP_ID}
     timeout: 10000
 - runFlow:
     when:
-      visible: "(?s).*/src/auth\\.ts, .*"
+      visible: "(?s)auth\\.ts, src.*"
     commands:
       - pressKey: back
 

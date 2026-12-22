@@ -45,6 +45,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.data.workspace.GitFileStatus
+import dev.usetroupe.android.core.data.workspace.GitStatusEntry
+import dev.usetroupe.android.core.data.workspace.LineCounts
+import dev.usetroupe.android.core.model.StopReason
+import dev.usetroupe.android.feature.chat.work.ChangesCount
+import dev.usetroupe.android.feature.chat.work.ChangesSource
+import dev.usetroupe.android.feature.chat.work.SegmentCount
 
 /** W2's transcript model onto F3b's work models: rows, plan, strip, changes, and the `_meta` records. */
 class WorkMappingTest {
@@ -221,7 +229,7 @@ class WorkMappingTest {
         assertFalse(work.canOpenFiles)
         assertTrue("files never opened carry the blue dot", changes.files.all { it.unseen })
         assertEquals(StripStatus.Idle, work.status)
-        assertEquals(1, work.strip.subagents)
+        assertEquals(SegmentCount(1, running = false), work.strip.subagents)
         assertEquals(changes.files.size, work.strip.changes?.files)
 
         val first = changes.files.first()
@@ -251,7 +259,7 @@ class WorkMappingTest {
             openTurn = TurnId("t2"),
         )
         assertEquals(
-            StripStatus.Working("Running bun test src/settings", Fixtures.NOW - 5_000),
+            StripStatus.Working("Running tests", Fixtures.NOW - 5_000),
             WorkMapping.work(running, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW).status,
         )
     }
@@ -378,6 +386,94 @@ class WorkMappingTest {
         assertEquals(listOf("${WorkFixtures.CWD}/README.md"), files.map { it.path })
         assertEquals("", files.single().dir)
         assertEquals(3, files.single().added)
+    }
+
+    // ---- Changes from git (C3) ---------------------------------------------------------------
+
+    private val settingsRel = WorkFixtures.SETTINGS.removePrefix(WorkFixtures.CWD + "/")
+
+    @Test
+    fun inARepositoryTheChangesAreGitsUncommittedFilesThatThisChatTouched() {
+        val git = GitChanges.Ready(
+            root = WorkFixtures.CWD,
+            files = listOf(
+                GitChangedFile(settingsRel, ChangedFileStatus.Modified, added = 3, removed = 1),
+                GitChangedFile("README.md", ChangedFileStatus.Modified, added = 1, removed = 1),
+            ),
+        )
+        val work = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, git = git)
+        assertEquals(ChangesSource.Git, work.changes.source)
+        // The chat also created use-theme-choice.ts, but git no longer lists it (committed): it drops out.
+        assertEquals(listOf(WorkFixtures.SETTINGS), work.changes.files.map { it.path })
+        assertEquals(3 to 1, work.changes.added to work.changes.removed)
+        assertEquals(ChangesCount(1, 3, 1, unseen = true), work.strip.changes)
+        assertTrue(work.changes.canDiscard)
+        assertFalse("a viewer cannot discard", WorkMapping.work(settled, chat(), agentLive = true, canControl = false, nowMs = Fixtures.NOW, git = git).changes.canDiscard)
+    }
+
+    @Test
+    fun whileGitIsReadTheListIsEmptyAndWithoutARepositoryItIsTheChatsOwnEdits() {
+        val loading = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, git = GitChanges.Loading)
+        assertTrue(loading.changes.files.isEmpty())
+        assertNull(loading.strip.changes)
+        val none = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, git = GitChanges.Unavailable)
+        assertEquals(ChangesSource.Session, none.changes.source)
+        assertEquals(listOf(WorkFixtures.SETTINGS, WorkFixtures.THEME_CHOICE), none.changes.files.map { it.path })
+        assertFalse("discard needs git", none.changes.canDiscard)
+    }
+
+    @Test
+    fun gitRowsShowTheWorkingTreeStateAndTheStatsCounts() {
+        val rows = WorkMapping.gitChangedFiles(
+            listOf(
+                GitStatusEntry("new.ts", GitFileStatus.Added, staged = true),
+                GitStatusEntry("new.ts", GitFileStatus.Modified, staged = false),
+                GitStatusEntry("gone.ts", GitFileStatus.Modified, staged = true),
+                GitStatusEntry("gone.ts", GitFileStatus.Deleted, staged = false),
+                GitStatusEntry("edit.ts", GitFileStatus.Modified, staged = false),
+            ),
+            GitDiffStat(5, 2, mapOf("new.ts" to LineCounts(4, 0), "edit.ts" to LineCounts(1, 2)), WorkFixtures.CWD),
+        )
+        assertEquals(listOf("new.ts", "gone.ts", "edit.ts"), rows.map { it.path })
+        assertEquals(listOf(ChangedFileStatus.Added, ChangedFileStatus.Deleted, ChangedFileStatus.Modified), rows.map { it.status })
+        assertEquals("a path the stat does not list counts 0", listOf(4, 0, 1), rows.map { it.added })
+    }
+
+    @Test
+    fun theStripNamesWhatACommandDoesInAWord() {
+        assertEquals("Running git", WorkMapping.commandWord("git add src/settings"))
+        assertEquals("Running tests", WorkMapping.commandWord("bun test login"))
+        assertEquals("Running lint", WorkMapping.commandWord("bun run lint"))
+        assertEquals("Building", WorkMapping.commandWord("./gradlew assembleDebug"))
+        assertEquals("Installing", WorkMapping.commandWord("bun install"))
+        assertEquals("Running command", WorkMapping.commandWord("ls -la"))
+    }
+
+    @Test
+    fun aCancelledTurnIsStoppedUntilTheNextPrompt() {
+        val agent = AgentId("agent-1")
+        val id = SessionId(WorkFixtures.CHAT)
+        var model = TranscriptModel(chatId = id)
+        model = TranscriptFold.apply(model, 1, SessionEvent.UserPrompt(agent, id, TurnId("t1"), listOf(ContentBlock.Text("Fix it"))))
+        model = TranscriptFold.apply(model, 2, SessionEvent.PromptCompleted(agent, id, StopReason.Cancelled, TurnId("t1")))
+        assertTrue(model.stopped)
+        model = TranscriptFold.apply(model, 3, SessionEvent.UserPrompt(agent, id, TurnId("t2"), listOf(ContentBlock.Text("Again"))))
+        assertFalse(model.stopped)
+        model = TranscriptFold.apply(model, 4, SessionEvent.PromptCompleted(agent, id, StopReason.EndTurn, TurnId("t2")))
+        assertFalse(model.stopped)
+    }
+
+    @Test
+    fun theGitRefreshKeyMovesWhenAChangeOrCommandSettles() {
+        val running = settled.copy(
+            items = settled.items.map { item ->
+                if (item is TranscriptItem.ToolCall && item.toolCallId == "run-1") item.copy(status = ToolCallStatus.InProgress) else item
+            },
+        )
+        val before = WorkMapping.gitRefreshKey(running, WorkMapping.project(running).calls)
+        val after = WorkMapping.gitRefreshKey(settled, WorkMapping.project(settled).calls)
+        assertTrue("the command settling reads git again", before != after)
+        assertEquals("", WorkMapping.gitRefreshKey(null, emptyList()))
     }
 
     @Test
