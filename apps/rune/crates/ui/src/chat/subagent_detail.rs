@@ -217,9 +217,12 @@ fn footer<S: 'static>(t: &Tokens, session: &str, words: String, on_close: impl F
     row().key(format!("subagent-footer-{session}")).w_full().max_w(COLUMN_MAX_W).self_center().pt(12.0).pb(24.0).px(20.0).child(card)
 }
 
-/// Where focus goes when the detail closes: the tray row of the subagent it ended on, or the
-/// tray's header when that row is gone (or the tray is shut).
+/// Where focus goes when the detail closes: the chat row that opened it, else the tray row of the
+/// subagent it ended on, or the tray's header when that row is gone (or the tray is shut).
 pub fn return_focus<S: 'static>(state: &S, session: &str, open: &str, lenses: Lenses<S>) -> String {
+    if let Some(opener) = (lenses.reader)(state).subagent_opener(session) {
+        return opener.to_owned();
+    }
     let in_tray = agents_tray::tray((lenses.acp)(state), session).rows.iter().any(|r| tool_id(r.tool) == open);
     if in_tray && (lenses.reader)(state).is_tray_open(session) {
         format!("subagent-row-{open}")

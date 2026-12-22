@@ -50,7 +50,7 @@ fn step(s: &mut acp::State, event: Value) {
 }
 
 fn prompt(s: &mut acp::State, seq: usize) {
-    step(s, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "c1", "turnId": format!("t{seq}"), "blocks": [{ "type": "text", "text": "Go on" }] }, seq] }));
+    step(s, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "c1", "turnId": format!("t{seq}"), "content": [{ "type": "text", "text": "Go on" }] }, seq] }));
 }
 
 fn launch(s: &mut acp::State, seq: usize, cards: Vec<Value>) {
