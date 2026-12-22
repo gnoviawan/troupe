@@ -26,7 +26,11 @@ const LOCATION = 'apps/rune/crates/app/src/chat.rs:211:9'
 
 const ORIGIN = 'https://host.example'
 
-function openPage(kept: Map<string, string> | null = new Map(), openedAt = 940_000) {
+function openPage(
+  kept: Map<string, string> | null = new Map(),
+  openedAt = 940_000,
+  loadType = 'navigate'
+) {
   const stored = kept ?? new Map<string, string>()
   const page = new EventTarget() as EventTarget & {
     troupeErrorReporter: { target: (base: string, headers: unknown) => void }
@@ -53,6 +57,7 @@ function openPage(kept: Map<string, string> | null = new Map(), openedAt = 940_0
     now: () => clock.now,
     origin: ORIGIN,
     openedAt,
+    loadType,
     setTimer: (run: () => void) => timers.push(run)
   })
   const raise = (type: string, fields: Record<string, unknown>) =>
@@ -125,6 +130,16 @@ describe('Rune web error reporter', () => {
       expect(page.sent).toHaveLength(1)
       expect(page.sent[0].report.pageAgeMs).toBeUndefined()
     }
+  })
+
+  test('a page that Back or a restored tab took from the browser cache names no page age', async () => {
+    const page = openPage(new Map(), 940_000, 'back_forward')
+    page.target(ORIGIN)
+    page.error('boom')
+    await page.settle()
+
+    expect(page.sent).toHaveLength(1)
+    expect(page.sent[0].report.pageAgeMs).toBeUndefined()
   })
 
   test('an uncaught error and an unhandled rejection arrive as their own reports', async () => {

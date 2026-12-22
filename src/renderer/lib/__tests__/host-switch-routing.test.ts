@@ -133,6 +133,16 @@ describe('servedPageAgeMs', () => {
     now.mockRestore()
   })
 
+  it('is null for a page that Back or a restored tab took from the browser cache', () => {
+    const entries = performance.getEntriesByType
+    performance.getEntriesByType = () => [{ type: 'back_forward' } as unknown as PerformanceEntry]
+    try {
+      expect(servedPageAgeMs()).toBeNull()
+    } finally {
+      performance.getEntriesByType = entries
+    }
+  })
+
   it('is null for a host behind a relay path of the page origin', () => {
     setActiveRemoteRoute({
       hostId: 'host-b',
