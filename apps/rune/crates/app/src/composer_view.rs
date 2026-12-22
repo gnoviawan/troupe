@@ -183,12 +183,15 @@ fn morph_id(project_id: &str) -> String {
     format!("composer-morph-{project_id}")
 }
 
-/// A chat tab's composer dock: 12 points above, 24 below, in the transcript's column; `place`
+/// A chat tab's composer dock: 12 points above, 24 below, in the transcript's column, under the
+/// agents tray's slot; `place`
 /// is `Phone` in the phone workspace, so `+` opens the Add to chat sheet.
 pub fn chat_dock(s: &State, t: &'static Tokens, session_id: &str, place: Place) -> El {
     let host = Host::Chat(session_id.to_owned());
     // React's `CHAT_GUTTER_X`: 12 points below the 400-point pane breakpoint, 20 at or above it.
     let gutter = if place == Place::Phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
+    // The agents tray holds a 38-point slot (its 32-point strip and the 6-point gap) above the
+    // composer, in the same column and as wide; opened, it grows upward over the chat.
     col()
         .key(format!("composer-dock-{session_id}"))
         .w_full()
@@ -200,6 +203,7 @@ pub fn chat_dock(s: &State, t: &'static Tokens, session_id: &str, place: Place) 
             col()
                 .w_full()
                 .max_w(ui::chat::COLUMN_MAX_W)
+                .children(crate::chat_agents_tray::agents_tray(s, t, session_id, place))
                 .child(composer(s, t, &host, place)),
         )
 }

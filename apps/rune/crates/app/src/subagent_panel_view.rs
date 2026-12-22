@@ -10,8 +10,9 @@ use crate::State;
 /// and the browser's back button close it as they close any sheet.
 pub(crate) const SUBAGENT_SHEET: &str = "subagent-panel";
 
-/// The open subagent's panel (`SubagentSurface`), docked beside the chat.
-pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+/// The open subagent's detail (`SubagentSurface`): on desktop and web it replaces the chat column
+/// (Wonder S11 to S14); the phone keeps its bottom sheet. `chat_title` is the breadcrumb's parent.
+pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool, chat_title: &str) -> Option<El> {
     let open = s.session.chat.reader.subagent_panel(session_id)?;
     let dispatches = ui::chat::subagents::dispatches(&s.session.chat.acp, session_id);
     let at = |id: &str| dispatches.iter().position(|d| d.tool.get("toolCallId").and_then(serde_json::Value::as_str) == Some(id));
@@ -37,7 +38,7 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
             let root = root.or_else(|| s.session.chat.reader.subagent_stack(session_id).first().and_then(|id| at(id)));
             let parent = match root {
                 Some(root) => dispatches[root].parent,
-                None => ui::chat::subagents_pill::parent_turn_of(&s.session.chat.acp, session_id, tool),
+                None => ui::chat::agents_tray::parent_turn_of(&s.session.chat.acp, session_id, tool),
             };
             (tool, parent)
         }
@@ -48,12 +49,14 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
         && ui::chat::subagents::subagent_id(tool).is_some_and(|id| s.session.chat.reader.is_stopping(&id));
     let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
     let chat_agent = s.session.chat.acp.sessions.get(session_id).map_or("", |session| session.agent_id.as_str());
+    // The header icon is 20 points on the desktop (its glyph 12); the sheet's avatar 32 (16).
+    let size = if phone { 16.0 } else { 12.0 };
     let glyph = match ui::chat::subagents::glyph_of(tool, chat_agent) {
         ui::chat::subagents::Glyph::Agent { agent_id, config_id, name } => {
-            crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), 16.0)
+            crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, config_id.unwrap_or(agent_id), name), size)
         }
-        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), 16.0),
-        ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, 16.0),
+        ui::chat::subagents::Glyph::Chat(agent_id) => crate::agent_icons::glyph(s, t, &crate::agent_icons::agent_ref_data(s, agent_id, None), size),
+        ui::chat::subagents::Glyph::Bot => ui::agent_icon::bot(t, size),
     };
     // Previous and Next walk only siblings the chat still holds: trimming can drop an old one.
     let siblings: Vec<String> = s.session.chat.reader.subagent_siblings(session_id).iter().filter(|id| find(id).is_some()).cloned().collect();
@@ -74,7 +77,34 @@ pub(crate) fn subagent_panel(s: &State, t: &'static Tokens, session_id: &str, ph
     };
     // A run with its own checkout resolves its links there (`useRecordFilePathContext`).
     let workspace = subagent_workspace(tool);
-    Some(ui::chat::subagent_panel::panel(t, s, spec, crate::chat_view::hooks_in(s, Some(session_id), workspace), crate::chat_view::lenses()))
+    let hooks = crate::chat_view::hooks_in(s, Some(session_id), workspace);
+    if phone {
+        return Some(ui::chat::subagent_panel::panel(t, s, spec, hooks, crate::chat_view::lenses()));
+    }
+    let still = ui::base::shimmer_text::reduced_motion();
+    let dir = s.session.chat.reader.subagent_step(session_id);
+    let detail = ui::chat::subagent_detail::DetailSpec { panel: spec, chat_title, chat_agent: agent.as_deref(), dir, still, now_ms: ui::chat::subagents::now_ms() };
+    let column = ui::chat::tray_motion::detail_column(still);
+    // Over the chat, which stays mounted under it (`DetailOverlay`).
+    let overlay = ui::chat::subagent_detail::detail(t, s, detail, hooks, crate::chat_view::lenses()).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.colors.terminal_bg).transition(column.transition());
+    // It lands 60 ms after the chat starts leaving.
+    Some(if still { overlay } else { overlay.enter_delay(ui::chat::tray_motion::DETAIL_ENTER_DELAY) })
+}
+
+/// The chat column on desktop and web. It stays mounted under an open detail, inert and clear:
+/// it leaves as the detail opens (`detailExit`) and returns as it closes (`chatReturn`), so its
+/// scroll, its draft and its tray are as they were on Back.
+pub(crate) fn chat_column(chat: El, session_id: &str, detail_open: bool) -> El {
+    let still = ui::base::shimmer_text::reduced_motion();
+    let leg = if detail_open { ui::chat::tray_motion::detail_exit(still) } else { ui::chat::tray_motion::chat_return(still) };
+    let column = chat
+        .key(format!("chat-column-{session_id}"))
+        .min_w(0.0)
+        .opacity(if detail_open { 0.0 } else { 1.0 })
+        .offset(if detail_open { leg.x } else { 0.0 }, 0.0)
+        .opacity_motion(leg.anim)
+        .offset_motion(leg.anim);
+    if detail_open { column.inert().a11y_hidden() } else { column }
 }
 
 /// The folder a subagent ran in, when its record names one (`record.workspace.path`).
@@ -95,6 +125,20 @@ pub(crate) fn place(siblings: &[String], open: &str) -> (usize, usize, Option<St
 }
 
 impl State {
+    /// A tray row opens its detail in place of the chat (Wonder M1, "Open detail"): focus moves to
+    /// Back. Closing it returns focus to the row (`ui::chat::subagent_detail`).
+    pub(crate) fn subagent_opened(&mut self, session_id: &str, tool_call_id: &str, tx: &mut rune::Tx) {
+        log::info!("[subagents] opened {} in place of the chat", model::acp::js::head(tool_call_id, 128));
+        tx.focus_when_shown(format!("subagent-back-{session_id}"), tx.focus_visible());
+    }
+
+    /// Where focus goes when the open detail closes: the tray row it ended on, else the tray's header.
+    pub(crate) fn subagent_return_focus(&self) -> Option<String> {
+        let session_id = self.chat_on_screen()?;
+        let open = self.session.chat.reader.subagent_panel(&session_id)?;
+        Some(ui::chat::subagent_detail::return_focus(self, &session_id, open, crate::chat_view::lenses()))
+    }
+
     /// Escape with no control focused closes the active chat's subagent panel (`SubagentSurface`
     /// registers as an overlay). Up and Down stay the transcript's when focus is outside the panel.
     pub(crate) fn subagent_key(&mut self, key: &rune::KeyEvent, focused: Option<&str>) -> bool {
