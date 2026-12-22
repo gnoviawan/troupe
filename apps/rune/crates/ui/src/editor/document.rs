@@ -163,6 +163,8 @@ pub(super) fn gap(prev: Option<Flow>, next: Flow) -> f32 {
             }
         }
         Some(Flow::Rule) => 32.0,
+        // A blank line between two items splits their list into two blocks.
+        Some(Flow::List) if next == Flow::List => 6.0,
         Some(Flow::Frame | Flow::Table) => f32::max(20.0, above),
         Some(Flow::Quote | Flow::List | Flow::Text) => above,
     }
@@ -183,7 +185,7 @@ pub(super) fn style(t: &'static Tokens, narrow: bool) -> MarkdownStyle {
         .heading_color(c.foreground)
         .list(24.0, 6.0)
         .list_margin(12.0, 16.0)
-        .paragraph_margin(0.0, 16.0)
+        .paragraph_margin(0.0, 12.0)
         .quote_margin(18.0, 16.0)
         .quote(c.border, 2.0, 16.0, c.muted_foreground)
         .task_checkbox(16.0, 4.0, 0.0, None, c.foreground, c.background, rune::Color::TRANSPARENT, c.field_border)

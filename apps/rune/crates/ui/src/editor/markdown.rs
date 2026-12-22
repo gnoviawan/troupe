@@ -56,7 +56,7 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
     let blocks = pane.blocks(doc);
     let caret_line = rope.char_to_line(doc.editor.selection().head);
     let editing = editors.focused.as_deref() == Some(path);
-    let layout = Page::new(pane.width, host.phone, host.full_width);
+    let layout = Page::new(pane.surface, host.phone, host.full_width);
     let mut page = layout.column().key(format!("markdown-page-{path}"));
     // Each Mermaid fence's ordinal, so its zoom stays with the diagram and not with the line
     // it starts on: editing above it moves the line but not the diagram.
@@ -163,7 +163,7 @@ fn rendered<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
             document::table(t, markdown, style)
         } else {
             let key = format!("{path}:{index}");
-            markdown.code_frame(move |code, frame| document::code::<S>(t, code, &key, frame.language.unwrap_or(""), frame.source, &hooks)).render(&style)
+            markdown.code_frame(move |code, frame| document::code::<S>(t, code, &format!("{key}:{}", frame.index), frame.language.unwrap_or(""), frame.source, &hooks)).render(&style)
         }
     };
     let pressed = path.to_owned();

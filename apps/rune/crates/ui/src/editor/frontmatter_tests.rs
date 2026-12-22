@@ -83,6 +83,13 @@ fn a_nested_value_shows_a_line_for_each_of_its_keys() {
 }
 
 #[test]
+fn a_nested_value_keeps_its_deeper_indent() {
+    let rt = open_rows("---\nlinks:\n  pr:\n    id: 3306\n---\n");
+    assert!(shows(&rt, "pr:"));
+    assert!(shows(&rt, "  id: 3306"));
+}
+
+#[test]
 fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
     let path = "/p/docs/meta.md";
     let mut rt = open_rows(DOC);

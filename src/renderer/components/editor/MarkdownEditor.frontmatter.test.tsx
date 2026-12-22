@@ -156,6 +156,7 @@ describe('MarkdownEditor frontmatter strip/rejoin/flush', () => {
     expect(wrapper).toBeTruthy()
     expect(wrapper?.getAttribute('aria-disabled')).toBe('true')
     expect(wrapper?.hasAttribute('inert')).toBe(true)
+    expect(screen.getByText('Properties').closest('[inert]')).toBeNull()
 
     const titleInput = getByLabelText('title')
     await act(async () => {

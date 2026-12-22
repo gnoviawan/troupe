@@ -15,6 +15,8 @@ import { cn } from '@/lib/utils'
 
 interface FrontmatterPropertiesProps {
   data: FrontmatterMap
+  /** Locks the rows (a draft conflict awaits a decision). The header still folds them. */
+  readOnly?: boolean
   onChange: (next: FrontmatterMap) => void
 }
 
@@ -58,6 +60,7 @@ function RemoveButton({ label, onClick, className }: RemoveButtonProps): React.J
 
 export function FrontmatterProperties({
   data,
+  readOnly = false,
   onChange
 }: FrontmatterPropertiesProps): React.JSX.Element {
   const baseId = useId()
@@ -174,7 +177,14 @@ export function FrontmatterProperties({
       </button>
 
       <CollapseExpandMotion open={open} motion="chat" clipOnlyWhileMoving>
-        <div className="px-1 pt-2">
+        <div
+          className={cn('px-1 pt-2', readOnly && 'pointer-events-none opacity-60')}
+          aria-disabled={readOnly || undefined}
+          // `inert` (React 18 types lack it; an empty string renders the
+          // attribute) removes the fields from the tab order and a11y
+          // tree so keyboard users cannot edit during a draft conflict.
+          {...(readOnly ? ({ inert: '' } as Record<string, string>) : {})}
+        >
           {entries.map(([key, value]) => {
             const fieldId = `${baseId}-${key}`
             const labelId = `${fieldId}-label`

@@ -62,6 +62,12 @@ fn a_heading_sits_nearer_its_own_text_than_the_text_before_it() {
 }
 
 #[test]
+fn items_split_by_a_blank_line_stay_one_list() {
+    assert_eq!(gap(Some(Flow::List), Flow::List), 6.0);
+    assert!(gap(Some(Flow::List), Flow::Text) > 6.0);
+}
+
+#[test]
 fn no_two_neighbours_touch() {
     let all = [Flow::Properties, Flow::Heading(1), Flow::Heading(2), Flow::Heading(3), Flow::Heading(6), Flow::Frame, Flow::Table, Flow::Rule, Flow::Quote, Flow::List, Flow::Text];
     for prev in all {

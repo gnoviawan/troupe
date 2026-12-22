@@ -2437,20 +2437,30 @@
   padding: 0 0.25rem 0 1rem;
 }
 
-.markdown-editor .bn-block-content[data-content-type="codeBlock"] > div > select {
+.markdown-editor .bn-editor .bn-block-content[data-content-type="codeBlock"] > div > select {
   position: static;
   opacity: 1;
+  transition: none;
   color: oklch(var(--muted-foreground));
   font-size: 0.75rem;
   line-height: 1rem;
 }
 
-.markdown-editor .bn-block-content[data-content-type="codeBlock"] > div > select:focus-visible {
+.markdown-editor
+  .bn-editor
+  .bn-block-content[data-content-type="codeBlock"]
+  > div
+  > select:focus-visible {
   border-radius: 4px;
-  box-shadow: 0 0 0 2px oklch(var(--focus-ring));
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 
-.markdown-editor .bn-block-content[data-content-type="codeBlock"] > div > select > option {
+.markdown-editor
+  .bn-editor
+  .bn-block-content[data-content-type="codeBlock"]
+  > div
+  > select
+  > option {
   background: oklch(var(--popover));
   color: oklch(var(--popover-foreground));
 }
@@ -2508,7 +2518,7 @@
     height: 2.75rem;
   }
 
-  .markdown-editor .bn-block-content[data-content-type="codeBlock"] > div > select {
+  .markdown-editor .bn-editor .bn-block-content[data-content-type="codeBlock"] > div > select {
     font-size: 1rem;
     line-height: 1.5rem;
   }

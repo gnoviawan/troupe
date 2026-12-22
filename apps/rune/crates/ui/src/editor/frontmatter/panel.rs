@@ -189,11 +189,13 @@ fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, pa
     }
 }
 
-/// A nested value a line at a time: its source lines under the key, or `display` when the whole
-/// value sits on the key's own line.
+/// A nested value a line at a time: its source lines under the key without the indent they all
+/// have, or `display` when the whole value sits on the key's own line.
 fn nested_lines(raw: &str, display: &str) -> Vec<String> {
-    let under: Vec<String> = raw.lines().skip(1).map(|line| line.trim().to_owned()).filter(|line| !line.is_empty()).collect();
-    if under.is_empty() { vec![display.to_owned()] } else { under }
+    let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let under: Vec<&str> = raw.lines().skip(1).map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    let shared = under.iter().map(|line| indent(line)).min().unwrap_or(0);
+    if under.is_empty() { vec![display.to_owned()] } else { under.iter().map(|line| line[shared..].to_owned()).collect() }
 }
 
 fn scalar_field<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, key: &str, look: Look) -> El {

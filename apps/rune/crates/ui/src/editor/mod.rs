@@ -147,6 +147,8 @@ pub struct Pane {
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
     pub width: f32,
+    /// The document surface's width: the pane without the outline beside it.
+    pub surface: f32,
     /// Opening lines the user folded (`foldState`).
     pub closed: BTreeSet<usize>,
     /// Bumped when `closed` changes, so the virtual rows measure their new height.
@@ -176,6 +178,7 @@ impl Pane {
             washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
+            surface: 0.0,
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),

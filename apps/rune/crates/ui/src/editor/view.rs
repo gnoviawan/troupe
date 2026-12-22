@@ -154,9 +154,9 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
     let fold_gen = pane.fold_gen;
-    let page = super::document::Page::new(pane.width, host.phone, host.full_width);
+    let page = super::document::Page::new(pane.surface, host.phone, host.full_width);
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
-    // Measures the surface for the wrap width. A layout report comes once per element and then
+    // Measures the surface for the page's column and the wrap width. A layout report comes once per element and then
     // only when its box changes, so the key names what else the width depends on: switching the
     // view or the column leaves the box alone.
     let ruler = el()
@@ -170,6 +170,7 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
             let editors = lens(s);
             if let Some(pane) = editors.panes.get_mut(&measured) {
                 pane.columns = columns;
+                pane.surface = w;
                 pane.page = ((h / LINE) as usize).saturating_sub(1).max(1);
             }
             if let Some(doc) = editors.docs.docs.get_mut(&measured) {

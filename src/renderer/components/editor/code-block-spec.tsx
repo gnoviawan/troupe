@@ -17,6 +17,16 @@ export const codeBlockSpec: typeof base = {
       const header = view.dom instanceof HTMLElement ? view.dom.querySelector(':scope > div') : null
       if (!code || !header) return view
 
+      const menu = header.querySelector('select')
+      if (menu) {
+        // The word in the file, as the Rune client shows it. BlockNote selects by its own ids,
+        // so `ts`, `bash` or `toml` would leave the menu blank.
+        const written = new Option(block.props.language || 'text', block.props.language)
+        written.hidden = true
+        menu.prepend(written)
+        written.selected = true
+      }
+
       const slot = document.createElement('span')
       header.append(slot)
       const root = createRoot(slot)
@@ -27,6 +37,8 @@ export const codeBlockSpec: typeof base = {
       )
       return {
         ...view,
+        // Enter, Backspace and Delete on the menu or Copy are theirs, not the document's.
+        stopEvent: (event: Event) => event.target instanceof Node && header.contains(event.target),
         // Without this ProseMirror reads the button's own redraws as edits to the document.
         ignoreMutation: (mutation) =>
           mutation.type !== 'selection' && header.contains(mutation.target),
