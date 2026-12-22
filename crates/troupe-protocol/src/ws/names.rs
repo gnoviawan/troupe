@@ -56,6 +56,8 @@ wire_enum! {
         DevicesReject = "devices.reject",
         // Change an approved device's access (view-only <-> full-control).
         DevicesSetAccess = "devices.set_access",
+        // Change whether an approved device may answer permission requests.
+        DeviceSetCanApprove = "device_set_can_approve",
         // An approved view-only Troupe Connect device asks to make changes and
         // gets a fresh six-digit code to show; the owner approves it with
         // `devices.approve`.
@@ -227,6 +229,28 @@ wire_enum! {
         CrewRuleDelete = "crew_rule_delete",
         CrewRuleFromRequest = "crew_rule_from_request",
         CrewAlwaysAsks = "crew_always_asks",
+        // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
+        // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
+        // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,
+        // `save` (create or change; a person's save approves) `{ memberId,
+        // routineId?, baseRevision?, name, message, when, missed?, enabled? }`,
+        // `approve` `{ routineId, revision, enabled }` and `set_enabled`
+        // `{ routineId, enabled }` → `{ routine }`, `run_now` `{ routineId }`
+        // → `{ run }`, `cancel_run` `{ runId }` → `{ cancelled }`, `delete`
+        // `{ routineId }` → `{}`, `ask` `{ memberId, text }` → `{ chatId }`.
+        // `VALIDATION_ERROR` (`err.details.issues`), `REVISION_CONFLICT`
+        // (`err.details.currentRevision`), `not_found`, `CREW_MEMBER_BUSY`,
+        // `CREW_ROUTINE_NOT_APPROVED` or `CREW_ROUTINES_UNAVAILABLE`.
+        CrewRoutines = "crew_routines",
+        CrewRoutineRuns = "crew_routine_runs",
+        CrewRoutineSave = "crew_routine_save",
+        CrewRoutineApprove = "crew_routine_approve",
+        CrewRoutineSetEnabled = "crew_routine_set_enabled",
+        CrewRoutineSeen = "crew_routine_seen",
+        CrewRoutineRunNow = "crew_routine_run_now",
+        CrewRoutineCancelRun = "crew_routine_cancel_run",
+        CrewRoutineDelete = "crew_routine_delete",
+        CrewRoutineAsk = "crew_routine_ask",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
@@ -476,7 +500,8 @@ wire_enum! {
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
         // The Crew view (host-wide, empty scope); state and every delta are
-        // the whole view.
+        // the whole view. Scope `requests` carries the approval requests and
+        // scope `routines` every member's routines.
         Crew = "crew",
     }
 }

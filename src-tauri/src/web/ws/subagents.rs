@@ -3,9 +3,11 @@
 
 use super::*;
 use crate::acp::orchestrator::{
-    Launchable, OrchestratorEngine, OrchestratorSettings, ResolvedProfile, SubagentProfile,
+    Launchable, OrchestratorEngine, OrchestratorSettings, ResolvedProfile, SubagentApprovals,
+    SubagentProfile,
 };
 use crate::acp::subagents::StopSubagentError;
+use crate::web::auth::devices::{APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE};
 
 /// `stop_subagent` → `AcpManager::stop_subagent(agent_id, root, subagent)`.
 #[derive(Debug, Deserialize)]
@@ -124,13 +126,30 @@ pub(super) struct SubagentSettingsPayload {
     delete_profiles: Option<Vec<String>>,
 }
 
+/// Why a settings patch was not saved.
+#[derive(Debug, PartialEq, Eq)]
+enum SettingsRefusal {
+    /// It lets a sub-agent ask less, from a device that may not approve.
+    ApproveNotAllowed,
+    /// The settings refuse the values; the reason.
+    Invalid(String),
+}
+
+impl From<String> for SettingsRefusal {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
 /// Apply the payload's fields over `settings`. Profile ids are trimmed and
 /// agent ids canonical already ([`apply_settings_patch`]).
 fn merge_settings(
     settings: &mut OrchestratorSettings,
     patch: SubagentSettingsPayload,
     launchable: &Launchable,
-) -> Result<(), String> {
+    may_approve: bool,
+) -> Result<(), SettingsRefusal> {
+    let before = settings.clone();
     if let Some(enabled) = patch.enabled {
         settings.enabled = enabled;
     }
@@ -144,9 +163,34 @@ fn merge_settings(
         settings.profiles.retain(|profile| profile.id != id.trim());
     }
     for upsert in patch.upsert_profiles.unwrap_or_default() {
+        if !may_approve && upsert_asks_less(&before, &upsert) {
+            return Err(SettingsRefusal::ApproveNotAllowed);
+        }
         upsert_profile(settings, upsert, launchable)?;
     }
+    // Turning sub-agents on brings back every saved profile.
+    let turned_on = settings.enabled && !before.enabled;
+    if !may_approve && turned_on && settings.profiles.iter().any(allows_all) {
+        return Err(SettingsRefusal::ApproveNotAllowed);
+    }
     Ok(())
+}
+
+/// Whether the host answers the requests of a sub-agent of this profile
+/// itself. A disabled profile starts nothing.
+fn allows_all(profile: &SubagentProfile) -> bool {
+    profile.enabled && profile.approvals == SubagentApprovals::AllowAll
+}
+
+/// Whether `upsert` lets its profile ask less than the profile it replaces,
+/// or than an agent's default profile, which asks. Modes are not compared.
+fn upsert_asks_less(before: &OrchestratorSettings, upsert: &ProfileUpsertPayload) -> bool {
+    let replaced = upsert.previous_id.as_deref().map_or(upsert.profile.id.as_str(), str::trim);
+    let allowed = before
+        .profiles
+        .iter()
+        .any(|profile| profile.id == replaced && allows_all(profile));
+    allows_all(&upsert.profile) && !allowed
 }
 
 /// Store `upsert.profile` in place of the profile its `previous_id` (else
@@ -199,19 +243,26 @@ fn upsert_profile(
 fn apply_settings_patch(
     engine: &OrchestratorEngine,
     mut patch: SubagentSettingsPayload,
-) -> Result<OrchestratorSettings, String> {
+    may_approve: bool,
+) -> Result<OrchestratorSettings, SettingsRefusal> {
     for upsert in patch.upsert_profiles.iter_mut().flatten() {
         let profile = &mut upsert.profile;
         profile.id = profile.id.trim().to_string();
         profile.agent_id = engine.canonical_agent(profile.agent_id.trim());
     }
     let launchable = engine.launchable();
-    engine.try_update_settings(|settings| merge_settings(settings, patch, &launchable))
+    engine.try_update_settings(|settings| merge_settings(settings, patch, &launchable, may_approve))
 }
 
 /// `subagent_settings_set` → merge into the current settings, persist, and
 /// answer the new view. Out-of-bounds values are `VALIDATION_ERROR`.
-pub(super) fn handle_subagent_settings_set(id: String, payload: &Value) -> WsReply {
+/// `refusal` is the reply of a device that may not approve: it answers a
+/// change that lets a sub-agent ask less, and nothing of it is saved.
+pub(super) fn handle_subagent_settings_set(
+    id: String,
+    payload: &Value,
+    refusal: Option<WsReply>,
+) -> WsReply {
     let parsed: SubagentSettingsPayload = match serde_json::from_value(payload.clone()) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -225,9 +276,20 @@ pub(super) fn handle_subagent_settings_set(id: String, payload: &Value) -> WsRep
     let Some(engine) = crate::acp::orchestrator::installed() else {
         return no_engine(id);
     };
-    match apply_settings_patch(&engine, parsed) {
-        Ok(_) => WsReply::ok(id, Some(settings_view(&engine))),
-        Err(error) => {
+    // Refused only when `refusal` is set, so the two always agree.
+    let may_approve = refusal.is_none();
+    match (apply_settings_patch(&engine, parsed, may_approve), refusal) {
+        (Ok(_), _) => WsReply::ok(id, Some(settings_view(&engine))),
+        (Err(SettingsRefusal::ApproveNotAllowed), Some(refusal)) => {
+            info!("[orchestrator] sub-agent settings change refused: the device may not approve");
+            refusal
+        }
+        (Err(SettingsRefusal::ApproveNotAllowed), None) => WsReply::err_with_code(
+            id,
+            APPROVE_NOT_ALLOWED_CODE,
+            APPROVE_NOT_ALLOWED_MESSAGE,
+        ),
+        (Err(SettingsRefusal::Invalid(error)), _) => {
             info!("[orchestrator] sub-agent settings change refused: {error}");
             WsReply::err_with_code(id, "VALIDATION_ERROR", error)
         }

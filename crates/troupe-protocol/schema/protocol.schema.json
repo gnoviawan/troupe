@@ -834,6 +834,10 @@
         "approval": {
           "$ref": "#/$defs/DeviceApproval"
         },
+        "canApprove": {
+          "description": "Whether the device may answer permission requests now. The projection\nis the effective capability: owner-enabled, approved, non-revoked and\nfull-control. A view-only device is always false here even when its\nstored owner preference is on for a later upgrade.",
+          "type": "boolean"
+        },
         "changesRequested": {
           "description": "An approved view-only device that signed in through Troupe Connect and\nasks to make changes. The owner approves it with `devices.approve` and\nthe six-digit code shown on the device, or declines it with\n`devices.reject`, which keeps the device view-only.",
           "type": "boolean"
@@ -890,6 +894,20 @@
         }
       },
       "required": ["deviceId"],
+      "type": "object"
+    },
+    "DeviceSetCanApprovePayload": {
+      "additionalProperties": false,
+      "description": "`device_set_can_approve` request payload: change whether an approved\ndevice may answer permission requests. The reply is the updated\n[`DevicePublic`]. The request is ledgered and therefore needs a\n`command_id` on the outer frame.",
+      "properties": {
+        "canApprove": {
+          "type": "boolean"
+        },
+        "deviceId": {
+          "type": "string"
+        }
+      },
+      "required": ["deviceId", "canApprove"],
       "type": "object"
     },
     "DevicesApprovePayload": {
@@ -3420,6 +3438,7 @@
         "devices.approve",
         "devices.reject",
         "devices.set_access",
+        "device_set_can_approve",
         "devices.request_changes",
         "devices.restore",
         "devices.forget",
@@ -3476,6 +3495,16 @@
         "crew_rule_delete",
         "crew_rule_from_request",
         "crew_always_asks",
+        "crew_routines",
+        "crew_routine_runs",
+        "crew_routine_save",
+        "crew_routine_approve",
+        "crew_routine_set_enabled",
+        "crew_routine_seen",
+        "crew_routine_run_now",
+        "crew_routine_cancel_run",
+        "crew_routine_delete",
+        "crew_routine_ask",
         "crew_member_upsert",
         "crew_member_let_go",
         "crew_group_upsert",

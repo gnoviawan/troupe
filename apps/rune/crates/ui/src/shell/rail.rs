@@ -95,21 +95,21 @@ pub fn project_color(t: &Tokens, name: &str) -> Color {
     }
 }
 
-/// The project avatar's fill and 0.5 px ring for a project colour name (`--project-avatar-<c>`
-/// and `--project-avatar-<c>-ring`); an unknown name is gray.
-pub fn project_avatar_colors(t: &Tokens, name: &str) -> (Color, Color) {
+/// The letter tile's fill for a colour picked for the project (`--project-avatar-<c>`). `None`
+/// keeps the tile neutral: every project starts out blue, so blue says nothing was picked, as do
+/// gray and an unknown name.
+pub fn project_avatar_fill(t: &Tokens, name: &str) -> Option<Color> {
     let c = &t.colors;
-    match name {
-        "blue" => (c.project_avatar_blue, c.project_avatar_blue_ring),
-        "cyan" => (c.project_avatar_cyan, c.project_avatar_cyan_ring),
-        "green" => (c.project_avatar_green, c.project_avatar_green_ring),
-        "orange" => (c.project_avatar_orange, c.project_avatar_orange_ring),
-        "pink" => (c.project_avatar_pink, c.project_avatar_pink_ring),
-        "purple" => (c.project_avatar_purple, c.project_avatar_purple_ring),
-        "red" => (c.project_avatar_red, c.project_avatar_red_ring),
-        "yellow" => (c.project_avatar_yellow, c.project_avatar_yellow_ring),
-        _ => (c.project_avatar_gray, c.project_avatar_gray_ring),
-    }
+    Some(match name {
+        "cyan" => c.project_avatar_cyan,
+        "green" => c.project_avatar_green,
+        "orange" => c.project_avatar_orange,
+        "pink" => c.project_avatar_pink,
+        "purple" => c.project_avatar_purple,
+        "red" => c.project_avatar_red,
+        "yellow" => c.project_avatar_yellow,
+        _ => return None,
+    })
 }
 
 /// `projectMonogram`: the name's first grapheme, upper-cased; `?` for a blank name.
@@ -123,34 +123,66 @@ pub fn project_monogram_size(size: f32) -> f32 {
     (size * 11.0 / 16.0).round().max(8.0)
 }
 
-/// The 0.5 px inset ring `.project-avatar` draws (`box-shadow: inset 0 0 0 0.5px`).
-pub fn project_avatar_ring(ring: Color) -> rune::Shadow {
-    rune::Shadow { spread: 0.5, color: ring, inset: true, ..rune::Shadow::default() }
+/// What a [`project_tile`] holds.
+pub enum ProjectFace<'a> {
+    /// The project's monogram, on the fill of its picked colour when it has one.
+    Letter { name: &'a str, color: &'a str },
+    /// The project's icon, covering the tile. It never shows the project colour.
+    Image(&'a rune::Pixels),
 }
 
-/// `ProjectIcon`'s tile without an image (`.project-avatar`): a `size` px square with 4 px
-/// corners, the project-avatar fill under a top-down 16% sheen of the letter ink, the 0.5 px
-/// inset ring, and the first grapheme of the name (weight 530, a soft 4 px shadow).
-pub fn project_badge(t: &Tokens, name: &str, color: &str, size: f32) -> El {
-    let (fill, ring) = project_avatar_colors(t, color);
-    let ink = t.colors.project_avatar_foreground;
-    let letter = project_monogram_size(size);
-    row()
-        .w(size)
-        .h(size)
+/// `ProjectIcon`'s tile (`.project-avatar` in index.css, after OpenCode's project icons): a
+/// `size` px square with 4 px corners on a quiet neutral face, an oval glaze lit from above the
+/// top edge over the letter or image, and a 0.5 px rim that fades from top to bottom.
+pub fn project_tile(t: &Tokens, face: ProjectFace<'_>, size: f32) -> El {
+    const RADIUS: f32 = 4.0;
+    let (light, shade) = (t.colors.project_avatar_foreground, t.colors.overlay);
+    let tint = match face {
+        ProjectFace::Letter { color, .. } => project_avatar_fill(t, color),
+        ProjectFace::Image(_) => None,
+    };
+    let neutral = if t.dark { light.alpha(0.07) } else { shade.alpha(0.045) };
+    let glaze = match (&face, tint.is_some(), t.dark) {
+        (ProjectFace::Image(_), _, true) => 0.2,
+        (_, true, true) => 0.24,
+        (_, false, true) => 0.3,
+        (ProjectFace::Image(_), _, false) | (_, true, false) => 0.26,
+        (_, false, false) => 0.9,
+    };
+    let (rim_top, rim_bottom) = match (t.dark, tint.is_some()) {
+        (true, true) => (light.alpha(0.22), light.alpha(0.05)),
+        (true, false) => (light.alpha(0.18), light.alpha(0.04)),
+        (false, true) => (shade.alpha(0.09), shade.alpha(0.17)),
+        (false, false) => (shade.alpha(0.09), shade.alpha(0.16)),
+    };
+    let content = match face {
+        ProjectFace::Letter { name, .. } => {
+            let ink = match (tint, t.dark) {
+                (Some(_), _) => light,
+                (None, true) => light.alpha(0.8),
+                (None, false) => shade.alpha(0.66),
+            };
+            let letter = project_monogram_size(size);
+            text(project_monogram(name)).font(sans(letter, 560.0, letter)).color(ink)
+        }
+        ProjectFace::Image(pixels) => el().size(size, size).radius(RADIUS).pixels_fit(pixels, rune::SurfaceFit::Fill),
+    };
+    let layer = || el().absolute(0.0, 0.0).size(size, size).radius(RADIUS);
+    let tile = row()
+        .size(size, size)
         .shrink()
         .center()
-        .radius(4.0)
-        .fill(fill)
-        .linear_gradient(std::f32::consts::PI, [(0.0, ink.alpha(0.16)), (1.0, ink.alpha(0.0))])
-        .box_shadow(project_avatar_ring(ring))
+        .radius(RADIUS)
+        .fill(tint.unwrap_or(neutral))
         .a11y_hidden()
-        .child(
-            text(project_monogram(name))
-                .font(sans(letter, 530.0, letter))
-                .color(ink)
-                .text_shadow(0.0, 0.0, 4.0, t.colors.overlay.alpha(0.2)),
-        )
+        .child(content)
+        .child(layer().radial_gradient(
+            [0.5, -0.15],
+            [size * 0.95, size * 0.62],
+            [(0.0, light.alpha(glaze)), (0.55, light.alpha(glaze * 0.35)), (1.0, light.alpha(0.0))],
+        ))
+        .child(layer().border_gradient(0.5, rim_top, rim_bottom));
+    if t.dark { tile } else { tile.box_shadow(rune::Shadow { y: 0.5, blur: 1.0, color: shade.alpha(0.08), ..rune::Shadow::default() }) }
 }
 
 /// How far before the name box's end the hover actions start (`fade-before-row-actions`):

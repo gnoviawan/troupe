@@ -156,6 +156,7 @@ fn device(id: &str, first_seen: u64) -> DevicePublic {
         origin: DeviceOrigin::Paired,
         compat: false,
         requires_token_rotation: false,
+        can_approve: false,
         changes_requested: false,
     }
 }

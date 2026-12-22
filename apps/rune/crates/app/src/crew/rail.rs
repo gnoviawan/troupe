@@ -13,7 +13,7 @@ use ui::type_::sans;
 use super::SWITCH_MENU;
 use crate::State;
 
-fn glyph(name: &str) -> &'static rune::Icon {
+pub(super) fn glyph(name: &str) -> &'static rune::Icon {
     theme::icons::named(name).unwrap_or(&i::X)
 }
 
@@ -42,6 +42,10 @@ pub fn body(
     layer: &mut Vec<El>,
     phone: bool,
 ) -> El {
+    if s.crew.crew_page == CrewPage::Settings {
+        let head = phone.then(|| phone_header(s, t, layer));
+        return super::settings_rail::body(t, collapsed && !phone, lights, head);
+    }
     let header = if phone {
         phone_header(s, t, layer)
     } else {

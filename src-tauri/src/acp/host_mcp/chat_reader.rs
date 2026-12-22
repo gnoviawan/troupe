@@ -5,6 +5,8 @@
 
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use crate::acp::host_mcp::read_chat::{
     chat_from_records, render_page, switch_link, Message, Names, Page, Role,
 };
@@ -181,17 +183,51 @@ pub async fn last_reply(
         }
     }
     tokio::task::spawn_blocking(move || {
-        segments.iter().rev().find_map(|segment| {
-            chat_from_records(&segment.metadata, &segment.records, Names::default())
-                .messages
-                .into_iter()
-                .rev()
-                .find(|message| message.role == Role::Assistant && !message.body.trim().is_empty())
-                .map(|message| message.body)
-        })
+        segments
+            .iter()
+            .rev()
+            .find_map(|segment| newest_reply(&segment.metadata, &segment.records))
     })
     .await
     .map_err(|error| ReadChatError::Failed(error.to_string()))
+}
+
+/// The newest assistant message of the turn `turn_id` in `chat_id`, or `None`
+/// when the turn left none: an earlier turn's reply is never answered.
+pub async fn turn_reply(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    turn_id: String,
+) -> Result<Option<String>, ReadChatError> {
+    let chat = match load(persistence, chat_id).await {
+        Ok(chat) => chat,
+        Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
+        Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+    };
+    tokio::task::spawn_blocking(move || {
+        let start = chat.records.iter().rposition(|record| {
+            record.type_ == "user_prompt"
+                && record.payload.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
+        })?;
+        let after = &chat.records[start + 1..];
+        let len = after
+            .iter()
+            .position(|record| record.type_ == "user_prompt")
+            .unwrap_or(after.len());
+        newest_reply(&chat.metadata, &after[..len])
+    })
+    .await
+    .map_err(|error| ReadChatError::Failed(error.to_string()))
+}
+
+/// The last assistant message with text in `records`.
+fn newest_reply(metadata: &SessionMetadata, records: &[PersistedEventRecord]) -> Option<String> {
+    chat_from_records(metadata, records, Names::default())
+        .messages
+        .into_iter()
+        .rev()
+        .find(|message| message.role == Role::Assistant && !message.body.trim().is_empty())
+        .map(|message| message.body)
 }
 
 /// One readable segment: the chat's metadata and every durable record, plus

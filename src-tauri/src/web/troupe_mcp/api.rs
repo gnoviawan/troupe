@@ -26,6 +26,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 
 use super::control::{self, ControlError, McpStatus, SettingsChange};
+use crate::web::auth::approving_off::{approving_off, approving_off_body};
 use crate::web::auth::BearerVerified;
 use crate::web::auth::WebAuth;
 use crate::web::capabilities::{names_a_proxy, write_decision_with_policy, WriteFlags};
@@ -176,6 +177,10 @@ async fn update_settings(
             "INVALID_REQUEST",
         ));
     };
+    if approving_off(&parts) && change.lets_ai_approve(&super::settings::current()) {
+        log::info!("[troupe-mcp] settings change refused: the device may not approve");
+        return Json(approving_off_body());
+    }
     Json(body(control::apply(change).await.map(|status| {
         for_caller(&state, peer, &parts.headers, status)
     })))

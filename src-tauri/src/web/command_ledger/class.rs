@@ -11,7 +11,7 @@
 //!
 //! `Create` and `Command` carry a [`Replay`] policy: `Payload` replays the
 //! stored (sanitized) reply, `Entity` rebuilds it from the entity the command
-//! stamped, `ReceiptOnly` never stores a payload (credential-bearing kinds),
+//! stamped, `ReceiptOnly` never stores a payload (kinds that carry credentials or drafts),
 //! `Never` keeps the command out of the ledger (one-shot kinds whose reply
 //! carries secrets).
 //! `send_prompt` is `Command` + `Entity`: its `turnId` is its `commandId` and
@@ -116,10 +116,22 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_requests", CommandClass::read()),
     ("crew_rules", CommandClass::read()),
     ("crew_always_asks", CommandClass::read()),
-    ("crew_request_edit", CommandClass::command(Replay::Payload)),
+    // The reply lists the pending requests with their drafts, which must not
+    // outlive them.
+    ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
     ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
     ("crew_rule_delete", CommandClass::command(Replay::Payload)),
     ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
+    ("crew_routines", CommandClass::read()),
+    ("crew_routine_runs", CommandClass::read()),
+    ("crew_routine_save", CommandClass::command(Replay::Payload)),
+    ("crew_routine_approve", CommandClass::command(Replay::Payload)),
+    ("crew_routine_set_enabled", CommandClass::idempotent()),
+    ("crew_routine_seen", CommandClass::idempotent()),
+    ("crew_routine_run_now", CommandClass::command(Replay::Payload)),
+    ("crew_routine_cancel_run", CommandClass::idempotent()),
+    ("crew_routine_delete", CommandClass::idempotent()),
+    ("crew_routine_ask", CommandClass::command(Replay::Payload)),
     ("crew_list", CommandClass::read()),
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
@@ -252,6 +264,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
     ("devices.set_access", CommandClass::idempotent()),
+    // The owner expects every capability flip to be acknowledged exactly
+    // once; a resend of the same commandId replays the first outcome.
+    ("device_set_can_approve", CommandClass::command(Replay::Payload)),
     ("devices.restore", CommandClass::idempotent()),
     ("devices.forget", CommandClass::idempotent()),
     // The reply carries the comparison code, so not even a receipt keeps it.
@@ -401,7 +416,12 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
         "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
+        "crew_routine_save" => &["memberId", "routineId", "baseRevision"],
+        "crew_routine_approve" => &["routineId", "revision", "enabled"],
+        "crew_routine_run_now" => &["routineId"],
+        "crew_routine_ask" => &["memberId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
+        "device_set_can_approve" => &["deviceId", "canApprove"],
         "answer_question" => &["agentId", "questionId"],
         "answer_mcp_install" => &["requestId"],
         "browser_stop" => &["sessionId"],

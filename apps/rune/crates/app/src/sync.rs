@@ -76,8 +76,6 @@ pub(crate) enum Pending {
     ReadDiffMode,
     /// This device's automation suggestion snoozes.
     ReadSnoozes,
-    /// This device's seen record of chats' changed files (`changes-seen`).
-    ReadChangesSeen,
     Crew(crate::crew::members::Call),
     /// Mention recents for one `(project, cwd)` partition; `legacy` reads the unscoped key.
     ReadMentionRecents { partition: String, legacy: bool },
@@ -991,9 +989,7 @@ impl State {
                 self.host_switcher_status_changed(&self.session.status.clone());
                 self.note_link_status(&previous);
                 if became_live {
-                    // A new link or an automatic reconnect: retry an unknown read failure and
-                    // re-send an unacknowledged changes-seen record.
-                    self.changes_seen_reconnected();
+                    // A new link or an automatic reconnect: retry an unknown read failure.
                     self.selector_reconnected();
                     self.codex_auth_reconnected();
                     self.agents_link_live();
@@ -1226,10 +1222,6 @@ impl State {
             Pending::ReadDiffMode => match result {
                 Ok(reply) => self.diff_mode_loaded(stored_value(reply)),
                 Err(e) => self.diff_mode_unread(&e.code),
-            },
-            Pending::ReadChangesSeen => match result {
-                Ok(reply) => self.changes_seen_loaded(stored_value(reply)),
-                Err(e) => self.changes_seen_unread(&e.code),
             },
             Pending::ReadSnoozes => match result {
                 Ok(reply) => self.snoozes_loaded(stored_value(reply)),
@@ -1479,9 +1471,6 @@ impl State {
             Pending::Write(key) => {
                 if let Err(e) = &result {
                     log::warn!("[app] writing {key} failed: {}: {}", e.code, e.message);
-                }
-                if key == crate::chat_changes_seen::SEEN_KEY {
-                    self.changes_seen_written(result.as_ref().err().map(|e| e.code.as_str()));
                 }
             }
             Pending::WritePrefs { signature, drops, generation } => {

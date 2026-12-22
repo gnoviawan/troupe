@@ -110,19 +110,19 @@ fn filter_row(
     phone: bool,
     layer: &mut Vec<El>,
 ) -> El {
-    let labels: Vec<String> = filters
+    let labels: Vec<&str> = filters.iter().map(|f| f.label()).collect();
+    let counts: Vec<Option<String>> = filters
         .iter()
         .map(|f| match activity::count(rows, *f) {
             // Failures may be missing from a cut list.
-            n if n > 0 && cut && *f == Filter::Failed => format!("{} {n}+", f.label()),
-            n if n > 0 && matches!(f, Filter::NeedsYou | Filter::Failed) => format!("{} {n}", f.label()),
-            _ => f.label().to_owned(),
+            n if n > 0 && cut && *f == Filter::Failed => Some(format!("{n}+")),
+            n if n > 0 && matches!(f, Filter::NeedsYou | Filter::Failed) => Some(n.to_string()),
+            _ => None,
         })
         .collect();
-    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let active = filters.iter().position(|f| *f == filter).unwrap_or(0);
     let picks = filters.to_vec();
-    let segments = ui::Segmented::new("Show", &labels, active).build(
+    let segments = ui::Segmented::new("Show", &labels, active).page(&counts).build(
         t,
         "crew-activity-filter",
         false,

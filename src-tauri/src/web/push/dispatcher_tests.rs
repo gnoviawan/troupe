@@ -15,7 +15,7 @@ use crate::web::host_policy::RemotePolicy;
 use super::dispatcher::{
     Clock, Dispatcher, DispatcherConfig, PushSender, SendRequest, EVENT_TTL_MS,
 };
-use super::events::{Event, Kind};
+use super::events::{Event, Kind, PermissionDetails};
 use super::payload::{Payload, MAX_PAYLOAD_BYTES};
 use super::sender::{self, Outcome};
 use super::subscriptions::Stored;
@@ -91,6 +91,7 @@ fn add_device(auth: &RemoteAuth, id: &str, access: Access, approval: Approval) {
                 platform: "web".to_string(),
                 first_seen: 1,
                 last_seen: 1,
+                can_approve: None,
                 access,
                 approval,
                 public_spki: format!("pub-{id}"),
@@ -136,6 +137,18 @@ fn subscribe_device(
     auth.push.lock().subscribe(auth, &principal, payload).unwrap()
 }
 
+fn publish_served_origin(dir: &std::path::Path, origin: &str) {
+    crate::web::auth::routes::publish_source(
+        dir,
+        crate::web::auth::routes::source_key(),
+        vec![troupe_protocol::ws::Route {
+            url: origin.to_string(),
+            kind: troupe_protocol::ws::RouteKind::Tunnel,
+            source: troupe_protocol::ws::RouteSource::Advertised,
+        }],
+    );
+}
+
 fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
     Event {
         id: id.to_string(),
@@ -146,6 +159,7 @@ fn make_event(id: &str, kind: Kind, chat: Option<&str>, created: u64) -> Event {
         kind,
         created,
         excluded_device: None,
+        permission: None,
     }
 }
 
@@ -205,6 +219,7 @@ async fn four_event_kinds_send_once_to_each_eligible_device() {
         kind: Kind::DevicePaired,
         created: 10_000,
         excluded_device: Some("new-admin".to_string()),
+        permission: None,
     });
 
     assert_eq!(dispatcher.process_due().await, 10);
@@ -567,6 +582,7 @@ async fn hide_content_payload_sent_equals_literal_json_without_chat_title() {
         kind: Kind::PermissionNeeded,
         created: 10_000,
         excluded_device: None,
+        permission: None,
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -604,6 +620,7 @@ async fn oversized_visible_payload_stays_within_3072_bytes() {
         kind: Kind::TurnFinished,
         created: 10_000,
         excluded_device: None,
+        permission: None,
     });
     assert_eq!(dispatcher.process_due().await, 1);
     let sent = sender.sent();
@@ -892,6 +909,7 @@ async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_uncha
         kind: Kind::TurnFinished,
         created: 10_000,
         excluded_device: None,
+        permission: None,
     });
 
     // Short title via event conversion -> payload matches exact expected JSON.
@@ -925,4 +943,226 @@ async fn queued_jobs_never_carry_oversized_chat_title_and_short_payload_is_uncha
             r#"{{"v":1,"eventId":"perm-short","hostId":"{host_id}","chatId":"chat-9","kind":"permission-needed","url":"/?chat=chat-9","title":"Fix login bug","body":"Approval needed"}}"#
         )
     );
+}
+
+#[tokio::test]
+async fn permission_pushes_carry_per_device_answer_actions_only_when_the_device_may_approve() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "approve-phone", Access::FullControl, Approval::Approved);
+    add_device(&auth, "watch-phone", Access::ViewOnly, Approval::Approved);
+    add_device(&auth, "off-phone", Access::FullControl, Approval::Approved);
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "off-phone", false)
+        .unwrap();
+    publish_served_origin(auth.dir(), "https://phone.example");
+    subscribe_device(&auth, "approve-phone", Access::FullControl, "https://8.8.8.8/approve", false);
+    subscribe_device(&auth, "watch-phone", Access::ViewOnly, "https://8.8.8.8/watch", false);
+    subscribe_device(&auth, "off-phone", Access::FullControl, "https://8.8.8.8/off", false);
+
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock.clone(),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(Event {
+        id: "perm-actions".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Deploy prod".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+        permission: Some(PermissionDetails {
+            tool_title: Some("Run tests".to_string()),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+    });
+
+    assert_eq!(dispatcher.process_due().await, 3);
+    let sent = sender.sent();
+    let by_device = |device_id: &str| {
+        let request = sent.iter().find(|request| request.device_id == device_id).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&request.payload).unwrap()
+    };
+    let approving = by_device("approve-phone");
+    assert_eq!(approving["body"], "Approval needed: Run tests");
+    assert_eq!(approving["actions"][0]["action"], "approve");
+    assert_eq!(approving["actions"][1]["action"], "reject");
+    let token = approving["answerToken"].as_str().unwrap();
+    let claims = auth.push_answers.verify_at(token, 10_001).unwrap();
+    assert_eq!(claims.host_id, auth.host().id);
+    assert_eq!(claims.request_id, "perm-actions");
+    assert_eq!(claims.device_id, "approve-phone");
+    assert_eq!(claims.allow_option_id.as_deref(), Some("allow-1"));
+    assert_eq!(claims.reject_option_id.as_deref(), Some("reject-1"));
+
+    for device_id in ["watch-phone", "off-phone"] {
+        let payload = by_device(device_id);
+        assert!(payload.get("actions").is_none(), "{device_id}: {payload}");
+        assert!(payload.get("answerToken").is_none(), "{device_id}: {payload}");
+    }
+}
+
+#[tokio::test]
+async fn view_only_policy_sends_the_permission_push_without_answer_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/p", false);
+
+    let policy_fn: super::dispatcher::PolicyFn = Arc::new(|| RemotePolicy::ViewOnly);
+    let sender = FakeSender::delivered();
+    let clock = FakeClock::new(10_000);
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        clock,
+        policy_fn,
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(Event {
+        id: "perm-view-only-policy".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Deploy prod".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+        permission: Some(PermissionDetails {
+            tool_title: Some("Run tests".to_string()),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+    });
+
+    assert_eq!(dispatcher.process_due().await, 1);
+    let sent = sender.sent();
+    let payload: serde_json::Value = serde_json::from_slice(&sent[0].payload).unwrap();
+    assert_eq!(payload["body"], "Approval needed: Run tests");
+    assert!(payload.get("actions").is_none(), "{payload}");
+    assert!(payload.get("answerToken").is_none(), "{payload}");
+}
+
+#[tokio::test]
+async fn a_subscription_on_an_origin_this_host_does_not_serve_gets_no_answer_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "hosted", Access::FullControl, Approval::Approved);
+    subscribe_device(&auth, "hosted", Access::FullControl, "https://8.8.8.8/hosted", false);
+    // subscribe_device records https://phone.example, which is not advertised.
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(Event {
+        id: "perm-hosted".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Deploy prod".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+        permission: Some(PermissionDetails {
+            tool_title: Some("Run tests".to_string()),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+    });
+    assert_eq!(dispatcher.process_due().await, 1);
+    let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
+    assert!(payload.get("actions").is_none(), "{payload}");
+    assert!(payload.get("answerToken").is_none(), "{payload}");
+}
+
+#[tokio::test]
+async fn a_host_ticket_push_has_no_answer_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    publish_served_origin(auth.dir(), "https://phone.example");
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/host-ticket", false);
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(Event {
+        id: "host:00000000-0000-0000-0000-000000000001".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Browser".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+        permission: Some(PermissionDetails {
+            tool_title: Some("Open a page".to_string()),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+    });
+    assert_eq!(dispatcher.process_due().await, 1);
+    let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
+    assert_eq!(payload["body"], "Approval needed: Open a page");
+    assert!(payload.get("actions").is_none(), "{payload}");
+    assert!(payload.get("answerToken").is_none(), "{payload}");
+}
+
+#[tokio::test]
+async fn hidden_content_offers_reject_without_approve() {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    add_device(&auth, "phone", Access::FullControl, Approval::Approved);
+    publish_served_origin(auth.dir(), "https://phone.example");
+    subscribe_device(&auth, "phone", Access::FullControl, "https://8.8.8.8/hidden", true);
+    let sender = FakeSender::delivered();
+    let dispatcher = Dispatcher::with_parts(
+        Arc::clone(&auth),
+        sender.clone(),
+        FakeClock::new(10_000),
+        policy_unrestricted(),
+        DispatcherConfig::default(),
+    );
+    dispatcher.enqueue(Event {
+        id: "perm-hidden".to_string(),
+        host_id: None,
+        state_dir: None,
+        chat: Some("chat-1".to_string()),
+        chat_title: Some("Deploy prod".to_string()),
+        kind: Kind::PermissionNeeded,
+        created: 10_000,
+        excluded_device: None,
+        permission: Some(PermissionDetails {
+            tool_title: Some("Run tests".to_string()),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+    });
+    assert_eq!(dispatcher.process_due().await, 1);
+    let payload: serde_json::Value = serde_json::from_slice(&sender.sent()[0].payload).unwrap();
+    assert_eq!(payload["body"], "An agent needs you");
+    assert_eq!(payload["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(payload["actions"][0]["action"], "reject");
+    let claims = auth
+        .push_answers
+        .verify_at(payload["answerToken"].as_str().unwrap(), 10_001)
+        .unwrap();
+    assert_eq!(claims.allow_option_id, None, "a Reject-only token cannot approve");
 }

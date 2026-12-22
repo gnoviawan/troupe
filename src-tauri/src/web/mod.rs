@@ -88,6 +88,7 @@ pub mod project_icon_api;
 pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
+pub mod telemetry_api;
 #[cfg(test)]
 mod release_notes_api_tests;
 pub mod projects_api;
@@ -307,14 +308,26 @@ pub async fn serve(
             acp.clone(),
             project_roots,
             mcp_servers,
+            Some(crate::crew::routine_chat::HostMemberChats::new(
+                acp.clone(),
+                ws_relay.clone(),
+            )),
         ) {
             Ok(service) => {
                 let service = Arc::new(service);
+                if let Some(crew) = crate::crew::installed() {
+                    crate::crew::routine_watch::delete_orphans(&service, &crew);
+                }
                 let engine = service
                     .engine()
                     .start(&tokio::runtime::Handle::current());
                 tokio::spawn(crate::web::automation_api::forward_changes(
                     service.subscribe(),
+                    ws_relay.clone(),
+                ));
+                tokio::spawn(crate::crew::routine_watch::forward_changes(
+                    service.subscribe(),
+                    Arc::downgrade(&service),
                     ws_relay.clone(),
                 ));
                 crate::automation::service::install(service);
@@ -567,6 +580,7 @@ pub async fn serve_router(
     // pages (and nothing else) from this own port (`perimeter::Policy`).
     let preview_port = crate::html_preview::ServingPort::claim(addr.port());
     info!("ACP web server listening on http://{}", addr);
+    crate::telemetry::app_ready();
 
     // Only warn when NEITHER the on-disk `dist-web/` (dev) NOR the embedded
     // bundle (release binary) can serve the UI — a shipped binary embeds the UI
@@ -615,7 +629,7 @@ pub async fn serve_router(
         )
         .with_cloudflared_tunnel_active(cloudflared_tunnel_active);
     let route_dir = connections.remote_auth_dir().cloned().or_else(|| web_auth.as_ref().and_then(|a| a.challenge_dir.get().cloned())).unwrap_or_default();
-    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr);
+    let advertised_routes = auth::routes::ListenerRoutes::new(&route_dir, addr, cfg.allowed_origins.clone());
     ws_relay.set_push_state_dir(route_dir.clone());
     let push_dispatcher = push::lifecycle::PushDispatcherLease::start(&route_dir);
     let connect_daemon = crate::remote::connect_relay::ConnectDaemonLease::start(

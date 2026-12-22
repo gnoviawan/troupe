@@ -8,6 +8,7 @@ import {
 } from './relay-client-auth'
 import { type RelayClientOrigin, RelayRoomHub, type RelaySocketLike } from './relay-room'
 import { SqliteConnectStore } from './store'
+import { recordRelayOpened } from './telemetry'
 import { createTunnelProvider, reapIdleTunnels, type TunnelProvider } from './tunnels'
 import { type ConnectConfig, DPOP_SKEW_MS, IDLE_TUNNEL_REAP_MS } from './types'
 
@@ -182,6 +183,9 @@ export async function startConnectServer(input: {
               },
               ...(subprotocol ? { headers: { 'Sec-WebSocket-Protocol': subprotocol } } : {})
             })
+            if (upgraded && isSession && suffix === '/ws') {
+              recordRelayOpened(runtime, host, nowMs)
+            }
             if (upgraded) return undefined
             return new Response('WebSocket upgrade failed', { status: 500 })
           }

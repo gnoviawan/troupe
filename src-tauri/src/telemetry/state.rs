@@ -1,0 +1,211 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct InstallId(Uuid);
+
+impl InstallId {
+    pub fn mint() -> Self {
+        Self(Uuid::new_v4())
+    }
+
+    pub fn to_wire(self) -> String {
+        self.0.to_string()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "TelemetryChoice")]
+pub enum Choice {
+    Undecided,
+    Granted,
+    Denied,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TelemetryState {
+    pub install_id: InstallId,
+    #[serde(default = "default_true")]
+    pub anonymous: bool,
+    #[serde(default = "default_granted")]
+    pub usage: Choice,
+    #[serde(default)]
+    pub noticed_at_ms: Option<i64>,
+    #[serde(default = "default_undecided")]
+    pub errors: Choice,
+    #[serde(default)]
+    pub last_ping_day: Option<i64>,
+    #[serde(default)]
+    pub last_active_day: Option<i64>,
+    /// `None` until this install first records milestones.
+    #[serde(default)]
+    pub reached: Option<Reached>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reached {
+    pub install_first_seen: bool,
+    pub first_chat: bool,
+    pub first_turn: bool,
+}
+
+impl Reached {
+    /// An install that already holds saved chats when milestones begin has
+    /// had its first chat and turn, so an upgrade does not look like a new
+    /// activation. `install_first_seen` still leaves.
+    pub fn at_first_open(has_saved_chats: bool) -> Self {
+        Self {
+            install_first_seen: false,
+            first_chat: has_saved_chats,
+            first_turn: has_saved_chats,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_granted() -> Choice {
+    Choice::Granted
+}
+
+fn default_undecided() -> Choice {
+    Choice::Undecided
+}
+
+impl TelemetryState {
+    pub fn fresh() -> Self {
+        Self {
+            install_id: InstallId::mint(),
+            anonymous: true,
+            usage: Choice::Granted,
+            noticed_at_ms: None,
+            errors: Choice::Undecided,
+            last_ping_day: None,
+            last_active_day: None,
+            reached: None,
+        }
+    }
+}
+
+pub const STATE_FILE: &str = "state.json";
+
+pub fn state_path(dir: &Path) -> PathBuf {
+    dir.join(STATE_FILE)
+}
+
+pub struct Loaded {
+    pub state: TelemetryState,
+    /// False when `state.json` exists but could not be read. The state is a
+    /// fail-closed stand-in then, and saving it would replace the real file
+    /// that the next start may read.
+    pub writable: bool,
+}
+
+pub fn load_or_create(dir: &Path) -> Loaded {
+    let path = state_path(dir);
+    let text = match std::fs::read(&path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let state = TelemetryState::fresh();
+            if let Err(error) = save(dir, &state) {
+                tracing::warn!(target: "telemetry", %error, "could not write state.json");
+            }
+            return Loaded {
+                state,
+                writable: true,
+            };
+        }
+        Err(error) => {
+            tracing::warn!(
+                target: "telemetry",
+                %error,
+                "state.json unreadable, every tier off until consent is given again"
+            );
+            return Loaded {
+                state: recover(""),
+                writable: false,
+            };
+        }
+    };
+    if let Ok(state) = serde_json::from_str(&text) {
+        return Loaded {
+            state,
+            writable: true,
+        };
+    }
+    let state = recover(&text);
+    let millis = chrono::Utc::now().timestamp_millis();
+    let kept = dir.join(format!("{STATE_FILE}.corrupt-{millis}"));
+    let kept_note = match std::fs::rename(&path, &kept) {
+        Ok(()) => kept.display().to_string(),
+        Err(error) => format!("not kept: {error}"),
+    };
+    tracing::warn!(
+        target: "telemetry",
+        corrupt_copy = %kept_note,
+        install_id_kept = field::<InstallId>(&text, "install_id").is_some(),
+        "state.json did not parse; kept the fields that did and turned the rest off"
+    );
+    if let Err(error) = save(dir, &state) {
+        tracing::warn!(target: "telemetry", %error, "could not write state.json");
+    }
+    Loaded {
+        state,
+        writable: true,
+    }
+}
+
+/// Rebuilds a state from a file that did not parse. A field that parses is
+/// kept; a consent field that does not is off, so a damaged file never
+/// turns sending back on.
+fn recover(text: &str) -> TelemetryState {
+    TelemetryState {
+        install_id: field(text, "install_id").unwrap_or_else(InstallId::mint),
+        anonymous: field(text, "anonymous").unwrap_or(false),
+        usage: field(text, "usage").unwrap_or(Choice::Denied),
+        noticed_at_ms: field(text, "noticed_at_ms"),
+        errors: field(text, "errors").unwrap_or(Choice::Undecided),
+        last_ping_day: field(text, "last_ping_day"),
+        last_active_day: field(text, "last_active_day"),
+        reached: field(text, "reached"),
+    }
+}
+
+fn field<T: serde::de::DeserializeOwned>(text: &str, key: &str) -> Option<T> {
+    serde_json::from_value(raw_field(text, key)?).ok()
+}
+
+/// Reading one value stops before whatever broken text follows it.
+fn raw_field(text: &str, key: &str) -> Option<serde_json::Value> {
+    let quoted = format!("\"{key}\"");
+    let after_key = &text[text.find(&quoted)? + quoted.len()..];
+    let value = after_key.trim_start().strip_prefix(':')?;
+    serde_json::Deserializer::from_str(value)
+        .into_iter::<serde_json::Value>()
+        .next()?
+        .ok()
+}
+
+pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{STATE_FILE}.tmp"));
+    let text = serde_json::to_string_pretty(state)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut file = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut file, text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, state_path(dir))
+}

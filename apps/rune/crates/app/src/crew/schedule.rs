@@ -91,7 +91,7 @@ pub(super) fn frame(t: &'static Tokens, key: &str, title: &str, side: Option<El>
 }
 
 fn views(s: &State, t: &'static Tokens) -> El {
-    ui::Segmented::new("Show", &["Week", "All routines"], usize::from(s.crew_ui.feeds.all_routines)).build(
+    ui::Segmented::new("Show", &["Week", "All routines"], usize::from(s.crew_ui.feeds.all_routines)).page(&[]).build(
         t,
         "crew-schedule-view",
         false,

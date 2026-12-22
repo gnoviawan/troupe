@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Map, Value};
 
 use super::executor::{RunScope, Walk};
-use super::{agent, control, http, mcp};
+use super::{agent, chat, control, http, mcp};
 use crate::automation::graph;
 use crate::automation::model::{ConditionOp, NamedTemplate, NodeId, NodeSpec, Port, Template};
 use crate::automation::template::{self, LoopFrame, RenderContext, RenderError};
@@ -61,6 +61,9 @@ pub(super) enum NodeError {
     },
     /// A `fail` node: the run fails with this message.
     Halt(String),
+    /// The node could not start now and nothing happened: the run settles
+    /// `skipped` with this reason, whatever its edges.
+    Skipped(&'static str),
     Cancelled,
     /// A `wait` or `approval` parked the run; nothing after it runs or is
     /// recorded until it resumes.
@@ -151,6 +154,10 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: &NodeSpec) -> Result<NodeSu
             };
             mcp::run(scope, request).await.map(out)
         }
+        NodeSpec::Chat {
+            message,
+            timeout_ms,
+        } => chat::run(scope, message, *timeout_ms).await.map(out),
     }
 }
 

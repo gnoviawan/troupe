@@ -19,14 +19,14 @@ pub fn chat_tab(session_id: &str) -> Tab {
     }
 }
 
-/// Today, a chat, or the Settings placeholder.
+/// Today, a chat, a member, or Settings.
 pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     if s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
         return super::hire::page(s, t, phone);
     }
     match &s.crew.crew_page {
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
-        CrewPage::Settings => settings_pane(t, phone),
+        CrewPage::Settings => super::approval_settings_view::pane(s, t, phone),
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
         CrewPage::Group { id } => placeholder(
             t,
@@ -311,15 +311,6 @@ fn today_row(s: &State, t: &'static Tokens, row_data: &TodayRow, phone: bool, bo
                 .truncate(),
         )
         .on_press(move |s: &mut State| s.open_crew_chat(&id))
-}
-
-fn settings_pane(t: &'static Tokens, phone: bool) -> El {
-    placeholder(
-        t,
-        phone,
-        "Settings",
-        "Open Settings to manage your workspace preferences.",
-    )
 }
 
 fn placeholder(t: &'static Tokens, phone: bool, title: &str, copy: &str) -> El {

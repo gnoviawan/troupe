@@ -11,6 +11,7 @@ use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::PendingElicitation;
+use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
 /// Delay before resending a prompt the agent rejected with the transient
 /// cross-process OAuth refresh lock error (issue #1471). 10 s gives the winning
@@ -56,7 +57,7 @@ pub(super) fn set_oauth_lock_retry_override(policy: Option<(Duration, Duration)>
 pub(super) async fn run_command_loop(
     cx: ConnectionTo<Agent>,
     mut command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
     agent_id: AgentId,
@@ -82,7 +83,10 @@ pub(super) async fn run_command_loop(
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
         Ok(message) => message,
         Err(error) => {
-            let _ = init_tx.send(Err(error.clone()));
+            let _ = init_tx.send(Err(InitFailure {
+                message: error.clone(),
+                class: None,
+            }));
             return Err(agent_client_protocol::Error::internal_error().data(error));
         }
     };
@@ -100,7 +104,7 @@ pub(super) async fn run_command_loop(
                 Ok(response) => response,
                 Err(error) => {
                     let message = format!("initialize response was not valid ACP: {error}");
-                    let _ = init_tx.send(Err(message.clone()));
+                    let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                     return Err(agent_client_protocol::Error::internal_error().data(message));
                 }
             };
@@ -110,7 +114,7 @@ pub(super) async fn run_command_loop(
                     response.protocol_version
                 );
                 log::warn!("[acp] agent {agent_id} {message}");
-                let _ = init_tx.send(Err(message.clone()));
+                let _ = init_tx.send(init_failure(&message, AgentFailureClass::Protocol));
                 return Err(agent_client_protocol::Error::internal_error().data(message));
             }
             // Propagate the FULL advertised auth methods (opaque
@@ -164,12 +168,12 @@ pub(super) async fn run_command_loop(
             )
         }
         Ok(Err(e)) => {
-            let _ = init_tx.send(Err(e.to_string()));
+            let _ = init_tx.send(init_failure(&e.to_string(), AgentFailureClass::Error));
             return Err(e);
         }
         Err(_) => {
             let message = format!("initialize timed out after {:?}", profile.init_timeout);
-            let _ = init_tx.send(Err(message.clone()));
+            let _ = init_tx.send(init_failure(&message, AgentFailureClass::Timeout));
             return Err(agent_client_protocol::Error::internal_error().data(message));
         }
     };
@@ -420,6 +424,11 @@ pub(super) async fn run_command_loop(
                             log::warn!(
                                 "[acp] {req_agent_id} session/new timed out after {timeout:?}; \
                                  check agent stderr in RUST_LOG=debug"
+                            );
+                            crate::telemetry::record_agent_failure(
+                                profile.telemetry_agent,
+                                AgentFailureClass::Timeout,
+                                AgentStage::SessionNew,
                             );
                             send_reply(
                                 &task_slot,
@@ -2309,4 +2318,11 @@ pub(crate) fn elicitation_response(
         "decline" => CreateElicitationResponse::new(ElicitationAction::Decline),
         _ => CreateElicitationResponse::new(ElicitationAction::Cancel),
     }
+}
+
+fn init_failure(message: &str, class: AgentFailureClass) -> Result<InitOutcome, InitFailure> {
+    Err(InitFailure {
+        message: message.to_string(),
+        class: Some(class),
+    })
 }

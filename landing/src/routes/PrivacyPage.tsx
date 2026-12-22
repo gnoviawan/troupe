@@ -67,9 +67,10 @@ export function PrivacyPage() {
               notice). Which features you use, for example starting a chat and
               which agent you picked, how long the app takes to start, and the
               days you use it. These events carry a random install ID that
-              Troupe makes on your computer. It is not your account, and you
-              can reset it. Troupe sends nothing from this tier until it has
-              shown you the notice.
+              Troupe makes on your computer, and you can reset it. If the
+              computer is linked to Troupe Connect, one event ties the install
+              ID to a keyed hash of your Connect account. Troupe sends nothing
+              from this tier until it has shown you the notice.
             </li>
             <li>
               <strong>Error reports</strong> (off until you turn them on).
@@ -78,6 +79,19 @@ export function PrivacyPage() {
               ID, so a report can be linked to your usage stats.
             </li>
           </LegalList>
+        </LegalSubsection>
+        <LegalSubsection title="If you use Troupe Connect">
+          <p>
+            Troupe Connect makes the hash from your GitHub user ID with a
+            secret key. The hash contains no user name, user ID or email
+            address, but the Troupe project holds the key and can work out
+            which account a hash belongs to. The Connect service also sends
+            its own events with that hash when you first sign in, link a
+            computer, or open a computer through its relay. The telemetry
+            switches in the app and in troupe-server do not turn those off. The
+            country on those events can be the location of the Connect service
+            instead of yours.
+          </p>
         </LegalSubsection>
         <LegalSubsection title="Where it goes">
           <p>
@@ -141,8 +155,10 @@ export function PrivacyPage() {
         <LegalSubsection title="Delete your data">
           <p>
             <strong>Reset ID</strong> in Settings &gt; Privacy stops new events
-            linking to your old install ID. To have events under an old install
-            ID deleted, open an issue at{' '}
+            linking to your old install ID. If you then link the computer to
+            Troupe Connect again, the old and the new ID can be tied together
+            through your Connect account. To have events under an old install
+            ID or your Connect account deleted, open an issue at{' '}
             <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>{' '}
             and ask to be contacted privately. A maintainer then deletes them
             in PostHog.
@@ -177,9 +193,11 @@ export function PrivacyPage() {
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
               misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
               mulai, dan hari Anda memakainya. Peristiwa ini membawa ID
-              instalasi acak yang dibuat Troupe di komputer Anda. ID ini bukan
-              akun Anda, dan Anda bisa meresetnya. Troupe tidak mengirim apa
-              pun dari tingkat ini sebelum menampilkan pemberitahuan.
+              instalasi acak yang dibuat Troupe di komputer Anda, dan Anda bisa
+              meresetnya. Jika komputer tertaut ke Troupe Connect, satu
+              peristiwa menghubungkan ID instalasi dengan hash berkunci dari
+              akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat
+              ini sebelum menampilkan pemberitahuan.
             </li>
             <li>
               <strong>Laporan error</strong> (mati sampai Anda menyalakannya).
@@ -189,6 +207,19 @@ export function PrivacyPage() {
               dengan statistik pemakaian Anda.
             </li>
           </LegalList>
+        </LegalSubsection>
+        <LegalSubsection title="Jika Anda memakai Troupe Connect">
+          <p>
+            Troupe Connect membuat hash itu dari ID pengguna GitHub Anda
+            dengan kunci rahasia. Hash tidak berisi nama pengguna, ID
+            pengguna, atau alamat email, tetapi proyek Troupe memegang
+            kuncinya dan bisa mengetahui hash itu milik akun mana. Layanan
+            Connect juga mengirim peristiwanya sendiri dengan hash itu saat
+            Anda pertama kali masuk, menautkan komputer, atau membuka komputer
+            lewat relay. Saklar telemetri di aplikasi dan di troupe-server
+            tidak mematikan peristiwa tersebut. Negara pada peristiwa itu bisa
+            berupa lokasi layanan Connect, bukan negara Anda.
+          </p>
         </LegalSubsection>
         <LegalSubsection title="Ke mana data dikirim">
           <p>
@@ -252,8 +283,10 @@ export function PrivacyPage() {
           <p>
             <strong>Reset ID</strong> di Settings &gt; Privacy membuat
             peristiwa baru tidak lagi terhubung ke ID instalasi lama Anda.
-            Untuk meminta penghapusan peristiwa di bawah ID instalasi lama,
-            buka issue di{' '}
+            Jika setelah itu Anda menautkan komputer ke Troupe Connect lagi,
+            ID lama dan ID baru bisa dihubungkan lewat akun Connect Anda.
+            Untuk meminta penghapusan peristiwa di bawah ID instalasi lama
+            atau akun Connect Anda, buka issue di{' '}
             <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>{' '}
             dan minta dihubungi secara pribadi. Maintainer lalu menghapusnya
             di PostHog.
@@ -369,8 +402,8 @@ export function PrivacyPage() {
 
       <LegalSection title="Removal and questions">
         <p>
-          To ask for your testimonial or telemetry under an old install ID to
-          be removed, or to ask any privacy question, open an issue at{' '}
+          To ask for your testimonial or telemetry under an old install ID
+          or your Connect account to be removed, or to ask any privacy question, open an issue at{' '}
           <LegalLink href={ISSUES_URL}>{ISSUES_URL.replace('https://', '')}</LegalLink>.
           Please do not post private information in a public issue; say that
           you want to be contacted privately and a maintainer will reply on

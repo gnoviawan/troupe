@@ -94,6 +94,7 @@ pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
+pub mod telemetry;
 mod trackers;
 mod updater_api;
 pub mod web;
@@ -1244,6 +1245,7 @@ pub(crate) fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    telemetry::mark_process_start();
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
@@ -1450,6 +1452,17 @@ pub fn run() {
                     return Ok(());
                 }
             }
+            tauri::async_runtime::spawn(
+                telemetry::start(
+                    &app_data_dir,
+                    &app_data_dir.join("acp-sessions"),
+                    telemetry::catalog::Surface::Desktop,
+                    false,
+                )
+                .run(),
+            );
+            telemetry::crash::test_panic_if_requested();
+            telemetry::app_ready();
             // The ONE desktop web store (AD-14/AD-18), opened inside the
             // locked `app_data_dir`. Shared-live receives this instance on
             // every start and never opens its own, so stop/start cycles reuse
@@ -2001,9 +2014,16 @@ pub fn run() {
                 Arc::clone(&acp_manager),
                 project_roots,
                 mcp_servers,
+                Some(crew::routine_chat::HostMemberChats::new(
+                    Arc::clone(&acp_manager),
+                    Arc::clone(&ws_relay),
+                )),
             ) {
                 Ok(service) => {
                     let service = Arc::new(service);
+                    if let Some(crew) = crew::installed() {
+                        crew::routine_watch::delete_orphans(&service, &crew);
+                    }
                     app.manage(Arc::new(
                         service
                             .engine()
@@ -2014,6 +2034,11 @@ pub fn run() {
                     // (shared-live peers) as an `agents` watch delta.
                     tauri::async_runtime::spawn(web::automation_api::forward_changes(
                         service.subscribe(),
+                        Arc::clone(&ws_relay),
+                    ));
+                    tauri::async_runtime::spawn(crew::routine_watch::forward_changes(
+                        service.subscribe(),
+                        Arc::downgrade(&service),
                         Arc::clone(&ws_relay),
                     ));
                     automation::service::install(service);
@@ -2345,6 +2370,8 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::telemetry_get,
+            commands::telemetry_set,
             commands::troupe_mcp_get_status,
             commands::troupe_mcp_update_settings,
             commands::troupe_mcp_forget_client,

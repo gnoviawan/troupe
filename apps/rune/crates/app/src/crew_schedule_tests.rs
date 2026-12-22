@@ -36,6 +36,11 @@ fn says(rt: &rune::Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
 }
 
+/// A filter tab whose accessible name, count included, is `name`.
+fn tab_reads(rt: &rune::Runtime<State>, name: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.role == "tab" && e.label.as_deref() == Some(name))
+}
+
 fn asked_member(s: &State) -> Option<&str> {
     s.schedule_ask_member().map(|m| m.id.as_str())
 }
@@ -256,7 +261,7 @@ fn a_segment_shows_its_rows_and_a_member_theirs() {
     let mut s = State::default();
     crew::activity_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Needs you 1") && says(&rt, "Failed 2"));
+    assert!(tab_reads(&rt, "Needs you 1") && tab_reads(&rt, "Failed 2"));
     tap(&mut rt, "crew-activity-filter/2");
     assert!(present(&rt, "crew-activity-auto-leo") && !present(&rt, "crew-activity-ask-raka"));
     assert!(says(&rt, "Under your rule Replies to customers"));
@@ -350,7 +355,7 @@ fn a_cut_list_of_runs_says_so_and_claims_nothing_it_cannot_know() {
     let rt = runtime_with(page(crew::activity_failed_scene, 100, "succeeded"), DESKTOP);
     assert!(says(&rt, cut) && says(&rt, "Nothing failed in the latest routine runs."));
     let rt = runtime_with(page(crew::activity_failed_scene, 100, "failed"), DESKTOP);
-    assert!(says(&rt, "Failed 100+"));
+    assert!(tab_reads(&rt, "Failed 100+") && says(&rt, "100+"));
     let rt = runtime_with(page(crew::activity_failed_scene, 99, "succeeded"), DESKTOP);
     assert!(!says(&rt, cut) && says(&rt, "Nothing failed in the last 7 days."));
 }

@@ -453,6 +453,7 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "devices.approve"
         | "devices.reject"
         | "devices.set_access"
+        | "device_set_can_approve"
         | "devices.restore"
         | "devices.forget"
         // A view-only device asks for itself; the handler checks it is an
@@ -497,6 +498,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_requests"
         | "crew_rules"
         | "crew_always_asks"
+        | "crew_routines"
+        | "crew_routine_runs"
         | "crew_list"
         | "crew_member_memory"
         | "store_read"

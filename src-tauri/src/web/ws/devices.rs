@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approval_code_hash, approve_device, emit_device_access_changed, ensure_manager, forget_device, list_devices, reject_device,
-    request_device_changes, restore_device, revoke_device, set_device_access_and_wake, ManagementError, RejectOutcome,
+    approval_code_hash, approve_device_by, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device, list_devices, reject_device,
+    request_device_changes, restore_device, revoke_device, set_device_access_and_wake, set_device_can_approve,
+    ManagementError, RejectOutcome,
 };
 use crate::web::auth::principal::RemoteAuth;
 use crate::web::auth::registry::Access;
@@ -11,7 +12,7 @@ use troupe_protocol::ws::{
     DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent, DevicesApprovePayload, DevicesListPayload,
     DevicesListReply, DevicesRejectPayload, DevicesRejectReply, DevicesRevokePayload, DevicesRevokeReply,
     DevicesForgetPayload, DevicesForgetReply, DevicesRequestChangesPayload, DevicesRequestChangesReply,
-    DevicesRestorePayload, DevicesSetAccessPayload,
+    DevicesRestorePayload, DevicesSetAccessPayload, DeviceSetCanApprovePayload,
 };
 
 fn refusal(id: String, error: ManagementError) -> WsReply {
@@ -135,12 +136,14 @@ pub(super) async fn handle_devices_approve(id: String, payload: &Value, env: &Ha
         Ok(value) => value,
         Err(reply) => return *reply,
     };
+    let by = super::dispatch::approving_principal(env);
     let payload: DevicesApprovePayload = match parse_payload(&id, payload, "devices.approve") {
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
-    match approve_device(
+    match approve_device_by(
         &auth,
+        by.as_ref(),
         &payload.device_id,
         &payload.approval_code,
         wire_access(payload.access),
@@ -251,7 +254,49 @@ pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: 
     };
     let self_change = principal.device_id() == payload.device_id;
     let except = self_change.then(|| env.connection_id.to_string());
-    match set_device_access_and_wake(&auth, &payload.device_id, wire_access(payload.access), except.as_deref()) {
+    let by = super::dispatch::approving_principal(env);
+    match set_device_access_and_wake(&auth, by.as_ref(), &payload.device_id, wire_access(payload.access), except.as_deref()) {
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            ok_with_payload(id, &device)
+        }
+        Err(error) => refusal(id, error),
+    }
+}
+
+/// `device_set_can_approve`: change whether an approved device may answer
+/// permission requests. The outer frame is ledgered (`commandId` required);
+/// the handler supplies the live trust-administration authorization. Device
+/// lists already refresh from the access-changed announcement, so the same
+/// secret-free event carries this change too.
+pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+    let (auth, _) = match authorized(&id, env) {
+        Ok(value) => value,
+        Err(reply) => return *reply,
+    };
+    let payload: DeviceSetCanApprovePayload = match parse_payload(&id, payload, "device_set_can_approve") {
+        Ok(payload) => payload,
+        Err(reply) => return *reply,
+    };
+    // The host's own app may turn on any device, its own row included.
+    let by = super::dispatch::approving_principal(env);
+    if payload.can_approve
+        && by.as_ref().is_some_and(|by| by.signed_device().is_some() && by.device_id() == payload.device_id)
+    {
+        return WsReply::err_with_code(
+            id,
+            crate::web::auth::devices::APPROVE_SELF_GRANT_CODE,
+            crate::web::auth::devices::APPROVE_SELF_GRANT_MESSAGE,
+        );
+    }
+    // Nor may a device that cannot approve turn it on for another one, which
+    // could then turn it back on here.
+    if let Some(by) = by.as_ref().filter(|_| payload.can_approve) {
+        if let Err(error) = ensure_can_approve(by, &auth) {
+            return refusal(id, error);
+        }
+    }
+    match set_device_can_approve(&auth, &payload.device_id, payload.can_approve) {
         Ok(device) => {
             emit_device_access_changed(&auth, &device);
             ok_with_payload(id, &device)

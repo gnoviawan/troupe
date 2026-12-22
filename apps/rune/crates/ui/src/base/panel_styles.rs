@@ -64,6 +64,7 @@ pub struct Segmented<'a> {
     items: &'a [&'a str],
     active: usize,
     icons: Option<&'a [&'static Icon]>,
+    counts: Option<&'a [Option<String>]>,
 }
 
 impl<'a> Segmented<'a> {
@@ -73,7 +74,16 @@ impl<'a> Segmented<'a> {
             items,
             active,
             icons: None,
+            counts: None,
         }
+    }
+
+    /// A page's own switch, as Crew's pages draw it: a `muted` strip with no border and 24 px
+    /// segments. `counts[i]`, when there is one, is drawn after item `i`; an empty slice
+    /// draws none.
+    pub fn page(mut self, counts: &'a [Option<String>]) -> Self {
+        self.counts = Some(counts);
+        self
     }
 
     /// Icon segments: segment `i` draws `icons[i]` (14 px) and keeps `items[i]` as its
@@ -94,25 +104,28 @@ impl<'a> Segmented<'a> {
         let c = &t.colors;
         // React's `p-0.5` sits inside a 1 px border, so a segment starts 3 px in from the track's
         // outer edge. A Rune border is drawn inside the padding box and takes no layout space, so
-        // the 1 px border joins the padding here: 3, not 2.
+        // the 1 px border joins the padding here: 3, not 2. A page's track has no border: 2.
+        let page = self.counts.is_some();
+        let (seg_h, seg_px, inset) = if page { (24.0, 10.0, 2.0) } else { (SEGMENT_H, 8.0, TRACK_INSET) };
         let mut track = row()
             .role("tablist")
             .label(self.label)
             .gap(2.0)
-            .padding(3.0)
-            .radius(8.0)
-            .fill(c.card)
-            .border(1.0, c.border);
+            .padding(inset)
+            .radius(8.0);
+        track = if page { track.fill(c.muted) } else { track.fill(c.card).border(1.0, c.border) };
         for (i, item) in self.items.iter().enumerate() {
             let active = i == self.active;
             let name = if capitalize { capitalized(item) } else { (*item).to_owned() };
+            let count = self.counts.and_then(|counts| counts.get(i)).and_then(Option::as_deref);
             let mut seg = row()
                 .key(Self::segment_key(key, i))
                 .role("tab")
-                .label(name.clone())
+                .label(count.map_or_else(|| name.clone(), |n| format!("{name} {n}")))
                 .checked(active)
-                .h(SEGMENT_H)
-                .px(8.0)
+                .h(seg_h)
+                .px(seg_px)
+                .gap(6.0)
                 .center()
                 .radius(6.0)
                 .focusable(true)
@@ -133,6 +146,9 @@ impl<'a> Segmented<'a> {
                 seg = seg.hover_group_pointer().press(c.foreground.alpha(0.06));
             }
             seg = seg.child(label);
+            if let Some(n) = count {
+                seg = seg.child(text(n.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
+            }
             if active {
                 seg = shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
             }
@@ -141,8 +157,8 @@ impl<'a> Segmented<'a> {
             // height presses; the strips stay inside the track, so they never cover what sits
             // above or below it. The width stays the segment's, so neighbours' hit boxes never
             // overlap. (React has no reach here at all; a mouse gets none.)
-            let hit_h = if coarse() { SEGMENT_H + 2.0 * TRACK_INSET } else { 0.0 };
-            seg = reach_press(seg, 0.0, SEGMENT_H, 0.0, hit_h, move |s: &mut S, _: &mut Tx| pick(s, i));
+            let hit_h = if coarse() { seg_h + 2.0 * inset } else { 0.0 };
+            seg = reach_press(seg, 0.0, seg_h, 0.0, hit_h, move |s: &mut S, _: &mut Tx| pick(s, i));
             track = track.child(seg);
         }
         track
