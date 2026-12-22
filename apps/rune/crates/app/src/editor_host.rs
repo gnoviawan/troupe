@@ -607,7 +607,7 @@ pub(crate) fn on_ime(s: &mut State, ime: &rune::Ime, tx: &mut rune::Tx) -> bool 
     if s.browser_ime(ime, tx) {
         return true;
     }
-    s.session.editors.ime(ime)
+    s.session.editors.takes_ime(tx.focused()) && s.session.editors.ime(ime)
 }
 
 /// Milliseconds since the epoch: the clock file times and drafts are compared on.

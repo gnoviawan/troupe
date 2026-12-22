@@ -74,6 +74,8 @@ export interface AppSettings {
   editorAutoSave: boolean
   /** Idle delay in ms before a dirty editor file is auto-saved (GH-539). */
   editorAutoSaveDelayMs: number
+  /** The Markdown document fills its pane instead of the boxed column (off by default). */
+  markdownFullWidth: boolean
   /** `canvas.autosave_ms`: quiet time before the host autosaves a dirty canvas
    * document (spine AD-23). Sent with each canvas open. */
   canvasAutosaveMs: number
@@ -288,6 +290,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   acpTurnTimeoutSecs: null,
   editorAutoSave: false,
   editorAutoSaveDelayMs: 1000,
+  markdownFullWidth: false,
   canvasAutosaveMs: 1500,
   canvasAutosaveMaxMs: 10000,
   canvasLeaseGraceMs: 5000,

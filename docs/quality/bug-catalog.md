@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 67, tested 23, todo 770.
+Progress on rows that aren't skipped: no property 3, partial 69, tested 23, todo 768.
 
 ## Rows
 
@@ -319,7 +319,7 @@ Progress on rows that aren't skipped: no property 3, partial 67, tested 23, todo
 | `6cc15a9c4` | 2026-11-15 | #1853 | mcp-catalog | needs review | todo |  |  | fix(mcp-catalog): keep the source card below the search box and the list (#1853) |
 | `7bc8868d6` | 2026-11-15 | #1852 | rename-notice | needs Rune check | todo |  |  | fix(rename-notice): re-measure the notice when the window gets its real size (#1852) |
 | `cf6584222` | 2026-11-13 | #1839 | - | in scope | todo |  |  | fix: satisfy clippy 1.100 needless\_bool on Linux and Windows (#1839) |
-| `62cd10cef` | 2026-11-13 | #1830 | mcp | in scope | todo |  |  | fix(mcp): resolve dropped duplicate server ids as aliases in automation steps (#1830) |
+| `62cd10cef` | 2026-11-13 | #1830 | mcp | in scope | partial | An automation's server_id resolves to the enabled entry with that id, else to nothing when a stored item has it as its trimmed id (enabled, disabled or malformed), else to the enabled entry the alias map (bare or in the envelope) maps it to; attaching aliases changes nothing else and gives each entry exactly its aliases; an agent scope lists each named server once in order, over random stored lists and alias maps with padded, duplicate, disabled, malformed and wrongly shaped values (tested in a harness of the production code and in CI). The import that records the aliases (web/mcp_registry.rs), its size bound, and the store and engine wiring: example tests only | `a_server_id_resolves_by_id_then_by_alias`, `an_id_wins_over_a_colliding_alias`, `an_agent_scope_lists_each_named_server_once_in_order` in `src-tauri/src/automation/mcp/alias_props_tests.rs` | fix(mcp): resolve dropped duplicate server ids as aliases in automation steps (#1830) |
 | `b979cf3d8` | 2026-11-12 | #1837 | automation | in scope | todo |  |  | fix(automation): send literal MCP tool arguments in their declared JSON type (#1837) |
 | `275fc4de3` | 2026-11-12 | #1827 | acp | in scope | todo |  |  | fix(acp): keep raw error data out of prompt, load and resume replies (#1827) |
 | `62df29b62` | 2026-11-12 | #1826 | acp | in scope | todo |  |  | fix(acp): cancel a session URL elicitation the host would not open remotely (#1826) |
@@ -369,7 +369,7 @@ Progress on rows that aren't skipped: no property 3, partial 67, tested 23, todo
 | `bd4ac9444` | 2026-11-04 | #1692 | acp | in scope | todo |  |  | fix(acp): answer a reopen of a session the agent already holds without the agent (#1692) |
 | `1727c4e9d` | 2026-11-04 | #1687 | automation | in scope | todo |  |  | fix(automation): smooth suggestion and change-event rough edges (#1687) |
 | `58066b02e` | 2026-11-04 | #1689 | acp | in scope | todo |  |  | fix(acp): keep the live agent session when a chat reopens on its own agent (#1689) |
-| `98baa325d` | 2026-11-03 | #1665 | acp | in scope | todo |  |  | fix(acp): drop cached commands and controls when salvage rewrites a session log (#1665) |
+| `98baa325d` | 2026-11-03 | #1665 | acp | in scope | partial | SessionCache follows its documented rules over random sequences of register, unregister, appends from the registered or a stale writer, lookups, scans started and finished in any order, and forgets across two sessions: a seed lands only when no forget of its session ran since its ticket and its catalog entry is still registered, and never replaces an entry; an append lands only from the registered writer, and a stale one forgets the session; register, unregister and forget drop the entry (tested in a harness of the production code and in CI). The read path's scan retries and locked rescan, and salvage and delete calling forget: example tests only | `the_cache_follows_the_documented_rules` in `src-tauri/src/acp/session_persistence/session_cache_props_tests.rs` | fix(acp): drop cached commands and controls when salvage rewrites a session log (#1665) |
 | `e18ee86bb` | 2026-11-03 | #1684 | canvas | in scope | todo |  |  | fix(canvas): allow the canvas iframe through the release navigation guard (#1684) |
 | `1fb8d6c7a` | 2026-11-03 | #1679 | chat | needs Rune check | todo |  |  | fix(chat): restore effort, Fast and other model options together with the model (#1679) |
 | `9422c48a1` | 2026-11-03 | #1667 | chat | needs Rune check | todo |  |  | fix(chat): keep the agent icon on chat rows after the agent goes idle (#1667) |

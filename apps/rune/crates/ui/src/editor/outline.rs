@@ -68,38 +68,50 @@ pub(super) fn toggle<S: 'static>(
     phone: bool,
     open: bool,
 ) -> El {
+    let p = path.to_owned();
+    tool_toggle(t, &theme::icons::PANEL_RIGHT, "Outline", phone, open)
+        .key(format!("editor-outline-toggle-{path}"))
+        .help(if open { "Hide outline" } else { "Show outline" })
+        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
+}
+
+/// The toolbar's full-width toggle. It stays in the bar, dimmed, over the source view, so the
+/// Preview / Source switch beside it does not move under the pointer.
+pub(super) fn width_toggle<S: 'static>(
+    t: &'static Tokens,
+    path: &str,
+    full: bool,
+    preview: bool,
+    set: fn(&mut S, bool),
+) -> El {
+    let button = tool_toggle(t, &theme::icons::FULL_WIDTH, "Full width", false, full)
+        .key(format!("editor-full-width-{path}"))
+        .help(if full { "Use a boxed column" } else { "Use the full width" });
+    if preview {
+        button.on_press(move |s: &mut S| set(s, !full))
+    } else {
+        button.disabled(true).focusable(false).opacity(0.5)
+    }
+}
+
+/// An icon toggle at the end of the toolbar.
+fn tool_toggle(t: &'static Tokens, glyph: &'static rune::Icon, label: &'static str, phone: bool, on: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 28.0 };
-    let glyph = if phone { 16.0 } else { 14.0 };
-    let p = path.to_owned();
+    let size = if phone { 16.0 } else { 14.0 };
     row()
-        .key(format!("editor-outline-toggle-{path}"))
         .role("button")
-        .label("Outline")
-        .checked(open)
+        .label(label)
+        .checked(on)
         .w(side)
         .h(side)
         .center()
         .radius(8.0)
-        .fill(if open {
-            c.row_hover
-        } else {
-            Color::TRANSPARENT
-        })
+        .fill(if on { c.row_hover } else { Color::TRANSPARENT })
         .hover(c.secondary)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
-        .help(if open { "Hide outline" } else { "Show outline" })
-        .on_press(move |s: &mut S| lens(s).toggle_toc(&p))
-        .child(
-            icon(&theme::icons::PANEL_RIGHT, glyph)
-                .color(if open {
-                    c.foreground
-                } else {
-                    c.muted_foreground
-                })
-                .a11y_hidden(),
-        )
+        .child(icon(glyph, size).color(if on { c.foreground } else { c.muted_foreground }).a11y_hidden())
 }
 
 /// `OutlineDepthMenu`'s trigger: the depth label and a chevron; it opens the menu

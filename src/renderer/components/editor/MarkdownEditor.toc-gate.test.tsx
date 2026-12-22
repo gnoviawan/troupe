@@ -112,6 +112,8 @@ describe('MarkdownEditor mobile TOC gate', () => {
     // The outline folds into the narrow tick strip instead of the side panel.
     expect(container.querySelector('[data-toc-panel="strip"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="blocknote-view"]')).not.toBeNull()
+    // The phone has no width toggle, so the document leaves its boxed column on its own.
+    expect(container.querySelector('.markdown-editor[data-full-width]')).not.toBeNull()
   })
 
   it('desktop keeps rendering the TOC panel when hydrated + visible (gate is mobile-only)', () => {

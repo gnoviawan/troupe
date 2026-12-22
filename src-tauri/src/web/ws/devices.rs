@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approval_code_hash, approve_device_by, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device, list_devices, reject_device,
+    approval_code_hash, approve_device_by, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device_by, list_devices, reject_device,
     request_device_changes, restore_device, revoke_device, set_device_access_and_wake, set_device_can_approve,
     ManagementError, RejectOutcome,
 };
@@ -209,7 +209,8 @@ pub(super) async fn handle_devices_restore(id: String, payload: &Value, env: &Ha
 }
 
 /// `devices.forget`: delete a removed or rejected device's record. A removed
-/// device has no live sockets left to close.
+/// device has no live sockets left to close. One whose approving is off can
+/// only be deleted by a caller that may approve.
 pub(super) async fn handle_devices_forget(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
@@ -219,7 +220,8 @@ pub(super) async fn handle_devices_forget(id: String, payload: &Value, env: &Han
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
-    if let Err(error) = forget_device(&auth, &payload.device_id) {
+    let by = super::dispatch::approving_principal(env);
+    if let Err(error) = forget_device_by(&auth, by.as_ref(), &payload.device_id) {
         return refusal(id, error);
     }
     auth.emit_device_management_event(
