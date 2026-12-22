@@ -11,6 +11,7 @@ use theme::icons as i;
 
 use crate::base::{IconActionButton, IconActionSize};
 use crate::base::diff_stat_counts::tabular;
+use crate::pointer;
 use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
 
@@ -79,6 +80,15 @@ pub fn key_target(key: &KeyEvent, at: usize, count: usize) -> Option<usize> {
     }
 }
 
+/// Between a row's actions with a mouse.
+const ACTION_GAP: f32 = 2.0;
+
+/// How far an action's hit box reaches past its 24-point slot. Actions stand that much further
+/// apart, as in `icon_action_group`, so that no box covers another.
+fn finger_reach() -> f32 {
+    if pointer::coarse() { (pointer::TOUCH_TARGET - 24.0) / 2.0 } else { 0.0 }
+}
+
 /// An icon action of a queue row: `IconActionButton` at its 24 px `sm` slot.
 fn queue_icon<S: 'static>(t: &Tokens, key: String, glyph: &'static rune::Icon, label: String, hint: &str, act: QueueAct, on: &OnQueue<S>) -> El {
     let on = on.clone();
@@ -141,7 +151,7 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
             .help(steer_hint(joins))
             .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx))
     });
-    let mut actions = row().gap(2.0).items_center().children(steer);
+    let mut actions = row().gap(ACTION_GAP + 2.0 * finger_reach()).items_center().children(steer);
     if item.editable {
         actions = actions.child(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on));
     }
@@ -200,6 +210,7 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
         .w_full()
         .h(head)
         .pr(4.0)
+        .gap(finger_reach())
         .items_center()
         .child(
             row()

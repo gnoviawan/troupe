@@ -7,7 +7,9 @@ use std::rc::Rc;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use model::settings::accounts::{UsageTone, usage_tone};
 
+use super::foot_fit::text_width;
 use crate::overlay::{Placement, Popover};
 use crate::{Button, ButtonSize, ButtonVariant};
 use crate::base::diff_stat_counts::tabular;
@@ -98,6 +100,7 @@ pub(super) fn chip(t: &Tokens, key: String, label: String, open: bool) -> El {
         .role("button")
         .label(label)
         .focusable(true)
+        .press_on_return()
         .h(h)
         .my(my)
         .px(6.0)
@@ -116,14 +119,25 @@ pub(super) fn chevron(ink: rune::Color) -> El {
     icon(&i::CHEVRON_DOWN, 14.0).color(ink).a11y_hidden()
 }
 
+/// The words of the mode chip, and whether the mode asks for nothing.
+pub(super) fn mode_words(view: &ModeView) -> (String, bool) {
+    let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
+    (chip_label(&view.current, name), mode_kind(&view.current).0 == Risk::Danger)
+}
+
+/// How wide the pill of a mode that asks for nothing draws.
+pub(super) fn warning_width(view: &ModeView) -> f32 {
+    56.0 + text_width(&mode_words(view).0, TEXT_XS)
+}
+
 /// The current mode's glyph and label with its menu. A mode that asks for nothing is a warning
-/// pill.
-pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
+/// pill, which always says its name; another is its glyph alone where the row has no room (not
+/// `named`).
+pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, named: bool, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
-    let (risk, glyph) = mode_kind(&view.current);
-    let words = chip_label(&view.current, name);
-    let danger = risk == Risk::Danger;
+    let (_, glyph) = mode_kind(&view.current);
+    let (words, danger) = mode_words(view);
     let toggle = on.clone();
     let open = view.open;
     let ink = if danger {
@@ -135,11 +149,16 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, pla
     };
     let mut chip = chip(t, format!("{key}-mode"), words.clone(), open)
         .child(icon(glyph, 14.0).color(ink))
-        .child(text(words).font(TEXT_XS).color(ink).single_line())
+        .children(named.then(|| text(words.clone()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0)))
         .child(chevron(ink))
+        .shrink()
+        .min_w(0.0)
         .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
+    if !named {
+        chip = chip.help(format!("Mode: {words}"));
+    }
     if danger {
-        chip = chip.radius(6.0).mx(2.0).fill(c.warning.alpha(0.12)).help(name.to_owned());
+        chip = chip.radius(6.0).mx(2.0).fill(c.warning.alpha(0.1)).help(name.to_owned());
         if !pointer::coarse() {
             chip = chip.h(24.0);
         }
@@ -188,13 +207,24 @@ impl UsageView {
     }
 }
 
+/// How wide [`context_ring`] draws.
+pub(super) fn ring_width(usage: &UsageView) -> f32 {
+    let percent = usage.percent().round();
+    if usage_tone(percent) == UsageTone::Normal { 26.0 } else { 36.0 + text_width(&format!("{percent}%"), tabular(TEXT_XS)) }
+}
+
 /// `ContextUsageIndicator`: a 14-point ring (the share used, clockwise from the top) that opens
-/// the context card. Near the limit it turns to warning ink and says the percentage.
+/// the context card. Near the limit it takes its tone and says the percentage.
 pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let percent = usage.percent();
-    let warning = percent.round() >= 80.0;
-    let ink = if warning { c.warning } else { c.muted_foreground };
+    let tone = usage_tone(percent.round());
+    let near = tone != UsageTone::Normal;
+    let ink = match tone {
+        UsageTone::Normal => c.muted_foreground,
+        UsageTone::Warning => c.warning,
+        UsageTone::Critical => c.destructive,
+    };
     let circumference = std::f32::consts::PI * 14.0;
     let filled = (percent as f32 / 100.0 * circumference).clamp(0.01, circumference - 0.01);
     let ring = el()
@@ -211,12 +241,17 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         );
     let size = usage.size.max(0.0);
     let used = usage.used.max(0.0).min(size);
-    let label = format!("Context {}%, {} of {} tokens{}", percent.round(), token_count(used), token_count(size), if warning { ", nearing the limit" } else { "" });
+    let limit = match tone {
+        UsageTone::Normal => "",
+        UsageTone::Warning => ", nearing the limit",
+        UsageTone::Critical => ", at the limit",
+    };
+    let label = format!("Context {}%, {} of {} tokens{limit}", percent.round(), token_count(used), token_count(size));
     let (toggle, open) = (on.clone(), usage.open);
     let button = chip(t, format!("{key}-context"), label, open)
-        .px(if warning { 8.0 } else { 6.0 })
+        .px(if near { 8.0 } else { 6.0 })
         .child(ring)
-        .children(warning.then(|| text(format!("{}%", percent.round())).font(tabular(TEXT_XS)).color(ink)))
+        .children(near.then(|| text(format!("{}%", percent.round())).font(tabular(TEXT_XS)).color(ink)))
         .on_press(move |s: &mut S| toggle(s, ControlAct::Usage(!open)));
     let setup = usage.baseline.max(0.0).min(used);
     let conversation = used - setup;
@@ -228,7 +263,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .radius(3.0)
         .fill(c.muted)
         .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.muted_foreground))
-        .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if warning { c.warning } else { c.foreground }));
+        .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if near { ink } else { c.foreground }));
     let line = |dot: rune::Color, name: &str, n: f64| {
         row()
             .w_full()
@@ -250,7 +285,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .w_full()
                 .items_center()
                 .child(text("Context window").font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
-                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), if warning { c.warning } else { c.muted_foreground })),
+                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), ink)),
         )
         .child(bar)
         .child(
@@ -258,7 +293,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .w_full()
                 .gap(4.0)
                 .child(line(c.muted_foreground, "Setup", setup))
-                .child(line(if warning { c.warning } else { c.foreground }, "Conversation", conversation)),
+                .child(line(if near { ink } else { c.foreground }, "Conversation", conversation)),
         );
     let card = match usage.compact {
         Some(compact) => {
@@ -301,8 +336,12 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
         .child(rolling(
             format!("{key}-context-left"),
-            if warning { format!("Nearing the limit · {left} left") } else { format!("{left} left") },
-            if warning { c.warning } else { c.muted_foreground },
+            match tone {
+                UsageTone::Normal => format!("{left} left"),
+                UsageTone::Warning => format!("Nearing the limit · {left} left"),
+                UsageTone::Critical => format!("At the limit · {left} left"),
+            },
+            ink,
         ));
     if usage.compact.is_some_and(|k| k.phase == model::compact::CompactPhase::Failed) {
         foot = foot.child(

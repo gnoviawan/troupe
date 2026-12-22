@@ -12,6 +12,7 @@ use super::panel::{PANEL_WIDTH, selector_panel};
 use super::rows::agent_glyph_or_bot;
 use crate::composer::account_chip::ChipDot;
 use crate::composer::controls::{chevron, chip};
+use crate::composer::foot_fit::{Name, text_width};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::Spinner;
 use crate::base::diff_stat_counts::tabular;
@@ -19,13 +20,37 @@ use crate::base::{IconActionButton, IconActionSize};
 use crate::overlay::{PANELS, Placement, Popover};
 use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 
+/// How wide the desktop chip grows before the model's name is cut.
+const CHIP_MAX_W: f32 = 240.0;
+
+/// What of the chip's words shows: the model's name, and the effort after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChipRoom {
+    pub name: bool,
+    pub effort: bool,
+}
+
+impl ChipRoom {
+    pub const ALL: ChipRoom = ChipRoom { name: true, effort: true };
+}
+
+/// The chip's name for the row it sits in, and the effort's width.
+pub(in crate::composer) fn chip_size(spec: &SelectorSpec<'_>) -> (Name, f32) {
+    let font = if spec.phone_sheet { TEXT_TOUCH } else { TEXT_XS };
+    let effort = spec.effort_name.as_ref().filter(|_| !spec.armed).map_or(0.0, |e| text_width(e, font) + 6.0);
+    let dot = if spec.account.as_ref().is_some_and(|a| a.dot != ChipDot::Ok) { 14.0 } else { 0.0 };
+    // An armed switch has a cancel button beside it in the chevron's place.
+    let armed = if spec.armed { 6.0 } else { 0.0 };
+    let most = if spec.phone_sheet { f32::INFINITY } else { CHIP_MAX_W - 52.0 - effort - dot };
+    (Name::chip(&spec.pill_label, font, most, dot + armed), effort)
+}
+
 /// The composer's agent and model chip with its panel (on the phone it opens the sheet), and the
-/// cancel button when a mid-chat switch is armed. A `narrow` composer has no
-/// room for the effort.
+/// cancel button when a mid-chat switch is armed. `room` says what of its words fits.
 pub fn selector_chip<S: 'static>(
     t: &'static Tokens,
     spec: &SelectorSpec<'_>,
-    narrow: bool,
+    room: ChipRoom,
     hooks: &SelectorHooks<S>,
     on_close: impl Fn(&mut S) + Clone + 'static,
 ) -> El {
@@ -41,12 +66,18 @@ pub fn selector_chip<S: 'static>(
         _ => spec.pill_aria.clone(),
     };
     let account_dot = spec.account.as_ref().and_then(|a| chip_dot(t, a));
+    let words = match &spec.effort_name {
+        Some(effort) if !spec.armed => format!("{} {effort}", spec.pill_label),
+        _ => spec.pill_label.clone(),
+    };
     let trigger = if spec.phone_sheet {
         let on = hooks.act.clone();
         let mut pill = row()
             .key(format!("{}-agent", spec.key))
             .role("button")
             .label(label)
+            .focusable(!spec.disabled)
+            .press_on_return()
             .h(44.0)
             .my(-4.0)
             .pl(4.0)
@@ -54,20 +85,15 @@ pub fn selector_chip<S: 'static>(
             .gap(6.0)
             .items_center()
             .min_w(0.0)
+            .shrink()
             .radius(8.0)
             .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
-            .child(
-                // The phone text floor: `text-sm` reads 15/24 on a touch phone.
-                text(spec.pill_label.clone())
-                    .font(TEXT_TOUCH)
-                    .color(c.foreground)
-                    .single_line()
-                    .truncate()
-                    .min_w(0.0),
-            );
+            // The phone text floor: `text-sm` reads 15/24 on a touch phone.
+            .children(room.name.then(|| text(spec.pill_label.clone()).font(TEXT_TOUCH).color(c.foreground).single_line().truncate().min_w(0.0)));
         if !spec.armed
+            && room.effort
             && let Some(effort) = &spec.effort_name
         {
             pill = pill.child(
@@ -92,19 +118,13 @@ pub fn selector_chip<S: 'static>(
         let next_open = !spec.open;
         let mut pill = chip(t, format!("{}-agent", spec.key), label, spec.open)
             .min_w(0.0)
-            .max_w(240.0)
+            .shrink()
+            .max_w(CHIP_MAX_W)
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
-            .child(
-                text(spec.pill_label.clone())
-                    .font(TEXT_XS)
-                    .color(c.foreground)
-                    .single_line()
-                    .truncate()
-                    .min_w(0.0),
-            );
+            .children(room.name.then(|| text(spec.pill_label.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0)));
         if !spec.armed
-            && !narrow
+            && room.effort
             && let Some(effort) = &spec.effort_name
         {
             pill = pill.child(
@@ -143,6 +163,7 @@ pub fn selector_chip<S: 'static>(
         mounted.into_iter().fold(trigger, |trigger, e| trigger.portal(PANELS, e))
     };
 
+    let trigger = if room.name { trigger } else { trigger.help(words) };
     if !spec.armed {
         return trigger;
     }
@@ -152,7 +173,7 @@ pub fn selector_chip<S: 'static>(
         .build(t)
         .key(format!("{}-agent-switch-cancel", spec.key))
         .on_press(move |s: &mut S, tx: &mut Tx| on_cancel(s, SelectorAct::CancelSwitch, tx));
-    row().gap(2.0).items_center().min_w(0.0).child(trigger).child(cancel)
+    row().gap(2.0).items_center().min_w(0.0).child(trigger.shrink().min_w(0.0)).child(cancel)
 }
 
 /// Above the composer while a switch waits for the next send: which agent gets that message,

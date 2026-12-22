@@ -45,9 +45,11 @@ pub const STATES: &[(&str, f32)] = &[
     ("launcher, repository", 680.0),
     ("launcher, quick", 680.0),
     ("launcher, starting", 680.0),
+    ("launcher, crowded", 480.0),
     ("launcher, narrow", 368.0),
     ("phone launcher", 361.0),
     ("phone draft", 361.0),
+    ("phone attachments", 361.0),
     ("phone suggestion", 361.0),
     ("phone resuming", 361.0),
     ("phone resuming draft", 361.0),
@@ -139,7 +141,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
     let narrow = name.ends_with("narrow");
     let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let attachments = match name {
-        "attachments" => vec![
+        "attachments" | "phone attachments" => vec![
             Attachment::Image { id: "a".into(), name: "screen.png".into(), mime_type: "image/png".into(), base64: String::new() },
             Attachment::FileEmbed { id: "b".into(), name: "handoff.md".into(), mime_type: "text/markdown".into(), text: String::new(), size: 14 * 1024 },
         ],

@@ -9,6 +9,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::controls::{chevron, chip};
+use super::foot_fit::text_width;
 use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::{TEXT_XS, sans};
@@ -157,6 +158,11 @@ pub fn server_logo(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> O
         return None;
     }
     Some(server_mark(t, name, icon, size))
+}
+
+/// How wide [`button`] draws.
+pub(super) fn button_width(model: &Connectors) -> f32 {
+    52.0 + text_width(&model.on_count().to_string(), tabular(TEXT_XS))
 }
 
 pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: &OnConnectors<S>, layer: &mut Vec<El>) -> El {

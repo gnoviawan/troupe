@@ -50,10 +50,14 @@ fn tile(t: &Tokens, spec: &Spec, n: usize, a: &Attachment) -> El {
         .help(a.name().to_owned())
 }
 
+fn touch(spec: &Spec) -> bool {
+    spec.place == Place::Phone || pointer::coarse()
+}
+
 /// The remove button: `visual` (`side` points) in the box a finger needs on a coarse pointer.
 fn remove<S: 'static>(spec: &Spec, hooks: &Hooks<S>, n: usize, a: &Attachment, visual: El, side: f32) -> El {
     let act = hooks.attachment.clone();
-    let reach = if spec.place == Place::Phone || pointer::coarse() { TOUCH_TARGET } else { side };
+    let reach = if touch(spec) { TOUCH_TARGET } else { side };
     pointer::hit_area(visual, side, side, reach, reach)
         .key("remove")
         .role("button")
@@ -90,8 +94,12 @@ fn image_tile<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, n: 
             .build(t, layer)
     };
     let x = row().size(18.0, 18.0).center().radius(PILL).fill(c.background).child(icon(&i::X, 11.0).color(c.foreground));
-    let corner = row().size(18.0, 18.0).pin(None, Some(4.0), Some(4.0), None).child(remove(spec, hooks, n, a, x, 18.0));
-    tile(t, spec, n, a).w(TILE).child(image).child(corner)
+    let remove = remove(spec, hooks, n, a, x, 18.0);
+    if touch(spec) {
+        // A finger opens the picture or removes it: the button stands beside the picture.
+        return tile(t, spec, n, a).items_center().child(image).child(row().w(TOUCH_TARGET).center().child(remove));
+    }
+    tile(t, spec, n, a).w(TILE).child(image).child(row().size(18.0, 18.0).pin(None, Some(4.0), Some(4.0), None).child(remove))
 }
 
 fn file_tile<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, n: usize, a: &Attachment) -> El {

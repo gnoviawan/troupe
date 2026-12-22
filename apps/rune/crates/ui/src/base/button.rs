@@ -241,6 +241,7 @@ pub struct Button {
     ink: Option<Color>,
     rest_ink: Option<Color>,
     side: Option<f32>,
+    reach: Option<f32>,
     glyph: Option<f32>,
     trailing: Option<El>,
     round: bool,
@@ -265,6 +266,7 @@ impl Button {
             ink: None,
             rest_ink: None,
             side: None,
+            reach: None,
             glyph: None,
             trailing: None,
             round: false,
@@ -349,6 +351,12 @@ impl Button {
         self.side = Some(side);
         self
     }
+    /// How far a finger reaches a square icon size, past its drawing and without moving its
+    /// neighbours; `icon-xs` has a reach of its own.
+    pub fn reach(mut self, side: f32) -> Self {
+        self.reach = Some(side);
+        self
+    }
     /// A quieter ink at rest that still lights to the variant's hover ink (or `foreground`) under
     /// the pointer: `text-muted-foreground hover:text-foreground`. [`Self::ink`] instead fixes the
     /// ink in every state.
@@ -429,7 +437,7 @@ impl Button {
         // through [`Self::side`], never after `build`.
         let slop = match self.size {
             ButtonSize::IconXs => Some((((if coarse() { TOUCH_TARGET } else { ICON_XS_HIT }) - h) / 2.0).max(0.0)),
-            _ => None,
+            _ => self.reach.filter(|_| px.is_none()).map(|reach| (reach - h) / 2.0).filter(|&d| d > 0.0),
         };
         let wrapped = slop.is_some();
         let v = if self.wrap { row().min_h(h).max_w_full().py((h - font.line_height) / 2.0) } else { row().h(h) };
@@ -558,7 +566,7 @@ impl Button {
         }
         // The interactive element: the drawing itself, or the hit box around it with its focus
         // ring drawn back at the drawing's edge.
-        // Only `icon-xs`, a square, is wrapped, so the drawing is `h`×`h`.
+        // Only a square is wrapped, so the drawing is `h`×`h`.
         let mut e = match slop {
             Some(d) => hit_area(v, h, h, h + 2.0 * d, h + 2.0 * d).focus_ring(2.0, -d, t.colors.focus_ring).focus_ring_radius(radius + 2.0),
             // `focus-visible:ring-2 ring-focus-ring`: one 2 px ring, no offset (FOCUS_RING_CLASS).

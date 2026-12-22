@@ -27,7 +27,8 @@ use rune::{TextEdit, Tx};
 use super::account_chip::{AccountAct, AccountChipView};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 
-pub use chip::{handoff_line, selector_chip};
+pub(super) use chip::chip_size;
+pub use chip::{ChipRoom, handoff_line, selector_chip};
 pub use flyout::flyout_focus_keys;
 pub use panel::selector_panel;
 pub use rows::tab_icon_data;
