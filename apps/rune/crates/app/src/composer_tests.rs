@@ -336,6 +336,9 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         true
     });
     rt.frame(0.05);
+    // The chip glides to its new place as its label grows.
+    rt.settle_all();
+    rt.frame(0.1);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-agent");
     assert!(
         crate::tests::present(&rt, "composer-launcher-p-a-tab-cfg-b"),
