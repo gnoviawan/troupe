@@ -19,7 +19,7 @@ pub const BATCH_MAX: usize = 50;
 /// Under the ingest Worker's 256 KB body cap, with room for the envelope.
 pub const BATCH_MAX_BYTES: usize = 192 * 1024;
 pub const PER_NAME_PER_MINUTE: u32 = 30;
-pub const PER_RUN: u32 = 1_000;
+pub const PER_NAME_PER_RUN: u32 = 1_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Queued {
@@ -181,28 +181,34 @@ impl Transport {
 
 #[derive(Debug, Default)]
 pub struct Limiter {
-    per_name: HashMap<&'static str, (u64, u32)>,
-    total: u32,
+    per_name: HashMap<&'static str, Admitted>,
+}
+
+#[derive(Debug, Default)]
+struct Admitted {
+    minute: u64,
+    in_minute: u32,
+    in_run: u32,
 }
 
 impl Limiter {
+    /// Counts each name on its own, so an event that is sent often cannot use
+    /// up the room of error reports.
     pub fn admit(&mut self, spec: &EventSpec, now_secs: u64) -> bool {
         if spec.milestone {
             return true;
         }
-        if self.total >= PER_RUN {
-            return false;
-        }
         let minute = now_secs / 60;
-        let slot = self.per_name.entry(spec.name).or_insert((minute, 0));
-        if slot.0 != minute {
-            *slot = (minute, 0);
+        let admitted = self.per_name.entry(spec.name).or_default();
+        if admitted.minute != minute {
+            admitted.minute = minute;
+            admitted.in_minute = 0;
         }
-        if slot.1 >= PER_NAME_PER_MINUTE {
+        if admitted.in_minute >= PER_NAME_PER_MINUTE || admitted.in_run >= PER_NAME_PER_RUN {
             return false;
         }
-        slot.1 += 1;
-        self.total += 1;
+        admitted.in_minute += 1;
+        admitted.in_run += 1;
         true
     }
 }

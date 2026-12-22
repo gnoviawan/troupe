@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use super::client::ClientKind;
 use super::debug_image::DebugImage;
 use super::exception::{ExceptionReport, FrontendError, FrontendFrame, MAX_FRAMES, MAX_LIST_BYTES};
 
@@ -130,6 +131,7 @@ fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
         message:
             "Cannot read properties of undefined (reading 'x') at https://my.host.internal/api",
         frames: &frames,
+        ..FrontendError::default()
     })
     .unwrap();
 
@@ -174,6 +176,7 @@ fn an_error_boundary_report_is_handled_and_may_have_no_frames() {
         error_type: None,
         message: "render failed",
         frames: &[],
+        ..FrontendError::default()
     })
     .unwrap();
 
@@ -217,6 +220,7 @@ fn uncaught(message: &str) -> ExceptionReport {
         error_type: None,
         message,
         frames: &[],
+        ..FrontendError::default()
     })
     .unwrap()
 }
@@ -233,6 +237,7 @@ fn an_ordinary_error_log_line_is_no_exception() {
             error_type: None,
             message: "paste move failed for plan.docx",
             frames: &[],
+            ..FrontendError::default()
         });
         assert!(report.is_none(), "{source:?}");
     }
@@ -297,6 +302,7 @@ fn a_report_of_wide_frames_sheds_outer_frames_to_fit_the_worker_cap() {
         error_type: Some(wide.as_str()),
         message: &"\u{1F600}".repeat(512),
         frames: &frames,
+        ..FrontendError::default()
     })
     .unwrap();
     let list = report.exception_list();
@@ -368,6 +374,7 @@ fn quoted_text_in_a_frame_function_is_masked() {
         error_type: None,
         message: "x",
         frames: &frames,
+        ..FrontendError::default()
     })
     .unwrap();
 
@@ -498,6 +505,7 @@ fn web_frames(filenames: &[&str], source_maps_uploaded: bool) -> serde_json::Val
         error_type: None,
         message: "x",
         frames: &frames,
+        ..FrontendError::default()
     };
     let report = ExceptionReport::frontend(&error, source_maps_uploaded).unwrap();
     assert_eq!(report.debug_images(), None);
@@ -593,5 +601,94 @@ fn a_path_that_is_not_a_built_script_gets_no_chunk_id() {
     for frame in frames.as_array().unwrap() {
         assert_eq!(frame["platform"], "custom", "{frame}");
         assert!(frame.get("chunk_id").is_none(), "{frame}");
+    }
+}
+
+#[test]
+fn a_rune_desktop_panic_reads_its_rust_backtrace() {
+    let backtrace = "\
+   0: std::panicking::rust_panic_with_hook
+             at /rustc/abc/library/std/src/panicking.rs:1:1
+   1: core::panicking::panic_fmt
+   2: troupe_app::chat::open
+             at /home/alice/troupe/apps/rune/crates/app/src/chat.rs:211:9
+   3: rune::app::frame
+             at /home/alice/.cargo/git/checkouts/rune-c9b8/413bddc/crates/rune/src/app.rs:9:1";
+    let report = without_source_maps(&FrontendError {
+        client: Some(ClientKind::RuneDesktop),
+        source: Some("rune.panic"),
+        message: "index out of bounds",
+        location: Some("apps/rune/crates/app/src/chat.rs:211:9"),
+        stack: Some(backtrace),
+        ..FrontendError::default()
+    })
+    .unwrap();
+
+    let exception = &report.exception_list()[0];
+    assert_eq!(exception["type"], "panic");
+    assert_eq!(exception["mechanism"]["handled"], false);
+    let frames: Vec<_> = exception["stacktrace"]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| {
+            (
+                frame["function"].as_str().unwrap(),
+                frame["filename"].as_str().unwrap(),
+                frame["in_app"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        frames,
+        vec![
+            ("rune::app::frame", "413bddc/crates/rune/src/app.rs", false),
+            (
+                "troupe_app::chat::open",
+                "apps/rune/crates/app/src/chat.rs",
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_rune_panic_without_source_frames_starts_at_its_location() {
+    let wasm = [FrontendFrame {
+        function: Some("wasm-function[812]".into()),
+        filename: Some("https://my.host.internal/rune/pkg/troupe_web_bg.wasm".into()),
+        lineno: None,
+        colno: Some(4096.0),
+    }];
+    let location = Some("apps/rune/crates/app/src/chat.rs:211:9");
+    let web = FrontendError {
+        source: Some("rune.panic"),
+        message: "boom",
+        location,
+        frames: &wasm,
+        ..FrontendError::default()
+    };
+    let stripped = FrontendError {
+        source: Some("rune.recovered-panic"),
+        message: "boom",
+        location,
+        stack: Some("   0: <unknown>\n   1: <unknown>"),
+        ..FrontendError::default()
+    };
+
+    for (error, outer, handled) in [
+        (web, "wasm-function[812]", false),
+        (stripped, "<unknown>", true),
+    ] {
+        let report = without_source_maps(&error).unwrap();
+        let exception = &report.exception_list()[0];
+        let frames = exception["stacktrace"]["frames"].as_array().unwrap();
+        let innermost = &frames[frames.len() - 1];
+        assert_eq!(innermost["filename"], "apps/rune/crates/app/src/chat.rs");
+        assert_eq!(innermost["lineno"], 211);
+        assert_eq!(innermost["in_app"], true);
+        assert_eq!(frames[0]["function"], outer);
+        assert_eq!(frames[0]["in_app"], false, "{outer}");
+        assert_eq!(exception["mechanism"]["handled"], handled);
     }
 }

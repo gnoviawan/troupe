@@ -23,6 +23,10 @@
     "sent_when": "Each time an automation runs",
     "tier": "Usage stats"
   },
+  "chat_opened": {
+    "sent_when": "Each time you open a chat, with how long it took to show in steps of 50 ms",
+    "tier": "Usage stats"
+  },
   "chat_started": {
     "sent_when": "Each time you start a chat",
     "tier": "Usage stats"

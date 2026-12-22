@@ -1,5 +1,6 @@
 pub mod agent_usage;
 pub mod catalog;
+pub mod client;
 pub mod crash;
 pub mod debug_image;
 pub mod exception;
@@ -16,6 +17,8 @@ pub mod state;
 mod agent_usage_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod client_tests;
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
@@ -39,6 +42,7 @@ mod state_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -48,9 +52,11 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use agent_usage::{FinishedTurn, UsageLog};
 use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
+use client::Occurrence;
 use heartbeat::{Tally, Tick};
 use once::Once;
 use policy::{DisabledBy, EnvSwitches};
@@ -95,6 +101,8 @@ struct Pending {
     limiter: Limiter,
     ping_queued_for: Option<i64>,
     once_queued: Vec<Once>,
+    /// The [`Occurrence::id`] of every report taken in this run.
+    occurrences: HashSet<Uuid>,
     /// The UTC day this process last saw and when its ping may be queued.
     ping_due: Option<(i64, DateTime<Utc>)>,
 }
@@ -354,6 +362,7 @@ impl Telemetry {
         if milestones_begin {
             state.reached = Some(Reached::at_first_open(had_chats()));
         }
+        let grant_dated = state.date_errors_grant(Utc::now().timestamp_millis());
         let tally = heartbeat::load(&dir);
         let agent_usage = agent_usage::load(&dir);
         let telemetry = Self {
@@ -373,7 +382,7 @@ impl Telemetry {
             wake: Notify::new(),
             withdrawn: Arc::default(),
         };
-        if milestones_begin && writable {
+        if (milestones_begin || grant_dated) && writable {
             telemetry.save_state(&telemetry.state.lock());
         }
         telemetry
@@ -432,12 +441,23 @@ impl Telemetry {
     }
 
     pub fn record(&self, event: TelemetryEvent) -> bool {
+        self.record_occurrence(event, None)
+    }
+
+    fn record_occurrence(&self, event: TelemetryEvent, occurrence: Option<Occurrence>) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
             return false;
         }
-        let queued = Queued::new(event, state.install_id, now);
+        let mut queued = Queued::new(event, state.install_id, now);
+        if let Some(occurrence) = occurrence {
+            if !occurrence.may_be_sent(&state, now) {
+                return false;
+            }
+            queued.uuid = occurrence.id;
+            queued.timestamp = occurrence.at;
+        }
         let once = Once::of(&queued);
         if once.is_some_and(|once| once.sent(&state)) {
             return false;
@@ -450,10 +470,16 @@ impl Telemetry {
         if once.is_some_and(|once| pending.once_queued.contains(&once)) {
             return false;
         }
+        if occurrence.is_some_and(|occurrence| pending.occurrences.contains(&occurrence.id)) {
+            return false;
+        }
         if !pending.limiter.admit(spec, now.timestamp().max(0) as u64) || !sender::sampled(spec) {
             return false;
         }
         pending.once_queued.extend(once);
+        pending
+            .occurrences
+            .extend(occurrence.map(|occurrence| occurrence.id));
         pending.queue.push(queued);
         // Not `>=`: a batch that could not leave waits in the queue, and every
         // event after it would send again at once.
@@ -463,13 +489,6 @@ impl Telemetry {
             self.wake.notify_one();
         }
         true
-    }
-
-    /// Scrubbing is skipped while error reports are off.
-    pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
-        self.allows(Tier::Errors)
-            && exception::ExceptionReport::frontend(error, exception::source_maps_uploaded())
-                .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 
     pub fn count(&self, tick: Tick) {
@@ -500,10 +519,12 @@ impl Telemetry {
         let mut state = self.state.lock();
         let before = state.clone();
         let mut next = state.clone();
-        let stale_grant = next.apply(change, Utc::now().timestamp_millis());
+        let now_ms = Utc::now().timestamp_millis();
+        let stale_grant = next.apply(change, now_ms);
         let reset = change.reset_install_id == Some(true);
         if reset {
             next.reset_install_id();
+            next.date_errors_grant(now_ms);
         }
         state::save(&self.dir, &next)?;
         self.state_dirty.store(false, Ordering::Relaxed);

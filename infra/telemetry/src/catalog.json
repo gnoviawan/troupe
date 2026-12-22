@@ -1,7 +1,8 @@
 {
   "$exception": {
     "$debug_images": "debug_images",
-    "$exception_list": "exception_list"
+    "$exception_list": "exception_list",
+    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"]
   },
   "active_day": {},
   "agent_failed": {
@@ -228,6 +229,10 @@
     "startup_ms": "integer"
   },
   "automation_run": {},
+  "chat_opened": {
+    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+    "latency_ms": "integer"
+  },
   "chat_started": {
     "agent": [
       "amp-acp",

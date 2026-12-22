@@ -115,6 +115,7 @@ describe('frontend log authentication', () => {
     const calls = frontendLogCalls()
     expect(calls).toHaveLength(1)
     expect(calls[0]?.[1]?.headers).toMatchObject({ Authorization: 'Bearer session-1' })
+    expect(JSON.parse(String(calls[0]?.[1]?.body))).toMatchObject({ client: 'react-web' })
   })
 
   it('mints the device session before the first frontend log post on a Connect relay', async () => {

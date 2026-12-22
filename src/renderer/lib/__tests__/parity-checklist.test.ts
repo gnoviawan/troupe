@@ -4376,6 +4376,7 @@ describe('Privacy consent parity (React, Rune)', () => {
     const lib = readFileSync(join(SRC_TAURI, 'lib.rs'), 'utf-8')
     expect(lib).toContain('commands::telemetry_get,')
     expect(lib).toContain('commands::telemetry_set,')
+    expect(lib).toContain('commands::telemetry_chats_opened,')
     expect(readFileSync(join(SRC_TAURI, 'web', 'telemetry_api.rs'), 'utf-8')).toContain(
       '"/api/telemetry"'
     )

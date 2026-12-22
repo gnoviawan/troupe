@@ -7,7 +7,7 @@ description: The telemetry that the Troupe desktop app and troupe-server send, t
 
 Troupe sends a small amount of telemetry so that we can count installs, see which features people use, and fix crashes. This page lists every event. If an event is not in the tables below, Troupe does not send it.
 
-The desktop app and `troupe-server` send telemetry. The browser and phone clients do not send anything themselves. They use the server that they connect to, and that server applies its own settings.
+The desktop app and `troupe-server` send telemetry. The browser and phone clients do not send anything to us themselves. They report errors, and how long a chat takes to open, to the server that they connect to. That server applies its own settings and decides what to send.
 
 ## The three tiers
 
@@ -53,7 +53,9 @@ Until it sends them, Troupe keeps the totals in `telemetry/agent_usage.json` in 
 
 ### Error reports
 
-Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window), agent failures, and failed saves or updates. Error reports carry the install ID too.
+Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window and in the browser), agent failures, and failed saves or updates. Error reports carry the install ID too.
+
+If Troupe Rune closes because of a crash, it shows the crash the next time it starts, and reports it after you close that message. Troupe never reports a crash from before you turned on error reports, or one that is more than 7 days old.
 
 A report contains an error message and a stack trace. Before a report leaves your computer, Troupe replaces your home folder, project paths, email addresses and tokens with placeholders, but a message can still contain text that Troupe does not recognise, such as a name, a key in an unknown format, or part of a file.
 
@@ -65,12 +67,13 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
-| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace) |
+| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |
 | `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
 | `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
 | `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
 | `automation_run` | Usage stats | Each time an automation runs | None |
+| `chat_opened` | Usage stats | Each time you open a chat, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |
 | `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
 | `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
 | `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |

@@ -13,6 +13,7 @@ import {
   scopeSessionIndex
 } from '@/lib/acp-history-persistence'
 import { activeWorktreeOf } from '@/lib/active-worktree'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { leaveQuickChatView, openNoProjectChat } from '@/lib/no-project-chat'
 import { foldEntries, sessionChainIndex, UNTITLED_PATTERN } from '@/lib/session-chain'
 import { chatsMatchAnnouncement } from '@/lib/shell-announcements'
@@ -308,6 +309,7 @@ export function useChatHistoryEntries({
 
   const openEntry = useCallback(
     async (entry: ChatHistorySidebarEntry) => {
+      chatOpenAsked(entry.id)
       try {
         if (entry.discovered && entry.agentId && entry.cwd) {
           // Register the restore synchronously before focusing the tab so its

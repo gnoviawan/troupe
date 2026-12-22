@@ -23,6 +23,9 @@ describe('gen-docs-table', () => {
       '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
     )
     expect(rows).toContain(
+      '| `chat_opened` | Usage stats | Each time you open a chat, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |'
+    )
+    expect(rows).toContain(
       '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
     )
     expect(rows).toContain(
@@ -35,7 +38,7 @@ describe('gen-docs-table', () => {
       '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
     )
     expect(rows).toContain(
-      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace) |'
+      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |'
     )
     expect(rows).toContain(
       '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |'

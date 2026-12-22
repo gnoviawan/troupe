@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { logFrontendError } from '@/lib/log-api'
 import { leaveQuickChatView, noProjectChatKind, showNoProjectChat } from '@/lib/no-project-chat'
 import { projectSwitch } from '@/lib/project-switch/coordinator'
@@ -90,6 +91,7 @@ export function openAgentChatInOwnProject(
       })
       return 'rejected'
     }
+    chatOpenAsked(sessionId)
     leaveSshWorkspaceIfOpen()
     showNoProjectChat(sessionId, noProject, source)
     return 'opened'
@@ -98,6 +100,7 @@ export function openAgentChatInOwnProject(
   const owner = sessionProjectId(acp, sessionId)
   const activeProjectId = useProjectStore.getState().activeProjectId
   if (!owner || owner === activeProjectId) {
+    chatOpenAsked(sessionId)
     leaveSshWorkspaceIfOpen()
     if (placement) openAgentChatAtPlacement(sessionId, placement)
     else useWorkspaceStore.getState().addAgentChatTab(sessionId)
@@ -111,6 +114,7 @@ export function openAgentChatInOwnProject(
     })
     return 'rejected'
   }
+  chatOpenAsked(sessionId)
   leaveSshWorkspaceIfOpen()
   const lifetime = useAgentChatLifetimeStore.getState()
   lifetime.retainProjectChats(owner, [sessionId])
@@ -135,6 +139,7 @@ export function openAgentChatInOwnProject(
  * showed its launcher, and only a second press opened the chat.
  */
 export function openChatInOtherProject(projectId: string, sessionId: string, source: string): void {
+  chatOpenAsked(sessionId)
   leaveSshWorkspaceIfOpen()
   leaveQuickChatView(source)
   const lifetime = useAgentChatLifetimeStore.getState()

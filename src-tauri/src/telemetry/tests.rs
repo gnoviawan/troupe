@@ -313,14 +313,15 @@ fn only_uncaught_and_error_boundary_errors_are_sent_from_the_renderer() {
         error_type: None,
         message: "paste move failed for plan.docx",
         frames: &[],
+        ..super::exception::FrontendError::default()
     };
 
-    assert!(!telemetry.record_frontend(&error(Some("file-explorer"))));
-    assert!(!telemetry.record_frontend(&error(None)));
+    assert!(!telemetry.record_frontend(&error(Some("file-explorer")), None));
+    assert!(!telemetry.record_frontend(&error(None), None));
     assert!(queued_names(&telemetry).is_empty(), "a log line stays local");
 
-    assert!(telemetry.record_frontend(&error(Some("window.onerror"))));
-    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane"))));
+    assert!(telemetry.record_frontend(&error(Some("window.onerror")), None));
+    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane")), None));
     assert_eq!(queued_names(&telemetry), vec!["$exception", "$exception"]);
 }
 
@@ -331,6 +332,27 @@ fn the_limiter_caps_each_error_event_per_minute() {
     let admitted = (0..40).filter(|_| limiter.admit(spec, 120)).count();
     assert_eq!(admitted, super::sender::PER_NAME_PER_MINUTE as usize);
     assert!(limiter.admit(spec, 180), "a new minute admits again");
+}
+
+#[test]
+fn an_event_sent_often_leaves_room_for_error_reports() {
+    let mut limiter = super::sender::Limiter::default();
+    let chat = chat_opened().spec();
+    let minutes = u64::from(super::sender::PER_NAME_PER_RUN);
+    let admitted = (0..minutes)
+        .flat_map(|minute| [minute * 60; 2])
+        .filter(|&now| limiter.admit(chat, now))
+        .count();
+
+    assert_eq!(admitted, super::sender::PER_NAME_PER_RUN as usize);
+    assert!(limiter.admit(an_exception().spec(), minutes * 60));
+}
+
+fn chat_opened() -> TelemetryEvent {
+    TelemetryEvent::ChatOpened {
+        latency_ms: 150,
+        client: super::client::ClientKind::RuneWeb,
+    }
 }
 
 fn a_panic() -> super::crash::Panic {
