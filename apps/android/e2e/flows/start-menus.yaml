@@ -7,7 +7,7 @@
 appId: ${APP_ID}
 ---
 - addMedia:
-    - "../media/c6-photo.jpg"
+    - "../media/c1-photo.jpg"
 - runFlow: common/workspace.yaml
 - startRecording: C6-review
 - tapOn: "Agent .*, change agent"
