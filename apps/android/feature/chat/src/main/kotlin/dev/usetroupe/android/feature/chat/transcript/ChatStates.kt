@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -158,15 +159,17 @@ internal fun HistorySkeleton(modifier: Modifier = Modifier) {
             alpha.animateTo(1f, tween(200))
         }
     }
-    val pulse = if (reduced) {
-        1f
+    // Both animations are read only in the layer block, so a frame redraws the layer and never
+    // recomposes the bars while a chat opens.
+    val pulse: State<Float>? = if (reduced) {
+        null
     } else {
         rememberInfiniteTransition(label = "skeleton").animateFloat(
             initialValue = 1f,
             targetValue = 0.6f,
             animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse),
             label = "skeleton-alpha",
-        ).value
+        )
     }
     val fill = colors.foreground.copy(alpha = 0.07f)
     Column(
@@ -174,7 +177,7 @@ internal fun HistorySkeleton(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(colors.background)
             .testTag("history-skeleton")
-            .graphicsLayer { this.alpha = alpha.value * pulse }
+            .graphicsLayer { this.alpha = alpha.value * (pulse?.value ?: 1f) }
             .semantics { contentDescription = "Loading history" }
             .padding(start = 20.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.Bottom,
