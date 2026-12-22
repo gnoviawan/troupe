@@ -279,15 +279,6 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
-    let closed = s.session.chat.acp.sessions.get(session_id).is_some_and(|x| x.status == model::acp::types::SessionStatus::Closed);
-    let elicitation = s.session.chat.acp.pending_elicitations.values().find(|e| e.session_id == *session_id);
-    let install = s.pending_mcp_install(session_id).filter(|_| !closed);
-    let composer = match (elicitation, install, pending_question(s, session_id)) {
-        (Some(e), _, _) => elicitation_dock(s, t, e, place),
-        (None, Some(install), _) => mcp_install_dock(s, t, session_id, install, place),
-        (None, None, Some(q)) => question_dock(s, t, q, place),
-        (None, None, None) => crate::composer_view::chat_dock(s, t, session_id, place),
-    };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
     if start {
         chat = chat.child(crate::chat_start::glow(t, session_id));
@@ -318,12 +309,8 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         chat = chat.child(notice);
     }
     chat = chat.children(crate::chat_strips::strips(s, t, session_id, phone));
-    if let Some(consent) = consent_card(s, t, session_id, phone) {
-        chat = chat.child(consent);
-    }
-    chat = chat.children(crate::chat_strips::cards(s, t, session_id, phone));
     // The desktop start block holds the composer itself.
-    let chat = if start && !phone { chat } else { chat.child(composer) };
+    let chat = if start && !phone { chat } else { chat.child(crate::chat_docks::bottom(s, t, session_id, place)) };
     let frame = row().key(format!("tab-body-{}", tab.id())).w_full().grow(1.0).min_h(0.0);
     let title = tab_title(s, tab).unwrap_or_default();
     Some(match crate::subagent_panel_view::subagent_panel(s, t, session_id, phone, &title) {
@@ -342,7 +329,7 @@ pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
         && !s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
         && s.pending_mcp_install(session_id).is_none()
-        && pending_question(s, session_id).is_none()
+        && crate::chat_docks::pending_question(s, session_id).is_none()
 }
 
 /// `PlanPanel` over the transcript, when the agent shared a plan.
@@ -353,27 +340,6 @@ fn plan_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
     let collapsed = reader.plan_collapsed(session_id, ui::chat::plan::is_settled(entries), phone);
     let opened = |n: usize| reader.is_plan_entry_open(session_id, n);
     Some(ui::chat::plan::panel(t, session_id, entries, collapsed, &opened, phone, lenses()))
-}
-
-/// The chat's dock while an agent's MCP install request waits: the composer turned into the
-/// install card.
-fn mcp_install_dock(s: &State, t: &'static Tokens, session_id: &str, install: &serde_json::Value, place: ui::composer::view::Place) -> El {
-    let phone = place == ui::composer::view::Place::Phone;
-    let mut menus = Vec::new();
-    let card = crate::mcp_card::card(s, t, install, phone, &mut menus);
-    let mut dock = col()
-        .key(format!("mcp-install-dock-{session_id}"))
-        .w_full()
-        .items_center()
-        .px(if phone { 16.0 } else { 20.0 })
-        .pt(12.0)
-        .pb(24.0);
-    if let Some(error) = crate::chat_notices::error_notice(s, t, session_id, phone) {
-        dock = dock.child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).mb(12.0).child(error.radius(16.0)));
-    }
-    // An open choice's menu goes in the window layer (`layer`).
-    drop(menus);
-    dock.child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(card))
 }
 
 /// The open choice menu of an MCP install card, which floats over the window.
@@ -476,81 +442,7 @@ impl State {
     }
 }
 
-/// The oldest question waiting in the chat (`pendingQuestion`).
-fn pending_question<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingQuestion> {
-    s.session.chat.acp.pending_questions.values().find(|q| q.session_id == session_id)
-}
-
-/// The chat's dock while a question waits: the composer turned into the question card, in the
-/// transcript's column, 12 points above and 24 below.
-fn question_dock(s: &State, t: &'static Tokens, q: &model::acp::approvals::PendingQuestion, place: ui::composer::view::Place) -> El {
-    let phone = place == ui::composer::view::Place::Phone;
-    let picked = s.session.chat.reader.picks.of(&q.question_id);
-    col()
-        .key(format!("question-dock-{}", q.session_id))
-        .w_full()
-        .items_center()
-        .px(if phone { 16.0 } else { 20.0 })
-        .pt(12.0)
-        .pb(24.0)
-        .child(
-            col()
-                .w_full()
-                .max_w(ui::chat::COLUMN_MAX_W)
-                .child(ui::chat::approvals::question_card(t, q, picked, s.session.chat.reader.picks.other_of(&q.question_id), s.session.chat.reader.picks.is_minimized(&q.question_id), phone, lenses())),
-        )
-}
-
-/// `BrowserConsentCard` over the composer while a host ticket for this chat waits, unless the
-/// focused browser pane's consent strip already hosts it (`useConsentStripHost`).
-fn consent_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let closed = s.session.chat.acp.sessions.get(session_id).is_none_or(|x| x.status == model::acp::types::SessionStatus::Closed);
-    let request_of = |v: &serde_json::Value| v.get("requestId").and_then(serde_json::Value::as_str).map(str::to_owned);
-    // The strip the last view drew hosts its ticket (`useConsentStripHost`); a strip not on
-    // screen (another route, an SSH workspace, the quick chat) hosts nothing.
-    let hosted = s.session.strips.strip_last.borrow().clone();
-    let ticket = s
-        .session.chat
-        .acp
-        .pending_browser_consents
-        .values()
-        .filter(|v| hosted.is_none() || request_of(v) != hosted)
-        .find(|v| v.get("sessionId").and_then(serde_json::Value::as_str) == Some(session_id))
-        .filter(|_| !closed)?;
-    let agent = s.shown_agent_name(&crate::composer::Host::Chat(session_id.to_owned()));
-    let armed = request_of(ticket).is_some_and(|id| s.consent_drawn(crate::consent_host::Surface::Chat, &id));
-    let card = ui::chat::consent::card(t, ticket, agent.as_deref().unwrap_or("The agent"), phone, armed, |s: &mut State, request, option| {
-        s.browser_consent_answer(crate::consent_host::Surface::Chat, request, option)
-    });
-    Some(
-        col()
-            .key(format!("browser-consent-dock-{session_id}"))
-            .w_full()
-            .items_center()
-            .px(if phone { 16.0 } else { 20.0 })
-            .pt(12.0)
-            .pb(8.0)
-            .child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(card)),
-    )
-}
-
-/// The chat's dock while an elicitation waits: the composer turned into the agent's form.
-fn elicitation_dock(s: &State, t: &'static Tokens, e: &model::acp::approvals::PendingElicitation, place: ui::composer::view::Place) -> El {
-    let phone = place == ui::composer::view::Place::Phone;
-    // An open select's list goes in the window layer (`elicitation_menus`).
-    let mut menus = Vec::new();
-    let prompt = elicitation_prompt(s, t, e, phone, &mut menus);
-    col()
-        .key(format!("elicitation-dock-{}", e.session_id))
-        .w_full()
-        .items_center()
-        .px(if phone { 16.0 } else { 20.0 })
-        .pt(12.0)
-        .pb(24.0)
-        .child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(prompt))
-}
-
-fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::approvals::PendingElicitation, phone: bool, layer: &mut Vec<El>) -> El {
+pub(crate) fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::approvals::PendingElicitation, phone: bool, layer: &mut Vec<El>) -> El {
     let empty = ui::chat::elicitation::Form::default();
     let form = s.session.chat.reader.form_of(&e.request_id).unwrap_or(&empty);
     let hooks = ui::chat::elicitation::Hooks {

@@ -135,25 +135,10 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 let limit = if stopped.is_none() && s.at_usage_limit(id) { limit_dock(s, t, id, phone, true) } else { None };
                 let at_limit = limit.is_some();
                 let notice = stopped.or(limit).or_else(|| crate::chat_notices::error_notice(s, t, id, phone));
-                let permission = s
-                    .session.chat
-                    .acp
-                    .pending_permissions
-                    .values()
-                    .find(|p| &p.session_id == id)
-                    .map(|p| {
-                        // `askingOrchestratedSubagent`: an orchestrated child's request names it.
-                        let child = s.session.chat.acp.asking_subagent(id, &p.agent_id);
-                        let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {
-                            child,
-                            glyph: (crate::chat_view::lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
-                        });
-                        ui::chat::approvals::permission_prompt(t, p, asking, phone, crate::chat_view::lenses())
-                    });
                 // The near-limit warning only while no notice shows and the composer is usable.
                 let usable = !closed && s.session.chat.loaded.contains(id);
                 let warning = if notice.is_none() && !at_limit && usable { limit_dock(s, t, id, phone, false) } else { None };
-                [notice, permission, warning].into_iter().flatten().collect()
+                [notice, warning].into_iter().flatten().collect()
             }
             Host::Launcher(id) => s.launcher_worktree_card(t, id).into_iter().collect(),
         },
@@ -182,31 +167,6 @@ fn limit_dock(s: &State, t: &'static Tokens, session_id: &str, phone: bool, noti
 /// The launcher-to-chat morph's shared id (`data-composer-morph`), per project.
 fn morph_id(project_id: &str) -> String {
     format!("composer-morph-{project_id}")
-}
-
-/// A chat tab's composer dock: 12 points above, 24 below, in the transcript's column, under the
-/// agents tray's slot; `place`
-/// is `Phone` in the phone workspace, so `+` opens the Add to chat sheet.
-pub fn chat_dock(s: &State, t: &'static Tokens, session_id: &str, place: Place) -> El {
-    let host = Host::Chat(session_id.to_owned());
-    // React's `CHAT_GUTTER_X`: 12 points below the 400-point pane breakpoint, 20 at or above it.
-    let gutter = if place == Place::Phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
-    // The agents tray holds a 38-point slot (its 32-point strip and the 6-point gap) above the
-    // composer, in the same column and as wide; opened, it grows upward over the chat.
-    col()
-        .key(format!("composer-dock-{session_id}"))
-        .w_full()
-        .items_center()
-        .px(gutter)
-        .pt(12.0)
-        .pb(24.0)
-        .child(
-            col()
-                .w_full()
-                .max_w(ui::chat::COLUMN_MAX_W)
-                .children(crate::chat_agents_tray::agents_tray(s, t, session_id, place))
-                .child(composer(s, t, &host, place)),
-        )
 }
 
 /// The launcher's greeting: a quick chat has no project to name (`ChatStartHero`'s `quick`).
