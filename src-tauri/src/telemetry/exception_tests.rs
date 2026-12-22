@@ -30,7 +30,7 @@ fn a_panic_with_home_paths_becomes_a_scrubbed_exception_list() {
         report.exception_list(),
         json!([{
             "type": "panic",
-            "value": "failed to open <home> for <email>",
+            "value": "failed to open <home> <email>",
             "mechanism": { "handled": false, "synthetic": false },
             "stacktrace": {
                 "type": "raw",
