@@ -38,9 +38,10 @@ fn code() -> impl Strategy<Value = i32> {
 }
 
 /// Text no redaction pattern matches: no `:`, `=`, `-`, `_`, `.`, `/` or `@`, and only three
-/// capitals.
+/// capitals. `é` and `日` take two and three bytes, so a cap by bytes and a cap by characters
+/// differ.
 fn plain(max: usize) -> impl Strategy<Value = String> {
-    proptest::string::string_regex(&format!("[a-z0-9 ,!?ABC]{{0,{max}}}")).expect("pattern")
+    proptest::string::string_regex(&format!("[a-z0-9 ,!?ABCé日]{{0,{max}}}")).expect("pattern")
 }
 
 fn message() -> impl Strategy<Value = String> {
