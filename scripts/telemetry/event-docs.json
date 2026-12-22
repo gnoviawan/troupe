@@ -23,8 +23,8 @@
     "sent_when": "Each time an automation runs",
     "tier": "Usage stats"
   },
-  "chat_opened": {
-    "sent_when": "Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms",
+  "chat_opens_daily": {
+    "sent_when": "Once per day (UTC) for each app you opened a chat in, after that day ends",
     "tier": "Usage stats"
   },
   "chat_started": {

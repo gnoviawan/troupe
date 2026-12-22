@@ -15,6 +15,8 @@ const STRUCTURED_TYPES: Record<string, string> = {
   debug_images: 'build ID, memory address and size of the crashed program'
 }
 const MAX_LISTED_CHOICES = 8
+/** Ranges such as `opens_200_400ms` and `opens_1000_2000ms` list from low to high. */
+const byNumberThenName = new Intl.Collator('en', { numeric: true }).compare
 
 function structuredText(type: PropertyType): string | undefined {
   return typeof type === 'string' ? STRUCTURED_TYPES[type] : undefined
@@ -43,7 +45,7 @@ export function renderTable(catalog: Catalog, docs: EventDocs): string {
   const rows = events.map((event) => {
     const keys = Object.keys(catalog[event])
       .filter((key) => !key.startsWith(SYSTEM_PREFIX) || structuredText(catalog[event][key]))
-      .sort()
+      .sort(byNumberThenName)
     const properties =
       keys.length === 0
         ? 'None'

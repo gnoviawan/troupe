@@ -337,7 +337,10 @@ fn the_limiter_caps_each_error_event_per_minute() {
 #[test]
 fn an_event_sent_often_leaves_room_for_error_reports() {
     let mut limiter = super::sender::Limiter::default();
-    let chat = chat_opened().spec();
+    let chat = TelemetryEvent::ChatStarted {
+        agent: super::catalog::AgentKind::Custom,
+    };
+    let chat = chat.spec();
     let minutes = u64::from(super::sender::PER_NAME_PER_RUN);
     let admitted = (0..minutes)
         .flat_map(|minute| [minute * 60; 2])
@@ -346,13 +349,6 @@ fn an_event_sent_often_leaves_room_for_error_reports() {
 
     assert_eq!(admitted, super::sender::PER_NAME_PER_RUN as usize);
     assert!(limiter.admit(an_exception().spec(), minutes * 60));
-}
-
-fn chat_opened() -> TelemetryEvent {
-    TelemetryEvent::ChatOpened {
-        latency_ms: 150,
-        client: super::client::ClientKind::RuneWeb,
-    }
 }
 
 fn a_panic() -> super::crash::Panic {

@@ -1,5 +1,5 @@
 use super::IpcResult;
-use crate::telemetry::client::ChatsOpenedReport;
+use crate::telemetry::chat_opens::ChatsOpenedReport;
 use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 
 const UNAVAILABLE: &str = "TELEMETRY_UNAVAILABLE";
@@ -33,9 +33,11 @@ pub fn telemetry_onboarding_step(report: OnboardingStepReport) -> IpcResult<()> 
 }
 
 #[tauri::command]
-pub fn telemetry_chats_opened(report: ChatsOpenedReport) -> IpcResult<()> {
-    for event in report.events() {
-        crate::telemetry::record(event);
+pub async fn telemetry_chats_opened(report: ChatsOpenedReport) -> IpcResult<()> {
+    if let Some(telemetry) = crate::telemetry::installed() {
+        tokio::task::spawn_blocking(move || {
+            telemetry.count_chat_opens(&report, chrono::Utc::now());
+        });
     }
     IpcResult::success(())
 }

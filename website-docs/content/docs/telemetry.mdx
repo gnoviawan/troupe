@@ -37,9 +37,13 @@ The event follows the usage stats switch. If you have not seen the notice, or us
 
 #### Chat open times
 
-Troupe sends one `chat_opened` event each time you open a chat with a press: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link. The event contains the time until the chat showed and which app you used, nothing about the chat.
+After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. The event contains eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
 
-Troupe does not send the event when you switch tabs, when it restores your tabs, when a new chat starts, or when you reload the page or use Back and Forward in a browser. It also leaves out an open that takes more than 60 seconds.
+An open counts when you press to open a chat: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link.
+
+Troupe does not count an open when you switch tabs, when it restores your tabs, when a new chat starts, or when you reload the page or use Back and Forward in a browser. It also leaves out an open that takes more than 60 seconds.
+
+If Troupe was not running when the day ended, it sends the event the next time it starts. It drops a day that is more than 28 days old. Until it sends the counts, Troupe keeps them in `telemetry/chat_opens.json` in its state folder. Turning off usage stats or using **Reset ID** deletes them.
 
 #### Turns and tokens
 
@@ -79,7 +83,7 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
 | `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
 | `automation_run` | Usage stats | Each time an automation runs | None |
-| `chat_opened` | Usage stats | Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `latency_ms` |
+| `chat_opens_daily` | Usage stats | Once per day (UTC) for each app you opened a chat in, after that day ends | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `opens_0_100ms`, `opens_100_200ms`, `opens_200_400ms`, `opens_400_700ms`, `opens_700_1000ms`, `opens_1000_2000ms`, `opens_2000_5000ms`, `opens_5000ms_up` |
 | `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
 | `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
 | `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |

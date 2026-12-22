@@ -229,9 +229,16 @@
     "startup_ms": "integer"
   },
   "automation_run": {},
-  "chat_opened": {
+  "chat_opens_daily": {
     "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
-    "latency_ms": "integer"
+    "opens_0_100ms": "integer",
+    "opens_1000_2000ms": "integer",
+    "opens_100_200ms": "integer",
+    "opens_2000_5000ms": "integer",
+    "opens_200_400ms": "integer",
+    "opens_400_700ms": "integer",
+    "opens_5000ms_up": "integer",
+    "opens_700_1000ms": "integer"
   },
   "chat_started": {
     "agent": [

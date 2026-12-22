@@ -38,7 +38,7 @@ use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
-use crate::telemetry::client::ChatsOpenedReport;
+use crate::telemetry::chat_opens::ChatsOpenedReport;
 use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
@@ -176,7 +176,7 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("Records one `onboarding_step` usage event. It is dropped unless usage stats are allowed, so before the notice nothing leaves. Any device with the host token may report; it changes no host state."),
     ApiRoute::post("/api/telemetry/chats-opened", Tag::Host, "Report how long opened chats took to show")
         .json::<ChatsOpenedReport>()
-        .describe("Records one `chat_opened` usage event for each of at most 50 times, rounded to 50 ms. They are dropped unless usage stats are allowed. Any device with the host token may report; it changes no host state."),
+        .describe("Adds at most 50 times to today's counts of this client. The counts leave as one `chat_opens_daily` usage event after the day (UTC) ends. The times are dropped unless usage stats are allowed. Any device with the host token may report."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")

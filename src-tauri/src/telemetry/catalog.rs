@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use super::agent_usage::AgentUsage;
+use super::chat_opens::ChatOpens;
 use super::client::ClientKind;
 pub use super::exception::ExceptionReport;
 use super::model_kind::ModelKind;
@@ -220,15 +221,6 @@ const CHAT_STARTED: EventSpec = usage(
     false,
     &[("agent", PropType::OneOf(AgentKind::VALUES))],
 );
-const CHAT_OPENED: EventSpec = usage(
-    "chat_opened",
-    "Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms",
-    false,
-    &[
-        ("latency_ms", PropType::Integer),
-        ("client", PropType::OneOf(ClientKind::VALUES)),
-    ],
-);
 const MCP_INSTALLED: EventSpec = usage(
     "mcp_installed",
     "Each time you install an MCP server from the catalog or from a chat",
@@ -278,6 +270,23 @@ const AGENT_USAGE_DAILY: EventSpec = usage(
     ],
 );
 
+const CHAT_OPENS_DAILY: EventSpec = usage(
+    "chat_opens_daily",
+    "Once per day (UTC) for each app you opened a chat in, after that day ends",
+    true,
+    &[
+        ("client", PropType::OneOf(ClientKind::VALUES)),
+        ("opens_0_100ms", PropType::Integer),
+        ("opens_100_200ms", PropType::Integer),
+        ("opens_200_400ms", PropType::Integer),
+        ("opens_400_700ms", PropType::Integer),
+        ("opens_700_1000ms", PropType::Integer),
+        ("opens_1000_2000ms", PropType::Integer),
+        ("opens_2000_5000ms", PropType::Integer),
+        ("opens_5000ms_up", PropType::Integer),
+    ],
+);
+
 const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
     name: "install_owner_observed",
     tier: Tier::Usage,
@@ -308,7 +317,6 @@ pub const CATALOG: &[EventSpec] = &[
     FIRST_TURN,
     ACTIVE_DAY,
     CHAT_STARTED,
-    CHAT_OPENED,
     MCP_INSTALLED,
     AUTOMATION_RUN,
     DEVICE_PAIRED,
@@ -316,6 +324,7 @@ pub const CATALOG: &[EventSpec] = &[
     CREW_MEMBER_HIRED,
     HEARTBEAT,
     AGENT_USAGE_DAILY,
+    CHAT_OPENS_DAILY,
     INSTALL_OWNER_OBSERVED,
     ONBOARDING_STEP,
     EXCEPTION,
@@ -369,7 +378,6 @@ pub enum TelemetryEvent {
     FirstTurn,
     ActiveDay,
     ChatStarted { agent: AgentKind },
-    ChatOpened { latency_ms: u32, client: ClientKind },
     McpInstalled { source: McpSource },
     AutomationRun,
     DevicePaired,
@@ -377,6 +385,7 @@ pub enum TelemetryEvent {
     CrewMemberHired,
     Heartbeat(Heartbeat),
     AgentUsageDaily(AgentUsage),
+    ChatOpensDaily(ChatOpens),
     InstallOwnerObserved(OwnerHash),
     OnboardingStep {
         step: OnboardingStep,
@@ -399,7 +408,6 @@ impl TelemetryEvent {
             Self::FirstTurn => &FIRST_TURN,
             Self::ActiveDay => &ACTIVE_DAY,
             Self::ChatStarted { .. } => &CHAT_STARTED,
-            Self::ChatOpened { .. } => &CHAT_OPENED,
             Self::McpInstalled { .. } => &MCP_INSTALLED,
             Self::AutomationRun => &AUTOMATION_RUN,
             Self::DevicePaired => &DEVICE_PAIRED,
@@ -407,6 +415,7 @@ impl TelemetryEvent {
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
             Self::AgentUsageDaily(_) => &AGENT_USAGE_DAILY,
+            Self::ChatOpensDaily(_) => &CHAT_OPENS_DAILY,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
             Self::OnboardingStep { .. } => &ONBOARDING_STEP,
         }
@@ -470,10 +479,6 @@ impl TelemetryEvent {
             Self::ChatStarted { agent } => {
                 props.insert("agent".into(), agent.as_str().into());
             }
-            Self::ChatOpened { latency_ms, client } => {
-                props.insert("latency_ms".into(), (*latency_ms).into());
-                props.insert("client".into(), client.as_str().into());
-            }
             Self::McpInstalled { source } => {
                 props.insert("source".into(), source.as_str().into());
             }
@@ -487,6 +492,7 @@ impl TelemetryEvent {
                 }
             }
             Self::AgentUsageDaily(usage) => props = usage.properties(),
+            Self::ChatOpensDaily(opens) => props = opens.properties(),
             Self::TelemetryOptedOut
             | Self::FirstChat
             | Self::FirstTurn

@@ -422,18 +422,22 @@ describe('exception_list properties', () => {
     expect(CATALOG.get('$exception')?.get('$exception_list')).toBe('exception_list')
   })
 
-  test('accepts an exception and a chat open time only from a client in the catalog', () => {
+  test('accepts an exception and daily chat opens only from a client in the catalog', () => {
     const accepts = (event: string, properties: Record<string, unknown>) =>
       parseBatch(body({ ...crash([exception()]), event, properties }), NOW).ok
     for (const client of ['react-web', 'react-desktop', 'rune-web', 'rune-desktop']) {
       expect(accepts('$exception', { $exception_list: [exception()], client })).toBe(true)
-      expect(accepts('chat_opened', { latency_ms: 150, client })).toBe(true)
+      expect(accepts('chat_opens_daily', { client, opens_200_400ms: 12, opens_5000ms_up: 0 })).toBe(
+        true
+      )
     }
     expect(accepts('$exception', { $exception_list: [exception()], client: '/home/me' })).toBe(
       false
     )
-    expect(accepts('chat_opened', { latency_ms: 150.5, client: 'rune-web' })).toBe(false)
-    expect(accepts('chat_opened', { latency_ms: 150, client: 'rune-web', chat: 'x' })).toBe(false)
+    const client = 'rune-web'
+    expect(accepts('chat_opens_daily', { client, opens_200_400ms: 1.5 })).toBe(false)
+    expect(accepts('chat_opens_daily', { client, opens_300_400ms: 1 })).toBe(false)
+    expect(accepts('chat_opens_daily', { client, chat: 'x' })).toBe(false)
   })
 })
 

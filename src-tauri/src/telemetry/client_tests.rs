@@ -1,11 +1,9 @@
 use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
-use serde_json::json;
 use uuid::Uuid;
 
-use super::catalog::TelemetryEvent;
-use super::client::{ChatsOpenedReport, ClientKind, Occurrence, MAX_CHAT_OPENS};
+use super::client::{ClientKind, Occurrence};
 use super::exception::FrontendError;
 use super::state::{self, Choice};
 use super::tests::{open_without_off_switch, queued_names};
@@ -165,56 +163,4 @@ fn an_occurrence_needs_a_uuid_and_an_age_in_range() {
     assert_eq!(parse(Some(id), None), None);
     assert_eq!(parse(Some("crash-1"), Some(0.0)), None);
     assert_eq!(parse(None, Some(0.0)), None);
-}
-
-fn report(body: serde_json::Value) -> serde_json::Result<ChatsOpenedReport> {
-    serde_json::from_value(body)
-}
-
-#[test]
-fn chat_open_times_become_events_in_steps_of_50_ms() {
-    let latencies = [0.0, 24.9, 25.0, 137.4, 1_024.0, 9e9, -3.0];
-    let report = report(json!({ "client": "rune-web", "latencies_ms": latencies })).unwrap();
-
-    let events: Vec<_> = report
-        .events()
-        .map(|event| serde_json::Value::Object(event.properties()))
-        .collect();
-
-    let expected: Vec<_> = [0, 0, 50, 150, 1_000, 60_000, 0]
-        .map(|ms| json!({ "latency_ms": ms, "client": "rune-web" }))
-        .to_vec();
-    assert_eq!(events, expected);
-}
-
-#[test]
-fn a_report_of_chat_open_times_names_a_known_client_and_nothing_else() {
-    for client in ClientKind::VALUES {
-        assert!(report(json!({ "client": client, "latencies_ms": [] })).is_ok());
-    }
-    assert!(report(json!({ "client": "/home/me", "latencies_ms": [] })).is_err());
-    assert!(report(json!({ "client": "rune-web", "latencies_ms": [], "chat": "x" })).is_err());
-
-    let many = vec![10.0; MAX_CHAT_OPENS + 10];
-    let many = report(json!({ "client": "rune-web", "latencies_ms": many })).unwrap();
-    assert_eq!(many.events().count(), MAX_CHAT_OPENS);
-}
-
-#[test]
-fn chat_open_times_wait_for_the_notice() {
-    let dir = tempfile::tempdir().unwrap();
-    let telemetry = open_without_off_switch(dir.path());
-    let opened = TelemetryEvent::ChatOpened {
-        latency_ms: 150,
-        client: ClientKind::ReactDesktop,
-    };
-    assert!(!telemetry.record(opened.clone()));
-
-    telemetry
-        .update(&ConsentChange {
-            noticed: Some(true),
-            ..ConsentChange::default()
-        })
-        .unwrap();
-    assert!(telemetry.record(opened));
 }

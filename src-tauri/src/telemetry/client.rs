@@ -1,7 +1,6 @@
 //! What the app windows and browsers report to their host.
 
 use chrono::{DateTime, Duration, Utc};
-use serde::Deserialize;
 use uuid::Uuid;
 
 use super::catalog::{wire_enum, TelemetryEvent, Tier};
@@ -11,7 +10,7 @@ use super::state::TelemetryState;
 use super::Telemetry;
 
 wire_enum!(
-    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
     #[serde(rename_all = "kebab-case")]
     ClientKind {
         ReactWeb => "react-web",
@@ -58,36 +57,6 @@ impl Occurrence {
             && state
                 .errors_granted_at_ms
                 .is_some_and(|granted| self.at.timestamp_millis() >= granted)
-    }
-}
-
-const LATENCY_STEP_MS: f64 = 50.0;
-/// A slower open says that the computer slept or the host was away.
-const MAX_LATENCY_MS: f64 = 60_000.0;
-pub const MAX_CHAT_OPENS: usize = 50;
-
-fn latency_step(latency_ms: f64) -> u32 {
-    let steps = (latency_ms.clamp(0.0, MAX_LATENCY_MS) / LATENCY_STEP_MS).round();
-    (steps * LATENCY_STEP_MS) as u32
-}
-
-/// How long each chat a client opened took to show, several to a request.
-#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChatsOpenedReport {
-    pub client: ClientKind,
-    pub latencies_ms: Vec<f64>,
-}
-
-impl ChatsOpenedReport {
-    pub fn events(&self) -> impl Iterator<Item = TelemetryEvent> + '_ {
-        self.latencies_ms
-            .iter()
-            .take(MAX_CHAT_OPENS)
-            .map(|&latency| TelemetryEvent::ChatOpened {
-                latency_ms: latency_step(latency),
-                client: self.client,
-            })
     }
 }
 

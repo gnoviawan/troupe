@@ -108,8 +108,8 @@ fn queue_yesterdays_turn(telemetry: &Telemetry) {
         tokens: Vec::new(),
     };
     assert!(telemetry.count_agent_turn(turn, now - chrono::Duration::days(1)));
-    telemetry.save_agent_usage();
-    telemetry.queue_agent_usage(now);
+    telemetry.save_daily_totals();
+    telemetry.queue_daily_totals(now);
 }
 
 fn state_on_disk(dir: &Path) -> Value {
@@ -156,7 +156,7 @@ async fn turns_and_tokens_stay_on_disk_until_they_are_delivered_or_spooled() {
     assert!(stored.exists());
 
     ingest.status.store(200, Ordering::SeqCst);
-    telemetry.queue_agent_usage(Utc::now());
+    telemetry.queue_daily_totals(Utc::now());
     assert_eq!(telemetry.flush(&transport).await, Flushed::Delivered);
     assert_eq!(ingest.names(), vec![vec!["agent_usage_daily"]; 2]);
     assert!(!stored.exists());

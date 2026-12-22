@@ -11,6 +11,7 @@ use super::catalog::{
     OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
     Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
+use super::chat_opens::ChatOpens;
 use super::client::ClientKind;
 use super::debug_image::DebugImage;
 use super::exception::FrontendError;
@@ -235,10 +236,7 @@ fn samples() -> Vec<TelemetryEvent> {
             step: OnboardingStep::Privacy,
             outcome: StepOutcome::Completed,
         },
-        TelemetryEvent::ChatOpened {
-            latency_ms: 150,
-            client: ClientKind::ReactWeb,
-        },
+        TelemetryEvent::ChatOpensDaily(ChatOpens::none(ClientKind::ReactWeb)),
         TelemetryEvent::Exception(client_error()),
     ]
 }

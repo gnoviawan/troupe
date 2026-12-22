@@ -35,6 +35,6 @@ export interface TelemetryOnboardingStepReport {
 
 export interface TelemetryChatsOpenedReport {
   client: 'react-web' | 'react-desktop'
-  /** At most 50. The host rounds each to 50 ms. */
+  /** At most 50. The host only counts them by range. */
   latencies_ms: number[]
 }

@@ -6,7 +6,7 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::telemetry::client::ChatsOpenedReport;
+use crate::telemetry::chat_opens::ChatsOpenedReport;
 use crate::telemetry::{ConsentChange, OnboardingStepReport, Telemetry, TelemetryView};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
@@ -140,9 +140,9 @@ async fn post_chats_opened(
             "INVALID_CHATS_OPENED",
         ));
     };
-    for event in report.events() {
-        telemetry.record(event);
-    }
+    tokio::task::spawn_blocking(move || {
+        telemetry.count_chat_opens(&report, chrono::Utc::now());
+    });
     Json(IpcBody::ok(()))
 }
 

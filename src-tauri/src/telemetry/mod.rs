@@ -1,7 +1,9 @@
 pub mod agent_usage;
 pub mod catalog;
+pub mod chat_opens;
 pub mod client;
 pub mod crash;
+pub mod daily;
 pub mod debug_image;
 pub mod exception;
 pub mod heartbeat;
@@ -17,6 +19,8 @@ pub mod state;
 mod agent_usage_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod chat_opens_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]
@@ -54,9 +58,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use agent_usage::{FinishedTurn, UsageLog};
+use agent_usage::{AgentUsage, FinishedTurn};
 use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
+use chat_opens::ChatOpens;
 use client::Occurrence;
+use daily::Daily;
 use heartbeat::{Tally, Tick};
 use once::Once;
 use policy::{DisabledBy, EnvSwitches};
@@ -79,9 +85,9 @@ pub struct Telemetry {
     /// `state.json` misses a change, because writing it failed.
     state_dirty: AtomicBool,
     heartbeat_forced: AtomicBool,
-    agent_usage: Mutex<UsageLog>,
-    agent_usage_file: Mutex<()>,
-    agent_usage_forced: AtomicBool,
+    agent_usage: Daily<AgentUsage>,
+    chat_opens: Daily<ChatOpens>,
+    daily_totals_forced: AtomicBool,
     wake: Notify,
     /// Wakes a send in progress when consent goes or the install ID is reset.
     withdrawn: Arc<Notify>,
@@ -245,7 +251,7 @@ pub fn agent_turn(turn: FinishedTurn) {
         return;
     };
     if telemetry.count_agent_turn(turn, Utc::now()) {
-        tokio::task::spawn_blocking(move || telemetry.save_agent_usage());
+        tokio::task::spawn_blocking(move || telemetry.agent_usage.save(&telemetry.dir));
     }
 }
 
@@ -364,7 +370,8 @@ impl Telemetry {
         }
         let grant_dated = state.date_errors_grant(Utc::now().timestamp_millis());
         let tally = heartbeat::load(&dir);
-        let agent_usage = agent_usage::load(&dir);
+        let agent_usage = Daily::load(&dir);
+        let chat_opens = Daily::load(&dir);
         let telemetry = Self {
             dir,
             surface,
@@ -376,9 +383,9 @@ impl Telemetry {
             tally_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
             heartbeat_forced: AtomicBool::new(process_var(heartbeat::FORCE_ENV).is_some()),
-            agent_usage: Mutex::new(agent_usage),
-            agent_usage_file: Mutex::new(()),
-            agent_usage_forced: AtomicBool::new(process_var(agent_usage::FORCE_ENV).is_some()),
+            agent_usage,
+            chat_opens,
+            daily_totals_forced: AtomicBool::new(process_var(daily::FORCE_ENV).is_some()),
             wake: Notify::new(),
             withdrawn: Arc::default(),
         };
@@ -583,7 +590,7 @@ impl Telemetry {
         if errors_off {
             crash::clear(&self.spool_dir());
         }
-        self.prune_agent_usage(Utc::now());
+        self.prune_daily_totals(Utc::now());
         Ok(self.view())
     }
 
@@ -621,7 +628,7 @@ impl Telemetry {
             tracing::info!(target: "telemetry", "disabled by {}", off.label());
             self.pending.lock().queue.clear();
             spool::clear(&self.spool_dir());
-            self.prune_agent_usage(Utc::now());
+            self.prune_daily_totals(Utc::now());
             return;
         }
         let transport = match Transport::from_env() {
@@ -640,7 +647,7 @@ impl Telemetry {
                 first_version: Version::current(),
             });
             self.tick_heartbeat(at);
-            self.queue_agent_usage(at);
+            self.queue_daily_totals(at);
             self.save_state_if_dirty();
             let now = tokio::time::Instant::now();
             let flushed = self.flush(&transport).await;
@@ -828,7 +835,7 @@ impl Telemetry {
     }
 
     fn mark_sent(&self, batch: &[Queued]) {
-        self.forget_sent_agent_usage(batch, Utc::now());
+        self.forget_sent_totals(batch, Utc::now());
         let ping_day = batch
             .iter()
             .filter(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
