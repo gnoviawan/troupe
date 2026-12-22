@@ -270,6 +270,9 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
             .min_h(if phone { 44.0 } else { 32.0 })
     };
     out = out.child(header(s, t, m, phone));
+    if phone {
+        out = out.child(banner(s, t, true));
+    }
     match &s.crew.member_chat {
         MemberChat::Open { member_id, chat_id } if member_id == id => {
             let tab = super::today::chat_tab(chat_id);

@@ -229,6 +229,7 @@ pub fn page(
         .grow(1.0)
         .min_h(0.0)
         .child(back)
+        .children(phone.then(|| super::member_view::banner(s, t, true)))
         .child(
             col()
                 .w_full()

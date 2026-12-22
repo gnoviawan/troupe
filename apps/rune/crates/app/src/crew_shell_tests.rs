@@ -116,6 +116,32 @@ fn a_phone_chat_has_one_header_and_a_way_back() {
 }
 
 #[test]
+fn a_phone_shows_the_paused_banner_under_the_header() {
+    let top = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .unwrap_or_else(|| panic!("{key} is on screen"))
+            .rect[1]
+    };
+    let scenes: [(fn(&mut State), &str); 3] = [
+        (crew::first_scene, "crew-phone-header"),
+        (crew::phone_scene, "crew-member-head"),
+        (crew::about_scene, "crew-about-bar"),
+    ];
+    for (scene, header) in scenes {
+        let mut s = State::default();
+        scene(&mut s);
+        s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
+        let rt = runtime_with(s, PHONE);
+        assert!(
+            top(&rt, "crew-record-banner") > top(&rt, header),
+            "{header} comes first"
+        );
+    }
+}
+
+#[test]
 fn a_phone_page_without_a_member_still_has_a_way_back() {
     let mut s = State::default();
     crew::members_scene(&mut s);

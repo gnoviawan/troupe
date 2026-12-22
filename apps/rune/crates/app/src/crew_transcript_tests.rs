@@ -117,7 +117,8 @@ fn answered_scene(s: &mut State) {
     s.session.chat.acp.pending_permissions.remove("perm-mia");
     let mut list = ledger(s);
     list[0]["state"] = json!("answered");
-    list[0]["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+    // After the reply on screen (timestamp 4), so the result sits right under its text.
+    list[0]["answer"] = json!({"optionId": "allow", "at": 5, "edited": false});
     s.apply(requests_frame(list));
 }
 

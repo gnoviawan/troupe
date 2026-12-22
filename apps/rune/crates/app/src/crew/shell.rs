@@ -75,12 +75,15 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec
 pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) -> El {
     let _ = window;
     let chat = in_chat(s);
+    let header = phone_header(s, t, layer);
+    // A page with its own header draws the banner under it.
+    let banner = header.is_some().then(|| super::member_view::banner(s, t, true));
     let mut frame = col()
         .key("crew-phone")
         .w_full()
         .h_full()
-        .children(phone_header(s, t, layer))
-        .child(super::member_view::banner(s, t, true))
+        .children(header)
+        .children(banner)
         .child(today::main_pane(s, t, true, layer));
     if !chat && !hiring(s) {
         frame = frame.child(phone_tabs(s, t));
@@ -123,7 +126,7 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
                     super::editor::close_editor(s);
                 }
             });
-        return Some(phone_bar(t, "Hire someone", Some(close)));
+        return Some(phone_bar(t, "Hire someone", Some(close), false));
     }
     if open_member(s).is_some() {
         return None;
@@ -132,10 +135,10 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
         let back = mobile::icon_button(t, &theme::icons::CHEVRON_LEFT, "Back to Today")
             .key("crew-phone-back")
             .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today));
-        return Some(phone_bar(t, &phone_title(s), Some(back)));
+        return Some(phone_bar(t, &phone_title(s), Some(back), true));
     }
     if s.crew.crew_page != CrewPage::Today {
-        return Some(phone_bar(t, &phone_title(s), None));
+        return Some(phone_bar(t, &phone_title(s), None, true));
     }
     // The drawer over this page has the workspace menu while it is open.
     let mark = if s.overlays.is_open(crate::DRAWER) {
@@ -161,7 +164,7 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
     )
 }
 
-fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>) -> El {
+fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
     row()
         .key("crew-phone-header")
         .w_full()
@@ -170,7 +173,7 @@ fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>) -> El {
         .pl(if lead.is_some() { 8.0 } else { 16.0 })
         .pr(16.0)
         .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
+        .border_sides([0.0, 0.0, if line { 1.0 } else { 0.0 }, 0.0], t.colors.border)
         .children(lead)
         .child(
             text(title.to_owned())
