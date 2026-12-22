@@ -415,6 +415,7 @@ fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mod
 private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val project = state.projectName ?: "Quick chat"
     val enabled = state.projects.isNotEmpty() || state.workspace != null
+    val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -425,7 +426,11 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
             project = project,
             detail = contextDetail(state.workspace),
             enabled = enabled,
-            onClick = { onEvent(LauncherEvent.OpenProjects) },
+            // The sheet sits at the bottom of the screen, so the keyboard would cover it.
+            onClick = {
+                focus.clearFocus()
+                onEvent(LauncherEvent.OpenProjects)
+            },
             modifier = Modifier.weight(1f, fill = false),
         )
         (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
