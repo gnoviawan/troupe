@@ -11,7 +11,7 @@ use super::view::{AttachAct, Foot, Hooks, PLACEHOLDER, Place, Spec, composer};
 use super::Attachment;
 
 /// What a test varies; the rest is a chat in a worktree with a mode, connectors and a model.
-struct App {
+pub(super) struct App {
     edit: TextEdit,
     place: Place,
     narrow: bool,
@@ -21,6 +21,8 @@ struct App {
     used: f64,
     prompt: bool,
     removed: Vec<usize>,
+    /// The slash or mention menu `menu_view_tests` draws on its own.
+    pub(super) menu: Option<super::view::MenuView>,
 }
 
 impl Default for App {
@@ -35,11 +37,18 @@ impl Default for App {
             used: 0.0,
             prompt: false,
             removed: Vec::new(),
+            menu: None,
         }
     }
 }
 
-fn hooks() -> Hooks<App> {
+impl App {
+    pub(super) fn showing(menu: super::view::MenuView) -> Self {
+        App { menu: Some(menu), ..App::default() }
+    }
+}
+
+pub(super) fn hooks() -> Hooks<App> {
     let edit: Rc<dyn for<'a> Fn(&'a mut App) -> &'a mut TextEdit> = Rc::new(|s| &mut s.edit);
     Hooks {
         edit: edit.clone(),
@@ -109,7 +118,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         thumbs: s.attachments.iter().map(|_| None).collect(),
         attachment_hover: None,
         drop_active: false,
-        menu: None,
+        menu: s.menu.clone(),
         add_open: false,
         tools_open: false,
         matched: None,
@@ -267,4 +276,13 @@ fn a_phone_keeps_only_the_model_under_the_card() {
 #[test]
 fn a_command_pill_reads_as_it_is_typed() {
     assert_eq!(super::Pill::Command { name: "compact".into() }.label(), "/compact");
+}
+
+#[test]
+fn the_slash_menu_is_as_wide_as_the_card_and_clears_it() {
+    let menu = super::view::MenuView { sections: Vec::new(), highlight: 0, title: None, crumb: String::new(), empty: "No commands match." };
+    let rt = draw(App::showing(menu));
+    let (menu, card) = (rect(&rt, "c-menu"), rect(&rt, "c-card"));
+    assert_eq!((menu[0], menu[2]), (card[0], card[2]));
+    assert_eq!(menu[1] + menu[3] + 12.0, card[1]);
 }

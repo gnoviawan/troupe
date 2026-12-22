@@ -144,6 +144,7 @@ impl<S> Clone for Hooks<S> {
 }
 
 /// The open menu: its rows, the highlighted row and the panel's title (a drilled-in panel).
+#[derive(Clone)]
 pub struct MenuView {
     pub sections: Vec<Section>,
     pub highlight: usize,
@@ -253,10 +254,10 @@ pub const NARROW_PX: f32 = 400.0;
 pub fn tool_icon(id: &str) -> &'static rune::Icon {
     match id {
         "browser" => &i::GLOBE,
-        "canvas" => &i::CANVAS,
+        "canvas" => &super::glyphs::FRAME,
         "comu" => &i::MONITOR,
-        "automations" => &i::CALENDAR_CLOCK,
-        _ => &i::BOT,
+        "automations" => &i::CLOCK,
+        _ => &i::NETWORK,
     }
 }
 
@@ -423,7 +424,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         .w_full()
         .on_layout_tx(move |s: &mut S, rect, tx| measured(s, rect[2], tx));
     if let Some(menu) = &spec.menu {
-        let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(8.0), None, Some(8.0), Some(4.0));
+        let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(0.0), None, Some(0.0), Some(12.0));
         host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
     }
     host.child(stack).children(layer)

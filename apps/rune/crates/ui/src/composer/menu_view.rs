@@ -1,126 +1,151 @@
 //! The slash and mention menu over the composer (`composer-menu.tsx`); `menu` decides its rows.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, Icon, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::menu::{Item, Row};
+use super::glyphs;
+use super::menu::{FILES, FOLDERS, Item, Row, Section};
 use super::view::{Hooks, MenuView};
+use crate::base::button::GHOST_PRESS;
+use crate::base::diff_stat_counts::tabular;
+use crate::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, PANEL_ROW_TALL, panel_divider, panel_label};
 use crate::paint::pad;
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
+use crate::pointer::{self, TOUCH_TARGET};
+use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+
+/// The tallest the list grows before it scrolls.
+const LIST_MAX: f32 = 256.0;
+const GAP: f32 = 10.0;
+
+fn glyph_of(item: &Row) -> &'static Icon {
+    match item {
+        Row::Skill(_) => &i::SPARKLES,
+        Row::Command { .. } => &glyphs::SLASH,
+        Row::Notes | Row::Note(_) => &i::NOTE,
+        Row::Conversations | Row::Chat(_) => &i::MESSAGE_SQUARE,
+        Row::Explorer => &glyphs::FOLDER_TREE,
+        Row::CanvasLayer(pick) if pick.selection => &i::LAYERS,
+        Row::Canvas | Row::CanvasLayer(_) => &glyphs::FRAME,
+        Row::Dir(_) | Row::UseFolder(_) => &i::FOLDER,
+        Row::File(_) => &i::FILE_CODE,
+        Row::Config { .. } | Row::Mode { .. } => &i::SLIDERS,
+    }
+}
+
+/// A category of the mention root: its panel opens from a taller row with a tile.
+fn is_category(item: &Row) -> bool {
+    matches!(item, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas)
+}
 
 fn menu_row<S: 'static>(t: &'static Tokens, key: &str, n: usize, item: &Item, lit: bool, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
-    let (glyph, tint, drill): (Option<&'static rune::Icon>, _, bool) = match &item.row {
-        Row::Skill(_) => (Some(&i::SPARKLES), c.primary, false),
-        Row::Command { .. } => (Some(&i::TERMINAL), c.muted_foreground, false),
-        Row::Notes | Row::Note(_) => (
-            Some(&i::NOTE),
-            c.muted_foreground,
-            matches!(item.row, Row::Notes),
-        ),
-        Row::Conversations | Row::Chat(_) => (
-            Some(&i::MESSAGE_SQUARE),
-            c.muted_foreground,
-            matches!(item.row, Row::Conversations),
-        ),
-        Row::Explorer => (Some(&i::FOLDER), c.muted_foreground, true),
-        Row::Canvas => (Some(&i::CANVAS), c.muted_foreground, true),
-        Row::CanvasLayer(_) => (Some(&i::LAYERS), c.muted_foreground, false),
-        Row::Dir(_) => (Some(&i::FOLDER), c.muted_foreground, true),
-        Row::UseFolder(_) => (Some(&i::FOLDER), c.muted_foreground, false),
-        Row::File(_) => (Some(&i::FILE), c.muted_foreground, false),
-        Row::Config { .. } | Row::Mode { .. } => (Some(&i::SLIDERS), c.muted_foreground, false),
-    };
-    let dimmed = matches!(&item.row, Row::Dir(e) | Row::File(e) if e.ignored);
-    let tile = matches!(item.row, Row::Conversations | Row::Notes | Row::Explorer | Row::Canvas);
+    let coarse = pointer::coarse();
+    let category = is_category(&item.row);
+    let quiet = if lit { c.foreground } else { c.muted_foreground };
+    let detail = |s: &str| text(s.to_owned()).font(TEXT_XS).color(quiet).truncate();
+    let glyph = icon(glyph_of(&item.row), 14.0);
     let mut e = row()
         .key(format!("{key}-row-{n}"))
         .w_full()
-        .min_h(44.0)
-        .px(8.0)
-        .gap(8.0)
+        .min_h(if coarse || category { PANEL_ROW_TALL } else { 32.0 })
+        .px(PANEL_ROW_PX)
+        .gap(GAP)
         .items_center()
-        .radius(8.0)
-        .role("option");
-    if lit {
-        e = e.fill(c.foreground.alpha(0.06));
-    }
-    if let Some(g) = glyph {
-        let glyph = icon(g, 14.0).color(if tile { c.foreground } else { tint });
-        e = e.child(if tile {
-            row().w(24.0).h(24.0).center().radius(6.0).fill(c.muted).child(glyph)
+        .radius(PANEL_ROW_RADIUS)
+        .role("option")
+        .child(if category {
+            row().size(28.0, 28.0).center().radius(8.0).fill(c.muted).child(glyph.color(c.foreground))
         } else {
-            glyph
+            glyph.color(quiet)
         });
+    if lit {
+        e = e.fill(c.foreground.alpha(MENU_HIGHLIGHT));
     }
-    e = e.child(
-        text(item.label.clone())
-            .font(TEXT_XS_MEDIUM)
-            .color(if dimmed { c.muted_foreground } else { c.foreground })
-            .truncate(),
-    );
-    if let Row::Command { hint: Some(hint), .. } = &item.row {
-        e = e.child(
-            text(hint.clone())
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
-                .truncate(),
-        );
+    if matches!(&item.row, Row::Dir(entry) | Row::File(entry) if entry.ignored) {
+        e = e.opacity(0.5);
     }
-    if let Some(d) = &item.description {
-        e = e.child(
-            text(d.clone())
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
-                .truncate()
-                .shrink()
-                .grow(1.0),
-        );
-    } else {
-        e = e.child(el().grow(1.0));
-    }
+    let name = text(item.label.clone()).font(if coarse { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground).truncate();
+    e = match &item.description {
+        Some(d) if category => e.child(col().grow(1.0).min_w(0.0).child(name).child(detail(d))),
+        // The folder's path sits at the row's end: the title over it already names the folder.
+        Some(d) if matches!(item.row, Row::UseFolder(_)) => e.child(name).child(el().grow(1.0)).child(detail(d).shrink()),
+        description => {
+            let hint = match &item.row {
+                Row::Command { hint: Some(hint), .. } => Some(detail(hint)),
+                _ => None,
+            };
+            let rest = description.as_ref().map_or_else(|| el().grow(1.0), |d| detail(d).shrink().grow(1.0));
+            e.child(name).children(hint).child(rest)
+        }
+    };
     if let Row::Chat(chat) = &item.row {
         e = e.child(
             text(format!("{} · {}", chat.agent.as_deref().unwrap_or("Agent"), chat.age))
                 .key(format!("{key}-row-{n}-meta"))
-                .font(TEXT_XS)
-                .color(c.muted_foreground),
+                .font(tabular(TEXT_XS))
+                .color(quiet),
         );
     }
     if item.row.selected() {
         e = e.child(icon(&i::CHECK, 14.0).color(c.foreground));
     }
-    if drill {
+    if category || matches!(item.row, Row::Dir(_)) {
         e = e.child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground));
     }
     let (pick, hover, picked) = (hooks.pick.clone(), hooks.hover.clone(), item.clone());
-    e.on_press(move |s: &mut S, tx: &mut rune::Tx| pick(s, &picked, tx))
+    e.on_press(move |s: &mut S, tx: &mut Tx| pick(s, &picked, tx))
         .on_hover(move |s: &mut S| hover(s, n))
 }
 
-pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hooks: &Hooks<S>) -> El {
+/// Whether a line parts `section` from the one above. Files and folders are one search result,
+/// and a canvas selection is part of its page.
+fn parted(above: &Section, section: &Section) -> bool {
+    let file_hits = |s: &Section| matches!(s.heading.as_deref(), Some(FILES | FOLDERS));
+    let layers = matches!(section.items.first(), Some(Item { row: Row::CanvasLayer(_), .. }));
+    section.heading.is_some() && !layers && !(file_hits(above) && file_hits(section))
+}
+
+fn notice(t: &Tokens, words: &str) -> El {
+    pad(col().w_full(), [6.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX]).child(text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap())
+}
+
+/// The drilled panel's title and folder; a press anywhere on it goes back.
+fn back_row<S: 'static>(t: &'static Tokens, key: &str, title: &str, crumb: &str, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
+    let coarse = pointer::coarse();
+    let back = hooks.back.clone();
+    row()
+        .key(format!("{key}-menu-back"))
+        .w_full()
+        .min_h(if coarse { TOUCH_TARGET } else { 32.0 })
+        .px(PANEL_ROW_PX)
+        .gap(GAP)
+        .items_center()
+        .radius(PANEL_ROW_RADIUS)
+        .hover(c.foreground.alpha(MENU_HIGHLIGHT))
+        .press(c.foreground.alpha(GHOST_PRESS))
+        .role("button")
+        .label("Back")
+        .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground))
+        .child(text(title.to_owned()).font(if coarse { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM }).color(c.foreground))
+        .child(text(crumb.to_owned()).font(TEXT_XS).color(c.muted_foreground).truncate().shrink())
+        .on_press(move |s: &mut S, tx: &mut Tx| back(s, tx))
+}
+
+pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &MenuView, hooks: &Hooks<S>) -> El {
     let mut list = col()
         .key(format!("{key}-list"))
         .w_full()
-        .max_h(256.0)
+        .max_h(LIST_MAX)
         .scroll(rune::ScrollSpec { stick_bottom: false });
     let mut n = 0;
     for (s, section) in menu.sections.iter().enumerate() {
         let mut group = col().key(format!("{key}-section-{s}")).w_full();
-        if let Some(h) = &section.heading {
-            group = group.child(pad(
-                text(h.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground),
-                [8.0, 8.0, 4.0, 8.0],
-            ));
+        if s > 0 && parted(&menu.sections[s - 1], section) {
+            group = group.child(panel_divider(t).key(format!("{key}-divider-{s}")));
         }
-        if let Some(notice) = &section.notice {
-            group = group.child(pad(
-                text(notice.clone()).font(TEXT_XS).color(c.muted_foreground),
-                [6.0, 8.0, 6.0, 8.0],
-            ));
-        }
+        group = group.children(section.heading.clone().map(|h| panel_label(t, h))).children(section.notice.as_deref().map(|words| notice(t, words)));
         for item in &section.items {
             group = group.child(menu_row(t, key, n, item, n == menu.highlight, hooks));
             n += 1;
@@ -128,38 +153,10 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
         list = list.child(group);
     }
     if n == 0 && menu.sections.iter().all(|s| s.notice.is_none()) {
-        list = list.child(pad(
-            text(menu.empty).font(TEXT_XS).color(c.muted_foreground),
-            [6.0, 8.0, 6.0, 8.0],
-        ));
+        list = list.child(notice(t, menu.empty));
     }
-    let mut surface = crate::overlay::popover_surface(
-        t,
-        pad(col().key(format!("{key}-menu")).role("listbox").w_full(), [4.0; 4]),
-        12.0,
-    );
-    if let Some(title) = &menu.title {
-        let back = hooks.back.clone();
-        surface = surface.child(
-            row()
-                .key(format!("{key}-menu-back"))
-                .min_h(44.0)
-                .px(8.0)
-                .gap(6.0)
-                .items_center()
-                .role("button")
-                .label("Back")
-                .child(icon(&i::CHEVRON_LEFT, 12.0).color(c.foreground))
-                .child(text(title.clone()).font(TEXT_XS_SEMIBOLD).color(c.foreground))
-                .child(
-                    text(menu.crumb.clone())
-                        .font(TEXT_XS)
-                        .color(c.muted_foreground)
-                        .truncate()
-                        .shrink(),
-                )
-                .on_press(move |s: &mut S, tx: &mut rune::Tx| back(s, tx)),
-        );
-    }
-    surface.child(list)
+    let surface = col().key(format!("{key}-menu")).role("listbox").w_full().padding(PANEL_PAD);
+    crate::overlay::popover_surface(t, surface, 12.0)
+        .children(menu.title.as_deref().map(|title| back_row(t, key, title, &menu.crumb, hooks)))
+        .child(list)
 }
