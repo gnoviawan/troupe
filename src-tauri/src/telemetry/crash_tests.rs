@@ -118,6 +118,26 @@ async fn turning_error_reports_off_mid_drain_stops_sending() {
     crash::write(dir.path(), &record(2_000, "first")).unwrap();
     crash::write(dir.path(), &record(1_000, "second")).unwrap();
     let (ingest, transport) = ingest(200).await;
+    // Each report is checked twice: when it is picked and right before its send.
+    let checks = std::cell::Cell::new(0);
+
+    let drained = crash::drain(dir.path(), &transport, || {
+        checks.set(checks.get() + 1);
+        current_id().filter(|_| checks.get() <= 2)
+    })
+    .await;
+
+    assert_eq!(drained.delivered, 1);
+    assert_eq!(ingest.bodies.lock()[0]["batch"][0]["tag"], "first");
+    assert_eq!(crash_files(dir.path()), 1);
+}
+
+#[tokio::test]
+async fn turning_error_reports_off_right_before_a_send_withholds_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record(2_000, "first")).unwrap();
+    crash::write(dir.path(), &record(1_000, "second")).unwrap();
+    let (ingest, transport) = ingest(200).await;
     let checks = std::cell::Cell::new(0);
 
     let drained = crash::drain(dir.path(), &transport, || {
@@ -126,8 +146,9 @@ async fn turning_error_reports_off_mid_drain_stops_sending() {
     })
     .await;
 
-    assert_eq!(drained.delivered, 1);
-    assert_eq!(ingest.bodies.lock()[0]["batch"][0]["tag"], "first");
+    assert_eq!(drained.delivered, 0);
+    assert_eq!(drained.removed, 1);
+    assert!(ingest.bodies.lock().is_empty());
     assert_eq!(crash_files(dir.path()), 1);
 }
 
@@ -141,14 +162,14 @@ async fn a_crash_deleted_mid_drain_is_not_sent() {
 
     let drained = crash::drain(dir.path(), &transport, || {
         checks.set(checks.get() + 1);
-        if checks.get() == 2 {
+        if checks.get() == 3 {
             crash::clear(dir.path());
         }
         current_id()
     })
     .await;
 
-    assert_eq!(checks.get(), 2);
+    assert_eq!(checks.get(), 3);
     assert_eq!(drained.delivered, 1);
     assert_eq!(
         *ingest.bodies.lock(),

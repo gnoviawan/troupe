@@ -334,6 +334,7 @@ fn count_cli_link(state_dir: &Path, telemetry: Option<&Telemetry>) {
     match taken {
         Ok(true) => {
             telemetry.record(TelemetryEvent::ConnectLinked);
+            telemetry.send_soon();
         }
         Ok(false) => {}
         Err((code, _)) => log::warn!("Troupe Connect link not counted: {code}"),
