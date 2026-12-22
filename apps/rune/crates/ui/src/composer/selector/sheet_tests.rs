@@ -15,6 +15,8 @@ struct S {
     fields: Fields,
     routes: Vec<SheetRoute>,
     account: AccountChipView,
+    armed: bool,
+    context: Option<u32>,
     acts: Vec<SheetAct>,
 }
 
@@ -42,20 +44,21 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
     let t = theme::tokens(theme::DEFAULT_FAMILY, true);
     let mut selector = samples::spec(s.sample, "chat", &s.fields);
     selector.account = Some(s.account.clone());
+    selector.armed = s.armed;
     let spec = SheetSpec {
         selector,
         routes: &s.routes,
         provider_edit: &s.fields.empty,
         mode: None,
         model_counts: BTreeMap::new(),
-        context: None,
+        context: s.context.map(|percent| super::sheet::ContextUse { percent, compact: None }),
         glyph: &|_, size| icon(&theme::icons::BOT, size),
     };
     col().w_full().px(12.0).gap(8.0).children(sheet_body(t, &spec, &hooks()).children)
 }
 
 fn sheet(sample: Sample, routes: Vec<SheetRoute>, account: AccountChipView, width: f32) -> Runtime<S> {
-    let state = S { sample, fields: Fields::of(sample), routes, account, acts: Vec::new() };
+    let state = S { sample, fields: Fields::of(sample), routes, account, armed: false, context: None, acts: Vec::new() };
     let mut rt = Runtime::new(state, view, (width, 1600.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
@@ -106,6 +109,16 @@ fn the_usage_row_shows_the_reading_nearest_its_limit_and_opens_the_accounts() {
 }
 
 #[test]
+fn the_account_of_the_chats_agent_leaves_while_a_switch_waits() {
+    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
+    let has = |rt: &Runtime<S>| rt.elements().iter().any(|e| e.key.as_deref() == Some("model-sheet-account") && !e.exiting);
+    assert!(has(&rt));
+    rt.update(|s, _| s.armed = true);
+    rt.frame(0.032);
+    assert!(!has(&rt), "the next message goes to another agent");
+}
+
+#[test]
 fn an_account_that_cannot_run_says_why_and_one_that_changes_is_off() {
     let mut out = samples::account(false);
     out.readings.clear();
@@ -151,4 +164,58 @@ fn every_model_row_starts_with_its_agents_icon() {
     let row = at(&rt, "model-sheet-model-Opus 4.5");
     let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Opus 4.5") && e.rect[1] >= row.rect[1]).expect("the title");
     assert_eq!(title.rect[0] - row.rect[0], 14.0 + 16.0 + 12.0);
+}
+
+#[test]
+fn every_state_keeps_the_phones_text_and_button_size_inside_320_points() {
+    let setup = || vec![SheetRoute::Setup("codex".to_owned())];
+    for (sample, routes) in [
+        (Sample::Main, vec![]),
+        (Sample::Stale, vec![]),
+        (Sample::Error, vec![]),
+        (Sample::Busy, vec![]),
+        (Sample::BusyWait, vec![]),
+        (Sample::Install, vec![]),
+        (Sample::Installing, vec![]),
+        (Sample::Setup, setup()),
+        (Sample::SetupSignIn, setup()),
+    ] {
+        let rt = sheet(sample, routes, samples::account(false), 320.0);
+        let buttons: Vec<String> = rt.elements().into_iter().filter(|e| e.role == "button").map(|e| e.path).collect();
+        for e in rt.elements() {
+            if e.text.as_deref().is_some_and(|w| !w.is_empty()) {
+                let (size, weight) = e.text_style.as_ref().map(|s| (s.size, s.weight)).expect("a text style");
+                // A `Button` sets its own words at 14/500.
+                let on_a_button = (size, weight) == (14.0, 500.0) && buttons.iter().any(|b| e.path.starts_with(b));
+                assert!(size >= 15.0 || on_a_button, "{sample:?}: {:?} is {size} points", e.text);
+                assert!(e.rect[0] + e.rect[2] <= 308.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.text, e.rect);
+            }
+            if e.role == "button" || (e.role == "textbox" && e.key.as_deref() != Some("model-sheet-search")) {
+                assert!(e.target[3] >= 44.0, "{sample:?}: {:?} {:?} is {} high", e.key, e.label, e.target[3]);
+                assert!(e.rect[0] >= 11.5 && e.rect[0] + e.rect[2] <= 308.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.key, e.rect);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_context_reading_warns_as_it_nears_the_limit() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
+    for (percent, ink) in [(41, c.muted_foreground), (80, c.warning), (100, c.destructive)] {
+        rt.update(|s, _| s.context = Some(percent));
+        rt.frame(0.032);
+        rt.settle_all();
+        rt.frame(0.048);
+        let words = format!("{percent}%");
+        let value = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(&words)).expect("the reading");
+        assert_eq!(value.text_color, Some(ink), "{percent}%");
+    }
+}
+
+#[test]
+fn the_search_field_shows_its_edge() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let rt = sheet(Sample::ManyModels, Vec::new(), samples::account(false), 390.0);
+    assert!(rt.elements().iter().any(|e| e.border_color == Some(c.field_border) && e.rect[3] == 44.0));
 }

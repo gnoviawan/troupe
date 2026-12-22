@@ -26,8 +26,10 @@ use theme::icons as i;
 
 use self::rows::{Accessory, Row, group, hint, message, search_field, title_text, value_text};
 pub use self::usage::{CompactView, ContextUse};
-use super::setup::{busy_block, install_state, status_actions};
+use super::rows::favorite_star;
+use super::states::{busy, install, own_error};
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
+use crate::base::{IconActionButton, IconActionSize};
 use crate::composer::controls::{Risk, chip_label, mode_kind};
 use crate::mobile::sheet_card;
 use crate::type_::TEXT_TOUCH;
@@ -146,33 +148,16 @@ fn refresh_aside<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks:
     if !spec.can_refresh_models {
         return None;
     }
-    let c = &t.colors;
-    let name = spec
-        .projection
-        .view_tab
-        .as_ref()
-        .map_or_else(|| "this agent".to_owned(), |tab| tab.name.clone());
-    let glyph: El = if spec.models_refreshing {
-        Spinner::new().size(16.0).decorative().build(c.muted_foreground, false)
-    } else {
-        icon(&i::REFRESH_CW, 16.0).color(c.muted_foreground).a11y_hidden()
-    };
-    let mut button = row()
-        .key(format!("{}-provider-refresh", spec.key))
-        .role("button")
-        .label(format!("Refresh {name} models"))
-        .size(44.0, 44.0)
-        .center()
-        .radius(8.0)
-        .disabled(spec.disabled || spec.models_refreshing)
-        .child(glyph);
-    if !spec.disabled && !spec.models_refreshing {
+    let name = spec.projection.view_tab.as_ref().map_or_else(|| "this agent".to_owned(), |tab| tab.name.clone());
+    let off = spec.disabled || spec.models_refreshing;
+    let mut button = IconActionButton::new(&i::REFRESH_CW, format!("Refresh {name} models")).disabled(off);
+    if spec.models_refreshing {
+        button = button.icon_element(Spinner::new().size(14.0).decorative().build(t.colors.muted_foreground, false));
+    }
+    let mut button = button.build(t).key(format!("{}-provider-refresh", spec.key));
+    if !off {
         let on = hooks.selector.act.clone();
-        button = button.hover(c.foreground.alpha(0.06)).focusable(true).on_press(move |s: &mut S, tx: &mut Tx| {
-            on(s, SelectorAct::RefreshModels, tx);
-        });
-    } else {
-        button = button.opacity(0.5);
+        button = button.on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::RefreshModels, tx));
     }
     Some(button)
 }
@@ -259,8 +244,7 @@ fn list<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks
             (group(t, None, rows), 0)
         }
         PanelView::Install { tab, entry, installing, install_blocked, can_install } => {
-            let act = hooks.selector.clone();
-            let el = install_state(t, KEY, tab, tab.config_id.clone(), entry_disable_reason(entry), *installing, *install_blocked, *can_install, &act);
+            let el = install(t, KEY, tab, entry_disable_reason(entry), *installing, *install_blocked, *can_install, true, &hooks.selector);
             (el, 0)
         }
         PanelView::Effective { catalog, favorites, stale } => {
@@ -284,7 +268,7 @@ fn list<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks
                 && let Some(error) = &status.error
             {
                 let title = format!("{}. These models are from the last session.", error.label);
-                col_el = col_el.child(status_actions(t, KEY, title, Some(&error.detail), status, true, &hooks.selector));
+                col_el = col_el.child(own_error(t, KEY, title, Some(&error.detail), status, true, true, &hooks.selector));
             }
             (col_el, catalog.options.len())
         }
@@ -303,7 +287,7 @@ fn list<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks
             let view = p.view_id.as_deref();
             let mut col_el = col().w_full().gap(8.0).child(group(t, None, model_rows(t, spec, hooks, view, &catalog.options, None, false, None)));
             col_el = if *confirming {
-                col_el.child(busy_block(t, KEY, &sel.current_agent_name, sel.turn_busy, &hooks.selector))
+                col_el.child(busy(t, KEY, &sel.current_agent_name, sel.turn_busy, true, &hooks.selector))
             } else {
                 let target = name_of(&p.all_tabs, view);
                 col_el.child(hint(t, if sel.empty_chat { format!("Starts this chat on {target}") } else { format!("Switches to {target} on the next send") }))
@@ -312,7 +296,7 @@ fn list<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks
         }
         PanelView::Error { title, detail, status, can_retry, sign_in_tab } => {
             if let Some(status) = status {
-                return (status_actions(t, KEY, title.clone(), detail.as_deref(), status, false, &hooks.selector), 0);
+                return (own_error(t, KEY, title.clone(), detail.as_deref(), status, false, true, &hooks.selector), 0);
             }
             let mut actions = Vec::new();
             if p.view_id != p.effective_id
@@ -419,7 +403,6 @@ fn model_rows<S: 'static>(
     show_agent: bool,
     fav: Option<&FavoriteHit>,
 ) -> Vec<El> {
-    let c = &t.colors;
     let sel = &spec.selector;
     let p = &sel.projection;
     let tab = tab_of(&p.all_tabs, config_id);
@@ -463,16 +446,7 @@ fn model_rows<S: 'static>(
                     options: fav_options.clone(),
                     in_favorites: fav.is_some(),
                 });
-                let mut star = row()
-                    .key(format!("{key}-star"))
-                    .role("button")
-                    .label(if on { "Remove from favorites" } else { "Add to favorites" })
-                    .checked(on)
-                    .disabled(sel.disabled)
-                    .w(44.0)
-                    .self_stretch()
-                    .center()
-                    .child(icon(&i::STAR, 16.0).color(if on { c.foreground } else { c.muted_foreground.alpha(0.6) }));
+                let mut star = favorite_star(t, on, sel.disabled, IconActionSize::Default).key(format!("{key}-star"));
                 if !sel.disabled {
                     star = star.on_press(send(hooks, toggle));
                 }

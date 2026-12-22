@@ -81,18 +81,22 @@ pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &Acco
             );
         }
     }
-    let off = disabled || view.switching;
+    // While the account changes the row does nothing but still holds focus: a pick in the list
+    // sends focus back to it.
+    let inert = disabled || view.switching;
     let mut out = plain_row(t, 44.0)
         .key(row_key(key))
         .role("button")
         .label(view.aria.clone())
         .expanded(false)
-        .focusable(!off)
-        .disabled(off)
+        .focusable(!disabled)
+        .disabled(disabled)
         .child(row().w(16.0).center().child(status(t, view)))
         .child(col().grow(1.0).min_w(0.0).child(name).child(usage))
         .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden());
-    if !off {
+    if inert {
+        out = out.hover(c.foreground.alpha(0.0)).press(c.foreground.alpha(0.0));
+    } else {
         let first = view.rows.iter().find(|r| r.checked && !r.disabled).or_else(|| view.rows.iter().find(|r| !r.disabled));
         let first = first.map_or_else(|| format!("{key}-account-manage"), |r| item_key(key, r.id.as_deref()));
         let (on, provider) = (hooks.act.clone(), view.provider);

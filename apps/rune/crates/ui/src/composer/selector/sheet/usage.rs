@@ -3,7 +3,7 @@
 //! same acts.
 
 use model::compact::CompactPhase;
-use model::settings::accounts::UsageTone;
+use model::settings::accounts::usage_tone;
 use rune::{El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -37,14 +37,9 @@ pub struct CompactView {
 /// `UsageCard`: the account's use and the context window.
 pub(super) fn usage_card<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, hooks: &SheetHooks<S>) -> Option<El> {
     let c = &t.colors;
-    let mut rows: Vec<El> = spec.selector.account.iter().map(|a| account_row(t, a, spec.selector.disabled, hooks)).collect();
+    let mut rows: Vec<El> = spec.selector.shown_account().into_iter().map(|a| account_row(t, a, spec.selector.disabled, hooks)).collect();
     if let Some(ContextUse { percent, compact }) = spec.context {
-        let tone = model::settings::accounts::usage_tone(f64::from(percent));
-        let fill = match tone {
-            UsageTone::Normal => c.foreground.alpha(0.7),
-            UsageTone::Warning => c.warning,
-            UsageTone::Critical => c.destructive,
-        };
+        let ink = reading_ink(t, usage_tone(f64::from(percent)));
         let bar = row()
             .a11y_hidden()
             .mt(6.0)
@@ -53,7 +48,7 @@ pub(super) fn usage_card<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, h
             .radius(3.0)
             .fill(c.foreground.alpha(0.1))
             .clip_rounded(3.0)
-            .child(el().h(6.0).w(128.0 * percent.min(100) as f32 / 100.0).radius(3.0).fill(fill));
+            .child(el().h(6.0).w(128.0 * percent.min(100) as f32 / 100.0).radius(3.0).fill(ink));
         let mut title = col().min_w(0.0).child(title_text(t, "Context")).child(bar);
         let failed = compact.is_some_and(|k| k.phase == CompactPhase::Failed);
         if failed {
@@ -61,7 +56,7 @@ pub(super) fn usage_card<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>, h
         }
         let mut r = Row::new(t, format!("{KEY}-usage-context"), format!("Context, {percent}%"));
         r.title = title;
-        r.value = Some(value_text(format!("{percent}%"), c.muted_foreground));
+        r.value = Some(value_text(format!("{percent}%"), ink));
         let aside = compact.map(|k| compact_button(t, k, hooks));
         rows.push(r.build::<S>(t, None::<fn(&mut S, &mut Tx)>, aside));
     }

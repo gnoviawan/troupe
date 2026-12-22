@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use model::selector::{AgentTab, row_accessible_name};
+use model::settings::accounts::usage_tone;
 use rune::{Color, El, Icon, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::account::reading_ink;
 use super::{ContextSummaryView, SelectorAct, SelectorHooks};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::base::badge::{Badge, BadgeVariant};
@@ -16,6 +18,7 @@ use crate::base::button::GHOST_PRESS;
 use crate::base::diff_stat_counts::tabular;
 use crate::base::{IconActionButton, IconActionSize};
 use crate::composer::controls::token_count;
+use crate::overlay::menu::{MENU_HIGHLIGHT, MENU_PICKED};
 use crate::type_::{LABEL_SECTION, TEXT_XS};
 
 /// The panel's own edge, and a row's inset inside it: text starts 16 px in.
@@ -97,6 +100,16 @@ pub(super) fn agent_glyph_or_bot(t: &Tokens, icons: Option<&AgentIcons>, data: &
     }
 }
 
+/// The button that adds a model to the favorites or takes it out: a filled star in the text's ink
+/// for a favorite, else a quiet outline.
+pub(super) fn favorite_star(t: &Tokens, starred: bool, disabled: bool, size: IconActionSize) -> El {
+    let c = &t.colors;
+    let label = if starred { "Remove from favorites" } else { "Add to favorites" };
+    let star = IconActionButton::new(&i::STAR, label).size(size).disabled(disabled);
+    let ink = if disabled { c.disabled_foreground } else { c.foreground };
+    if starred { star.icon_element(icon(&*STAR_FILLED, 14.0).color(ink)) } else { star }.build(t)
+}
+
 /// The agent, model and option values a star toggles.
 pub(super) type FavoriteTarget = (String, String, Option<BTreeMap<String, String>>);
 
@@ -175,20 +188,17 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, glyphs: Glyphs<'_>, args
         .press(c.foreground.alpha(GHOST_PRESS))
         .hover_group()
         .child(main);
-    if args.selected {
-        out = out.fill(c.foreground.alpha(0.10));
-    } else if args.highlighted {
-        out = out.fill(c.foreground.alpha(0.06));
-    }
+    // The keyboard highlight lies over the picked fill, as it does in a menu.
+    out = match (args.selected, args.highlighted) {
+        (true, true) => out.fill(c.foreground.alpha(MENU_PICKED + MENU_HIGHLIGHT * (1.0 - MENU_PICKED))),
+        (true, false) => out.fill(c.foreground.alpha(MENU_PICKED)),
+        (false, true) => out.fill(c.foreground.alpha(MENU_HIGHLIGHT)),
+        (false, false) => out,
+    };
     if let Some((config_id, model_id, options)) = args.favorite {
         let on = hooks.act.clone();
         let toggle = SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: args.in_favorites };
-        let label = if args.starred { "Remove from favorites" } else { "Add to favorites" };
-        let mut star = IconActionButton::new(&i::STAR, label).size(IconActionSize::Sm).disabled(disabled);
-        if args.starred {
-            star = star.icon_element(icon(&*STAR_FILLED, 14.0).color(c.warning));
-        }
-        let mut star = star.build(t).key(format!("{}-star", args.key));
+        let mut star = favorite_star(t, args.starred, disabled, IconActionSize::Sm).key(format!("{}-star", args.key));
         if !args.starred && !args.selected && !touch {
             star = star.group_opacity(0.0, 1.0);
         }
@@ -261,7 +271,9 @@ pub(super) fn hint_row(t: &Tokens, glyph: Option<&'static Icon>, words: String) 
 /// The conversation's share of the context window: the words, and a bar under them.
 pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView) -> El {
     let c = &t.colors;
-    let words = format!("{} / {} · {}%", token_count(usage.conversation_used), token_count(usage.conversation_size), usage.percent.round() as i64);
+    let percent = usage.percent.round();
+    let words = format!("{} / {} · {}%", token_count(usage.conversation_used), token_count(usage.conversation_size), percent as i64);
+    let ink = reading_ink(t, usage_tone(percent));
     col()
         .key("selector-context-summary")
         .help(usage.title())
@@ -275,11 +287,11 @@ pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(text("Context").font(TEXT_XS).color(c.muted_foreground).grow(1.0))
-                .child(text(words).font(tabular(TEXT_XS)).color(c.muted_foreground).single_line()),
+                .child(text(words).key("selector-context-words").font(tabular(TEXT_XS)).color(ink).single_line()),
         )
         .child(
             row().key("selector-context-bar").w_full().h(4.0).radius(2.0).fill(c.muted).a11y_hidden().child(
-                el().key("fill").h(4.0).radius(2.0).fill(c.muted_foreground).w_frac((usage.percent / 100.0).clamp(0.0, 1.0) as f32),
+                el().key("fill").h(4.0).radius(2.0).fill(ink).w_frac((usage.percent / 100.0).clamp(0.0, 1.0) as f32),
             ),
         )
 }

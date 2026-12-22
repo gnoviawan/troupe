@@ -92,8 +92,7 @@ pub fn selector_panel<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, h
         if options.is_some() || usage.is_some() {
             middle = middle.child(divider(t)).children(options).children(usage);
         }
-        // The account belongs to the agent that runs the chat now, not to an armed one.
-        if let Some(account) = spec.account.as_ref().filter(|_| !spec.armed) {
+        if let Some(account) = spec.shown_account() {
             middle = middle.child(divider(t)).child(account_row(t, key, account, spec.disabled, hooks));
         }
     }
@@ -227,7 +226,7 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
 
     match &p.view {
         PanelView::Search { count: 0, .. } => {
-            return Body::only(message(t, "No models or agents match.", Some("Try another name."), Lead::None));
+            return Body::only(message(t, "No models or agents match.", Some("Try another name."), Lead::None, false));
         }
         PanelView::Search { own, others, agents, .. } => {
             let effective = p.effective_id.as_deref();
@@ -269,10 +268,10 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
         }
         PanelView::Install { tab, entry, installing, install_blocked, can_install } => {
             let reason = entry_disable_reason(entry);
-            return Body::only(install(t, key, tab, reason, *installing, *install_blocked, *can_install, hooks));
+            return Body::only(install(t, key, tab, reason, *installing, *install_blocked, *can_install, false, hooks));
         }
         PanelView::Effective { catalog: None, .. } => {
-            return Body::only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None));
+            return Body::only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None, false));
         }
         PanelView::Effective { catalog: Some(cat), favorites, stale } => {
             let heading = if favorites.is_empty() {
@@ -292,7 +291,7 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
             }
             if let Some((status, err)) = stale.as_ref().and_then(|s| Some((s, s.error.as_ref()?))) {
                 let title = format!("{}. These models are from the last session.", err.label);
-                out.below = Some(own_error(t, key, title, Some(&err.detail), status, true, hooks));
+                out.below = Some(own_error(t, key, title, Some(&err.detail), status, true, false, hooks));
             }
         }
         PanelView::Current { catalog } => {
@@ -300,7 +299,7 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
             let keeps = format!("Keeps {viewed} and cancels the switch to {}.", name_of(&p.all_tabs, p.effective_id.as_deref()));
             let hint = hint_row(t, Some(&i::UNDO2), keeps);
             let Some(cat) = catalog else {
-                let none = message(t, format!("{viewed} gives no model choice."), spec.capabilities.as_deref(), Lead::None);
+                let none = message(t, format!("{viewed} gives no model choice."), spec.capabilities.as_deref(), Lead::None, false);
                 return Body::only(col().w_full().child(none).child(hint));
             };
             out.push(section_label(t, format!("{viewed} models")), LABEL);
@@ -318,7 +317,7 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
                 model(row, &mut out);
             }
             out.below = Some(if *confirming {
-                busy(t, key, &spec.current_agent_name, spec.turn_busy, hooks)
+                busy(t, key, &spec.current_agent_name, spec.turn_busy, false, hooks)
             } else {
                 let words = if spec.empty_chat {
                     format!("Starts this chat on {target}.")
@@ -329,12 +328,12 @@ fn panel_body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &S
             });
         }
         PanelView::Error { title, detail, status: Some(status), .. } => {
-            return Body::only(own_error(t, key, title.clone(), detail.as_deref(), status, false, hooks));
+            return Body::only(own_error(t, key, title.clone(), detail.as_deref(), status, false, false, hooks));
         }
         PanelView::Error { title, detail, can_retry, .. } => {
             return Body::only(other_error(t, key, title, detail.as_deref(), *can_retry, spec.other_sign_in.as_ref(), hooks));
         }
-        PanelView::Loading { title } => return Body::only(message(t, title.clone(), None, Lead::Loading)),
+        PanelView::Loading { title } => return Body::only(message(t, title.clone(), None, Lead::Loading, false)),
     }
     out
 }

@@ -174,6 +174,14 @@ pub struct SelectorSpec<'a> {
     pub chip_icon: Option<AgentIconData>,
 }
 
+impl SelectorSpec<'_> {
+    /// The account to show with the models: none while a switch waits, since it belongs to the
+    /// agent that runs the chat now, not to the armed one.
+    fn shown_account(&self) -> Option<&AccountChipView> {
+        self.account.as_ref().filter(|_| !self.armed)
+    }
+}
+
 /// A key the search field hands to the panel (`onSearchKeyDown`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavKey {

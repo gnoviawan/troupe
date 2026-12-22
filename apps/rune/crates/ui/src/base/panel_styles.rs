@@ -67,6 +67,7 @@ pub struct Segmented<'a> {
     active: usize,
     icons: Option<&'a [&'static Icon]>,
     options: Option<&'a [bool]>,
+    helps: Option<&'a [Option<&'a str>]>,
 }
 
 impl<'a> Segmented<'a> {
@@ -77,6 +78,7 @@ impl<'a> Segmented<'a> {
             active,
             icons: None,
             options: None,
+            helps: None,
         }
     }
 
@@ -86,6 +88,13 @@ impl<'a> Segmented<'a> {
     /// last segment draws none as chosen.
     pub fn options(mut self, enabled: &'a [bool]) -> Self {
         self.options = Some(enabled);
+        self
+    }
+
+    /// What segment `i` says under the pointer: what a pick means, or why it can't be picked. A
+    /// reader hears the reason with the segment's name.
+    pub fn helps(mut self, helps: &'a [Option<&'a str>]) -> Self {
+        self.helps = Some(helps);
         self
     }
 
@@ -137,6 +146,12 @@ impl<'a> Segmented<'a> {
                 .disabled(!enabled)
                 // Inset: segments sit 2 px apart, so an outset ring would cover the neighbour.
                 .focus_ring(2.0, -2.0, c.focus_ring);
+            if let Some(help) = self.helps.and_then(|h| h.get(i).copied().flatten()) {
+                seg = seg.help(help.to_owned());
+                if !enabled {
+                    seg = seg.label(format!("{name} \u{2014} {help}"));
+                }
+            }
             let ink = if active { c.foreground } else { c.muted_foreground };
             let glyph = self.icons.and_then(|icons| icons.get(i).copied());
             if glyph.is_some() {
@@ -304,6 +319,12 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32, d
         // the edge while focused, so the hover edge only shows at rest.
         .hover_border(c.field_border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
+}
+
+/// The edge of a text field that stands on a card: 3:1 against it at rest, the focus ring over it
+/// while it is typed in.
+pub fn field_edge(t: &Tokens, field: El) -> El {
+    field.border(1.0, t.colors.field_border).focus_within_ring(1.0, -1.0, t.colors.focus_ring)
 }
 
 /// A [`panel_field`] (or [`panel_field_h`]) that is disabled: `disabled:border-border

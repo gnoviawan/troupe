@@ -7,6 +7,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::EditAccess;
+use crate::base::field_edge;
 use crate::mobile::sheet_card;
 use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_TOUCH_MEDIUM};
 
@@ -130,7 +131,7 @@ pub(super) fn group(t: &Tokens, label: Option<String>, rows: Vec<El>) -> El {
 }
 
 pub(super) fn hint(t: &Tokens, words: String) -> El {
-    row().w_full().px(12.0).child(text(words).font(TEXT_TOUCH).color(t.colors.muted_foreground).wrap())
+    row().w_full().px(12.0).child(text(words).font(TEXT_TOUCH).color(t.colors.muted_foreground).wrap().grow(1.0).min_w(0.0))
 }
 
 pub(super) fn message(t: &Tokens, title: &str, detail: Option<&str>) -> El {
@@ -168,7 +169,7 @@ pub(super) fn search_field<S: 'static>(
         .w_full()
         .on_edit_menu(rune::edit_access(move |s: &mut S| access(s)))
         .on_input_change(on_change);
-    row()
+    let field = row()
         .w_full()
         .h(44.0)
         .px(12.0)
@@ -176,7 +177,7 @@ pub(super) fn search_field<S: 'static>(
         .items_center()
         .radius(8.0)
         .fill(c.card)
-        .border(0.5, c.popover_edge)
         .child(icon(&i::SEARCH, 16.0).color(c.muted_foreground).a11y_hidden())
-        .child(col().grow(1.0).min_w(0.0).child(input))
+        .child(col().grow(1.0).min_w(0.0).child(input));
+    field_edge(t, field)
 }

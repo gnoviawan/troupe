@@ -5,7 +5,7 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 
 use super::{KEY, SheetAct, SheetHooks, SheetSpec, send};
-use crate::composer::selector::setup::sign_in_actions;
+use crate::composer::selector::setup::sign_in_form;
 use crate::composer::selector::{SelectorAct, SetupView};
 use crate::type_::{TEXT_TOUCH, TITLE_LG};
 use crate::{Button, ButtonSize, ButtonVariant};
@@ -51,7 +51,7 @@ pub(super) fn setup_screen<S: 'static>(t: &'static Tokens, spec: &SheetSpec<'_>,
         SetupPhase::Starting | SetupPhase::Ready => (hero(format!("Starting {name}"), Some("Reading its models.".to_owned())), button("Starting…".to_owned(), "busy", false, None)),
         SetupPhase::SignIn { error } => {
             let actions = match &setup.sign_in {
-                Some(sign) => sign_in_actions(t, &format!("{KEY}-setup"), sign, disabled, SelectorAct::SetupRetry, &hooks.selector),
+                Some(sign) => sign_in_form(t, &format!("{KEY}-setup"), sign, disabled, SelectorAct::SetupRetry, true, &hooks.selector),
                 None => button("Try again".to_owned(), "retry", !disabled, Some(SelectorAct::SetupRetry)),
             };
             (hero(format!("Sign in to {name}"), Some(error.detail.clone())), col().w_full().child(actions))

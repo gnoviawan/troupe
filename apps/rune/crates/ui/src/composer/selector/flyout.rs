@@ -5,12 +5,13 @@ use model::selector::{ChoiceSection, OptionChoice};
 use rune::{El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, row, text};
 use theme::Tokens;
 
+use super::rows::{PANEL_PAD, ROW_PX};
 use super::{SelectorAct, SelectorHooks};
 use crate::overlay::Placement;
 use crate::type_::{LABEL_SECTION, TEXT_SM_MEDIUM, TEXT_XS};
 
 /// A choice the agent refused (`use-option-values`' `REJECTED_TITLE`).
-const REJECTED_TITLE: &str = "Not available for this agent";
+pub(super) const REJECTED_TITLE: &str = "Not available for this agent";
 
 /// The key every element of the open flyout `id` is keyed under in the panel keyed
 /// `panel_key`, and the row whose own press toggles it. Focus anywhere else, once it has been
@@ -200,8 +201,8 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
         out.px(12.0).pb(12.0)
     } else {
         // The touch sheet's title names it there.
-        out.padding(4.0).child(
-            row().h(28.0).px(8.0).items_center().child(
+        out.padding(PANEL_PAD).child(
+            row().h(28.0).px(ROW_PX).items_center().child(
                 text(menu.label.to_owned()).font(LABEL_SECTION).color(c.muted_foreground).single_line().truncate().min_w(0.0),
             ),
         )
@@ -218,7 +219,7 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             .checked(selected)
             .w_full()
             .min_h(row_h)
-            .px(8.0)
+            .px(ROW_PX)
             .gap(8.0)
             .items_center()
             .radius(6.0)

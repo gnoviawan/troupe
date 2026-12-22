@@ -36,7 +36,7 @@ pub fn tab_room(tab: &dyn Fn(&AgentTab) -> f32) -> TabRoom<'_> {
 }
 
 /// The agents a pick can go to, by name, and the rest behind "More agents". While another
-/// agent's models show, the composer's own agent carries a dot.
+/// agent's models show, the composer's own agent carries a neutral dot, and its name says so.
 pub(super) fn tab_strip<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>) -> Option<El> {
     let p = &spec.projection;
     let has_more = !p.tabs.overflow.is_empty();
@@ -87,7 +87,7 @@ pub(super) fn tab_strip<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
             btn = btn.shrink().help_when_descendant_truncated("name", tab.name.clone(), None);
         }
         if current {
-            btn = btn.child(el().key("current").size(DOT, DOT).radius(DOT / 2.0).fill(c.success).a11y_hidden());
+            btn = btn.child(el().key("current").size(DOT, DOT).radius(DOT / 2.0).fill(c.muted_foreground).a11y_hidden());
         }
         strip = strip.child(btn);
     }

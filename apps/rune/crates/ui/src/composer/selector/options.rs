@@ -9,7 +9,7 @@ use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::flyout::{ChoiceMenu, open_choices, option_flyout};
+use super::flyout::{ChoiceMenu, REJECTED_TITLE, open_choices, option_flyout};
 use super::panel::PANEL_WIDTH;
 use super::rows::{PANEL_PAD, ROW_PX, section_label};
 use super::{SelectorAct, SelectorHooks};
@@ -124,11 +124,12 @@ fn effort_track<S: 'static>(
 ) -> El {
     let names: Vec<&str> = choices.iter().map(|c| c.name.as_str()).collect();
     let enabled: Vec<bool> = choices.iter().map(|c| !disabled && !c.unavailable).collect();
+    let helps: Vec<Option<&str>> = choices.iter().map(|c| if c.unavailable { Some(REJECTED_TITLE) } else { c.description.as_deref() }).collect();
     let active = choices.iter().position(|c| value == Some(c.value.as_str())).unwrap_or(usize::MAX);
     let on = hooks.act.clone();
     let option_id = option_id.to_owned();
     let values: Rc<[String]> = choices.iter().map(|c| c.value.clone()).collect();
-    let track = Segmented::new(label, &names, active).options(&enabled).build(t, key, false, move |s: &mut S, i: usize| {
+    let track = Segmented::new(label, &names, active).options(&enabled).helps(&helps).build(t, key, false, move |s: &mut S, i: usize| {
         on(s, SelectorAct::SetOption { option_id: option_id.clone(), value: values[i].clone() }, &mut Tx::default());
     });
     col().key(key.to_owned()).w_full().pb(4.0).child(section_label(t, label)).child(row().w_full().px(ROW_PX).child(track))

@@ -14,6 +14,11 @@ struct S {
     fields: Fields,
     flyout: Option<String>,
     accounts_open: bool,
+    /// A pick of an account closes the list and starts the switch, as the app's does.
+    switches: bool,
+    switching: bool,
+    /// What a test sets on the sample's spec.
+    change: fn(&mut SelectorSpec<'_>),
     open: bool,
     narrow: bool,
     /// The width of the pane the composer sits in, against the window's left edge.
@@ -30,6 +35,10 @@ fn hooks() -> SelectorHooks<S> {
             match &act {
                 SelectorAct::ToggleFlyout(id) => s.flyout.clone_from(id),
                 SelectorAct::Account { act: AccountAct::Open(open), .. } => s.accounts_open = *open,
+                SelectorAct::Account { act: AccountAct::Choose(_), .. } if s.switches => {
+                    s.accounts_open = false;
+                    s.switching = true;
+                }
                 _ => {}
             }
             s.acts.push(act);
@@ -50,7 +59,9 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
     spec.open_flyout.clone_from(&s.flyout);
     if let Some(account) = &mut spec.account {
         account.open |= s.accounts_open;
+        account.switching = s.switching;
     }
+    (s.change)(&mut spec);
     let chip = selector_chip(t, &spec, s.narrow, &hooks(), |_| {});
     let pane = col()
         .w(s.pane)
@@ -64,7 +75,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
 }
 
 fn window(sample: Sample, size: (f32, f32), pane: f32) -> Runtime<S> {
-    let state = S { sample, fields: Fields::of(sample), flyout: None, accounts_open: false, open: true, narrow: false, pane, acts: Vec::new() };
+    let state = S { sample, fields: Fields::of(sample), flyout: None, accounts_open: false, switches: false, switching: false, change: |_| {}, open: true, narrow: false, pane, acts: Vec::new() };
     let mut rt = Runtime::new(state, view, size, Env::new(true, 1.0));
     settle(&mut rt);
     rt
@@ -227,6 +238,9 @@ fn the_composers_own_agent_carries_a_dot_while_another_is_viewed() {
     let rt = shown(Sample::OtherAgent);
     let tab = at(&rt, &format!("tab-{}", samples::CLAUDE));
     assert_eq!(tab.label.as_deref(), Some("Claude Code, current agent"));
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let fills: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&tab.path) && e.rect[2] == 6.0).map(|e| e.fill).collect();
+    assert_eq!(fills, [c.muted_foreground], "a neutral mark: it says nothing about the connection");
     let rt = shown(Sample::Main);
     assert_eq!(at(&rt, &format!("tab-{}", samples::CLAUDE)).label.as_deref(), Some("Claude Code"));
 }
@@ -302,6 +316,59 @@ fn the_account_row_opens_the_list_and_every_row_of_it_works() {
     assert_eq!(focused(&rt).as_deref(), Some("chat-account"));
     press(&mut rt, Key::Right);
     assert_eq!(focused(&rt).as_deref(), Some("chat-account-row-follow"), "Right opens it too");
+}
+
+#[test]
+fn a_picked_account_keeps_the_focus_on_its_row_while_it_switches() {
+    let mut rt = shown(Sample::Main);
+    rt.update(|s, _| s.switches = true);
+    tap(&mut rt, "account");
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Text(" ".into()));
+    assert!(rt.state.switching, "Space picks the account");
+    assert_eq!(focused(&rt).as_deref(), Some("chat-account"));
+    let sent = rt.state.acts.len();
+    press(&mut rt, Key::Text(" ".into()));
+    press(&mut rt, Key::Right);
+    tap(&mut rt, "account");
+    assert_eq!(rt.state.acts.len(), sent, "the row does nothing until the switch ends");
+    rt.update(|s, _| s.switching = false);
+    settle(&mut rt);
+    assert_eq!(focused(&rt).as_deref(), Some("chat-account"));
+    press(&mut rt, Key::Right);
+    assert!(find(&rt, "chat-account-list").is_some(), "then it opens the list again");
+}
+
+#[test]
+fn an_effort_level_says_what_it_does_or_why_it_is_off() {
+    let mut rt = shown(Sample::Main);
+    rt.update(|s, _| s.change = |spec| {
+        let ChoiceSection::Radio { choices, .. } = &mut spec.edit_sections[0] else { panic!("Effort is a choice") };
+        choices[0].description = Some("Answers sooner".to_owned());
+        choices[3].unavailable = true;
+    });
+    settle(&mut rt);
+    let low = at(&rt, "opt-thinking/0");
+    assert_eq!((low.label.as_deref(), low.help.as_deref()), (Some("Low"), Some("Answers sooner")));
+    let max = at(&rt, "opt-thinking/3");
+    assert!(max.disabled);
+    assert_eq!((max.label.as_deref(), max.help.as_deref()), (Some("Max \u{2014} Not available for this agent"), Some("Not available for this agent")));
+    assert_eq!(at(&rt, "opt-thinking/1").help, None);
+}
+
+#[test]
+fn the_highlight_shows_on_the_selected_model_too() {
+    let row = |highlight: usize| {
+        let mut rt = shown(Sample::Search);
+        let change: fn(&mut SelectorSpec<'_>) = match highlight {
+            0 => |spec| (spec.model_value, spec.highlight) = (Some("Sonnet 4.5".to_owned()), 0),
+            _ => |spec| (spec.model_value, spec.highlight) = (Some("Sonnet 4.5".to_owned()), 1),
+        };
+        rt.update(|s, _| s.change = change);
+        settle(&mut rt);
+        at(&rt, "search-own-Sonnet 4.5").fill.a
+    };
+    assert!(row(0) > row(1) + 0.02 && row(1) > 0.0, "{} {}", row(0), row(1));
 }
 
 #[test]
@@ -430,4 +497,19 @@ fn an_agent_on_its_way_says_the_step_it_is_at() {
     assert!(!button(Sample::FactoryKey, "Cancel"));
     assert!(says(&shown(Sample::StartsChat), "Starts this chat on Codex."));
     assert!(says(&shown(Sample::Unavailable), "Cursor Agent is not available"));
+}
+
+#[test]
+fn the_context_line_warns_as_it_nears_the_limit() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let mut rt = shown(Sample::Main);
+    let ink = |rt: &Runtime<S>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("selector-context-words")).expect("the context line").text_color;
+    assert_eq!(ink(&rt), Some(c.muted_foreground));
+    let near: fn(&mut SelectorSpec<'_>) = |spec| spec.context_summary.as_mut().expect("a context").percent = 79.6;
+    let full: fn(&mut SelectorSpec<'_>) = |spec| spec.context_summary.as_mut().expect("a context").percent = 100.0;
+    for (change, want) in [(near, c.warning), (full, c.destructive)] {
+        rt.update(|s, _| s.change = change);
+        settle(&mut rt);
+        assert_eq!(ink(&rt), Some(want));
+    }
 }
