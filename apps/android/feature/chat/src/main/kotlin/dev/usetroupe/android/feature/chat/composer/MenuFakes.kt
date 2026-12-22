@@ -69,4 +69,51 @@ object MenuFakes {
     val launcherAttachSheet = PickerFakes.newChat.copy(draft = ComposerDraft(), sheet = LauncherSheet.Add, assist = launcherAssist)
 
     val launcherMention = PickerFakes.newChat.copy(draft = ComposerDraft("Add a test for @login"), assist = launcherAssist.copy(files = FileSearch.Done("login", hits)))
+
+    /** Chat v2 flow A: New chat in troupe-web on thio-desktop, Claude Code before Send. */
+    private val startAssist = launcherAssist.copy(skills = skills + AgentSkill("frontend-design", "Design and build UI from a brief", "global", "/home/me/.agents/skills/frontend-design/SKILL.md"))
+
+    private val start = PickerFakes.newChat.copy(
+        recent = emptyList(),
+        draft = ComposerDraft(),
+        computerName = "thio-desktop",
+        branch = "main",
+        assist = startAssist,
+    )
+
+    /** A1: the empty start with the computer and branch strip. */
+    val a1NewChat = start
+
+    private val loginHits = listOf(
+        FileMention("src/styles/login.css", "$root/src/styles/login.css"),
+        FileMention("tests/e2e/login.spec.ts", "$root/tests/e2e/login.spec.ts"),
+        FileMention("src/routes/login/", "$root/src/routes/login/"),
+    )
+
+    /** A2: `@login` lists files, then the folder; matched letters bold, the top row filled. */
+    val a2Mention = start.copy(draft = ComposerDraft("The button overlaps the footer in @login"), assist = startAssist.copy(files = FileSearch.Done("login", loginHits)))
+
+    /** A3: `/` in a running chat: skills, commands, then the chat's Model, Effort and Mode. */
+    val a3Slash = chat.copy(draft = ComposerDraft("/"), assist = assist.copy(skills = startAssist.skills))
+
+    /** A3 before Send: no session, so skills only, filtered by `/fr`. */
+    val a3SlashNewChat = start.copy(draft = ComposerDraft("/fr"))
+
+    /** `GET /skills` failed: the menu says so above the agent's commands. */
+    val slashSkillsFailed = chat.copy(draft = ComposerDraft("/"), assist = assist.copy(skills = emptyList(), skillsError = "The computer answered HTTP 500."))
+
+    /** A4: the Add sheet over New chat (its recent photos come from the screenshot test). */
+    val a4AddSheet = start.copy(sheet = LauncherSheet.Add)
+
+    /** A5: two photos and a file inside the composer card, Send lit. */
+    val a5Ready = start.copy(
+        draft = ComposerDraft(
+            "The login button overlaps the footer on small phones.",
+            attachments = listOf(
+                PendingAttachment.Image("r1", "screen-1.png", "image/png", PNG),
+                PendingAttachment.Image("r2", "screen-2.png", "image/png", PNG),
+                PendingAttachment.TextFile("r3", "report.log", "text/plain", "x".repeat(212 * 1024)),
+            ),
+        ),
+    )
 }

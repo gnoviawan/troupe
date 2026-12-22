@@ -12,6 +12,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.InlineMenu
+import dev.usetroupe.android.feature.chat.composer.SlashRow
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,8 +54,23 @@ class ComposerMenusViewModelTest {
         vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("/")))
         runCurrent()
         val menu = vm.composer.value.menu as InlineMenu.Slash
-        assertEquals(listOf("review", "bmad-build"), menu.items.map { it.name })
+        assertEquals(listOf("bmad-build", "review"), menu.rows.filterIsInstance<SlashRow.Item>().map { it.item.name })
         assertEquals("troupe-web", vm.composer.value.assist.projectName)
+    }
+
+    @Test
+    fun aSkillsFailureReachesTheMenuAndTheCommandsStay() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            live("c1")
+            files.skillsFailure = "HTTP 500"
+            transcript("c1", transcriptOf("c1").value.copy(commands = listOf(AvailableCommand("review", "Review the changes so far"))))
+        }
+        val vm = openChat(ws)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("/")))
+        runCurrent()
+        assertEquals("HTTP 500", vm.composer.value.assist.skillsError)
+        val menu = vm.composer.value.menu as InlineMenu.Slash
+        assertEquals(listOf("review"), menu.rows.filterIsInstance<SlashRow.Item>().map { it.item.name })
     }
 
     @Test
@@ -98,6 +114,7 @@ class ComposerMenusViewModelTest {
         vm.open("p-web")
         runCurrent()
         assertEquals(listOf<SlashItem>(SlashItem.Skill(skill.name, skill.description, skill.path)), vm.state.value.assist.sheetItems)
+        assertEquals("main", vm.state.value.branch)
 
         val photo = PendingAttachment.Image("p1", "shot.jpg", "image/jpeg", "aGk=")
         vm.onEvent(LauncherEvent.Assist(AssistEvent.Attach(photo)))

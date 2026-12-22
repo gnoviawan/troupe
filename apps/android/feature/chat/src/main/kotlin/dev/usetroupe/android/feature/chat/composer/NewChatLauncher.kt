@@ -99,14 +99,21 @@ fun NewChatLauncherScreen(
         Column(Modifier.fillMaxSize()) {
             LauncherTopBar(onClose = { onEvent(LauncherEvent.Close) }, modifier = Modifier.padding(top = statusTop))
             if (state.recent.isEmpty()) {
-                Hero(state.heroText, Modifier.weight(1f))
+                Hero(state, Modifier.weight(1f))
             } else {
                 RecentChats(state, onEvent, Modifier.weight(1f))
             }
             Column(Modifier.fillMaxWidth().widthIn(max = 680.dp).padding(composerRootPadding(DockGutter, top = 6.dp))) {
                 state.menu?.let { menu ->
-                    InlineMenuPanel(menu, state.assist, onAssist = { onEvent(LauncherEvent.Assist(it)) }, modifier = Modifier.padding(bottom = 8.dp))
+                    InlineMenuPanel(
+                        menu,
+                        state.assist,
+                        onAssist = { onEvent(LauncherEvent.Assist(it)) },
+                        onPicker = { onEvent(LauncherEvent.Picker(it)) },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                 }
+                if (state.menu == null) ContextStrip(state, onEvent)
                 ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }
                     AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(LauncherEvent.Assist(it)) }
@@ -123,7 +130,6 @@ fun NewChatLauncherScreen(
                     )
                     LauncherToolbar(state, onEvent)
                 }
-                ContextRow(state, onEvent)
             }
         }
         LauncherOverlays(state, onEvent)
@@ -157,22 +163,34 @@ private fun LauncherTopBar(onClose: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** The hero (`chat-start.tsx:43-100`), shown when the project has no chats yet. */
+/**
+ * The empty start (chat v2 A1, `chat-start.tsx:43-100`): the picked agent's logo, "What should we
+ * build?" and where the chat will run. Shown when the target has no chats yet.
+ */
 @Composable
-private fun Hero(text: String, modifier: Modifier = Modifier) {
+private fun Hero(state: LauncherUiState, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth().clipToBounds().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.Center,
     ) {
-        TroupeMark(size = 56.dp)
+        EntryGlyph(state.picker.agentName, state.picker.logo, size = 44.dp)
         Text(
-            text,
+            state.heroText,
             style = TroupeTheme.typography.hero.copy(letterSpacing = (-0.015).em),
             color = TroupeTheme.colors.foreground,
             textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
+            modifier = Modifier.padding(top = 16.dp).semantics { heading() }.testTag("launcher-hero"),
         )
+        state.heroDetail?.let {
+            Text(
+                it,
+                style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                color = TroupeTheme.colors.mutedForeground,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
     }
 }
 
@@ -389,39 +407,63 @@ fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mod
 }
 
 /**
- * `.c-ctx`: padding 8 / 4; one chip `{project} · {workspace} ⌄` that opens the project and
- * workspace sheet, then the branch on the right (12sp muted, a 13dp branch glyph) when known.
+ * The quiet strip over the composer, only on a new chat (chat v2 A1): the computer, the project
+ * chip that opens the project and workspace sheet, and the branch. After the first message they
+ * move to the chat header. Hidden while an `@` or `/` menu is open, which takes its place.
  */
 @Composable
-private fun ContextRow(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
-    val colors = TroupeTheme.colors
+private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val project = state.projectName ?: "Quick chat"
-    val detail = contextDetail(state.workspace)
     val enabled = state.projects.isNotEmpty() || state.workspace != null
+    val focus = LocalFocusManager.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        state.computerName?.let { StripChip(TroupeIcons.Monitor, it, "Computer $it") }
         ContextChip(
             project = project,
-            detail = detail,
+            detail = contextDetail(state.workspace),
             enabled = enabled,
-            onClick = { onEvent(LauncherEvent.OpenProjects) },
+            // The sheet sits at the bottom of the screen, so the keyboard would cover it.
+            onClick = {
+                focus.clearFocus()
+                onEvent(LauncherEvent.OpenProjects)
+            },
             modifier = Modifier.weight(1f, fill = false),
         )
-        contextBranch(state.workspace)?.let { branch ->
-            Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(TroupeIcons.GitBranch, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(13.dp))
-                Text(
-                    branch,
-                    style = TroupeTheme.typography.row.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = colors.mutedForeground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 140.dp).semantics { contentDescription = "Branch $branch" },
-                )
-            }
+        (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
+    }
+}
+
+/** A read-only strip chip: a 13dp glyph and 13sp muted text in the chip's ring. */
+@Composable
+private fun StripChip(icon: ImageVector, label: String, description: String) {
+    val colors = TroupeTheme.colors
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .height(34.dp)
+                .border(TroupeHairline.Thin, colors.popoverEdge, ContextChipShape)
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
+            Text(
+                label,
+                style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                color = colors.secondaryForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 160.dp),
+            )
         }
     }
 }
@@ -487,6 +529,7 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
         visible = state.sheet == LauncherSheet.Add,
         enabled = state.enabled,
         assist = state.assist,
+        attached = state.draft.attachments.mapTo(HashSet()) { it.id },
         onDismiss = close,
         onPick = { source ->
             close()
