@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rune::{El, TextEdit, col, row};
 use theme::Tokens;
-use ui::agent_icon::AgentIconData;
+use ui::agent_icon::{AgentIconData, AgentIcons};
 use ui::composer::connectors::{ConnectorRow, Connectors};
 use ui::composer::controls::{ModeRow, ModeView, UsageView};
 use ui::composer::field::insert_pill_at_caret;
@@ -35,10 +35,10 @@ pub const STATES: &[(&str, f32)] = &[
 
 pub fn section(c: &Ctx) -> El {
     let room = c.window.0.min(1240.0) - 64.0;
-    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, name)))))
+    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.prompts.icons, name)))))
 }
 
-fn hooks() -> Hooks<State> {
+pub(super) fn hooks() -> Hooks<State> {
     let edit: Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit> = Rc::new(|s| &mut s.sink_draft);
     Hooks {
         edit: edit.clone(),
@@ -93,17 +93,22 @@ fn pills() -> TextEdit {
 }
 
 /// The composer in one of [`STATES`].
-pub fn state(t: &'static Tokens, name: &str) -> El {
-    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
-    let phone = place == Place::Phone;
-    let narrow = name == "narrow";
-    let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
+pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let edit = match name {
         "draft" | "phone draft" => TextEdit::new("Move the mode chip into the row under the card\nand keep the account chip"),
         "queueing" => TextEdit::new("Then check the foot row too"),
         "pills" => pills(),
         _ => TextEdit::new(""),
     };
+    draw(t, icons, name, &edit, &hooks(), |_| {})
+}
+
+/// [`state`] holding `edit`, with what `change` sets on it.
+pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, name: &str, edit: &TextEdit, hooks: &Hooks<State>, change: impl FnOnce(&mut Spec)) -> El {
+    let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
+    let phone = place == Place::Phone;
+    let narrow = name == "narrow";
+    let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let attachments = match name {
         "attachments" => vec![
             Attachment::Image { id: "a".into(), name: "screen.png".into(), mime_type: "image/png".into(), base64: String::new() },
@@ -114,10 +119,10 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
     let busy = matches!(name, "running" | "queueing");
     let bypass = name == "near limit, bypass";
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
-    let spec = Spec {
+    let mut spec = Spec {
         key: format!("sink-composer-{}", name.replace([' ', ','], "-")),
         chat: name != "phone launcher",
-        edit: &edit,
+        edit,
         place,
         one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
         narrow,
@@ -133,7 +138,7 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
         agent: Some("Opus 4.5".into()),
         agent_visual: Some(AgentIconData { agent_id: Some("claude-acp".into()), ..AgentIconData::default() }),
         agents: Vec::new(),
-        agent_icons: None,
+        agent_icons: Some(icons),
         agent_open: false,
         switch: None,
         selector: None,
@@ -174,5 +179,6 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
         usage: bypass.then_some(UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
     };
-    composer(t, spec, &hooks())
+    change(&mut spec);
+    composer(t, spec, hooks)
 }

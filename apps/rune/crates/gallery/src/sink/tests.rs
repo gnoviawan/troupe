@@ -96,3 +96,26 @@ fn builds_in_both_appearances() {
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sink")), "light {light}");
     }
 }
+
+/// Every listed sample draws its menu, and a press opens each of the menus that take the keyboard.
+#[test]
+fn draws_every_composer_menu() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let drawn = |rt: &Runtime<State>, key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
+    for (name, over) in super::menus::STATES {
+        let key = format!("sink-menu-{}-menu", name.replace(' ', "-"));
+        assert_eq!(drawn(&rt, &key), *over > 0.0, "{key}");
+    }
+    for part in ["add", "mode", "connectors"] {
+        rt.update_if(|s, _| {
+            s.overlays.open(super::menus::open_key(part, part));
+            true
+        });
+        rt.frame(0.1);
+        let surface = if part == "add" { "add-menu-menu".to_owned() } else { format!("{part}-menu") };
+        assert!(drawn(&rt, &format!("sink-menu-{part}-{surface}")), "{part}");
+        rt.update_if(|s, _| s.overlays.pop().is_some());
+        rt.frame(0.1);
+    }
+}
