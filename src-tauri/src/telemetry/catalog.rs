@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+pub use super::exception::ExceptionReport;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
     Anonymous,
@@ -23,6 +25,9 @@ impl Tier {
 pub enum PropType {
     Semver,
     OneOf(&'static [&'static str]),
+    /// `agent:class:stage` of an [`AgentFailure`].
+    Fingerprint,
+    ExceptionList,
 }
 
 impl PropType {
@@ -30,6 +35,8 @@ impl PropType {
         match self {
             Self::Semver => "semver".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
+            Self::Fingerprint => "string".into(),
+            Self::ExceptionList => "exception_list".into(),
         }
     }
 }
@@ -47,6 +54,13 @@ macro_rules! wire_enum {
             pub fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $wire),+
+                }
+            }
+
+            pub fn from_wire(wire: &str) -> Option<Self> {
+                match wire {
+                    $($wire => Some(Self::$variant),)+
+                    _ => None,
                 }
             }
         }
@@ -87,12 +101,72 @@ const TELEMETRY_OPTED_OUT: EventSpec = EventSpec {
     properties: &[],
 };
 
-pub const CATALOG: &[EventSpec] = &[DAILY_PING, TELEMETRY_OPTED_OUT];
+const EXCEPTION: EventSpec = EventSpec {
+    name: "$exception",
+    tier: Tier::Errors,
+    sent_when: "When Troupe crashes or hits an error, including in the app window",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[("$exception_list", PropType::ExceptionList)],
+};
+
+const AGENT_FAILED: EventSpec = EventSpec {
+    name: "agent_failed",
+    tier: Tier::Errors,
+    sent_when: "When an agent fails to start or stops unexpectedly",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("agent", PropType::OneOf(AgentKind::VALUES)),
+        ("class", PropType::OneOf(AgentFailureClass::VALUES)),
+        ("stage", PropType::OneOf(AgentStage::VALUES)),
+        ("fingerprint", PropType::Fingerprint),
+    ],
+};
+
+const WRITER_UNHEALTHY: EventSpec = EventSpec {
+    name: "writer_unhealthy",
+    tier: Tier::Errors,
+    sent_when: "When Troupe can no longer save a chat to disk",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[("reason", PropType::OneOf(WriterFailure::VALUES))],
+};
+
+const UPDATE_FAILED: EventSpec = EventSpec {
+    name: "update_failed",
+    tier: Tier::Errors,
+    sent_when: "When troupe-server fails to check for, download or install an update",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("stage", PropType::OneOf(UpdateStage::VALUES)),
+        ("surface", PropType::OneOf(Surface::VALUES)),
+    ],
+};
+
+pub const CATALOG: &[EventSpec] = &[
+    DAILY_PING,
+    TELEMETRY_OPTED_OUT,
+    EXCEPTION,
+    AGENT_FAILED,
+    WRITER_UNHEALTHY,
+    UPDATE_FAILED,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TelemetryEvent {
     DailyPing(DailyPing),
     TelemetryOptedOut,
+    Exception(ExceptionReport),
+    AgentFailed(AgentFailure),
+    WriterUnhealthy {
+        reason: WriterFailure,
+    },
+    UpdateFailed {
+        stage: UpdateStage,
+        surface: Surface,
+    },
 }
 
 impl TelemetryEvent {
@@ -100,6 +174,10 @@ impl TelemetryEvent {
         match self {
             Self::DailyPing(_) => &DAILY_PING,
             Self::TelemetryOptedOut => &TELEMETRY_OPTED_OUT,
+            Self::Exception(_) => &EXCEPTION,
+            Self::AgentFailed(_) => &AGENT_FAILED,
+            Self::WriterUnhealthy { .. } => &WRITER_UNHEALTHY,
+            Self::UpdateFailed { .. } => &UPDATE_FAILED,
         }
     }
 
@@ -124,8 +202,42 @@ impl TelemetryEvent {
                 props.insert("surface".into(), ping.surface.as_str().into());
             }
             Self::TelemetryOptedOut => {}
+            Self::Exception(report) => {
+                props.insert("$exception_list".into(), report.exception_list());
+            }
+            Self::AgentFailed(failure) => {
+                props.insert("agent".into(), failure.agent.as_str().into());
+                props.insert("class".into(), failure.class.as_str().into());
+                props.insert("stage".into(), failure.stage.as_str().into());
+                props.insert("fingerprint".into(), failure.fingerprint().into());
+            }
+            Self::WriterUnhealthy { reason } => {
+                props.insert("reason".into(), reason.as_str().into());
+            }
+            Self::UpdateFailed { stage, surface } => {
+                props.insert("stage".into(), stage.as_str().into());
+                props.insert("surface".into(), surface.as_str().into());
+            }
         }
         props
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentFailure {
+    pub agent: AgentKind,
+    pub class: AgentFailureClass,
+    pub stage: AgentStage,
+}
+
+impl AgentFailure {
+    pub fn fingerprint(self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.agent.as_str(),
+            self.class.as_str(),
+            self.stage.as_str()
+        )
     }
 }
 
@@ -242,3 +354,97 @@ pub fn event_docs_json() -> Value {
         .collect();
     serde_json::to_value(events).unwrap_or_default()
 }
+
+wire_enum!(AgentKind {
+    AmpAcp => "amp-acp",
+    AntigravityAcp => "antigravity-acp",
+    Auggie => "auggie",
+    Autohand => "autohand",
+    Bob => "bob",
+    ClaudeAcp => "claude-acp",
+    Cline => "cline",
+    CodebuddyCode => "codebuddy-code",
+    CodexAcp => "codex-acp",
+    CortexCode => "cortex-code",
+    CorustAgent => "corust-agent",
+    CrowCli => "crow-cli",
+    Cursor => "cursor",
+    Deepagents => "deepagents",
+    Devin => "devin",
+    Dimcode => "dimcode",
+    Dirac => "dirac",
+    FactoryDroid => "factory-droid",
+    FastAgent => "fast-agent",
+    Gemini => "gemini",
+    GithubCopilotCli => "github-copilot-cli",
+    GitlabDuo => "gitlab-duo",
+    GlmAcpAgent => "glm-acp-agent",
+    Goose => "goose",
+    GrokBuild => "grok-build",
+    Harn => "harn",
+    Hermes => "hermes",
+    Junie => "junie",
+    Kilo => "kilo",
+    Kimchi => "kimchi",
+    Kimi => "kimi",
+    KimiCode => "kimi-code",
+    Kiro => "kiro",
+    MinimaxCode => "minimax-code",
+    MinionCode => "minion-code",
+    MistralVibe => "mistral-vibe",
+    MuseCode => "muse-code",
+    Nova => "nova",
+    OhMyPi => "oh-my-pi",
+    Opencode => "opencode",
+    PiAcp => "pi-acp",
+    Poolside => "poolside",
+    Qoder => "qoder",
+    QwenCode => "qwen-code",
+    Sigit => "sigit",
+    Stakpak => "stakpak",
+    Vtcode => "vtcode",
+    RegistryOther => "registry_other",
+    Custom => "custom",
+});
+
+impl AgentKind {
+    pub const REGISTRY_PREFIX: &'static str = "acp-registry:";
+
+    pub fn of_config_id(config_id: Option<&str>) -> Self {
+        let Some(id) = config_id.and_then(|id| id.strip_prefix(Self::REGISTRY_PREFIX)) else {
+            return Self::Custom;
+        };
+        match Self::from_wire(id) {
+            Some(Self::RegistryOther | Self::Custom) | None => Self::RegistryOther,
+            Some(kind) => kind,
+        }
+    }
+}
+
+wire_enum!(AgentFailureClass {
+    Unavailable => "unavailable",
+    StartFailed => "start_failed",
+    Timeout => "timeout",
+    Protocol => "protocol",
+    Error => "error",
+    Crashed => "crashed",
+});
+
+wire_enum!(AgentStage {
+    Spawn => "spawn",
+    Initialize => "initialize",
+    SessionNew => "session_new",
+    Running => "running",
+});
+
+wire_enum!(WriterFailure {
+    DiskFull => "disk_full",
+    Io => "io",
+    Other => "other",
+});
+
+wire_enum!(UpdateStage {
+    Check => "check",
+    Download => "download",
+    Install => "install",
+});

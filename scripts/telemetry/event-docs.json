@@ -1,7 +1,26 @@
 {
-  "daily_ping": { "sent_when": "Once per day (UTC)", "tier": "Anonymous ping" },
+  "$exception": {
+    "sent_when": "When Troupe crashes or hits an error, including in the app window",
+    "tier": "Error reports"
+  },
+  "agent_failed": {
+    "sent_when": "When an agent fails to start or stops unexpectedly",
+    "tier": "Error reports"
+  },
+  "daily_ping": {
+    "sent_when": "Once per day (UTC)",
+    "tier": "Anonymous ping"
+  },
   "telemetry_opted_out": {
     "sent_when": "Each time you turn usage stats off after the notice",
     "tier": "Usage stats"
+  },
+  "update_failed": {
+    "sent_when": "When troupe-server fails to check for, download or install an update",
+    "tier": "Error reports"
+  },
+  "writer_unhealthy": {
+    "sent_when": "When Troupe can no longer save a chat to disk",
+    "tier": "Error reports"
   }
 }

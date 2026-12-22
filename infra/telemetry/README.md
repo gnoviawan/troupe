@@ -24,7 +24,7 @@ A batch holds 1 to 50 events. Each `distinct_id` gets 120 events per minute, and
 
 | Status | Code |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_shape`, `empty_batch`, `batch_too_large`, `unknown_event`, `unknown_property`, `invalid_property`, `string_too_long`, `timestamp_out_of_range` |
+| 400 | `invalid_json`, `invalid_shape`, `empty_batch`, `batch_too_large`, `unknown_event`, `unknown_property`, `invalid_property`, `string_too_long`, `property_too_large`, `timestamp_out_of_range` |
 | 404 | `not_found` |
 | 405 | `method_not_allowed` |
 | 413 | `body_too_large` |
@@ -44,6 +44,7 @@ CORS is not access control. It only lets the landing site read responses in a br
 - `"semver"`: a release version like `0.7.0` or `1.0.0-rc.2`. Build metadata and free-form prerelease tags are rejected.
 - `"integer"`, `"number"`, `"boolean"`.
 - An array of strings: the value must be one of them.
+- `"exception_list"`: a PostHog `$exception_list` of 1 to 4 exceptions. Each has a `type` and `value`, an optional `mechanism` (`handled`, `synthetic`) and an optional `raw` stack trace of 1 to 50 frames. A frame has `platform` `custom`, `lang` `rust` or `javascript`, a `function`, and optional `filename`, `lineno`, `colno`, `resolved` and `in_app`. Any other key at any level is `invalid_property`, every string is capped at 512 characters, and a list over 64 KiB of JSON is `property_too_large`.
 
 Properties are optional. Any event, key or `$` property missing from the catalog is rejected. The host telemetry module generates this file from its Rust event catalog.
 

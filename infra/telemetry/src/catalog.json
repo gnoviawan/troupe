@@ -1,4 +1,63 @@
 {
+  "$exception": {
+    "$exception_list": "exception_list"
+  },
+  "agent_failed": {
+    "agent": [
+      "amp-acp",
+      "antigravity-acp",
+      "auggie",
+      "autohand",
+      "bob",
+      "claude-acp",
+      "cline",
+      "codebuddy-code",
+      "codex-acp",
+      "cortex-code",
+      "corust-agent",
+      "crow-cli",
+      "cursor",
+      "deepagents",
+      "devin",
+      "dimcode",
+      "dirac",
+      "factory-droid",
+      "fast-agent",
+      "gemini",
+      "github-copilot-cli",
+      "gitlab-duo",
+      "glm-acp-agent",
+      "goose",
+      "grok-build",
+      "harn",
+      "hermes",
+      "junie",
+      "kilo",
+      "kimchi",
+      "kimi",
+      "kimi-code",
+      "kiro",
+      "minimax-code",
+      "minion-code",
+      "mistral-vibe",
+      "muse-code",
+      "nova",
+      "oh-my-pi",
+      "opencode",
+      "pi-acp",
+      "poolside",
+      "qoder",
+      "qwen-code",
+      "sigit",
+      "stakpak",
+      "vtcode",
+      "registry_other",
+      "custom"
+    ],
+    "class": ["unavailable", "start_failed", "timeout", "protocol", "error", "crashed"],
+    "fingerprint": "string",
+    "stage": ["spawn", "initialize", "session_new", "running"]
+  },
   "daily_ping": {
     "arch": ["x86_64", "aarch64", "other"],
     "channel": ["stable", "nightly"],
@@ -6,5 +65,12 @@
     "surface": ["desktop", "server"],
     "version": "semver"
   },
-  "telemetry_opted_out": {}
+  "telemetry_opted_out": {},
+  "update_failed": {
+    "stage": ["check", "download", "install"],
+    "surface": ["desktop", "server"]
+  },
+  "writer_unhealthy": {
+    "reason": ["disk_full", "io", "other"]
+  }
 }
