@@ -154,6 +154,7 @@ describe('web-server-api (fetch client)', () => {
       expect(body.length).toBeLessThan(64 * 1024)
       expect(JSON.parse(body)).toEqual({
         level: 'error',
+        client: 'react-web',
         message: 'm'.repeat(4097),
         source: 'unhandledrejection',
         stack: 's'.repeat(4097),
