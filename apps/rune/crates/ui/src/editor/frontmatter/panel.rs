@@ -99,6 +99,7 @@ fn header<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, entries: &[
         .fill(c.foreground.alpha(0.03))
         .hover(c.foreground.alpha(0.06))
         .focusable(true)
+        .press_on_return()
         .focus_ring(2.0, 0.0, c.focus_ring)
         .on_press(move |s: &mut S, tx: &mut Tx| {
             lens(s).toggle_frontmatter(&picked);
@@ -164,7 +165,7 @@ fn x_button(t: &'static Tokens, label: String, look: Look) -> El {
         let hover = c.foreground.alpha(0.06);
         row().size(20.0, 20.0).center().hover(hover).focus_ring(2.0, 0.0, c.focus_ring).group_opacity(0.0, 1.0).child(glyph)
     };
-    button.role("button").help(label.clone()).label(label).radius(5.0).focusable(true)
+    button.role("button").help(label.clone()).label(label).radius(5.0).focusable(true).press_on_return()
 }
 
 fn value_el<S: 'static>(editors: &Editors, t: &'static Tokens, lens: Lens<S>, path: &str, entry: &Entry, look: Look) -> El {
