@@ -121,13 +121,13 @@ pub(crate) fn strips(s: &State, t: &'static Tokens, session_id: &str, phone: boo
         let stopped = s.browser.control.is_session_stopped(session_id);
         let pending = s.session.strips.browser_stopping.contains(session_id);
         let strip = ui::chat::strips::strip(t, Strip::Browser, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_browser_agent(id));
-        out.push(gutter(format!("browser-strip-{session_id}"), phone, narrow, 8.0, 0.0, strip));
+        out.push(gutter(format!("browser-strip-{session_id}"), phone, narrow, 6.0, 0.0, strip));
     }
     if s.session.strips.comu.drives(session_id) {
         let stopped = s.session.strips.comu.stopped(session_id);
         let pending = s.session.strips.comu_stopping.contains(session_id);
         let strip = ui::chat::strips::strip(t, Strip::Comu, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_comu_agent(id));
-        out.push(gutter(format!("comu-strip-{session_id}"), phone, narrow, 8.0, 0.0, strip));
+        out.push(gutter(format!("comu-strip-{session_id}"), phone, narrow, 6.0, 0.0, strip));
     }
     out
 }

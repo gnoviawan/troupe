@@ -9,6 +9,7 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::overlay::{Placement, Popover};
+use crate::{Button, ButtonSize, ButtonVariant};
 use crate::base::diff_stat_counts::tabular;
 use crate::pointer::{self, TOUCH_TARGET};
 use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
@@ -300,7 +301,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .gap(2.0)
         .radius(3.0)
         .fill(c.muted)
-        .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.foreground.alpha(0.35)))
+        .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.muted_foreground))
         .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if warning { c.warning } else { c.foreground }));
     let line = |dot: rune::Color, name: &str, n: f64| {
         row()
@@ -309,7 +310,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .items_center()
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
             .child(text(name.to_owned()).font(TEXT_XS).color(c.muted_foreground).grow(1.0))
-            .child(text(token_count(n)).font(tabular(TEXT_XS)).color(c.muted_foreground))
+            .child(text(token_count(n)).font(tabular(TEXT_XS)).color(c.foreground))
     };
     // A live readout. `motion.md`: "A value changes in a figure → no animation", so the new
     // value lands at once; tabular figures keep its width steady as the digits change.
@@ -323,39 +324,33 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .w_full()
                 .items_center()
                 .child(text("Context window").font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
-                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), c.muted_foreground)),
+                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), if warning { c.warning } else { c.muted_foreground })),
         )
         .child(bar)
         .child(
             col()
                 .w_full()
                 .gap(4.0)
-                .child(line(c.foreground.alpha(0.35), "Setup", setup))
+                .child(line(c.muted_foreground, "Setup", setup))
                 .child(line(if warning { c.warning } else { c.foreground }, "Conversation", conversation)),
-        )
-        ;
+        );
     let card = match usage.compact {
         Some(compact) => {
             let pending = compact.phase == model::compact::CompactPhase::Pending;
             let off = pending || compact.blocked;
-            let label = if pending { "Compacting…" } else { "Compact" };
-            let mut b = row()
-                .key(format!("{key}-compact"))
-                .role("button")
-                .label(label)
-                .disabled(off)
-                .w_full()
-                .h(28.0)
-                .center()
-                .radius(6.0)
-                .border(1.0, c.border.alpha(0.6))
-                .focusable(!off)
-                .child(text(label).font(TEXT_XS_MEDIUM).color(if off { c.disabled_foreground } else { c.foreground }));
-            if !off {
-                let press = on.clone();
-                b = b.hover(c.muted).on_press(move |s: &mut S| press(s, ControlAct::Compact));
-            }
-            card.child(b)
+            let press = on.clone();
+            card.child(
+                Button::new(if pending { "Compacting…" } else { "Compact" })
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .icon(&i::MINIMIZE2)
+                    .glyph(14.0)
+                    .disabled(off)
+                    .build(t)
+                    .w_full()
+                    .key(format!("{key}-compact"))
+                    .on_press(move |s: &mut S| press(s, ControlAct::Compact)),
+            )
         }
         None => card,
     };
@@ -400,8 +395,8 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .child(card)
         .open(usage.open)
         .placement(Placement::TopEnd)
-        .width(224.0)
-        .padding(12.0)
+        .width(280.0)
+        .padding(14.0)
         .on_close(move |s: &mut S| close(s, ControlAct::Usage(false)))
         .build(t, layer)
 }

@@ -8,6 +8,7 @@ pub(crate) mod agents;
 mod color;
 mod components;
 pub(crate) mod composer;
+mod composer_notices;
 mod motion;
 pub(crate) mod prompts;
 mod shape;

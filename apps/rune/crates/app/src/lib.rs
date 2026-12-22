@@ -83,6 +83,7 @@ mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_lightbox;
+mod chat_notices;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;

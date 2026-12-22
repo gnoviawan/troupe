@@ -1,19 +1,20 @@
 //! The usage-limit docks at the top of a chat's composer card (`ComposerDock` with
 //! `ClaudeLimitWarning`, `ClaudeLimitNotice`, `CodexLimitWarning`, `CodexLimitNotice`,
-//! `AntigravityLimitWarning` and `AntigravityLimitNotice`): a warning dot, the title in the
-//! foreground and the line after it, then the actions. The near-limit warning keeps the
-//! composer usable (an Account switch and Dismiss); the at-limit notice offers the Account to
-//! go on with, or continuing when the window resets.
+//! `AntigravityLimitWarning` and `AntigravityLimitNotice`). The near-limit warning is one line
+//! that keeps the composer usable (an Account switch and Dismiss); the at-limit notice is a
+//! [`Dock`] that offers the Account to go on with, or continuing when the window resets.
 
 use std::rc::Rc;
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::overlay::{Placement, Popover};
-use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
-use crate::{Button, ButtonSize, ButtonVariant};
+use super::dock::{self, Dock, Tone};
+use super::glyphs::GAUGE;
+use crate::overlay::{Menu as Accounts, MenuItem, Placement};
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
+use crate::{ButtonPin, ButtonVariant, Spinner};
 
 /// One Account row in a dock's menu.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,262 +93,207 @@ pub enum LimitAct {
 pub type OnLimit<S> = Rc<dyn Fn(&mut S, LimitAct)>;
 
 /// The dock: `role="alert"` at the limit, `role="status"` near it.
-pub fn limit_dock<S: 'static>(t: &'static Tokens, dock: &LimitDock, on: &OnLimit<S>) -> El {
-    let c = &t.colors;
+pub fn limit_dock<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>) -> El {
     let mut layer = Vec::new();
-    // The phone floor (15/24) or 12 px prose (`leading-relaxed`) on the desktop.
-    let (font, line) = if dock.phone { (TEXT_TOUCH, 24.0) } else { (TEXT_XS_RELAXED, 19.5) };
-    let words = match &dock.body {
-        Some(body) => format!("{} {body}", dock.title),
-        None => dock.title.clone(),
-    };
-    let message = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(10.0)
-        .items_start()
-        .child(row().h(line).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.warning)).a11y_hidden())
-        .child(
-            text(words)
-                .font(font)
-                .color(c.muted_foreground)
-                .spans(vec![rune::Span::new(0, dock.title.len()).color(c.foreground).weight(500.0)])
-                .wrap()
-                .min_w(0.0)
-                .grow(1.0),
-        );
-    let mut first = row().w_full().gap(10.0).items_center().flex_wrap().child(message);
-    let mut second = row().w_full().gap(8.0).pl(17.0).items_center().flex_wrap();
-    let mut has_second = false;
-    if let Some((clock, cancelling)) = &dock.scheduled {
-        has_second = true;
-        second = second.child(scheduled(t, dock, clock, *cancelling, on));
-    }
-    match &dock.next {
-        Next::Warning { switch_to, menu } => {
-            let mut actions = row().gap(6.0).items_center();
-            if let Some((id, name)) = switch_to {
-                actions = actions.child(text_action(t, dock, "switch", &format!("Switch to {name}"), on, LimitAct::Switch(id.clone())));
-            }
-            if let Some(menu) = menu {
-                actions = actions.child(account_menu(t, dock, menu, on, &mut layer));
-            }
-            let dismiss = on.clone();
-            let size = if dock.phone { 44.0 } else { 24.0 };
-            actions = actions.child(
-                Button::icon_only(&i::X, "Dismiss", ButtonSize::IconXs)
-                    .variant(ButtonVariant::Ghost)
-                    .side(size)
-                    .ink(c.muted_foreground)
-                    .build(t)
-                    .key(format!("{}-dismiss", dock.key))
-                    .on_press(move |s: &mut S| dismiss(s, LimitAct::Dismiss)),
-            );
-            first = first.child(actions);
-        }
-        Next::Switching(name) => {
-            has_second = true;
-            second = second.child(
-                row()
-                    .key(format!("{}-switching", dock.key))
-                    .role("status")
-                    .gap(8.0)
-                    .items_center()
-                    .child(icon(&i::LOADER_CIRCLE, 12.0).color(c.secondary_foreground).a11y_hidden())
-                    .child(text(format!("Switching to {name} and continuing…")).font(font).color(c.secondary_foreground)),
-            );
-        }
-        Next::Switch { lead, menu, primary, primary_icon, target } => {
-            has_second = true;
-            if let Some(lead) = lead {
-                second = second.child(text(*lead).font(font).color(c.muted_foreground));
-            }
-            if let Some(menu) = menu {
-                second = second.child(account_menu(t, dock, menu, on, &mut layer));
-            }
-            let mut b = Button::new(primary.clone()).size(ButtonSize::Xs);
-            if *primary_icon {
-                b = b.icon(&i::SHUFFLE);
-            }
-            let press = on.clone();
-            let target = target.clone();
-            second = second.child(el().grow(1.0)).child(
-                b.build(t)
-                    .key(format!("{}-switch", dock.key))
-                    .h(if dock.phone { 44.0 } else { 24.0 })
-                    .px(12.0)
-                    .on_press(move |s: &mut S| press(s, LimitAct::Switch(target.clone()))),
-            );
-        }
-        Next::NoRoom { add_account, resume } => {
-            if *add_account || *resume {
-                has_second = true;
-            }
-            if *add_account {
-                second = second.child(text_action(t, dock, "add-account", "Add account", on, LimitAct::AddAccount));
-            }
-            if *resume {
-                let press = on.clone();
-                second = second.child(
-                    Button::new("Continue when it resets")
-                        .icon(&i::CLOCK)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key(format!("{}-resume", dock.key))
-                        .h(if dock.phone { 44.0 } else { 24.0 })
-                        .px(12.0)
-                        .on_press(move |s: &mut S| press(s, LimitAct::Resume)),
-                );
-            }
-        }
-        Next::None => {}
-    }
-    let mut root = col()
-        .key(dock.key.clone())
-        .role(if dock.at_limit { "alert" } else { "status" })
-        .w_full()
-        .gap(10.0)
-        .py(10.0)
-        .pl(16.0)
-        .pr(10.0)
-        .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-        .child(first);
-    if has_second {
-        root = root.child(second);
-    }
-    root.children(layer)
+    let dock = if spec.at_limit { notice(t, spec, on, &mut layer) } else { warning(t, spec, on, &mut layer) };
+    dock.children(layer)
 }
 
-/// `COMPOSER_DOCK_TEXT_ACTION_CLASS`: a quiet ghost button.
-fn text_action<S: 'static>(t: &'static Tokens, dock: &LimitDock, key: &str, label: &str, on: &OnLimit<S>, act: LimitAct) -> El {
-    let press = on.clone();
-    Button::new(label.to_owned())
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Xs)
-        .ink(t.colors.muted_foreground)
-        .build(t)
-        .key(format!("{}-{key}", dock.key))
-        .h(if dock.phone { 44.0 } else { 24.0 })
-        .px(8.0)
-        .on_press(move |s: &mut S| press(s, act.clone()))
+fn press<S: 'static>(on: &OnLimit<S>, act: LimitAct) -> impl Fn(&mut S) + 'static {
+    let on = on.clone();
+    move |s: &mut S| on(s, act.clone())
+}
+
+/// The near-limit warning: the sentence, the Account switch and Dismiss on one line. The actions
+/// take their own line where the sentence has no room beside them.
+fn warning<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let phone = spec.phone;
+    let (_, font) = dock::fonts(phone);
+    let words = [Some(spec.title.as_str()), spec.body.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let sentence = row()
+        .grow(1.0)
+        .min_w(MIN_SENTENCE)
+        .gap(dock::ICON_GAP)
+        .items_start()
+        .child(dock::glyph(t, &GAUGE, Tone::Warning, font.line_px()))
+        .child(text(words).font(font).color(c.foreground).wrap().min_w(0.0).grow(1.0));
+    let mut actions = row().gap(4.0).items_center();
+    if let Next::Warning { switch_to, menu } = &spec.next {
+        if let Some((id, name)) = switch_to {
+            actions = actions.child(
+                dock::ghost(phone, format!("Switch to {name}"))
+                    .build(t)
+                    .key(format!("{}-switch", spec.key))
+                    .on_press(press(on, LimitAct::Switch(id.clone()))),
+            );
+        }
+        if let Some(menu) = menu {
+            actions = actions.child(account_menu(t, spec, menu, on, layer));
+        }
+        actions = actions.child(dock::dismiss(t, "Dismiss", format!("{}-dismiss", spec.key)).on_press(press(on, LimitAct::Dismiss)));
+    }
+    row()
+        .key(spec.key.clone())
+        .role("status")
+        .w_full()
+        .pl(16.0)
+        .pr(8.0)
+        .py(8.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end()
+        .flex_wrap()
+        .fill(c.warning.alpha(0.1))
+        .child(sentence)
+        .child(actions)
+}
+
+/// The narrowest the warning's sentence gets beside its actions.
+const MIN_SENTENCE: f32 = 240.0;
+
+/// The at-limit notice.
+fn notice<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let phone = spec.phone;
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
+    let mut secondary = Vec::new();
+    let mut hang = 0.0;
+    let mut primary = None;
+    if let Some((clock, cancelling)) = &spec.scheduled {
+        secondary.push(scheduled(t, spec, clock, *cancelling, on));
+    }
+    match &spec.next {
+        Next::Switching(name) => secondary.push(
+            row()
+                .key(format!("{}-switching", spec.key))
+                .role("status")
+                .min_h(28.0)
+                .gap(8.0)
+                .items_center()
+                .child(Spinner::new().size(13.0).decorative().build(c.muted_foreground, false))
+                .child(text(format!("Switching to {name} and continuing…")).font(font).color(c.foreground)),
+        ),
+        Next::Switch { lead, menu, primary: label, primary_icon, target } => {
+            secondary.extend(lead.map(|lead| text(lead).font(font).color(c.muted_foreground)));
+            if let Some(menu) = menu {
+                if secondary.is_empty() && matches!(menu.trigger, MenuTrigger::Words(_)) {
+                    hang = dock::size(phone).1;
+                }
+                secondary.push(account_menu(t, spec, menu, on, layer));
+            }
+            let mut b = dock::primary(phone, label.clone());
+            if *primary_icon {
+                b = b.icon(&i::SHUFFLE).glyph(14.0);
+            }
+            primary = Some(b.build(t).key(format!("{}-switch", spec.key)).on_press(press(on, LimitAct::Switch(target.clone()))));
+        }
+        Next::NoRoom { add_account, resume } => {
+            if *add_account {
+                if secondary.is_empty() {
+                    hang = dock::size(phone).1;
+                }
+                secondary.push(
+                    dock::ghost(phone, "Add account")
+                        .rest_ink(c.muted_foreground)
+                        .build(t)
+                        .key(format!("{}-add-account", spec.key))
+                        .on_press(press(on, LimitAct::AddAccount)),
+                );
+            }
+            primary = resume.then(|| {
+                dock::primary(phone, "Continue when it resets")
+                    .icon(&i::CLOCK)
+                    .glyph(14.0)
+                    .build(t)
+                    .key(format!("{}-resume", spec.key))
+                    .on_press(press(on, LimitAct::Resume))
+            });
+        }
+        Next::Warning { .. } | Next::None => {}
+    }
+    Dock {
+        key: spec.key.clone(),
+        role: "alert",
+        tone: Tone::Warning,
+        icon: &GAUGE,
+        title: &spec.title,
+        text: spec.body.as_deref(),
+        phone,
+        secondary,
+        hang,
+        primary,
+        dismiss: None,
+        below: None,
+    }
+    .build(t)
 }
 
 /// `ScheduledResume`: the clock, "Continues at 14:05" and Cancel.
-fn scheduled<S: 'static>(t: &'static Tokens, dock: &LimitDock, clock: &str, cancelling: bool, on: &OnLimit<S>) -> El {
+fn scheduled<S: 'static>(t: &'static Tokens, spec: &LimitDock, clock: &str, cancelling: bool, on: &OnLimit<S>) -> El {
     let c = &t.colors;
-    let (font, medium) = if dock.phone { (TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) };
-    let label = if cancelling { "Cancelling…" } else { "Cancel" };
-    let press = on.clone();
-    let mut cancel = row()
-        .key(format!("{}-cancel-resume", dock.key))
-        .role("button")
-        .label(label)
-        .disabled(cancelling)
-        .min_h(if dock.phone { 44.0 } else { 16.0 })
-        .items_center()
-        .focusable(true)
-        .child(text(label).font(medium).color(if cancelling { c.disabled_foreground } else { c.foreground }));
-    if !cancelling {
-        cancel = cancel.on_press(move |s: &mut S| press(s, LimitAct::CancelResume));
-    }
     row()
-        .key(format!("{}-scheduled", dock.key))
+        .key(format!("{}-scheduled", spec.key))
         .gap(8.0)
         .items_center()
-        .child(icon(&i::CLOCK, 12.0).color(c.secondary_foreground).a11y_hidden())
-        .child(text(format!("Continues at {clock}")).font(font).color(c.secondary_foreground))
-        .child(cancel)
+        .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(format!("Continues at {clock}")).font(if spec.phone { TEXT_TOUCH } else { TEXT_XS }).color(c.foreground))
+        .child(
+            dock::ghost(spec.phone, if cancelling { "Cancelling…" } else { "Cancel" })
+                .disabled(cancelling)
+                .build(t)
+                .ml(-dock::size(spec.phone).1)
+                .key(format!("{}-cancel-resume", spec.key))
+                .on_press(press(on, LimitAct::CancelResume)),
+        )
 }
 
 /// `AccountChoiceMenu` (Claude) and the Codex/Antigravity "Other account" dropdown.
-fn account_menu<S: 'static>(t: &'static Tokens, dock: &LimitDock, menu: &Menu, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
+fn account_menu<S: 'static>(t: &'static Tokens, spec: &LimitDock, menu: &Menu, on: &OnLimit<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
-    let (font, medium) = if dock.phone { (TEXT_TOUCH, TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) };
-    let toggle = on.clone();
-    let open = menu.open;
-    let mut trigger = row()
-        .key(format!("{}-menu", dock.key))
-        .role("button")
-        .min_h(if dock.phone { 44.0 } else { 24.0 })
-        .gap(6.0)
-        .px(8.0)
-        .items_center()
-        .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
-        .focusable(true);
-    match &menu.trigger {
-        MenuTrigger::Words(words) => {
-            trigger = trigger.label(*words).child(text(*words).font(medium).color(c.foreground));
-        }
+    let phone = spec.phone;
+    let chevron = icon(&i::CHEVRON_DOWN, 14.0).color(c.muted_foreground).a11y_hidden();
+    let pin = if menu.open { ButtonPin::Hover } else { ButtonPin::None };
+    let trigger = match &menu.trigger {
+        MenuTrigger::Words(words) => dock::ghost(phone, *words).trailing(chevron).pin(pin).build(t),
         MenuTrigger::Chosen { name, detail, tone } => {
+            let font = if phone { TEXT_TOUCH } else { TEXT_XS };
+            let usage = detail.as_ref().map(|d| text(d.clone()).font(font).color(c.muted_foreground).single_line());
             let spoken = match detail {
                 Some(d) => format!("Account to go on with: {name}, {d}. Change account"),
                 None => format!("Account to go on with: {name}. Change account"),
             };
-            trigger = trigger
+            dock::ghost(phone, name.clone())
+                .variant(ButtonVariant::Secondary)
+                .leading(el().size(6.0, 6.0).radius(3.0).fill(*tone).a11y_hidden())
+                .trailing(row().gap(6.0).items_center().children(usage).child(chevron))
+                .pin(pin)
+                .build(t)
+                .max_w(280.0)
                 .label(spoken)
-                .child(el().size(6.0, 6.0).radius(3.0).fill(*tone).a11y_hidden())
-                .child(text(name.clone()).font(medium).color(c.foreground).single_line().truncate().max_w(128.0));
-            if let Some(d) = detail {
-                trigger = trigger.child(text(d.clone()).font(font).color(c.muted_foreground));
-            }
         }
-    }
-    trigger = trigger.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground)).on_press(move |s: &mut S| toggle(s, LimitAct::Menu(!open)));
-    let mut list = col().key(format!("{}-menu-list", dock.key)).w_full().role("menu").label("Accounts");
+    };
+    let trigger = trigger.key(format!("{}-menu", spec.key)).on_press(press(on, LimitAct::Menu(!menu.open)));
+    let one_of_many = matches!(menu.trigger, MenuTrigger::Chosen { .. });
+    let mut list = Accounts::new(format!("{}-accounts", spec.key))
+        .name("Accounts")
+        .width(if phone { 300.0 } else { 260.0 })
+        .placement(Placement::TopStart)
+        .touch(phone)
+        .open(menu.open);
     for r in &menu.rows {
-        let pick = on.clone();
-        let id = r.id.clone();
-        let mut words = row().grow(1.0).min_w(0.0).gap(6.0).items_center().child(
-            text(r.name.clone()).font(font).color(c.foreground).single_line().truncate().min_w(0.0),
-        );
+        let mut item = MenuItem::new(r.name.clone()).on_select(press(on, LimitAct::Pick(r.id.clone())));
         if let Some(d) = &r.detail {
-            words = words.child(text(format!("· {d}")).font(font).color(c.muted_foreground));
+            item = item.badge(d.clone());
         }
-        let label = match &r.detail {
-            Some(d) => format!("{}, {d}", r.name),
-            None => r.name.clone(),
-        };
-        let mut item = row()
-            .key(format!("{}-pick-{}", dock.key, r.id))
-            .role(if matches!(menu.trigger, MenuTrigger::Chosen { .. }) { "menuitemradio" } else { "menuitem" })
-            .label(label)
-            .w_full()
-            .min_h(if dock.phone { 44.0 } else { 28.0 })
-            .gap(8.0)
-            .px(8.0)
-            .items_center()
-            .radius(6.0)
-            .hover(c.foreground.alpha(0.06))
-            .focusable(true)
-            .child(words)
-            .on_press(move |s: &mut S| pick(s, LimitAct::Pick(id.clone())));
-        if r.checked {
-            item = item.fill(c.foreground.alpha(0.1)).child(icon(&i::CHECK, 14.0).color(c.foreground));
+        if one_of_many {
+            item = item.picked(r.checked);
         }
-        list = list.child(item);
+        list = list.item(item);
     }
     if let Some((name, note)) = &menu.exhausted {
-        list = list.child(el().h(0.5).mx(4.0).my(4.0).fill(c.border)).child(
-            row()
-                .key(format!("{}-exhausted", dock.key))
-                .w_full()
-                .gap(6.0)
-                .px(8.0)
-                .py(6.0)
-                .items_center()
-                .child(text(name.clone()).font(font).color(c.disabled_foreground).single_line().truncate().min_w(0.0))
-                .child(text(format!("· {note}")).font(font).color(c.disabled_foreground)),
-        );
+        list = list.separator().item(MenuItem::new(name.clone()).badge(note.clone()).disabled(true));
     }
     let close = on.clone();
-    Popover::new(format!("{}-menu-popover", dock.key), trigger)
-        .label("Accounts")
-        .child(list)
-        .open(menu.open)
-        .placement(Placement::TopStart)
-        .width(if dock.phone { 300.0 } else { 260.0 })
-        .padding(4.0)
-        .on_close(move |s: &mut S| close(s, LimitAct::Menu(false)))
-        .build(t, layer)
+    list.on_close(move |s: &mut S| close(s, LimitAct::Menu(false))).build(t, layer, trigger)
 }

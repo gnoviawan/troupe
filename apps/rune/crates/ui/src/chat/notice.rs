@@ -1,15 +1,14 @@
-//! `ChatErrorNotice`: a failed turn docked at the top of the composer card (`ComposerDock`
-//! with the destructive tone): the red dot, "The last turn did not finish." and the error,
-//! Details for the code and data, Retry, and Dismiss. `formatAcpAgentError` rewrites rate
+//! `ChatErrorNotice`: a failed turn docked at the top of the composer card: "The last turn did not
+//! finish." and the error, Details for the code and data, Retry, and Dismiss. `formatAcpAgentError` rewrites rate
 //! limits and dropped streams into short advice.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, icon, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::{MONO_XS, TEXT_XS};
-use crate::{Button, ButtonSize, ButtonVariant};
+use crate::composer::dock::{self, Dock, Tone};
+use crate::type_::{MONO_TOUCH, MONO_XS};
 
 pub const RATE_LIMIT_MESSAGE: &str = "Connection was rate-limited by the agent service. Wait a moment, then retry.";
 pub const STREAM_INTERRUPT_MESSAGE: &str = "Agent connection was interrupted. Wait a moment, then retry.";
@@ -61,6 +60,7 @@ pub struct Spec<'a> {
     pub details_open: bool,
     /// Retry's label, when a retry is offered.
     pub retry: Option<&'a str>,
+    pub phone: bool,
 }
 
 /// How the notice answers.
@@ -73,69 +73,49 @@ pub struct Actions<S> {
 /// `ChatErrorNotice` in its composer dock.
 pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>) -> El {
     let c = &t.colors;
+    let phone = spec.phone;
     let has_details = spec.code.is_some() || spec.data.is_some();
-    let words = format!("{} {}", spec.title, spec.message);
-    let lead = spec.title.len();
-    let message = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(10.0)
-        .items_start()
-        .child(row().h(20.0).items_center().child(el().size(7.0, 7.0).radius(4.0).fill(c.destructive)).a11y_hidden())
-        .child(
-            text(words)
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
-                .spans(vec![rune::Span::new(0, lead).color(c.foreground).weight(500.0)])
-                .wrap()
-                .min_w(0.0)
-                .grow(1.0),
-        );
     let Actions { details, retry, dismiss } = actions;
-    let mut buttons = row().gap(6.0).items_center();
-    if has_details {
-        buttons = buttons.child(
-            Button::new(if spec.details_open { "Hide details" } else { "Details" })
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .ink(c.muted_foreground)
-                .build(t)
-                .key(format!("{}-details", spec.key))
-                .on_press(move |s: &mut S| details(s)),
-        );
-    }
-    if let Some(label) = spec.retry {
-        buttons = buttons.child(Button::new(label).size(ButtonSize::Xs).build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s)));
-    }
-    buttons = buttons.child(
-        Button::icon_only(&i::X, "Dismiss error", ButtonSize::IconXs)
-            .variant(ButtonVariant::Ghost)
-            .ink(c.muted_foreground)
+    let toggle = has_details.then(|| {
+        let (label, chevron) = if spec.details_open { ("Hide details", &i::CHEVRON_UP) } else { ("Details", &i::CHEVRON_DOWN) };
+        dock::ghost(phone, label)
+            .trailing(icon(chevron, 14.0).color(c.muted_foreground).a11y_hidden())
             .build(t)
-            .key(format!("{}-dismiss", spec.key))
-            .on_press(move |s: &mut S| dismiss(s)),
-    );
-    let mut dock = col()
-        .key(spec.key.clone())
-        .role("alert")
-        .w_full()
-        .gap(10.0)
-        .py(10.0)
-        .pl(16.0)
-        .pr(10.0)
-        .border_sides([0.0, 0.0, 0.5, 0.0], c.border)
-        .child(row().w_full().gap(10.0).items_center().flex_wrap().child(message).child(buttons));
-    if has_details && spec.details_open {
-        let mut well = col().ml(17.0).gap(4.0).px(12.0).py(10.0).radius(8.0).fill(c.background);
-        let font = MONO_XS;
-        if let Some(code) = spec.code {
-            well = well.child(text(format!("Code {code}")).font(font).color(c.muted_foreground));
-        }
-        if let Some(data) = spec.data {
-            let pretty = serde_json::to_string_pretty(data).unwrap_or_default();
-            well = well.child(col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(text(pretty).font(font).color(c.muted_foreground).wrap_anywhere()));
-        }
-        dock = dock.child(well);
+            .key(format!("{}-details", spec.key))
+            .expanded(spec.details_open)
+            .on_press(move |s: &mut S| details(s))
+    });
+    Dock {
+        role: "alert",
+        tone: Tone::Destructive,
+        icon: &i::ALERT_CIRCLE,
+        title: spec.title,
+        text: Some(&spec.message),
+        phone,
+        secondary: toggle.into_iter().collect(),
+        hang: dock::size(phone).1,
+        primary: spec.retry.map(|label| dock::primary(phone, label).build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s))),
+        dismiss: Some(dock::dismiss(t, "Dismiss error", format!("{}-dismiss", spec.key)).on_press(move |s: &mut S| dismiss(s))),
+        below: (has_details && spec.details_open).then(|| detail_well(t, &spec)),
+        key: spec.key,
     }
-    dock
+    .build(t)
+}
+
+/// The error's code and data, on the page's ground.
+fn detail_well(t: &Tokens, spec: &Spec) -> El {
+    let c = &t.colors;
+    let font = if spec.phone { MONO_TOUCH } else { MONO_XS };
+    let pretty = spec.data.map(|data| serde_json::to_string_pretty(data).unwrap_or_default());
+    col()
+        .ml(dock::ICON + dock::ICON_GAP)
+        .gap(4.0)
+        .px(12.0)
+        .py(10.0)
+        .radius(8.0)
+        .fill(c.background)
+        .children(spec.code.map(|code| text(format!("Code {code}")).font(font).color(c.muted_foreground)))
+        .children(pretty.map(|pretty| {
+            col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(text(pretty).font(font).color(c.muted_foreground).wrap_anywhere())
+        }))
 }

@@ -13,7 +13,8 @@ pub mod controls;
 pub mod field;
 pub mod limit_dock;
 mod foot;
-mod glyphs;
+pub(crate) mod dock;
+pub(crate) mod glyphs;
 mod input;
 pub mod menu;
 mod menu_view;
@@ -27,6 +28,8 @@ pub mod viewer;
 pub use model::composer::{doc, wire};
 use model::composer::uri;
 
+#[cfg(test)]
+mod dock_tests;
 #[cfg(test)]
 mod attach_tests;
 #[cfg(test)]

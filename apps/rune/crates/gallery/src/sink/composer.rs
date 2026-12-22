@@ -2,17 +2,19 @@
 
 use std::rc::Rc;
 
+use model::compact::CompactPhase;
 use rune::{El, TextEdit, col, row};
 use theme::Tokens;
-use ui::agent_icon::AgentIconData;
+use ui::agent_icon::{AgentIconData, AgentIcons};
 use ui::composer::connectors::{ConnectorRow, Connectors};
 use ui::composer::controls::{ModeRow, ModeView, UsageView};
 use ui::composer::field::insert_pill_at_caret;
 use ui::composer::selector::SelectorHooks;
+use ui::composer::selector::sheet::CompactView;
 use ui::composer::view::{FOLLOW_UP, Foot, Hooks, Mode, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, Workspace, composer};
 use ui::composer::{Attachment, Pill};
 
-use super::cell;
+use super::{cell, composer_notices};
 use crate::{Ctx, State};
 
 /// Each state with the width it is drawn at.
@@ -27,15 +29,33 @@ pub const STATES: &[(&str, f32)] = &[
     ("suggestion", 768.0),
     ("drop", 768.0),
     ("read-only", 768.0),
+    ("queue", 768.0),
+    ("queue running", 768.0),
+    ("resuming", 768.0),
+    ("resuming draft", 768.0),
+    ("resuming queue", 768.0),
+    ("history", 768.0),
+    ("context", 768.0),
     ("narrow", 368.0),
     ("phone launcher", 361.0),
     ("phone draft", 361.0),
     ("phone suggestion", 361.0),
+    ("phone resuming", 361.0),
+    ("phone resuming draft", 361.0),
+    ("phone resuming queue", 361.0),
 ];
 
 pub fn section(c: &Ctx) -> El {
     let room = c.window.0.min(1240.0) - 64.0;
-    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, name)))))
+    let card = |name: &'static str, w: f32| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.prompts.icons, name)));
+    let strip = |name: &'static str| cell(c.t, name, col().w(768.0_f32.min(room)).child(composer_notices::strip(c.t, name)));
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(32.0)
+        .children(STATES.iter().map(|&(name, w)| card(name, w)))
+        .children(composer_notices::STATES.iter().map(|name| card(name, 768.0)))
+        .children(composer_notices::STRIPS.iter().map(|name| strip(name)))
 }
 
 fn hooks() -> Hooks<State> {
@@ -93,12 +113,14 @@ fn pills() -> TextEdit {
 }
 
 /// The composer in one of [`STATES`].
-pub fn state(t: &'static Tokens, name: &str) -> El {
+pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
     let phone = place == Place::Phone;
     let narrow = name == "narrow";
     let suggestion = name.ends_with("suggestion").then(|| "Run the typecheck and commit the composer changes".to_owned());
     let edit = match name {
+        "resuming draft" | "phone resuming draft" => TextEdit::new("Then run the typecheck"),
+        "history" => TextEdit::new("Read the plan first"),
         "draft" | "phone draft" => TextEdit::new("Move the mode chip into the row under the card\nand keep the account chip"),
         "queueing" => TextEdit::new("Then check the foot row too"),
         "pills" => pills(),
@@ -111,15 +133,22 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
         ],
         _ => Vec::new(),
     };
-    let busy = matches!(name, "running" | "queueing");
+    let busy = matches!(name, "running" | "queueing" | "queue running");
     let bypass = name == "near limit, bypass";
+    let context = name == "context";
+    let resuming = name.contains("resuming");
+    let queued = match name {
+        "queue" | "queue running" => 2,
+        "resuming queue" | "phone resuming queue" => 1,
+        _ => 0,
+    };
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
     let spec = Spec {
         key: format!("sink-composer-{}", name.replace([' ', ','], "-")),
         chat: name != "phone launcher",
         edit: &edit,
         place,
-        one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && suggestion.is_some()),
+        one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && (suggestion.is_some() || queued > 0)),
         narrow,
         busy,
         disabled: name == "read-only",
@@ -127,13 +156,13 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
             _ if suggestion.is_some() => String::new(),
             _ if name == "read-only" => "This older chat is read-only".into(),
             _ if busy => FOLLOW_UP.into(),
-            _ if phone => PHONE_PLACEHOLDER.into(),
+            _ if phone || narrow => PHONE_PLACEHOLDER.into(),
             _ => PLACEHOLDER.into(),
         },
         agent: Some("Opus 4.5".into()),
         agent_visual: Some(AgentIconData { agent_id: Some("claude-acp".into()), ..AgentIconData::default() }),
         agents: Vec::new(),
-        agent_icons: None,
+        agent_icons: Some(icons),
         agent_open: false,
         switch: None,
         selector: None,
@@ -158,20 +187,28 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
         add_open: false,
         tools_open: false,
         matched: None,
-        queue: Vec::new(),
-        queue_open: false,
+        queue: composer_notices::queue(queued),
+        queue_open: true,
         queue_announcement: String::new(),
-        queue_steer_joins_turn: false,
-        history: None,
+        queue_steer_joins_turn: (!resuming).then_some(true),
+        resuming,
+        history: (name == "history").then_some((2, 5)),
         suggestion,
-        prompt: None,
+        prompt: composer_notices::notice(t, name, phone).into_iter().collect(),
         mode: Some(ModeView {
             current: if bypass { "bypassPermissions" } else { "default" }.into(),
             modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
         }),
-        usage: bypass.then_some(UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
+        usage: (bypass || context).then_some(UsageView {
+            used: 168_000.0,
+            size: 200_000.0,
+            baseline: 16_000.0,
+            open: context,
+            compact: context.then_some(CompactView { phase: CompactPhase::Idle, blocked: false }),
+            cost: context.then(|| "$1.84".to_owned()),
+        }),
         cta: None,
     };
     composer(t, spec, &hooks())

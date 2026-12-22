@@ -21,7 +21,7 @@ use super::actions::{add_button, send_button, send_hint};
 pub use super::attachments::picture;
 use super::attachments::{attachments, drop_overlay};
 pub use super::input::{chat_field_style, phone_newline};
-use super::input::{field, field_font, history_hint, suggestion_hint};
+use super::input::{field, field_font, history_hint, placeholder_line, resuming_line, suggestion_hint};
 use super::menu::{Item, Section};
 use super::menu_view::menu_surface;
 use super::queue::OnQueue;
@@ -223,16 +223,20 @@ pub struct Spec<'a> {
     pub queue_open: bool,
     /// The queue's last reorder, said through its polite live region ("Moved to place 2 of 3").
     pub queue_announcement: String,
-    /// The chat's agent takes queued prompts into its running turn (Steer keeps it running).
-    pub queue_steer_joins_turn: bool,
+    /// Whether the chat's agent takes queued prompts into its running turn (Steer keeps it
+    /// running); none hides Steer, while the chat cannot take one.
+    pub queue_steer_joins_turn: Option<bool>,
+    /// The stopped chat reopens, and long enough to say so: a draft still sends (it queues behind
+    /// the reopen), and an empty field and Send wait.
+    pub resuming: bool,
     /// The recalled prompt's place and the history's length, while one shows ("History 2/6").
     pub history: Option<(usize, usize)>,
     /// The agent's predicted next prompt, drawn on the empty field's first line in the
     /// placeholder's place with the key that takes it: `[suggestion …] [Tab]` (`[Use]`, a
     /// button, on the phone). The placeholder is empty while it shows.
     pub suggestion: Option<String>,
-    /// A notice or the approval the chat waits on, docked at the top of the card.
-    pub prompt: Option<El>,
+    /// The notices and the approval the chat waits on, docked at the top of the card.
+    pub prompt: Vec<El>,
     /// A chat's modes, for the mode chip.
     pub mode: Option<super::controls::ModeView>,
     /// A chat's context window, for the ring.
@@ -267,8 +271,11 @@ const RADIUS: f32 = 16.0;
 /// The card's surface: the popover ground with a hairline and a small drop. While a turn runs the
 /// hairline and a glow are blue, the colour of live work. Keyboard focus in the field shows on the
 /// card's own edge.
-fn surface(t: &Tokens, spec: &Spec, card: El) -> El {
+fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
     let c = &t.colors;
+    if inert {
+        return card.radius(RADIUS).fill(c.card).border(0.5, c.border);
+    }
     let card = card.radius(RADIUS).fill(c.popover).focus_ring_for(format!("{}-field", spec.key), 1.0, -1.0, c.focus_ring);
     if !spec.busy {
         return shadows(card, &t.shadows.shadow_control);
@@ -285,7 +292,12 @@ fn surface(t: &Tokens, spec: &Spec, card: El) -> El {
 /// an approval.
 fn dock<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>) -> Option<El> {
     let queue = super::queue::QueueSpec { key: &spec.key, rows: &spec.queue, open: spec.queue_open, phone: spec.place == Place::Phone, announcement: &spec.queue_announcement, steer_joins_turn: spec.queue_steer_joins_turn };
-    let parts: Vec<El> = super::queue::queue_panel(t, &queue, &hooks.queue).into_iter().chain(spec.prompt.take()).collect();
+    let mut parts: Vec<El> = super::queue::queue_panel(t, &queue, &hooks.queue).into_iter().chain(std::mem::take(&mut spec.prompt)).collect();
+    // The card does not clip, so the first part's own ground follows its corners.
+    if !parts.is_empty() {
+        let first = parts.remove(0).corners([RADIUS, RADIUS, 0.0, 0.0]);
+        parts.insert(0, first);
+    }
     (!parts.is_empty()).then(|| col().key(format!("{}-dock", spec.key)).w_full().children(parts))
 }
 
@@ -300,6 +312,8 @@ fn prompt<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .child(field(t, spec, hooks))
+                .children(placeholder_line(t, spec))
+                .children(waits(spec).then(|| resuming_line(t, spec)))
                 .children(spec.suggestion.as_deref().map(|s| suggestion_hint(t, spec, hooks, s, field_font(spec)))),
         )
         .on_press(move |_: &mut S, tx: &mut rune::Tx| tx.focus(field_key.clone(), false))
@@ -309,6 +323,8 @@ fn prompt<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>) -> El {
 fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let phone = spec.place == Place::Phone;
     let can_send = !spec.disabled && (!super::doc::js_trim(&spec.edit.text).is_empty() || !spec.attachments.is_empty());
+    // Read-only with nothing to act on, unlike a stopped chat with its dock.
+    let inert = spec.disabled && spec.prompt.is_empty();
     let card = col().key(format!("{}-card", spec.key)).w_full().children(dock(t, spec, hooks));
     let mut start = row()
         .key(format!("{}-tools-start", spec.key))
@@ -320,6 +336,8 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
     }
     let end = row()
         .key(format!("{}-tools-end", spec.key))
+        .shrink()
+        .min_w(0.0)
         .gap(8.0)
         .items_center()
         .children(spec.cta.take())
@@ -342,7 +360,12 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
             .child(pad(prompt.w_full(), prompt_pad))
             .child(pad(toolbar, [4.0, edge, edge, edge]).justify_between().child(start).child(end))
     };
-    surface(t, spec, card)
+    surface(t, spec, inert, card)
+}
+
+/// The chat reopens and nothing is drafted: the field and Send show the wait.
+pub(super) fn waits(spec: &Spec) -> bool {
+    spec.resuming && spec.edit.text.is_empty() && spec.attachments.is_empty()
 }
 
 /// The chat's modes, where a chip shows them; the phone's are in its model sheet.
@@ -366,7 +389,8 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     // The account chips stay here until the model menu lists the accounts.
     let accounts: Vec<El> = spec.accounts.iter().map(|a| super::account_chip::account_chip(t, &spec.key, a, &hooks.account, layer)).collect();
     let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
-    let model = model_chip(t, spec, hooks, layer);
+    // The agent it names is not running.
+    let model = model_chip(t, spec, hooks, layer).map(|chip| if spec.resuming || spec.disabled { chip.opacity(0.5) } else { chip });
     let mut chips = row()
         .key(format!("{}-foot-chips", spec.key))
         .items_center()

@@ -7,6 +7,7 @@ use rune::{Env, Runtime, TextEdit};
 use super::connectors::{ConnectorRow, Connectors};
 use super::controls::{ModeRow, ModeView, UsageView};
 use super::selector::SelectorHooks;
+use super::queue::QueueRow;
 use super::view::{AttachAct, Foot, Hooks, PLACEHOLDER, Place, Spec, composer};
 use super::Attachment;
 
@@ -21,6 +22,9 @@ struct App {
     used: f64,
     prompt: bool,
     removed: Vec<usize>,
+    queue: Vec<&'static str>,
+    steer: Option<bool>,
+    resuming: bool,
 }
 
 impl Default for App {
@@ -35,6 +39,9 @@ impl Default for App {
             used: 0.0,
             prompt: false,
             removed: Vec::new(),
+            queue: Vec::new(),
+            steer: Some(false),
+            resuming: false,
         }
     }
 }
@@ -113,13 +120,14 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         add_open: false,
         tools_open: false,
         matched: None,
-        queue: Vec::new(),
-        queue_open: false,
+        queue: s.queue.iter().map(|q| QueueRow { id: (*q).into(), summary: (*q).into(), editable: true }).collect(),
+        queue_open: true,
         queue_announcement: String::new(),
-        queue_steer_joins_turn: false,
+        queue_steer_joins_turn: s.steer,
+        resuming: s.resuming,
         history: None,
         suggestion: None,
-        prompt: s.prompt.then(|| rune::el().key("notice").w_full().h(40.0)),
+        prompt: s.prompt.then(|| rune::el().key("notice").w_full().h(40.0)).into_iter().collect(),
         mode: Some(ModeView {
             current: s.mode.into(),
             modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
@@ -267,4 +275,31 @@ fn a_phone_keeps_only_the_model_under_the_card() {
 #[test]
 fn a_command_pill_reads_as_it_is_typed() {
     assert_eq!(super::Pill::Command { name: "compact".into() }.label(), "/compact");
+}
+
+#[test]
+fn a_resuming_chat_waits_in_the_empty_field_and_still_sends_a_draft() {
+    let find = |rt: &Runtime<App>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    let rt = draw(App { resuming: true, ..App::default() });
+    let line = find(&rt, "c-resuming").expect("Resuming chat… in the field");
+    assert_eq!(line.label.as_deref(), Some("Resuming chat…"));
+    assert_eq!(line.role, "status");
+    assert!(!find(&rt, "c-send").expect("Send").focusable, "nothing to send");
+    assert_eq!(rect(&rt, "c-row")[3], rect(&draw(App::default()), "c-row")[3], "the field keeps its height");
+
+    let rt = draw(App { resuming: true, ..draft("hello") });
+    assert!(find(&rt, "c-resuming").is_none());
+    assert_eq!(label(&rt, "c-send-hint").as_deref(), Some("Resuming…"));
+    assert!(find(&rt, "c-send").expect("Send").focusable);
+}
+
+#[test]
+fn steer_shows_only_while_the_chat_can_take_a_prompt() {
+    let queued = |steer, resuming| draw(App { queue: vec!["one", "two"], steer, resuming, ..App::default() });
+    let shows = |rt: &Runtime<App>, key: &str| rt.presented(key).is_some();
+    assert!(shows(&queued(Some(true), false), "c-queue-steer-0"));
+    let waiting = queued(None, true);
+    assert!(!shows(&waiting, "c-queue-steer-0"));
+    assert!(shows(&waiting, "c-queue-edit-0") && shows(&waiting, "c-queue-remove-0"), "the text can still be taken back");
+    assert_eq!(label(&waiting, "c-send-hint").as_deref(), Some("Sends when the chat is ready"));
 }
