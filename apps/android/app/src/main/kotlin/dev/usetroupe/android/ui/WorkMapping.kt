@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PlanEntry
@@ -452,7 +453,7 @@ object WorkMapping {
         stopping: Set<String> = emptySet(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
             val parent = parentTurn(call, active, lastUserSeq)
@@ -465,7 +466,7 @@ object WorkMapping {
 
     /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
     fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
         return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
     }
 

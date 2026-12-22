@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.domain.OfflineMessage
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.SwitchMarker
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.model.BackgroundCommand
@@ -62,6 +63,7 @@ import dev.usetroupe.android.feature.chat.work.DiffLineType
 import dev.usetroupe.android.feature.hosts.DevicePendingEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -436,6 +438,23 @@ class ViewModelsTest {
     }
 
     @Test
+    fun aChatThatSwitchedAgentsIsOneRowForEverySessionInIt() = runTest(main.dispatcher) {
+        val chats = Fixtures.chats.map { if (it.id.value == "c2") it.copy(chainIds = listOf(SessionId("c0"), SessionId("c2"))) else it }
+        val ws = FakeWorkspace(chats = chats)
+        val vm = shell(ws)
+        val navs = mutableListOf<ShellNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.setChatOnScreen("c0")
+        runCurrent()
+        assertEquals("the earlier session titles the bar as its row", "Add dark mode to settings", vm.state.value.title)
+        send(vm, ShellEvent.RequestDeleteChat("c2"))
+        send(vm, ShellEvent.ConfirmDeleteChat)
+        runCurrent()
+        assertEquals("newest first, then the session it continued", listOf("c2", "c0"), ws.deletes)
+        assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
+    }
+
+    @Test
     fun aRefusedDeleteKeepsTheRowAndShowsTheToast() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { deleteResult = DeleteResult.Failed("SESSION_DELETE_FAILED", "failed") }
         val vm = shell(ws)
@@ -595,6 +614,26 @@ class ViewModelsTest {
         vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("typing")))
         runCurrent()
         assertEquals(2, projected.size)
+    }
+
+    @Test
+    fun aSwitchThatLandsOnScreenMovesToTheNewSessionKeepingTheDraft() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val places = InMemoryLastPlaceStore()
+        val vm = ChatViewModel(FakeSessions(ws), places, compute = main.dispatcher)
+        backgroundScope.launch { vm.transcript.collect {} }
+        backgroundScope.launch { vm.composer.collect {} }
+        vm.show("c2")
+        runCurrent()
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("half typed")))
+        val switched = SwitchMarker("switch:seq-9", 9, "claude-acp", "codex-acp", SessionId("c9"), "summary")
+        ws.transcriptOf("c2").update { it.copy(switches = listOf(switched)) }
+        runCurrent()
+        assertEquals("c9", places.load().chatId)
+        assertEquals("half typed", vm.composer.value.draft.text)
+        ws.transcriptOf("c9").update { it.copy(switches = listOf(switched.copy(key = "switch:seq-2", newSessionId = SessionId("c2")))) }
+        runCurrent()
+        assertEquals("a cycle back to a followed session stays put", "c9", places.load().chatId)
     }
 
     @Test

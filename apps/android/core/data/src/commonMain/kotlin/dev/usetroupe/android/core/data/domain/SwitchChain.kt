@@ -80,7 +80,8 @@ object SwitchChain {
         if (index < 0) return switches + marker
         if (switches[index] == marker) return switches
         val known = switches[index]
-        return switches.toMutableList().also { it[index] = if (known.atMs > 0) marker.copy(atMs = known.atMs) else marker }
+        val kept = marker.copy(key = known.key, seq = known.seq, atMs = known.atMs.takeIf { it > 0 } ?: marker.atMs)
+        return switches.toMutableList().also { it[index] = kept }
     }
 
     /** Merges a history page's markers into [switches]. */

@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchChain
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
@@ -204,6 +205,7 @@ class ChatViewModel(
     private val local = MutableStateFlow(ComposerLocal())
     private val workLocal = MutableStateFlow(WorkLocal())
     private var openJob: Job? = null
+    private val followed = HashSet<String>()
 
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
@@ -379,6 +381,13 @@ class ChatViewModel(
                 .distinctUntilChanged()
                 .collect { (ws, chat) -> if (ws != null && chat != null) ws.markRead(chat.id) }
         }
+        // A switch that lands while the chat is on screen moves it to the new session.
+        viewModelScope.launch {
+            modelSource.flatMapLatest { it ?: flowOf(null) }
+                .map { it?.let(SwitchChain::forwardOf) }
+                .distinctUntilChanged()
+                .collect { forward -> if (forward != null) follow(forward) }
+        }
     }
 
     /**
@@ -386,11 +395,15 @@ class ChatViewModel(
      * shows as its newest session, the one the chat list's row stands for, with the earlier ones
      * drawn above it; when the list has not named it yet, the chat's own switch marker does.
      */
-    fun show(requested: String?) = show(requested, hops = 0)
-
-    private fun show(requested: String?, hops: Int) {
+    fun show(requested: String?) {
         val id = requested?.let(::newestOf)
         if (chatId.value == id && opening.value !is ChatMapping.Opening.Failed) return
+        followed.clear()
+        id?.let(followed::add)
+        open(id)
+    }
+
+    private fun open(id: String?) {
         val previous = chatId.value
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
@@ -408,11 +421,7 @@ class ChatViewModel(
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             try {
                 val model = ws.openTranscript(SessionId(id))
-                val forward = SwitchChain.forwardOf(model.value)?.takeIf { hops < SwitchChain.MAX_HOPS }
-                if (forward != null) {
-                    show(forward.value, hops + 1)
-                    return@launch
-                }
+                if (SwitchChain.forwardOf(model.value)?.let(::follow) == true) return@launch
                 modelSource.value = model
                 opening.value = ChatMapping.Opening.Open
             } catch (e: CancellationException) {
@@ -421,6 +430,19 @@ class ChatViewModel(
                 opening.value = ChatMapping.Opening.Failed(e.message ?: "This chat could not be opened.")
             }
         }
+    }
+
+    /**
+     * Moves to [forward], the session this chat switched to, keeping the draft: at open, and when
+     * the switch lands while the chat is on screen. False for a session already followed (a cycle)
+     * or past [SwitchChain.MAX_HOPS].
+     */
+    private fun follow(forward: SessionId): Boolean {
+        if (followed.size > SwitchChain.MAX_HOPS || !followed.add(forward.value)) return false
+        val draft = local.value.draft
+        open(forward.value)
+        local.update { it.copy(draft = draft) }
+        return true
     }
 
     /** Reload: close and reopen the transcript (cache, tail, live stream). */
@@ -657,7 +679,7 @@ class ChatViewModel(
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
-        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage }
+        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }
             ?.let { (it as TranscriptItem.UserMessage).text }?.takeIf { it.isNotBlank() } ?: return
         sendText(ws, id, text)
     }

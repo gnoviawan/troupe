@@ -105,6 +105,8 @@ class SwitchChainTest : PlatformTest() {
         val merged = SwitchChain.merge(live.switches, TranscriptFold.fromHistory(source, sourcePage).switches)
         assertEquals(1, merged.size)
         assertEquals(99L, merged.single().atMs, "the stamp this device saw stays")
+        val renumbered = SwitchChain.upsert(live.switches, live.switches.single().copy(key = "switch:seq-7", seq = 7, atMs = 0))
+        assertEquals(listOf("switch:seq-3" to 3L), renumbered.map { it.key to it.seq }, "the same record keeps its key and place")
     }
 
     @Test

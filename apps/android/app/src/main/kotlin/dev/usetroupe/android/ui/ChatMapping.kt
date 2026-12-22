@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
 import dev.usetroupe.android.core.design.AgentLogoSpec
@@ -95,7 +96,7 @@ object ChatMapping {
             model.gone -> ChatPhase.SessionGone
             else -> ChatPhase.Ready
         }
-        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage } as? TranscriptItem.UserMessage
+        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced } as? TranscriptItem.UserMessage
         val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
         val thinking = thinking(model)
