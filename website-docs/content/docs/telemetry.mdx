@@ -37,10 +37,14 @@ A report contains an error message and a stack trace. Before a report leaves you
 
 ## Event list
 
+{/* telemetry-events:start */}
+
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
-| `daily_ping` | Anonymous ping | Once per day (UTC) | `version`, `os`, `arch`, `channel` (`stable` or `nightly`), `surface` (`desktop` or `server`) |
+| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
+
+{/* telemetry-events:end */}
 
 Every event also carries an event ID and a timestamp. Usage events and error reports carry your install ID, and each ping carries a new random ID. The telemetry service adds your country.
 

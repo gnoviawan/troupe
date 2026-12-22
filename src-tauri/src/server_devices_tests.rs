@@ -210,6 +210,7 @@ fn admin_context(state_dir: &Path, credential: WebAuthToken) -> ServerAdminConte
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
     }
 }

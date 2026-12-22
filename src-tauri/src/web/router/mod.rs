@@ -359,6 +359,15 @@ pub fn router(
             post(worktree_api::ensure_symlinks),
         );
     let mut r = r
+        .merge(crate::web::telemetry_api::telemetry_router(
+            crate::web::telemetry_api::TelemetryRouteState {
+                token_gated: web_auth.is_some(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         .merge(crate::web::browser_policy_api::browser_policy_router(
             crate::web::browser_policy_api::PolicyRouteState {
                 service: crate::acp::browser_policy::installed(),
