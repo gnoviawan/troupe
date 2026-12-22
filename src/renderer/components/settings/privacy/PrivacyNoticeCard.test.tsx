@@ -323,6 +323,29 @@ describe('PrivacyNoticeCard', () => {
     expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
   })
 
+  it('takes a switch-off that failed in Settings along when storage is blocked', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage is blocked')
+    })
+    try {
+      mocks.set.mockResolvedValueOnce(FAILED)
+      renderWithToaster()
+      await advanceCommittingEachStep()
+      await act(() =>
+        useTelemetryConsentStore.getState().change({ usage: 'denied', noticed: true })
+      )
+      await advanceCommittingEachStep(NOTICE_SEEN_AFTER_MS + 1000)
+      expect(mocks.set.mock.calls).toEqual([
+        [{ usage: 'denied', noticed: true }],
+        [{ usage: 'denied', noticed: true }]
+      ])
+    } finally {
+      blocked.mockRestore()
+    }
+  })
+
   it('opens untouched after a reload once the host took the switch-off', async () => {
     vi.useFakeTimers()
     drawToasts()

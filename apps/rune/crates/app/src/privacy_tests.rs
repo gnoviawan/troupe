@@ -295,6 +295,37 @@ fn a_change_that_records_the_notice_takes_an_unsaved_no_along() {
 }
 
 #[test]
+fn a_notice_record_that_lands_after_a_switch_off_that_failed_is_refused() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    rt.state.privacy_tick(10.0);
+    rt.state.privacy_tick(10.0 + SEEN_SECS);
+    let record = rt.state.session.privacy.issued;
+    rt.state.privacy_tick(rt.state.now + STALLED_SECS);
+    rt.state.privacy_notice_toggle();
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+
+    rt.state.privacy_fetched(PrivacyFetch::Consent(record), Ok(view(true)));
+    assert_eq!(
+        saves(&rt.state),
+        [json!({ "noticed": true }), json!({ "noticed": true, "usage": "denied" }), json!({ "usage": "denied" })]
+    );
+}
+
+#[test]
+fn the_notice_takes_a_switch_off_that_failed_in_settings_along_when_storage_is_blocked() {
+    let store: Arc<MemoryStore> = Arc::default();
+    store.set_fail_writes(true);
+    let mut rt = noticed_workspace_on(&store, (1280.0, 900.0));
+    let off = Change { noticed: Some(true), usage: Some(Choice::Denied), ..Default::default() };
+    rt.state.privacy_change(off);
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    rt.state.privacy_tick(10.0);
+    rt.state.privacy_tick(10.0 + SEEN_SECS);
+    let denied = json!({ "noticed": true, "usage": "denied" });
+    assert_eq!(saves(&rt.state), [denied.clone(), denied]);
+}
+
+#[test]
 fn a_switch_press_on_the_notice_saves_no_error_reports_answer_from_onboarding() {
     for (usage, saved) in [(true, "denied"), (false, "granted")] {
         let mut rt = noticed_workspace((1280.0, 900.0));
