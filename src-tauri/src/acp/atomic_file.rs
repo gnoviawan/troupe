@@ -43,7 +43,12 @@ pub fn replace_tracked(path: &Path, bytes: &[u8]) -> Result<(), ReplaceError> {
 /// created owner-only, so the target is never readable by others, even
 /// briefly.
 pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    replace_tracked_with_mode(path, bytes, Some(0o600)).map_err(|error| error.source)
+    replace_private_tracked(path, bytes).map_err(|error| error.source)
+}
+
+/// [`replace_private`], preserving whether the rename landed on failure.
+pub fn replace_private_tracked(path: &Path, bytes: &[u8]) -> Result<(), ReplaceError> {
+    replace_tracked_with_mode(path, bytes, Some(0o600))
 }
 
 fn replace_tracked_with_mode(

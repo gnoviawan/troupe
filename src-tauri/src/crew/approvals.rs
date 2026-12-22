@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -46,7 +47,8 @@ pub fn always_asks() -> Value {
         {"id":"mass_messaging", "label":"Messaging more than 10 people at once"},
         {"id":"delete", "label":"Deleting email, chats or files"},
         {"id":"public_posting", "label":"Posting publicly in a new place"},
-        {"id":"unassigned_app", "label":"Using an app the member wasn't given"}
+        {"id":"unassigned_app", "label":"Using an app the member wasn't given"},
+        {"id":"unverified", "label":"Anything Troupe can't check or allow just once"}
     ])
 }
 
@@ -55,7 +57,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results and a redacted preview, never raw arguments.
+/// Cache only guard results and a redacted preview, never raw arguments or
+/// message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -63,12 +66,62 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
+    names_delete: bool,
+    /// Delete words that are a whole action, as in `{action: "remove"}`. What
+    /// they act on is in the tool's name.
+    delete_verbs: Vec<&'static str>,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw) }
+        let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
+        if let Some(raw) = raw { context.note_actions(raw); }
+        context
     }
+
+    /// Look for actions and tool names in the arguments of a generic tool.
+    /// Only fields that hold one are read, never free text.
+    fn note_actions(&mut self, raw: &Value) {
+        match raw {
+            Value::Object(map) => {
+                // `{name, arguments}` is a call of the tool `name`.
+                let call = ["arguments", "args", "input", "params", "parameters"].iter().any(|key| map.contains_key(*key));
+                for (key, value) in map {
+                    // An action may be spelled out ("Delete Event"), a sentence is not one.
+                    let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
+                    if longest > 0 {
+                        let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
+                        for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
+                    }
+                    self.note_actions(value);
+                }
+            }
+            Value::Array(values) => for value in values { self.note_actions(value); },
+            _ => {}
+        }
+    }
+
+    fn note_action(&mut self, action: &str, longest: usize) {
+        if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        match bare_delete_verb(action) {
+            Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
+            Some(_) => {}
+            None => self.names_delete |= deletes(action),
+        }
+    }
+
+    fn deletes(&self, tool_name: &str) -> bool {
+        self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+}
+
+/// Whether an argument of this name holds an action or a tool name.
+fn action_key(key: &str) -> bool {
+    matches!(word_parts(key).concat().as_str(),
+        "action" | "actions" | "actionname" | "actionslug" | "actiontype" | "operation" | "operations" | "operationname"
+        | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
+        | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
 }
 
 /// Conservative: a false positive only costs one extra ask.
@@ -180,10 +233,15 @@ fn secret_name(name: &str) -> bool {
     ["token", "secret", "password", "passwd", "key", "auth", "credential", "signature", "session"].iter().any(|s| name.contains(s))
 }
 
+/// How well-known credentials start.
+pub(super) const TOKEN_PREFIXES: [&str; 22] = [
+    "sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox", "glpat-", "AKIA", "ASIA",
+    "AIza", "eyJ", "SG.", "ya29.", "npm_", "hf_", "whsec_", "shpat_",
+];
+
 fn looks_like_token(word: &str) -> bool {
     let word = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'));
-    const PREFIXES: [&str; 14] = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xox", "glpat-", "AKIA", "AIza", "eyJ"];
-    if word.len() >= 12 && PREFIXES.iter().any(|prefix| word.starts_with(prefix)) { return true; }
+    if word.len() >= 12 && TOKEN_PREFIXES.iter().any(|prefix| word.starts_with(prefix)) { return true; }
     word.len() >= 24
         && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
         && word.chars().any(|c| c.is_ascii_digit())
@@ -211,22 +269,52 @@ fn redact_word(word: &str) -> String {
     if looks_like_token(word) { "[redacted]".into() } else { word.into() }
 }
 
-pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
-    if !context.known || request.title.trim().is_empty() || request.tool_name.as_deref().is_none_or(|name| name.trim().is_empty()) || matches!(request.kind.as_deref(), None | Some("delete" | "switch_mode")) || request.option("allow_once").is_none() {
-        return true;
-    }
-    if request.tool_name.as_deref().is_some_and(|name| name.starts_with("mcp__")) && request.mcp_server.is_none() {
-        return true;
-    }
-    if request.mcp_server.as_ref().is_some_and(|name| !member.mcp_servers.iter().any(|id| {
-        crate::automation::mcp::find_server(registry, id).is_some_and(|server| server.name == *name && server.acp_server().is_some())
-    })) {
-        return true;
-    }
-    if context.payment_title || mentions_payment(&format!("{} {}", request.tool_name.as_deref().unwrap_or_default(), request.title)) {
-        return true;
-    }
-    context.many_recipients
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum App {
+    /// The tool belongs to no app, or to one the member was given.
+    Fine,
+    /// The host knows the app and the member was not given it.
+    NotGiven,
+    /// The host cannot tell which app this is, or whether it was given.
+    Unknown,
+}
+
+/// Whether the member was given the app behind `tool_name`. Everything but
+/// [`App::Fine`] asks the user; the difference is only what the user is told.
+fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[crate::automation::mcp::McpServerEntry]) -> App {
+    let Some(name) = name else {
+        return if tool_name.starts_with("mcp__") { App::Unknown } else { App::Fine };
+    };
+    let given: Vec<_> = member.mcp_servers.iter().map(|id| crate::automation::mcp::find_server(registry, id)).collect();
+    if given.iter().flatten().any(|server| server.name == name && server.acp_server().is_some()) { return App::Fine; }
+    // Agents rewrite names: `My Mail` is exposed as `My_Mail`.
+    let same = |server: &crate::automation::mcp::McpServerEntry| exposed_name(&server.name) == exposed_name(name);
+    // An assigned app that is gone from the registry could be this one.
+    let unsure = given.iter().any(|server| server.is_none_or(same));
+    if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
+}
+
+fn exposed_name(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// The [`always_asks`] id of the guard that sends this request to the user,
+/// or `None` when host policy may answer it. A specific category wins over
+/// `unverified`, which covers what the host cannot judge or allow only once.
+#[must_use]
+pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<&'static str> {
+    let tool_name = request.tool_name.as_deref().unwrap_or_default();
+    // An app's delete tool reports kind `other`; only its name tells, or the
+    // action in its arguments.
+    if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
+    if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
+    if context.many_recipients { return Some("mass_messaging"); }
+    let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
+    if app == App::NotGiven { return Some("unassigned_app"); }
+    let unverified = app == App::Unknown
+        || !context.known || request.title.trim().is_empty() || tool_name.trim().is_empty()
+        || matches!(request.kind.as_deref(), None | Some("switch_mode")) || request.option("allow_once").is_none();
+    unverified.then_some("unverified")
 }
 
 /// Whether `member` would ask less than `stored`, or than a new member that
@@ -289,9 +377,11 @@ impl CrewStore {
     /// None means ask the user. Persistence failure also fails closed.
     pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
+        let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
+        // Before `prepare`, so a read-only crew still names the guard.
+        request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
+        if request.always_asks.is_some() { return Ok(None); }
         let mut next = self.prepare()?;
-        let Some(member) = request.member_id.as_deref().and_then(|id| next.member(id)) else { return Ok(None); };
-        if must_ask(member, request, context, registry) { return Ok(None); }
         let allow_all = member.approvals == SubagentApprovals::AllowAll;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.

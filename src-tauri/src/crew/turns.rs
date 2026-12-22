@@ -131,7 +131,7 @@ impl std::error::Error for PausedTurn {}
 
 /// Escape every Troupe tag opener in text the member or agent controls,
 /// whatever its case, so it cannot close or imitate the hidden envelopes.
-fn escape_troupe_tags(text: &str) -> String {
+pub(super) fn escape_troupe_tags(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut escaped = String::with_capacity(text.len());
     let mut at = 0;

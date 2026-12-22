@@ -169,6 +169,10 @@ pub struct ConnectConfigFile {
     pub max_hosts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_hosts: Option<u32>,
+    /// Whether usage telemetry has recorded who owns the current link. False
+    /// for links made before the event existed, so those are recorded too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_link_reported: bool,
     /// Remote revocations still owed to a control plane, kept apart from the
     /// active link so linking elsewhere cannot drop them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -474,6 +478,7 @@ impl Default for ConnectConfigFile {
             plan: None,
             max_hosts: None,
             active_hosts: None,
+            owner_link_reported: false,
             pending_unlinks: Vec::new(),
         }
     }

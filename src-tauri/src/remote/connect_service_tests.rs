@@ -13,6 +13,21 @@ use tempfile::TempDir;
 use crate::web::auth::challenge::{valid_spki, verify_signature};
 
 use super::*;
+use crate::telemetry::state::Choice;
+use crate::telemetry::tests::{open_without_off_switch, queued_names, sender_woken};
+use crate::telemetry::ConsentChange;
+
+const OWNER_HASH: &str = "8f3b2a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a";
+
+fn owner_link_reported(dir: &TempDir) -> bool {
+    ConnectConfigFile::load(dir.path()).unwrap().unwrap().owner_link_reported
+}
+
+fn mark_owner_link_reported(dir: &TempDir) {
+    let mut cfg = ConnectConfigFile::load(dir.path()).unwrap().unwrap();
+    cfg.owner_link_reported = true;
+    cfg.save(dir.path()).unwrap();
+}
 
 #[derive(Default)]
 struct MockConnectState {
@@ -1072,6 +1087,7 @@ async fn a_headless_relink_clears_a_lost_link() {
 
     let dir = TempDir::new().unwrap();
     linked_to(&dir, &url);
+    mark_owner_link_reported(&dir);
     assert!(record_host_not_linked(dir.path(), "thl_forgotten", &url));
     // `troupe-server connect` relinks in its own process: only the on-disk marker says lost.
     *runtime_for_dir(dir.path()).link_health.lock() = LinkHealth::Healthy;
@@ -1098,4 +1114,80 @@ async fn a_headless_relink_clears_a_lost_link() {
     assert!(!status.link_lost);
     assert_eq!(status.last_error, None);
     assert!(!current_status(dir.path()).link_lost);
+    assert!(!owner_link_reported(&dir), "a new link is reported again");
+}
+
+#[tokio::test]
+async fn linking_again_or_unlinking_lets_the_next_link_be_reported() {
+    let spki = issuer_spki();
+    let url = start_scripted_link(spki.clone(), "thl_ok", spki).await;
+    let dir = TempDir::new().unwrap();
+    let workspaces = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    mark_owner_link_reported(&dir);
+
+    link_host(dir.path(), None, link_input(&url, &workspaces, "d"))
+        .await
+        .expect("linked");
+    assert!(!owner_link_reported(&dir));
+
+    mark_owner_link_reported(&dir);
+    unlink_host(dir.path()).await.ok();
+    assert!(!owner_link_reported(&dir));
+}
+
+#[tokio::test]
+async fn a_computer_linked_before_the_event_existed_reports_its_owner_once() {
+    let url = serve_heartbeat((StatusCode::OK, json!({ "ok": true, "ownerHash": OWNER_HASH }))).await;
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, &url);
+    let config = dir.path().join("remote/connect.json");
+    let last_write = || std::fs::metadata(&config).unwrap().modified().unwrap();
+    let linked_at = last_write();
+
+    let telemetry_dir = TempDir::new().unwrap();
+    let telemetry = open_without_off_switch(telemetry_dir.path());
+    let set = |usage| {
+        telemetry
+            .update(&ConsentChange { usage: Some(usage), noticed: Some(true), ..Default::default() })
+            .unwrap();
+    };
+    let beat = || async { send_heartbeat_inner(dir.path(), None, Some(&telemetry)).await.expect("heartbeat") };
+
+    send_heartbeat_inner(dir.path(), None, None).await.expect("no sender yet");
+    beat().await;
+    assert!(queued_names(&telemetry).is_empty(), "before the notice");
+    set(Choice::Denied);
+    beat().await;
+    assert!(queued_names(&telemetry).is_empty(), "usage denied");
+    assert!(!sender_woken(&telemetry).await);
+    assert!(!owner_link_reported(&dir));
+    assert_eq!(last_write(), linked_at, "a beat with nothing to report must not write");
+
+    set(Choice::Granted);
+    beat().await;
+    assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"]);
+    assert!(sender_woken(&telemetry).await, "quitting before the next batch would lose the event for good");
+    assert!(owner_link_reported(&dir));
+
+    let reported_at = last_write();
+    beat().await;
+    assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"], "once per link");
+    assert_eq!(last_write(), reported_at, "a beat after the report must not write");
+}
+
+#[test]
+fn a_late_reply_to_an_earlier_link_does_not_report_the_current_one() {
+    let dir = TempDir::new().unwrap();
+    linked_to(&dir, "https://connect.example");
+    let telemetry_dir = TempDir::new().unwrap();
+    let telemetry = open_without_off_switch(telemetry_dir.path());
+    telemetry
+        .update(&ConsentChange { usage: Some(Choice::Granted), noticed: Some(true), ..Default::default() })
+        .unwrap();
+
+    report_owner_link(dir.path(), "thl_replaced", "https://connect.example", Some(OWNER_HASH), Some(&telemetry));
+
+    assert!(queued_names(&telemetry).is_empty());
+    assert!(!owner_link_reported(&dir));
 }

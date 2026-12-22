@@ -51,7 +51,7 @@ async fn edit_rejects_before_follow_up_and_records_device() {
         request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(),
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
-        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":"edit-test-request", "agentId":"edit-agent", "sessionId":"edit-chat", "toolCall":{"toolCallId":"draft", "title":"Draft"}, "options":[{"optionId":"reject", "name":"Reject", "kind":"reject_once"}]}));
@@ -114,7 +114,7 @@ async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
         member_id:Some("rule-ws-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
         tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
         options:vec![json!({"optionId":"once", "kind":"allow_once"}), json!({"optionId":"always", "kind":"allow_always"})],
-        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id, "agentId":entry.agent_id, "sessionId":entry.session_id, "toolCall":{"toolCallId":"draft", "title":"Reply"}, "options":entry.options}));
@@ -142,7 +142,7 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let entry = ApprovalRequest {
         request_id:"dead-handoff-request".into(), agent_id:"gone-agent".into(), session_id:"dead-chat".into(), member_id:None,
         created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(), tool_name:None, mcp_server:None,
-        options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+        options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
@@ -174,7 +174,7 @@ async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
         request_id:"orphan-edit-request".into(), agent_id:"orphan-edit-agent".into(), session_id:"orphan-edit-chat".into(),
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
-        preview:String::new(), state:RequestState::Pending, answer:None, resolved_at:None,
+        preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
     };
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
@@ -230,7 +230,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
                 json!({"optionId":"once", "kind":"allow_once"}),
                 json!({"optionId":"reject", "kind":"reject_once"}),
             ],
-            preview: String::new(), state: RequestState::Pending, answer: None, resolved_at: None,
+            preview: String::new(), draft: None, always_asks: None, state: RequestState::Pending, answer: None, resolved_at: None,
         };
         store.requests.insert(entry.clone()).unwrap();
         rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));

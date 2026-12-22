@@ -8,6 +8,7 @@ use crate::automation::model::{
     SettledStatus, Step, StepStatus,
 };
 use crate::automation::schedule::backoff_ms;
+use crate::automation::scope::MEMBER_PREFIX;
 
 pub const STRANDED_REASON: &str = "stranded";
 pub const HOST_STOPPED_REASON: &str = "host_stopped";
@@ -86,6 +87,28 @@ pub enum SettleOutcome {
     AlreadySettled,
 }
 
+/// A run with what its routine is called and whose it is, which outlive the
+/// routine: a deleted routine's runs stay until they are pruned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScopedRun {
+    pub project_id: String,
+    pub name: String,
+    pub run: Run,
+}
+
+/// Which runs to list; `None` leaves that side open.
+#[derive(Debug, Clone, Default)]
+pub struct RunFilter<'a> {
+    /// The full scope key, `crew:<memberId>`.
+    pub project_id: Option<&'a str>,
+    pub automation_id: Option<&'a AutomationId>,
+    /// Only runs that started before this (epoch ms).
+    pub before: Option<i64>,
+    /// With `before`, also the runs that started in that same millisecond
+    /// and come after this one in the list.
+    pub before_run: Option<&'a RunId>,
+}
+
 impl AutomationStore {
     pub fn insert_run(&self, run: &Run) -> StoreResult<()> {
         self.conn()?.execute(
@@ -141,6 +164,55 @@ impl AutomationStore {
             read_run,
         )?;
         rows.map(|r| r?).collect()
+    }
+
+    /// Runs of members' routines, newest first.
+    pub fn list_member_runs(
+        &self,
+        filter: &RunFilter<'_>,
+        limit: usize,
+    ) -> StoreResult<Vec<ScopedRun>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
+             FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
+             WHERE substr(a.project_id, 1, ?1) = ?2
+               AND (?3 IS NULL OR a.project_id = ?3)
+               AND (?4 IS NULL OR a.id = ?4)
+               AND (?5 IS NULL OR q.started_at < ?5
+                    OR (q.started_at = ?5 AND q.id < ?6))
+             ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
+        ))?;
+        let rows = stmt.query_map(
+            params![
+                MEMBER_PREFIX.len() as i64,
+                MEMBER_PREFIX,
+                filter.project_id,
+                filter.automation_id.map(AutomationId::as_str),
+                filter.before,
+                filter.before_run.map(RunId::as_str),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ],
+            |row| {
+                let project_id: String = row.get("scope_key")?;
+                let name: String = row.get("automation_name")?;
+                Ok(read_run(row)?.map(|run| ScopedRun {
+                    project_id,
+                    name,
+                    run,
+                }))
+            },
+        )?;
+        rows.map(|r| r?).collect()
+    }
+
+    /// Records the chat a run's turn went to.
+    pub fn set_conversation(&self, run_id: &RunId, chat_id: &str) -> StoreResult<()> {
+        self.conn()?.execute(
+            "UPDATE automation_run SET conversation_id = ?1 WHERE id = ?2",
+            params![chat_id, run_id.as_str()],
+        )?;
+        Ok(())
     }
 
     /// Moves a `running` run to its terminal status and folds the outcome

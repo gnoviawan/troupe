@@ -3881,7 +3881,7 @@ describe('Orchestrated sub-agents parity', () => {
     const dispatch = read('web', 'ws', 'dispatch.rs')
     expect(dispatch).toMatch(/"subagent_settings_get" => handle_subagent_settings_get\(id\)/)
     expect(dispatch).toMatch(
-      /"subagent_settings_set" => handle_subagent_settings_set\(id, &req\.payload\)/
+      /"subagent_settings_set" => \{[^}]*handle_subagent_settings_set\(id, &req\.payload, refusal\)/
     )
     expect(read('web', 'ws', 'subagents.rs')).toMatch(/orchestrator::installed\(\)/)
     const classes = read('web', 'command_ledger', 'class.rs')

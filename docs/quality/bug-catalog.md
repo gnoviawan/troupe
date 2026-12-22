@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo 774.
+Progress on rows that aren't skipped: no property 3, partial 66, tested 23, todo 771.
 
 ## Rows
 
@@ -456,7 +456,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
 | `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | todo |  |  | fix(git): run git inside WSL for projects on WSL paths (#1341) |
 | `dfbb7a982` | 2026-10-17 | #1346 | chat | needs Rune check | todo |  |  | fix(chat): keep repeated messages on scroll-back and size splice bands from the source (#1346) |
-| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | todo |  |  | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
+| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | partial | The reopened chat's last-turn error comes from the newest turn boundary only: a prompt_complete with stopReason error, timeout or crashed reports it with the error object's string message, integer code and string providerCode, and a later user_prompt or agent_switch clears it, over random logs mixing other record types and wrongly typed fields (tested in a harness of the production code and in CI). Recording the error in the terminator (events.rs, turn.rs) and the renderer side: not covered | `the_newest_turn_boundary_decides_the_error_banner`, `a_later_prompt_or_switch_clears_a_failure` in `src-tauri/src/acp/session_payload/last_turn_error_props_tests.rs` | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
@@ -491,7 +491,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo
 | `5860540f7` | 2026-10-17 | #1282 | mcp | needs Rune check | todo |  |  | fix(mcp): re-probe after an OAuth change once the in-flight probe ends (#1282) |
 | `987ba877a` | 2026-10-17 | #1121 | acp | in scope | todo |  |  | fix(acp): run agent chats and the Claude auth preflight with the project env (#1121) |
 | `7631dffba` | 2026-10-17 | #1205 | acp | in scope | todo |  |  | fix(acp): refuse http redirects and cap the body on the registry fetch (#1205) |
-| `2eec145a3` | 2026-10-17 | #1206 | acp | in scope | todo |  |  | fix(acp): sweep browser-shim dirs left by killed hosts (#1206) |
+| `2eec145a3` | 2026-10-17 | #1206 | acp | in scope | tested | Over random shim roots of live (lock held), dead (lock free), live and dead staging, and legacy (no lock) host dirs, sweeping removes exactly the dead non-staging dirs and never a live, staging or legacy one or its contents, and a claimed dir survives sweeps while held and is swept once dropped (real files and locks, sweeping until done to tolerate a forked child briefly holding a dead lock; in a harness of the production code and in CI). The manager's call into the sweep is one line, not separately tested | `a_sweep_removes_exactly_the_dead_hosts_dirs`, `a_claimed_dir_is_swept_only_after_its_host_is_gone` in `src-tauri/src/acp/browser_shim/sweep_props_tests.rs` | fix(acp): sweep browser-shim dirs left by killed hosts (#1206) |
 | `4103e3ff3` | 2026-10-17 | #1211 | acp | needs Rune check | todo |  |  | fix(acp): attach to a discovered session's live turn instead of failing the reopen (#1211) |
 | `f42b20684` | 2026-10-17 | #1223 | chat | needs Rune check | todo |  |  | fix(chat): link file paths and resolve images in subagent details (#1223) |
 | `6d9beb101` | 2026-10-17 | #1242 | mobile | needs Rune check | todo |  |  | fix(mobile): return focus after a sheet hands off to settings or New project (#1242) |
@@ -648,7 +648,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo
 | `7c545a79e` | 2026-10-03 | #830 | ui | needs Rune check | todo |  |  | fix(ui): render browser consent in the focused surface (in-chat card replaces centered modal) (#830) |
 | `54ec546f2` | 2026-10-03 | #829 | acp | in scope | todo |  |  | fix(acp): evaluate browser page scripts via Windows CDP with transport-scoped bridge fallback (#829) |
 | `ae85ffa6b` | 2026-10-03 | #826 | ui | needs Rune check | todo |  |  | fix(ui): open agent browser tabs in a dedicated right 2/3 pane (#826) |
-| `0d89ae1bd` | 2026-10-03 | #827 | acp | in scope | todo |  |  | fix(acp): accept flat and nested browser tool params (#827) |
+| `0d89ae1bd` | 2026-10-03 | #827 | acp | in scope | partial | TermulBrowserInput::parse reads flat, nested and mixed browser calls alike: the arguments are the nested ones plus the flat ones not nested (nested wins), a top-level element wins and a nested one is otherwise hoisted, no arguments read as null, through parse and serde alike; a wrongly typed action, element, args or call is rejected as invalid_params and the rejection quotes no argument value (tested in a harness of the production code and in CI). navigate/new_tab requiring a url, and the rejection logs: example tests only | `flat_and_nested_calls_parse_alike`, `a_wrongly_typed_call_is_rejected_without_quoting_values` in `src-tauri/src/acp/host_mcp/browser_input_props_tests.rs` | fix(acp): accept flat and nested browser tool params (#827) |
 | `993a8aace` | 2026-10-02 | #809 | acp | in scope | partial | loading a log cut at any byte returns exactly the records written in full (tested). Reconciling last_seq and the seq-intruder salvage on recover(): P1.4 | `loading_a_torn_log_returns_every_record_written_in_full` in `src-tauri/src/acp/session_persistence/torn_tail_props_tests.rs` | fix(acp): heal crash-corrupted session history instead of failing resume (#809) |
 | `46cec5a68` | 2026-10-01 | #792 | acp | needs Rune check | todo |  |  | fix(acp): drop warm-pool slots on renderer-initiated teardown (#792) |
 | `1924e67af` | 2026-10-01 | #781 | ci | skipped | CI only |  |  | fix(ci): notarize and staple the macOS DMG in release workflow (#781) |

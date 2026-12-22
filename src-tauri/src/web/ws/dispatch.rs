@@ -464,6 +464,36 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_routines" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_runs" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_save" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_approve" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_set_enabled" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_seen" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_run_now" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_cancel_run" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_delete" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_routine_ask" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => {
             let refusal = approve_capability_refusal(&id, env);

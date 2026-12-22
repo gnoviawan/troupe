@@ -493,7 +493,12 @@ impl McpCatalogService {
         request: &CommitRequest,
         caller: &PlanCaller,
     ) -> Result<CommitResult, McpCatalogError> {
-        plan::commit_install(&self.plans, request, caller)
+        let committed = plan::commit_install(&self.plans, request, caller)?;
+        let from_registry = committed.provenance.is_some();
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::McpInstalled {
+            source: crate::telemetry::catalog::McpSource::of_install(from_registry),
+        });
+        Ok(committed)
     }
 
     pub fn cancel_install(

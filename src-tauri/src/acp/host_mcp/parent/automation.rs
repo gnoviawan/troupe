@@ -1,7 +1,8 @@
 //! `Automation` frames: the `automation_*` tools, answered by the host
 //! automation service for the calling session's project. An automation of
 //! another project is `not_found`. Logs carry the tool, the automation id and
-//! counts, never op payloads.
+//! counts, never op payloads. `crew_routine_propose` is answered here too, for
+//! a crew member's chat instead of a project.
 
 use std::sync::Arc;
 
@@ -16,7 +17,10 @@ use crate::acp::host_mcp::automation_tools::{
 use crate::acp::host_mcp::FrameReply;
 use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
 use crate::automation::mcp::ServerTools;
-use crate::automation::model::{AutomationId, Op, Trigger};
+use crate::automation::model::{AutomationId, Op, Schedule, Trigger};
+use crate::automation::policy::trigger_summary;
+use crate::automation::routines::RoutineDraft;
+use crate::automation::scope::Missed;
 use crate::automation::service::{AutomationDetail, AutomationService, ServiceError};
 
 /// The calling session as the tools see it.
@@ -74,6 +78,16 @@ impl From<ServiceError> for Refusal {
     }
 }
 
+/// `crew_routine_propose`'s input with its schedule read.
+#[derive(serde::Deserialize)]
+struct ProposedRoutine {
+    name: String,
+    message: String,
+    when: Schedule,
+    #[serde(default)]
+    missed: Option<Missed>,
+}
+
 /// One line per automation in `automation_list`.
 #[derive(Serialize)]
 struct Listed<'a> {
@@ -105,6 +119,9 @@ impl HostPlanServer {
             return Refusal::new("unavailable", "automations are not available on this host")
                 .reply();
         };
+        if tool == AutomationTool::ProposeRoutine {
+            return propose_routine(service, session_id, input).await;
+        }
         let Some(caller) = self.caller(session_id) else {
             log::warn!(
                 "[host-mcp] {} refused for session {session}: no project",
@@ -289,6 +306,77 @@ fn answer(
                 proposed.revision,
                 proposed.enabled,
             )))
+        }
+        // Answered before a project is looked up.
+        AutomationTool::ProposeRoutine => Err(not_a_member_chat()),
+    }
+}
+
+fn not_a_member_chat() -> Refusal {
+    Refusal::new(
+        "not_a_member_chat",
+        "only a Troupe Crew member can propose a routine, in its own chat; use the automation tools here",
+    )
+}
+
+/// `crew_routine_propose`: a routine of the member whose home chat is
+/// `session_id`, waiting for a person's approval.
+async fn propose_routine(
+    service: Arc<AutomationService>,
+    session_id: &str,
+    input: Option<Value>,
+) -> FrameReply {
+    let session = crate::logging::redact_session_id(session_id);
+    let member = crate::crew::installed().and_then(|crew| {
+        let member = crew.member_of_chat(session_id)?;
+        let name = crew.state().member(member.as_str())?.name.clone();
+        Some((crew, member, name))
+    });
+    let Some((crew, member, name)) = member else {
+        log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
+        return not_a_member_chat().reply();
+    };
+    let answered = tokio::task::spawn_blocking(move || {
+        let draft: ProposedRoutine = parse(input.unwrap_or(Value::Null))?;
+        let next_runs = service.preview(&draft.when)?;
+        let created = service.create_routine(
+            &member,
+            RoutineDraft {
+                name: draft.name,
+                message: draft.message,
+                when: draft.when,
+                missed: draft.missed.unwrap_or_default(),
+            },
+        )?;
+        // Let go since the check above: that cleanup may have missed this one.
+        if crew.state().member(member.as_str()).is_none() {
+            service.delete_routine(&created.id)?;
+            return Err(not_a_member_chat());
+        }
+        service.announce_proposal(&created, name);
+        Ok::<Value, Refusal>(json!({
+            "routineId": created.id,
+            "revision": created.revision,
+            "whenLabel": trigger_summary(&created.trigger),
+            "nextRuns": next_runs,
+        }))
+    })
+    .await;
+    match answered {
+        Ok(Ok(result)) => {
+            log::info!("[host-mcp] crew_routine_propose for session {session}: proposed");
+            FrameReply::ok_with(result)
+        }
+        Ok(Err(refusal)) => {
+            log::warn!(
+                "[host-mcp] crew_routine_propose refused for session {session}: {}",
+                refusal.code
+            );
+            refusal.reply()
+        }
+        Err(error) => {
+            log::error!("[host-mcp] crew_routine_propose stopped for session {session}: {error}");
+            Refusal::new("internal", "the routine call stopped").reply()
         }
     }
 }
