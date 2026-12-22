@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use super::debug_image::DebugImage;
 use super::exception::{ExceptionReport, FrontendError, FrontendFrame, MAX_FRAMES, MAX_LIST_BYTES};
 
 const BACKTRACE: &str = "   0: std::backtrace_rs::backtrace::libunwind::trace
@@ -24,6 +25,7 @@ fn a_panic_with_home_paths_becomes_a_scrubbed_exception_list() {
         "failed to open /Users/alice/code/secret-repo/notes.md for alice@example.com",
         "/Users/alice/code/troupe/src-tauri/src/acp/mod.rs:42:9",
         BACKTRACE,
+        None,
     );
 
     assert_eq!(
@@ -73,7 +75,7 @@ fn a_panic_with_home_paths_becomes_a_scrubbed_exception_list() {
 
 #[test]
 fn a_panic_without_a_backtrace_reports_its_location() {
-    let report = ExceptionReport::panic("boom", "src/telemetry/mod.rs:40:9", "");
+    let report = ExceptionReport::panic("boom", "src/telemetry/mod.rs:40:9", "", None);
 
     assert_eq!(
         report.exception_list()[0]["stacktrace"]["frames"],
@@ -95,7 +97,7 @@ fn a_deep_panic_keeps_only_the_innermost_frames() {
     let backtrace: String = (0..40)
         .map(|n| format!("  {n}: app::f{n}\n             at src/app.rs:{n}:1\n"))
         .collect();
-    let report = ExceptionReport::panic("deep", "src/app.rs:0:1", &backtrace);
+    let report = ExceptionReport::panic("deep", "src/app.rs:0:1", &backtrace, None);
     let frames = report.exception_list()[0]["stacktrace"]["frames"]
         .as_array()
         .unwrap()
@@ -191,6 +193,7 @@ fn messages_that_quote_user_input_lose_the_quote() {
         "byte index 3 is out of bounds of `my secret prompt`",
         "src/app.rs:1:1",
         "",
+        None,
     );
     let parse = uncaught("Unexpected token 'm', \"my secret prompt\" is not valid JSON");
 
@@ -215,7 +218,7 @@ fn uncaught(message: &str) -> ExceptionReport {
 }
 
 fn panic_value(message: &str) -> serde_json::Value {
-    ExceptionReport::panic(message, "src/app.rs:1:1", "").exception_list()[0]["value"].clone()
+    ExceptionReport::panic(message, "src/app.rs:1:1", "", None).exception_list()[0]["value"].clone()
 }
 
 #[test]
@@ -306,7 +309,8 @@ fn a_report_of_wide_frames_sheds_outer_frames_to_fit_the_worker_cap() {
 #[test]
 fn every_rust_string_slice_panic_loses_the_quoted_string() {
     let value_of = |message: &str| {
-        ExceptionReport::panic(message, "src/app.rs:1:1", "").exception_list()[0]["value"].clone()
+        ExceptionReport::panic(message, "src/app.rs:1:1", "", None).exception_list()[0]["value"]
+            .clone()
     };
 
     assert_eq!(
@@ -367,4 +371,189 @@ fn quoted_text_in_a_frame_function_is_masked() {
         report.exception_list()[0]["stacktrace"]["frames"][0]["function"],
         "Error: chat \"<redacted>\" for al"
     );
+}
+
+/// What a stripped release build prints for `{:#}`, as captured from one.
+const ADDRESSED_BACKTRACE: &str = "   0:     0x5939a3fdf80b - <std[5167731717db2e51]::backtrace::Backtrace>::create
+   1:     0x5939a3fdb25d - __rustc[4b1ee1ef74718a7b]::rust_begin_unwind
+   2:     0x5939a400297c - core[8c5ac2f034688f9a]::panicking::panic_bounds_check
+   3:     0x5939a3fc13b5 - <termul_manager_lib[6ab68c262d61f9cf]::acp::Store>::open::<[u8; 4]>
+   4:     0x5939a3fc0f06 - tokio::runtime::task::harness::poll::h0123456789abcdef
+   5:     0x7ac47b69c874 - start_thread
+                               at ./nptl/pthread_create.c:447:8
+   6:                0x0 - <unknown>
+";
+
+fn own_image() -> DebugImage {
+    DebugImage {
+        debug_id: "eec1180a-1c32-ec49-8790-5d1c135c457e".into(),
+        load_address: 0x5939_a3fa_7000,
+        size: 415_402,
+    }
+}
+
+#[test]
+fn a_panic_in_our_own_program_carries_what_symbolication_needs() {
+    let report = ExceptionReport::panic(
+        "boom",
+        "src/acp/mod.rs:42:9",
+        ADDRESSED_BACKTRACE,
+        Some(&own_image()),
+    );
+
+    assert_eq!(
+        report.exception_list()[0]["stacktrace"]["frames"],
+        json!([
+            {
+                "platform": "custom",
+                "lang": "rust",
+                "function": "start_thread",
+                "filename": "nptl/pthread_create.c",
+                "lineno": 447,
+                "colno": 8,
+                "resolved": true,
+                "in_app": false,
+            },
+            {
+                "platform": "native",
+                "instruction_addr": "0x5939a3fc0f06",
+                "lang": "rust",
+                "function": "tokio::runtime::task::harness::poll",
+                "resolved": false,
+                "in_app": false,
+            },
+            {
+                "platform": "native",
+                "instruction_addr": "0x5939a3fc13b5",
+                "lang": "rust",
+                "function": "<termul_manager_lib::acp::Store>::open::<[u8; 4]>",
+                "resolved": false,
+                "in_app": true,
+            },
+        ])
+    );
+    assert_eq!(
+        report.debug_images(),
+        Some(json!([{
+            "debug_id": "eec1180a-1c32-ec49-8790-5d1c135c457e",
+            "image_addr": "0x5939a3fa7000",
+            "image_size": 415_402,
+        }]))
+    );
+}
+
+#[test]
+fn a_build_without_a_debug_image_reports_the_same_functions_and_no_address() {
+    let report = ExceptionReport::panic("boom", "src/acp/mod.rs:42:9", ADDRESSED_BACKTRACE, None);
+    let list = report.exception_list();
+    let frames = list[0]["stacktrace"]["frames"].as_array().unwrap();
+
+    let functions: Vec<_> = frames.iter().map(|frame| &frame["function"]).collect();
+    assert_eq!(
+        functions,
+        [
+            "start_thread",
+            "tokio::runtime::task::harness::poll",
+            "<termul_manager_lib::acp::Store>::open::<[u8; 4]>",
+        ]
+    );
+    for frame in frames {
+        assert_eq!(frame["platform"], "custom");
+        assert_eq!(frame["resolved"], true);
+        assert!(frame.get("instruction_addr").is_none());
+    }
+    assert_eq!(report.debug_images(), None);
+}
+
+#[test]
+fn a_report_with_no_address_in_our_program_names_no_debug_image() {
+    let elsewhere = DebugImage {
+        load_address: 0x1000,
+        ..own_image()
+    };
+    let addressed =
+        ExceptionReport::panic("boom", "src/app.rs:1:1", ADDRESSED_BACKTRACE, Some(&elsewhere));
+    let plain = ExceptionReport::panic("boom", "src/app.rs:1:1", "", Some(&own_image()));
+
+    assert_eq!(addressed.debug_images(), None);
+    assert_eq!(plain.debug_images(), None);
+}
+
+fn web_frames(filenames: &[&str]) -> serde_json::Value {
+    let frames: Vec<FrontendFrame> = filenames
+        .iter()
+        .map(|filename| FrontendFrame {
+            function: Some("t".into()),
+            filename: Some((*filename).into()),
+            lineno: Some(1.0),
+            colno: Some(2048.0),
+        })
+        .collect();
+    let report = ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: None,
+        message: "x",
+        frames: &frames,
+    })
+    .unwrap();
+    assert_eq!(report.debug_images(), None);
+    report.exception_list()[0]["stacktrace"]["frames"].clone()
+}
+
+#[test]
+fn a_script_of_ours_is_keyed_by_the_asset_path_its_source_map_is_uploaded_under() {
+    // The run after `assets/` looks like a token, so the filename is masked.
+    let masked = "assets/highlighted-body-KQOG7T2V-k9TE3lth.js";
+    let frames = web_frames(&[
+        &format!("tauri://localhost/{masked}?v=1"),
+        "http://192.168.1.4:3000/assets/index-Ab_12.js",
+    ]);
+
+    assert_eq!(
+        frames,
+        json!([
+            {
+                "platform": "web:javascript",
+                "chunk_id": "assets/index-Ab_12.js",
+                "lang": "javascript",
+                "function": "t",
+                "filename": "assets/index-Ab_12.js",
+                "lineno": 1,
+                "colno": 2048,
+                "resolved": false,
+                "in_app": true,
+            },
+            {
+                "platform": "web:javascript",
+                "chunk_id": masked,
+                "lang": "javascript",
+                "function": "t",
+                "filename": "assets/<token>.js",
+                "lineno": 1,
+                "colno": 2048,
+                "resolved": false,
+                "in_app": true,
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_path_that_is_not_a_built_script_gets_no_chunk_id() {
+    let long = format!("https://app/assets/{}.js", "a".repeat(201));
+    let frames = web_frames(&[
+        "https://app/assets/sub/index.js",
+        "https://app/assets/my%20notes.js",
+        "https://app/assets/index.css",
+        "https://app/assets/.js",
+        "https://app/src/main.tsx",
+        "chrome-extension://abcdefghijkl/assets/index.js",
+        "assets/index.js",
+        &long,
+    ]);
+
+    for frame in frames.as_array().unwrap() {
+        assert_eq!(frame["platform"], "custom", "{frame}");
+        assert!(frame.get("chunk_id").is_none(), "{frame}");
+    }
 }

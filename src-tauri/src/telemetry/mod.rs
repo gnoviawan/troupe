@@ -1,6 +1,7 @@
 pub mod agent_usage;
 pub mod catalog;
 pub mod crash;
+pub mod debug_image;
 pub mod exception;
 pub mod heartbeat;
 pub mod model_kind;
@@ -17,6 +18,8 @@ mod agent_usage_tests;
 mod catalog_tests;
 #[cfg(test)]
 mod crash_tests;
+#[cfg(test)]
+mod debug_image_tests;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
