@@ -6,9 +6,9 @@ use serde_json::{json, Value};
 
 use super::catalog::{
     catalog_json, event_docs_json, join_within, AgentFailure, AgentFailureClass, AgentKind,
-    AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource, Os,
-    OwnerHash, Surface, TelemetryEvent, Tier, UpdateStage, Version, WriterFailure, CATALOG,
-    WIRE_STRING_MAX,
+    AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource,
+    OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
+    Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -75,6 +75,7 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
             "connect_relay_session_started",
             "connect_signed_up",
             "install_owner_observed",
+            "onboarding_step",
         ]),
         json!({
             "connect_host_linked": {
@@ -114,12 +115,16 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
                 "tier": "Error reports",
                 "sent_when": "When troupe-server fails to check for, download or install an update",
             },
+            "onboarding_step": {
+                "tier": "Usage stats",
+                "sent_when": "Each time you leave an onboarding step forward",
+            },
         })
     );
 }
 
 #[test]
-fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
+fn the_catalog_lists_each_plain_event_with_exactly_its_properties() {
     let catalog = catalog_json();
     assert_eq!(
         json!({
@@ -129,6 +134,7 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
             "connect_relay_session_started": catalog["connect_relay_session_started"],
             "connect_signed_up": catalog["connect_signed_up"],
             "install_owner_observed": catalog["install_owner_observed"],
+            "onboarding_step": catalog["onboarding_step"],
         }),
         json!({
             "connect_host_linked": {},
@@ -143,6 +149,10 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
             },
             "install_owner_observed": { "owner_hash": "hex64" },
             "telemetry_opted_out": {},
+            "onboarding_step": {
+                "step": ["welcome", "agents", "privacy", "project"],
+                "outcome": ["completed", "skipped"],
+            },
         })
     );
 }
@@ -188,6 +198,10 @@ fn samples() -> Vec<TelemetryEvent> {
             ..Heartbeat::default()
         }),
         TelemetryEvent::InstallOwnerObserved(OwnerHash::parse(OWNER_HASH).unwrap()),
+        TelemetryEvent::OnboardingStep {
+            step: OnboardingStep::Privacy,
+            outcome: StepOutcome::Completed,
+        },
     ]
 }
 
@@ -483,4 +497,50 @@ fn the_owner_event_is_a_usage_event_keyed_by_the_install_id_with_only_the_hash()
             }],
         })
     );
+}
+
+#[test]
+fn an_onboarding_step_is_a_usage_event_with_its_step_and_outcome() {
+    let event = TelemetryEvent::OnboardingStep {
+        step: OnboardingStep::Agents,
+        outcome: StepOutcome::Skipped,
+    };
+    assert_eq!(event.tier(), Tier::Usage);
+    assert_eq!(
+        Value::Object(event.properties()),
+        json!({ "step": "agents", "outcome": "skipped" })
+    );
+}
+
+#[test]
+fn onboarding_step_names_parse_from_their_wire_values_only() {
+    for wire in OnboardingStep::VALUES {
+        let step: OnboardingStep = serde_json::from_value(json!(wire)).unwrap();
+        assert_eq!(step.as_str(), *wire);
+    }
+    for wire in StepOutcome::VALUES {
+        let outcome: StepOutcome = serde_json::from_value(json!(wire)).unwrap();
+        assert_eq!(outcome.as_str(), *wire);
+    }
+    assert!(serde_json::from_value::<OnboardingStep>(json!("/home/me/project")).is_err());
+    assert!(serde_json::from_value::<StepOutcome>(json!("Completed")).is_err());
+}
+
+#[test]
+fn a_client_report_becomes_one_onboarding_step_and_refuses_extra_fields() {
+    let report: super::OnboardingStepReport =
+        serde_json::from_value(json!({ "step": "project", "outcome": "completed" })).unwrap();
+    assert_eq!(
+        report.event(),
+        TelemetryEvent::OnboardingStep {
+            step: OnboardingStep::Project,
+            outcome: StepOutcome::Completed,
+        }
+    );
+    assert!(serde_json::from_value::<super::OnboardingStepReport>(json!({
+        "step": "project",
+        "outcome": "completed",
+        "path": "/home/me/project",
+    }))
+    .is_err());
 }

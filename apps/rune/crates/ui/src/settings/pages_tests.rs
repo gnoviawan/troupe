@@ -1,16 +1,14 @@
 use super::{APP_PAGES, Owner, PROJECT_PAGES, Page, resolve_app_page};
 
-/// React's `REMOTE_ACCESS_PAGE_ID`, read from `remote-access-copy.ts` (not assumed).
-fn react_remote_access_page_id() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../src/renderer/components/settings/remote-access/remote-access-copy.ts");
+fn react_page_id(file: &str, name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../src/renderer/components/settings").join(file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let rest = text.split("export const REMOTE_ACCESS_PAGE_ID = '").nth(1).expect("REMOTE_ACCESS_PAGE_ID");
+    let rest = text.split(&format!("export const {name} = '")).nth(1).unwrap_or_else(|| panic!("{name}"));
     rest.split('\'').next().unwrap_or_default().to_owned()
 }
 
 /// The `id: '...'` of each page entry in a `categories.tsx`, in file order. React's Remote
-/// access page writes its id as `REMOTE_ACCESS_PAGE_ID`.
+/// access and Privacy pages write theirs as `REMOTE_ACCESS_PAGE_ID` and `PRIVACY_PAGE_ID`.
 fn ids_in(file: &str) -> Vec<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../src/renderer/pages")
@@ -22,7 +20,10 @@ fn ids_in(file: &str) -> Vec<String> {
         .filter_map(|line| {
             let line = line.trim();
             if line.starts_with("id: REMOTE_ACCESS_PAGE_ID") {
-                return Some(react_remote_access_page_id());
+                return Some(react_page_id("remote-access/remote-access-copy.ts", "REMOTE_ACCESS_PAGE_ID"));
+            }
+            if line.starts_with("id: PRIVACY_PAGE_ID") {
+                return Some(react_page_id("privacy/privacy-copy.ts", "PRIVACY_PAGE_ID"));
             }
             Some(line.strip_prefix("id: '")?.split('\'').next().unwrap_or_default().to_owned())
         })
