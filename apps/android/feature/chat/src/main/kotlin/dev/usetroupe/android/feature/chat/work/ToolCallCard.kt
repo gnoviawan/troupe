@@ -65,6 +65,7 @@ internal fun ToolIconName.vector(): ImageVector = when (this) {
     ToolIconName.Mcp -> TroupeIcons.Plug
     ToolIconName.Skill -> TroupeIcons.Sparkles
     ToolIconName.Tool -> TroupeIcons.Wrench
+    ToolIconName.Stopped -> TroupeIcons.Square
 }
 
 /** Kinds whose path is worth offering to open (`FILE_OPEN_KINDS`, `ToolCallCard.tsx:220`). */

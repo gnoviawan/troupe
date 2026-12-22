@@ -22,6 +22,7 @@ import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import dev.usetroupe.android.feature.chat.work.ChangesSource
 import dev.usetroupe.android.feature.chat.work.ChangesUiState
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
+import dev.usetroupe.android.feature.chat.work.FailedLine
 import dev.usetroupe.android.feature.chat.work.LineStat
 import dev.usetroupe.android.feature.chat.work.MessageBlock
 import dev.usetroupe.android.feature.chat.work.MessageRole
@@ -29,20 +30,12 @@ import dev.usetroupe.android.feature.chat.work.ParentTurn
 import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.PlanPriority
 import dev.usetroupe.android.feature.chat.work.PlanStatus
+import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentActivity
 import dev.usetroupe.android.feature.chat.work.SubagentEndReason
 import dev.usetroupe.android.feature.chat.work.SubagentInfo
 import dev.usetroupe.android.feature.chat.work.SubagentRowState
-import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
-import dev.usetroupe.android.feature.chat.work.FailedLine
-import dev.usetroupe.android.feature.chat.work.callLine
-import dev.usetroupe.android.feature.chat.work.commandOutput
-import dev.usetroupe.android.feature.chat.work.failedStripText
-import dev.usetroupe.android.feature.chat.work.isFileCreation
-import dev.usetroupe.android.feature.chat.work.isRunning
-import dev.usetroupe.android.feature.chat.work.isSubagentCall
-import dev.usetroupe.android.feature.chat.work.stepLines
 import dev.usetroupe.android.feature.chat.work.TimelineItem
 import dev.usetroupe.android.feature.chat.work.TurnActivityItem
 import dev.usetroupe.android.feature.chat.work.TurnTimelineItem
@@ -52,10 +45,16 @@ import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.activityParentTurn
 import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.chat.work.buildTimeline
+import dev.usetroupe.android.feature.chat.work.commandOutput
 import dev.usetroupe.android.feature.chat.work.consolidateThoughtGroups
 import dev.usetroupe.android.feature.chat.work.describeToolCall
+import dev.usetroupe.android.feature.chat.work.failedStripText
 import dev.usetroupe.android.feature.chat.work.groupTurnActivity
+import dev.usetroupe.android.feature.chat.work.isFileCreation
+import dev.usetroupe.android.feature.chat.work.isRunning
+import dev.usetroupe.android.feature.chat.work.isSubagentCall
 import dev.usetroupe.android.feature.chat.work.readableOutput
+import dev.usetroupe.android.feature.chat.work.stepLines
 import dev.usetroupe.android.feature.chat.work.subagentRowState
 import dev.usetroupe.android.feature.chat.work.subagentStatus
 import dev.usetroupe.android.feature.chat.work.toolCallChangedPaths
@@ -143,6 +142,8 @@ object WorkMapping {
         val replies = model.items.filterIsInstance<TranscriptItem.AssistantText>().associateBy { it.key }
         val lastReplyKey = timeline.lastOrNull { it is TimelineItem.Message && it.message.role == MessageRole.Agent }?.key
         val statusLine = model.statusLine
+        val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
+        val stoppedKey = if (model.stopped) timeline.drop(lastUser + 1).lastOrNull { it is TurnActivityItem }?.key else null
         return timeline.mapNotNull { item ->
             when (item) {
                 is TimelineItem.Message -> when (item.message.role) {
@@ -172,7 +173,7 @@ object WorkMapping {
                 }
                 is TurnActivityItem -> TranscriptRow.AgentWork(
                     key = item.key,
-                    work = WorkTranscriptItem(item, activityParentTurn(timeline, item), statusLine.takeIf { item.active }),
+                    work = WorkTranscriptItem(item, activityParentTurn(timeline, item), statusLine.takeIf { item.active }, stopped = item.key == stoppedKey),
                 )
                 is TimelineItem.Tool, is TimelineItem.ThoughtGroup ->
                     TranscriptRow.AgentWork(item.key, WorkTranscriptItem(item, ParentTurn.Ended))
@@ -701,22 +702,22 @@ object WorkMapping {
     }
 
     /**
-     * The strip's left side: while the turn runs, the step that runs now (or the agent's status
-     * line); once it ended on a failed step, that step. A turn that ended well says nothing.
+     * The strip's left side (v2 `C1`): while the turn runs, a short word for what runs now
+     * ([stripWord]) and since when; once it ended on a failed step, that step. A turn that ended
+     * well says nothing. The step's full sentence is in the transcript, never cut in the strip.
      */
     fun stripStatus(model: TranscriptModel, projection: WorkProjection): StripStatus {
         val timeline = projection.timeline
         val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
         val activity = timeline.drop(lastUser + 1).lastOrNull { it is TurnActivityItem } as? TurnActivityItem
         if (activeTurn(model)) {
-            val running = activity?.items
-                ?.mapNotNull { (it as? TimelineItem.Tool)?.tool }
-                ?.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
-            return if (running != null) {
-                StripStatus.Working(callLine(running.toolCallId, running).sentence.text, running.timestamp)
-            } else {
-                StripStatus.Working(model.statusLine ?: WORKING, activity?.startedAt)
-            }
+            val tools = activity?.items?.mapNotNull { (it as? TimelineItem.Tool)?.tool }.orEmpty()
+            val running = tools.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
+            if (running != null) return StripStatus.Working(stripWord(running), running.timestamp)
+            val subagents = tools.count { it.isSubagentCall && it.subagent?.activity == SubagentActivity.Running }
+            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), activity?.startedAt)
+            val thinking = activity?.items?.lastOrNull() is TimelineItem.ThoughtGroup
+            return StripStatus.Working(if (thinking) "Thinking" else WORKING, activity?.startedAt)
         }
         val failed = activity?.let { stepLines(it.items, active = false) }?.lastOrNull { it is FailedLine } as? FailedLine
         return if (failed != null) StripStatus.Failed(failedStripText(failed.line)) else StripStatus.Idle
@@ -733,6 +734,39 @@ object WorkMapping {
     }
 
     private const val WORKING = "Working"
+
+    /** "2 subagents working" (v2 `F3`). */
+    fun subagentsWorking(count: Int): String = if (count == 1) "1 subagent working" else "$count subagents working"
+
+    /**
+     * The strip's word for a running step: the verb of its kind, never its arguments, so it never
+     * cuts ("Running tests", "Editing", "Searching"). A command names what kind of run it is when
+     * its first words say so.
+     */
+    fun stripWord(call: WorkToolCall): String = when (call.kind?.value) {
+        "execute" -> commandWord(describeToolCall(call).primary)
+        "read" -> "Reading"
+        "edit" -> if (isFileCreation(call)) "Creating" else "Editing"
+        "delete" -> "Deleting"
+        "move" -> "Moving"
+        "search" -> "Searching"
+        "fetch" -> "Fetching"
+        "think" -> "Thinking"
+        else -> WORKING
+    }
+
+    private val COMMAND_WORDS = listOf(
+        Regex("""^git\b""") to "Running git",
+        Regex("""\b(test|tests|jest|vitest|pytest|spec)\b""") to "Running tests",
+        Regex("""\b(lint|biome|eslint|clippy|ktlint|detekt)\b""") to "Running lint",
+        Regex("""\b(build|compile|assemble\w*|tsc)\b""") to "Building",
+        Regex("""\b(install|add)\b""") to "Installing",
+    )
+
+    internal fun commandWord(command: String): String {
+        val head = command.trim().lowercase().take(120)
+        return COMMAND_WORDS.firstOrNull { (re, _) -> re.containsMatchIn(head) }?.second ?: "Running command"
+    }
 
     // ---- json ----------------------------------------------------------------------------------
 

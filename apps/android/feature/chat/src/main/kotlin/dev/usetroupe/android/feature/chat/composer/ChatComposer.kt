@@ -71,6 +71,7 @@ fun ChatComposer(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
+    dock: @Composable () -> Unit = {},
 ) {
     Column(
         modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter, top = 6.dp)),
@@ -85,7 +86,7 @@ fun ChatComposer(
         state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
         state.menu?.let { menu -> InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }) }
-        ComposerCard {
+        DockedComposerCard(dock) {
             state.notice?.let { NoticeDock(it, onEvent) }
             AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
             ComposerInput(
@@ -158,6 +159,15 @@ internal fun ComposerCard(modifier: Modifier = Modifier, content: @Composable Co
             .clip(ComposerCardShape),
         content = content,
     )
+}
+
+/** The card with the work dock (plan panel, live strip) right on top; the dock pads itself below. */
+@Composable
+private fun DockedComposerCard(dock: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        dock()
+        ComposerCard(content = content)
+    }
 }
 
 /**

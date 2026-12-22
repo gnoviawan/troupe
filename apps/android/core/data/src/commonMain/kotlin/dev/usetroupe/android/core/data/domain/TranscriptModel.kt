@@ -51,6 +51,8 @@ data class TranscriptModel(
     val openTurn: TurnId? = null,
     /** `agent_working.working`: busy outside a prompt turn. */
     val agentWorking: Boolean = false,
+    /** The last turn ended because the user stopped it (`prompt_complete` `stopReason` `cancelled`); a new prompt clears it. */
+    val stopped: Boolean = false,
     /** The newest `background_commands` list heard live. */
     val backgroundCommands: HeldBackgroundCommands? = null,
     /** Agent questions waiting for an answer, oldest first. Not drawn in the timeline. */

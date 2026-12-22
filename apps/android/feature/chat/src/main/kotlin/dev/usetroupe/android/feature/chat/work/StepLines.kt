@@ -37,8 +37,10 @@ data class CallLine(
     val diff: LineStat?,
     /** An edit: the file whose full-screen diff the row opens. */
     val diffPath: String?,
+    /** The user stopped the turn while this step ran. */
+    val stopped: Boolean = false,
 ) : StepLine {
-    val running: Boolean get() = call.isRunning
+    val running: Boolean get() = call.isRunning && !stopped
     val failed: Boolean get() = call.status == ToolCallStatus.Failed
 }
 
@@ -68,8 +70,11 @@ data class FailedLine(override val key: String, val line: CallLine, val tail: Li
 /** "Show 3 earlier steps" (`TurnSteps.tsx:191`). */
 fun showEarlierLabel(count: Int): String = "Show $count earlier ${if (count == 1) "step" else "steps"}"
 
-/** The turn's steps in order. A settled turn folds runs of one kind and opens each failure. */
-fun stepLines(items: List<TimelineItem>, active: Boolean): List<StepLine> {
+/**
+ * The turn's steps in order. A settled turn folds runs of one kind and opens each failure. In a
+ * turn the user [stopped], a step still running reads "Stopped" (v2 `C6`).
+ */
+fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = false): List<StepLine> {
     val lines = ArrayList<StepLine>()
     var subagents: MutableList<WorkToolCall>? = null
     var subagentKey = ""
@@ -89,7 +94,7 @@ fun stepLines(items: List<TimelineItem>, active: Boolean): List<StepLine> {
         flushSubagents()
         when (item) {
             is TimelineItem.Tool -> if (!item.tool.planTool) {
-                val line = callLine(item.key, item.tool)
+                val line = callLine(item.key, item.tool, stopped = stopped && !active && item.tool.isRunning)
                 lines += if (!active && line.failed) failedLine(line) else line
             }
             is TimelineItem.ThoughtGroup -> {
@@ -106,12 +111,13 @@ fun stepLines(items: List<TimelineItem>, active: Boolean): List<StepLine> {
     return if (active) lines else fold(lines)
 }
 
-/** One tool call's line. */
-fun callLine(key: String, call: WorkToolCall): CallLine {
+/** One tool call's line; a [stopped] one reads "Stopped <command>" on a square. */
+fun callLine(key: String, call: WorkToolCall, stopped: Boolean = false): CallLine {
     val summary = describeToolCall(call)
     val kind = call.kind?.value
     val creation = kind == "edit" && isFileCreation(call)
     val verb = when {
+        stopped -> "Stopped"
         creation && call.isRunning -> "Creating"
         creation -> "Created"
         else -> summary.verb
@@ -127,7 +133,11 @@ fun callLine(key: String, call: WorkToolCall): CallLine {
         key = key,
         call = call,
         sentence = sentence,
-        icon = if (creation) ToolIconName.Create else toolIconName(call),
+        icon = when {
+            stopped -> ToolIconName.Stopped
+            creation -> ToolIconName.Create
+            else -> toolIconName(call)
+        },
         durationMs = if (!call.isRunning && started != null && ended != null && ended >= started) ended - started else null,
         diff = summary.diffStat,
         diffPath = if (kind == "edit" && call.status != ToolCallStatus.Failed) toolCallPath(call)?.trim()?.ifEmpty { null } else null,
@@ -162,7 +172,7 @@ private fun fold(lines: List<StepLine>): List<StepLine> {
         run = ArrayList()
     }
     for (line in lines) {
-        val foldable = line is CallLine && !line.running && !line.failed
+        val foldable = line is CallLine && !line.running && !line.failed && !line.stopped
         if (foldable && run.isNotEmpty() && activityCategory(run.first().call) != activityCategory((line as CallLine).call)) flush()
         if (foldable) {
             run += line as CallLine
