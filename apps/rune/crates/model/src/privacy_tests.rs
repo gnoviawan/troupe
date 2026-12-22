@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Answers, Change, Choice, Field, LastWords, StepOutcome, View, copy, never_sent};
+use super::{Answers, Change, Choice, Field, Known, LastWords, StepOutcome, View, copy, never_sent};
 
 fn view(patch: Value) -> View {
     let mut body = json!({
@@ -87,4 +87,31 @@ fn the_newest_word_on_a_field_wins() {
     assert!(!words.refused_after(1, Field::Usage), "it was off before, so this is no new refusal");
     words.hear_view(4, Some(&on), &off);
     assert!(words.refused_after(3, Field::Usage));
+}
+
+#[test]
+fn only_a_grant_carries_the_count_and_the_one_the_user_saw_once_another_device_answered() {
+    let sent = |change: Change, elsewhere| {
+        let acted_on = Known { count: Some(4), elsewhere: 0 };
+        change.with_count(acted_on, Known { count: Some(6), elsewhere }).consent_count
+    };
+    let usage = |usage| Change { usage: Some(usage), ..Change::default() };
+    assert_eq!(sent(usage(Choice::Granted), 0), Some(6));
+    assert_eq!(sent(usage(Choice::Granted), 1), Some(4));
+    assert_eq!(sent(usage(Choice::Denied), 0), None);
+    assert_eq!(sent(Change { reset_install_id: Some(true), ..Change::default() }, 0), None);
+    assert_eq!(usage(Choice::Granted).with_count(Known::default(), Known::default()), usage(Choice::Granted));
+}
+
+#[test]
+fn the_count_moved_elsewhere_when_it_grew_by_more_than_this_clients_change() {
+    let at = |count: Value| view(json!({ "consent_count": count }));
+    let refusal = Change::refusing(&[Field::Usage]);
+    let before = at(json!(4));
+    assert!(!at(json!(4)).moved_elsewhere(Some(&before), None));
+    assert!(!at(json!(5)).moved_elsewhere(Some(&before), Some(&refusal)));
+    assert!(at(json!(5)).moved_elsewhere(Some(&before), None));
+    assert!(at(json!(6)).moved_elsewhere(Some(&before), Some(&refusal)));
+    assert!(at(json!(0)).moved_elsewhere(None, None));
+    assert!(!view(json!({})).moved_elsewhere(Some(&view(json!({}))), Some(&refusal)), "an older host has no count");
 }

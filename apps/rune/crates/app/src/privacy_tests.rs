@@ -1,7 +1,9 @@
 //! The consent queue, the onboarding step and the one-time notice, against
 //! `telemetry-consent-store.ts`, `PrivacyStep.tsx` and `PrivacyNoticeCard.tsx`.
 
-use client::http::HttpError;
+use std::sync::Arc;
+
+use client::http::{HttpError, Method};
 use model::privacy::{Answers, Change, Choice};
 use model::setup::{Decision, PRIVACY_STEP, PROJECT_STEP};
 use rune::Runtime;
@@ -9,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::{PrivacyFetch, SEEN_SECS, STALLED_SECS, StepFailure};
 use crate::State;
+use crate::push_tests::MemoryStore;
 use crate::tests::{connected, loaded, present, runtime_with, tap};
 
 fn view(noticed: bool) -> Value {
@@ -141,7 +144,13 @@ fn a_view_only_device_goes_on_without_a_save() {
 }
 
 fn noticed_workspace(size: (f32, f32)) -> Runtime<State> {
+    noticed_workspace_on(&Arc::default(), size)
+}
+
+/// The app started on a device that keeps `store`.
+fn noticed_workspace_on(store: &Arc<MemoryStore>, size: (f32, f32)) -> Runtime<State> {
     let mut s = loaded();
+    s.push.store = store.clone();
     s.first_run.latched = Some(Decision::Skip);
     s.notify.visible = true;
     open_notice(&mut s);
@@ -234,6 +243,58 @@ fn got_it_saves_a_switch_off_that_failed() {
 }
 
 #[test]
+fn closing_the_notice_does_not_send_a_switch_on_that_failed_again() {
+    for reason in ["Got it", "Privacy settings"] {
+        let mut rt = noticed_workspace((1280.0, 900.0));
+        rt.state.session.privacy.unsaved = Some(Answers::ALL_OFF);
+        rt.state.privacy_notice_toggle();
+        answer(&mut rt.state, Err(HttpError::Network("down".into())));
+        assert!(!rt.state.session.privacy.notice_answers().usage, "the switch is back off");
+        rt.state.privacy_notice_close(reason);
+        assert_eq!(
+            saves(&rt.state),
+            [json!({ "noticed": true, "usage": "granted" }), json!({ "noticed": true, "usage": "denied", "errors": "denied" })]
+        );
+    }
+}
+
+#[test]
+fn a_restarted_app_does_not_record_the_notice_after_a_switch_off_that_failed() {
+    for hangs in [false, true] {
+        let store = Arc::default();
+        let mut rt = noticed_workspace_on(&store, (1280.0, 900.0));
+        tap(&mut rt, "privacy-notice-usage");
+        if !hangs {
+            answer(&mut rt.state, Err(HttpError::Network("down".into())));
+        }
+
+        let mut rt = noticed_workspace_on(&store, (1280.0, 900.0));
+        wait_out_the_notice(&mut rt);
+        assert!(saves(&rt.state).is_empty(), "hangs={hangs}");
+        assert!(present(&rt, "privacy-notice-error"));
+        tap(&mut rt, "privacy-notice-got-it");
+        assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied" })]);
+
+        answer(&mut rt.state, Ok(answered_view("denied")));
+        let rt = noticed_workspace_on(&store, (1280.0, 900.0));
+        assert!(!present(&rt, "privacy-notice-error"), "the host took the refusal");
+    }
+}
+
+#[test]
+fn a_change_that_records_the_notice_takes_an_unsaved_no_along() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    let errors = Change { noticed: Some(true), errors: Some(Choice::Denied), ..Default::default() };
+    rt.state.privacy_notice_toggle();
+    answer(&mut rt.state, Err(HttpError::Network("down".into())));
+    rt.state.privacy_change(errors);
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "usage": "denied", "errors": "denied" })));
+    answer(&mut rt.state, Ok(answered_view("denied")));
+    rt.state.privacy_change(errors);
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "errors": "denied" })));
+}
+
+#[test]
 fn a_switch_press_on_the_notice_saves_no_error_reports_answer_from_onboarding() {
     for (usage, saved) in [(true, "denied"), (false, "granted")] {
         let mut rt = noticed_workspace((1280.0, 900.0));
@@ -308,6 +369,7 @@ fn turning_usage_off_wins_over_a_stalled_save_that_lands_on_the_step() {
     let stalled = stalled_with_usage_then_off(&mut rt);
     rt.state.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
     assert_eq!(saves(&rt.state).len(), 1, "the switch is not an answer until the user goes on");
+    answer(&mut rt.state, Ok(answered_view("granted")));
     redraw(&mut rt);
     tap(&mut rt, "onboarding-privacy-continue");
     assert_eq!(saves(&rt.state).last(), Some(&json!({ "usage": "denied" })));
@@ -414,6 +476,84 @@ fn a_late_refusal_stands_because_a_grant_is_never_sent_again() {
     answer(&mut s, Ok(answered_view("denied")));
     assert_eq!(saves(&s), [json!({ "usage": "denied" }), json!({ "usage": "granted" })]);
     assert!(s.session.privacy.view.as_ref().is_some_and(|v| v.usage == Choice::Denied));
+}
+
+fn counted(usage: &str, count: u64) -> Value {
+    let mut view = answered_view(usage);
+    view["consent_count"] = json!(count);
+    view
+}
+
+/// Settings read a host that counts consent changes, with usage on at count 4.
+fn on_a_counting_host() -> State {
+    let mut s = connected();
+    s.privacy_page_opened();
+    answer(&mut s, Ok(counted("granted", 4)));
+    s
+}
+
+fn usage(choice: Choice) -> Change {
+    Change { usage: Some(choice), ..Default::default() }
+}
+
+#[test]
+fn the_consent_count_goes_with_a_grant_and_never_with_a_refusal() {
+    let mut s = on_a_counting_host();
+    s.privacy_change(usage(Choice::Denied));
+    answer(&mut s, Ok(counted("denied", 5)));
+    s.privacy_change(usage(Choice::Granted));
+    assert_eq!(saves(&s), [json!({ "usage": "denied" }), json!({ "usage": "granted", "consent_count": 5 })]);
+}
+
+#[test]
+fn a_refusal_read_while_a_grant_waits_does_not_move_its_count() {
+    let mut s = on_a_counting_host();
+    s.privacy_page_opened();
+    s.privacy_change(usage(Choice::Granted));
+    answer(&mut s, Ok(counted("denied", 5)));
+    assert_eq!(saves(&s), [json!({ "usage": "granted", "consent_count": 4 })]);
+}
+
+#[test]
+fn this_clients_own_refusal_moves_the_count_of_the_grant_behind_it() {
+    for (after_the_refusal, sent) in [(5, 5), (6, 4)] {
+        let mut s = on_a_counting_host();
+        s.privacy_change(usage(Choice::Denied));
+        s.privacy_change(usage(Choice::Granted));
+        answer(&mut s, Ok(counted("denied", after_the_refusal)));
+        assert_eq!(
+            saves(&s).last(),
+            Some(&json!({ "usage": "granted", "consent_count": sent })),
+            "a count of 6 means another device answered in between"
+        );
+    }
+}
+
+#[test]
+fn the_host_is_read_again_after_a_late_save_but_not_after_a_late_failure_or_read() {
+    let stalled = |change: Option<Change>| {
+        let mut s = connected();
+        match change {
+            Some(change) => s.privacy_change(change),
+            None => s.privacy_page_opened(),
+        }
+        s.privacy_tick(s.now + STALLED_SECS);
+        s
+    };
+    let grant = Some(usage(Choice::Granted));
+
+    let mut s = stalled(grant);
+    s.privacy_fetched(PrivacyFetch::Consent(1), Ok(answered_view("granted")));
+    assert_eq!(s.session.privacy.sent.len(), 2);
+    assert_eq!(s.session.privacy.sent[1].method, Method::Get);
+
+    let mut s = stalled(grant);
+    s.privacy_fetched(PrivacyFetch::Consent(1), Err(HttpError::Network("lost".into())));
+    assert_eq!(s.session.privacy.sent.len(), 1);
+
+    let mut s = stalled(None);
+    s.privacy_fetched(PrivacyFetch::Consent(1), Ok(answered_view("granted")));
+    assert_eq!(s.session.privacy.sent.len(), 1);
 }
 
 #[test]
