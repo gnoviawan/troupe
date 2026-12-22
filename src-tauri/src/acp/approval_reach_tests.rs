@@ -16,11 +16,14 @@ fn in_mode(mode: &str) -> SessionControls {
     }
 }
 
+/// An agent, the mode its new chats start in, and each mode with its level.
+type AgentModes = (&'static str, &'static str, &'static [(&'static str, u8)]);
+
 /// The modes each agent reports, as recorded from its sessions, with the
 /// mode a new chat starts in.
 #[test]
 fn every_mode_the_agents_report_has_its_level() {
-    let agents: [(&str, &str, &[(&str, u8)]); 5] = [
+    let agents: [AgentModes; 5] = [
         (CLAUDE, "default", &[
             ("default", ASKS), ("acceptEdits", PARTLY), ("plan", ASKS),
             ("auto", SELF_REVIEW), ("bypassPermissions", NEVER_ASKS),
