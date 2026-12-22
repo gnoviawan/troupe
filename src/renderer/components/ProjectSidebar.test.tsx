@@ -72,6 +72,7 @@ vi.mock('@/components/ui/context-menu', () => import('@/lib/test-utils/context-m
 
 // Setup mock data
 beforeEach(() => {
+  useRailFilterStore.setState({ open: false, query: '' })
   useProjectStore.setState(useProjectStore.getInitialState(), true)
   useLocalSectionFolds.setState({ folded: {} })
   mockGetAvailableShells.mockReset()
@@ -1238,8 +1239,6 @@ describe('ProjectSidebar: Mono-style alignment and groups', () => {
 })
 
 describe('ProjectSidebar inline filter', () => {
-  afterEach(() => useRailFilterStore.setState({ open: false, query: '' }))
-
   it('narrows the projects to the query and clears on Escape', () => {
     renderWithRouter()
     fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))
