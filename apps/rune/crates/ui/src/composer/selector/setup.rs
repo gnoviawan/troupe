@@ -11,7 +11,8 @@ use super::rows::{ROW_PX, agent_glyph, tab_icon_data};
 use crate::agent_icon::AgentIcons;
 use super::{SelectorAct, SelectorHooks, SetupView, SignInView};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS};
-use crate::{Button, ButtonSize, ButtonVariant, field_edge, panel_field_state};
+use crate::base::field_edge;
+use crate::{Button, ButtonSize, ButtonVariant, panel_field_state};
 
 /// A sign-in field: 32 px (44 for a finger), its edge 3:1 against the card.
 fn setup_field(t: &Tokens, edit: &TextEdit, placeholder: &str, touch: bool, disabled: bool) -> El {

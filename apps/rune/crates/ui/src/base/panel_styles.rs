@@ -323,7 +323,7 @@ fn field(t: &Tokens, edit: &TextEdit, placeholder: &str, coarse: bool, h: f32, d
 
 /// The edge of a text field that stands on a card: 3:1 against it at rest, the focus ring over it
 /// while it is typed in.
-pub fn field_edge(t: &Tokens, field: El) -> El {
+pub(crate) fn field_edge(t: &Tokens, field: El) -> El {
     field.border(1.0, t.colors.field_border).focus_within_ring(1.0, -1.0, t.colors.focus_ring)
 }
 
