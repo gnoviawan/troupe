@@ -271,6 +271,33 @@ fn a_phone_shows_the_chat_the_launcher_started() {
 }
 
 #[test]
+fn a_phones_draft_sends_once_a_host_is_connected() {
+    let host = Host::Chat("chat-1".into());
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.draft_mut(&host).edit.insert("hello");
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    let send = format!("{}-send", host.key());
+    let shown = |rt: &mut rune::Runtime<crate::State>| {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(send.as_str())).expect("Send")
+    };
+    assert!(shown(&mut rt).disabled, "nothing to send to");
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    assert!(!shown(&mut rt).disabled);
+    crate::tests::tap(&mut rt, &send);
+    assert_eq!(prompts(&rt.state).len(), 1);
+}
+
+#[test]
 fn a_prompt_goes_out_ledgered_so_a_reconnect_resends_it() {
     let (mut s, host) = chat();
     s.draft_mut(&host).edit.insert("hello");
