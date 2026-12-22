@@ -6,14 +6,15 @@ fn routine(id: &str, member: &str) -> Value {
     json!({
         "id": id, "memberId": member, "name": id, "message": "Do it", "enabled": true, "proposed": false,
         "when": {"kind": "cron", "expr": "0 8 * * *", "timezone": "UTC"}, "whenLabel": "raw",
-        "missed": "run_once", "revision": 1, "upcoming": [], "lastRun": null, "createdBy": "user",
+        "missed": "run_once", "armed": true, "revision": 1, "approvedRevision": 1, "upcoming": [],
+        "consecutiveErrors": 0, "unseenFailures": 0, "createdAt": 1, "updatedAt": 1,
     })
 }
 
 fn run(status: &str, extra: Value) -> RoutineRun {
     let mut out = json!({
-        "runId": "run", "routineId": "a", "routineName": "Sweep", "memberId": "mia", "trigger": "schedule",
-        "scheduledFor": 0, "startedAt": 0, "finishedAt": 60_000, "status": status, "stopReason": null, "summary": null,
+        "runId": "run", "routineId": "a", "routineName": "Sweep", "memberId": "mia", "trigger": "scheduled",
+        "scheduledFor": 0, "startedAt": 0, "finishedAt": 60_000, "status": status,
     });
     for (key, value) in extra.as_object().expect("an object") {
         out[key] = value.clone();
@@ -34,16 +35,17 @@ fn a_frame_replaces_the_whole_list_and_says_what_is_new() {
     let mut waiting = routine("old", "mia");
     waiting["proposed"] = json!(true);
     let first = routines.replace(&json!({"routines": [waiting, routine("a", "mia")]})).expect("a frame");
-    assert_eq!(first, Change::default(), "nothing in the first list is news");
+    assert!(first.is_empty(), "nothing in the first list is news");
     assert_eq!(routines.count("mia"), Some(2));
 
     let mut fresh = routine("fresh", "leo");
     fresh["proposed"] = json!(true);
     let mut ran = routine("a", "mia");
-    ran["lastRun"] = json!({"runId": "r", "status": "running", "startedAt": 5, "finishedAt": null});
-    let change = routines.replace(&json!({"routines": [ran, fresh]})).expect("a frame");
-    assert_eq!(change.proposals, [("leo".to_owned(), "fresh".to_owned())]);
-    assert_eq!(change.ran, [("mia".to_owned(), "a".to_owned())]);
+    ran["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": 5});
+    ran["unseenFailures"] = json!(1);
+    let news = routines.replace(&json!({"routines": [ran, fresh]})).expect("a frame");
+    assert_eq!(news, [("leo".to_owned(), "fresh".to_owned())]);
+    assert_eq!(routines.get("a").map(|r| r.unseen_failures), Some(1));
     assert!(routines.get("old").is_none(), "a routine missing from the frame is gone");
 }
 
@@ -103,6 +105,41 @@ fn a_run_over_fifteen_minutes_behind_its_slot_was_late() {
 }
 
 #[test]
+fn a_one_time_routine_says_why_it_missed_its_only_moment() {
+    for (reason, skipped, failed) in [
+        ("paused", "Paused, didn't run", "Paused when it was due"),
+        ("member_busy", "Mia was busy", "Mia was busy when it was due"),
+        ("overlap", "Still running from last time", "The run before was still going when it was due"),
+    ] {
+        let line = |status| run(status, json!({ "stopReason": reason })).line("Mia", |_| String::new());
+        assert_eq!(line("skipped"), skipped);
+        assert_eq!(line("failed"), failed);
+    }
+}
+
+#[test]
+fn only_a_one_time_routine_with_no_slot_ahead_is_spent() {
+    let of = |change: &dyn Fn(&mut Value)| {
+        let mut out = routine("a", "mia");
+        out["when"] = json!({"kind": "at", "at": 5});
+        out["armed"] = json!(false);
+        change(&mut out);
+        serde_json::from_value::<CrewRoutine>(out).expect("a routine").spent()
+    };
+    assert!(of(&|_| {}));
+    assert!(!of(&|r| r["armed"] = json!(true)), "its moment is ahead");
+    assert!(!of(&|r| r["enabled"] = json!(false)), "it is off");
+    assert!(!of(&|r| r["proposed"] = json!(true)), "nobody approved it");
+    assert!(!of(&|r| r["when"] = json!({"kind": "every", "every_ms": 60_000, "anchor_ms": 0})));
+}
+
+#[test]
+fn the_refusal_of_a_past_time_is_told_from_the_others() {
+    assert!(time_has_passed("the time of this routine has passed; pick a new time"));
+    assert!(!time_has_passed("name must be one line of 1 to 80 characters"));
+}
+
+#[test]
 fn every_stop_reason_has_plain_words() {
     for (reason, words) in [
         ("paused", "Paused, didn't run"),
@@ -113,12 +150,18 @@ fn every_stop_reason_has_plain_words() {
         ("app_unavailable: Gmail", "Gmail is signed out or unavailable"),
         ("app_items_invalid", "Couldn't read what's new"),
         ("host_stopped", "Troupe stopped mid-run"),
+        ("stranded", "Troupe stopped mid-run"),
+        ("turn_failed", "Mia couldn't finish it"),
+        ("chat_unavailable", "Mia's chat didn't open"),
+        ("agent_did_not_start", "Mia's agent didn't start"),
+        ("routines_unavailable", "Routines weren't running on this computer"),
+        ("not_a_routine", "It was changed outside Crew"),
         ("overlap", "Still running from last time"),
         ("node exploded", "Didn't finish"),
     ] {
-        let failed = run("failed", json!({ "stopReason": reason }));
-        assert_eq!(failed.line("Mia", |_| String::new()), words);
+        assert_eq!(reason_words(reason, "Mia"), words);
     }
+    assert_eq!(run("failed", json!({})).line("Mia", |_| String::new()), "Didn't finish");
     assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "You stopped it");
     assert_eq!(run("failed", json!({"stopReason": "app_unavailable: Gmail"})).signed_out_app(), Some("Gmail"));
     assert_eq!(run("failed", json!({"stopReason": "missed"})).signed_out_app(), None);
@@ -149,6 +192,7 @@ fn a_routines_post_is_told_from_a_persons_message() {
 #[test]
 fn a_name_comes_from_what_the_routine_does() {
     assert_eq!(name_from("\n Sort the inbox. \nThen stop."), "Sort the inbox");
+    assert_eq!(name_from("Sort\tthe  inbox"), "Sort the inbox");
     let long = name_from("Total the sales from Monday to Friday and then list every unpaid invoice");
     assert_eq!(long, "Total the sales from Monday to Friday and then");
     assert!(name_from(&"x".repeat(500)).chars().count() <= MAX_NAME_CHARS);

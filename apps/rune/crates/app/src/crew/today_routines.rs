@@ -68,7 +68,7 @@ fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: S
         .child(
             text(words)
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
-                .color(c.foreground)
+                .color(c.secondary_foreground)
                 .single_line()
                 .truncate()
                 .grow(1.0)
@@ -89,7 +89,7 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         .filter_map(|(at, routine)| {
             let m = member(s, &routine.member_id)?;
             let id = routine.id.clone();
-            let key = format!("crew-today-coming-{id}-{at}");
+            let key = format!("crew-today-slot-{id}-{at}");
             let row = line(s, t, key, m, routine.name.clone(), local_time::slot(at, now), phone);
             Some(row.on_press(move |s: &mut State| s.open_routine(&id)))
         })

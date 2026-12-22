@@ -19,9 +19,10 @@ mod routine_panel;
 mod routine_parts;
 mod routine_scenes;
 pub use routine_scenes::{
-    about_phone_scene, dialog_new_scene, dialog_proposal_scene, marker_detailed_scene,
-    marker_simple_scene, panel_scene, routines_empty_scene, routines_proposal_scene,
-    routines_scene, routines_unsupported_scene, today_columns_scene,
+    about_phone_scene, dialog_late_scene, dialog_new_scene, dialog_proposal_scene,
+    marker_detailed_scene, marker_simple_scene, once_failed_scene, panel_scene,
+    routines_empty_scene, routines_proposal_scene, routines_scene, routines_unsupported_scene,
+    today_columns_scene,
 };
 pub(crate) mod routines;
 mod scenes;

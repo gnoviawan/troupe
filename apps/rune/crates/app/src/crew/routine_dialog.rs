@@ -38,7 +38,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let Some(draft) = &s.crew_ui.routines.dialog else { return };
     let Some(member) = s.crew.members.iter().find(|m| m.id == draft.member) else { return };
     let touch = phone.is_some();
-    let title = if draft.routine.is_none() { "New routine" } else { "Routine" };
+    let title = if draft.fresh { "New routine" } else { "Routine" };
     let header = header(s, t, draft, member, touch);
     let body = body(s, t, draft, member, touch, menus);
     let [try_it, cancel, save] = buttons(s, t, draft, touch);
@@ -79,7 +79,7 @@ fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool)
     let stored = draft.routine.as_ref().and_then(|id| s.crew_ui.routines.list.get(id));
     let (lead, rest) = match stored {
         _ if draft.proposed => (m.name.clone(), "set this up from what you wrote".to_owned()),
-        Some(routine) if !draft.turns_on => (routine.name.clone(), m.name.clone()),
+        Some(routine) if !draft.fresh => (routine.name.clone(), m.name.clone()),
         _ => ("New routine".to_owned(), format!("for {}", m.name)),
     };
     row()

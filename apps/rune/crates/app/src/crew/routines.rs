@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 use model::crew::CrewPage;
-use model::crew_routines::{self as routines, Change, CrewRoutine, Missed, RoutineRun, Routines, Status};
+use model::crew_routines::{self as routines, CrewRoutine, Missed, RoutineRun, Routines, Status};
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
@@ -23,6 +23,8 @@ const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 const CONFLICT: &str = "This routine changed while you were editing. Your edit is still here. Check it, then try again.";
+const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
+const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 /// Which list of runs a read fills.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,7 +51,7 @@ pub(crate) struct Runs {
     pub failed: bool,
     /// The read on the wire.
     call: Option<u64>,
-    /// Something ran since the last read began.
+    /// Something changed since the last read began.
     stale: bool,
 }
 
@@ -72,6 +74,7 @@ pub(crate) enum Act {
     Save(Then),
     Approve(Then),
     Enable(String),
+    Seen(String),
     RunNow,
     Stop,
     Delete(String),
@@ -110,6 +113,8 @@ pub(crate) struct RoutinesUi {
     pub done_all: bool,
     /// Switches on their way to the host.
     switching: BTreeMap<String, bool>,
+    /// The last run each routine's failures were marked seen at, so one look sends one request.
+    seen: BTreeMap<String, String>,
     /// Commands on the wire, by fingerprint.
     busy: BTreeSet<u64>,
     /// The id each unanswered command was sent under, and when.
@@ -136,9 +141,10 @@ impl RoutinesUi {
         self.runs.get(of)
     }
 
-    /// The switch as the user left it, before the host has answered.
+    /// The switch as the user left it, before the host has answered. A one-time routine whose
+    /// moment is gone reads as off: nothing will start it.
     pub fn switch_on(&self, routine: &CrewRoutine) -> bool {
-        self.switching.get(&routine.id).copied().unwrap_or(routine.enabled)
+        self.switching.get(&routine.id).copied().unwrap_or(routine.enabled && !routine.spent())
     }
 
     pub fn switching(&self, id: &str) -> bool {
@@ -151,16 +157,12 @@ impl RoutinesUi {
         self.runs.insert(of, runs);
     }
 
-    fn mark_stale(&mut self, member: &str, routine: &str) {
-        for of in [
-            RunsOf::Member(member.to_owned()),
-            RunsOf::Routine(routine.to_owned()),
-            RunsOf::Today,
-        ] {
-            if let Some(runs) = self.runs.get_mut(&of) {
-                runs.stale = true;
-                runs.failed = false;
-            }
+    /// A run started, reached its chat or ended. A list that is on screen is read again; the
+    /// others wait until they are.
+    fn runs_changed(&mut self) {
+        for runs in self.runs.values_mut() {
+            runs.stale = true;
+            runs.failed = false;
         }
     }
 }
@@ -177,10 +179,19 @@ fn words(error: &WsError) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => CANNOT_CHANGE.to_owned(),
+        "not_found" => "It isn't there any more. Someone may have removed it.".to_owned(),
+        "CREW_ROUTINE_NOT_APPROVED" => "Check this routine and turn it on first.".to_owned(),
+        "CREW_CHAT_FAILED" => "The chat didn't open. Try again in a minute.".to_owned(),
+        _ if past(error) => TIME_PASSED.to_owned(),
         "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on this computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),
     }
+}
+
+/// The host will not turn on a one-time routine whose moment is gone.
+fn past(error: &WsError) -> bool {
+    error.code == "VALIDATION_ERROR" && routines::time_has_passed(&error.message)
 }
 
 fn fingerprint(kind: &str, payload: &Value) -> u64 {
@@ -224,9 +235,34 @@ impl State {
             changed |= self.read_runs(RunsOf::Member(id));
         }
         if let Some(id) = panel {
-            changed |= self.read_runs(RunsOf::Routine(id));
+            changed |= self.read_runs(RunsOf::Routine(id.clone()));
+            changed |= self.see_failures(&id);
         }
         changed
+    }
+
+    /// The open panel lists how the last runs went, so the failures in it are seen.
+    fn see_failures(&mut self, id: &str) -> bool {
+        let ui = &self.crew_ui.routines;
+        let listed = ui
+            .runs(&RunsOf::Routine(id.to_owned()))
+            .is_some_and(|runs| runs.loaded && runs.call.is_none() && !runs.stale);
+        let last = ui.list.get(id).filter(|r| listed && r.unseen_failures > 0).and_then(|r| r.last_run.as_ref());
+        let Some(last) = last.map(|run| run.run_id.clone()) else { return false };
+        if ui.seen.get(id) == Some(&last) || self.routines_locked() {
+            return false;
+        }
+        self.crew_ui.routines.seen.insert(id.to_owned(), last);
+        self.mark_failures_seen(id);
+        true
+    }
+
+    /// Clear a routine's failure mark, from its menu or by looking at its panel.
+    pub(crate) fn mark_failures_seen(&mut self, id: &str) {
+        self.crew_ui.routines.menu = None;
+        if !self.routines_locked() {
+            self.routine_command("crew_routine_seen", json!({"routineId": id}), Act::Seen(id.to_owned()));
+        }
     }
 
     /// Subscribe once per link.
@@ -274,7 +310,7 @@ impl State {
 
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
-            Ok(change) => self.routines_changed(change),
+            Ok(proposals) => self.routines_changed(proposals),
             Err(e) => {
                 log::warn!("[crew.routines] unreadable routines: {e}");
                 self.crew_ui.routines.list.status =
@@ -292,11 +328,9 @@ impl State {
         }
     }
 
-    fn routines_changed(&mut self, change: Change) {
+    fn routines_changed(&mut self, proposals: Vec<(String, String)>) {
         let ui = &mut self.crew_ui.routines;
-        for (member, routine) in &change.ran {
-            ui.mark_stale(member, routine);
-        }
+        ui.runs_changed();
         if ui.panel.as_ref().is_some_and(|id| ui.list.get(id).is_none()) {
             ui.panel = None;
             ui.delete = None;
@@ -310,7 +344,7 @@ impl State {
         if self.crew_ui.about_tab != AboutTab::Routines || self.crew_ui.routines.dialog.is_some() {
             return;
         }
-        if let Some((_, id)) = change.proposals.into_iter().find(|(member, _)| *member == open) {
+        if let Some((_, id)) = proposals.into_iter().find(|(member, _)| *member == open) {
             log::info!("[crew.routines] a proposal arrived; opening it");
             self.crew_ui.routines.ask_note = None;
             self.edit_routine(&id);
@@ -329,6 +363,19 @@ impl State {
     /// "Set it up yourself": the dialog with nothing in it.
     pub(crate) fn new_routine(&mut self, member: &str) {
         self.crew_ui.routines.dialog = Some(Draft::new(member, now_ms() as i64));
+    }
+
+    /// A one-time routine whose moment is gone starts again only at a new time: open it there.
+    pub(crate) fn pick_new_time(&mut self, id: &str) -> bool {
+        if self.crew_ui.routines.dialog.is_some() {
+            return false;
+        }
+        self.edit_routine(id);
+        let Some(draft) = &mut self.crew_ui.routines.dialog else { return false };
+        draft.turns_on = true;
+        draft.when_open = true;
+        draft.error = Some((Field::When, TIME_PASSED.to_owned()));
+        true
     }
 
     pub(crate) fn open_routine(&mut self, id: &str) {
@@ -509,20 +556,27 @@ impl State {
             Act::Save(then) | Act::Approve(then) => self.routine_saved(then, result),
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
-                self.routine_settled("Could not change the routine", result);
+                if !(matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)) {
+                    self.routine_settled("Could not change the routine", result);
+                }
+            }
+            Act::Seen(id) => {
+                if matches!(&result, Err(e) if e.code == CLOSED) {
+                    // The next look, on the new link, asks again.
+                    self.crew_ui.routines.seen.remove(&id);
+                } else {
+                    self.routine_settled("Could not clear the failure", result);
+                }
             }
             Act::RunNow => match result {
-                Ok(value) => {
-                    let run = value
-                        .and_then(|v| v.get("run").cloned())
-                        .and_then(|run| serde_json::from_value::<RoutineRun>(run).ok());
-                    if let Some(run) = run {
-                        self.crew_ui.routines.mark_stale(&run.member_id, &run.routine_id);
-                    }
-                }
+                Ok(_) => self.crew_ui.routines.runs_changed(),
                 Err(e) => self.toast_error("Could not run it now", &words(&e)),
             },
-            Act::Stop => self.routine_settled("Could not stop it", result),
+            Act::Stop => {
+                // A run that had already ended sends no frame of its own.
+                self.crew_ui.routines.runs_changed();
+                self.routine_settled("Could not stop it", result);
+            }
             Act::Delete(id) => match result {
                 Ok(_) => {
                     let ui = &mut self.crew_ui.routines;
@@ -619,7 +673,10 @@ impl State {
                 draft.saving = None;
                 draft.error = Some(if conflict {
                     draft.conflict = true;
-                    (Field::Form, CONFLICT.to_owned())
+                    (Field::Form, if draft.untouched() { CHANGED } else { CONFLICT }.to_owned())
+                } else if past(&e) {
+                    draft.when_open = true;
+                    (Field::When, words(&e))
                 } else if e.code == "VALIDATION_ERROR" {
                     (Field::of_issue(&e.message), e.message.clone())
                 } else {

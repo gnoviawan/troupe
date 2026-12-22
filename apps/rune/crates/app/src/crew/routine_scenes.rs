@@ -7,7 +7,7 @@ use troupe_protocol::ws::WsError;
 
 use super::about_state::AboutTab;
 use super::routine_draft::Draft;
-use super::routines::{Act, RunsOf};
+use super::routines::{Act, RunsOf, Then};
 use super::scenes::{about_scene, members_scene, simple_scene};
 use crate::State;
 
@@ -30,30 +30,37 @@ fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
         "message": "Sort the new emails. Put anything from a customer under Customers, and tell me what needs an answer.",
         "when": {"kind": "cron", "expr": cron, "timezone": crate::chat_strips::user_timezone()},
         "whenLabel": format!("cron \"{cron}\""),
-        "missed": "run_once",
+        "missed": "run_once", "armed": true, "approvedRevision": 1,
         "upcoming": [next],
-        "lastRun": null,
-        "createdBy": "user", "createdAt": 1, "updatedAt": 1,
+        "consecutiveErrors": 0, "unseenFailures": 0, "createdAt": 1, "updatedAt": 1,
     })
 }
 
 fn run(id: &str, routine: (&str, &str), member: &str, status: &str, at: i64, summary: Value) -> Value {
-    json!({
-        "runId": id, "routineId": routine.0, "routineName": routine.1, "memberId": member, "trigger": "schedule",
-        "scheduledFor": at, "startedAt": at, "finishedAt": at + 5 * MINUTE, "status": status,
-        "stopReason": null, "summary": summary, "chatId": format!("crew-{member}"),
-    })
+    let mut out = json!({
+        "runId": id, "routineId": routine.0, "routineName": routine.1, "memberId": member, "trigger": "scheduled",
+        "scheduledFor": at, "startedAt": at, "status": status, "chatId": format!("crew-{member}"),
+    });
+    // The host leaves out what a run does not have.
+    if status != "running" {
+        out["finishedAt"] = json!(at + 5 * MINUTE);
+    }
+    if !summary.is_null() {
+        out["summary"] = summary;
+    }
+    out
 }
 
 fn rows() -> Vec<Value> {
     let mut sweep = routine("sweep", "mia", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
-    sweep["lastRun"] = json!({"runId": "r1", "status": "succeeded", "startedAt": today(0), "finishedAt": today(5 * MINUTE)});
+    sweep["lastRun"] = json!({"runId": "r1", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
     let mut emails = routine("emails", "mia", "When a customer emails", "0 8 * * *", 0);
     emails["when"] = json!({"kind": "app_items"});
     emails["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
     emails["upcoming"] = json!([]);
     let mut chase = routine("chase", "mia", "Chase unpaid invoices", "0 9 1,15 * *", 0);
     chase["enabled"] = json!(false);
+    chase["armed"] = json!(false);
     chase["upcoming"] = json!([]);
     vec![sweep, emails, chase]
 }
@@ -99,12 +106,64 @@ fn proposed() -> Vec<Value> {
     let mut all = rows();
     let mut friday = routine("friday", "mia", "Weekly sales summary", "0 17 * * 5", 0);
     friday["message"] = json!("Total sales Monday to Friday, the best 3 beans, and the unpaid invoices.");
-    friday["enabled"] = json!(false);
-    friday["proposed"] = json!(true);
-    friday["createdBy"] = json!("member");
-    friday["upcoming"] = json!([]);
+    propose(&mut friday);
     all.push(friday);
     all
+}
+
+fn propose(routine: &mut Value) {
+    routine["proposed"] = json!(true);
+    routine["armed"] = json!(false);
+    routine["proposedBy"] = json!("Mia");
+    routine.as_object_mut().expect("a routine").remove("approvedRevision");
+}
+
+/// A one-time routine whose moment, yesterday at 09:00, has passed.
+fn once(id: &str, name: &str) -> Value {
+    let mut out = routine(id, "mia", name, "0 9 * * *", 0);
+    out["when"] = json!({"kind": "at", "at": today(-DAY + 9 * HOUR)});
+    out["message"] = json!("Tell every regular that the shop closes early on Friday.");
+    out["armed"] = json!(false);
+    out["upcoming"] = json!([]);
+    out
+}
+
+/// A one-time routine that came due while Mia was busy, with its panel open.
+pub fn once_failed_scene(s: &mut State) {
+    tab(s);
+    let mut notice = once("notice", "Early closing notice");
+    let at = today(-DAY + 9 * HOUR);
+    notice["lastRun"] = json!({"runId": "n1", "status": "failed", "finishedAt": at + 10 * MINUTE});
+    notice["unseenFailures"] = json!(1);
+    let mut all = rows();
+    all.push(notice);
+    show(s, all);
+    let mut failed = run("n1", ("notice", "Early closing notice"), "mia", "failed", at, Value::Null);
+    failed["stopReason"] = json!("member_busy");
+    failed.as_object_mut().expect("a run").remove("chatId");
+    let runs = json!({ "runs": [failed] });
+    s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &runs);
+    s.crew_ui.routines.fill(RunsOf::Routine("notice".into()), &runs);
+    s.crew_ui.routines.panel = Some("notice".into());
+}
+
+/// A proposal approved after its only moment: the host refused, and the dialog asks for a new
+/// time.
+pub fn dialog_late_scene(s: &mut State) {
+    tab(s);
+    let mut late = once("late", "Early closing notice");
+    propose(&mut late);
+    show(s, vec![late]);
+    s.edit_routine("late");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.saving = Some(Then::Close);
+    }
+    let refused = WsError {
+        code: "VALIDATION_ERROR".into(),
+        message: "the time of this routine has passed; pick a new time".into(),
+        details: None,
+    };
+    s.crew_routine_reply(Act::Approve(Then::Close), 0, Err(refused));
 }
 
 pub fn routines_unsupported_scene(s: &mut State) {
@@ -114,7 +173,7 @@ pub fn routines_unsupported_scene(s: &mut State) {
         0,
         Err(WsError {
             code: "not_implemented".into(),
-            message: "unknown command".into(),
+            message: "`crew_routines` is not implemented by this server".into(),
             details: None,
         }),
     );
@@ -141,8 +200,7 @@ pub fn dialog_proposal_scene(s: &mut State) {
 pub fn panel_scene(s: &mut State) {
     routines_scene(s);
     let sweep = ("sweep", "Morning inbox sweep");
-    let mut running = run("p0", sweep, "mia", "running", today(0), Value::Null);
-    running["finishedAt"] = Value::Null;
+    let running = run("p0", sweep, "mia", "running", today(0), Value::Null);
     let mut late = run("p2", sweep, "mia", "succeeded", today(-2 * DAY), json!("38 emails"));
     late["startedAt"] = json!(today(-2 * DAY + 7 * HOUR + 12 * MINUTE));
     late["finishedAt"] = json!(today(-2 * DAY + 7 * HOUR + 15 * MINUTE));

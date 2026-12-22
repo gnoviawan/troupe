@@ -1,0 +1,28 @@
+use super::*;
+
+const DAY: i64 = 86_400_000;
+
+fn noon() -> i64 {
+    moment_ms(Minute { year: 2026, month: 12, day: 17, hour: 12, minute: 0 }).expect("a real minute")
+}
+
+#[test]
+fn a_minute_survives_the_round_trip() {
+    let at = minute(noon());
+    assert_eq!((at.year, at.month, at.day, at.hour, at.minute), (2026, 12, 17, 12, 0));
+    assert_eq!(moment_ms(at), Some(noon()));
+}
+
+#[test]
+fn slots_and_endings_name_their_day() {
+    let now = noon();
+    assert_eq!(slot(now + 3 * 3_600_000, now), "Today 15:00");
+    assert_eq!(slot(now + DAY, now), "Tomorrow 12:00");
+    assert_eq!(slot(now + 2 * DAY, now), "Sat 12:00");
+    assert_eq!(slot(now + 8 * DAY, now), "25 Dec 12:00");
+    assert_eq!(ended(now, now), "12:00");
+    assert_eq!(ended(now - DAY, now), "Yesterday");
+    assert_eq!(ended(now - 3 * DAY, now), "14 Dec");
+    assert_eq!(weekday_date(now), "Thu 17 Dec");
+    assert_eq!(date_at(now), "17 Dec at 12:00");
+}

@@ -206,6 +206,8 @@ fn routine_marker(
     phone: bool,
 ) -> El {
     let size = if phone { 13.0 } else { 12.0 };
+    // The detailed view names the kind of turn too (mockup 13).
+    let lead = if s.crew.detailed { "Routine · " } else { "" };
     let mut out = col().key(format!("crew-routine-marker-{id}")).w_full().gap(4.0).child(
         row()
             .w_full()
@@ -218,7 +220,7 @@ fn routine_marker(
                     .a11y_hidden(),
             )
             .child(
-                text(format!("{name} · {time}"))
+                text(format!("{lead}{name} · {time}"))
                     .font(sans(size, 400.0, 16.0))
                     .color(t.colors.muted_foreground)
                     .single_line()

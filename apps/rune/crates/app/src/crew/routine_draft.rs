@@ -41,6 +41,8 @@ pub(crate) struct Draft {
     pub proposed: bool,
     /// The main button turns the routine on, rather than saving an edit to one that exists.
     pub turns_on: bool,
+    /// Opened empty, rather than on a routine the host has.
+    pub fresh: bool,
     enabled: bool,
     name: String,
     /// The sentence this device sent the member, to quote.
@@ -77,6 +79,7 @@ impl Draft {
             revision: 0,
             proposed: false,
             turns_on: true,
+            fresh: true,
             enabled: false,
             name: String::new(),
             sentence: None,
@@ -104,6 +107,7 @@ impl Draft {
         let mut draft = Draft::new(&routine.member_id, now);
         draft.routine = Some(routine.id.clone());
         draft.turns_on = routine.proposed;
+        draft.fresh = false;
         draft.sentence = sentence;
         draft.load(routine);
         draft
@@ -205,6 +209,9 @@ impl Draft {
 
     /// The `crew_routine_save` payload, or the field to fix first.
     pub fn payload(&self, then: Then, zone: &str, now: i64) -> Result<Value, (Field, String)> {
+        let enabled = if self.turns_on { then == Then::Close } else { self.enabled };
+        // The host takes a moment that has passed for a routine that stays off.
+        let now = if enabled { now } else { i64::MIN };
         let when = self
             .picked()
             .and_then(|picked| picked.compile(zone, now, self.since))
@@ -214,7 +221,6 @@ impl Draft {
             return Err((Field::What, "Say what to do.".to_owned()));
         }
         let name = if self.name.is_empty() { name_from(message) } else { self.name.clone() };
-        let enabled = if self.turns_on { then == Then::Close } else { self.enabled };
         let mut out = json!({
             "memberId": self.member,
             "name": name,

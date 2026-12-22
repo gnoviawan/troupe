@@ -553,7 +553,7 @@ async function run() {
     if (!routines) return skipped(NO_ROUTINES)
     // Paused routines have no next slot, so Today comes before the switch.
     await clickKey('crew-nav-Today')
-    await poll('a Coming up row', { keyPrefix: 'crew-today-coming-' }, 15_000)
+    await poll('a Coming up row', { keyPrefix: 'crew-today-slot-' }, 15_000)
     const today = await snapSettled('today-coming-up')
     await clickKey('crew-member-ana')
     await waitForComposerReady()

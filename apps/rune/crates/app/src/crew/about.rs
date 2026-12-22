@@ -346,15 +346,6 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("crew-let-go-list")
                 .w_full()
                 .gap(8.0)
-                .child(line(
-                    &i::PAUSE,
-                    format!("{name} leaves your crew and takes no new work."),
-                ))
-                .child(line(&i::CHAT, format!("Your chat with {name} is kept.")))
-                .child(line(
-                    &i::ARCHIVE,
-                    format!("{name}'s folder is archived, not deleted."),
-                ))
                 .children(
                     s.crew_ui
                         .routines
@@ -365,8 +356,17 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                             1 => "Their routine stops.".to_owned(),
                             n => format!("Their {n} routines stop."),
                         })
-                        .map(|words| line(&i::CALENDAR_CLOCK, words)),
-                ),
+                        .map(|words| line(&i::CALENDAR_X, words)),
+                )
+                .child(line(
+                    &i::PAUSE,
+                    format!("{name} leaves your crew and takes no new work."),
+                ))
+                .child(line(&i::CHAT, format!("Your chat with {name} is kept.")))
+                .child(line(
+                    &i::ARCHIVE,
+                    format!("{name}'s folder is archived, not deleted."),
+                )),
         );
     if let Some(m) = member {
         dialog = dialog

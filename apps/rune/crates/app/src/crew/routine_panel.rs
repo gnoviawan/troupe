@@ -11,7 +11,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::local_time;
-use super::routine_parts::{MISSED_LABELS, choices, missed_at, picker, time, when_words};
+use super::routine_parts::{MISSED_LABELS, choices, last_failure, missed_at, picker, time, when_words};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -101,7 +101,8 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
     let (run, edit) = (routine.id.clone(), routine.id.clone());
     let running = s.routine_busy("crew_routine_run_now", &json!({"routineId": routine.id}));
     let height = if touch { 44.0 } else { 28.0 };
-    section(t, "crew-routine-panel-about")
+    let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
+    let out = section(t, "crew-routine-panel-about")
         .child(
             row()
                 .w_full()
@@ -133,33 +134,69 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
             text(routine.message.clone())
                 .key("crew-routine-panel-message")
                 .font(sans(if touch { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(c.foreground)
+                .color(c.secondary_foreground)
                 .wrap(),
-        )
-        .child(
+        );
+    // Its only moment is gone: say why nothing came of it, and offer the way to run it again.
+    let out = if routine.spent() && last_failed {
+        let why = last_failure(s, m, routine).unwrap_or_else(|| "It failed".to_owned());
+        let again = routine.id.clone();
+        out.child(
             row()
+                .key("crew-routine-panel-failed")
+                .role("status")
+                .w_full()
                 .gap(8.0)
+                .items_center()
                 .child(
-                    Button::new("Run now")
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .disabled(locked || running)
-                        .build(t)
-                        .key("crew-routine-panel-run")
-                        .min_h(height)
-                        .on_press(move |s: &mut State| s.run_routine(&run)),
+                    text(format!("{why}. It won't run again until you pick a new time."))
+                        .key("crew-routine-panel-why")
+                        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
+                        .color(c.destructive)
+                        .wrap()
+                        .grow(1.0)
+                        .min_w(0.0),
                 )
                 .child(
-                    Button::new("Edit")
-                        .variant(ButtonVariant::Ghost)
+                    Button::new("Pick a new time")
+                        .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Xs)
                         .disabled(locked)
                         .build(t)
-                        .key("crew-routine-panel-edit")
+                        .key("crew-routine-panel-new-time")
                         .min_h(height)
-                        .on_press(move |s: &mut State| s.edit_routine(&edit)),
+                        .on_press(move |s: &mut State| {
+                            s.pick_new_time(&again);
+                        }),
                 ),
         )
+    } else {
+        out
+    };
+    out.child(
+        row()
+            .gap(8.0)
+            .child(
+                Button::new("Run now")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .disabled(locked || running)
+                    .build(t)
+                    .key("crew-routine-panel-run")
+                    .min_h(height)
+                    .on_press(move |s: &mut State| s.run_routine(&run)),
+            )
+            .child(
+                Button::new("Edit")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .disabled(locked)
+                    .build(t)
+                    .key("crew-routine-panel-edit")
+                    .min_h(height)
+                    .on_press(move |s: &mut State| s.edit_routine(&edit)),
+            ),
+    )
 }
 
 fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, menus: &mut Vec<El>) -> El {
@@ -241,7 +278,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         .child(
             text(words)
                 .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
-                .color(c.foreground)
+                .color(c.secondary_foreground)
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),
@@ -257,6 +294,22 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
                 .child(text(word).font(sans(small, 400.0, 16.0)).color(c.muted_foreground).single_line()),
         );
     if run.status == RunStatus::Running {
+        // The chat is known from the moment the turn starts.
+        if run.chat_id.is_some() {
+            let member = m.id.clone();
+            out = out.child(
+                Button::new("Open")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .build(t)
+                    .key("crew-routine-panel-open")
+                    .min_h(if touch { 44.0 } else { 28.0 })
+                    .on_press(move |s: &mut State| {
+                        close(s);
+                        s.open_crew_member(&member);
+                    }),
+            );
+        }
         let id = run.run_id.clone();
         let stopping = s.routine_busy("crew_routine_cancel_run", &json!({"runId": id}));
         out = out.child(

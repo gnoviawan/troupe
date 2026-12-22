@@ -88,6 +88,9 @@ pub struct CrewRoutine {
     pub missed: Missed,
     #[serde(default)]
     pub enabled: bool,
+    /// On, approved and with a slot ahead.
+    #[serde(default)]
+    pub armed: bool,
     /// The member set it up and nobody has approved this revision.
     #[serde(default)]
     pub proposed: bool,
@@ -98,6 +101,9 @@ pub struct CrewRoutine {
     pub upcoming: Vec<i64>,
     #[serde(default)]
     pub last_run: Option<LastRun>,
+    /// Failed runs nobody has looked at yet.
+    #[serde(default)]
+    pub unseen_failures: u32,
 }
 
 impl CrewRoutine {
@@ -105,6 +111,14 @@ impl CrewRoutine {
     #[must_use]
     pub fn is_event(&self) -> bool {
         self.when.get("kind").and_then(Value::as_str) == Some("app_items")
+    }
+
+    /// A one-time routine whose moment is gone. It stays enabled on the host, but it never
+    /// runs again until a person picks a new time.
+    #[must_use]
+    pub fn spent(&self) -> bool {
+        let once = self.when.get("kind").and_then(Value::as_str) == Some("at");
+        once && self.enabled && !self.proposed && !self.armed
     }
 
     /// When it runs: plain words where the schedule has them, else the host's label.
@@ -172,7 +186,11 @@ impl RoutineRun {
                 format!("Ran at {} when the computer woke", clock(self.started_at))
             }
             RunStatus::Succeeded => self.summary().unwrap_or("Finished").to_owned(),
-            RunStatus::Failed | RunStatus::Skipped | RunStatus::Unknown => {
+            RunStatus::Failed => {
+                let reason = self.stop_reason.as_deref().unwrap_or("");
+                only_slot_words(reason, member).unwrap_or_else(|| reason_words(reason, member))
+            }
+            RunStatus::Skipped | RunStatus::Unknown => {
                 reason_words(self.stop_reason.as_deref().unwrap_or(""), member)
             }
         }
@@ -186,6 +204,24 @@ impl RoutineRun {
             _ => self.line(member, clock),
         }
     }
+}
+
+/// Why a one-time routine failed at its only slot. A repeating routine is skipped for the same
+/// reasons, and its next slot makes up for it.
+fn only_slot_words(reason: &str, member: &str) -> Option<String> {
+    match reason {
+        "paused" => Some("Paused when it was due".to_owned()),
+        "member_busy" => Some(format!("{member} was busy when it was due")),
+        "overlap" => Some("The run before was still going when it was due".to_owned()),
+        _ => None,
+    }
+}
+
+/// Whether a `VALIDATION_ERROR` refuses a one-time routine because its moment is gone. The
+/// issue code (`schedule_in_past`) is not on a replayed refusal; the message always is.
+#[must_use]
+pub fn time_has_passed(message: &str) -> bool {
+    message.contains("time of this routine has passed")
 }
 
 /// A run's stop reason in plain words.
@@ -203,7 +239,17 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "still_working" => "Still working after 2 hours".to_owned(),
         "member_gone" => format!("{member} isn't on the crew any more"),
         "app_items_invalid" => "Couldn't read what's new".to_owned(),
-        "host_stopped" => "Troupe stopped mid-run".to_owned(),
+        "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
+        "turn_failed" => format!("{member} couldn't finish it"),
+        "agent_not_installed" => format!("{member}'s agent isn't installed"),
+        "agent_did_not_start" => format!("{member}'s agent didn't start"),
+        "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
+            format!("{member}'s chat didn't open")
+        }
+        "routines_unavailable" | "crew_unavailable" => {
+            "Routines weren't running on this computer".to_owned()
+        }
+        "not_a_routine" => "It was changed outside Crew".to_owned(),
         "overlap" => "Still running from last time".to_owned(),
         _ => "Didn't finish".to_owned(),
     }
@@ -220,15 +266,6 @@ pub enum Status {
     Error(String),
 }
 
-/// What one replacement of the list changed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Change {
-    /// `(member, routine)` for each proposal that was not waiting before.
-    pub proposals: Vec<(String, String)>,
-    /// Routines whose last run changed, with their member.
-    pub ran: Vec<(String, String)>,
-}
-
 /// Every member's routines, as the host last sent them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Routines {
@@ -237,27 +274,22 @@ pub struct Routines {
 }
 
 impl Routines {
-    /// Replace the list with the host's. The first list reports no change: nothing in it is
-    /// news.
-    pub fn replace(&mut self, value: &Value) -> Result<Change, serde_json::Error> {
+    /// Replace the list with the host's. Answers `(member, routine)` for each proposal that was
+    /// not waiting before; nothing in the first list is news.
+    pub fn replace(&mut self, value: &Value) -> Result<Vec<(String, String)>, serde_json::Error> {
         let next: Vec<CrewRoutine> =
             serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
-        let mut change = Change::default();
+        let mut proposals = Vec::new();
         if self.status == Status::Ready {
-            for routine in &next {
-                let key = || (routine.member_id.clone(), routine.id.clone());
-                let old = self.get(&routine.id);
-                if routine.proposed && !old.is_some_and(|old| old.proposed) {
-                    change.proposals.push(key());
-                }
-                if old.and_then(|old| old.last_run.as_ref()) != routine.last_run.as_ref() {
-                    change.ran.push(key());
+            for routine in next.iter().filter(|r| r.proposed) {
+                if !self.get(&routine.id).is_some_and(|old| old.proposed) {
+                    proposals.push((routine.member_id.clone(), routine.id.clone()));
                 }
             }
         }
         self.all = next;
         self.status = Status::Ready;
-        Ok(change)
+        Ok(proposals)
     }
 
     /// Put one routine a command answered with in the list, ahead of the watch.
@@ -349,6 +381,8 @@ pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
 pub fn name_from(message: &str) -> String {
     const WANT: usize = 48;
     let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    // The host refuses control characters in a name, a tab included.
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     let line = line.trim_end_matches(['.', '!', ',', ';', ':']);
     if line.chars().count() <= WANT {
         return line.to_owned();

@@ -18,6 +18,7 @@ import {
   Bug01Icon,
   Calendar01Icon,
   CalendarClockIcon,
+  CalendarXIcon,
   Camera01Icon,
   CancelCircleIcon,
   CanvasIcon,
@@ -434,6 +435,7 @@ export const ChatEdit = hugeIcon('ChatEdit', ChatEdit01Icon)
 export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
+export const CalendarX = hugeIcon('CalendarX', CalendarXIcon)
 export const Note = hugeIcon('Note', Note01Icon)
 export const AtSign = hugeIcon('AtSign', AtIcon)
 export const Folder2 = hugeIcon('Folder2', Folder02Icon)

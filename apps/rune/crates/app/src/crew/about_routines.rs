@@ -16,7 +16,7 @@ use super::section_meta;
 use crate::State;
 use crate::crew::about_state::AboutTab;
 use crate::crew::local_time;
-use crate::crew::routine_parts::{routine_line, time};
+use crate::crew::routine_parts::{routine_line, short_line, time};
 use crate::crew::routines::{AskNote, RunsOf};
 
 /// Overlay key of a row's menu.
@@ -86,7 +86,18 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
 /// the host has answered with at least one.
 pub(super) fn phone_list(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El> {
     s.crew_ui.routines.list.count(&m.id).filter(|n| *n > 0)?;
-    Some(section_meta(t, "crew-about-phone-routines", "Routines", "", "", vec![rows(s, t, m, true, false)]))
+    // The design's phone groups have a small muted title, not a settings heading.
+    let title = text("Routines").font(sans(13.0, 400.0, 24.0)).color(t.colors.muted_foreground).role("heading");
+    Some(
+        col()
+            .key("crew-about-phone-routines")
+            .role("group")
+            .label("Routines")
+            .w_full()
+            .gap(6.0)
+            .child(row().w_full().px(4.0).child(title))
+            .child(rows(s, t, m, true, false)),
+    )
 }
 
 fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
@@ -115,8 +126,17 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
     let id = routine.id.clone();
     let line = if routine.proposed {
         "Check before it's on".to_owned()
-    } else {
+    } else if full {
         routine_line(s, m, routine)
+    } else {
+        short_line(s, m, routine)
+    };
+    let ink = if routine.proposed {
+        c.warning
+    } else if routine.enabled && routine.unseen_failures > 0 {
+        c.destructive
+    } else {
+        c.muted_foreground
     };
     let (name_size, line_size) = if phone { (15.0, 13.0) } else { (12.0, 12.0) };
     let words = col()
@@ -125,7 +145,7 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
         .min_w(0.0)
         .child(
             text(routine.name.clone())
-                .font(sans(name_size, if phone { 400.0 } else { 500.0 }, if phone { 22.0 } else { 16.0 }))
+                .font(sans(name_size, if phone { 400.0 } else { 500.0 }, if phone { 24.0 } else { 16.0 }))
                 .color(c.foreground)
                 .single_line()
                 .truncate(),
@@ -133,8 +153,8 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
         .child(
             text(line)
                 .key(format!("crew-routine-line-{id}"))
-                .font(sans(line_size, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(if routine.proposed { c.warning } else { c.muted_foreground })
+                .font(sans(line_size, 400.0, if phone { 18.0 } else { 16.0 }))
+                .color(ink)
                 .single_line()
                 .truncate(),
         );
@@ -198,15 +218,19 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
 
 fn row_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(id) = &s.crew_ui.routines.menu else { return };
-    let (run, edit, delete) = (id.clone(), id.clone(), id.clone());
-    let proposed = s.crew_ui.routines.list.get(id).is_none_or(|r| r.proposed);
-    Menu::new(ROW_MENU)
+    let (run, edit, seen, delete) = (id.clone(), id.clone(), id.clone(), id.clone());
+    let routine = s.crew_ui.routines.list.get(id);
+    let proposed = routine.is_none_or(|r| r.proposed);
+    let mut menu = Menu::new(ROW_MENU)
         .name("Routine")
         .open(true)
         .on_close(|s: &mut State| s.crew_ui.routines.menu = None)
         .item(MenuItem::new("Run now").disabled(proposed).on_select(move |s: &mut State| s.run_routine(&run)))
-        .item(MenuItem::new("Edit").on_select(move |s: &mut State| s.edit_routine(&edit)))
-        .separator()
+        .item(MenuItem::new("Edit").on_select(move |s: &mut State| s.edit_routine(&edit)));
+    if routine.is_some_and(|r| r.unseen_failures > 0) {
+        menu = menu.item(MenuItem::new("Clear failure").on_select(move |s: &mut State| s.mark_failures_seen(&seen)));
+    }
+    menu.separator()
         .item(MenuItem::new("Delete").destructive().on_select(move |s: &mut State| {
             s.crew_ui.routines.menu = None;
             s.crew_ui.routines.delete = Some(delete.clone());
@@ -325,7 +349,7 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
     };
     let fix = run.signed_out_app().is_some();
     let member = m.id.clone();
-    row()
+    let out = row()
         .key(format!("crew-routine-run-{id}"))
         .w_full()
         .min_h(if phone { 44.0 } else { 36.0 })
@@ -336,26 +360,30 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
             text(format!("{} · {}", run.routine_name, run.result(&m.name, local_time::clock)))
                 .key(format!("crew-routine-run-line-{id}"))
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
-                .color(c.foreground)
+                .color(c.secondary_foreground)
                 .single_line()
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(time(t, local_time::ended(run.at(), crate::ids::now_ms() as i64), phone))
-        .child(
-            Button::new(if fix { "Fix" } else { "Open" })
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .build(t)
-                .key(format!("crew-routine-run-open-{id}"))
-                .min_h(if phone { 44.0 } else { 28.0 })
-                .on_press(move |s: &mut State| {
-                    if fix {
-                        s.select_about_tab(AboutTab::Abilities);
-                    } else {
-                        s.open_crew_member(&member);
-                    }
-                }),
-        )
+        .child(time(t, local_time::ended(run.at(), crate::ids::now_ms() as i64), phone));
+    // A run that never reached the chat has nothing to open.
+    if !fix && run.chat_id.is_none() {
+        return out;
+    }
+    out.child(
+        Button::new(if fix { "Fix" } else { "Open" })
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .build(t)
+            .key(format!("crew-routine-run-open-{id}"))
+            .min_h(if phone { 44.0 } else { 28.0 })
+            .on_press(move |s: &mut State| {
+                if fix {
+                    s.select_about_tab(AboutTab::Abilities);
+                } else {
+                    s.open_crew_member(&member);
+                }
+            }),
+    )
 }

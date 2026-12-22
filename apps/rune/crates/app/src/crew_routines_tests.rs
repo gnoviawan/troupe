@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
 use crate::crew::about_state::AboutTab;
+use crate::crew::routine_draft::Field;
 use crate::crew::routines::{AskNote, Then};
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
@@ -20,15 +21,27 @@ fn routine(id: &str) -> Value {
     json!({
         "id": id, "memberId": "mia", "name": "Morning sweep", "message": "Sort the new emails.",
         "when": {"kind": "cron", "expr": "0 8 * * *", "timezone": crate::chat_strips::user_timezone()},
-        "whenLabel": "raw", "missed": "run_once", "enabled": true, "proposed": false, "revision": 4,
-        "upcoming": [], "lastRun": null, "createdBy": "user",
+        "whenLabel": "raw", "missed": "run_once", "enabled": true, "armed": true, "proposed": false,
+        "revision": 4, "approvedRevision": 4, "upcoming": [], "consecutiveErrors": 0, "unseenFailures": 0,
+        "createdAt": 1, "updatedAt": 1,
     })
 }
+
+/// A one-time routine whose moment has passed.
+fn past(mut routine: Value) -> Value {
+    routine["when"] = json!({"kind": "at", "at": 1});
+    routine["armed"] = json!(false);
+    routine
+}
+
+/// The host's answer when one like that is turned on.
+const PASSED: (&str, &str) = ("VALIDATION_ERROR", "the time of this routine has passed; pick a new time");
 
 fn proposal(id: &str) -> Value {
     let mut out = routine(id);
     out["proposed"] = json!(true);
-    out["enabled"] = json!(false);
+    out["armed"] = json!(false);
+    out.as_object_mut().expect("a routine").remove("approvedRevision");
     out
 }
 
@@ -117,15 +130,105 @@ fn a_routines_frame_leaves_the_crew_alone() {
 }
 
 #[test]
+fn every_frame_reads_the_open_runs_again() {
+    let mut s = with(&[routine("a")]);
+    answer(&mut s, "crew_routine_runs", Ok(json!({"runs": []})));
+    s.crew_routines_tick();
+    assert_eq!(calls(&s, "crew_routine_runs").len(), 1);
+    // A run that starts changes nothing in the list itself.
+    frame(&mut s, &[routine("a")]);
+    s.crew_routines_tick();
+    assert_eq!(calls(&s, "crew_routine_runs").len(), 2);
+}
+
+#[test]
+fn a_late_approval_asks_for_a_new_time_and_saves_it() {
+    let mut s = with(&[past(proposal("p"))]);
+    s.open_routine("p");
+    s.submit_routine(Then::Close);
+    answer(&mut s, "crew_routine_approve", Err(PASSED));
+    let soon = crate::ids::now_ms() as i64 + 3_600_000;
+    let draft = s.crew_ui.routines.dialog.as_mut().expect("the dialog stays");
+    let (field, why) = draft.error.clone().expect("a reason");
+    assert_eq!((field, why.as_str()), (Field::When, "The time for this routine has passed. Pick a new time."));
+    assert!(draft.when_open, "the picker is ready");
+    draft.when.at = soon;
+    s.submit_routine(Then::Close);
+    let payload = &calls(&s, "crew_routine_save")[0].1;
+    assert_eq!(payload["when"], json!({"kind": "at", "at": soon}));
+    assert_eq!(payload["baseRevision"], 4);
+    assert_eq!(payload["enabled"], true);
+}
+
+#[test]
+fn a_routine_whose_moment_passed_reads_as_off_and_turns_on_at_a_new_time() {
+    let mut s = with(&[past(routine("a"))]);
+    assert!(!s.crew_ui.routines.switch_on(s.crew_ui.routines.list.get("a").expect("a")));
+    s.set_routine_enabled("a", true);
+    answer(&mut s, "crew_routine_set_enabled", Err(PASSED));
+    let draft = s.crew_ui.routines.dialog.as_ref().expect("the dialog opened");
+    assert!(draft.turns_on && draft.when_open);
+    assert!(matches!(draft.error, Some((Field::When, _))));
+}
+
+#[test]
+fn a_failed_one_time_routine_says_why_and_looking_at_it_clears_the_mark() {
+    let mut failed = past(routine("a"));
+    failed["lastRun"] = json!({"runId": "r1", "status": "failed", "finishedAt": 2});
+    failed["unseenFailures"] = json!(1);
+    let mut s = with(&[failed]);
+    s.open_routine("a");
+    s.crew_routines_tick();
+    assert!(calls(&s, "crew_routine_seen").is_empty(), "nothing is on screen yet");
+    let run = json!({
+        "runId": "r1", "routineId": "a", "memberId": "mia", "routineName": "Morning sweep", "trigger": "scheduled",
+        "scheduledFor": 1, "startedAt": 1, "finishedAt": 2, "status": "failed", "stopReason": "member_busy",
+    });
+    answer(&mut s, "crew_routine_runs", Ok(json!({ "runs": [run] })));
+    s.crew_routines_tick();
+    s.crew_routines_tick();
+    let seen = calls(&s, "crew_routine_seen");
+    assert_eq!(seen.len(), 1, "one look, one request");
+    assert_eq!(seen[0].1, json!({"routineId": "a"}));
+    assert!(seen[0].2.is_some());
+    answer(&mut s, "crew_routine_seen", Ok(json!({"routine": past(routine("a"))})));
+    assert_eq!(s.crew_ui.routines.list.get("a").map(|r| r.unseen_failures), Some(0));
+    let mut again = past(routine("a"));
+    again["lastRun"] = json!({"runId": "r1", "status": "failed", "finishedAt": 2});
+    frame(&mut s, &[again]);
+    let rt = runtime_with(s, DESKTOP);
+    let said = "Mia was busy when it was due. It won't run again until you pick a new time.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(said)));
+    assert!(present(&rt, "crew-routine-panel-new-time"));
+}
+
+#[test]
+fn a_running_run_opens_its_chat() {
+    let mut s = State::default();
+    crew::panel_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    rt.frame(0.048);
+    tap(&mut rt, "crew-routine-panel-open");
+    assert!(rt.state.crew_ui.routines.panel.is_none());
+    assert!(!rt.state.crew_ui.about, "the chat, not the About page");
+    assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Member { id: "mia".into() });
+}
+
+#[test]
 fn an_older_host_shows_what_is_missing_instead_of_the_controls() {
     let mut s = tab();
     s.apply(Output::WatchRefused {
         watch: WsWatchName::Crew,
         scope: "routines".into(),
-        error: WsError { code: "invalid_scope".into(), message: "bad scope".into(), details: None },
+        error: WsError {
+            code: "unsupported".into(),
+            message: "watch `crew` has no scope `routines`".into(),
+            details: None,
+        },
     });
     assert!(s.crew.unavailable.is_none(), "the crew itself still works");
-    answer(&mut s, "crew_routines", Err(("not_implemented", "unknown command: crew_routines")));
+    answer(&mut s, "crew_routines", Err(("not_implemented", "`crew_routines` is not implemented by this server")));
     assert_eq!(s.crew_ui.routines.list.status, Status::Unsupported);
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-routines-unsupported"));
@@ -302,14 +405,16 @@ fn a_replaced_link_keeps_the_dialog_and_watches_again() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 9] = [
+    let scenes: [(fn(&mut State), &str); 11] = [
         (crew::routines_scene, "crew-routines-card"),
         (crew::routines_empty_scene, "crew-routines-empty"),
         (crew::routines_proposal_scene, "crew-routine-look-friday"),
         (crew::routines_unsupported_scene, "crew-routines-unsupported"),
         (crew::dialog_new_scene, "crew-routine-when-picker"),
         (crew::dialog_proposal_scene, "crew-routine-sentence"),
+        (crew::dialog_late_scene, "crew-routine-when-picker"),
         (crew::panel_scene, "crew-routine-panel-stop"),
+        (crew::once_failed_scene, "crew-routine-panel-new-time"),
         (crew::today_columns_scene, "crew-today-done-more"),
         (crew::marker_simple_scene, "crew-routine-marker-routine"),
     ];
