@@ -204,6 +204,12 @@ object WsMethods {
      */
     val RecordAgentSwitch = WsMethod(WsRequestType.RecordAgentSwitch, RecordAgentSwitchPayload.serializer(), Empty.serializer())
 
+    /**
+     * Ends an agent process (`src-tauri/src/web/ws/agents.rs` `handle_kill_agent`). Ledgered as
+     * `idempotent` (`src-tauri/src/web/command_ledger/class.rs`): a repeat answers like the first.
+     */
+    val KillAgent = WsMethod(WsRequestType.KillAgent, KillAgentPayload.serializer(), Empty.serializer())
+
     /** Ends a chat's session on its live agent (`lifecycle.rs` `handle_close_session`). Ledgered. */
     val CloseSession = WsMethod(WsRequestType.CloseSession, AgentSessionPayload.serializer(), Empty.serializer())
 

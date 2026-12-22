@@ -279,9 +279,10 @@ class ChatActions(
      * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
      * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
      * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
-     * would freeze the composer.
+     * would freeze the composer. A caller-minted [turnId] (an agent switch's handoff) is sent as is,
+     * so a resend of the same handoff reuses it; a queued prompt gets a fresh one when it goes out.
      */
-    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult {
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult {
         val body = text.trim()
         val wire = blocks?.takeIf { it.wire.isNotEmpty() }
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
@@ -292,7 +293,7 @@ class ChatActions(
             flow.value = current.copy(queued = current.queued + queued)
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
-        val turn = TurnId(idFactory())
+        val turn = turnId ?: TurnId(idFactory())
         flow.value = current.copy(running = true, turnId = turn, agentId = agentId, lastError = null)
         scope.launch { dispatch(chatId, flow, agentId, body, wire, turn) }
         return SubmitResult.Sent(turn)
