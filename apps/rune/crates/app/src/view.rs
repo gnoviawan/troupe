@@ -369,7 +369,17 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
     // Show in File Manager on the unsupported-file view: the explorer's reveal, offered only
     // while the active host is this machine.
     let reveal = crate::explorer_host::hooks(s).reveal;
-    let host = ui::editor::PreviewHost { phone, html: &html, diagrams: Some(crate::editor_diagrams::hooks(s)), on_link: Some(crate::markdown_links::editor_on_link()), reveal };
+    let host = ui::editor::PreviewHost {
+        phone,
+        diagrams: Some(crate::editor_diagrams::hooks(s)),
+        on_link: Some(crate::markdown_links::editor_on_link()),
+        reveal,
+        full_width: s.settings.bool("markdownFullWidth"),
+        on_full_width: Some(|s: &mut State, full| s.set_setting("markdownFullWidth", Value::Bool(full))),
+        on_copy: Some(crate::chat_view::on_copy()),
+        copied: Some(crate::chat_view::copied(s)),
+        ..ui::editor::PreviewHost::new(&html)
+    };
     ui::viewers::view(s, |s: &State| &s.session.viewers, |s: &mut State| &mut s.session.viewers, t, file_path, reveal)
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }

@@ -2014,9 +2014,16 @@ pub fn run() {
                 Arc::clone(&acp_manager),
                 project_roots,
                 mcp_servers,
+                Some(crew::routine_chat::HostMemberChats::new(
+                    Arc::clone(&acp_manager),
+                    Arc::clone(&ws_relay),
+                )),
             ) {
                 Ok(service) => {
                     let service = Arc::new(service);
+                    if let Some(crew) = crew::installed() {
+                        crew::routine_watch::delete_orphans(&service, &crew);
+                    }
                     app.manage(Arc::new(
                         service
                             .engine()
@@ -2027,6 +2034,11 @@ pub fn run() {
                     // (shared-live peers) as an `agents` watch delta.
                     tauri::async_runtime::spawn(web::automation_api::forward_changes(
                         service.subscribe(),
+                        Arc::clone(&ws_relay),
+                    ));
+                    tauri::async_runtime::spawn(crew::routine_watch::forward_changes(
+                        service.subscribe(),
+                        Arc::downgrade(&service),
                         Arc::clone(&ws_relay),
                     ));
                     automation::service::install(service);

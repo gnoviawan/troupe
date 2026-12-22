@@ -64,6 +64,9 @@ use crate::web::store::WebStore;
 mod access;
 mod agents;
 mod antigravity_accounts;
+mod approval_gate;
+#[cfg(test)]
+mod approving_off_tests;
 mod browser_pane;
 mod canvas;
 pub mod channel;
@@ -75,6 +78,7 @@ mod commands;
 mod connect;
 mod crew;
 mod crew_approvals;
+mod crew_routines;
 mod devices;
 mod http_invoke;
 mod push;

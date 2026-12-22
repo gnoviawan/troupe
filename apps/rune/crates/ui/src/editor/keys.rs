@@ -147,6 +147,15 @@ impl Editors {
         Outcome::Handled
     }
 
+    /// Whether the input method's text goes to the last focused editor: its surface has the
+    /// keyboard (`focused` is the element that does), or a composition began in it and must end there.
+    #[must_use]
+    pub fn takes_ime(&self, focused: Option<&str>) -> bool {
+        self.focused.as_deref().is_some_and(|path| {
+            focused == Some(super::surface_key(path).as_str()) || self.panes.get(path).is_some_and(|pane| pane.preedit.is_some())
+        })
+    }
+
     /// An input method event for the focused editor. Returns whether it was used.
     pub fn ime(&mut self, ime: &Ime) -> bool {
         let Some(path) = self.focused.clone() else {

@@ -38,7 +38,7 @@ fn view_with_diagrams(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: false, html: &pane, diagrams: Some(diagram_hooks()), on_link: None, reveal: None };
+    let host = super::PreviewHost { diagrams: Some(diagram_hooks()), ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -47,7 +47,7 @@ fn view_phone(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, _: &str| rune::el();
-    let host = super::PreviewHost { phone: true, html: &pane, diagrams: None, on_link: None, reveal: None };
+    let host = super::PreviewHost { phone: true, ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 
@@ -289,7 +289,7 @@ fn html_view(s: &Editors, _cx: &mut rune::Cx<Editors>, phone: bool) -> El {
     let t = theme::tokens("termul", true);
     let path = s.docs.docs.keys().next().cloned().unwrap_or_default();
     let pane = |_: &Editors, p: &str| rune::el().key(format!("app-preview-{p}"));
-    let host = super::PreviewHost { phone, html: &pane, diagrams: None, on_link: None, reveal: None };
+    let host = super::PreviewHost { phone, ..super::PreviewHost::new(&pane) };
     super::view_with(s, |e| e, |e| e, t, &path, &host).unwrap_or_else(rune::el)
 }
 

@@ -1,7 +1,8 @@
 //! Chat-authored automations: a validated node graph run by the host on a
 //! schedule or on demand. This module holds the model, the pure rules,
 //! the SQLite store, the run engine and the host service the transports
-//! call.
+//! call. A crew member's routines are automations in the member's scope
+//! ([`scope`], [`routines`]).
 
 pub mod agents;
 pub mod engine;
@@ -9,8 +10,10 @@ pub mod graph;
 pub mod mcp;
 pub mod model;
 pub mod policy;
+pub mod routines;
 pub mod schedule;
 pub mod schema;
+pub mod scope;
 pub mod secrets;
 pub mod service;
 pub mod store;
@@ -27,6 +30,8 @@ mod graph_tests;
 mod model_tests;
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+mod routines_tests;
 #[cfg(test)]
 mod schedule_tests;
 #[cfg(test)]

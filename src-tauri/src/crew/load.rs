@@ -31,6 +31,9 @@ pub(super) struct Loaded {
     pub state: CrewState,
     /// Why the record must never be written, when it must not.
     pub read_only: Option<String>,
+    /// The file was there and every entry of it loaded. Otherwise a member
+    /// who is not in `state` may still exist.
+    pub whole: bool,
 }
 
 impl Loaded {
@@ -38,6 +41,15 @@ impl Loaded {
         Self {
             state,
             read_only: None,
+            whole: true,
+        }
+    }
+
+    /// Writable, but not all that the crew was.
+    fn partial(state: CrewState) -> Self {
+        Self {
+            whole: false,
+            ..Self::writable(state)
         }
     }
 
@@ -46,6 +58,7 @@ impl Loaded {
         Self {
             state,
             read_only: Some(reason),
+            whole: false,
         }
     }
 }
@@ -61,7 +74,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Loaded::writable(CrewState::default());
+            return Loaded::partial(CrewState::default());
         }
         Err(error) => {
             return Loaded::read_only(
@@ -105,7 +118,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
                 "[crew] {} invalid entries dropped; the original record was copied aside",
                 dropped.len()
             );
-            Loaded::writable(state)
+            Loaded::partial(state)
         }
         Err(error) => Loaded::read_only(
             state,
@@ -122,7 +135,7 @@ fn corrupt(path: &Path, bytes: &[u8], why: &str, backup: Backup<'_>) -> Loaded {
     match backup(path, bytes, "corrupt") {
         Ok(_) => {
             log::warn!("[crew] the corrupt record was copied aside and an empty crew loaded");
-            Loaded::writable(CrewState::default())
+            Loaded::partial(CrewState::default())
         }
         Err(error) => Loaded::read_only(
             CrewState::default(),

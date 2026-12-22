@@ -17,8 +17,9 @@ use serde::de::DeserializeOwned;
 use super::graph;
 use super::model::{wire_name, Automation, AutomationId, Issue, LastRun, Layout, Schedule};
 use super::schedule::{compute_next_run, ScheduleError};
+use super::scope::MEMBER_PREFIX;
 
-pub use runs::{ParkEnd, SettleOutcome, HOST_STOPPED_REASON};
+pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
 
 pub const DB_FILE_NAME: &str = "automations.sqlite";
 
@@ -114,6 +115,8 @@ ALTER TABLE automation_step_v4 RENAME TO automation_step;
 CREATE INDEX idx_step_waiting ON automation_step(wait_until) WHERE status = 'waiting';
 "#, r#"
 ALTER TABLE automation ADD COLUMN layout_json TEXT NOT NULL DEFAULT '{}';
+"#, r#"
+ALTER TABLE automation ADD COLUMN missed TEXT NOT NULL DEFAULT 'run_once';
 "#];
 
 #[derive(Debug)]
@@ -223,6 +226,18 @@ impl AutomationStore {
             .unwrap();
     }
 
+    /// Makes deleting `id` fail, the way a full disk would.
+    #[cfg(test)]
+    pub(crate) fn fail_delete(&self, id: &AutomationId) {
+        self.conn()
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TRIGGER fail_delete BEFORE UPDATE OF deleted_at ON automation
+                 WHEN NEW.id = '{id}' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ))
+            .unwrap();
+    }
+
     pub fn create(&self, automation: &Automation, now_ms: i64) -> StoreResult<Automation> {
         let mut row = automation.clone();
         row.next_run_at = armed_next_run(&row, now_ms);
@@ -231,8 +246,8 @@ impl AutomationStore {
             "INSERT INTO automation (id, project_id, name, revision, approved_revision, enabled,
                 trigger_json, graph_json, isolation, next_run_at, consecutive_errors,
                 schedule_error_count, unseen_failures, last_run_id, last_run_status,
-                last_run_finished_at, created_at, updated_at, deleted_at, layout_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                last_run_finished_at, created_at, updated_at, deleted_at, layout_json, missed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
             params![
                 row.id.as_str(),
                 row.project_id,
@@ -254,6 +269,7 @@ impl AutomationStore {
                 row.updated_at,
                 row.deleted_at,
                 serde_json::to_string(&row.layout)?,
+                wire_name(&row.missed),
             ],
         )?;
         Ok(row)
@@ -283,6 +299,21 @@ impl AutomationStore {
              ORDER BY created_at, id",
         )?;
         let rows = stmt.query_map(params![project_id], read_automation)?;
+        rows.map(|r| r?).collect()
+    }
+
+    /// Every live routine of every member.
+    pub fn list_member_scopes(&self) -> StoreResult<Vec<Automation>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare(
+            "SELECT * FROM automation
+             WHERE deleted_at IS NULL AND substr(project_id, 1, ?2) = ?1
+             ORDER BY created_at, id",
+        )?;
+        let rows = stmt.query_map(
+            params![MEMBER_PREFIX, MEMBER_PREFIX.len() as i64],
+            read_automation,
+        )?;
         rows.map(|r| r?).collect()
     }
 
@@ -325,6 +356,71 @@ impl AutomationStore {
                 next.id.as_str(),
                 to_i64(base_revision),
                 serde_json::to_string(&next.layout)?,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::RevisionConflict {
+                current: current.revision,
+            });
+        }
+        Ok(next)
+    }
+
+    /// [`AutomationStore::save`] and the approval of what it saved, in one
+    /// write: a person saving a routine is its approval, so no reader ever
+    /// sees the new revision waiting for one.
+    ///
+    /// `enabled` turns it on or off; `None` keeps what is stored when this
+    /// writes, as turning one off does not change its revision. One that no
+    /// person approved yet was never on, so `None` leaves it off. Refused
+    /// with `schedule_in_past` when it would be on with no slot ahead.
+    pub fn save_approved(
+        &self,
+        automation: &Automation,
+        base_revision: u64,
+        enabled: Option<bool>,
+        now_ms: i64,
+    ) -> StoreResult<Automation> {
+        let db = self.conn()?;
+        let current = get_live(&db, &automation.id)?
+            .ok_or_else(|| StoreError::NotFound(automation.id.to_string()))?;
+        if current.revision != base_revision {
+            return Err(StoreError::RevisionConflict {
+                current: current.revision,
+            });
+        }
+        let mut next = current.clone();
+        next.name = automation.name.clone();
+        next.revision = automation.revision;
+        next.approved_revision = Some(automation.revision);
+        next.enabled = enabled.unwrap_or_else(|| current.armed());
+        next.trigger = automation.trigger.clone();
+        next.graph = automation.graph.clone();
+        next.layout.retain_nodes(&next.graph);
+        next.missed = automation.missed;
+        next.schedule_error_count = 0;
+        next.updated_at = now_ms;
+        next.next_run_at = armed_next_run(&next, now_ms);
+        if next.enabled && next.next_run_at.is_none() {
+            return Err(StoreError::HasIssues(vec![Issue::schedule_in_past()]));
+        }
+        let changed = db.execute(
+            "UPDATE automation SET name = ?1, revision = ?2, approved_revision = ?2, enabled = ?3,
+                trigger_json = ?4, graph_json = ?5, layout_json = ?6, missed = ?7,
+                schedule_error_count = 0, next_run_at = ?8, updated_at = ?9
+             WHERE id = ?10 AND revision = ?11 AND deleted_at IS NULL",
+            params![
+                next.name,
+                to_i64(next.revision),
+                next.enabled,
+                serde_json::to_string(&next.trigger)?,
+                serde_json::to_string(&next.graph)?,
+                serde_json::to_string(&next.layout)?,
+                wire_name(&next.missed),
+                next.next_run_at,
+                now_ms,
+                next.id.as_str(),
+                to_i64(base_revision),
             ],
         )?;
         if changed == 0 {
@@ -588,6 +684,7 @@ fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Automation>> {
     let updated_at: i64 = row.get("updated_at")?;
     let deleted_at: Option<i64> = row.get("deleted_at")?;
     let layout: String = row.get("layout_json")?;
+    let missed: String = row.get("missed")?;
     Ok((|| {
         let last_run = match (last_run_id, last_run_status, last_run_finished_at) {
             (Some(run_id), Some(status), Some(finished_at)) => Some(LastRun {
@@ -608,6 +705,7 @@ fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Automation>> {
             graph: serde_json::from_str(&graph)?,
             layout: serde_json::from_str(&layout)?,
             isolation: from_wire(isolation)?,
+            missed: from_wire(missed)?,
             next_run_at,
             consecutive_errors,
             schedule_error_count,

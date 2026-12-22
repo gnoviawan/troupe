@@ -254,6 +254,28 @@ pub fn is_parked_name(id: &MemberId, name: &str) -> bool {
             })
 }
 
+/// When the member `id` was let go (epoch ms), as the let-go folder name
+/// `name` proves; `None` for a name that could be another member's. Stricter
+/// than [`is_parked_name`], which only refuses a hire: here the part right
+/// after `<id>-` is a real stamp and the attempt after it is not, so
+/// `ana-2-1766380000000` proves the let-go of `ana-2` and says nothing of
+/// `ana`.
+#[must_use]
+pub fn let_go_stamp(id: &MemberId, name: &str) -> Option<u64> {
+    /// The digits of an epoch ms from 2001 to 2286.
+    const STAMP_DIGITS: usize = 13;
+    if !is_parked_name(id, name) {
+        return None;
+    }
+    let mut parts = name.strip_prefix(id.as_str())?.strip_prefix('-')?.split('-');
+    let stamp = parts.next()?;
+    let attempt = parts.next().unwrap_or("");
+    if stamp.len() != STAMP_DIGITS || stamp.starts_with('0') || attempt.len() >= STAMP_DIGITS {
+        return None;
+    }
+    stamp.parse().ok()
+}
+
 /// Whether a let-go folder (or a record naming one) called `name` keeps
 /// `id` from being hired again. A name that is no let-go name for any id
 /// blocks every id it starts with, so a folder whose owner cannot be told

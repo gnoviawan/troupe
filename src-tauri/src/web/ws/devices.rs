@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web::auth::devices::{
-    approval_code_hash, approve_device, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device, list_devices, reject_device,
+    approval_code_hash, approve_device_by, emit_device_access_changed, ensure_can_approve, ensure_manager, forget_device_by, list_devices, reject_device,
     request_device_changes, restore_device, revoke_device, set_device_access_and_wake, set_device_can_approve,
     ManagementError, RejectOutcome,
 };
@@ -136,12 +136,14 @@ pub(super) async fn handle_devices_approve(id: String, payload: &Value, env: &Ha
         Ok(value) => value,
         Err(reply) => return *reply,
     };
+    let by = super::dispatch::approving_principal(env);
     let payload: DevicesApprovePayload = match parse_payload(&id, payload, "devices.approve") {
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
-    match approve_device(
+    match approve_device_by(
         &auth,
+        by.as_ref(),
         &payload.device_id,
         &payload.approval_code,
         wire_access(payload.access),
@@ -207,7 +209,8 @@ pub(super) async fn handle_devices_restore(id: String, payload: &Value, env: &Ha
 }
 
 /// `devices.forget`: delete a removed or rejected device's record. A removed
-/// device has no live sockets left to close.
+/// device has no live sockets left to close. One whose approving is off can
+/// only be deleted by a caller that may approve.
 pub(super) async fn handle_devices_forget(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
@@ -217,7 +220,8 @@ pub(super) async fn handle_devices_forget(id: String, payload: &Value, env: &Han
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
-    if let Err(error) = forget_device(&auth, &payload.device_id) {
+    let by = super::dispatch::approving_principal(env);
+    if let Err(error) = forget_device_by(&auth, by.as_ref(), &payload.device_id) {
         return refusal(id, error);
     }
     auth.emit_device_management_event(
@@ -252,7 +256,8 @@ pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: 
     };
     let self_change = principal.device_id() == payload.device_id;
     let except = self_change.then(|| env.connection_id.to_string());
-    match set_device_access_and_wake(&auth, &payload.device_id, wire_access(payload.access), except.as_deref()) {
+    let by = super::dispatch::approving_principal(env);
+    match set_device_access_and_wake(&auth, by.as_ref(), &payload.device_id, wire_access(payload.access), except.as_deref()) {
         Ok(device) => {
             emit_device_access_changed(&auth, &device);
             ok_with_payload(id, &device)
@@ -267,7 +272,7 @@ pub(super) async fn handle_devices_set_access(id: String, payload: &Value, env: 
 /// lists already refresh from the access-changed announcement, so the same
 /// secret-free event carries this change too.
 pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
-    let (auth, principal) = match authorized(&id, env) {
+    let (auth, _) = match authorized(&id, env) {
         Ok(value) => value,
         Err(reply) => return *reply,
     };
@@ -275,9 +280,10 @@ pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, e
         Ok(payload) => payload,
         Err(reply) => return *reply,
     };
+    // The host's own app may turn on any device, its own row included.
+    let by = super::dispatch::approving_principal(env);
     if payload.can_approve
-        && principal.signed_device().is_some()
-        && principal.device_id() == payload.device_id
+        && by.as_ref().is_some_and(|by| by.signed_device().is_some() && by.device_id() == payload.device_id)
     {
         return WsReply::err_with_code(
             id,
@@ -287,8 +293,8 @@ pub(super) async fn handle_device_set_can_approve(id: String, payload: &Value, e
     }
     // Nor may a device that cannot approve turn it on for another one, which
     // could then turn it back on here.
-    if payload.can_approve {
-        if let Err(error) = ensure_can_approve(&principal, &auth) {
+    if let Some(by) = by.as_ref().filter(|_| payload.can_approve) {
+        if let Err(error) = ensure_can_approve(by, &auth) {
             return refusal(id, error);
         }
     }
