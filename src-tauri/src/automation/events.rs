@@ -3,7 +3,7 @@
 //! items, and how items reach the member. An item is text from outside, so
 //! it is cut to size here and always labelled as data.
 
-use chrono::{DateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -485,8 +485,12 @@ pub(super) fn day_start(tz: Tz, now_ms: i64) -> i64 {
         .single()
         .and_then(|now| {
             let midnight = now.with_timezone(&tz).date_naive().and_time(NaiveTime::MIN);
-            midnight.and_local_timezone(tz).earliest()
+            // A clock change can skip midnight; the day then starts after the gap.
+            (0..24 * 4).find_map(|quarter| {
+                (midnight + Duration::minutes(15 * quarter))
+                    .and_local_timezone(tz)
+                    .earliest()
+            })
         })
-        // A day whose midnight a clock change skipped.
         .map_or(now_ms - 24 * 60 * 60 * 1000, |t| t.timestamp_millis())
 }

@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::events::{
-    arrived_text, batch, check, read_found, unwrap_text, ActiveHours, AppItems, EventTrigger,
-    Found, ITEMS_INVALID, MAX_ITEMS_PER_RUN, MAX_LISTED, TOO_MANY_ITEMS,
+    arrived_text, batch, check, day_start, read_found, unwrap_text, ActiveHours, AppItems,
+    EventTrigger, Found, ITEMS_INVALID, MAX_ITEMS_PER_RUN, MAX_LISTED, TOO_MANY_ITEMS,
 };
 use super::model::{Automation, IssueCode, RunId, Trigger};
 use super::routines::RoutineWhen;
@@ -57,10 +57,16 @@ fn an_event_reads_back_as_it_is_written_and_a_schedule_keeps_its_errors() {
     let hours = json!({ "from": "09:00", "to": "17:00", "timezone": "UTC" });
     let mut misspelled = wire.clone();
     misspelled["activeHours"] = hours.clone();
+    let mut argument = wire.clone();
+    argument["arguments"][0]["typo"] = json!(1);
     let mut inside = wire;
     inside["active_hours"] = hours;
     inside["active_hours"]["days"] = json!("weekdays");
-    for (wire, name) in [(misspelled, "activeHours"), (inside, "days")] {
+    for (wire, name) in [
+        (misspelled, "activeHours"),
+        (argument, "typo"),
+        (inside, "days"),
+    ] {
         let error = serde_json::from_value::<RoutineWhen>(wire).unwrap_err();
         assert!(error.to_string().contains(name), "{error}");
     }
@@ -131,6 +137,24 @@ fn active_hours_may_run_over_midnight() {
         .map(|hour| night.active_at(hour * HOUR))
         .collect();
     assert_eq!(active, [true, true, false, false, true]);
+}
+
+#[test]
+fn a_day_without_a_midnight_starts_after_the_gap() {
+    let ms = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .timestamp_millis()
+    };
+    let santiago = chrono_tz::America::Santiago;
+    assert_eq!(
+        day_start(santiago, ms("2024-09-08T12:00:00-03:00")),
+        ms("2024-09-08T01:00:00-03:00")
+    );
+    assert_eq!(
+        day_start(santiago, ms("2024-09-10T12:00:00-03:00")),
+        ms("2024-09-10T00:00:00-03:00")
+    );
 }
 
 #[test]

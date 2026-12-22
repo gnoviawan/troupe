@@ -217,11 +217,15 @@ impl Engine {
             return Ok(());
         }
         let busy = active.contains_key(id) || self.store.has_active_run(id)?;
+        let now = self.now_ms();
+        // The hours may have ended while the app answered.
+        let over = automation
+            .event()
+            .is_some_and(|source| !source.active_at(now));
         // Read again: another check may have been the first one meanwhile.
-        if busy && self.store.event_state(id)?.baselined_at.is_some() {
+        if (busy || over) && self.store.event_state(id)?.baselined_at.is_some() {
             return Ok(());
         }
-        let now = self.now_ms();
         let run = new_run(automation, RunTrigger::Event, scheduled_for, now);
         match self
             .store

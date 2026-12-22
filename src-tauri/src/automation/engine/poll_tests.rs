@@ -421,6 +421,28 @@ async fn outside_its_hours_a_routine_only_takes_its_first_look() {
     assert_eq!(host.fired(&routine), [["b"]]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn hours_that_end_while_the_app_answers_leave_the_items_new() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let host = host();
+    host.inbox(&["a"]);
+    let mut from_nine = source();
+    from_nine.active_hours = Some(ActiveHours {
+        from: "09:00".into(),
+        to: "17:00".into(),
+        timezone: "UTC".into(),
+    });
+    let routine = host.save(draft("Answer it.", from_nine));
+    host.check(0).await;
+    host.inbox(&["b", "a"]);
+    host.while_asked(12).await;
+    host.te.clock.set(T0 + DAY);
+    host.until(|| host.te.engine.tasks.is_empty()).await;
+    assert!(host.runs(&routine).is_empty());
+    host.check(DAY / EVERY + 12).await;
+    assert_eq!(host.fired(&routine), [["b"]]);
+}
+
 #[tokio::test]
 async fn missed_checks_follow_the_routines_choice() {
     for (missed, expected) in [(Missed::RunOnce, 1), (Missed::Skip, 0)] {

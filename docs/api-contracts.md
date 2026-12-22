@@ -1334,11 +1334,14 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
   per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes, runs
   that failed before they reached the chat included. What does not fit stays new for a
   later check while it is on the app's list. With `time` the oldest new items go first
-  and items without a readable time last, else the app's order counts. The tool's whole result may be 256 KiB; a larger one
+  and items without a readable time last, else the app's order counts. A list where
+  no item has a readable time fails with `app_items_invalid`: `time` is then wrong. The tool's whole result may be 256 KiB; a larger one
   fails the check with `app_check_failed` or `app_items_invalid`, so ask for short
   items or fewer of them.
 - **No check** happens while the member is paused, outside the active hours, while a
-  run of the routine is in progress, or over the hourly limit.
+  run of the routine is in progress, or over the hourly limit. Only a pause holds the
+  first look back, because that look starts nothing. A check whose active hours end
+  while the app answers starts no run, and what it found stays new.
 - **Failed checks:** the first one is a `failed` run whose `stopReason` is
   `app_not_connected` or `member_gone`, or one of `app_sign_in_needed`,
   `app_unavailable`, `app_tool_missing`, `app_tool_not_read_only`,
@@ -1357,7 +1360,7 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
   the app first, for at most 10 seconds. It saves nothing later than 15 seconds after
   the call, and the caller waits 20. The same proposal again, while the first waits for
   approval, answers the first.
-- An event `when` with a field that is not listed here is refused.
+- An event `when` with a field that is not listed here is refused, unless it is `null`.
 
 ### Devices that may not approve
 

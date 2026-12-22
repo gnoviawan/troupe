@@ -58,7 +58,14 @@ impl<'de> Deserialize<'de> for RoutineWhen {
 /// A field of `sent` that is not in `read`. A misspelled `active_hours` would
 /// otherwise have the app checked all day. Only what clients send is this
 /// strict: a stored routine with a field this host does not know still loads.
+/// A `null` says nothing, so it is let through.
 fn unread_field<'a>(sent: &'a Value, read: &Value) -> Option<&'a str> {
+    if let (Value::Array(sent), Value::Array(read)) = (sent, read) {
+        return sent
+            .iter()
+            .zip(read)
+            .find_map(|(sent, read)| unread_field(sent, read));
+    }
     sent.as_object()?
         .iter()
         .filter(|(_, field)| !field.is_null())
