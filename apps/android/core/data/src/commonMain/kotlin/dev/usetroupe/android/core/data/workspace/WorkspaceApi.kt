@@ -51,6 +51,9 @@ interface WorkspaceApi {
 
     suspend fun unstage(cwd: String, path: String): WorkspaceResult<Unit>
 
+    /** Reverts [path]'s working-tree change, or deletes it when untracked. Destructive. */
+    suspend fun discard(cwd: String, path: String): WorkspaceResult<Unit>
+
     suspend fun commit(cwd: String, summary: String, description: String): WorkspaceResult<Unit>
 
     suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext>
@@ -157,6 +160,9 @@ class HttpWorkspaceApi(
     override suspend fun stage(cwd: String, path: String) = unit("/git/stage", pathBody(cwd, path))
 
     override suspend fun unstage(cwd: String, path: String) = unit("/git/unstage", pathBody(cwd, path))
+
+    /** `POST /git/discard` (`web/git_api.rs` `discard`): ledgered as `git_discard` (`command_ledger/http.rs:94`). */
+    override suspend fun discard(cwd: String, path: String) = ledgered("/git/discard", pathBody(cwd, path))
 
     override suspend fun commit(cwd: String, summary: String, description: String) =
         ledgered("/git/commit", buildJsonObject { put("cwd", cwd); put("summary", summary); put("description", description) })

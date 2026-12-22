@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 
 /** A stable icon name per tool (`ToolIconName`, `tool-call-format.ts:15-30`). */
-enum class ToolIconName { Read, Create, Edit, Delete, Move, Search, Execute, Think, Fetch, Switch, Agent, Question, Chat, Mcp, Skill, Tool }
+enum class ToolIconName { Read, Create, Edit, Delete, Move, Search, Execute, Think, Fetch, Switch, Agent, Question, Chat, Mcp, Skill, Tool, Stopped }
 
 /** A tool name split into its MCP server (null for an agent's own tool) and tool. */
 data class ToolName(val server: String?, val tool: String, val loose: Boolean)
