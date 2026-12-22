@@ -587,6 +587,10 @@ fn rust_file(path: &str) -> String {
             .split_once('/')
             .map_or_else(|| "rustc".to_string(), |(_, tail)| format!("rustc/{tail}"));
     }
+    // A path already relative to the repo may hold a second root (`apps/rune/crates/`).
+    if APP_ROOTS.iter().any(|root| path.starts_with(root)) {
+        return path.to_string();
+    }
     for root in APP_ROOTS {
         if let Some(index) = path.find(&format!("/{root}")) {
             return path[index + 1..].to_string();

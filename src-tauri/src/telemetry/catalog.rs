@@ -222,7 +222,7 @@ const CHAT_STARTED: EventSpec = usage(
 );
 const CHAT_OPENED: EventSpec = usage(
     "chat_opened",
-    "Each time you open a chat, with how long it took to show in steps of 50 ms",
+    "Each time you open a chat from a list, the rail, a link or a notification, with how long it took to show in steps of 50 ms",
     false,
     &[
         ("latency_ms", PropType::Integer),
