@@ -138,7 +138,11 @@ describe('telemetry facade', () => {
     await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
     const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
     expect(url.replace(/^https?:\/\/[^/]+/, '')).toBe('/api/telemetry/chats-opened')
-    expect(JSON.parse(String(init.body))).toEqual({ client: 'react-web', latencies_ms: [120] })
+    expect(JSON.parse(String(init.body))).toEqual({
+      client: 'react-web',
+      latencies_ms: [120],
+      page_age_ms: expect.any(Number)
+    })
   })
 
   it('returns the same results through the Tauri commands and /api/telemetry', async () => {
