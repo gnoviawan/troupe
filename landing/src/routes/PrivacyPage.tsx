@@ -201,10 +201,10 @@ export function PrivacyPage() {
             <li>
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
-              misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
-              mulai dan chat terbuka, dan hari Anda memakainya. Untuk setiap hari, jumlah
-              giliran dan token yang dipakai setiap agen dan model. Peristiwa
-              ini membawa ID instalasi acak yang dibuat Troupe di komputer
+              misalnya memulai chat dan agen yang Anda pilih, waktu yang
+              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, dan hari
+              Anda memakainya. Untuk setiap hari, jumlah giliran dan token
+              yang dipakai setiap agen dan model. Peristiwa ini membawa ID instalasi acak yang dibuat Troupe di komputer
               Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
               peristiwa menghubungkan ID instalasi dengan hash berkunci dari
               akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat
