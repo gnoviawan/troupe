@@ -74,6 +74,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           HOG_DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          HOG_NO_TELEMETRY: '1'
           HOG_HOST: https://eu.posthog.com
           HOG_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
           HOG_PERSONAL_API_KEY: ${{ !inputs.dry_run && secrets.POSTHOG_CLI_TOKEN || '' }}
