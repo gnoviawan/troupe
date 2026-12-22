@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo 774.
+Progress on rows that aren't skipped: no property 3, partial 65, tested 22, todo 773.
 
 ## Rows
 
@@ -456,7 +456,7 @@ Progress on rows that aren't skipped: no property 3, partial 64, tested 22, todo
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
 | `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | todo |  |  | fix(git): run git inside WSL for projects on WSL paths (#1341) |
 | `dfbb7a982` | 2026-10-17 | #1346 | chat | needs Rune check | todo |  |  | fix(chat): keep repeated messages on scroll-back and size splice bands from the source (#1346) |
-| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | todo |  |  | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
+| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | partial | The reopened chat's last-turn error comes from the newest turn boundary only: a prompt_complete with stopReason error, timeout or crashed reports it with the error object's string message, integer code and string providerCode, and a later user_prompt or agent_switch clears it, over random logs mixing other record types and wrongly typed fields (tested in a harness of the production code and in CI). Recording the error in the terminator (events.rs, turn.rs) and the renderer side: not covered | `the_newest_turn_boundary_decides_the_error_banner`, `a_later_prompt_or_switch_clears_a_failure` in `src-tauri/src/acp/session_payload/last_turn_error_props_tests.rs` | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
