@@ -250,6 +250,7 @@ fun TroupeApp(
                     is ChatNav.ShareMedia -> launch {
                         if (!shareMedia(context, nav.item)) Toast.makeText(context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
                     }
+                    ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
                 }
             }
         }
@@ -653,12 +654,7 @@ private fun ChatPane(chat: ChatViewModel) {
                     onEvent = chat::onTranscript,
                     modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = {
-                        Column(Modifier.fillMaxWidth()) {
-                            strip()
-                            ChatComposer(composer, chat::onComposer)
-                        }
-                    },
+                    composer = { ChatComposer(composer, chat::onComposer, dock = strip) },
                 )
                 }
             }
@@ -700,7 +696,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                         agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                         composer = {
                             Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                                strip()
+                                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) { strip() }
                                 if (s.running) {
                                     SubagentReadOnlyBar(s.agentName, canStop = s.canStop, stopping = s.stopping, onStop = { confirmStop = true })
                                 }

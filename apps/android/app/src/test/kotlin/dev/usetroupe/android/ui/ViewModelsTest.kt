@@ -74,6 +74,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import dev.usetroupe.android.fakes.FakeWorkspaceApi
+import dev.usetroupe.android.feature.chat.work.ChangesSource
+import dev.usetroupe.android.feature.chat.work.SegmentCount
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
@@ -707,7 +710,8 @@ class ViewModelsTest {
                 }
             },
         )
-        return FakeWorkspace().apply {
+        // No repository: the Changes list falls back to the files this chat's calls changed.
+        return FakeWorkspace(files = FakeWorkspaceApi(isRepo = false)).apply {
             live(WorkFixtures.CHAT)
             transcript(WorkFixtures.CHAT, running)
         }
@@ -722,7 +726,7 @@ class ViewModelsTest {
         runCurrent()
         val work = vm.work.value
         assertEquals(4, work.plan.size)
-        assertEquals(1, work.strip.subagents)
+        assertEquals(SegmentCount(1, running = true), work.strip.subagents)
         val row = work.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)
         assertTrue(row.canStop)
@@ -791,7 +795,7 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
-        assertEquals(1, vm.work.value.strip.backgroundRunning)
+        assertEquals(SegmentCount(1, running = true), vm.work.value.strip.background)
 
         // A newer live event from the same agent replaces the snapshot; an older one does not.
         val live = HeldBackgroundCommands(agent, 4, listOf(command("dev", BackgroundCommandState.Ended)))
@@ -810,11 +814,59 @@ class ViewModelsTest {
         assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
     }
 
+    // ---- Changes from git (C3) ---------------------------------------------------------------
+
+    private fun gitChat(): Pair<FakeWorkspace, FakeWorkspaceApi> {
+        val settings = WorkFixtures.SETTINGS.removePrefix(WorkFixtures.CWD + "/")
+        val api = FakeWorkspaceApi(files = mapOf(settings to "old", "README.md" to "# Alpha"))
+        api.disk[settings] = "new\nlines"
+        // Someone else's edit in the same checkout: git lists it, this chat never touched it.
+        api.disk["README.md"] = "# Beta"
+        val ws = FakeWorkspace(files = api).apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
+        return ws to api
+    }
+
+    @Test
+    fun theChangesListIsGitsUncommittedFilesThatThisChatTouched() = runTest(main.dispatcher) {
+        val (ws, _) = gitChat()
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        advanceTimeBy(ChatGitSource.REFRESH_DEBOUNCE_MS + 1)
+        runCurrent()
+        val changes = vm.work.value.changes
+        assertEquals(ChangesSource.Git, changes.source)
+        assertEquals(listOf(WorkFixtures.SETTINGS), changes.files.map { it.path })
+        assertEquals("the line counts are git's, not the summed history", 2 to 1, changes.added to changes.removed)
+        assertTrue(changes.canDiscard)
+    }
+
+    @Test
+    fun discardAllRevertsEachListedFileInTheRepositoryRoot() = runTest(main.dispatcher) {
+        val (ws, api) = gitChat()
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
+        backgroundScope.launch { vm.work.collect {} }
+        vm.show(WorkFixtures.CHAT)
+        runCurrent()
+        advanceTimeBy(ChatGitSource.REFRESH_DEBOUNCE_MS + 1)
+        runCurrent()
+
+        vm.onWork(WorkEvent.DiscardAll, subagentId = WorkFixtures.DISPATCH)
+        runCurrent()
+        assertTrue("a subagent's screen never discards", api.discarded.isEmpty())
+
+        vm.onWork(WorkEvent.DiscardAll)
+        runCurrent()
+        assertEquals(listOf(WorkFixtures.CWD to WorkFixtures.SETTINGS.removePrefix(WorkFixtures.CWD + "/")), api.discarded)
+        assertFalse(vm.work.value.changes.discarding)
+    }
+
     // ---- taps that used to do nothing (U01) --------------------------------------------------
 
     @Test
     fun aChangedFileRowOpensItsDiff() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace().apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
+        val ws = FakeWorkspace(files = FakeWorkspaceApi(isRepo = false)).apply { live(WorkFixtures.CHAT); transcript(WorkFixtures.CHAT, WorkFixtures.transcript()) }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher)
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }

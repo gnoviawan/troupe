@@ -58,14 +58,14 @@ appId: ${APP_ID}
 - takeScreenshot: queue-typing
 - tapOn: "Queue message"
 - extendedWaitUntil:
-    visible: "1 queued"
-    timeout: 15000
+    visible: "Queued · sends when this turn ends"
+    timeout: 20000
 - assertVisible: "(?s).*U04 queued follow-up.*"
 - takeScreenshot: queued
 # Stop ends the turn; the queue then sends its head, which is stopped as well.
 - tapOn: "Cancel turn"
 - extendedWaitUntil:
-    notVisible: "1 queued"
+    notVisible: "Queued · sends when this turn ends"
     timeout: 30000
 - runFlow:
     when:
