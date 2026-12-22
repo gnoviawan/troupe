@@ -44,7 +44,7 @@ rows=$(awk -F'\t' -v OFS='\t' 'NR > 1 { for (i = 1; i <= 4; i++) if ($i == "") $
 if [ -n "$only" ]; then
   IFS=, read -ra wanted <<<"$only"
   for s in "${wanted[@]}"; do
-    cut -f1 <<<"$rows" | grep -qxF "$s" || die "unknown state '$s' (see $states_tsv)"
+    grep -qxF "$s" < <(cut -f1 <<<"$rows") || die "unknown state '$s' (see $states_tsv)"
   done
   rows=$(awk -F'\t' -v list="$only" 'BEGIN { n = split(list, w, ","); for (i = 1; i <= n; i++) keep[w[i]] = 1 } $1 in keep' <<<"$rows")
 fi
