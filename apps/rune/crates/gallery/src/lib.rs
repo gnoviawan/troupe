@@ -89,7 +89,7 @@ pub struct State {
     /// The bundled agent logos; without a window there are only their letter tiles.
     pub icons: ui::agent_icon::AgentIcons,
     /// The revision of the logos on screen.
-    drawn_icons: u64,
+    pub drawn_icons: u64,
     /// Kitchen sink: the agents tray's chat.
     pub agents: sink::agents::Demo,
     /// Kitchen sink: the cards that wait on the user.
