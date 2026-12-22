@@ -413,7 +413,11 @@ pub fn parent_id(tool: &model::acp::types::Object) -> Option<&str> {
 /// The subagent that started `tool`, while the chat still holds its dispatch.
 #[must_use]
 pub fn parent_of<'a>(tools: &'a [model::acp::types::Object], tool: &model::acp::types::Object) -> Option<&'a model::acp::types::Object> {
-    let id = parent_id(tool)?;
+    held(tools, parent_id(tool)?)
+}
+
+/// The subagent dispatch `id`, while the chat still holds it.
+pub(super) fn held<'a>(tools: &'a [model::acp::types::Object], id: &str) -> Option<&'a model::acp::types::Object> {
     tools.iter().find(|t| t.get("toolCallId").and_then(Value::as_str) == Some(id) && record(t).is_some())
 }
 

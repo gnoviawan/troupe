@@ -200,3 +200,52 @@ fn a_long_branch_gives_way_to_the_diff_stat_in_a_narrow_pane() {
     let stat = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("12 files changed, +40 -2")).expect("the stat").rect;
     assert!(stat[0] + stat[2] <= row[0] + row[2] - 10.0 + 0.5, "inside the row's padding: {stat:?} {row:?}");
 }
+
+fn element(rt: &Runtime<S>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"))
+}
+
+/// The chat holds the runs `r1` and `r3` of the wake's three.
+fn wake_chat_holding_runs() -> Runtime<S> {
+    let mut rt = wake_chat();
+    rt.update_if(|s, _| {
+        let run = |id: &str| serde_json::from_value(json!({ "toolCallId": format!("termul-subagent:{id}"), "status": "completed", "seq": 1.0, "timestamp": 1.0, "subagent": { "id": id, "title": id, "activity": "idle" } })).unwrap();
+        s.acp.tool_calls.insert("c1".into(), vec![run("r1"), run("r3")]);
+        s.acp.pending_questions.insert("q-1".into(), serde_json::from_value(json!({ "questionId": "q-1", "sessionId": "c1", "question": "Which name?", "options": ["Alpha", "Beta"] })).unwrap());
+        true
+    });
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn a_row_the_chat_holds_the_run_of_is_a_button_that_opens_it() {
+    let mut rt = wake_chat_holding_runs();
+    let row = element(&rt, "subagent-update-wake-0-open");
+    assert_eq!((Some(row.role), row.label.as_deref()), (Some("button"), Some("Write the tests, Done")));
+    assert!(row.rect[3] >= 44.0, "a full touch target: {:?}", row.rect);
+    assert!(!present(&rt, "subagent-update-wake-1-open"), "r2 is not held: no button");
+    press(&mut rt, "subagent-update-wake-1");
+    assert_eq!(rt.state.reader.subagent_panel("c1"), None, "and a press on it does nothing");
+    rt.update_if(|_, tx| {
+        tx.focus("subagent-update-wake-0-open", true);
+        true
+    });
+    rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert_eq!(rt.state.reader.subagent_panel("c1"), Some("termul-subagent:r1"), "Enter opens it");
+    assert_eq!(rt.state.reader.subagent_siblings("c1"), ["termul-subagent:r1", "termul-subagent:r3"], "Next walks the event's runs");
+    assert_eq!(rt.state.reader.subagent_opener("c1"), Some("subagent-update-wake-0-open"));
+}
+
+#[test]
+fn an_answer_is_no_part_of_the_rows_button() {
+    let mut rt = wake_chat_holding_runs();
+    let (row, answer) = (element(&rt, "subagent-update-wake-2-open").rect, element(&rt, "subagent-update-wake-2-answer-Alpha").rect);
+    assert!(answer[1] >= row[1] + row[3], "under the button: {answer:?} {row:?}");
+    press(&mut rt, "subagent-update-wake-2-answer-Alpha");
+    assert!(rt.state.stepped.iter().any(|e| e.contains("AnswerQuestion")), "{:?}", rt.state.stepped);
+    assert_eq!(rt.state.reader.subagent_panel("c1"), None, "answering opens nothing");
+    press(&mut rt, "subagent-update-prompt-toggle-wake");
+    assert!(texts(&rt).iter().any(|t| t == PROMPT), "Show prompt still works");
+}

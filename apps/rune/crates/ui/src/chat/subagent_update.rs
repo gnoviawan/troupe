@@ -8,12 +8,14 @@
 
 use model::acp;
 use model::acp::subagent_update::{SettledState, SubagentUpdate, UpdateItem, UpdateKind};
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::agents_tray_parts::ring;
-use super::{Lenses, Reader};
+use super::agents_tray_parts::{ROW_PRESS, ring};
+use super::subagents::held;
+use super::tool_results::subagent_dispatch_id;
+use super::{Ctx, Reader};
 use crate::type_::{MONO_XS_RELAXED, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use crate::{Button, ButtonSize, ButtonVariant};
 
@@ -105,7 +107,10 @@ fn badge(glyph: &'static rune::Icon, count: usize, word: &str, ink: Color) -> Op
     })
 }
 
-fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateItem, lenses: Lenses<S>) -> El {
+/// One update. It opens its subagent's detail while the chat holds that run (`runs`, the event's
+/// runs the detail steps through); else it is plain text. The answers sit under the button.
+fn row_view<S: 'static>(ctx: &Ctx<S>, state: &S, key: &str, item: &UpdateItem, runs: &[String]) -> El {
+    let (t, lenses) = (ctx.t, ctx.lenses);
     let c = &t.colors;
     let (word, glyph, tone) = status(t, &item.kind);
     let agent = item.agent_id.as_deref().unwrap_or("");
@@ -153,6 +158,7 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
             _ => p.color(c.foreground),
         });
     }
+    let mut answers = None;
     if let UpdateKind::Question { question_id, options, .. } = &item.kind {
         let pending = (lenses.acp)(state).pending_questions.contains_key(question_id);
         if pending {
@@ -171,27 +177,42 @@ fn row_view<S: 'static>(t: &'static Tokens, state: &S, key: &str, item: &UpdateI
                         }),
                 );
             }
-            lines = lines.child(buttons);
+            answers = Some(buttons.pl(50.0).pr(10.0).pb(8.0));
         } else {
             lines = lines.child(text("Answered").font(TEXT_XS).color(c.muted_foreground));
         }
     }
-    row()
-        .key(key.to_owned())
-        .role("listitem")
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .px(10.0)
-        .py(8.0)
-        .radius(8.0)
-        .hover(c.foreground.alpha(0.03))
-        .child(avatar)
-        .child(lines)
+    let bottom = if answers.is_some() { 4.0 } else { 8.0 };
+    let mut update = row().w_full().gap(12.0).items_start().px(10.0).pt(8.0).pb(bottom).radius(8.0).child(avatar).child(lines);
+    let outer = col().key(key.to_owned()).role("listitem").w_full().radius(8.0);
+    let dispatch = subagent_dispatch_id(&item.run_id);
+    if !runs.contains(&dispatch) {
+        return outer.child(update).children(answers);
+    }
+    let opener = format!("{key}-open");
+    update = update
+        .key(opener.clone())
+        .role("button")
+        .label(format!("{}, {word}", item.title))
+        .focusable(true)
+        .press(c.foreground.alpha(ROW_PRESS));
+    if let Some(words) = body(&item.kind) {
+        update = update.append_control_description(words.to_owned());
+    }
+    let (session, runs, phone) = (ctx.session.clone(), runs.to_vec(), ctx.phone);
+    let update = update.on_press(move |s: &mut S, tx: &mut Tx| {
+        (lenses.reader_mut)(s).open_subagent_from(&session, &dispatch, &runs, &opener);
+        // The desktop detail replaces the chat, so focus goes in with it; a sheet takes its own.
+        if !phone {
+            tx.focus_when_shown(format!("subagent-back-{session}"), tx.focus_visible());
+        }
+    });
+    outer.hover(c.row_hover).child(update).children(answers)
 }
 
 /// The event for the wake prompt `message_id` with its parsed `update` and prompt text.
-pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str, update: &SubagentUpdate, prompt: &str, lenses: Lenses<S>) -> El {
+pub(super) fn event<S: 'static>(ctx: &Ctx<S>, state: &S, message_id: &str, update: &SubagentUpdate, prompt: &str) -> El {
+    let (t, lenses) = (ctx.t, ctx.lenses);
     let c = &t.colors;
     let acp_state = (lenses.acp)(state);
     let pending = update
@@ -248,8 +269,14 @@ pub(super) fn event<S: 'static>(t: &'static Tokens, state: &S, message_id: &str,
     let mut frame = col().key(format!("subagent-update-{message_id}")).w_full().py(8.0).child(trigger);
     if open {
         let mut list = col().role("list").w_full().gap(4.0).py(8.0);
+        let mut runs: Vec<String> = Vec::new();
+        for id in update.items.iter().map(|item| subagent_dispatch_id(&item.run_id)) {
+            if !runs.contains(&id) && held(ctx.tools(state), &id).is_some() {
+                runs.push(id);
+            }
+        }
         for (n, item) in update.items.iter().enumerate() {
-            list = list.child(row_view(t, state, &format!("subagent-update-{message_id}-{n}"), item, lenses));
+            list = list.child(row_view(ctx, state, &format!("subagent-update-{message_id}-{n}"), item, &runs));
         }
         let shown = reader.is_update_prompt_shown(message_id);
         let toggled = message_id.to_owned();

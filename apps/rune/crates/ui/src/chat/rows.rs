@@ -24,7 +24,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::User(i) => messages.get(*i).map(|m| {
             // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
             if let Some(update) = model::acp::subagent_update::parse(&m.blocks) {
-                return super::subagent_update::event(ctx.t, s, &m.id, &update, &message_text(m), ctx.lenses);
+                return super::subagent_update::event(ctx, s, &m.id, &update, &message_text(m));
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
