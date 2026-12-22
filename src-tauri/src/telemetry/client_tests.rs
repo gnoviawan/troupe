@@ -232,6 +232,23 @@ fn chat_open_times_name_the_app_that_measured_them() {
 }
 
 #[test]
+fn chat_open_times_of_a_page_that_this_run_served_name_the_host() {
+    super::mark_process_start();
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    let page = json!({ "client": "react-web", "latencies_ms": [100.0], "page_age_ms": 0.0 });
+    telemetry.record_chats_opened(&report(page).unwrap());
+
+    assert_eq!(
+        queued_properties(&telemetry),
+        [json!({
+            "client": "react-web", "latency_ms": 100,
+            "version": env!("CARGO_PKG_VERSION"), "surface": "server",
+        })]
+    );
+}
+
+#[test]
 fn a_rune_desktop_crash_names_the_version_from_its_crash_file_or_none() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = granted_for(dir.path(), Duration::hours(1));
