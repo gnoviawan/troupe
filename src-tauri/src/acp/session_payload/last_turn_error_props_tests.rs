@@ -4,8 +4,8 @@
 //!
 //! A session log is generated as records of turn-boundary types (`user_prompt`,
 //! `prompt_complete`, `agent_switch`) mixed with others, the terminators carrying stop reasons
-//! and `error` fields of right and wrong JSON types. The oracle is the documented rule: the
-//! newest boundary decides; only a `prompt_complete` whose `stopReason` is `error`, `timeout`
+//! and `error` fields of right and wrong JSON types (`null` and the `i64` extremes included).
+//! The oracle is the documented rule: the newest boundary decides; only a `prompt_complete` whose `stopReason` is `error`, `timeout`
 //! or `crashed` reports a failure, with the `error` object's string `message`, integer `code`
 //! and string `providerCode` when present.
 
@@ -46,13 +46,23 @@ fn error() -> impl Strategy<Value = Option<Value>> {
     let object = (
         field(
             vec![json!("model overloaded"), json!("")],
-            vec![json!(5), json!(["x"])],
+            vec![json!(5), json!(["x"]), Value::Null],
         ),
         field(
-            vec![json!(-32603), json!(429), json!(0)],
-            vec![json!("429"), json!(3.5), json!(u64::MAX)],
+            vec![
+                json!(-32603),
+                json!(429),
+                json!(0),
+                json!(i64::MAX),
+                json!(i64::MIN),
+                json!(1_i64 << 40),
+            ],
+            vec![json!("429"), json!(3.5), json!(u64::MAX), Value::Null],
         ),
-        field(vec![json!("rate_limit_error")], vec![json!(true)]),
+        field(
+            vec![json!("rate_limit_error")],
+            vec![json!(true), Value::Null],
+        ),
     )
         .prop_map(|(message, code, provider)| {
             let mut map = Map::new();
