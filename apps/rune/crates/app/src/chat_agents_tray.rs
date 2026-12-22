@@ -156,4 +156,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "chat_agents_tray_tests.rs"]
-mod tests;
+pub(crate) mod tests;

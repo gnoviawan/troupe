@@ -5,7 +5,7 @@ use rune::{El, Tx, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon};
+use super::view::{Hooks, Place, Spec, TOOLS_CLOSE, TOOLS_HOVER, tool_icon, waits};
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
@@ -16,7 +16,7 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
     let key = format!("{}-send", spec.key);
     if spec.busy && !can_send {
         let cancel = hooks.cancel.clone();
-        return Button::icon_only(&i::SQUARE, "Cancel turn", ButtonSize::IconSm)
+        return Button::icon_only(&super::glyphs::STOP, "Cancel turn", ButtonSize::IconSm)
             .variant(ButtonVariant::Composer)
             .side(size)
             .glyph(12.0)
@@ -29,6 +29,7 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
     Button::icon_only(&i::ARROW_UP, label, ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
         .disabled(!can_send)
+        .loading(waits(spec))
         .side(size)
         .glyph(if phone { 20.0 } else { 18.0 })
         .build(t)
@@ -37,15 +38,19 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
 }
 
 /// What the button beside it does while a turn runs: Esc stops the turn (a phone has no Esc key),
-/// and a draft waits for the turn to end.
+/// and a draft waits for the turn to end. While a stopped chat reopens, that Send still takes a
+/// draft, and that a queued prompt goes once it is back.
 pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
     let words = match (spec.busy, can_send) {
+        (false, true) if spec.resuming => "Resuming…",
+        (false, false) if spec.resuming && !spec.queue.is_empty() => "Sends when the chat is ready",
         (true, true) => "Sends after this turn",
         (true, false) if spec.place != Place::Phone => "esc to stop",
         _ => return None,
     };
     let font = if spec.place == Place::Phone { TEXT_TOUCH } else { TEXT_XS };
-    Some(text(words).key(format!("{}-send-hint", spec.key)).font(font).color(t.colors.muted_foreground).single_line())
+    let hint = text(words).key(format!("{}-send-hint", spec.key)).font(font).color(t.colors.muted_foreground).single_line().truncate().shrink().min_w(0.0);
+    Some(if spec.resuming && !spec.busy { hint.role("status").label(words) } else { hint })
 }
 
 pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {

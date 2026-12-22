@@ -3,13 +3,16 @@
 
 use std::rc::Rc;
 
-use rune::{El, KeyEvent, PillStyle, Tx, row, text, text_input};
+use rune::{El, KeyEvent, PillStyle, Transition, Tx, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::Pill;
 use super::field::pill_of;
-use super::view::{Hooks, OnKey, Place, Spec, tool_icon};
+use super::view::{Hooks, OnKey, Place, Spec, tool_icon, waits};
+use crate::Spinner;
+use crate::base::diff_stat_counts::tabular;
+use crate::motion::{quick, reduced_motion, tween};
 use crate::overlay::FieldMenu as _;
 use crate::paint::pad;
 use crate::type_::{TEXT_BASE, TEXT_TOUCH_MEDIUM, TEXT_XS, sans};
@@ -65,7 +68,7 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S
     let input = text_input(spec.edit, field_font(spec))
         .key(format!("{}-field", spec.key))
         .label("Message")
-        .placeholder(spec.placeholder.clone(), if spec.disabled { c.disabled_foreground } else { c.muted_foreground })
+        .placeholder(spec.placeholder.clone(), if drawn_apart(spec) { c.muted_foreground.alpha(0.0) } else { placeholder_ink(t, spec) })
         .color(c.foreground)
         .w_full()
         .pill_style(move |id| pill_look(t, id))
@@ -116,9 +119,61 @@ pub fn phone_newline(k: &KeyEvent) -> bool {
 /// `ComposerHistoryHint`: "History 2/6" over the field while a recalled prompt shows, a 12/16
 /// muted caption.
 pub(super) fn history_hint(t: &Tokens, key: &str, (index, total): (usize, usize)) -> El {
-    pad(row().key(format!("{key}-history")).w_full(), [10.0, 18.0, 0.0, 18.0])
+    let ink = t.colors.muted_foreground;
+    pad(row().key(format!("{key}-history")).w_full(), [10.0, 16.0, 0.0, 16.0])
+        .gap(6.0)
+        .items_center()
         .live_region(rune::LiveRegion::Polite)
-        .child(text(format!("History {index}/{total}")).font(TEXT_XS).color(t.colors.muted_foreground))
+        .child(icon(&i::HISTORY, 12.0).color(ink).a11y_hidden())
+        .child(text(format!("History {index}/{total}")).font(tabular(TEXT_XS)).color(ink))
+}
+
+fn placeholder_ink(t: &Tokens, spec: &Spec) -> rune::Color {
+    if spec.disabled { t.colors.disabled_foreground } else { t.colors.muted_foreground }
+}
+
+/// A chat's empty field draws its placeholder as an element of its own, so it can give way to
+/// "Resuming chat…" and come back; the field keeps the words for assistive tech.
+fn drawn_apart(spec: &Spec) -> bool {
+    spec.chat && spec.edit.text.is_empty() && !spec.placeholder.is_empty()
+}
+
+/// The placeholder over the empty field, blurred away while "Resuming chat…" has its place.
+pub(super) fn placeholder_line(t: &Tokens, spec: &Spec) -> Option<El> {
+    let away = waits(spec);
+    drawn_apart(spec).then(|| {
+        overlay_line(spec, "placeholder")
+            .a11y_hidden()
+            .opacity(if away { 0.0 } else { 1.0 })
+            .opacity_motion(quick(t))
+            .blur(if away && !reduced_motion() { SWAP_BLUR } else { 0.0 })
+            .blur_motion(quick(t))
+            // Typing replaces the placeholder at once.
+            .transition(Transition::none())
+            .child(text(spec.placeholder.clone()).font(field_font(spec)).color(placeholder_ink(t, spec)).single_line().truncate().shrink().min_w(0.0))
+    })
+}
+
+/// "Resuming chat…" in the placeholder's place while a stopped chat reopens.
+pub(super) fn resuming_line(t: &Tokens, spec: &Spec) -> El {
+    let ink = t.colors.muted_foreground;
+    let blur = if reduced_motion() { 0.0 } else { SWAP_BLUR };
+    overlay_line(spec, "resuming")
+        .gap(8.0)
+        .role("status")
+        .label("Resuming chat…")
+        .transition(Transition::asymmetric(Transition::blur(blur), Transition::none()))
+        .transition_motion(quick(t), tween(0.0, t.easings.ease_out))
+        .child(Spinner::new().size(12.0).decorative().build(ink, false))
+        .child(text("Resuming chat…").font(field_font(spec)).color(ink).single_line().truncate().shrink().min_w(0.0))
+}
+
+/// The blur of the placeholder's swap.
+const SWAP_BLUR: f32 = 2.0;
+
+/// A line drawn over the empty field, where its first line is.
+fn overlay_line(spec: &Spec, name: &str) -> El {
+    row().key(format!("{}-{name}", spec.key)).absolute(0.0, 0.0).w_full().h(field_font(spec).line_px().max(24.0)).items_center()
 }
 
 /// `ComposerSuggestionHint`: the agent's predicted next prompt over the empty field's first
