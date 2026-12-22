@@ -1,13 +1,14 @@
 //! The agents tray with nested subagents, on the desktop above the composer and in the phone's
 //! sheet: a run another subagent started sits under it with a guide line, down to the host's limit
-//! of four levels, and each parent counts the runs it started.
+//! of four levels, and each parent counts the runs it started. Beside them, the sub-agent updates
+//! in a chat: a row opens the run the chat still holds, and one it dropped is plain text.
 
 use std::rc::Rc;
 
 use model::acp;
 use rune::{El, Tx, col, row};
 use serde_json::{Value, json};
-use ui::agent_icon::{AgentIconInput, fallback_view_or_bot};
+use ui::agent_icon::AgentIconInput;
 use ui::chat::agents_tray::tray;
 use ui::chat::{Lenses, Reader, agents_tray_sheet as sheet, agents_tray_view as view};
 
@@ -15,6 +16,7 @@ use super::cell;
 use crate::{Ctx, State};
 
 const CHAT: &str = "chat";
+const UPDATES: &str = "updates";
 const NOW: f64 = 1_800_000_000_000.0;
 
 /// The demo's chat and what its tray has open.
@@ -62,6 +64,26 @@ impl Default for Demo {
         let session = json!({ "id": CHAT, "agentId": "claude-acp", "cwd": "/w", "status": "active", "activeTurn": true });
         acp.sessions.extend(serde_json::from_value(session).ok().map(|s| (CHAT.to_owned(), s)));
         acp.tool_calls.insert(CHAT.to_owned(), runs.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect());
+        let settled = |id: &str, title: &str, agent: &str, state: &str, extra: Value| {
+            let mut item = json!({ "kind": "settled", "runId": id, "title": title, "agentName": agent, "agentId": agent, "state": state });
+            for (k, v) in extra.as_object().into_iter().flatten() {
+                item[k] = v.clone();
+            }
+            item
+        };
+        let items = [
+            settled("port", "Port composer fold to Rune", "codex-acp", "completed", json!({ "branch": "troupe/port-composer-fold", "diffStat": "4 files changed, +212 -48", "excerpt": "The one-line fold works in composer/view.rs." })),
+            settled("copy", "Review composer copy", "gemini", "failed", json!({ "error": "Authentication required: sign in to Gemini CLI, then try again." })),
+            json!({ "kind": "question", "runId": "matrix", "title": "Run the parity matrix", "agentName": "claude-acp", "agentId": "claude-acp", "questionId": "q", "question": "Two snapshots differ by 1 px. Update them?", "options": ["Update", "Fix the layout"] }),
+        ];
+        let wake = json!({ "id": "wake", "role": "user", "streaming": false, "timestamp": 1.0, "seq": 1.0,
+            "blocks": [{ "type": "text", "text": "[Troupe] 3 sub-agents reported back.", "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": items } } }] });
+        acp.messages.insert(UPDATES.to_owned(), serde_json::from_value(wake).into_iter().collect());
+        let question = json!({ "questionId": "q", "agentId": "claude-acp", "sessionId": UPDATES, "question": "Update them?", "options": ["Update", "Fix the layout"] });
+        acp.pending_questions.extend(serde_json::from_value(question).ok().map(|q| ("q".to_owned(), q)));
+        // `copy` is the run this chat dropped.
+        let held = [run("port", "Port composer fold to Rune", None, "codex-acp", 372.0, done(31, 102_400)), run("matrix", "Run the parity matrix", None, "claude-acp", 115.0, Value::Null)];
+        acp.tool_calls.insert(UPDATES.to_owned(), held.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect());
         Demo { acp, reader: Reader::default(), open: true }
     }
 }
@@ -76,7 +98,10 @@ fn lenses() -> Lenses<State> {
         },
         stop_subagent: |s: &mut State, _, id| s.agents.reader.set_stopping(&id, true),
         open_file: |_, _, _, _| {},
-        agent_glyph: |_, t, agent_id, _, name, size| fallback_view_or_bot(t, AgentIconInput { agent_id: Some(agent_id), name, ..AgentIconInput::default() }, size),
+        agent_glyph: |s: &State, t, agent_id, _, name, size| {
+            let input = AgentIconInput { agent_id: Some(agent_id), name, ..AgentIconInput::default() };
+            s.icons.view_or_bot(t, input, size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
+        },
         session_glyph: |_, t, _, size| ui::agent_icon::bot(t, size),
         edit_message: |_, _, _, _| {},
         can_retry: |_, _| false,
@@ -118,5 +143,13 @@ pub fn section(c: &Ctx) -> El {
     let spec = sheet::Spec { session: CHAT, tray: &tray, now_ms: NOW, still: c.still };
     let actions = sheet::Actions { row: Rc::new(|_: &mut State, _: &mut Tx| {}), command: Rc::new(|_: &mut State, _: &mut Tx, _| {}), ask: Rc::new(|_: &mut State, _| {}) };
     let phone = col().w(390.0).padding(16.0).radius(14.0).fill(t.colors.popover).child(sheet::body(t, c.s, &spec, lenses(), &actions));
-    row().w_full().flex_wrap().gap(32.0).items_start().child(cell(t, "desktop tray", desktop)).child(cell(t, "phone sheet, 390 wide", phone))
+    let updates = col().w(720.0).max_w_full().h(420.0).child(ui::chat::transcript(t, c.s, UPDATES, lenses(), ui::markdown::Hooks::default()));
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(32.0)
+        .items_start()
+        .child(cell(t, "desktop tray", desktop))
+        .child(cell(t, "phone sheet, 390 wide", phone))
+        .child(cell(t, "sub-agent updates in the chat", updates))
 }

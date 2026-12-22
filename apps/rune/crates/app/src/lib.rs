@@ -522,6 +522,8 @@ mod ssh_view;
 mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 mod subagent_panel_view;
 mod subagent_tick;
 #[cfg(test)]
@@ -1171,7 +1173,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
-    state.sync_subagent_sheet();
+    if let Some(row) = state.sync_subagent_sheet() {
+        tx.focus_when_shown(row, tx.focus_visible());
+    }
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);

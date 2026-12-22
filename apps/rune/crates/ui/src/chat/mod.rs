@@ -180,6 +180,8 @@ pub struct Reader {
     subagent_stacks: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// Per session, the list the open panel's row sat in (`siblings`).
     subagent_siblings: BTreeMap<String, Vec<String>>,
+    /// Per session, the key of the chat row the open detail came from, which takes focus back.
+    subagent_openers: BTreeMap<String, String>,
     /// The panel the next subagent open stacks over, set by a row inside a panel.
     subagent_nesting: Option<(String, String)>,
     /// Subagent prompts (the task and follow-ups) the reader expanded, by session and turn key:
@@ -282,8 +284,25 @@ impl Reader {
         }
         log::info!("[subagents] showing subagent {}", model::acp::js::head(tool_call_id, 128));
         self.subagent_steps.remove(session_id);
+        self.subagent_openers.remove(session_id);
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
         self.subagent_siblings.insert(session_id.to_owned(), siblings.to_vec());
+    }
+
+    /// [`Reader::open_subagent`] from the chat's own row keyed `opener` (a sub-agent update).
+    pub fn open_subagent_from(&mut self, session_id: &str, tool_call_id: &str, siblings: &[String], opener: &str) {
+        self.open_subagent(session_id, tool_call_id, siblings);
+        self.subagent_openers.insert(session_id.to_owned(), opener.to_owned());
+    }
+
+    /// Hands over the row a closed detail came from, which takes focus back.
+    pub fn take_subagent_opener(&mut self, session_id: &str) -> Option<String> {
+        self.subagent_openers.remove(session_id)
+    }
+
+    /// The chat row the open detail came from; None when the tray or its sheet opened it.
+    pub fn subagent_opener(&self, session_id: &str) -> Option<&str> {
+        self.subagent_openers.get(session_id).map(String::as_str)
     }
 
     /// The next [`Reader::open_subagent`] in `session_id` opens from the panel of `parent`.
