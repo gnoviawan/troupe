@@ -55,7 +55,12 @@ async fn send(env: &HandlerEnv, request: &str, command: Option<&str>, payload: V
     if let Some(command) = command {
         wire["command_id"] = json!(command);
     }
-    super::super::commands::execute_request(serde_json::from_value(wire).unwrap(), env).await
+    // Boxed so a test of many requests does not hold each one's future.
+    Box::pin(super::super::commands::execute_request(
+        serde_json::from_value(wire).unwrap(),
+        env,
+    ))
+    .await
 }
 
 async fn ok(env: &HandlerEnv, request: &str, command: Option<&str>, payload: Value) -> Value {
@@ -230,16 +235,16 @@ async fn letting_a_member_go_deletes_their_routines() {
     );
     assert!(reply.ok, "{reply:?}");
     assert!(host.service.routines().unwrap().is_empty());
-    for request in ["crew_routine_save", "crew_routine_ask"] {
+    for (request, command) in [
+        ("crew_routine_save", "gone-2"),
+        ("crew_routine_ask", "gone-3"),
+    ] {
         let payload = if request == "crew_routine_ask" {
             json!({ "memberId": "rt-gone", "text": "Every day" })
         } else {
             digest("rt-gone")
         };
-        assert_eq!(
-            code(env, request, Some("gone-2"), payload).await,
-            "not_found"
-        );
+        assert_eq!(code(env, request, Some(command), payload).await, "not_found");
     }
 }
 
@@ -353,9 +358,12 @@ async fn a_member_missing_from_a_whole_record_keeps_their_routines_at_start() {
     assert_eq!(scopes(&service), ["crew:reader", "crew:writer"]);
 }
 
+/// A way to spoil the crew folder, with the name a failure prints.
+type Damage = (&'static str, fn(&std::path::Path));
+
 #[tokio::test]
 async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
-    let damages: [(&str, fn(&std::path::Path)); 4] = [
+    let damages: [Damage; 4] = [
         ("missing", |dir| {
             std::fs::remove_file(dir.join("crew.json")).unwrap();
         }),

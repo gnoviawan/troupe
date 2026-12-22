@@ -27,7 +27,13 @@ From the first start, once a day, Troupe sends one `daily_ping` event. The ping 
 
 Usage stats are on by default. Troupe sends none until it has shown you a notice once: a step during setup, or a card on the first start after an update. You can turn usage stats off in that notice or at any time later.
 
-Usage stats are not anonymous. Every usage event carries an install ID. The install ID is a random value that Troupe makes on your computer. It is not your account, your device name, or the ID that Connect and paired devices see. **Reset ID** makes a new one.
+Usage stats are not anonymous. Every usage event carries an install ID. The install ID is a random value that Troupe makes on your computer. It is not your device name or the ID that Connect and paired devices see. **Reset ID** makes a new one.
+
+If a computer is linked to Troupe Connect, its install ID can be tied to your Connect account. Troupe sends at most one `install_owner_observed` event for each link. Computers that you linked before Troupe had this event are included. The event pairs the install ID with an owner hash, a code that Connect makes from your GitHub user ID with a secret key. The computer never gets the key, and the hash contains no user name, user ID or email address.
+
+This link is pseudonymous, not anonymous. The Troupe project runs Connect and holds the key, so it can work out which account a hash belongs to. We use the hash to count people instead of computers.
+
+The event follows the usage stats switch. If you have not seen the notice, or usage stats are off, Troupe sends no event. It sends the event later only if usage stats are on and the computer is still linked.
 
 ### Error reports
 
@@ -41,14 +47,40 @@ A report contains an error message and a stack trace. Before a report leaves you
 
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
+| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |
+| `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
+| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
+| `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
+| `automation_run` | Usage stats | Each time an automation runs | None |
+| `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
+| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
+| `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |
+| `connect_relay_session_started` | Troupe Connect account | When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer | None |
+| `connect_signed_up` | Troupe Connect account | Once, when you first sign in to Troupe Connect | None |
+| `crew_member_hired` | Usage stats | Each time you hire a Crew member | None |
 | `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
+| `device_paired` | Usage stats | Each time you pair a device | None |
+| `first_chat` | Usage stats | Once, when you start your first chat | None |
+| `first_turn` | Usage stats | Once, when you send your first prompt | None |
+| `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |
+| `install_first_seen` | Usage stats | Once, the first time usage stats are on | `first_version` |
+| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |
+| `mcp_installed` | Usage stats | Each time you install an MCP server | `source` (`registry` or `custom`) |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
+| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |
+| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |
 
 {/* telemetry-events:end */}
 
-Every event also carries an event ID and a timestamp. Usage events and error reports carry your install ID, and each ping carries a new random ID. The telemetry service adds your country.
+Every event also carries an event ID and a timestamp. Usage events and error reports carry your install ID, and each ping carries a new random ID. Troupe Connect account events carry your owner hash instead. The telemetry service adds the country that the request comes from.
 
 Troupe adds an event to this table before a build sends it. The telemetry service accepts only the events and properties in this list and rejects all others.
+
+### Troupe Connect account events
+
+The Troupe Connect service sends the events in the **Troupe Connect account** tier, not the app. It sends them only for people who sign in to Connect. The switches and environment variables on this page do not turn them off, because they apply to the app and to `troupe-server`.
+
+Each of these events carries your owner hash and has no other properties. It contains no GitHub user name, user ID, email address, computer name or IP address. The country on these events can be the location of the Connect service instead of yours.
 
 ## What the ping and usage stats never contain
 
@@ -71,7 +103,7 @@ PostHog keeps events for 12 months, then deletes them.
 
 ## Delete your data
 
-**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID. To have events under an old install ID deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
+**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID. If you then link the computer to Troupe Connect again, the old and the new install ID share an owner hash and can be tied together. To have events under an old install ID or your owner hash deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
 
 ## Turn it off
 

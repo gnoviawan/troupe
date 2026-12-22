@@ -230,7 +230,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
                 json!({"optionId":"once", "kind":"allow_once"}),
                 json!({"optionId":"reject", "kind":"reject_once"}),
             ],
-            preview: String::new(), state: RequestState::Pending, answer: None, resolved_at: None,
+            preview: String::new(), draft: None, always_asks: None, state: RequestState::Pending, answer: None, resolved_at: None,
         };
         store.requests.insert(entry.clone()).unwrap();
         rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));

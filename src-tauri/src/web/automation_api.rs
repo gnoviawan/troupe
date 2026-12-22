@@ -45,6 +45,8 @@ use crate::commands::automation::{
     decide_approval, delete_secret, list_suggestions, match_suggestion, parse_layout, parse_ops,
     preview_schedule, set_secret, UNAVAILABLE,
 };
+use crate::web::auth::approving_off::approving_off;
+use crate::web::auth::devices::{APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -180,6 +182,20 @@ fn refusal(route: &'static str, error: &ServiceError) -> Refusal {
         refusal.current_revision = Some(*current);
     }
     refusal
+}
+
+/// Refuse a device that may not approve: approving a revision and answering a
+/// run's approval step are the owner's "yes" to what an automation does.
+fn refuse_approving_off(parts: &Parts, route: &'static str) -> Result<(), Refusal> {
+    if !approving_off(parts) {
+        return Ok(());
+    }
+    tracing::info!(target: LOG_TARGET, route, "refused: the device may not approve");
+    Err(Refusal::new(
+        StatusCode::FORBIDDEN,
+        APPROVE_NOT_ALLOWED_CODE,
+        APPROVE_NOT_ALLOWED_MESSAGE,
+    ))
 }
 
 fn invalid_body(route: &'static str, rejection: &JsonRejection) -> Refusal {
@@ -455,6 +471,7 @@ async fn approve(
     body: Body<ApproveBody>,
 ) -> Reply {
     let service = admit(&state, &parts, peer, APPROVE, true)?;
+    refuse_approving_off(&parts, APPROVE)?;
     let Json(body) = body.map_err(|e| invalid_body(APPROVE, &e))?;
     reply(
         APPROVE,
@@ -513,6 +530,7 @@ async fn decide(
     body: Body<ApprovalBody>,
 ) -> Reply {
     let service = admit(&state, &parts, peer, RUN_APPROVAL, true)?;
+    refuse_approving_off(&parts, RUN_APPROVAL)?;
     let Json(body) = body.map_err(|e| invalid_body(RUN_APPROVAL, &e))?;
     reply(
         RUN_APPROVAL,

@@ -70,6 +70,8 @@ struct PairingCode {
     expires_at: u64,
     access: Access,
     consumed: bool,
+    /// The signed device that created the code; `None` for the host.
+    issuer: Option<String>,
 }
 
 struct Recovery {
@@ -410,6 +412,7 @@ impl RemoteAuth {
                 expires_at,
                 access: access.clone(),
                 consumed: false,
+                issuer: principal.signed_device().map(|(id, _, _)| id.to_string()),
             },
         );
         Ok(PairingGrant { code, expires_at, access })
@@ -543,7 +546,10 @@ impl RemoteAuth {
             platform,
             first_seen: now,
             last_seen: now,
-            can_approve: None,
+            // Read now, not when the code was made: the owner may have
+            // turned approving off for the issuer since.
+            can_approve: super::devices::withholds_approving(entry.issuer.as_deref(), &registry)
+                .then_some(false),
             access,
             approval: if registry.require_approval { Approval::Pending } else { Approval::Approved },
             public_spki: public_spki.to_string(),
@@ -597,6 +603,7 @@ impl RemoteAuth {
             },
         );
         log::info!("Remote device paired");
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::DevicePaired);
         Ok(PairingRedemption {
             device,
             credential: credential.expose().to_string(),

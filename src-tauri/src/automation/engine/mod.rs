@@ -355,6 +355,7 @@ impl Engine {
         );
         self.notify(&automation.project_id, Some(&automation.id));
         self.spawn_execute(run.clone(), automation, cancel);
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::AutomationRun);
     }
 
     /// Records the slot of an automation that skips missed slots, and runs

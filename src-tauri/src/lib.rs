@@ -1245,6 +1245,7 @@ pub(crate) fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    telemetry::mark_process_start();
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
@@ -1452,8 +1453,16 @@ pub fn run() {
                 }
             }
             tauri::async_runtime::spawn(
-                telemetry::start(&app_data_dir, telemetry::catalog::Surface::Desktop, false).run(),
+                telemetry::start(
+                    &app_data_dir,
+                    &app_data_dir.join("acp-sessions"),
+                    telemetry::catalog::Surface::Desktop,
+                    false,
+                )
+                .run(),
             );
+            telemetry::crash::test_panic_if_requested();
+            telemetry::app_ready();
             // The ONE desktop web store (AD-14/AD-18), opened inside the
             // locked `app_data_dir`. Shared-live receives this instance on
             // every start and never opens its own, so stop/start cycles reuse

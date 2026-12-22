@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export type PropertyType = string | readonly string[]
+export type PropertyType = string | readonly string[] | { readonly list: readonly string[] }
 export type Catalog = Record<string, Record<string, PropertyType>>
 export type EventDocs = Record<string, { tier: string; sent_when: string }>
 
@@ -10,9 +10,13 @@ export const START_MARKER = '{/* telemetry-events:start */}'
 export const END_MARKER = '{/* telemetry-events:end */}'
 
 const SYSTEM_PREFIX = '$'
+const EXCEPTION_LIST = 'exception_list'
+const MAX_LISTED_CHOICES = 8
 
 function describeProperty(key: string, type: PropertyType): string {
-  if (typeof type === 'string') return `\`${key}\``
+  if (type === EXCEPTION_LIST) return `\`${key}\` (error message and stack trace)`
+  if (typeof type === 'string' || 'list' in type) return `\`${key}\``
+  if (type.length > MAX_LISTED_CHOICES) return `\`${key}\` (one of ${type.length} fixed values)`
   const values = type.map((value) => `\`${value}\``)
   const last = values.pop()
   const choices = values.length === 0 ? last : `${values.join(', ')} or ${last}`
@@ -30,7 +34,7 @@ export function renderTable(catalog: Catalog, docs: EventDocs): string {
   }
   const rows = events.map((event) => {
     const keys = Object.keys(catalog[event])
-      .filter((key) => !key.startsWith(SYSTEM_PREFIX))
+      .filter((key) => !key.startsWith(SYSTEM_PREFIX) || catalog[event][key] === EXCEPTION_LIST)
       .sort()
     const properties =
       keys.length === 0
