@@ -209,7 +209,7 @@ pub struct Spec<'a> {
     pub switch: Option<super::agent_menu::SwitchView>,
     /// The agent and model selector; when set it replaces the plain agent menu.
     pub selector: Option<super::selector::SelectorSpec<'a>>,
-    /// The Claude, Codex or Antigravity account chip of the agent the composer runs.
+    /// The Claude, Codex or Antigravity account chip of the agent a phone's composer runs.
     pub accounts: Vec<super::account_chip::AccountChipView>,
     /// The working copy under the card.
     pub foot: Foot,
@@ -910,7 +910,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             end = end.child(chip_slot(format!("{}-tools-chip", spec.key), chip));
         }
     }
-    // `ClaudeAccountChip` and its twins: right of the mode chip (on the phone, of the pill).
+    // `ClaudeAccountChip` and its twins, right of the phone's pill.
     for account in &spec.accounts {
         start = start.child(super::account_chip::account_chip(t, &spec.key, account, &hooks.account, layer));
     }

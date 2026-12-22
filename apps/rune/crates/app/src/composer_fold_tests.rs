@@ -93,7 +93,7 @@ fn a_docked_chat_composer_rests_on_one_line_and_opens_on_focus() {
     let mut t = 10.0;
     tick(&mut rt, &mut t);
     assert!(one_line(&rt), "at rest the field sits on the toolbar's line: {:?}", rows(&rt));
-    assert!(rt.find(&format!("{KEY}-account-claude")).is_some(), "the account chip stays at rest");
+    assert!(rt.find(&format!("{KEY}-agent")).is_some(), "the model chip stays at rest");
 
     crate::tests::tap(&mut rt, &format!("{KEY}-field"));
     tick(&mut rt, &mut t);
