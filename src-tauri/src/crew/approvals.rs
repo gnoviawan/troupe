@@ -317,6 +317,19 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     unverified.then_some("unverified")
 }
 
+/// Whether `member` would ask less than `stored`, or than a new member that
+/// always asks: approvals set to allow everything, or one more app whose tools
+/// already run without asking. The brain's mode is not compared.
+pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
+    let allows_all = member.approvals == SubagentApprovals::AllowAll;
+    if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
+        return true;
+    }
+    let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
+    skips_asking
+        && member.mcp_servers.iter().any(|app| stored.is_none_or(|stored| !stored.mcp_servers.contains(app)))
+}
+
 impl CrewStore {
     /// The member the first of `chats` that is a member's chat belongs to.
     #[must_use]

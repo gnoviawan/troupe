@@ -777,6 +777,7 @@ pub mod identity;
 pub(crate) mod legacy;
 pub mod registry;
 pub mod devices;
+pub mod approving_off;
 pub mod device_approval;
 pub mod change_requests;
 pub mod persistence;

@@ -1,0 +1,221 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! A signed full-control device whose approving is off cannot make approval
+//! looser over `/ws`; the same socket with the host-local proof can.
+
+use super::*;
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE;
+use crate::web::auth::principal::{DevicePrincipal, RemoteAuth};
+use crate::web::auth::registry::{Access, Approval, Device, DeviceOrigin};
+use crate::web::ws::commands::execute_request;
+use crate::web::ws::dispatch::approve_before_ledger;
+use crate::web::ws::tests::{test_env, test_outbound};
+
+struct Phone {
+    env: HandlerEnv,
+    auth: Arc<RemoteAuth>,
+    _dir: tempfile::TempDir,
+}
+
+fn device(id: &str, access: Access, can_approve: Option<bool>) -> Device {
+    Device {
+        id: id.into(),
+        name: id.into(),
+        platform: "ios".into(),
+        first_seen: 1,
+        last_seen: 1,
+        access,
+        approval: Approval::Approved,
+        public_spki: format!("public-{id}"),
+        credential_hash: format!("hash-{id}"),
+        revoked: false,
+        can_approve,
+        approval_code_hash: None,
+        origin: DeviceOrigin::Paired,
+        legacy_device_id: None,
+    }
+}
+
+/// A socket of the full-control device "off-phone", whose approving is off.
+fn phone() -> Phone {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.registry
+        .write()
+        .upsert(dir.path(), device("off-phone", Access::FullControl, Some(false)))
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let mut env = test_env(&acp, &relay, &registry, &tx, &subs);
+    env.remote_auth_dir = Some(dir.path().to_path_buf());
+    env.principal
+        .set(DevicePrincipal::Device {
+            device_id: "off-phone".into(),
+            access: Access::FullControl,
+            approval: Approval::Approved,
+        })
+        .unwrap();
+    Phone { env, auth, _dir: dir }
+}
+
+fn frame(kind: &str, command: &str, payload: &Value) -> WsRequest {
+    serde_json::from_value(json!({
+        "id": command, "type": kind, "command_id": command, "payload": payload,
+    }))
+    .unwrap()
+}
+
+async fn send(env: &HandlerEnv, kind: &str, command: &str, payload: Value) -> Option<String> {
+    let reply = execute_request(frame(kind, command, &payload), env).await;
+    reply.err.map(|error| error.code)
+}
+
+fn refused(code: Option<String>) -> bool {
+    code.as_deref() == Some(APPROVE_NOT_ALLOWED_CODE)
+}
+
+#[tokio::test]
+async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("gate-member");
+    store.upsert_member(member.clone(), None).unwrap();
+
+    let mut loose = member.clone();
+    loose.name = "Renamed too".into();
+    loose.approvals = SubagentApprovals::AllowAll;
+    let upsert = |member: &crate::crew::CrewMember| json!({ "member": member });
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-loose", upsert(&loose)).await));
+    let stored = store.state().member("gate-member").cloned().unwrap();
+    assert_eq!(stored.name, member.name, "nothing of the refused change is saved");
+    assert_eq!(stored.approvals, SubagentApprovals::Ask);
+
+    let mut hired = crate::crew::test_member("gate-hired");
+    hired.approvals = SubagentApprovals::AllowAll;
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
+    assert!(store.state().member("gate-hired").is_none());
+
+    member.name = "Renamed".into();
+    assert_eq!(send(&phone.env, "crew_member_upsert", "gate-name", upsert(&member)).await, None);
+    assert_eq!(store.state().member("gate-member").unwrap().name, "Renamed");
+
+    // Allowed by the owner before: edits keep it, a new app does not join it.
+    member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member.clone(), None).unwrap();
+    member.title = "Support".into();
+    assert_eq!(send(&phone.env, "crew_member_upsert", "gate-title", upsert(&member)).await, None);
+    let mut with_app = member.clone();
+    with_app.mcp_servers = vec!["mail".into()];
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-app", upsert(&with_app)).await));
+    member.approvals = SubagentApprovals::Ask;
+    assert_eq!(send(&phone.env, "crew_member_upsert", "gate-ask", upsert(&member)).await, None);
+    assert_eq!(store.state().member("gate-member").unwrap().approvals, SubagentApprovals::Ask);
+
+    // The refusal was not recorded: the same command runs once approving is on.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "crew_member_upsert", "gate-loose", upsert(&loose)).await, None);
+    assert_eq!(store.state().member("gate-member").unwrap().approvals, SubagentApprovals::AllowAll);
+}
+
+#[tokio::test]
+async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-rules"), None).unwrap();
+    let request = ApprovalRequest {
+        request_id: "gate-rule-request".into(),
+        agent_id: "gate-agent".into(),
+        session_id: "gate-chat".into(),
+        member_id: Some("gate-rules".into()),
+        created_at: 1,
+        tool_call_id: "draft".into(),
+        kind: Some("edit".into()),
+        title: "Draft".into(),
+        tool_name: Some("mcp__mail__reply".into()),
+        mcp_server: Some("mail".into()),
+        options: vec![],
+        preview: String::new(),
+        state: RequestState::Pending,
+        answer: None,
+        resolved_at: None,
+    };
+    let rule = store.rule_from_request(&request, None, None).unwrap().id;
+    let enabled = || store.state().rules.iter().find(|r| r.id == rule).map(|r| r.enabled);
+    let set = |on: bool| json!({ "ruleId": rule, "enabled": on });
+
+    assert_eq!(send(&phone.env, "crew_rule_set_enabled", "gate-rule-off", set(false)).await, None);
+    assert_eq!(enabled(), Some(false));
+    assert!(refused(send(&phone.env, "crew_rule_set_enabled", "gate-rule-on", set(true)).await));
+    assert_eq!(enabled(), Some(false));
+    // Refused before the ledger too.
+    assert!(approve_before_ledger(&frame("crew_rule_set_enabled", "x", &set(true)), &phone.env).is_some());
+    assert!(approve_before_ledger(&frame("crew_rule_set_enabled", "x", &set(false)), &phone.env).is_none());
+
+    assert_eq!(
+        send(&phone.env, "crew_rule_delete", "gate-rule-delete", json!({ "ruleId": rule })).await,
+        None
+    );
+    assert_eq!(enabled(), None);
+}
+
+#[tokio::test]
+async fn linking_to_another_account_is_refused() {
+    let phone = phone();
+    assert!(refused(send(&phone.env, "connect.link", "link", json!({ "sessionToken": "unused" })).await));
+}
+
+#[tokio::test]
+async fn devices_added_or_promoted_start_with_approving_off() {
+    let phone = phone();
+    {
+        let mut registry = phone.auth.registry.write();
+        registry.upsert(phone.auth.dir(), device("viewer", Access::ViewOnly, None)).unwrap();
+        let mut pending = device("pending", Access::ViewOnly, None);
+        pending.approval = Approval::Pending;
+        pending.approval_code_hash = Some(crate::web::auth::devices::approval_code_hash("123456"));
+        registry.upsert(phone.auth.dir(), pending).unwrap();
+    }
+    let promote = json!({ "deviceId": "viewer", "access": "full-control" });
+    assert_eq!(send(&phone.env, "devices.set_access", "promote", promote).await, None);
+    let approve = json!({ "deviceId": "pending", "approvalCode": "123456", "access": "full-control" });
+    assert_eq!(send(&phone.env, "devices.approve", "approve", approve).await, None);
+    for id in ["viewer", "pending"] {
+        let added = phone.auth.device(id).unwrap();
+        assert_eq!(added.access, Access::FullControl, "{id}");
+        assert_eq!(added.can_approve, Some(false), "{id}");
+        let on = json!({ "deviceId": id, "canApprove": true });
+        assert!(refused(send(&phone.env, "device_set_can_approve", &format!("on-{id}"), on).await), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn the_host_itself_is_never_held_back() {
+    let phone = phone();
+    // The host's own app on a signed socket: still the device, with the
+    // host-local proof.
+    phone.env.browser_principal.set("host-local".to_string()).unwrap();
+    phone
+        .auth
+        .registry
+        .write()
+        .upsert(phone.auth.dir(), device("viewer", Access::ViewOnly, None))
+        .unwrap();
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("gate-host-member");
+    member.approvals = SubagentApprovals::AllowAll;
+    let upsert = json!({ "member": member });
+    assert_eq!(send(&phone.env, "crew_member_upsert", "host-upsert", upsert).await, None);
+    assert!(store.state().member("gate-host-member").is_some());
+
+    let promote = json!({ "deviceId": "viewer", "access": "full-control" });
+    assert_eq!(send(&phone.env, "devices.set_access", "host-promote", promote).await, None);
+    assert!(phone.auth.device("viewer").unwrap().may_approve());
+
+    let own = json!({ "deviceId": "off-phone", "canApprove": true });
+    assert_eq!(send(&phone.env, "device_set_can_approve", "host-own", own).await, None);
+    assert!(phone.auth.device("off-phone").unwrap().may_approve());
+}

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
+use super::approvals::asks_less;
 use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
@@ -231,8 +232,28 @@ impl CrewStore {
     /// an id a let-go member still uses (see `refuse_a_let_go_id`).
     pub fn upsert_member(
         &self,
+        member: CrewMember,
+        role: Option<String>,
+    ) -> Result<CrewView, CrewError> {
+        self.write_member(member, role, true)
+    }
+
+    /// [`Self::upsert_member`] for a device that may not approve: a change
+    /// that lets the member ask less is [`CrewError::ApproveNotAllowed`], and
+    /// nothing is saved.
+    pub fn upsert_member_keeping_approvals(
+        &self,
+        member: CrewMember,
+        role: Option<String>,
+    ) -> Result<CrewView, CrewError> {
+        self.write_member(member, role, false)
+    }
+
+    fn write_member(
+        &self,
         mut member: CrewMember,
         role: Option<String>,
+        may_approve: bool,
     ) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
@@ -241,6 +262,9 @@ impl CrewStore {
             validate_role(role)?;
         }
         let existing = next.member(&member.id).cloned();
+        if !may_approve && asks_less(existing.as_ref(), &member, &next.rules) {
+            return Err(CrewError::ApproveNotAllowed);
+        }
         if existing.is_none() {
             self.refuse_a_let_go_id(&id, &next)?;
         }

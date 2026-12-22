@@ -374,8 +374,16 @@ impl DeviceRegistry {
         })
     }
     pub fn approve(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
+        self.approve_with(dir, id, access, false)
+    }
+    /// [`Self::approve`]; `withhold` also stores approving explicitly off, in
+    /// the same write.
+    pub(super) fn approve_with(&mut self, dir: &Path, id: &str, access: Access, withhold: bool) -> Result<()> {
         self.change(dir, |s| {
             let d = s.device(id)?;
+            if withhold {
+                d.can_approve = Some(false);
+            }
             d.approval = Approval::Approved;
             d.access = access;
             d.approval_code_hash = None;
@@ -383,12 +391,21 @@ impl DeviceRegistry {
             Ok(())
         })
     }
+    /// [`Self::set_access_with`], leaving approving as it is.
+    #[cfg(test)]
+    pub fn set_access(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
+        self.set_access_with(dir, id, access, false)
+    }
     /// Change the access of an already-registered device. Approval state,
     /// revocation and credentials are untouched; callers check those first.
-    pub fn set_access(&mut self, dir: &Path, id: &str, access: Access) -> Result<()> {
+    /// `withhold` also stores approving explicitly off, in the same write.
+    pub(super) fn set_access_with(&mut self, dir: &Path, id: &str, access: Access, withhold: bool) -> Result<()> {
         // Any access change settles an open request to make changes.
         self.change(dir, |s| {
             let d = s.device(id)?;
+            if withhold {
+                d.can_approve = Some(false);
+            }
             d.access = access;
             if matches!(d.approval, Approval::Approved) {
                 d.approval_code_hash = None;
