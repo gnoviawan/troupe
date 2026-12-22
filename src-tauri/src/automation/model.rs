@@ -9,6 +9,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::scope::{default_chat_timeout_ms, Missed};
+
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
@@ -163,6 +165,9 @@ pub struct Automation {
     /// bumps `revision` nor touches the approval.
     pub layout: Layout,
     pub isolation: Isolation,
+    /// Left out of the wire form while it is the default.
+    #[serde(default, skip_serializing_if = "Missed::is_run_once")]
+    pub missed: Missed,
     pub next_run_at: Option<i64>,
     pub consecutive_errors: u32,
     pub schedule_error_count: u32,
@@ -186,6 +191,7 @@ impl Automation {
             graph: Graph::default(),
             layout: Layout::default(),
             isolation: Isolation::SharedInRoot,
+            missed: Missed::RunOnce,
             next_run_at: None,
             consecutive_errors: 0,
             schedule_error_count: 0,
@@ -360,6 +366,14 @@ pub enum NodeSpec {
         #[serde(default = "default_mcp_timeout_ms")]
         timeout_ms: u64,
     },
+    /// Starts a turn of `message` in the crew member's own home chat and
+    /// waits for it to end. Only in a crew member's routine, which Troupe's
+    /// Crew screens make; a project automation cannot have one.
+    Chat {
+        message: Template,
+        #[serde(default = "default_chat_timeout_ms")]
+        timeout_ms: u64,
+    },
 }
 
 /// A class of tool an agent node may use. When the agent asks to use a
@@ -440,6 +454,7 @@ impl NodeSpec {
             NodeSpec::Wait { .. } => NodeKind::Wait,
             NodeSpec::Approval { .. } => NodeKind::Approval,
             NodeSpec::McpTool { .. } => NodeKind::McpTool,
+            NodeSpec::Chat { .. } => NodeKind::Chat,
         }
     }
 
@@ -469,7 +484,9 @@ impl NodeSpec {
                 out.extend(right.iter().map(|r| ("right".to_string(), r)));
                 out
             }
-            NodeSpec::Fail { message } | NodeSpec::Approval { message, .. } => {
+            NodeSpec::Fail { message }
+            | NodeSpec::Approval { message, .. }
+            | NodeSpec::Chat { message, .. } => {
                 vec![("message".to_string(), message)]
             }
             NodeSpec::ForEach { items, .. } => vec![("items".to_string(), items)],
@@ -494,6 +511,7 @@ pub enum NodeKind {
     Wait,
     Approval,
     McpTool,
+    Chat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -642,6 +660,11 @@ pub enum IssueCode {
     LoopItemOutsideBody,
     MergeNeedsTwoInputs,
     ApprovalTimeoutOutOfRange,
+    ChatTimeoutOutOfRange,
+    /// A `chat` node in a project's automation.
+    ChatOutsideCrew,
+    NodeNotAllowedInRoutine,
+    WorktreeInRoutine,
     /// Added by the service, which owns the agent registry.
     UnknownAgent,
     /// Added by the service: only Claude Agent ACP runs sub-agents the host

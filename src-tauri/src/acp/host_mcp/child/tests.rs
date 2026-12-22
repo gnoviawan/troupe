@@ -672,7 +672,7 @@ fn without_a_host_the_browser_tool_is_advertised_fail_closed() {
     }
 }
 
-const HOST_TOOLS: [&str; 30] = [
+const HOST_TOOLS: [&str; 31] = [
     "ask_user",
     "mcp_install",
     "message_parent",
@@ -686,6 +686,7 @@ const HOST_TOOLS: [&str; 30] = [
     "automation_propose",
     "browser",
     "comu_guide",
+    "crew_routine_propose",
     "get_canvas_style",
     "list_started_chats",
     "plan",
@@ -1191,4 +1192,75 @@ async fn mcp_install_lists_and_a_declined_call_returns_declined() {
         drop(writer);
     })
     .await;
+}
+
+/// `(is_error, reply)` of one `crew_routine_propose` call.
+async fn propose_routine(
+    writer: &mut ClientWriter,
+    reader: &mut ClientReader,
+    id: i64,
+) -> (bool, serde_json::Value) {
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": id, "method": "tools/call",
+        "params": { "name": "crew_routine_propose", "arguments": {
+            "name": "Digest", "message": "Sum up my inbox.",
+            "when": { "kind": "cron", "expr": "0 8 * * 1-5", "timezone": "UTC" } } },
+    });
+    send_line(writer, &request.to_string()).await;
+    let reply = read_json_id(reader, id).await;
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    (
+        reply["result"]["isError"] == true,
+        serde_json::from_str(text).unwrap(),
+    )
+}
+
+#[test]
+fn a_member_proposes_a_routine_in_its_own_chat_and_nowhere_else() {
+    use crate::automation::service::AutomationService;
+    use crate::automation::test_support::{no_history, test_engine_with_chats};
+
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member("mcp-routine"), None)
+        .unwrap();
+    let hire = view.state.member("mcp-routine").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("mcp-routine").unwrap();
+    crew.set_member_chat(&member, hire, Some("mcp-routine-chat"))
+        .unwrap();
+
+    let (harness, configs) = crate::acp::host_mcp::gateway_harness::Harness::new(&[
+        ("mcp-routine-chat", None),
+        ("mcp-other-chat", Some("proj-1")),
+    ]);
+    let service = std::sync::Arc::new(AutomationService::new(
+        test_engine_with_chats(None).engine,
+        no_history(),
+    ));
+    harness.server().use_automation_service(service.clone());
+
+    harness.runtime.block_on(with_mcp_session(
+        configs[1].clone(),
+        |mut writer, mut reader| async move {
+            let (refused, reply) = propose_routine(&mut writer, &mut reader, 100).await;
+            assert!(refused, "{reply}");
+            assert_eq!(reply["code"], "not_a_member_chat");
+        },
+    ));
+    assert!(service.routines().unwrap().is_empty());
+
+    harness.runtime.block_on(with_mcp_session(
+        configs[0].clone(),
+        |mut writer, mut reader| async move {
+            let (refused, reply) = propose_routine(&mut writer, &mut reader, 100).await;
+            assert!(!refused, "{reply}");
+            assert_eq!(reply["revision"], 1);
+            assert!(!reply["nextRuns"].as_array().unwrap().is_empty());
+        },
+    ));
+    let routines = service.routines().unwrap();
+    assert_eq!(routines.len(), 1);
+    assert_eq!(routines[0].project_id, "crew:mcp-routine");
+    assert_eq!(routines[0].approved_revision, None);
+    assert_eq!(routines[0].next_run_at, None);
 }

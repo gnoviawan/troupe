@@ -39,6 +39,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use crate::automation::model::{
     AutomationChanged, AutomationId, RunId, EVENT_AUTOMATION_CHANGED, EVENT_AUTOMATION_RESYNC,
 };
+use crate::automation::scope::Scope;
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
 use crate::commands::automation::{
     decide_approval, delete_secret, list_suggestions, match_suggestion, parse_layout, parse_ops,
@@ -645,6 +646,9 @@ pub async fn forward_changes(
 ) {
     loop {
         match changes.recv().await {
+            // A crew member's routine: the `crew` watch carries it, and no
+            // client lists it by project.
+            Ok(change) if Scope::member(&change.project_id).is_some() => {}
             Ok(change) => match serde_json::to_value(&change) {
                 Ok(payload) => publish_agent_event(&relay, EVENT_AUTOMATION_CHANGED, &payload),
                 Err(error) => {

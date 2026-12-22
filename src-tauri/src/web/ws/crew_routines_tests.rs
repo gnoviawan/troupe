@@ -1,0 +1,395 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! The routine requests end to end through the command path. Tests share the
+//! installed crew, each with its own members; the automation service is each
+//! test's own.
+
+use std::time::Duration;
+
+use super::*;
+use crate::automation::engine::MemberChats;
+use crate::automation::model::RunStatus;
+use crate::automation::test_support::{
+    hourly, no_history, run_settled, test_engine_with_chats, test_install, FakeChats,
+};
+use crate::crew::routine_watch;
+use crate::web::capabilities::{ws_requirement, Requirement};
+use crate::web::ws::tests::{test_env, test_outbound};
+
+struct Host {
+    service: Arc<AutomationService>,
+    crew: Arc<CrewStore>,
+    chats: Arc<FakeChats>,
+    env: HandlerEnv,
+    out: crate::web::ws::OutboundReceiver,
+    _installed: test_install::Installed,
+}
+
+fn host(members: &[&str]) -> Host {
+    let crew = crate::crew::installed_for_test();
+    for id in members {
+        crew.upsert_member(crate::crew::test_member(id), None)
+            .unwrap();
+    }
+    let chats = FakeChats::delivering();
+    let posted: Arc<dyn MemberChats> = chats.clone();
+    let engine = test_engine_with_chats(Some(posted)).engine;
+    let service = Arc::new(AutomationService::new(engine, no_history()));
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, out) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    Host {
+        env: test_env(&acp, &relay, &registry, &tx, &subs),
+        _installed: test_install::install(service.clone()),
+        service,
+        crew,
+        chats,
+        out,
+    }
+}
+
+/// Sends `request` as a client does; `command` is its command id.
+async fn send(env: &HandlerEnv, request: &str, command: Option<&str>, payload: Value) -> WsReply {
+    let mut wire = json!({ "id": "r", "type": request, "payload": payload });
+    if let Some(command) = command {
+        wire["command_id"] = json!(command);
+    }
+    super::super::commands::execute_request(serde_json::from_value(wire).unwrap(), env).await
+}
+
+async fn ok(env: &HandlerEnv, request: &str, command: Option<&str>, payload: Value) -> Value {
+    let reply = send(env, request, command, payload).await;
+    assert!(reply.ok, "{request}: {reply:?}");
+    reply.payload.unwrap()
+}
+
+async fn code(env: &HandlerEnv, request: &str, command: Option<&str>, payload: Value) -> String {
+    let reply = send(env, request, command, payload).await;
+    assert!(!reply.ok, "{request} should be refused: {reply:?}");
+    reply.err.unwrap().code
+}
+
+fn digest(member: &str) -> Value {
+    json!({ "memberId": member, "name": "Digest", "message": "Sum up my inbox.",
+            "when": { "kind": "every", "every_ms": 3_600_000, "anchor_ms": 0 } })
+}
+
+#[tokio::test]
+async fn a_saved_routine_is_armed_edited_run_and_deleted() {
+    let host = host(&["rt-save"]);
+    let env = &host.env;
+    let saved = ok(env, "crew_routine_save", Some("save-1"), digest("rt-save")).await;
+    let routine = &saved["routine"];
+    assert_eq!(routine["memberId"], "rt-save");
+    assert_eq!(routine["armed"], true);
+    assert_eq!(routine["proposed"], false);
+    assert_eq!(routine["missed"], "run_once");
+    assert_eq!(routine["nextRunAt"], 3_600_000);
+    let id = routine["id"].as_str().unwrap().to_string();
+
+    // An edit needs the revision it read; one without `missed` keeps it.
+    let mut edit = digest("rt-save");
+    edit["routineId"] = json!(id);
+    assert_eq!(
+        code(env, "crew_routine_save", Some("save-2"), edit.clone()).await,
+        "VALIDATION_ERROR"
+    );
+    edit["baseRevision"] = json!(9);
+    let stale = send(env, "crew_routine_save", Some("save-3"), edit.clone()).await;
+    let refusal = stale.err.unwrap();
+    assert_eq!(refusal.code, "REVISION_CONFLICT");
+    assert_eq!(refusal.details.unwrap()["currentRevision"], 1);
+    edit["baseRevision"] = json!(1);
+    edit["missed"] = json!("skip");
+    let edited = ok(env, "crew_routine_save", Some("save-4"), edit.clone()).await;
+    assert_eq!(edited["routine"]["revision"], 2);
+    assert_eq!(edited["routine"]["missed"], "skip");
+    edit["baseRevision"] = json!(2);
+    edit.as_object_mut().unwrap().remove("missed");
+    let edited = ok(env, "crew_routine_save", Some("save-5"), edit).await;
+    assert_eq!(edited["routine"]["missed"], "skip");
+
+    let off = ok(
+        env,
+        "crew_routine_set_enabled",
+        None,
+        json!({ "routineId": id, "enabled": false }),
+    )
+    .await;
+    assert_eq!(off["routine"]["enabled"], false);
+    assert_eq!(off["routine"]["upcoming"], json!([]));
+
+    // A resent run_now answers the first run and starts no other.
+    let ran = ok(
+        env,
+        "crew_routine_run_now",
+        Some("run-1"),
+        json!({ "routineId": id }),
+    )
+    .await;
+    let again = ok(
+        env,
+        "crew_routine_run_now",
+        Some("run-1"),
+        json!({ "routineId": id }),
+    )
+    .await;
+    assert_eq!(ran["run"]["runId"], again["run"]["runId"]);
+    let run = RunId::from(ran["run"]["runId"].as_str().unwrap().to_string());
+    let settled = run_settled(host.service.engine().store(), &run).await;
+    assert_eq!(settled.status, RunStatus::Succeeded);
+    assert_eq!(host.chats.posts.lock().len(), 1);
+
+    let runs = ok(
+        env,
+        "crew_routine_runs",
+        None,
+        json!({ "memberId": "rt-save" }),
+    )
+    .await;
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(runs["runs"][0]["routineName"], "Digest");
+    assert_eq!(runs["runs"][0]["status"], "succeeded");
+    assert_eq!(runs["runs"][0]["chatId"], "chat-ana");
+    let ended = ok(
+        env,
+        "crew_routine_cancel_run",
+        None,
+        json!({ "runId": run.as_str() }),
+    )
+    .await;
+    assert_eq!(ended["cancelled"], false);
+
+    for _ in 0..2 {
+        let gone = ok(env, "crew_routine_delete", None, json!({ "routineId": id })).await;
+        assert_eq!(gone, json!({}));
+    }
+    let listed = ok(env, "crew_routines", None, json!({ "memberId": "rt-save" })).await;
+    assert_eq!(listed["routines"], json!([]));
+}
+
+#[tokio::test]
+async fn a_proposal_is_listed_and_waits_for_its_approval() {
+    let host = host(&["rt-first", "rt-second"]);
+    let env = &host.env;
+    let member = |id: &str| MemberId::parse(id).unwrap();
+    let make = |id: &str, name: &str| {
+        host.service
+            .create_routine(&member(id), hourly(name, "hi"))
+            .unwrap()
+    };
+    let proposed = make("rt-second", "Digest");
+    make("rt-first", "beta");
+    make("rt-first", "Alpha");
+
+    let listed = ok(env, "crew_routines", None, json!({})).await;
+    let names: Vec<&str> = listed["routines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|routine| routine["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Alpha", "beta", "Digest"]);
+    assert_eq!(listed["routines"][2]["proposed"], true);
+    assert_eq!(listed["routines"][2]["proposedBy"], "Member rt-second");
+
+    let id = proposed.id.as_str();
+    assert_eq!(
+        code(
+            env,
+            "crew_routine_run_now",
+            Some("run-2"),
+            json!({ "routineId": id })
+        )
+        .await,
+        "CREW_ROUTINE_NOT_APPROVED"
+    );
+    let approve = json!({ "routineId": id, "revision": proposed.revision, "enabled": true });
+    let approved = ok(env, "crew_routine_approve", Some("approve-1"), approve).await;
+    assert_eq!(approved["routine"]["armed"], true);
+    assert_eq!(approved["routine"]["proposed"], false);
+    assert!(approved["routine"].get("proposedBy").is_none());
+}
+
+#[tokio::test]
+async fn letting_a_member_go_deletes_their_routines() {
+    let host = host(&["rt-gone"]);
+    let env = &host.env;
+    ok(env, "crew_routine_save", Some("gone-1"), digest("rt-gone")).await;
+    let reply = super::super::crew::handle_crew_member_let_go(
+        "gone".into(),
+        &json!({ "memberId": "rt-gone" }),
+    );
+    assert!(reply.ok, "{reply:?}");
+    assert!(host.service.routines().unwrap().is_empty());
+    for request in ["crew_routine_save", "crew_routine_ask"] {
+        let payload = if request == "crew_routine_ask" {
+            json!({ "memberId": "rt-gone", "text": "Every day" })
+        } else {
+            digest("rt-gone")
+        };
+        assert_eq!(
+            code(env, request, Some("gone-2"), payload).await,
+            "not_found"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_projects_automation_and_bad_requests_are_refused() {
+    let host = host(&["rt-bad"]);
+    let env = &host.env;
+    let project = host.service.create("p1", "Digest").unwrap();
+    let id = project.id.as_str();
+    let by_id = json!({ "routineId": id });
+    for (request, command, payload) in [
+        ("crew_routine_delete", None, by_id.clone()),
+        ("crew_routine_run_now", Some("bad-1"), by_id),
+        (
+            "crew_routine_set_enabled",
+            None,
+            json!({ "routineId": id, "enabled": true }),
+        ),
+        (
+            "crew_routine_approve",
+            Some("bad-2"),
+            json!({ "routineId": id, "revision": 1, "enabled": true }),
+        ),
+        ("crew_routine_cancel_run", None, json!({ "runId": "none" })),
+        ("crew_routines", None, json!({ "memberId": "rt-nobody" })),
+    ] {
+        assert_eq!(
+            code(env, request, command, payload).await,
+            "not_found",
+            "{request}"
+        );
+    }
+    assert!(host.service.get(&project.id).is_ok());
+
+    let mut never = digest("rt-bad");
+    never["when"] = json!({ "kind": "cron", "expr": "nope", "timezone": "UTC" });
+    let refused = send(env, "crew_routine_save", Some("bad-3"), never).await;
+    let refusal = refused.err.unwrap();
+    assert_eq!(refusal.code, "VALIDATION_ERROR");
+    assert!(!refusal.details.unwrap()["issues"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    for (command, text) in [
+        ("bad-4", String::new()),
+        ("bad-5", "x".repeat(MAX_ASK_BYTES + 1)),
+    ] {
+        let payload = json!({ "memberId": "rt-bad", "text": text });
+        assert_eq!(
+            code(env, "crew_routine_ask", Some(command), payload).await,
+            "VALIDATION_ERROR"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_routine_request_goes_to_the_members_chat() {
+    let host = host(&["rt-ask"]);
+    let hire = host.crew.state().member("rt-ask").unwrap().created_at;
+    let member = MemberId::parse("rt-ask").unwrap();
+    host.crew
+        .set_member_chat(&member, hire, Some("rt-ask-chat"))
+        .unwrap();
+    let prompts = host
+        .env
+        .acp
+        .install_approval_test_agent(crate::acp::AgentId("rt-ask-agent".into()), "rt-ask-chat");
+    let payload = json!({ "memberId": "rt-ask", "text": "Every morning sum up my inbox" });
+    let asked = ok(&host.env, "crew_routine_ask", Some("ask-1"), payload).await;
+    assert_eq!(asked["chatId"], "rt-ask-chat");
+    let sent = prompts.lock()[0].to_string();
+    assert!(sent.contains("Every morning sum up my inbox"), "{sent}");
+    assert!(sent.contains("troupe-routine-request"), "{sent}");
+}
+
+#[tokio::test]
+async fn reads_need_view_and_changes_need_write_and_a_command_id() {
+    let host = host(&[]);
+    for request in ["crew_routines", "crew_routine_runs"] {
+        assert!(
+            matches!(ws_requirement(request), Requirement::View),
+            "{request}"
+        );
+    }
+    for request in [
+        "crew_routine_save",
+        "crew_routine_approve",
+        "crew_routine_set_enabled",
+        "crew_routine_run_now",
+        "crew_routine_cancel_run",
+        "crew_routine_delete",
+        "crew_routine_ask",
+    ] {
+        assert!(
+            matches!(ws_requirement(request), Requirement::Write),
+            "{request}"
+        );
+    }
+    for request in [
+        "crew_routine_save",
+        "crew_routine_approve",
+        "crew_routine_run_now",
+        "crew_routine_ask",
+    ] {
+        assert_eq!(
+            code(&host.env, request, None, json!({})).await,
+            "invalid_command_id"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_an_automation_service_routines_are_unavailable() {
+    let Host {
+        env, _installed, ..
+    } = host(&[]);
+    drop(_installed);
+    assert_eq!(
+        code(&env, "crew_routines", None, json!({})).await,
+        "CREW_ROUTINES_UNAVAILABLE"
+    );
+    let watch = json!({ "watch": "crew", "scope": "routines" });
+    assert_eq!(
+        code(&env, "watch", None, watch).await,
+        "CREW_ROUTINES_UNAVAILABLE"
+    );
+}
+
+#[tokio::test]
+async fn a_burst_of_changes_reaches_a_watcher_as_one_delta() {
+    let mut host = host(&["rt-watch"]);
+    let member = MemberId::parse("rt-watch").unwrap();
+    let watch = json!({ "watch": "crew", "scope": "routines" });
+    ok(&host.env, "watch", None, watch).await;
+    let Ok(Outbound::Watch(state)) = host.out.try_recv() else {
+        panic!("the state comes first");
+    };
+    assert_eq!(state.state_value().unwrap()["routines"], json!([]));
+
+    tokio::spawn(routine_watch::forward_changes(
+        host.service.subscribe(),
+        Arc::downgrade(&host.service),
+        host.env.relay.clone(),
+    ));
+    // A project's automation is not the watchers' business.
+    host.service.create("p1", "Digest").unwrap();
+    for name in ["One", "Two", "Three"] {
+        host.service
+            .create_routine(&member, hourly(name, "hi"))
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("one delta for the burst");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines.as_array().unwrap().len(), 3);
+    assert_eq!(routines[0]["memberId"], "rt-watch");
+    assert!(host.out.try_recv().is_err(), "exactly one delta");
+}

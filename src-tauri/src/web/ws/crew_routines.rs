@@ -1,0 +1,338 @@
+//! Crew members' routines over `/ws`: a crew-shaped surface over the
+//! automation service (`crate::automation::routines`). Every id that belongs
+//! to a project's automation answers `not_found`. Changes reach watchers
+//! through the `routines` scope of the `crew` watch.
+
+use super::*;
+use crate::automation::model::{Automation, AutomationId, RunId, Schedule};
+use crate::automation::routines::{RoutineDraft, RoutineRef, MAX_RUNS_PAGE};
+use crate::automation::scope::Missed;
+use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
+use crate::crew::routine_chat::{self, StartError};
+use crate::crew::routine_watch::{routine_view, routines};
+use crate::crew::{CrewStore, MemberId};
+
+const DEFAULT_RUNS: usize = 20;
+const MAX_ASK_BYTES: usize = 2 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ListPayload {
+    member_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunsPayload {
+    member_id: Option<String>,
+    routine_id: Option<String>,
+    limit: Option<usize>,
+    before: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SavePayload {
+    member_id: String,
+    routine_id: Option<String>,
+    base_revision: Option<u64>,
+    name: String,
+    message: String,
+    when: Schedule,
+    missed: Option<Missed>,
+    enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ApprovePayload {
+    routine_id: String,
+    revision: u64,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EnablePayload {
+    routine_id: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RoutinePayload {
+    routine_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RunPayload {
+    run_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AskPayload {
+    member_id: String,
+    text: String,
+}
+
+/// A refused request: the code, the message and what else the client needs.
+struct Refusal {
+    code: &'static str,
+    message: String,
+    details: Option<Value>,
+}
+
+impl Refusal {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            details: None,
+        }
+    }
+
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new("VALIDATION_ERROR", message)
+    }
+
+    fn unknown_member(id: &str) -> Self {
+        Self::new("not_found", format!("no crew member is named {id}"))
+    }
+
+    fn reply(self, id: String) -> WsReply {
+        let mut reply = WsReply::err_with_code(id, self.code, self.message);
+        if let Some(error) = reply.err.as_mut() {
+            error.details = self.details;
+        }
+        reply
+    }
+}
+
+impl From<ServiceError> for Refusal {
+    fn from(error: ServiceError) -> Self {
+        match error {
+            ServiceError::NotFound(what) => Self::new("not_found", format!("{what} not found")),
+            ServiceError::RevisionConflict { current } => Self {
+                details: Some(json!({ "currentRevision": current })),
+                ..Self::new(
+                    "REVISION_CONFLICT",
+                    format!("the routine changed since it was read: it is at revision {current}"),
+                )
+            },
+            ServiceError::HasIssues(issues) => {
+                let messages: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+                Self {
+                    details: Some(json!({ "issues": issues })),
+                    ..Self::invalid(messages.join("; "))
+                }
+            }
+            ServiceError::InvalidInput(message) => Self::invalid(message),
+            ServiceError::InvalidOps(error) => Self::invalid(error.to_string()),
+            ServiceError::NotApproved => Self::new(
+                "CREW_ROUTINE_NOT_APPROVED",
+                "approve the routine before running it",
+            ),
+            error @ (ServiceError::Secret(_) | ServiceError::Internal(_)) => {
+                log::error!("[crew-routines] a request failed: {error}");
+                Self::new(
+                    "CREW_ROUTINES_FAILED",
+                    "the routines could not be read or saved",
+                )
+            }
+        }
+    }
+}
+
+/// No automation service runs on this host.
+pub(super) fn unavailable(id: String) -> WsReply {
+    WsReply::err_with_code(
+        id,
+        "CREW_ROUTINES_UNAVAILABLE",
+        "routines are not available on this host",
+    )
+}
+
+fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
+    // The error may quote what was sent, so it goes back and is not logged.
+    serde_json::from_value(payload.clone())
+        .map_err(|error| Refusal::invalid(format!("malformed routine request: {error}")))
+}
+
+fn member_id(id: &str) -> Result<MemberId, Refusal> {
+    MemberId::parse(id).map_err(|_| Refusal::unknown_member(id))
+}
+
+/// `id` as a member who is on the crew now.
+fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
+    let member = member_id(id)?;
+    if crew.state().member(id).is_none() {
+        return Err(Refusal::unknown_member(id));
+    }
+    Ok(member)
+}
+
+pub(super) async fn handle_crew_routines(
+    id: String,
+    request: &str,
+    payload: &Value,
+    env: &HandlerEnv,
+) -> WsReply {
+    let Some(service) = crate::automation::service::installed() else {
+        return unavailable(id);
+    };
+    let Some(crew) = crate::crew::installed() else {
+        return WsReply::err(
+            id,
+            WsErrorCode::Unsupported,
+            "Crew is not available on this host",
+        );
+    };
+    let answered = if request == "crew_routine_ask" {
+        ask(payload, env, &crew).await
+    } else {
+        answer(request, payload, &service, &crew)
+    };
+    match answered {
+        Ok(payload) => WsReply::ok(id, Some(payload)),
+        Err(refusal) => {
+            info!("[crew-routines] {request} refused ({})", refusal.code);
+            refusal.reply(id)
+        }
+    }
+}
+
+fn answer(
+    request: &str,
+    payload: &Value,
+    service: &AutomationService,
+    crew: &CrewStore,
+) -> Result<Value, Refusal> {
+    let routine = |saved: ServiceResult<Automation>| -> Result<Value, Refusal> {
+        let saved = saved?;
+        let view = routine_view(service, &crew.state(), &saved)
+            .ok_or_else(|| Refusal::new("not_found", "routine not found"))?;
+        Ok(json!({ "routine": view }))
+    };
+    match request {
+        "crew_routines" => {
+            let ListPayload { member_id: member } = parse(payload)?;
+            let member = member.as_deref().map(|id| on_crew(crew, id)).transpose()?;
+            let listed = routines(service, &crew.state(), member.as_ref())?;
+            Ok(json!({ "routines": listed }))
+        }
+        "crew_routine_runs" => {
+            let asked: RunsPayload = parse(payload)?;
+            // A member who was let go keeps a readable history.
+            let member = asked.member_id.as_deref().map(member_id).transpose()?;
+            let runs = service.routine_runs(
+                member.as_ref(),
+                asked.routine_id.map(AutomationId::from).as_ref(),
+                asked.before,
+                asked.limit.unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS_PAGE),
+            )?;
+            Ok(json!({ "runs": runs }))
+        }
+        "crew_routine_save" => routine(save(parse(payload)?, service, crew)?),
+        "crew_routine_approve" => {
+            let asked: ApprovePayload = parse(payload)?;
+            routine(service.approve_routine(
+                &AutomationId::from(asked.routine_id),
+                asked.revision,
+                asked.enabled,
+            ))
+        }
+        "crew_routine_set_enabled" => {
+            let asked: EnablePayload = parse(payload)?;
+            let id = service.routine(&AutomationId::from(asked.routine_id))?.id;
+            routine(service.set_enabled(&id, asked.enabled))
+        }
+        "crew_routine_run_now" => {
+            let asked: RoutinePayload = parse(payload)?;
+            let run = service.run_routine_now(&AutomationId::from(asked.routine_id))?;
+            Ok(json!({ "run": run }))
+        }
+        "crew_routine_cancel_run" => {
+            let asked: RunPayload = parse(payload)?;
+            let cancelled = service.cancel_routine_run(&RunId::from(asked.run_id))?;
+            Ok(json!({ "cancelled": cancelled }))
+        }
+        "crew_routine_delete" => {
+            let asked: RoutinePayload = parse(payload)?;
+            service.delete_routine(&AutomationId::from(asked.routine_id))?;
+            Ok(json!({}))
+        }
+        other => Err(Refusal::invalid(format!("unknown routine request {other}"))),
+    }
+}
+
+/// A person's save: the outer error is a refusal of the request, the inner
+/// one the service's.
+fn save(
+    asked: SavePayload,
+    service: &AutomationService,
+    crew: &CrewStore,
+) -> Result<ServiceResult<Automation>, Refusal> {
+    let member = on_crew(crew, &asked.member_id)?;
+    let change = match (asked.routine_id, asked.base_revision) {
+        (None, _) => None,
+        (Some(id), Some(base_revision)) => Some(RoutineRef {
+            id: AutomationId::from(id),
+            base_revision,
+        }),
+        (Some(_), None) => {
+            return Err(Refusal::invalid(
+                "baseRevision is required to change a routine",
+            ))
+        }
+    };
+    // An editor that does not know `missed` leaves it as it is.
+    let missed = match (asked.missed, &change) {
+        (Some(missed), _) => missed,
+        (None, Some(change)) => service.routine(&change.id)?.missed,
+        (None, None) => Missed::default(),
+    };
+    let draft = RoutineDraft {
+        name: asked.name,
+        message: asked.message,
+        when: asked.when,
+        missed,
+    };
+    Ok(service.save_routine(&member, change, draft, asked.enabled.unwrap_or(true)))
+}
+
+async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result<Value, Refusal> {
+    let asked: AskPayload = parse(payload)?;
+    let member = on_crew(crew, &asked.member_id)?;
+    if asked.text.trim().is_empty() || asked.text.len() > MAX_ASK_BYTES {
+        return Err(Refusal::invalid(format!(
+            "text must contain 1 to {MAX_ASK_BYTES} bytes"
+        )));
+    }
+    let chat = routine_chat::ask(
+        &env.acp,
+        &env.relay,
+        crew,
+        &member,
+        &routine_chat::host_agent,
+        &asked.text,
+        routine_chat::ASK_BUSY_WAIT,
+    )
+    .await
+    .map_err(|error| match error {
+        StartError::Busy => Refusal::new(
+            "CREW_MEMBER_BUSY",
+            "the member is still working; try again in a moment",
+        ),
+        StartError::MemberGone => Refusal::unknown_member(&asked.member_id),
+        StartError::Paused => Refusal::new("CREW_PAUSED", "the member is paused"),
+        StartError::Unavailable(reason) => Refusal::new("CREW_CHAT_FAILED", reason),
+        StartError::Cancelled => Refusal::new("CREW_CHAT_FAILED", "the request was cancelled"),
+    })?;
+    Ok(json!({ "chatId": chat }))
+}
+
+#[cfg(test)]
+#[path = "crew_routines_tests.rs"]
+mod tests;

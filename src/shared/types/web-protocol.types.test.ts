@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 172 request types, including Crew approval commands', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(172)
+  it('exports exactly 181 request types, including Crew approval and routine commands', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(181)
     const expected = [
       'connect.status',
       'connect.link',
@@ -217,6 +217,15 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_rule_delete',
       'crew_rule_from_request',
       'crew_always_asks',
+      'crew_routines',
+      'crew_routine_runs',
+      'crew_routine_save',
+      'crew_routine_approve',
+      'crew_routine_set_enabled',
+      'crew_routine_run_now',
+      'crew_routine_cancel_run',
+      'crew_routine_delete',
+      'crew_routine_ask',
       'crew_member_upsert',
       'crew_member_let_go',
       'crew_group_upsert',

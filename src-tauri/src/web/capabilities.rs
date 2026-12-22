@@ -497,6 +497,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_requests"
         | "crew_rules"
         | "crew_always_asks"
+        | "crew_routines"
+        | "crew_routine_runs"
         | "crew_list"
         | "crew_member_memory"
         | "store_read"

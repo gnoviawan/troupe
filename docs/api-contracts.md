@@ -171,7 +171,7 @@ Tauri commands take camelCase arguments and run only from the `main` webview. Ot
 | --- | --- | --- | --- |
 | `automation_list` | `GET /api/automations?project_id=` | `projectId` | `Automation[]` |
 | `automation_get` | `GET /api/automations/{id}` | `id` | `AutomationDetail` (`{automation, issues, policy}`) |
-| `automation_create` | `POST /api/automations` | `projectId`, `name` | `Automation` |
+| `automation_create` | `POST /api/automations` | `projectId`, `name` | `Automation`. A `projectId` that starts with `crew:` is `invalid_input`. |
 | `automation_apply_ops` | `POST /api/automations/{id}/ops` | `id`, `baseRevision`, `ops` | `ApplyOpsResult` (`{automation, issues}`) |
 | `automation_preview_ops` | `POST /api/automations/{id}/ops/preview` | `id`, `baseRevision`, `ops` | `AutomationDetail`. A dry run of `automation_apply_ops` that saves and announces nothing. The automation is what a save would store: the next revision, so an approval of `baseRevision` no longer arms it and `next_run_at` is null. A stale `baseRevision` is the same `revision_conflict`. |
 | `automation_set_layout` | `POST /api/automations/{id}/layout` | `id`, `layout` | `Automation`. Saves canvas node positions (`{ [nodeId or "trigger"]: {x, y} }`) without a new revision, so an approval stands. A NaN or infinite coordinate under any key is `invalid_input` and nothing is saved. Otherwise keys that are not `trigger` or a node are dropped, and removing a node drops its position. |
@@ -207,7 +207,13 @@ A failure carries the service's code. On HTTP it also sets the status:
 | `FORBIDDEN` | 403 |
 | `internal` | 500 |
 
-Every change emits `automation_changed` with the payload `{project_id, automation_id}`. `automation_id` is `null` for a project-wide change, such as a secret name. When a chat agent calls `automation_propose`, the payload also carries `proposed: true` and, when the host knows the agent, `proposed_by` with its display name. A client that has that project on screen opens the Automations tab on the automation and shows a toast. Every client receives it once, as an `agents` watch delta `{event: "automation_changed", payload}`: web, phone, shared-live peers and the desktop renderer over its own channel carrier. There is no separate Tauri event.
+An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`).
+
+The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`.
+
+`Automation.missed` is `run_once` or `skip`, and is left out while it is `run_once`: with `skip`, a slot more than 15 minutes late is recorded as a `skipped` run with stop reason `missed` instead of running.
+
+Every change of a project's automation emits `automation_changed` with the payload `{project_id, automation_id}`. `automation_id` is `null` for a project-wide change, such as a secret name. When a chat agent calls `automation_propose`, the payload also carries `proposed: true` and, when the host knows the agent, `proposed_by` with its display name. A client that has that project on screen opens the Automations tab on the automation and shows a toast. Every client receives it once, as an `agents` watch delta `{event: "automation_changed", payload}`: web, phone, shared-live peers and the desktop renderer over its own channel carrier. There is no separate Tauri event.
 
 ## Data Migration Commands
 
@@ -599,6 +605,15 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. Returns `{rule}`. |
+| `crew_routines` | read | `{memberId?}` → `{routines}`: every member's routines, or one member's; see Crew routines below. |
+| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
+| `crew_routine_save` | command | Write access and `command_id`; creates or changes a routine and approves what it saved. Returns `{routine}`. |
+| `crew_routine_approve` | command | Write access and `command_id`; `{routineId, revision, enabled}` approves a member's proposal. Returns `{routine}`. |
+| `crew_routine_set_enabled` | idempotent | Write access; `{routineId, enabled}` returns `{routine}`. |
+| `crew_routine_run_now` | command | Write access and `command_id`; `{routineId}` starts a run and returns `{run}`. |
+| `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
+| `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
+| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -1103,6 +1118,103 @@ no wildcard credentialed CORS access is introduced. Challenge issuance stores no
 only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
 limited to 16 KiB and a five-second read deadline.
 
+### Crew routines (B11a)
+
+A routine makes a crew member do something on a schedule: at each slot the host
+starts a turn in the member's own home chat, with the member's role, memory, apps
+and approval rules. A routine is an automation whose `project_id` is
+`crew:<memberId>` and whose graph is the trigger and one `chat` node, so the
+scheduler, run history (30 days) and overlap rule are the automation engine's.
+
+Reads need View access. Every mutation needs Write access. The four commands
+marked "command" need an envelope `command_id` (the client API calls it
+`commandId`) and replay through the command ledger. The idempotent ones accept
+one, and clients should always send it:
+
+```json
+{
+  "id": "req-1",
+  "type": "crew_routine_save",
+  "command_id": "cmd-1",
+  "payload": {
+    "memberId": "ana",
+    "name": "Morning inbox sweep",
+    "message": "Sweep the inbox and draft replies.",
+    "when": { "kind": "cron", "expr": "0 8 * * *", "timezone": "Asia/Jakarta" }
+  }
+}
+```
+
+| Request | Class | Payload | Reply payload |
+| --- | --- | --- | --- |
+| `crew_routines` | read | `{memberId?}` | `{routines: CrewRoutine[]}`, in the crew's member order, then by name |
+| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?}` (`before` is epoch ms on `startedAt`) | `{runs: RoutineRun[]}`, newest first |
+| `crew_routine_save` | command | `{memberId, routineId?, baseRevision?, name, message, when, missed?, enabled?}` | `{routine: CrewRoutine}` |
+| `crew_routine_approve` | command | `{routineId, revision, enabled}` | `{routine: CrewRoutine}` |
+| `crew_routine_set_enabled` | idempotent | `{routineId, enabled}` | `{routine: CrewRoutine}` |
+| `crew_routine_run_now` | command | `{routineId}` | `{run: RoutineRun}` |
+| `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
+| `crew_routine_delete` | idempotent | `{routineId}` | `{}` |
+| `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
+
+`CrewRoutine` has `id`, `memberId`, `name`, `message` (what the member gets each
+time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
+anchor_ms}` or `{kind:"at", at}`), `whenLabel`, `missed` (`run_once | skip`),
+`enabled`, `armed` (enabled and approved), `proposed` (this revision waits for a
+person), `proposedBy?` (the member's name while `proposed`), `revision`,
+`approvedRevision?`, `nextRunAt?`, `upcoming` (slots in the next 7 days, at most
+20; empty while disabled; a proposal shows the slots it would get), `lastRun?`
+(`{runId, status, finishedAt}`), `consecutiveErrors`, `unseenFailures`,
+`createdAt` and `updatedAt`. Times are epoch ms.
+
+`RoutineRun` has `runId`, `routineId`, `memberId`, `routineName`, `trigger`
+(`scheduled | catch_up | manual`), `scheduledFor`, `startedAt`, `finishedAt?`,
+`status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
+`summary?` (the first line of the member's reply, at most 160 characters, secrets
+removed) and `chatId?` (known once the turn ended or was given up on). Runs of
+deleted routines stay listed until they are pruned.
+
+`stopReason` is `paused`, `member_busy` (the chat stayed busy for 10 minutes),
+`overlap` or `missed` on a skipped run; `member_gone`, `still_working` (the turn
+passed 2 hours and goes on), `turn_failed`, `routines_unavailable`, `stranded`,
+`host_stopped` or a reason the chat could not open on a failed one; `cancelled` on
+a cancelled one.
+
+- **Save** is a person's approval: the saved revision is approved and armed. No
+  `routineId` creates a routine. With one, `baseRevision` is required. `name` is
+  one line of 1 to 80 characters, `message` 1 to 8192 bytes, `enabled` defaults to
+  true, an omitted `missed` keeps the stored value (`run_once` on a new routine),
+  and a member has at most 32 routines. `message` is a template, so `{{ }}` holes
+  follow the automation rules.
+- **Missed slots:** with `run_once`, slots that passed while the computer slept
+  give one run when it is back. With `skip`, a slot more than 15 minutes late is
+  recorded `skipped` with `missed`.
+- **Proposals:** a member proposes with the host MCP tool `crew_routine_propose`
+  (`{name, message, when, missed?}`, returns `{routineId, revision, whenLabel,
+  nextRuns}`). It works only in a member's home chat; any other chat gets
+  `not_a_member_chat`. The routine is `proposed` and never runs until
+  `crew_routine_approve`. To try one first, approve with `enabled: false`, then
+  `crew_routine_run_now`.
+- **Ask** sends a person's sentence (1 to 2048 bytes) as a user turn. The
+  transcript shows the sentence as typed; the agent also gets a hidden
+  `<troupe-routine-request>` block that asks for a proposal. A busy chat is retried
+  for 120 seconds.
+- **In the chat**, a routine's turn has the id `routine-<runId>` and starts with the
+  line `Routine · <name>`, then a blank line and the message.
+- **Letting a member go** cancels a run in progress and deletes the member's
+  routines.
+
+Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
+`REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
+of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
+`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_ROUTINES_FAILED` and
+`CREW_ROUTINES_UNAVAILABLE` (the host has no automation service). A replayed
+refusal keeps the code and message but not `err.details`.
+
+`watch {watch:"crew", scope:"routines"}` sends `{routines}` for all members as its
+initial state and as each replacement delta. Deltas follow a change by about
+500 ms, and a burst of changes sends one.
+
 ### Crew approvals (B9)
 
 These host commands use the existing `/ws` request/reply envelopes on both
@@ -1122,7 +1234,8 @@ a valid envelope `command_id` (the client API calls it `commandId`); replay uses
 
 `watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
 initial state and each replacement delta, with the existing watch revisions.
-Changes publish only at permission lifecycle boundaries. The unscoped `crew`
+Changes publish only at permission lifecycle boundaries. Scope `routines` is
+described under Crew routines. The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 

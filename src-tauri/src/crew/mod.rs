@@ -14,6 +14,10 @@
 //! stopped crew chat reopens in its member's home, or in the parked folder
 //! of a member who was let go ([`reopen`]). The member's MCP server list is
 //! resolved on launch and saved on its chat for host reopens.
+//!
+//! A member's routines are automations in its scope
+//! (`crate::automation::routines`); [`routine_chat`] starts their turns
+//! and [`routine_watch`] sends their state to watchers.
 
 pub mod approvals;
 pub mod follow_up;
@@ -24,6 +28,8 @@ mod load;
 pub mod model;
 pub mod memory;
 pub mod reopen;
+pub mod routine_chat;
+pub mod routine_watch;
 pub mod store;
 pub mod turns;
 

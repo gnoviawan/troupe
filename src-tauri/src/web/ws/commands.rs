@@ -69,14 +69,28 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         fingerprint: Fingerprint::of(kind, &request.payload),
     };
     let job_env = env.clone();
+    // The ledger keeps a refusal's code and message only, so the request
+    // that ran it gets `err.details` past the ledger; a replay has none.
+    let details = Arc::new(std::sync::OnceLock::new());
+    let job_details = Arc::clone(&details);
     let result = run_command(
         &env.relay,
         &env.acp,
         command,
-        async move { settled_of(&route_and_stamp(request, &job_env).await) },
+        async move {
+            let reply = route_and_stamp(request, &job_env).await;
+            if let Some(found) = reply.err.as_ref().and_then(|error| error.details.clone()) {
+                let _ = job_details.set(found);
+            }
+            settled_of(&reply)
+        },
     )
     .await;
-    reply_of(id, kind, result)
+    let mut reply = reply_of(id, kind, result);
+    if let Some(error) = reply.err.as_mut() {
+        error.details = details.get().cloned();
+    }
+    reply
 }
 
 /// Route `request` and set `visible_at` on an ok reply of a session-scoped

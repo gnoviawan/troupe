@@ -103,8 +103,24 @@ pub(super) fn handle_crew_member_let_go(id: String, payload: &Value) -> WsReply 
         Err(reply) => return *reply,
     };
     with_store(id, "crew_member_let_go", |store| {
-        store.let_go(&parsed.member_id)
+        let view = store.let_go(&parsed.member_id)?;
+        stop_routines(&parsed.member_id);
+        Ok(view)
     })
+}
+
+/// The member is gone, so its routines stop and are deleted. One left behind
+/// would only fail `member_gone` at its next slot.
+fn stop_routines(member: &str) {
+    let (Some(service), Ok(member)) = (
+        crate::automation::service::installed(),
+        crate::crew::MemberId::parse(member),
+    ) else {
+        return;
+    };
+    if let Err(error) = service.delete_member_routines(&member) {
+        log::warn!("[crew] the routines of a let-go member were not all deleted: {error}");
+    }
 }
 
 #[derive(Debug, Deserialize)]

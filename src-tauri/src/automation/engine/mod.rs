@@ -5,6 +5,7 @@
 //! parked ones and fires one catch-up per past-due automation.
 
 mod agent;
+mod chat;
 mod control;
 mod executor;
 mod http;
@@ -29,8 +30,10 @@ use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
     Automation, AutomationChanged, AutomationId, NodeSpec, Run, RunId, RunStatus, RunTrigger,
 };
+use super::scope::{Missed, Scope, MISSED_AFTER_MS};
 use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, StoreResult};
+pub use chat::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn};
 use executor::WalkResult;
 use crate::acp::AcpManager;
 
@@ -39,6 +42,7 @@ const PRUNE_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 const RUN_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 pub const OVERLAP_REASON: &str = "overlap";
+pub const MISSED_REASON: &str = "missed";
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
@@ -87,6 +91,9 @@ pub struct EngineDeps {
     pub http: HttpConfig,
     pub mcp_servers: ProjectMcpServers,
     pub mcp_client: Arc<dyn McpClient>,
+    /// Where crew members' routines run; `None` fails them
+    /// `routines_unavailable`.
+    pub member_chats: Option<Arc<dyn MemberChats>>,
 }
 
 struct ActiveRun {
@@ -105,6 +112,7 @@ pub struct Engine {
     clock: Arc<dyn Clock>,
     http: http::HttpRunner,
     mcp: Arc<McpTools>,
+    member_chats: Option<Arc<dyn MemberChats>>,
     changes: broadcast::Sender<AutomationChanged>,
     /// One entry per automation with a run in flight: the overlap guard and
     /// the cancel handle.
@@ -127,6 +135,7 @@ impl Engine {
             http,
             mcp_servers,
             mcp_client,
+            member_chats,
         } = deps;
         let changes = broadcast::channel(256).0;
         let mcp = McpTools::new(
@@ -145,6 +154,7 @@ impl Engine {
             clock,
             http: http::HttpRunner::new(http)?,
             mcp,
+            member_chats,
             changes,
             active: Mutex::new(HashMap::new()),
             tasks: TaskTracker::new(),
@@ -241,6 +251,11 @@ impl Engine {
                     automation,
                     scheduled_for,
                 }) => {
+                    let late = now - scheduled_for > MISSED_AFTER_MS;
+                    if automation.missed == Missed::Skip && late {
+                        self.skip_missed(&automation, trigger, scheduled_for);
+                        continue;
+                    }
                     if let Err(error) = self.start_run(&automation, trigger, scheduled_for) {
                         log::error!(
                             "[Automation] could not start run of {}: {error}",
@@ -272,28 +287,9 @@ impl Engine {
         let mut active = self.active.lock();
         let overlapping =
             active.contains_key(&automation.id) || self.store.has_active_run(&automation.id)?;
-        let id = RunId::generate();
-        let mut run = Run {
-            worktree_id: workdir::worktree_name(&id, automation.isolation),
-            id,
-            automation_id: automation.id.clone(),
-            revision: automation.revision,
-            graph: automation.graph.clone(),
-            trigger,
-            scheduled_for,
-            status: RunStatus::Running,
-            started_at: now,
-            finished_at: None,
-            stop_reason: None,
-            summary: None,
-            conversation_id: None,
-            parked: None,
-        };
+        let mut run = new_run(automation, trigger, scheduled_for, now);
         if overlapping {
-            run.status = RunStatus::Skipped;
-            run.finished_at = Some(now);
-            run.stop_reason = Some(OVERLAP_REASON.to_string());
-            run.worktree_id = None;
+            skip(&mut run, OVERLAP_REASON);
             self.store.insert_run(&run)?;
             drop(active);
             log::info!(
@@ -324,6 +320,40 @@ impl Engine {
         self.notify(&automation.project_id, Some(&automation.id));
         self.spawn_execute(run.clone(), automation.project_id.clone(), cancel);
         Ok(run)
+    }
+
+    /// Records the slot of an automation that skips missed slots, and runs
+    /// nothing.
+    fn skip_missed(&self, automation: &Automation, trigger: RunTrigger, scheduled_for: i64) {
+        let mut run = new_run(automation, trigger, scheduled_for, self.now_ms());
+        skip(&mut run, MISSED_REASON);
+        match self.store.insert_run(&run) {
+            Ok(()) => log::info!(
+                "[Automation] skipped a missed slot of {}",
+                automation.id
+            ),
+            Err(error) => log::error!(
+                "[Automation] missed slot of {} not recorded: {error}",
+                automation.id
+            ),
+        }
+        self.notify(&automation.project_id, Some(&automation.id));
+    }
+
+    /// Where a run of `project_id` works: the project's root, or the
+    /// member's home folder.
+    fn root_of(&self, project_id: &str) -> Result<PathBuf, String> {
+        match Scope::parse(project_id) {
+            Scope::Project(id) => {
+                (self.project_roots)(&id).ok_or_else(|| "project_unavailable".to_string())
+            }
+            Scope::Member(member) => self
+                .member_chats
+                .as_ref()
+                .ok_or(chat::UNAVAILABLE)?
+                .home(&member)
+                .ok_or_else(|| chat::MEMBER_GONE.to_string()),
+        }
     }
 
     fn spawn_execute(self: &Arc<Self>, run: Run, project_id: String, cancel: CancellationToken) {
@@ -368,13 +398,11 @@ impl Engine {
     }
 
     async fn execute(self: Arc<Self>, run: Run, project_id: String, cancel: CancellationToken) {
-        let result = match workdir::Workdir::prepare(
-            &self.project_roots,
-            &project_id,
-            run.worktree_id.as_deref(),
-        )
-        .await
-        {
+        let dir = match self.root_of(&project_id) {
+            Ok(root) => workdir::Workdir::prepare(root, run.worktree_id.as_deref()).await,
+            Err(reason) => Err(reason),
+        };
+        let result = match dir {
             Ok(dir) => {
                 let scope = executor::RunScope {
                     engine: &self,
@@ -398,7 +426,7 @@ impl Engine {
                     &run.id,
                     outcome.status,
                     outcome.stop_reason.as_deref(),
-                    None,
+                    outcome.summary.as_deref(),
                     self.now_ms(),
                 ) {
                     log::error!("[Automation] settle of run {} failed: {error}", run.id);
@@ -494,6 +522,34 @@ impl Engine {
     }
 }
 
+fn new_run(automation: &Automation, trigger: RunTrigger, scheduled_for: i64, now: i64) -> Run {
+    let id = RunId::generate();
+    Run {
+        worktree_id: workdir::worktree_name(&id, automation.isolation),
+        id,
+        automation_id: automation.id.clone(),
+        revision: automation.revision,
+        graph: automation.graph.clone(),
+        trigger,
+        scheduled_for,
+        status: RunStatus::Running,
+        started_at: now,
+        finished_at: None,
+        stop_reason: None,
+        summary: None,
+        conversation_id: None,
+        parked: None,
+    }
+}
+
+/// Makes a new run one that never executes.
+fn skip(run: &mut Run, reason: &str) {
+    run.status = RunStatus::Skipped;
+    run.finished_at = Some(run.started_at);
+    run.stop_reason = Some(reason.to_string());
+    run.worktree_id = None;
+}
+
 /// Drops `run`'s entry, leaving one a newer run of the automation holds.
 fn forget(active: &mut HashMap<AutomationId, ActiveRun>, run: &Run) {
     if active
@@ -559,6 +615,8 @@ impl EngineHandle {
 
 #[cfg(test)]
 mod approval_tests;
+#[cfg(test)]
+mod chat_tests;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]

@@ -1,7 +1,11 @@
 use serde_json::{json, Value};
 
+use super::engine::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn};
 use super::graph::apply_ops;
-use super::model::{Automation, AutomationId, Graph, NodeId, Op, Trigger};
+use super::model::{Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, Schedule, Trigger};
+use super::routines::RoutineDraft;
+use super::scope::Missed;
+use crate::crew::model::MemberId;
 
 /// Chat history with no prompts.
 pub fn no_history() -> std::sync::Arc<dyn super::suggest::PromptHistory> {
@@ -94,6 +98,118 @@ pub fn sample_automation() -> Automation {
     a
 }
 
+/// An installed service for one test, seen only on the test's own thread, so
+/// tests that expect none are left alone. Use a current-thread runtime.
+pub(crate) mod test_install {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use crate::automation::service::AutomationService;
+
+    thread_local! {
+        static CURRENT: RefCell<Option<Arc<AutomationService>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn current() -> Option<Arc<AutomationService>> {
+        CURRENT.with(|current| current.borrow().clone())
+    }
+
+    /// Uninstalls when dropped.
+    pub(crate) struct Installed;
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            CURRENT.with(|current| current.borrow_mut().take());
+        }
+    }
+
+    pub(crate) fn install(service: Arc<AutomationService>) -> Installed {
+        CURRENT.with(|current| *current.borrow_mut() = Some(service));
+        Installed
+    }
+}
+
+/// Home chats that answer every post with `reply`, or hold it until its run
+/// is cancelled when there is none.
+pub struct FakeChats {
+    pub home: Option<std::path::PathBuf>,
+    pub reply: parking_lot::Mutex<Option<Result<RoutineTurn, RoutinePostError>>>,
+    /// `(member id, post)` in order.
+    pub posts: parking_lot::Mutex<Vec<(String, RoutinePost)>>,
+}
+
+impl FakeChats {
+    pub fn answering(
+        reply: Option<Result<RoutineTurn, RoutinePostError>>,
+    ) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            home: Some(std::env::temp_dir()),
+            reply: parking_lot::Mutex::new(reply),
+            posts: parking_lot::Mutex::default(),
+        })
+    }
+
+    /// Every turn ends at once in `chat-ana`.
+    pub fn delivering() -> std::sync::Arc<Self> {
+        Self::answering(Some(Ok(RoutineTurn {
+            chat_id: "chat-ana".to_string(),
+            summary: Some("Sent the digest.".to_string()),
+        })))
+    }
+}
+
+impl MemberChats for FakeChats {
+    fn home(&self, _: &MemberId) -> Option<std::path::PathBuf> {
+        self.home.clone()
+    }
+
+    fn post(
+        &self,
+        member: &MemberId,
+        post: RoutinePost,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> futures::future::BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
+        self.posts.lock().push((member.to_string(), post));
+        let reply = self.reply.lock().clone();
+        Box::pin(async move {
+            match reply {
+                Some(reply) => reply,
+                None => {
+                    cancel.cancelled().await;
+                    Err(RoutinePostError::Cancelled {
+                        chat_id: "chat-ana".to_string(),
+                    })
+                }
+            }
+        })
+    }
+}
+
+/// The run `id` once it is no longer running.
+pub async fn run_settled(store: &super::store::AutomationStore, id: &RunId) -> Run {
+    for _ in 0..1_500 {
+        let run = store.get_run(id).unwrap().unwrap();
+        if run.status != RunStatus::Running {
+            return run;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("run {id} never settled");
+}
+
+/// A draft that runs every hour.
+pub fn hourly(name: &str, message: &str) -> RoutineDraft {
+    RoutineDraft {
+        name: name.to_string(),
+        message: message.to_string(),
+        when: Schedule::Every {
+            every_ms: 3_600_000,
+            anchor_ms: 0,
+        },
+        missed: Missed::RunOnce,
+    }
+}
+
 pub use engine_support::*;
 
 mod engine_support {
@@ -106,7 +222,7 @@ mod engine_support {
 
     use crate::acp::AcpManager;
     use crate::automation::agents::AgentRegistry;
-    use crate::automation::engine::{Clock, Engine, EngineDeps, HttpConfig};
+    use crate::automation::engine::{Clock, Engine, EngineDeps, HttpConfig, MemberChats};
     use crate::automation::mcp::{McpClient, ProjectMcpServers};
     use crate::automation::secrets::{SecretError, SecretVault, Secrets};
     use crate::automation::store::AutomationStore;
@@ -189,7 +305,7 @@ mod engine_support {
         mcp_client: Arc<dyn McpClient>,
     ) -> TestEngine {
         let store = Arc::new(AutomationStore::open_in_memory().unwrap());
-        build(store, root, vault, http, mcp_servers, mcp_client)
+        build(store, root, vault, http, mcp_servers, mcp_client, None)
     }
 
     /// [`test_engine`] over `store`, so a second engine can stand in for a
@@ -202,7 +318,22 @@ mod engine_support {
     ) -> TestEngine {
         let none: ProjectMcpServers = Arc::new(|_| Vec::new());
         let client = crate::automation::mcp::test_support::FakeMcp::new();
-        build(store, root, vault, http, none, client)
+        build(store, root, vault, http, none, client, None)
+    }
+
+    /// An engine on an in-memory store that posts routines to `chats`, with
+    /// no secrets and no project.
+    pub fn test_engine_with_chats(chats: Option<Arc<dyn MemberChats>>) -> TestEngine {
+        let none: ProjectMcpServers = Arc::new(|_| Vec::new());
+        build(
+            Arc::new(AutomationStore::open_in_memory().unwrap()),
+            std::env::temp_dir(),
+            Arc::new(MemoryVault::default()),
+            HttpConfig::default(),
+            none,
+            crate::automation::mcp::test_support::FakeMcp::new(),
+            chats,
+        )
     }
 
     fn build(
@@ -212,6 +343,7 @@ mod engine_support {
         http: HttpConfig,
         mcp_servers: ProjectMcpServers,
         mcp_client: Arc<dyn McpClient>,
+        member_chats: Option<Arc<dyn MemberChats>>,
     ) -> TestEngine {
         let clock = FakeClock::at(1_000);
         let agents = Arc::new(AgentRegistry::in_memory());
@@ -226,6 +358,7 @@ mod engine_support {
             http,
             mcp_servers,
             mcp_client,
+            member_chats,
         })
         .unwrap();
         TestEngine {

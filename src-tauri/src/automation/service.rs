@@ -11,7 +11,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use super::agents::{self, AgentRegistry, KnownAgent};
-use super::engine::{Engine, EngineDeps, HttpConfig, ProjectRoots, SystemClock};
+use super::engine::{Engine, EngineDeps, HttpConfig, MemberChats, ProjectRoots, SystemClock};
 use super::graph::{self, OpError};
 use super::mcp::{
     find_server, literal_argument, Literal, Lookup, McpFailure, McpServerEntry, ProjectMcpServers,
@@ -24,6 +24,7 @@ use super::model::{
 };
 use super::policy;
 use super::schedule;
+use super::scope::{self, Scope, MEMBER_PREFIX};
 use super::secrets::{self, SecretError, Secrets};
 use super::store::{armed_next_run, AutomationStore, StoreError, DB_FILE_NAME};
 use super::suggest::{self, Candidate, Prompt, PromptHistory, SessionHistory, Suggestion};
@@ -45,6 +46,10 @@ pub fn install(service: Arc<AutomationService>) {
 }
 
 pub fn installed() -> Option<Arc<AutomationService>> {
+    #[cfg(test)]
+    if let Some(service) = super::test_support::test_install::current() {
+        return Some(service);
+    }
     INSTALLED.get().cloned()
 }
 
@@ -152,11 +157,13 @@ impl AutomationService {
     /// in `data_dir`, secrets in the OS keychain or, without one, the file
     /// vault in `data_dir`, suggestions from the chats `acp` persists, and
     /// `mcp_tool` nodes calling the servers `mcp_servers` lists over rmcp.
+    /// Crew members' routines run in `member_chats`.
     pub fn open(
         data_dir: &Path,
         acp: Arc<AcpManager>,
         project_roots: ProjectRoots,
         mcp_servers: ProjectMcpServers,
+        member_chats: Option<Arc<dyn MemberChats>>,
     ) -> Result<Self, String> {
         let store = Arc::new(
             AutomationStore::open(&data_dir.join(DB_FILE_NAME))
@@ -176,6 +183,7 @@ impl AutomationService {
             http: HttpConfig::default(),
             mcp_servers,
             mcp_client: Arc::new(RmcpClient),
+            member_chats,
         })?;
         Ok(Self::new(engine, history))
     }
@@ -207,6 +215,12 @@ impl AutomationService {
         if project_id.is_empty() || name.is_empty() {
             return Err(ServiceError::InvalidInput(
                 "an automation needs a project and a name".to_string(),
+            ));
+        }
+        // Routines enter a member's scope only through `create_routine`.
+        if project_id.starts_with(MEMBER_PREFIX) {
+            return Err(ServiceError::InvalidInput(
+                "a crew member's routines are made in Crew".to_string(),
             ));
         }
         let now = self.engine.now_ms();
@@ -287,6 +301,11 @@ impl AutomationService {
             return Err(ServiceError::RevisionConflict {
                 current: current.revision,
             });
+        }
+        if scope::ops_add_chat(ops) && Scope::member(&current.project_id).is_none() {
+            return Err(ServiceError::InvalidInput(
+                "a chat node works only in a crew member's routine".to_string(),
+            ));
         }
         graph::apply_ops(&current, ops).map_err(ServiceError::InvalidOps)
     }
@@ -683,7 +702,7 @@ impl AutomationService {
         issues
     }
 
-    fn changed(&self, automation: &Automation) {
+    pub(super) fn changed(&self, automation: &Automation) {
         self.engine
             .notify(&automation.project_id, Some(&automation.id));
     }
