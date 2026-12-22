@@ -7,7 +7,7 @@ use crate::web::auth::{principal::{DevicePrincipal, RemoteAuth}, registry::{Acce
 
 fn env_for_phone(dir: &tempfile::TempDir, ceiling: Access) -> (HandlerEnv, Arc<RemoteAuth>) {
     let auth = RemoteAuth::shared(dir.path().into()).unwrap();
-    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "ios".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, approval_code_hash: None, origin: DeviceOrigin::Connect, legacy_device_id: None }).unwrap();
+    auth.registry.write().upsert(dir.path(), Device { id: "phone".into(), name: "Phone".into(), platform: "ios".into(), first_seen: 1, last_seen: 1, access: Access::ViewOnly, approval: Approval::Approved, public_spki: "public".into(), credential_hash: "hash".into(), revoked: false, can_approve: false, approval_code_hash: None, origin: DeviceOrigin::Connect, legacy_device_id: None }).unwrap();
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![]));
     let registry = Arc::new(ProjectRegistry::new());

@@ -405,3 +405,47 @@ async fn subagent_prompts_outlive_the_chat_turn_and_end_with_its_agent() {
     assert!(!question_outstanding(&host, "q-child"));
     assert!(listed_prompts(&host).is_empty(), "{:?}", listed_prompts(&host));
 }
+
+/// `respond_permission` enforcement: a signed full-control device answers
+/// only while its live `can_approve` capability is on; a legacy principal
+/// keeps the prior write-only behavior.
+#[tokio::test(start_paused = true)]
+async fn a_signed_device_needs_can_approve_but_legacy_keeps_the_prior_behavior() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+
+    let mut signed = host.connect();
+    let device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "approval-phone",
+        "approval-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    let challenge = signed.peer.wait_event("authChallenge").await;
+    let auth_reply = signed
+        .request("signed-auth", "authenticate", device.payload(&challenge["payload"]))
+        .await;
+    assert_eq!(auth_reply["ok"], true, "{auth_reply}");
+
+    permission_request(&host, "perm-signed-on", TICKET_AGENT, SESSION);
+    let allowed = respond(&mut signed, "signed-on", "perm-signed-on").await;
+    assert_eq!(allowed["ok"], true, "{allowed}");
+
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "approval-phone", false)
+        .unwrap();
+    permission_request(&host, "perm-signed-off", TICKET_AGENT, SESSION);
+    let refused = respond(&mut signed, "signed-off", "perm-signed-off").await;
+    assert_eq!(refused["err"]["code"], "APPROVE_NOT_ALLOWED", "{refused}");
+    assert!(outstanding(&host, "perm-signed-off"), "a refused answer must not resolve the ticket");
+
+    let mut legacy = host.connect();
+    legacy.authenticate().await;
+    let legacy_answer = respond(&mut legacy, "legacy-answer", "perm-signed-off").await;
+    assert_eq!(legacy_answer["ok"], true, "{legacy_answer}");
+}

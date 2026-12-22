@@ -15,6 +15,7 @@ fn connect_viewer(id: &str) -> Device {
         public_spki: "device-public-key".into(),
         credential_hash: Credential::generate().unwrap().hash(),
         revoked: false,
+        can_approve: false,
         approval_code_hash: None,
         origin: DeviceOrigin::Connect,
         legacy_device_id: None,

@@ -278,7 +278,7 @@ async fn fresh_auth_directory_protects_only_exact_secrets_before_challenges() {
         dir.path(), false, false, Some(auth), OriginPolicy::default(), None,
     );
     std::fs::create_dir_all(dir.path().join("remote")).unwrap();
-    for name in ["remote/identity.json", "remote/devices.json", "remote/vapid.json", "web-auth-token", "host-local.token", "remote/routes.json", "project.svg"] {
+    for name in ["remote/identity.json", "remote/devices.json", "remote/vapid.json", "remote/push-answer.json", "web-auth-token", "host-local.token", "remote/routes.json", "project.svg"] {
         let path = dir.path().join(name);
         std::fs::write(&path, "{}").unwrap();
         for route in ["read", "raw"] {

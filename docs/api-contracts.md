@@ -559,10 +559,11 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `push.config` | read | Returns `{publicKey, supported: true}` using the persisted VAPID public key. Requires a live approved, non-revoked device. Initial key creation uses `TROUPE_VAPID_SUBJECT` (mailto/HTTPS), defaulting to `https://troupe.dev`; a persisted contact is preserved. |
 | `push.subscribe` | idempotent | Registers `{subscription: {endpoint, keys: {p256dh, auth}, expirationTime?}, origin, hideContent}` and returns `{id}`. The principal supplies deviceId. Validates endpoint, P-256/auth keys, origin, future expiration and the 8 KiB request cap; limits registration to 10/minute and 4 endpoints per device, updating an existing endpoint in place. Storage uses owner-only atomic `remote/push.json` writes with a 1 MiB total cap and Unix-millisecond timestamps. Stale generations and revoked devices are inert; revoke removes their records. |
 | `push.unsubscribe` | idempotent | Removes the calling device's subscription by `{id}` and returns `{}`. Missing ids and another device's ids both return `PUSH_NOT_FOUND`; pending or revoked devices cannot call it. |
-| `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval, revoked and `changesRequested` only — never `publicSpki`, `credentialHash`, or the approval-code hash. `changesRequested: true` marks an approved view-only device waiting for the owner to let it make changes. |
+| `devices.list` | read | Lists public paired-device records as an array. Records contain id, name, platform, first/last seen, access, approval, revoked, `canApprove` and `changesRequested` only — never `publicSpki`, `credentialHash`, or the approval-code hash. `canApprove` is the effective permission-answer capability: owner-enabled, approved, non-revoked and full-control; it is omitted when false for additive-wire compatibility. `changesRequested: true` marks an approved view-only device waiting for the owner to let it make changes. |
 | `devices.revoke` | idempotent | Revokes `{deviceId}` and returns `{deviceId, revoked: true}`. The registry write commits before live disconnects begin. |
 | `devices.approve` | command | Approves `{deviceId}` when its six-digit pairing approval code matches (constant time) and sets its access; returns the public device. The same request approves a device's request to make changes (`changesRequested`) with the code that device shows: it gets the requested access (normally `full-control`, refused with `REMOTE_POLICY_VIEW_ONLY` under a view-only administrator policy) and its live sockets reconnect with `1012 DEVICE_ACCESS_CHANGED`. The code is cleared by the decision and is never ledgered. |
 | `devices.set_access` | idempotent | Sets `{deviceId, access}` on an approved, non-revoked device and returns the public device. `full-control` is refused with `REMOTE_POLICY_VIEW_ONLY` while administrator policy caps remote access at view-only. The device's live sockets close with `1012 DEVICE_ACCESS_CHANGED` and reconnect with the new access. |
+| `device_set_can_approve` | command | Sets `{deviceId, canApprove}` on an approved, non-revoked device and returns the public device. Like the other device-administration commands it needs an approved full-control or host-local caller. The outer frame requires `command_id`; a same-fingerprint resend replays the first outcome. The owner preference may be edited while a device is view-only, but it takes effect only with full control. The host-local entry always can approve and is `DEVICE_HOST_LOCAL_IMMUTABLE`. Open device lists refresh through the same secret-free `device.approved` announcement as access changes. |
 | `devices.reject` | idempotent | Permanently rejects a pending `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`; repeating rejection succeeds, while an approved or revoked device is refused with a typed code. On a device with `changesRequested` it declines only the request: the device stays approved and view-only, and `device.approved {deviceId, access: "view-only"}` refreshes open device lists. |
 | `devices.restore` | idempotent | Restores a removed (revoked), approved `{deviceId}` and returns the public device, now view-only with no approval code; open device lists refresh on `device.approved`. A device that was never removed is refused `DEVICE_NOT_REVOKED`, a pending or rejected one `DEVICE_NOT_APPROVED`, and an old shared-token (compatibility) device `DEVICE_RESTORE_COMPAT_UNSUPPORTED` (it must pair again). |
 | `devices.forget` | idempotent | Deletes the record of a removed (revoked) or rejected `{deviceId}` and returns `{deviceId, forgotten: true}`; any other device is refused `DEVICE_NOT_REMOVED`. The registry keeps a tombstone of the device key (or compatibility id), so Troupe Connect and legacy-token enrollment keep refusing it; only a new pairing code admits it again. Open device lists refresh on `device.revoked {deviceId}`. |
@@ -605,7 +606,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `set_config_option` | idempotent | Sets one session config option. |
 | `set_mode` | idempotent | Sets the session mode. |
 | `set_model` | idempotent | Sets the session model. |
-| `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
+| `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A signed device principal must currently be approved, non-revoked, full-control and owner-enabled for approvals (`APPROVE_NOT_ALLOWED` otherwise); host-local principals always may approve and legacy principals keep the prior write-only behavior. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
 | `browser_stop` | idempotent | Stops agent browsing for `{sessionId}` until the user's next prompt, with the same approver rule as browser consent tickets. Desktop parity with the `browser_stop` Tauri command. `unsupported` on a host without the browser. |
 | `answer_question` | command | Answers a `question_request`. The first answer wins. |
 | `answer_mcp_install` | command | Answers an `mcp_install_request`. Payload: `requestId`, `sessionId`, `decision` (`decline`, `preview`, or `approve`), optional `inputs` and `secretValues`. Approve also sends the card's `planId` and `launchDigest`. A mismatch or a missing plan does not commit. Only a connection that passed the host's web-token gate and is subscribed to that session may answer (`permission_denied` otherwise). The session id must be the install's session. The first answer wins; a later one is `already_resolved`, and an unknown id is `stale`. An answer within 750 ms of the card is `rate_limited`, the same floor as a host ticket. `secretValues` are not logged and the request never enters the receipt ledger. Desktop parity with `acp_answer_mcp_install`. |
@@ -793,7 +794,7 @@ A device signed in to the GitHub account this host is linked to can instead sign
 
 ### HTTP routes
 
-Each route is behind the web token gate when the host has one (`GATED_PREFIXES` in `src-tauri/src/web/router/gate.rs`).
+Each route is behind the web token gate when the host has one (`GATED_PREFIXES` in `src-tauri/src/web/router/gate.rs`), except the public routes in `PUBLIC_PATHS`; `/api/push/answer` below is one because its signed single-use token is the credential.
 
 <!-- acp-reference:http-routes -->
 | Route | Methods | Mirrors |
@@ -803,6 +804,26 @@ Each route is behind the web token gate when the host has one (`GATED_PREFIXES` 
 | `/acp/factory-key` | `GET`, `POST` | `acp_factory_key_status`, `acp_factory_key_save` |
 | `/acp/install` | `POST` | `install_acp_agent` |
 | `/host/agent-idle-window` | `GET`, `POST` | `acp_get_agent_idle_window`, `acp_set_agent_idle_window` |
+
+### Web Push approval answers
+
+A `permission-needed` push payload is the existing versioned envelope (`v`, `eventId`, `hostId`, optional `chatId`, `kind`, `url`, `title`, `body`) and stays within 3072 bytes. When content is visible, its body is `Approval needed: <tool title>` when the request carries a tool title; hidden content keeps the generic `An agent needs you` body.
+
+For a subscribing device that may approve, the payload also carries exactly:
+
+```ts
+{
+  actions: [
+    { action: 'approve', title: 'Approve' },
+    { action: 'reject', title: 'Reject' }
+  ],
+  answerToken: string
+}
+```
+
+Devices without the capability receive neither field, and an administrator view-only/off policy suppresses them too. `answerToken` is a 10-minute, single-use HMAC-signed token bound to the host id, permission request id, device id, and the exact allow/reject option ids. The host secret lives in owner-only `remote/push-answer.json`; only SHA-256 token fingerprints are kept as spent records, and tokens are never logged.
+
+`POST /api/push/answer` takes `{answerToken, action}` where `action` is `approve` or `reject`. It verifies signature, expiry, host binding, single use, and the device's live approved/non-revoked/full-control/can-approve state before touching the request. Approve selects the bound `allow_once` option; reject selects the bound `reject_once` option, or cancels when the request offered none. Success is `200 {success:true, answered:true}`. An already-answered permission is the non-error `409 {success:true, answered:false, alreadyAnswered:true}`. Bad tokens are `401` (`PUSH_ANSWER_INVALID`, `PUSH_ANSWER_EXPIRED`, or `PUSH_ANSWER_REPLAYED`), ineligible devices or administrator policy `403` (`DEVICE_REVOKED`, `APPROVE_NOT_ALLOWED`, `REMOTE_POLICY_VIEW_ONLY`, or `REMOTE_POLICY_OFF`), a permission that is gone `404` (`stale`), and unavailable host state `503` (`AUTH_UNAVAILABLE` or `PUSH_ANSWER_UNAVAILABLE`).
 
 ## ACP Agent Chat Events
 

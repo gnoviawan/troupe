@@ -906,6 +906,7 @@ impl RemoteAuth {
             platform: device_platform,
             first_seen: now,
             last_seen: now,
+            can_approve: access == Access::FullControl,
             access,
             approval,
             public_spki: public_spki.to_string(),

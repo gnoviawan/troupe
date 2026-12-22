@@ -303,6 +303,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   'devices.revoke': ['idempotent', null],
   'devices.approve': ['command', 'never'],
   'devices.set_access': ['idempotent', null],
+  device_set_can_approve: ['command', 'payload'],
   'devices.reject': ['idempotent', null],
   'devices.request_changes': ['command', 'never'],
   'devices.restore': ['idempotent', null],

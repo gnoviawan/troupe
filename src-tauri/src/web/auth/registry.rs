@@ -21,12 +21,17 @@ pub enum DeviceOrigin {
     Connect,
     Compat,
 }
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String, pub name: String, pub platform: String,
     pub first_seen: u64, pub last_seen: u64, pub access: Access, pub approval: Approval,
     pub public_spki: String, pub credential_hash: String, pub revoked: bool,
+    /// Whether this signed device may answer permission requests. The wire
+    /// projection and every enforcement path also require approved
+    /// full-control access, so a view-only device can never approve even
+    /// while this stored owner preference is true.
+    pub can_approve: bool,
     /// Hash of the six-digit comparison code. On a `Pending` device it is the
     /// enrollment approval code. On an `Approved` view-only device it is an
     /// open "wants to make changes" request (see [`Device::changes_requested`]);
@@ -42,7 +47,69 @@ pub struct Device {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_device_id: Option<String>,
 }
+impl<'de> Deserialize<'de> for Device {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct DeviceFile {
+            id: String,
+            name: String,
+            platform: String,
+            first_seen: u64,
+            last_seen: u64,
+            access: Access,
+            approval: Approval,
+            public_spki: String,
+            credential_hash: String,
+            revoked: bool,
+            /// Registries written before approving was a separate capability
+            /// carry no value. Those devices kept whatever access they had,
+            /// so an approved full-control device migrates to `true` and every
+            /// other row to `false`; an explicit value always wins.
+            #[serde(default)]
+            can_approve: Option<bool>,
+            #[serde(default)]
+            approval_code_hash: Option<String>,
+            #[serde(default)]
+            origin: DeviceOrigin,
+            #[serde(default)]
+            legacy_device_id: Option<String>,
+        }
+
+        let raw = DeviceFile::deserialize(deserializer)?;
+        let migrated = raw.access == Access::FullControl && raw.approval == Approval::Approved;
+        Ok(Self {
+            id: raw.id,
+            name: raw.name,
+            platform: raw.platform,
+            first_seen: raw.first_seen,
+            last_seen: raw.last_seen,
+            access: raw.access,
+            approval: raw.approval,
+            public_spki: raw.public_spki,
+            credential_hash: raw.credential_hash,
+            revoked: raw.revoked,
+            can_approve: raw.can_approve.unwrap_or(migrated),
+            approval_code_hash: raw.approval_code_hash,
+            origin: raw.origin,
+            legacy_device_id: raw.legacy_device_id,
+        })
+    }
+}
+
 impl Device {
+    /// Whether the device may approve right now: the owner left its approve
+    /// capability on, and it is an approved, non-revoked full-control device.
+    pub fn may_approve(&self) -> bool {
+        self.can_approve
+            && !self.revoked
+            && matches!(self.approval, Approval::Approved)
+            && matches!(self.access, Access::FullControl)
+    }
+
     /// An approved, view-only, non-revoked device whose request to make
     /// changes waits for the owner's approval.
     pub fn changes_requested(&self) -> bool {
@@ -94,6 +161,8 @@ pub struct PublicDevice {
     pub id: String, pub name: String, pub platform: String, pub first_seen: u64,
     pub last_seen: u64, pub access: Access, pub approval: Approval, pub revoked: bool,
     pub origin: DeviceOrigin, pub compat: bool, pub requires_token_rotation: bool,
+    #[serde(default)]
+    pub can_approve: bool,
     #[serde(default)]
     pub changes_requested: bool,
 }
@@ -341,6 +410,13 @@ impl DeviceRegistry {
             Ok(())
         })
     }
+    /// Change whether a device may answer permission requests. This is an
+    /// owner preference independent of access; enforcement still requires
+    /// approved full-control access, so a view-only device never approves.
+    pub fn set_can_approve(&mut self, dir: &Path, id: &str, can_approve: bool) -> Result<()> {
+        self.change(dir, |s| { s.device(id)?.can_approve = can_approve; Ok(()) })
+    }
+
     /// Change "Require approval for new devices", reconciled like every other
     /// registry write when the directory sync fails after the rename.
     pub fn set_require_approval(&mut self, dir: &Path, require: bool) -> Result<()> {
@@ -380,7 +456,7 @@ impl DeviceRegistry {
     pub fn list_public(&self) -> Vec<PublicDevice> {
         self.devices.iter().map(|d| {
             let compat = matches!(d.origin, DeviceOrigin::Compat);
-            PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked, origin: d.origin, compat, requires_token_rotation: compat, changes_requested: d.changes_requested() }
+            PublicDevice { id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), first_seen: d.first_seen, last_seen: d.last_seen, access: d.access.clone(), approval: d.approval.clone(), revoked: d.revoked, origin: d.origin, compat, requires_token_rotation: compat, can_approve: d.may_approve(), changes_requested: d.changes_requested() }
         }).collect()
     }
 }

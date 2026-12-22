@@ -9,6 +9,7 @@ fn device(id: &str, approval: Approval, access: Access, code: Option<&str>) -> D
         platform: "web".into(),
         first_seen: 1,
         last_seen: 1,
+        can_approve: access == Access::FullControl,
         access,
         approval,
         public_spki: format!("spki-{id}"),

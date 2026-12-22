@@ -630,7 +630,8 @@ impl Dispatcher {
                 self.state.lock().stats.dropped_expired += 1;
                 continue;
             }
-            if (self.policy)().is_off() {
+            let remote_policy = (self.policy)();
+            if remote_policy.is_off() {
                 self.state.lock().stats.dropped_policy_off += 1;
                 continue;
             }
@@ -684,10 +685,41 @@ impl Dispatcher {
                 continue;
             }
 
-            let encoded = match payload::encode(
+            let answer_token = if job.event.kind == Kind::PermissionNeeded {
+                job.event
+                    .permission
+                    .as_ref()
+                    .and_then(|permission| {
+                        let device = auth.device(&job.subscription.device_id)?;
+                        if !device.may_approve() || remote_policy.forces_view_only() {
+                            return None;
+                        }
+                        match auth.push_answers.mint_at(
+                            &job.host_id,
+                            &job.event.id,
+                            &job.subscription.device_id,
+                            permission.allow_once.as_deref()?,
+                            permission.reject_once.as_deref(),
+                            now_ms,
+                        ) {
+                            Ok(token) => Some(token),
+                            Err(_) => {
+                                tracing::warn!(
+                                    target: "termul::web::push",
+                                    "push answer token unavailable; sending without actions"
+                                );
+                                None
+                            }
+                        }
+                    })
+            } else {
+                None
+            };
+            let encoded = match payload::encode_with_answer(
                 &job.host_id,
                 &job.event,
                 job.subscription.hide_content,
+                answer_token,
             ) {
                 Ok(bytes) => bytes,
                 Err(code) => {

@@ -1,6 +1,6 @@
-use super::events::{Event, Kind};
+use super::events::{Event, Kind, PermissionDetails};
 use super::payload::{
-    build, encode, encode_bounded, relative_url, Payload, MAX_PAYLOAD_BYTES, PAYLOAD_VERSION,
+    build, encode, encode_bounded, encode_with_answer, relative_url, Payload, MAX_PAYLOAD_BYTES, PAYLOAD_VERSION,
 };
 
 fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Event {
@@ -13,6 +13,7 @@ fn sample_event(kind: Kind, chat: Option<&str>, chat_title: Option<&str>) -> Eve
         kind,
         created: 1_000,
         excluded_device: None,
+        permission: None,
     }
 }
 
@@ -119,6 +120,8 @@ fn oversized_payload_truncates_title_and_body_to_at_most_3072_bytes() {
         url: "/?chat=chat-1".to_string(),
         title: "🚀".repeat(1200),
         body: "b".repeat(4000),
+        actions: None,
+        answer_token: None,
     };
     let encoded = encode_bounded(huge, MAX_PAYLOAD_BYTES).unwrap();
     assert!(
@@ -184,4 +187,88 @@ fn a_change_request_notification_names_the_device_unless_content_is_hidden() {
     );
     let unnamed = build("host-1", &sample_event(Kind::DeviceChangesRequested, None, None), false);
     assert_eq!(unnamed.body, "A device wants to make changes");
+}
+
+fn permission_event(tool_title: Option<&str>) -> Event {
+    Event {
+        permission: Some(PermissionDetails {
+            tool_title: tool_title.map(str::to_owned),
+            allow_once: Some("allow-1".to_string()),
+            reject_once: Some("reject-1".to_string()),
+        }),
+        ..sample_event(Kind::PermissionNeeded, Some("chat-1"), Some("Chat title"))
+    }
+}
+
+#[test]
+fn permission_payload_carries_fixed_actions_answer_token_and_tool_title() {
+    let encoded = encode_with_answer(
+        "host-1",
+        &permission_event(Some("Run tests")),
+        false,
+        Some("answer-token".to_string()),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(encoded).unwrap(),
+        r#"{"v":1,"eventId":"evt-1","hostId":"host-1","chatId":"chat-1","kind":"permission-needed","url":"/?chat=chat-1","title":"Chat title","body":"Approval needed: Run tests","actions":[{"action":"approve","title":"Approve"},{"action":"reject","title":"Reject"}],"answerToken":"answer-token"}"#
+    );
+
+    let without = encode_with_answer("host-1", &permission_event(Some("Run tests")), false, None).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&without).unwrap();
+    assert!(json.get("actions").is_none());
+    assert!(json.get("answerToken").is_none());
+}
+
+#[test]
+fn hide_content_keeps_actions_but_hides_tool_and_chat_content() {
+    let encoded = encode_with_answer(
+        "host-1",
+        &permission_event(Some("secret tool title")),
+        true,
+        Some("answer-token".to_string()),
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["title"], "Troupe");
+    assert_eq!(json["body"], "An agent needs you");
+    assert_eq!(json["actions"][0]["action"], "approve");
+    assert_eq!(json["actions"][1]["action"], "reject");
+    assert_eq!(json["answerToken"], "answer-token");
+    let text = String::from_utf8(encoded).unwrap();
+    assert!(!text.contains("secret tool title"));
+    assert!(!text.contains("Chat title"));
+}
+
+#[test]
+fn a_payload_with_actions_stays_within_the_3072_byte_cap() {
+    let tool = "tool".repeat(2_000);
+    let mut event = permission_event(Some(tool.as_str()));
+    event.chat_title = Some("x".repeat(5_000));
+    let encoded = encode_with_answer(
+        "host-1",
+        &event,
+        false,
+        Some("answer-token".to_string()),
+    )
+    .unwrap();
+    assert!(encoded.len() <= MAX_PAYLOAD_BYTES, "{}", encoded.len());
+    let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["answerToken"], "answer-token");
+}
+
+#[test]
+fn an_answer_token_too_large_for_the_cap_degrades_to_a_plain_notification() {
+    let encoded = encode_with_answer(
+        "host-1",
+        &permission_event(Some("Run tests")),
+        false,
+        Some("a".repeat(4_000)),
+    )
+    .unwrap();
+    assert!(encoded.len() <= MAX_PAYLOAD_BYTES, "{}", encoded.len());
+    let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["body"], "Approval needed: Run tests");
+    assert!(json.get("actions").is_none());
+    assert!(json.get("answerToken").is_none());
 }

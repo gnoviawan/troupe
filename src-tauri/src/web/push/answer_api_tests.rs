@@ -1,0 +1,304 @@
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+use crate::acp::{AcpManager, AgentId};
+use crate::web::auth::principal::RemoteAuth;
+use crate::web::auth::registry::{Access, Approval, Device, DeviceOrigin};
+use crate::web::connection_runtime::ConnectionRuntime;
+use crate::web::permissions::PermissionRendezvous;
+use crate::web::project_registry::ProjectRegistry;
+use crate::web::sink::WsRelaySink;
+use crate::web::ws::{AppState, HistoryMode};
+
+use super::answer_api::answer;
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    auth: Arc<RemoteAuth>,
+    state: AppState,
+    rendezvous: Arc<PermissionRendezvous>,
+}
+
+fn add_device(auth: &RemoteAuth, id: &str, access: Access, can_approve: bool) {
+    auth.registry
+        .write()
+        .upsert(
+            auth.dir(),
+            Device {
+                id: id.to_string(),
+                name: format!("Phone {id}"),
+                platform: "ios".to_string(),
+                first_seen: 1,
+                last_seen: 1,
+                access,
+                approval: Approval::Approved,
+                public_spki: format!("public-{id}"),
+                credential_hash: format!("hash-{id}"),
+                revoked: false,
+                can_approve,
+                approval_code_hash: None,
+                origin: DeviceOrigin::Paired,
+                legacy_device_id: None,
+            },
+        )
+        .unwrap();
+}
+
+fn rig(device_id: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let connections = ConnectionRuntime::default().with_remote_auth_dir(dir.path().to_path_buf());
+    let auth = connections.remote_auth().unwrap();
+    add_device(&auth, device_id, Access::FullControl, true);
+
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let pty = crate::web::test_pty_manager();
+    let state = AppState {
+        acp,
+        terminal_events: pty.terminal_events(),
+        cwd_tracker: pty.cwd_tracker(),
+        git_tracker: pty.git_tracker(),
+        exit_code_tracker: pty.exit_code_tracker(),
+        pty,
+        relay,
+        registry: Arc::new(ProjectRegistry::new()),
+        history_mode: HistoryMode::LiveOnly,
+        acp_catalog: None,
+        acp_install: None,
+        store: None,
+        allow_remote_writes: false,
+        shared_live_writes_denied: false,
+        pending_oauth_flows: Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
+        oauth_base_url: "http://127.0.0.1".to_string(),
+        web_auth: None,
+        server_admin: None,
+        connections,
+    };
+    Rig {
+        _dir: dir,
+        auth,
+        state,
+        rendezvous,
+    }
+}
+
+fn register(rig: &Rig, request_id: &str) {
+    rig.rendezvous.register(
+        request_id.to_string(),
+        AgentId("agent-1".to_string()),
+        "chat-1".to_string(),
+        json!([
+            {"optionId": "allow-1", "kind": "allow_once"},
+            {"optionId": "reject-1", "kind": "reject_once"}
+        ]),
+    );
+}
+
+fn mint(rig: &Rig, request_id: &str, device_id: &str) -> String {
+    rig.auth
+        .push_answers
+        .mint_at(
+            &rig.auth.host().id,
+            request_id,
+            device_id,
+            "allow-1",
+            Some("reject-1"),
+            super::events::now(),
+        )
+        .unwrap()
+}
+
+async fn post(rig: &Rig, token: &str, action: &str) -> (StatusCode, Value) {
+    let body = json!({"answerToken": token, "action": action}).to_string();
+    let response = answer(State(rig.state.clone()), Body::from(body)).await;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn approve_answers_the_permission_and_records_the_device() {
+    let rig = rig("phone-approve");
+    register(&rig, "perm-approve");
+    let token = mint(&rig, "perm-approve", "phone-approve");
+
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["success"], true);
+    assert_eq!(body["answered"], true);
+    assert!(rig.rendezvous.session_for_request("perm-approve").is_none());
+    assert_eq!(
+        rig.rendezvous.resolved_by("perm-approve").as_deref(),
+        Some("Phone phone-approve (push)")
+    );
+}
+
+#[tokio::test]
+async fn a_second_valid_token_for_an_answered_request_gets_a_non_error_409() {
+    let rig = rig("phone-conflict");
+    register(&rig, "perm-conflict");
+    let first = mint(&rig, "perm-conflict", "phone-conflict");
+    let second = mint(&rig, "perm-conflict", "phone-conflict");
+    assert_eq!(post(&rig, &first, "approve").await.0, StatusCode::OK);
+
+    let (status, body) = post(&rig, &second, "reject").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["success"], true);
+    assert_eq!(body["alreadyAnswered"], true);
+}
+
+#[tokio::test]
+async fn a_replayed_token_is_refused_before_the_request_is_touched() {
+    let rig = rig("phone-replay");
+    register(&rig, "perm-replay");
+    let token = mint(&rig, "perm-replay", "phone-replay");
+    assert_eq!(post(&rig, &token, "approve").await.0, StatusCode::OK);
+
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_REPLAYED");
+}
+
+#[tokio::test]
+async fn revoked_unknown_or_capability_disabled_devices_cannot_answer_after_token_issue() {
+    for (device_id, mutate, expected) in [
+        (
+            "phone-revoked",
+            0,
+            crate::web::auth::principal::DEVICE_REVOKED_CODE,
+        ),
+        ("phone-off", 1, crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE),
+    ] {
+        let rig = rig(device_id);
+        register(&rig, "perm-state");
+        let token = mint(&rig, "perm-state", device_id);
+        match mutate {
+            0 => rig.auth.revoke(device_id).unwrap(),
+            1 => rig
+                .auth
+                .registry
+                .write()
+                .set_can_approve(rig.auth.dir(), device_id, false)
+                .unwrap(),
+            _ => unreachable!(),
+        }
+        let (status, body) = post(&rig, &token, "approve").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{device_id}: {body}");
+        assert_eq!(body["code"], expected);
+        assert!(
+            rig.rendezvous.session_for_request("perm-state").is_some(),
+            "the refused answer must leave the ticket outstanding"
+        );
+    }
+
+    let rig = rig("phone-real");
+    register(&rig, "perm-unknown");
+    let token = mint(&rig, "perm-unknown", "phone-missing");
+    let (status, body) = post(&rig, &token, "approve").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], crate::web::auth::principal::DEVICE_REVOKED_CODE);
+}
+
+#[tokio::test]
+async fn reject_uses_reject_once_and_cancels_when_no_reject_option_was_bound() {
+    let rig = rig("phone-reject");
+    register(&rig, "perm-reject");
+    let token = mint(&rig, "perm-reject", "phone-reject");
+    let (status, body) = post(&rig, &token, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let rig = rig("phone-cancel");
+    register(&rig, "perm-cancel");
+    let token = rig
+        .auth
+        .push_answers
+        .mint_at(
+            &rig.auth.host().id,
+            "perm-cancel",
+            "phone-cancel",
+            "allow-1",
+            None,
+            super::events::now(),
+        )
+        .unwrap();
+    let (status, body) = post(&rig, &token, "reject").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn expired_or_wrong_host_tokens_are_unauthorized_before_a_device_or_ticket_check() {
+    let rig = rig("phone-time");
+    register(&rig, "perm-time");
+    let expired = rig
+        .auth
+        .push_answers
+        .mint_at(
+            &rig.auth.host().id,
+            "perm-time",
+            "phone-time",
+            "allow-1",
+            Some("reject-1"),
+            super::events::now().saturating_sub(super::answer_token::ANSWER_TOKEN_TTL_MS + 2),
+        )
+        .unwrap();
+    let (status, body) = post(&rig, &expired, "approve").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_EXPIRED");
+
+    let wrong_host = rig
+        .auth
+        .push_answers
+        .mint_at(
+            "another-host",
+            "perm-time",
+            "phone-time",
+            "allow-1",
+            Some("reject-1"),
+            super::events::now(),
+        )
+        .unwrap();
+    let (status, body) = post(&rig, &wrong_host, "approve").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_INVALID");
+    assert!(rig.rendezvous.session_for_request("perm-time").is_some());
+}
+
+#[tokio::test]
+async fn malformed_bodies_and_unknown_actions_are_bad_requests() {
+    let rig = rig("phone-bad-request");
+    for raw in ["not-json", r#"{"answerToken":"","action":"approve"}"#] {
+        let response = answer(State(rig.state.clone()), Body::from(raw)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let token = mint(&rig, "perm-bad-action", "phone-bad-request");
+    let (status, body) = post(&rig, &token, "allow-always").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "PUSH_ANSWER_INVALID_ACTION");
+}
+
+#[test]
+fn administrator_policy_refusal_is_typed_and_unrestricted_allows_the_token_path() {
+    assert_eq!(super::answer_api::policy_refusal(crate::web::host_policy::RemotePolicy::Unrestricted), None);
+    assert_eq!(
+        super::answer_api::policy_refusal(crate::web::host_policy::RemotePolicy::ViewOnly),
+        Some((
+            crate::web::auth::devices::REMOTE_POLICY_VIEW_ONLY_CODE,
+            crate::web::host_policy::ADMIN_VIEW_ONLY_MESSAGE,
+        ))
+    );
+    assert_eq!(
+        super::answer_api::policy_refusal(crate::web::host_policy::RemotePolicy::Off),
+        Some((
+            crate::web::host_policy::REMOTE_POLICY_OFF_CODE,
+            crate::web::host_policy::ADMIN_OFF_MESSAGE,
+        ))
+    );
+}

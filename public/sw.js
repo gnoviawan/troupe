@@ -610,13 +610,35 @@ function parsePushPayload(data) {
   const title =
     typeof payload.title === 'string' && payload.title.length > 0 ? payload.title : 'Troupe'
   const body = typeof payload.body === 'string' ? payload.body : ''
+  const answerToken =
+    typeof payload.answerToken === 'string' &&
+    payload.answerToken.length > 0 &&
+    payload.answerToken.length <= 4096
+      ? payload.answerToken
+      : null
+  let actions = null
+  if (answerToken && Array.isArray(payload.actions)) {
+    const seen = new Set()
+    const valid = payload.actions.every((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+      if (entry.action !== 'approve' && entry.action !== 'reject') return false
+      if (seen.has(entry.action)) return false
+      seen.add(entry.action)
+      return typeof entry.title === 'string' && entry.title.length > 0 && entry.title.length <= 80
+    })
+    if (valid && seen.has('approve') && seen.has('reject')) {
+      actions = payload.actions.map((entry) => ({ action: entry.action, title: entry.title }))
+    }
+  }
   return {
     eventId: payload.eventId,
     hostId: payload.hostId,
     chatId,
     url,
     title,
-    body
+    body,
+    actions,
+    answerToken: actions ? answerToken : null
   }
 }
 
@@ -668,15 +690,21 @@ self.addEventListener('push', (event) => {
           // Dedupe broadcast is best-effort; still show the notification.
         }
       }
-      await self.registration.showNotification(parsed.title, {
+      const data = {
+        hostId: parsed.hostId,
+        chatId: parsed.chatId,
+        url: parsed.url
+      }
+      const options = {
         body: parsed.body,
         tag: parsed.eventId,
-        data: {
-          hostId: parsed.hostId,
-          chatId: parsed.chatId,
-          url: parsed.url
-        }
-      })
+        data
+      }
+      if (parsed.actions && parsed.answerToken) {
+        options.actions = parsed.actions
+        data.answerToken = parsed.answerToken
+      }
+      await self.registration.showNotification(parsed.title, options)
     })()
   )
 })
@@ -754,6 +782,94 @@ function isReactShellClient(client) {
   }
 }
 
+/** Post one validated push action to the host-owned answer endpoint. */
+async function postPushAnswer(action, data) {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    typeof data.answerToken !== 'string' ||
+    data.answerToken.length === 0 ||
+    data.answerToken.length > 4096
+  ) {
+    return { ok: false, alreadyAnswered: false }
+  }
+  try {
+    const response = await fetch('/api/push/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ answerToken: data.answerToken, action })
+    })
+    if (response && response.status === 409) {
+      return { ok: true, alreadyAnswered: true }
+    }
+    return { ok: Boolean(response && response.ok), alreadyAnswered: false }
+  } catch {
+    return { ok: false, alreadyAnswered: false }
+  }
+}
+
+/** Focus or open the validated chat deep link for a plain notification click. */
+async function openPushChat(data) {
+  // Cold starts open whichever client shell the user last loaded.
+  const preferredClient = await readPreferredClient(await openCache())
+  if (self.clients && typeof self.clients.matchAll === 'function') {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const sameOrigin = list.filter((client) => {
+      try {
+        return new URL(client.url).origin === self.location.origin
+      } catch {
+        return false
+      }
+    })
+    const existing =
+      sameOrigin.find((client) => client.focused || client.visibilityState === 'visible') ??
+      sameOrigin[0]
+    if (existing) {
+      if (typeof existing.focus === 'function') {
+        try {
+          await existing.focus()
+        } catch {
+          // Ignore focus failures on detached/backgrounded clients.
+        }
+      }
+      // The deep link targets the shell the REUSED window is actually
+      // running: a Rune tab gets a /rune/ link, a React tab a / link. A
+      // window on neither shell (a /preview/<token> tab, a canvas doc)
+      // gets `preferredClient`, like a cold openWindow below — it must
+      // not inherit the React shell just for being same-origin.
+      const target = resolveClickDeepLink(
+        data,
+        isRuneWindowClient(existing)
+          ? 'rune'
+          : isReactShellClient(existing)
+            ? 'react'
+            : preferredClient
+      )
+      const acked = await sendPushNavigateWithAck(existing, {
+        type: 'troupe:push-navigate',
+        hostId: target.hostId,
+        chatId: target.chatId,
+        url: target.url
+      })
+      if (acked) {
+        return
+      }
+      if (typeof existing.navigate === 'function') {
+        try {
+          await existing.navigate(target.url)
+          return
+        } catch {
+          // Fall through to openWindow if navigate is unsupported or fails.
+        }
+      }
+    }
+  }
+  if (self.clients && typeof self.clients.openWindow === 'function') {
+    await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   if (event.notification && typeof event.notification.close === 'function') {
     event.notification.close()
@@ -761,63 +877,29 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification ? event.notification.data : null
   event.waitUntil(
     (async () => {
-      // Cold starts open whichever client shell the user last loaded.
-      const preferredClient = await readPreferredClient(await openCache())
-      if (self.clients && typeof self.clients.matchAll === 'function') {
-        const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-        const sameOrigin = list.filter((client) => {
+      if (event.action === 'approve' || event.action === 'reject') {
+        const result = await postPushAnswer(event.action, data)
+        if (result.ok) {
           try {
-            return new URL(client.url).origin === self.location.origin
+            await self.registration.showNotification('Troupe', {
+              body: result.alreadyAnswered
+                ? 'Already answered'
+                : event.action === 'approve'
+                  ? 'Permission approved'
+                  : 'Permission rejected',
+              data: {
+                hostId: data && typeof data.hostId === 'string' ? data.hostId : null,
+                chatId: data && typeof data.chatId === 'string' ? data.chatId : null,
+                url: data && typeof data.url === 'string' ? data.url : null
+              }
+            })
           } catch {
-            return false
+            // Confirmation is best-effort; the answer already reached the host.
           }
-        })
-        const existing =
-          sameOrigin.find((client) => client.focused || client.visibilityState === 'visible') ??
-          sameOrigin[0]
-        if (existing) {
-          if (typeof existing.focus === 'function') {
-            try {
-              await existing.focus()
-            } catch {
-              // Ignore focus failures on detached/backgrounded clients.
-            }
-          }
-          // The deep link targets the shell the REUSED window is actually
-          // running: a Rune tab gets a /rune/ link, a React tab a / link. A
-          // window on neither shell (a /preview/<token> tab, a canvas doc)
-          // gets `preferredClient`, like a cold openWindow below — it must
-          // not inherit the React shell just for being same-origin.
-          const target = resolveClickDeepLink(
-            data,
-            isRuneWindowClient(existing)
-              ? 'rune'
-              : isReactShellClient(existing)
-                ? 'react'
-                : preferredClient
-          )
-          const acked = await sendPushNavigateWithAck(existing, {
-            type: 'troupe:push-navigate',
-            hostId: target.hostId,
-            chatId: target.chatId,
-            url: target.url
-          })
-          if (acked) {
-            return
-          }
-          if (typeof existing.navigate === 'function') {
-            try {
-              await existing.navigate(target.url)
-              return
-            } catch {
-              // Fall through to openWindow if navigate is unsupported or fails.
-            }
-          }
+          return
         }
       }
-      if (self.clients && typeof self.clients.openWindow === 'function') {
-        await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
-      }
+      await openPushChat(data)
     })()
   )
 })

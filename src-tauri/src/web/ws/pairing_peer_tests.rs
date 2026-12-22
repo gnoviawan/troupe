@@ -216,6 +216,7 @@ async fn proxied_view_only_paired_device_is_refused_trust_administration() {
                 public_spki: "pending-spki".to_string(),
                 credential_hash: "pending-hash".to_string(),
                 revoked: false,
+                can_approve: false,
                 approval_code_hash: Some(approval_code_hash("123456")),
                 origin: DeviceOrigin::Paired,
                 legacy_device_id: None,

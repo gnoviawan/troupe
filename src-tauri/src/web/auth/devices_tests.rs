@@ -9,6 +9,7 @@ fn device(id: &str, access: Access, approval: Approval, code: Option<&str>) -> D
         platform: "test".into(),
         first_seen: 1,
         last_seen: 2,
+        can_approve: access == Access::FullControl,
         access,
         approval,
         public_spki: "device-public-key".into(),
@@ -101,7 +102,7 @@ fn public_projection_contains_origin_flags_and_no_key_or_hash_literals() {
     let json = serde_json::to_string(&list_devices(&auth)).unwrap();
     assert_eq!(
         json,
-        r#"[{"id":"device-public","name":"Device device-public","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","revoked":false},{"id":"device-compat","name":"Device device-compat","platform":"test","firstSeen":1,"lastSeen":2,"access":"view-only","approval":"approved","revoked":false,"origin":"compat","compat":true,"requiresTokenRotation":true}]"#
+        r#"[{"id":"device-public","name":"Device device-public","platform":"test","firstSeen":1,"lastSeen":2,"access":"full-control","approval":"approved","revoked":false,"canApprove":true},{"id":"device-compat","name":"Device device-compat","platform":"test","firstSeen":1,"lastSeen":2,"access":"view-only","approval":"approved","revoked":false,"origin":"compat","compat":true,"requiresTokenRotation":true}]"#
     );
     for secret in ["publicSpki", "credentialHash", "approvalCodeHash", "device-public-key"] {
         assert!(!json.contains(secret), "{json}");
@@ -691,4 +692,91 @@ fn revoking_names_the_device_and_a_second_revoke_says_already_revoked() {
         "Remote device already revoked id=device-win origin=connect platform=windows"
     );
     assert_eq!(revoke_device(&auth, "device-missing").unwrap_err().code, DEVICE_NOT_FOUND_CODE);
+}
+
+#[test]
+fn approve_capability_matrix_uses_the_live_registry_and_principal_kind() {
+    let mut view_stored_on = device("device-view", Access::ViewOnly, Approval::Approved, None);
+    view_stored_on.can_approve = true;
+    let mut revoked = device("device-revoked", Access::FullControl, Approval::Approved, None);
+    revoked.revoked = true;
+    let (_dir, auth) = auth_with(vec![
+        device("device-full", Access::FullControl, Approval::Approved, None),
+        view_stored_on,
+        device("device-pending", Access::FullControl, Approval::Pending, Some("123456")),
+        revoked,
+    ]);
+    let principal = |id: &str| {
+        let device = auth.device(id).unwrap();
+        DevicePrincipal::Device {
+            device_id: device.id,
+            access: device.access,
+            approval: device.approval,
+        }
+    };
+
+    assert_eq!(ensure_can_approve(&principal("device-full"), &auth), Ok(()));
+    assert_eq!(
+        ensure_can_approve(&DevicePrincipal::HostLocal { device_id: "host".into() }, &auth),
+        Ok(())
+    );
+    assert_eq!(
+        ensure_can_approve(&DevicePrincipal::Legacy { device_id: "legacy".into() }, &auth),
+        Ok(())
+    );
+    for (id, code) in [
+        ("device-view", APPROVE_NOT_ALLOWED_CODE),
+        ("device-pending", crate::web::auth::principal::DEVICE_PENDING_CODE),
+        ("device-revoked", crate::web::auth::principal::DEVICE_REVOKED_CODE),
+    ] {
+        assert_eq!(ensure_can_approve(&principal(id), &auth).unwrap_err().code, code, "{id}");
+    }
+
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "device-full", false)
+        .unwrap();
+    assert_eq!(
+        ensure_can_approve(&principal("device-full"), &auth).unwrap_err(),
+        ManagementError {
+            code: APPROVE_NOT_ALLOWED_CODE,
+            message: APPROVE_NOT_ALLOWED_MESSAGE,
+        }
+    );
+}
+
+#[test]
+fn set_can_approve_persists_projects_and_refuses_immutable_or_ineligible_rows() {
+    let mut revoked = device("device-revoked", Access::FullControl, Approval::Approved, None);
+    revoked.revoked = true;
+    let (dir, auth) = auth_with(vec![
+        device("device-full", Access::FullControl, Approval::Approved, None),
+        device("device-view", Access::ViewOnly, Approval::Approved, None),
+        device("device-pending", Access::FullControl, Approval::Pending, Some("123456")),
+        revoked,
+    ]);
+
+    let off = set_device_can_approve(&auth, "device-full", false).unwrap();
+    assert!(!off.can_approve);
+    assert!(!assert_memory_matches_disk(&auth, &dir, "device-full").can_approve);
+    let on = set_device_can_approve(&auth, "device-full", true).unwrap();
+    assert!(on.can_approve);
+    assert!(assert_memory_matches_disk(&auth, &dir, "device-full").can_approve);
+
+    // The owner can prepare the preference on a view-only row, but the wire
+    // projection stays false until the row is also full-control.
+    let view = set_device_can_approve(&auth, "device-view", true).unwrap();
+    assert!(!view.can_approve);
+    let stored_view = assert_memory_matches_disk(&auth, &dir, "device-view");
+    assert!(stored_view.can_approve);
+    assert!(!stored_view.may_approve());
+
+    for (id, code) in [
+        ("host-local", DEVICE_HOST_LOCAL_IMMUTABLE_CODE),
+        ("device-pending", DEVICE_NOT_APPROVED_CODE),
+        ("device-revoked", crate::web::auth::principal::DEVICE_REVOKED_CODE),
+        ("missing", DEVICE_NOT_FOUND_CODE),
+    ] {
+        assert_eq!(set_device_can_approve(&auth, id, false).unwrap_err().code, code, "{id}");
+    }
 }

@@ -60,7 +60,7 @@ async fn effective_peer(mut request: Request, next: Next) -> Response {
 /// Exact paths that never require the token: the liveness probe, both WS
 /// endpoints (they gate in-protocol, after the upgrade), and the OAuth
 /// redirect target (the authorization server cannot carry the token).
-pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session"];
+pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session", "/api/push/answer"];
 
 /// API route prefixes that require the token when the gate is active
 /// (every endpoint). Everything else — the static bundle and

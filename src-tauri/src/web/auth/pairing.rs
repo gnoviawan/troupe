@@ -543,6 +543,7 @@ impl RemoteAuth {
             platform,
             first_seen: now,
             last_seen: now,
+            can_approve: access == Access::FullControl,
             access,
             approval: if registry.require_approval { Approval::Pending } else { Approval::Approved },
             public_spki: public_spki.to_string(),
@@ -767,6 +768,7 @@ pub(crate) fn device_notice(
         kind: if changes { Kind::DeviceChangesRequested } else { Kind::DevicePaired },
         created,
         excluded_device: Some(device.id.clone()),
+        permission: None,
     }
 }
 

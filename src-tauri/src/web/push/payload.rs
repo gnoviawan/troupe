@@ -9,6 +9,12 @@ pub const MAX_PAYLOAD_BYTES: usize = 3072;
 const VISIBLE_TITLE_MAX_CHARS: usize = 120;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Action {
+    pub action: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Payload {
     pub v: u32,
@@ -20,6 +26,10 @@ pub struct Payload {
     pub url: String,
     pub title: String,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<Action>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer_token: Option<String>,
 }
 
 /// Build a same-origin relative path strictly from host-owned ids.
@@ -83,6 +93,19 @@ pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
 }
 
 pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
+    build_with_answer(host_id, event, hide_content, None)
+}
+
+/// Build the payload with a per-device answer credential. The fixed action
+/// labels are present exactly when the token is; devices without the approve
+/// capability receive the same notification without either field.
+pub fn build_with_answer(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    answer_token: Option<String>,
+) -> Payload {
+    let answer_token = answer_token.filter(|_| event.kind == Kind::PermissionNeeded);
     let chat_id = match event.kind {
         Kind::DevicePaired | Kind::DeviceChangesRequested => None,
         _ => event
@@ -111,7 +134,12 @@ pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
         };
         let body = match event.kind {
             Kind::TurnFinished => "Agent finished".to_string(),
-            Kind::PermissionNeeded => "Approval needed".to_string(),
+            Kind::PermissionNeeded => event
+                .permission
+                .as_ref()
+                .and_then(|permission| permission.tool_title.clone())
+                .map(|tool| format!("Approval needed: {tool}"))
+                .unwrap_or_else(|| "Approval needed".to_string()),
             Kind::QuestionWaiting => "Question waiting".to_string(),
             Kind::DevicePaired => "New device paired".to_string(),
             Kind::DeviceChangesRequested => match event.chat_title.as_deref().and_then(sanitize_title) {
@@ -130,6 +158,19 @@ pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
         url,
         title,
         body,
+        actions: answer_token.as_ref().map(|_| {
+            vec![
+                Action {
+                    action: "approve".to_string(),
+                    title: "Approve".to_string(),
+                },
+                Action {
+                    action: "reject".to_string(),
+                    title: "Reject".to_string(),
+                },
+            ]
+        }),
+        answer_token,
     }
 }
 
@@ -211,4 +252,23 @@ pub fn encode_bounded(mut payload: Payload, max_bytes: usize) -> Result<Vec<u8>,
 
 pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8>, &'static str> {
     encode_bounded(build(host_id, event, hide_content), MAX_PAYLOAD_BYTES)
+}
+
+pub fn encode_with_answer(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    answer_token: Option<String>,
+) -> Result<Vec<u8>, &'static str> {
+    let has_answer = answer_token.is_some();
+    match encode_bounded(
+        build_with_answer(host_id, event, hide_content, answer_token),
+        MAX_PAYLOAD_BYTES,
+    ) {
+        // Actions are an enhancement of a permission notification, never a
+        // reason to drop it: when an unusually long token cannot fit even
+        // after title/body truncation, send the plain notification instead.
+        Err("PUSH_PAYLOAD_TOO_LARGE") if has_answer => encode(host_id, event, hide_content),
+        result => result,
+    }
 }

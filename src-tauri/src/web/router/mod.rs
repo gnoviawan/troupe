@@ -147,6 +147,7 @@ pub fn router(
     let r = Router::new()
         .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/push/answer", post(crate::web::push::answer_api::answer))
         .route("/health", get(health_check))
         // This API's own OpenAPI 3.1 description (`web::openapi`).
         .route("/openapi.json", get(openapi::serve_json))
@@ -545,6 +546,7 @@ pub fn router_with_static(
     let r = Router::new()
         .route("/api/auth/session/challenge", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
         .route("/api/auth/session", post(|| async { axum::http::StatusCode::UNAUTHORIZED }))
+        .route("/api/push/answer", post(crate::web::push::answer_api::answer))
         .route("/health", get(health_check))
         .route(
             "/host/agent-idle-window",

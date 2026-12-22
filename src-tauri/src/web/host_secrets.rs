@@ -89,6 +89,7 @@ pub fn protect_auth_dir(dir: &Path) {
         "remote/identity.json",
         "remote/devices.json",
         "remote/vapid.json",
+        "remote/push-answer.json",
         "remote/connect.json",
         "remote/connect_pending_request.json",
         "web-auth-token",
