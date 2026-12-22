@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::engine::MemberChats;
+use super::engine::{MemberChats, RoutinePostError};
 use super::model::{
-    Automation, AutomationId, Graph, Isolation, IssueCode, RunStatus, RunTrigger, Schedule, Trigger,
+    Automation, AutomationId, Graph, Isolation, IssueCode, Layout, NodeId, RunId, RunStatus,
+    RunTrigger, Schedule, Trigger,
 };
 use super::routines::{
-    upcoming, CrewRoutine, RoutineRef, MAX_ROUTINES_PER_MEMBER, MAX_ROUTINE_MESSAGE_BYTES,
-    MAX_ROUTINE_NAME_CHARS,
+    upcoming, CrewRoutine, RoutineDraft, RoutineRef, MAX_ROUTINES_PER_MEMBER,
+    MAX_ROUTINE_MESSAGE_BYTES, MAX_ROUTINE_NAME_CHARS,
 };
 use super::scope::{Missed, Scope};
 use super::service::{AutomationService, ServiceError};
@@ -276,9 +277,9 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
         run_settled(&host.store, &run.run_id).await;
         ids.push(run.run_id);
     }
-    let listed = |member: Option<&MemberId>, before, limit| {
+    let listed = |member: Option<&MemberId>, before: Option<i64>, limit| {
         host.service
-            .routine_runs(member, None, before, limit)
+            .routine_runs(member, None, before.map(|at| (at, None)), limit)
             .unwrap()
             .into_iter()
             .map(|run| run.run_id)
@@ -289,6 +290,28 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     assert_eq!(listed(Some(&ana()), None, 2), newest_first[..2]);
     assert_eq!(listed(None, Some(4_000), 20), newest_first[1..]);
     assert!(listed(Some(&MemberId::parse("ben").unwrap()), None, 20).is_empty());
+
+    // Three routines that started in the same millisecond, two to a page.
+    host.clock.set(5_000);
+    for name in ["One", "Two", "Three"] {
+        let same = host
+            .service
+            .save_routine(&ana(), None, hourly(name, "hi"), true)
+            .unwrap();
+        let run = host.service.run_routine_now(&same.id).unwrap();
+        run_settled(&host.store, &run.run_id).await;
+    }
+    let mut paged = Vec::new();
+    let mut last: Option<(i64, RunId)> = None;
+    loop {
+        let before = last.as_ref().map(|(at, id)| (*at, Some(id)));
+        let page = host.service.routine_runs(None, None, before, 2).unwrap();
+        let Some(end) = page.last() else { break };
+        last = Some((end.started_at, end.run_id.clone()));
+        paged.extend(page.into_iter().map(|run| run.run_id));
+    }
+    assert_eq!(paged, listed(None, None, 20), "no run is lost or repeated");
+    assert_eq!(paged.len(), 6);
 
     host.service.delete_routine(&digest.id).unwrap();
     host.service.delete_routine(&digest.id).unwrap();
@@ -323,6 +346,181 @@ async fn letting_a_member_go_deletes_their_routines_and_cancels_the_run() {
     let settled = run_settled(&host.store, &run.run_id).await;
     assert_eq!(settled.status, RunStatus::Cancelled);
     assert_eq!(host.service.routines().unwrap(), vec![kept]);
+}
+
+#[test]
+fn one_routine_that_cannot_be_deleted_does_not_keep_the_rest() {
+    let host = host(FakeChats::delivering());
+    let mut ids = Vec::new();
+    for name in ["One", "Two", "Three"] {
+        let saved = host
+            .service
+            .save_routine(&ana(), None, hourly(name, "hi"), true)
+            .unwrap();
+        ids.push(saved.id);
+    }
+    host.store.fail_delete(&ids[0]);
+    assert!(matches!(
+        host.service.delete_member_routines(&ana()),
+        Err(ServiceError::Internal(_))
+    ));
+    let left: Vec<_> = host.service.routines().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, ids[0]);
+}
+
+fn in_the_past<T: std::fmt::Debug>(result: Result<T, ServiceError>) {
+    match result {
+        Err(ServiceError::HasIssues(issues)) => {
+            assert_eq!(issues[0].code, IssueCode::ScheduleInPast);
+        }
+        other => panic!("a time that passed is refused: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
+    let host = host(FakeChats::delivering());
+    let once = |at| RoutineDraft {
+        when: Schedule::At { at },
+        ..hourly("Digest", "hi")
+    };
+    let proposed = host.service.create_routine(&ana(), once(HOUR)).unwrap();
+    host.clock.set(HOUR);
+    in_the_past(
+        host.service
+            .approve_routine(&proposed.id, proposed.revision, true),
+    );
+    in_the_past(host.service.create_routine(&ana(), once(HOUR)));
+    in_the_past(host.service.save_routine(&ana(), None, once(HOUR), true));
+    assert_eq!(host.service.routines().unwrap(), vec![proposed.clone()]);
+
+    // Off, it can still be tried; it is never shown as armed.
+    let off = host
+        .service
+        .approve_routine(&proposed.id, proposed.revision, false)
+        .unwrap();
+    in_the_past(host.service.enable_routine(&off.id, true));
+    host.service.run_routine_now(&off.id).unwrap();
+    let mut on = off.clone();
+    on.enabled = true;
+    assert!(!CrewRoutine::of(&on, None, HOUR).unwrap().armed);
+
+    let again = host
+        .service
+        .save_routine(&ana(), change(&off), once(2 * HOUR), true)
+        .unwrap();
+    assert_eq!(again.next_run_at, Some(2 * HOUR));
+    assert!(CrewRoutine::of(&again, None, HOUR).unwrap().armed);
+}
+
+#[tokio::test]
+async fn project_calls_do_not_find_a_routine() {
+    let host = host(FakeChats::delivering());
+    let service = &host.service;
+    let saved = service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .unwrap();
+    let run = service.run_routine_now(&saved.id).unwrap().run_id;
+    run_settled(&host.store, &run).await;
+    let before = host.store.get(&saved.id).unwrap();
+    let second = ops(json!([{ "op": "add_node", "node": {
+        "id": "more", "label": "More", "spec": { "kind": "chat", "message": "unseen" } } }]));
+    let (id, revision) = (&saved.id, saved.revision);
+    for (call, error) in [
+        ("get", service.get(id).err()),
+        ("ops", service.apply_ops(id, revision, &second).err()),
+        ("preview", service.preview_ops(id, revision, &second).err()),
+        ("layout", service.set_layout(id, Layout::default()).err()),
+        ("rename", service.rename(id, "Other").err()),
+        ("enabled", service.set_enabled(id, false).err()),
+        ("approve", service.approve(id, revision).err()),
+        ("propose", service.propose(id, None).err()),
+        ("run", service.run_now(id).err()),
+        ("runs", service.list_runs(id, 10).err()),
+        ("seen", service.mark_seen(id).err()),
+        ("policy", service.policy(id).err()),
+        ("delete", service.delete(id).err()),
+        ("cancel", service.cancel_run(&run).err()),
+        ("steps", service.get_run_steps(&run).err()),
+        (
+            "approval",
+            service
+                .decide_approval(&run, &NodeId::parse("chat").unwrap(), true)
+                .err(),
+        ),
+    ] {
+        assert!(
+            matches!(error, Some(ServiceError::NotFound(_))),
+            "{call}: {error:?}"
+        );
+    }
+    assert!(matches!(
+        service.list("crew:ana"),
+        Err(ServiceError::InvalidInput(_))
+    ));
+    assert_eq!(host.store.get(&saved.id).unwrap(), before);
+}
+
+#[tokio::test]
+async fn an_automation_that_does_more_than_its_message_is_no_routine_and_never_runs() {
+    let chats = FakeChats::delivering();
+    let te = test_engine_with_chats(Some(chats.clone() as Arc<dyn MemberChats>));
+    let service = AutomationService::new(te.engine.clone(), no_history());
+    let saved = service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .unwrap();
+    let mut more = saved.clone();
+    more.revision += 1;
+    more.graph = serde_json::from_value(json!({
+        "nodes": [
+            { "id": "chat", "label": "Message", "spec": { "kind": "chat", "message": "hi" } },
+            { "id": "more", "label": "More", "spec": { "kind": "chat", "message": "unseen" } }
+        ],
+        "edges": [
+            { "from": "trigger", "port": "out", "to": "chat" },
+            { "from": "chat", "port": "out", "to": "more" }
+        ]
+    }))
+    .unwrap();
+    let more = te
+        .store
+        .save_approved(&more, saved.revision, 1_000)
+        .unwrap();
+    assert_eq!(CrewRoutine::of(&more, None, 1_000), None);
+    assert!(matches!(
+        service.approve_routine(&more.id, more.revision, true),
+        Err(ServiceError::NotFound(_))
+    ));
+    let run = te
+        .engine
+        .start_run(&more, RunTrigger::Scheduled, HOUR)
+        .unwrap();
+    let run = run_settled(&te.store, &run.id).await;
+    assert_eq!(
+        (run.status, run.stop_reason.as_deref()),
+        (RunStatus::Failed, Some("not_a_routine"))
+    );
+    assert!(chats.posts.lock().is_empty());
+}
+
+#[tokio::test]
+async fn seeing_a_routine_clears_its_unseen_failures() {
+    let host = host(FakeChats::answering(Some(Err(
+        RoutinePostError::MemberGone,
+    ))));
+    let saved = host
+        .service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), true)
+        .unwrap();
+    let run = host.service.run_routine_now(&saved.id).unwrap();
+    run_settled(&host.store, &run.run_id).await;
+    let failed = host.service.routine(&saved.id).unwrap();
+    assert_eq!(failed.unseen_failures, 1);
+    let seen = host.service.routine_seen(&saved.id).unwrap();
+    assert_eq!(seen.unseen_failures, 0);
+    assert_eq!(seen.last_run, failed.last_run, "the failure stays listed");
+    assert_eq!(seen.revision, saved.revision);
 }
 
 #[test]

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::automation::engine::MemberChats;
+use crate::automation::engine::{MemberChats, RoutinePostError};
 use crate::automation::model::RunStatus;
 use crate::automation::test_support::{
     hourly, no_history, run_settled, test_engine_with_chats, test_install, FakeChats,
@@ -237,6 +237,95 @@ async fn letting_a_member_go_deletes_their_routines() {
 }
 
 #[tokio::test]
+async fn a_let_go_that_was_not_synced_still_deletes_the_routines() {
+    let host = host(&["rt-unsynced"]);
+    let env = &host.env;
+    ok(
+        env,
+        "crew_routine_save",
+        Some("unsynced-1"),
+        digest("rt-unsynced"),
+    )
+    .await;
+    let data_dir = host.crew.homes().root().parent().unwrap().to_path_buf();
+    let reply = crate::acp::atomic_file::sync_fault::during(&data_dir, || {
+        super::super::crew::handle_crew_member_let_go(
+            "unsynced".into(),
+            &json!({ "memberId": "rt-unsynced" }),
+        )
+    });
+    assert_eq!(reply.err.unwrap().code, "CREW_WRITE_FAILED");
+    assert!(host.crew.state().member("rt-unsynced").is_none());
+    assert!(host.service.routines().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn routines_left_by_a_let_go_are_deleted_at_start() {
+    let host = host(&["rt-left", "rt-stays"]);
+    for id in ["rt-left", "rt-stays", "rt-missing"] {
+        let member = MemberId::parse(id).unwrap();
+        host.service
+            .create_routine(&member, hourly("Digest", "hi"))
+            .unwrap();
+    }
+    // Not through the request, as if no automation service ran then.
+    host.crew.let_go("rt-left").unwrap();
+    routine_watch::delete_orphans(&host.service, &host.crew);
+    let mut left: Vec<String> = host
+        .service
+        .routines()
+        .unwrap()
+        .into_iter()
+        .map(|routine| routine.project_id)
+        .collect();
+    left.sort();
+    // `rt-missing` never was let go, so its routine is kept.
+    assert_eq!(left, ["crew:rt-missing", "crew:rt-stays"]);
+}
+
+#[tokio::test]
+async fn seen_clears_the_failures_and_a_past_time_is_refused() {
+    let host = host(&["rt-seen"]);
+    let env = &host.env;
+    *host.chats.reply.lock() = Some(Err(RoutinePostError::Unavailable("chat_unavailable")));
+    let saved = ok(env, "crew_routine_save", Some("seen-1"), digest("rt-seen")).await;
+    let id = saved["routine"]["id"].as_str().unwrap().to_string();
+    let by_id = json!({ "routineId": id });
+    let ran = ok(env, "crew_routine_run_now", Some("seen-2"), by_id.clone()).await;
+    let run = RunId::from(ran["run"]["runId"].as_str().unwrap().to_string());
+    run_settled(host.service.engine().store(), &run).await;
+    let listed = ok(env, "crew_routines", None, json!({ "memberId": "rt-seen" })).await;
+    assert_eq!(listed["routines"][0]["unseenFailures"], 1);
+    for _ in 0..2 {
+        let seen = ok(env, "crew_routine_seen", None, by_id.clone()).await;
+        assert_eq!(seen["routine"]["unseenFailures"], 0);
+        assert_eq!(seen["routine"]["lastRun"]["status"], "failed");
+    }
+
+    let mut past = digest("rt-seen");
+    past["when"] = json!({ "kind": "at", "at": 1 });
+    let refused = send(env, "crew_routine_save", Some("seen-3"), past).await;
+    let refusal = refused.err.unwrap();
+    assert_eq!(refusal.code, "VALIDATION_ERROR");
+    assert_eq!(
+        refusal.details.unwrap()["issues"][0]["code"],
+        "schedule_in_past"
+    );
+    assert!(refusal.message.contains("pick a new time"));
+
+    // The run id only breaks a tie on `before`.
+    let runs = json!({ "beforeRunId": run.as_str() });
+    assert_eq!(
+        code(env, "crew_routine_runs", None, runs).await,
+        "VALIDATION_ERROR"
+    );
+    let started = ran["run"]["startedAt"].as_i64().unwrap();
+    let runs = json!({ "before": started, "beforeRunId": run.as_str() });
+    let rest = ok(env, "crew_routine_runs", None, runs).await;
+    assert_eq!(rest["runs"], json!([]));
+}
+
+#[tokio::test]
 async fn a_projects_automation_and_bad_requests_are_refused() {
     let host = host(&["rt-bad"]);
     let env = &host.env;
@@ -245,6 +334,7 @@ async fn a_projects_automation_and_bad_requests_are_refused() {
     let by_id = json!({ "routineId": id });
     for (request, command, payload) in [
         ("crew_routine_delete", None, by_id.clone()),
+        ("crew_routine_seen", None, by_id.clone()),
         ("crew_routine_run_now", Some("bad-1"), by_id),
         (
             "crew_routine_set_enabled",
@@ -321,6 +411,7 @@ async fn reads_need_view_and_changes_need_write_and_a_command_id() {
         "crew_routine_save",
         "crew_routine_approve",
         "crew_routine_set_enabled",
+        "crew_routine_seen",
         "crew_routine_run_now",
         "crew_routine_cancel_run",
         "crew_routine_delete",

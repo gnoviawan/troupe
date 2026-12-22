@@ -315,6 +315,9 @@ pub async fn serve(
         ) {
             Ok(service) => {
                 let service = Arc::new(service);
+                if let Some(crew) = crate::crew::installed() {
+                    crate::crew::routine_watch::delete_orphans(&service, &crew);
+                }
                 let engine = service
                     .engine()
                     .start(&tokio::runtime::Handle::current());

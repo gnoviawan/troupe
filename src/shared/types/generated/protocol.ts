@@ -1796,6 +1796,7 @@ export type WsRequestType =
   | 'crew_routine_save'
   | 'crew_routine_approve'
   | 'crew_routine_set_enabled'
+  | 'crew_routine_seen'
   | 'crew_routine_run_now'
   | 'crew_routine_cancel_run'
   | 'crew_routine_delete'
@@ -1979,6 +1980,7 @@ export const WsRequestTypeValues = [
   'crew_routine_save',
   'crew_routine_approve',
   'crew_routine_set_enabled',
+  'crew_routine_seen',
   'crew_routine_run_now',
   'crew_routine_cancel_run',
   'crew_routine_delete',

@@ -3112,6 +3112,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_routine_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_seen",
+      "type": "crew_routine_seen",
+      "payload": {
+        "routineId": "routine-1"
+      },
+      "command_id": "cmd-crew_routine_seen"
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_routine_run_now",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_routines.rs",
@@ -3212,6 +3226,43 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_routines.proposed",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routines",
+      "ok": true,
+      "payload": {
+        "routines": [
+          {
+            "id": "routine-2",
+            "memberId": "ana",
+            "name": "Morning inbox sweep",
+            "message": "Sweep the inbox and draft replies.",
+            "when": {
+              "kind": "cron",
+              "expr": "0 8 * * *",
+              "timezone": "Asia/Jakarta"
+            },
+            "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": false,
+            "proposed": true,
+            "proposedBy": "Ana",
+            "revision": 1,
+            "upcoming": [1766106000000, 1766192400000],
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_routine_runs",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_routines.rs",
@@ -3231,6 +3282,68 @@
             "finishedAt": 1766019900000,
             "status": "succeeded",
             "summary": "Drafted 3 replies.",
+            "chatId": "sess-crew-ana"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_runs.unfinished",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_runs",
+      "ok": true,
+      "payload": {
+        "runs": [
+          {
+            "runId": "run-6",
+            "routineId": "routine-1",
+            "memberId": "ana",
+            "routineName": "Morning inbox sweep",
+            "trigger": "scheduled",
+            "scheduledFor": 1766192400000,
+            "startedAt": 1766192400000,
+            "status": "running",
+            "chatId": "sess-crew-ana"
+          },
+          {
+            "runId": "run-5",
+            "routineId": "routine-1",
+            "memberId": "ana",
+            "routineName": "Morning inbox sweep",
+            "trigger": "scheduled",
+            "scheduledFor": 1766106000000,
+            "startedAt": 1766106000000,
+            "finishedAt": 1766106600000,
+            "status": "skipped",
+            "stopReason": "member_busy"
+          },
+          {
+            "runId": "run-4",
+            "routineId": "routine-3",
+            "memberId": "ana",
+            "routineName": "Send the invoice",
+            "trigger": "scheduled",
+            "scheduledFor": 1766030400000,
+            "startedAt": 1766030400000,
+            "finishedAt": 1766031000000,
+            "status": "failed",
+            "stopReason": "member_busy"
+          },
+          {
+            "runId": "run-3",
+            "routineId": "routine-1",
+            "memberId": "ana",
+            "routineName": "Morning inbox sweep",
+            "trigger": "scheduled",
+            "scheduledFor": 1766019600000,
+            "startedAt": 1766019600000,
+            "finishedAt": 1766019900000,
+            "status": "failed",
+            "stopReason": "turn_failed",
             "chatId": "sess-crew-ana"
           }
         ]
@@ -3344,6 +3457,47 @@
           "lastRun": {
             "runId": "run-1",
             "status": "succeeded",
+            "finishedAt": 1766019900000
+          },
+          "consecutiveErrors": 0,
+          "unseenFailures": 0,
+          "createdAt": 1766000000000,
+          "updatedAt": 1766000000000
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_seen",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_seen",
+      "ok": true,
+      "payload": {
+        "routine": {
+          "id": "routine-1",
+          "memberId": "ana",
+          "name": "Morning inbox sweep",
+          "message": "Sweep the inbox and draft replies.",
+          "when": {
+            "kind": "cron",
+            "expr": "0 8 * * *",
+            "timezone": "Asia/Jakarta"
+          },
+          "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
+          "missed": "run_once",
+          "enabled": true,
+          "armed": true,
+          "proposed": false,
+          "revision": 1,
+          "approvedRevision": 1,
+          "nextRunAt": 1766106000000,
+          "upcoming": [1766106000000, 1766192400000],
+          "lastRun": {
+            "runId": "run-3",
+            "status": "failed",
             "finishedAt": 1766019900000
           },
           "consecutiveErrors": 0,

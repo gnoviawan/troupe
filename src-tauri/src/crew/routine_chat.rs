@@ -17,7 +17,9 @@ use super::turns::escape_troupe_tags;
 use crate::acp::chat_turn::{is_busy, owner_for_send};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
-use crate::automation::engine::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn};
+use crate::automation::engine::{
+    MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     RunningPrompt, TurnOrigin,
@@ -254,14 +256,16 @@ impl HostMemberChats {
         &self,
         member: MemberId,
         post: RoutinePost,
+        on_start: TurnStarted,
         cancel: CancellationToken,
     ) -> Result<RoutineTurn, RoutinePostError> {
         let store = super::installed().ok_or(RoutinePostError::Unavailable("crew_unavailable"))?;
         let text = routine_text(&post.routine_name, &post.text);
+        let turn_id = format!("routine-{}", post.run_id);
         let turn = Turn {
             content: text.clone(),
             record: text,
-            turn_id: format!("routine-{}", post.run_id),
+            turn_id: turn_id.clone(),
             origin: TurnOrigin::Host,
             max_wait: ROUTINE_BUSY_WAIT,
         };
@@ -280,11 +284,10 @@ impl HostMemberChats {
             StartError::Busy => RoutinePostError::Busy,
             StartError::MemberGone => RoutinePostError::MemberGone,
             StartError::Unavailable(reason) => RoutinePostError::Unavailable(reason),
-            StartError::Cancelled => RoutinePostError::Cancelled {
-                chat_id: String::new(),
-            },
+            StartError::Cancelled => RoutinePostError::Cancelled,
         })?;
         let chat_id = started.chat.0.clone();
+        on_start(&chat_id);
         let Some(running) = started.running else {
             return Err(RoutinePostError::Unavailable("turn_already_sent"));
         };
@@ -293,33 +296,37 @@ impl HostMemberChats {
         let acp = Arc::clone(&self.acp);
         let mut ended = tokio::spawn(async move { complete_prompt_turn(&acp, running).await });
         let stopped = tokio::select! {
+            // A turn that ended is not cancelled: the chat may already run
+            // the user's next one.
+            biased;
             ended = &mut ended => ended,
             () = tokio::time::sleep(post.timeout) => {
                 log::info!("[crew-routines] run {} is still working at its time limit", post.run_id);
-                return Err(RoutinePostError::TimedOut { chat_id });
+                return Err(RoutinePostError::TimedOut);
             }
             () = cancel.cancelled() => {
                 // The turn has not ended, so it is the one the chat runs.
                 if self.acp.cancel_prompt(&started.agent, started.chat).await.is_err() {
                     log::warn!("[crew-routines] the turn of run {} did not take the cancel", post.run_id);
                 }
-                return Err(RoutinePostError::Cancelled { chat_id });
+                return Err(RoutinePostError::Cancelled);
             }
         };
         match stopped {
             // Someone stopped the turn in the chat itself.
-            Ok(Ok(StopReason::Cancelled)) => Err(RoutinePostError::Cancelled { chat_id }),
+            Ok(Ok(StopReason::Cancelled)) => Err(RoutinePostError::Cancelled),
             Ok(Ok(_)) => Ok(RoutineTurn {
-                summary: self.summary(&chat_id).await,
+                summary: self.summary(&chat_id, turn_id).await,
                 chat_id,
             }),
             Ok(Err(_)) | Err(_) => Err(RoutinePostError::Unavailable("turn_failed")),
         }
     }
 
-    async fn summary(&self, chat_id: &str) -> Option<String> {
+    /// What the turn said, not an earlier reply in the same chat.
+    async fn summary(&self, chat_id: &str, turn_id: String) -> Option<String> {
         let persistence = self.acp.persistence()?;
-        match crate::acp::host_mcp::chat_reader::last_reply(&persistence, chat_id).await {
+        match crate::acp::host_mcp::chat_reader::turn_reply(&persistence, chat_id, turn_id).await {
             Ok(reply) => summary_line(&reply?),
             Err(_) => {
                 log::warn!("[crew-routines] the reply of a routine turn could not be read");
@@ -361,9 +368,10 @@ impl MemberChats for HostMemberChats {
         &self,
         member: &MemberId,
         post: RoutinePost,
+        started: TurnStarted,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
-        self.run(member.clone(), post, cancel).boxed()
+        self.run(member.clone(), post, started, cancel).boxed()
     }
 }
 

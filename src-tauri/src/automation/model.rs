@@ -651,6 +651,8 @@ pub enum IssueCode {
     McpServersWithoutOther,
     MissingConditionOperand,
     InvalidSchedule,
+    /// Added by the service: a routine turned on with no time left to run.
+    ScheduleInPast,
     UntrustedAgentOutboundTool,
     OutboundAgentFileTool,
     ForEachMaxIterationsOutOfRange,

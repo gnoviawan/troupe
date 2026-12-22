@@ -360,6 +360,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_routine_save: ['command', 'payload'],
   crew_routine_approve: ['command', 'payload'],
   crew_routine_set_enabled: ['idempotent', null],
+  crew_routine_seen: ['idempotent', null],
   crew_routine_run_now: ['command', 'payload'],
   crew_routine_cancel_run: ['idempotent', null],
   crew_routine_delete: ['idempotent', null],

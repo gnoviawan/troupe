@@ -2012,6 +2012,9 @@ pub fn run() {
             ) {
                 Ok(service) => {
                     let service = Arc::new(service);
+                    if let Some(crew) = crew::installed() {
+                        crew::routine_watch::delete_orphans(&service, &crew);
+                    }
                     app.manage(Arc::new(
                         service
                             .engine()

@@ -226,6 +226,18 @@ impl AutomationStore {
             .unwrap();
     }
 
+    /// Makes deleting `id` fail, the way a full disk would.
+    #[cfg(test)]
+    pub(crate) fn fail_delete(&self, id: &AutomationId) {
+        self.conn()
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TRIGGER fail_delete BEFORE UPDATE OF deleted_at ON automation
+                 WHEN NEW.id = '{id}' BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ))
+            .unwrap();
+    }
+
     pub fn create(&self, automation: &Automation, now_ms: i64) -> StoreResult<Automation> {
         let mut row = automation.clone();
         row.next_run_at = armed_next_run(&row, now_ms);

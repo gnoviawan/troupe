@@ -1,6 +1,7 @@
 //! What Crew clients read about routines, and the `routines` scope of the
 //! `crew` watch that keeps it current.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use super::model::{CrewState, MemberId};
+use super::store::CrewStore;
 use crate::automation::model::{Automation, AutomationChanged};
 use crate::automation::routines::CrewRoutine;
 use crate::automation::scope::Scope;
@@ -51,6 +53,28 @@ pub fn routines(
         .collect();
     listed.sort_by_cached_key(|(place, view)| (*place, view.name.to_lowercase()));
     Ok(listed.into_iter().map(|(_, view)| view).collect())
+}
+
+/// Deletes the routines of members who were let go while no automation
+/// service ran, or whose let-go crashed before it reached them. Call before
+/// the engine starts, so none of them fires.
+pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
+    let routines = match service.engine().store().list_member_scopes() {
+        Ok(routines) => routines,
+        Err(error) => {
+            log::warn!("[crew-routines] leftover routines could not be looked for: {error}");
+            return;
+        }
+    };
+    let owners: HashSet<MemberId> = routines
+        .iter()
+        .filter_map(|routine| Scope::member(&routine.project_id))
+        .collect();
+    for member in owners.iter().filter(|member| crew.was_let_go(member)) {
+        if let Err(error) = service.delete_member_routines(member) {
+            log::warn!("[crew-routines] leftover routines were not all deleted: {error}");
+        }
+    }
 }
 
 /// The state and every delta of the `routines` scope.

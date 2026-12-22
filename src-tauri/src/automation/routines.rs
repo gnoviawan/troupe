@@ -5,8 +5,9 @@
 use serde::Serialize;
 
 use super::model::{
-    Automation, AutomationId, Edge, EdgeSource, Graph, LastRun, Node, NodeId, NodeSpec, Port, Run,
-    RunId, RunStatus, RunTrigger, Schedule, Template, Trigger,
+    Automation, AutomationChanged, AutomationId, Edge, EdgeSource, Graph, Isolation, Issue,
+    IssueCode, LastRun, Node, NodeId, NodeSpec, Port, Run, RunId, RunStatus, RunTrigger, Schedule,
+    Template, Trigger,
 };
 use super::policy::trigger_summary;
 use super::schedule;
@@ -52,6 +53,7 @@ pub struct CrewRoutine {
     pub when_label: String,
     pub missed: Missed,
     pub enabled: bool,
+    /// Enabled, approved and with a slot ahead.
     pub armed: bool,
     /// Waiting for a person to approve this revision.
     pub proposed: bool,
@@ -92,15 +94,15 @@ impl From<LastRun> for RoutineLastRun {
 }
 
 impl CrewRoutine {
-    /// `None` for an automation that is no routine: a project's, or one
-    /// without the fixed graph. `member_name` signs a proposal.
+    /// `None` for an automation that is no routine (see [`is_routine`]).
+    /// `member_name` signs a proposal.
     pub fn of(automation: &Automation, member_name: Option<&str>, now_ms: i64) -> Option<Self> {
+        if !is_routine(automation) {
+            return None;
+        }
         let member = Scope::member(&automation.project_id)?;
         let when = automation.schedule()?.clone();
-        let message = automation.graph.nodes.iter().find_map(|n| match &n.spec {
-            NodeSpec::Chat { message, .. } => Some(message.as_str().to_string()),
-            _ => None,
-        })?;
+        let message = fixed_message(&automation.graph)?.as_str().to_string();
         let proposed = automation.approved_revision != Some(automation.revision);
         let upcoming = if automation.enabled {
             upcoming(&when, now_ms)
@@ -116,7 +118,7 @@ impl CrewRoutine {
             when,
             missed: automation.missed,
             enabled: automation.enabled,
-            armed: automation.armed(),
+            armed: automation.armed() && automation.next_run_at.is_some(),
             proposed,
             // Only the member itself proposes: a person's save approves.
             proposed_by: member_name.filter(|_| proposed).map(str::to_string),
@@ -200,6 +202,42 @@ fn routine_graph(message: &str) -> ServiceResult<Graph> {
     })
 }
 
+/// The message of a graph that is the trigger and one `chat` node, which is
+/// all that Crew shows of a routine; `None` for any other graph.
+pub(super) fn fixed_message(graph: &Graph) -> Option<&Template> {
+    let ([node], [edge]) = (graph.nodes.as_slice(), graph.edges.as_slice()) else {
+        return None;
+    };
+    let NodeSpec::Chat { message, .. } = &node.spec else {
+        return None;
+    };
+    (edge.from == EdgeSource::Trigger && edge.port == Port::Out && edge.to == node.id)
+        .then_some(message)
+}
+
+/// Whether what Crew shows of `automation` is all that it does: a member's,
+/// on a schedule, in the member's home, with the fixed graph.
+fn is_routine(automation: &Automation) -> bool {
+    Scope::member(&automation.project_id).is_some()
+        && automation.schedule().is_some()
+        && automation.isolation == Isolation::SharedInRoot
+        && fixed_message(&automation.graph).is_some()
+}
+
+/// Refuses to turn on, or propose, a schedule with no slot ahead: a one-time
+/// routine whose time passed would look on and never run.
+fn has_a_slot(when: &Schedule, now_ms: i64) -> ServiceResult<()> {
+    match schedule::compute_next_run(when, now_ms) {
+        Ok(None) => Err(ServiceError::HasIssues(vec![Issue {
+            node_id: None,
+            code: IssueCode::ScheduleInPast,
+            message: "the time of this routine has passed; pick a new time".to_string(),
+        }])),
+        // The validator reports a schedule that cannot be read.
+        Ok(Some(_)) | Err(_) => Ok(()),
+    }
+}
+
 /// `draft` with its texts trimmed and inside their limits.
 fn checked(draft: RoutineDraft) -> ServiceResult<RoutineDraft> {
     let name = draft.name.trim().to_string();
@@ -232,12 +270,34 @@ impl AutomationService {
         Ok(self.engine().store().list_member_scopes()?)
     }
 
-    /// The routine `id`; `not_found` for a project's automation.
+    /// Refuses the id of a member's routine as not found: the project calls
+    /// must not reach one, deleted ones included.
+    pub(super) fn refuse_routine(&self, id: &AutomationId) -> ServiceResult<()> {
+        match self.engine().store().project_of(id)? {
+            Some(scope) if Scope::member(&scope).is_some() => {
+                Err(ServiceError::NotFound(id.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The run `id` of a project's automation; a routine's is not found.
+    pub(super) fn project_run(&self, id: &RunId) -> ServiceResult<Run> {
+        let store = self.engine().store();
+        let not_found = || ServiceError::NotFound(id.to_string());
+        let run = store.get_run(id)?.ok_or_else(not_found)?;
+        match store.project_of(&run.automation_id)? {
+            Some(scope) if Scope::member(&scope).is_some() => Err(not_found()),
+            _ => Ok(run),
+        }
+    }
+
+    /// The routine `id`; `not_found` for anything else (see [`is_routine`]).
     pub fn routine(&self, id: &AutomationId) -> ServiceResult<Automation> {
         self.engine()
             .store()
             .get(id)?
-            .filter(|automation| Scope::member(&automation.project_id).is_some())
+            .filter(is_routine)
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))
     }
 
@@ -250,6 +310,16 @@ impl AutomationService {
         draft: RoutineDraft,
     ) -> ServiceResult<Automation> {
         self.insert_routine(member, draft, None)
+    }
+
+    /// Tells the user's open screens that `by` proposed `routine`.
+    pub fn announce_proposal(&self, routine: &Automation, by: String) {
+        self.engine().announce(AutomationChanged {
+            project_id: routine.project_id.clone(),
+            automation_id: Some(routine.id.clone()),
+            proposed: true,
+            proposed_by: Some(by),
+        });
     }
 
     /// Makes or changes a routine the way a person's save does: the saved
@@ -275,7 +345,7 @@ impl AutomationService {
         }
         next.revision = base_revision + 1;
         next.enabled = enabled;
-        self.fill_routine(&mut next, checked(draft)?)?;
+        self.fill_routine(&mut next, checked(draft)?, enabled)?;
         let saved =
             self.engine()
                 .store()
@@ -310,7 +380,7 @@ impl AutomationService {
             routine.enabled = enabled;
             routine.approved_revision = Some(routine.revision);
         }
-        self.fill_routine(&mut routine, draft)?;
+        self.fill_routine(&mut routine, draft, approved != Some(false))?;
         let created = store.create(&routine, now)?;
         log::info!(
             "[Automation] created routine {} of member {member} (approved: {})",
@@ -322,8 +392,14 @@ impl AutomationService {
     }
 
     /// Writes `draft` into `routine`; a draft the validator refuses is never
-    /// stored.
-    fn fill_routine(&self, routine: &mut Automation, draft: RoutineDraft) -> ServiceResult<()> {
+    /// stored. One that `must_run` needs a slot ahead.
+    fn fill_routine(
+        &self,
+        routine: &mut Automation,
+        draft: RoutineDraft,
+        must_run: bool,
+    ) -> ServiceResult<()> {
+        let when = draft.when.clone();
         routine.graph = routine_graph(&draft.message)?;
         routine.name = draft.name;
         routine.trigger = Trigger::Schedule {
@@ -331,14 +407,35 @@ impl AutomationService {
         };
         routine.missed = draft.missed;
         let issues = super::graph::validate(routine);
-        if issues.is_empty() {
-            Ok(())
-        } else {
-            Err(ServiceError::HasIssues(issues))
+        if !issues.is_empty() {
+            return Err(ServiceError::HasIssues(issues));
         }
+        if must_run {
+            has_a_slot(&when, self.engine().now_ms())?;
+        }
+        Ok(())
     }
 
-    /// A person approves a proposed routine, on or off.
+    /// Turns `routine` on or off. On needs a slot ahead.
+    pub fn enable_routine(&self, id: &AutomationId, enabled: bool) -> ServiceResult<Automation> {
+        let routine = self.routine(id)?;
+        if let Some(when) = routine.schedule().filter(|_| enabled) {
+            has_a_slot(when, self.engine().now_ms())?;
+        }
+        self.store_enabled(id, enabled)
+    }
+
+    /// The user saw the routine's failed runs.
+    pub fn routine_seen(&self, id: &AutomationId) -> ServiceResult<Automation> {
+        self.routine(id)?;
+        self.engine().store().mark_seen(id)?;
+        let seen = self.routine(id)?;
+        self.changed(&seen);
+        Ok(seen)
+    }
+
+    /// A person approves a proposed routine, on or off. On needs a slot
+    /// ahead.
     pub fn approve_routine(
         &self,
         id: &AutomationId,
@@ -355,6 +452,9 @@ impl AutomationService {
         if !issues.is_empty() {
             return Err(ServiceError::HasIssues(issues));
         }
+        if let Some(when) = next.schedule().filter(|_| enabled) {
+            has_a_slot(when, self.engine().now_ms())?;
+        }
         next.enabled = enabled;
         let saved = self
             .engine()
@@ -368,11 +468,13 @@ impl AutomationService {
     }
 
     /// Runs of members' routines, newest first, deleted routines included.
+    /// `before` is the last run of the page before: when it started and,
+    /// when known, its id.
     pub fn routine_runs(
         &self,
         member: Option<&MemberId>,
         routine: Option<&AutomationId>,
-        before: Option<i64>,
+        before: Option<(i64, Option<&RunId>)>,
         limit: usize,
     ) -> ServiceResult<Vec<RoutineRun>> {
         let scope = member.map(Scope::member_key);
@@ -380,7 +482,8 @@ impl AutomationService {
             &RunFilter {
                 project_id: scope.as_deref(),
                 automation_id: routine,
-                before,
+                before: before.map(|(started_at, _)| started_at),
+                before_run: before.and_then(|(_, run)| run),
             },
             limit.min(MAX_RUNS_PAGE),
         )?;
@@ -399,7 +502,7 @@ impl AutomationService {
     /// Starts `id` now, and answers the run as clients read it.
     pub fn run_routine_now(&self, id: &AutomationId) -> ServiceResult<RoutineRun> {
         let routine = self.routine(id)?;
-        let run = self.run_now(id)?;
+        let run = self.run_loaded(&routine)?;
         RoutineRun::of(&routine.project_id, routine.name, run)
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))
     }
@@ -413,39 +516,53 @@ impl AutomationService {
             .project_of(&run.automation_id)?
             .filter(|scope| Scope::member(scope).is_some())
             .ok_or_else(not_found)?;
-        self.cancel_run(run_id)
+        Ok(self.engine().cancel_run(run_id))
     }
 
     /// Deletes a routine and cancels its run. One already deleted answers
     /// like the first time; a project's automation is `not_found`.
     pub fn delete_routine(&self, id: &AutomationId) -> ServiceResult<()> {
-        self.engine()
-            .store()
+        let store = self.engine().store();
+        store
             .project_of(id)?
             .filter(|scope| Scope::member(scope).is_some())
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))?;
-        match self.delete(id) {
+        let Some(routine) = store.get(id)? else {
+            return Ok(());
+        };
+        match self.delete_loaded(&routine) {
             Err(ServiceError::NotFound(_)) => Ok(()),
             result => result,
         }
     }
 
-    /// The member was let go: every routine stops and is deleted. Answers
-    /// how many there were.
+    /// The member was let go: every routine stops and is deleted. One that
+    /// cannot be deleted does not keep the rest; the first error is answered
+    /// at the end. Otherwise answers how many were deleted.
     pub fn delete_member_routines(&self, member: &MemberId) -> ServiceResult<usize> {
         let routines = self
             .engine()
             .store()
             .list(Some(&Scope::member_key(member)))?;
+        let mut deleted = 0;
+        let mut failed = None;
         for routine in &routines {
-            self.delete(&routine.id)?;
+            match self.delete_loaded(routine) {
+                Ok(()) => deleted += 1,
+                // Deleted since the list was read.
+                Err(ServiceError::NotFound(_)) => {}
+                Err(error) => {
+                    log::error!(
+                        "[Automation] routine {} of a let-go member not deleted: {error}",
+                        routine.id
+                    );
+                    failed = failed.or(Some(error));
+                }
+            }
         }
-        if !routines.is_empty() {
-            log::info!(
-                "[Automation] deleted {} routine(s) of a member who was let go",
-                routines.len()
-            );
+        if deleted > 0 {
+            log::info!("[Automation] deleted {deleted} routine(s) of a member who was let go");
         }
-        Ok(routines.len())
+        failed.map_or(Ok(deleted), Err)
     }
 }

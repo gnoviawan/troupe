@@ -28,6 +28,7 @@ struct RunsPayload {
     routine_id: Option<String>,
     limit: Option<usize>,
     before: Option<i64>,
+    before_run_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -226,10 +227,14 @@ fn answer(
             let asked: RunsPayload = parse(payload)?;
             // A member who was let go keeps a readable history.
             let member = asked.member_id.as_deref().map(member_id).transpose()?;
+            let before_run = asked.before_run_id.map(RunId::from);
+            if before_run.is_some() && asked.before.is_none() {
+                return Err(Refusal::invalid("beforeRunId needs before"));
+            }
             let runs = service.routine_runs(
                 member.as_ref(),
                 asked.routine_id.map(AutomationId::from).as_ref(),
-                asked.before,
+                asked.before.map(|at| (at, before_run.as_ref())),
                 asked.limit.unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS_PAGE),
             )?;
             Ok(json!({ "runs": runs }))
@@ -245,8 +250,11 @@ fn answer(
         }
         "crew_routine_set_enabled" => {
             let asked: EnablePayload = parse(payload)?;
-            let id = service.routine(&AutomationId::from(asked.routine_id))?.id;
-            routine(service.set_enabled(&id, asked.enabled))
+            routine(service.enable_routine(&AutomationId::from(asked.routine_id), asked.enabled))
+        }
+        "crew_routine_seen" => {
+            let asked: RoutinePayload = parse(payload)?;
+            routine(service.routine_seen(&AutomationId::from(asked.routine_id)))
         }
         "crew_routine_run_now" => {
             let asked: RoutinePayload = parse(payload)?;
@@ -299,7 +307,13 @@ fn save(
         when: asked.when,
         missed,
     };
-    Ok(service.save_routine(&member, change, draft, asked.enabled.unwrap_or(true)))
+    let saved = service.save_routine(&member, change, draft, asked.enabled.unwrap_or(true));
+    // Let go while this saved: that cleanup may have missed the routine.
+    if saved.is_ok() && crew.state().member(member.as_str()).is_none() {
+        service.delete_member_routines(&member)?;
+        return Err(Refusal::unknown_member(member.as_str()));
+    }
+    Ok(saved)
 }
 
 async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result<Value, Refusal> {

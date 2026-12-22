@@ -207,7 +207,7 @@ A failure carries the service's code. On HTTP it also sets the status:
 | `FORBIDDEN` | 403 |
 | `internal` | 500 |
 
-An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`).
+An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`). The routes in this section answer `not_found` for an automation in a member scope.
 
 The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`.
 
@@ -606,10 +606,11 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. Returns `{rule}`. |
 | `crew_routines` | read | `{memberId?}` → `{routines}`: every member's routines, or one member's; see Crew routines below. |
-| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
+| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` → `{runs}`, newest first; `limit` is 1 to 100, default 20. |
 | `crew_routine_save` | command | Write access and `command_id`; creates or changes a routine and approves what it saved. Returns `{routine}`. |
 | `crew_routine_approve` | command | Write access and `command_id`; `{routineId, revision, enabled}` approves a member's proposal. Returns `{routine}`. |
 | `crew_routine_set_enabled` | idempotent | Write access; `{routineId, enabled}` returns `{routine}`. |
+| `crew_routine_seen` | idempotent | Write access; `{routineId}` sets `unseenFailures` to 0 and returns `{routine}`. |
 | `crew_routine_run_now` | command | Write access and `command_id`; `{routineId}` starts a run and returns `{run}`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
@@ -1148,10 +1149,11 @@ one, and clients should always send it:
 | Request | Class | Payload | Reply payload |
 | --- | --- | --- | --- |
 | `crew_routines` | read | `{memberId?}` | `{routines: CrewRoutine[]}`, in the crew's member order, then by name |
-| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?}` (`before` is epoch ms on `startedAt`) | `{runs: RoutineRun[]}`, newest first |
+| `crew_routine_runs` | read | `{memberId?, routineId?, limit?, before?, beforeRunId?}` (see Paging) | `{runs: RoutineRun[]}`, newest first |
 | `crew_routine_save` | command | `{memberId, routineId?, baseRevision?, name, message, when, missed?, enabled?}` | `{routine: CrewRoutine}` |
 | `crew_routine_approve` | command | `{routineId, revision, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_set_enabled` | idempotent | `{routineId, enabled}` | `{routine: CrewRoutine}` |
+| `crew_routine_seen` | idempotent | `{routineId}` | `{routine: CrewRoutine}` |
 | `crew_routine_run_now` | command | `{routineId}` | `{run: RoutineRun}` |
 | `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
 | `crew_routine_delete` | idempotent | `{routineId}` | `{}` |
@@ -1160,8 +1162,8 @@ one, and clients should always send it:
 `CrewRoutine` has `id`, `memberId`, `name`, `message` (what the member gets each
 time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
 anchor_ms}` or `{kind:"at", at}`), `whenLabel`, `missed` (`run_once | skip`),
-`enabled`, `armed` (enabled and approved), `proposed` (this revision waits for a
-person), `proposedBy?` (the member's name while `proposed`), `revision`,
+`enabled`, `armed` (enabled, approved and with a slot ahead), `proposed` (this
+revision waits for a person), `proposedBy?` (the member's name while `proposed`), `revision`,
 `approvedRevision?`, `nextRunAt?`, `upcoming` (slots in the next 7 days, at most
 20; empty while disabled; a proposal shows the slots it would get), `lastRun?`
 (`{runId, status, finishedAt}`), `consecutiveErrors`, `unseenFailures`,
@@ -1171,14 +1173,18 @@ person), `proposedBy?` (the member's name while `proposed`), `revision`,
 (`scheduled | catch_up | manual`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
-removed) and `chatId?` (known once the turn ended or was given up on). Runs of
-deleted routines stay listed until they are pruned.
+removed; left out when this turn wrote none) and `chatId?` (set from the moment
+the turn starts, and kept however the run ends; left out when no turn started).
+Runs of deleted routines stay listed until they are pruned.
 
 `stopReason` is `paused`, `member_busy` (the chat stayed busy for 10 minutes),
 `overlap` or `missed` on a skipped run; `member_gone`, `still_working` (the turn
 passed 2 hours and goes on), `turn_failed`, `routines_unavailable`, `stranded`,
-`host_stopped` or a reason the chat could not open on a failed one; `cancelled` on
-a cancelled one.
+`host_stopped`, `not_a_routine` or a reason the chat could not open on a failed
+one; `cancelled` on a cancelled one. A one-time (`at`) routine has no later slot,
+so when its slot meets `paused`, `member_busy` or `overlap` the run is `failed`
+with that reason, counts in `unseenFailures`, and is not tried again. A manual run
+stays `skipped`.
 
 - **Save** is a person's approval: the saved revision is approved and armed. No
   `routineId` creates a routine. With one, `baseRevision` is required. `name` is
@@ -1186,6 +1192,17 @@ a cancelled one.
   true, an omitted `missed` keeps the stored value (`run_once` on a new routine),
   and a member has at most 32 routines. `message` is a template, so `{{ }}` holes
   follow the automation rules.
+- **Past times:** saving or approving with `enabled: true`, and
+  `crew_routine_set_enabled` with `true`, need a slot ahead. A one-time routine
+  whose time passed is `VALIDATION_ERROR` with the issue code `schedule_in_past`;
+  save it with a new time. With `enabled: false` it is accepted and can be run by
+  hand. A proposal needs a slot ahead too.
+- **Paging:** for the next page of runs send the last run's `startedAt` as `before`
+  and its `runId` as `beforeRunId`. Without `beforeRunId`, other runs that started
+  in the same millisecond are left out. `beforeRunId` without `before` is
+  `VALIDATION_ERROR`.
+- **Failures:** `unseenFailures` counts failed runs until `crew_routine_seen`, which
+  the client sends when the user has looked at them. `lastRun` stays.
 - **Missed slots:** with `run_once`, slots that passed while the computer slept
   give one run when it is back. With `skip`, a slot more than 15 minutes late is
   recorded `skipped` with `missed`.
@@ -1202,7 +1219,11 @@ a cancelled one.
 - **In the chat**, a routine's turn has the id `routine-<runId>` and starts with the
   line `Routine · <name>`, then a blank line and the message.
 - **Letting a member go** cancels a run in progress and deletes the member's
-  routines.
+  routines, also when the let-go answers `CREW_WRITE_FAILED` after the member was
+  removed. Routines a let-go could not reach are deleted when the host starts.
+- **Only these requests** read or change a routine. Every `/api/automation*` route
+  and `automation_*` command answers `not_found` for a routine's id or a routine
+  run's id, and `invalid_input` for a list of a `crew:` project.
 
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
@@ -1212,8 +1233,9 @@ of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
 refusal keeps the code and message but not `err.details`.
 
 `watch {watch:"crew", scope:"routines"}` sends `{routines}` for all members as its
-initial state and as each replacement delta. Deltas follow a change by about
-500 ms, and a burst of changes sends one.
+initial state and as each replacement delta. A run that starts, reaches its chat or
+ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
+change by about 500 ms, and a burst of changes sends one.
 
 ### Crew approvals (B9)
 

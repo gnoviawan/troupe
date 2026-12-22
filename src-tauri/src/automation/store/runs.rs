@@ -104,6 +104,9 @@ pub struct RunFilter<'a> {
     pub automation_id: Option<&'a AutomationId>,
     /// Only runs that started before this (epoch ms).
     pub before: Option<i64>,
+    /// With `before`, also the runs that started in that same millisecond
+    /// and come after this one in the list.
+    pub before_run: Option<&'a RunId>,
 }
 
 impl AutomationStore {
@@ -176,8 +179,9 @@ impl AutomationStore {
              WHERE substr(a.project_id, 1, ?1) = ?2
                AND (?3 IS NULL OR a.project_id = ?3)
                AND (?4 IS NULL OR a.id = ?4)
-               AND (?5 IS NULL OR q.started_at < ?5)
-             ORDER BY q.started_at DESC, q.id DESC LIMIT ?6"
+               AND (?5 IS NULL OR q.started_at < ?5
+                    OR (q.started_at = ?5 AND q.id < ?6))
+             ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
         ))?;
         let rows = stmt.query_map(
             params![
@@ -186,6 +190,7 @@ impl AutomationStore {
                 filter.project_id,
                 filter.automation_id.map(AutomationId::as_str),
                 filter.before,
+                filter.before_run.map(RunId::as_str),
                 i64::try_from(limit).unwrap_or(i64::MAX),
             ],
             |row| {

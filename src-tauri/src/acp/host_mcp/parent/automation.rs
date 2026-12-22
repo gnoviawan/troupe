@@ -330,9 +330,9 @@ async fn propose_routine(
     let member = crate::crew::installed().and_then(|crew| {
         let member = crew.member_of_chat(session_id)?;
         let name = crew.state().member(member.as_str())?.name.clone();
-        Some((member, name))
+        Some((crew, member, name))
     });
-    let Some((member, name)) = member else {
+    let Some((crew, member, name)) = member else {
         log::warn!("[host-mcp] crew_routine_propose refused for session {session}: not_a_member_chat");
         return not_a_member_chat().reply();
     };
@@ -348,11 +348,16 @@ async fn propose_routine(
                 missed: draft.missed.unwrap_or_default(),
             },
         )?;
-        let proposed = service.propose(&created.id, Some(name))?;
+        // Let go since the check above: that cleanup may have missed this one.
+        if crew.state().member(member.as_str()).is_none() {
+            service.delete_member_routines(&member)?;
+            return Err(not_a_member_chat());
+        }
+        service.announce_proposal(&created, name);
         Ok::<Value, Refusal>(json!({
-            "routineId": proposed.id,
-            "revision": proposed.revision,
-            "whenLabel": trigger_summary(&proposed.trigger),
+            "routineId": created.id,
+            "revision": created.revision,
+            "whenLabel": trigger_summary(&created.trigger),
             "nextRuns": next_runs,
         }))
     })

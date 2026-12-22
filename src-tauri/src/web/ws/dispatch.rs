@@ -425,6 +425,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_routine_set_enabled" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
+        "crew_routine_seen" => {
+            super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
         "crew_routine_run_now" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }

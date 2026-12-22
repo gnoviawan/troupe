@@ -29,11 +29,13 @@ use super::agents::AgentRegistry;
 use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
     Automation, AutomationChanged, AutomationId, NodeSpec, Run, RunId, RunStatus, RunTrigger,
+    Schedule, SettledStatus,
 };
+use super::routines::fixed_message;
 use super::scope::{Missed, Scope, MISSED_AFTER_MS};
 use super::secrets::Secrets;
-use super::store::{AutomationStore, ClaimOutcome, StoreResult};
-pub use chat::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn};
+use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
+pub use chat::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use executor::WalkResult;
 use crate::acp::AcpManager;
 
@@ -43,6 +45,8 @@ const RUN_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 pub const OVERLAP_REASON: &str = "overlap";
 pub const MISSED_REASON: &str = "missed";
+/// A member's automation that is more than one message to its chat.
+const NOT_A_ROUTINE: &str = "not_a_routine";
 
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
@@ -276,7 +280,8 @@ impl Engine {
 
     /// Inserts a run of `automation` as it is now and executes it in the
     /// background. While another run of the same automation is in flight the
-    /// new run is recorded `skipped` instead.
+    /// new run is recorded `skipped` instead, or `failed` when it was a
+    /// routine's only slot (see [`only_slot`]).
     pub fn start_run(
         self: &Arc<Self>,
         automation: &Automation,
@@ -289,11 +294,22 @@ impl Engine {
             active.contains_key(&automation.id) || self.store.has_active_run(&automation.id)?;
         let mut run = new_run(automation, trigger, scheduled_for, now);
         if overlapping {
-            skip(&mut run, OVERLAP_REASON);
-            self.store.insert_run(&run)?;
+            if only_slot(automation, trigger) {
+                self.store.insert_run(&run)?;
+                let failed = SettledStatus::Failed;
+                if let SettleOutcome::Settled(settled) =
+                    self.store
+                        .settle_run(&run.id, failed, Some(OVERLAP_REASON), None, now)?
+                {
+                    run = *settled;
+                }
+            } else {
+                skip(&mut run, OVERLAP_REASON);
+                self.store.insert_run(&run)?;
+            }
             drop(active);
             log::info!(
-                "[Automation] skipped run of {}: previous run still active",
+                "[Automation] did not run {}: previous run still active",
                 automation.id
             );
             self.notify(&automation.project_id, Some(&automation.id));
@@ -318,7 +334,7 @@ impl Engine {
             run.revision
         );
         self.notify(&automation.project_id, Some(&automation.id));
-        self.spawn_execute(run.clone(), automation.project_id.clone(), cancel);
+        self.spawn_execute(run.clone(), automation, cancel);
         Ok(run)
     }
 
@@ -356,10 +372,17 @@ impl Engine {
         }
     }
 
-    fn spawn_execute(self: &Arc<Self>, run: Run, project_id: String, cancel: CancellationToken) {
+    fn spawn_execute(
+        self: &Arc<Self>,
+        run: Run,
+        automation: &Automation,
+        cancel: CancellationToken,
+    ) {
         let engine = Arc::clone(self);
+        let project_id = automation.project_id.clone();
+        let only_slot = only_slot(automation, run.trigger);
         self.tasks.spawn(async move {
-            engine.execute(run, project_id, cancel).await;
+            engine.execute(run, project_id, only_slot, cancel).await;
         });
     }
 
@@ -397,8 +420,20 @@ impl Engine {
         }
     }
 
-    async fn execute(self: Arc<Self>, run: Run, project_id: String, cancel: CancellationToken) {
+    async fn execute(
+        self: Arc<Self>,
+        run: Run,
+        project_id: String,
+        only_slot: bool,
+        cancel: CancellationToken,
+    ) {
         let dir = match self.root_of(&project_id) {
+            // Crew shows a routine as its message, so nothing else may run.
+            Ok(_)
+                if Scope::member(&project_id).is_some() && fixed_message(&run.graph).is_none() =>
+            {
+                Err(NOT_A_ROUTINE.to_string())
+            }
             Ok(root) => workdir::Workdir::prepare(root, run.worktree_id.as_deref()).await,
             Err(reason) => Err(reason),
         };
@@ -421,7 +456,10 @@ impl Engine {
             Err(reason) => WalkResult::Settled(executor::Outcome::failed(reason)),
         };
         match result {
-            WalkResult::Settled(outcome) => {
+            WalkResult::Settled(mut outcome) => {
+                if only_slot && outcome.status == SettledStatus::Skipped {
+                    outcome.status = SettledStatus::Failed;
+                }
                 if let Err(error) = self.store.settle_run(
                     &run.id,
                     outcome.status,
@@ -540,6 +578,15 @@ fn new_run(automation: &Automation, trigger: RunTrigger, scheduled_for: i64, now
         conversation_id: None,
         parked: None,
     }
+}
+
+/// Whether `trigger` fires the only slot of a member's one-time routine.
+/// Nothing runs it again, so a slot it cannot use fails, where a repeating
+/// routine's is skipped.
+fn only_slot(automation: &Automation, trigger: RunTrigger) -> bool {
+    trigger != RunTrigger::Manual
+        && Scope::member(&automation.project_id).is_some()
+        && matches!(automation.schedule(), Some(Schedule::At { .. }))
 }
 
 /// Makes a new run one that never executes.

@@ -228,7 +228,8 @@ wire_enum! {
         CrewRuleFromRequest = "crew_rule_from_request",
         CrewAlwaysAsks = "crew_always_asks",
         // A member's routines: `crew_routines` `{ memberId? }` → `{ routines }`,
-        // `runs` `{ memberId?, routineId?, limit?, before? }` → `{ runs }`,
+        // `runs` `{ memberId?, routineId?, limit?, before?, beforeRunId? }` →
+        // `{ runs }`, `seen` `{ routineId }` → `{ routine }`,
         // `save` (create or change; a person's save approves) `{ memberId,
         // routineId?, baseRevision?, name, message, when, missed?, enabled? }`,
         // `approve` `{ routineId, revision, enabled }` and `set_enabled`
@@ -243,6 +244,7 @@ wire_enum! {
         CrewRoutineSave = "crew_routine_save",
         CrewRoutineApprove = "crew_routine_approve",
         CrewRoutineSetEnabled = "crew_routine_set_enabled",
+        CrewRoutineSeen = "crew_routine_seen",
         CrewRoutineRunNow = "crew_routine_run_now",
         CrewRoutineCancelRun = "crew_routine_cancel_run",
         CrewRoutineDelete = "crew_routine_delete",

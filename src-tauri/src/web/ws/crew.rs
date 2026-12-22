@@ -103,9 +103,13 @@ pub(super) fn handle_crew_member_let_go(id: String, payload: &Value) -> WsReply 
         Err(reply) => return *reply,
     };
     with_store(id, "crew_member_let_go", |store| {
-        let view = store.let_go(&parsed.member_id)?;
-        stop_routines(&parsed.member_id);
-        Ok(view)
+        let result = store.let_go(&parsed.member_id);
+        // A write that landed but was not synced answers an error and still
+        // removed the member.
+        if store.state().member(&parsed.member_id).is_none() {
+            stop_routines(&parsed.member_id);
+        }
+        result
     })
 }
 

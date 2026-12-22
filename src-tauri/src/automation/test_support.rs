@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::engine::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn};
+use super::engine::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use super::graph::apply_ops;
 use super::model::{Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, Schedule, Trigger};
 use super::routines::RoutineDraft;
@@ -130,7 +130,7 @@ pub(crate) mod test_install {
 }
 
 /// Home chats that answer every post with `reply`, or hold it until its run
-/// is cancelled when there is none.
+/// is cancelled when there is none. Turns run in `chat-ana`.
 pub struct FakeChats {
     pub home: Option<std::path::PathBuf>,
     pub reply: parking_lot::Mutex<Option<Result<RoutineTurn, RoutinePostError>>>,
@@ -167,18 +167,30 @@ impl MemberChats for FakeChats {
         &self,
         member: &MemberId,
         post: RoutinePost,
+        started: TurnStarted,
         cancel: tokio_util::sync::CancellationToken,
     ) -> futures::future::BoxFuture<'_, Result<RoutineTurn, RoutinePostError>> {
-        self.posts.lock().push((member.to_string(), post));
         let reply = self.reply.lock().clone();
+        // Every other error means that no turn ran.
+        let ran = match &reply {
+            None | Some(Ok(_)) => true,
+            Some(Err(error)) => matches!(
+                error,
+                RoutinePostError::TimedOut
+                    | RoutinePostError::Cancelled
+                    | RoutinePostError::Unavailable("turn_failed")
+            ),
+        };
+        if ran {
+            started("chat-ana");
+        }
+        self.posts.lock().push((member.to_string(), post));
         Box::pin(async move {
             match reply {
                 Some(reply) => reply,
                 None => {
                     cancel.cancelled().await;
-                    Err(RoutinePostError::Cancelled {
-                        chat_id: "chat-ana".to_string(),
-                    })
+                    Err(RoutinePostError::Cancelled)
                 }
             }
         })

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -10,7 +11,8 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
-use crate::automation::model::{Node, NodeId, NodeKind, RunId, Template};
+use super::Engine;
+use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
 
@@ -27,15 +29,20 @@ pub trait MemberChats: Send + Sync {
     fn home(&self, member: &MemberId) -> Option<PathBuf>;
 
     /// Starts one turn in the member's home chat, opening the chat first
-    /// when needed, and waits for the turn to end. `cancel` stops the wait
-    /// and the turn.
+    /// when needed, and waits for the turn to end. `started` gets the chat
+    /// once the member's agent took the turn. `cancel` stops the wait and
+    /// the turn.
     fn post(
         &self,
         member: &MemberId,
         post: RoutinePost,
+        started: TurnStarted,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
 }
+
+/// Called with the chat id as soon as a turn runs in it.
+pub type TurnStarted = Box<dyn FnOnce(&str) + Send>;
 
 #[derive(Debug, Clone)]
 pub struct RoutinePost {
@@ -62,14 +69,29 @@ pub enum RoutinePostError {
     /// The chat could not take the turn; the reason is safe to show.
     Unavailable(&'static str),
     /// The turn still runs; it is left alone.
-    TimedOut {
-        chat_id: String,
-    },
-    /// The run was cancelled, and the turn with it. `chat_id` is empty when
-    /// no turn had started.
-    Cancelled {
-        chat_id: String,
-    },
+    TimedOut,
+    /// The run was cancelled, and the turn with it if one had started.
+    Cancelled,
+}
+
+/// Records the chat on the run and tells watchers, so a run links to its chat
+/// while it works and after a crash.
+fn record_start(engine: &Engine, run: &Run, project_id: &str) -> TurnStarted {
+    let store = Arc::clone(&engine.store);
+    let changes = engine.changes.clone();
+    let run_id = run.id.clone();
+    let change = AutomationChanged {
+        project_id: project_id.to_string(),
+        automation_id: Some(run.automation_id.clone()),
+        proposed: false,
+        proposed_by: None,
+    };
+    Box::new(move |chat_id: &str| {
+        if let Err(error) = store.set_conversation(&run_id, chat_id) {
+            log::warn!("[Automation] chat of run {run_id} not recorded: {error}");
+        }
+        let _ = changes.send(change);
+    })
 }
 
 pub(super) async fn run(
@@ -103,31 +125,16 @@ pub(super) async fn run(
         text,
         timeout: Duration::from_millis(timeout_ms),
     };
-    let record = |chat_id: &str| {
-        if chat_id.is_empty() {
-            return;
-        }
-        if let Err(error) = engine.store.set_conversation(&run.id, chat_id) {
-            log::warn!("[Automation] chat of run {} not recorded: {error}", run.id);
-        }
-    };
-    match chats.post(&member, post, scope.run.cancel.clone()).await {
-        Ok(turn) => {
-            record(&turn.chat_id);
-            Ok(json!({ "chat_id": turn.chat_id, "summary": turn.summary }))
-        }
+    let started = record_start(engine, run, scope.run.project_id);
+    let cancel = scope.run.cancel.clone();
+    match chats.post(&member, post, started, cancel).await {
+        Ok(turn) => Ok(json!({ "chat_id": turn.chat_id, "summary": turn.summary })),
         Err(RoutinePostError::Paused) => Err(NodeError::Skipped(PAUSED)),
         Err(RoutinePostError::Busy) => Err(NodeError::Skipped(MEMBER_BUSY)),
         Err(RoutinePostError::MemberGone) => Err(NodeError::failed(MEMBER_GONE)),
         Err(RoutinePostError::Unavailable(reason)) => Err(NodeError::failed(reason)),
-        Err(RoutinePostError::TimedOut { chat_id }) => {
-            record(&chat_id);
-            Err(NodeError::failed(STILL_WORKING))
-        }
-        Err(RoutinePostError::Cancelled { chat_id }) => {
-            record(&chat_id);
-            Err(NodeError::Cancelled)
-        }
+        Err(RoutinePostError::TimedOut) => Err(NodeError::failed(STILL_WORKING)),
+        Err(RoutinePostError::Cancelled) => Err(NodeError::Cancelled),
     }
 }
 

@@ -125,6 +125,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_routine_save", CommandClass::command(Replay::Payload)),
     ("crew_routine_approve", CommandClass::command(Replay::Payload)),
     ("crew_routine_set_enabled", CommandClass::idempotent()),
+    ("crew_routine_seen", CommandClass::idempotent()),
     ("crew_routine_run_now", CommandClass::command(Replay::Payload)),
     ("crew_routine_cancel_run", CommandClass::idempotent()),
     ("crew_routine_delete", CommandClass::idempotent()),

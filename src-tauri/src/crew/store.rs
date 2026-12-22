@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use parking_lot::Mutex;
 use serde::Serialize;
 
-use super::home::{parked_name_blocks, CrewHomes, LET_GO_DIR};
+use super::home::{is_parked_name, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
     validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
@@ -421,6 +421,29 @@ impl CrewStore {
                 log::warn!("[crew] could not remove the empty home of {id}: {error}");
             }
         }
+    }
+
+    /// Whether `id` left the crew through a let-go, as its chat, its pending
+    /// folder move or its parked folder shows. An id that is only missing
+    /// (say, a damaged record loaded as an empty crew) was not let go.
+    #[must_use]
+    pub fn was_let_go(&self, id: &MemberId) -> bool {
+        let state = self.state();
+        if state.member(id.as_str()).is_some() {
+            return false;
+        }
+        state
+            .retained_chats
+            .iter()
+            .any(|kept| kept.member_id == id.as_str())
+            || state
+                .pending_moves
+                .iter()
+                .any(|moving| moving.id == id.as_str())
+            || self
+                .homes
+                .parked_names()
+                .is_ok_and(|names| names.iter().any(|name| is_parked_name(id, name)))
     }
 
     /// Refuse to hire `id` while anything an earlier hire with that id left

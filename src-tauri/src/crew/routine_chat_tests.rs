@@ -50,6 +50,16 @@ fn post(text: &str) -> RoutinePost {
     }
 }
 
+/// A start callback and the chats it was given.
+fn start_log() -> (TurnStarted, Arc<Mutex<Vec<String>>>) {
+    let chats = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&chats);
+    (
+        Box::new(move |chat: &str| log.lock().push(chat.to_string())),
+        chats,
+    )
+}
+
 /// Everything the agent was sent, as one text.
 fn sent(host: &Host) -> String {
     host.prompts.lock().iter().map(Value::to_string).collect()
@@ -84,16 +94,19 @@ fn a_summary_is_the_first_line_that_says_something() {
 #[tokio::test]
 async fn a_routine_turn_goes_to_the_members_home_chat() {
     let host = host("routine-deliver");
+    let (on_start, started) = start_log();
     let turn = host
         .chats
         .post(
             &host.member,
             post("Sum up my inbox."),
+            on_start,
             CancellationToken::new(),
         )
         .await
         .unwrap();
     assert_eq!(turn.chat_id, "routine-deliver-chat");
+    assert_eq!(*started.lock(), ["routine-deliver-chat"]);
     assert_eq!(host.prompts.lock().len(), 1);
     assert!(sent(&host).contains("Sum up my inbox."));
     assert!(sent(&host).contains("Routine · Digest"));
@@ -105,15 +118,17 @@ async fn a_routine_turn_goes_to_the_members_home_chat() {
 #[tokio::test]
 async fn a_paused_member_gets_no_routine_turn_but_still_takes_a_request() {
     let host = host("routine-paused");
+    let (on_start, started) = start_log();
     let mut paused = super::super::test_member("routine-paused");
     paused.paused = true;
     host.store.upsert_member(paused, None).unwrap();
 
     let refused = host
         .chats
-        .post(&host.member, post("hi"), CancellationToken::new())
+        .post(&host.member, post("hi"), on_start, CancellationToken::new())
         .await;
     assert_eq!(refused.unwrap_err(), RoutinePostError::Paused);
+    assert!(started.lock().is_empty());
     assert!(host.prompts.lock().is_empty());
 
     let chat = ask(
@@ -134,12 +149,14 @@ async fn a_paused_member_gets_no_routine_turn_but_still_takes_a_request() {
 #[tokio::test]
 async fn a_member_who_was_let_go_gets_no_turn_and_no_home() {
     let host = host("routine-gone");
+    let (on_start, started) = start_log();
     host.store.let_go("routine-gone").unwrap();
     let refused = host
         .chats
-        .post(&host.member, post("hi"), CancellationToken::new())
+        .post(&host.member, post("hi"), on_start, CancellationToken::new())
         .await;
     assert_eq!(refused.unwrap_err(), RoutinePostError::MemberGone);
+    assert!(started.lock().is_empty());
     assert_eq!(host.chats.home(&host.member), None);
     assert!(host.prompts.lock().is_empty());
 }
@@ -147,14 +164,14 @@ async fn a_member_who_was_let_go_gets_no_turn_and_no_home() {
 #[tokio::test]
 async fn a_run_cancelled_before_its_turn_sends_nothing() {
     let host = host("routine-cancelled");
+    let (on_start, started) = start_log();
     let cancel = CancellationToken::new();
     cancel.cancel();
-    let refused = host.chats.post(&host.member, post("hi"), cancel).await;
-    assert_eq!(
-        refused.unwrap_err(),
-        RoutinePostError::Cancelled {
-            chat_id: String::new()
-        }
-    );
+    let refused = host
+        .chats
+        .post(&host.member, post("hi"), on_start, cancel)
+        .await;
+    assert_eq!(refused.unwrap_err(), RoutinePostError::Cancelled);
+    assert!(started.lock().is_empty());
     assert!(host.prompts.lock().is_empty());
 }

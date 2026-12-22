@@ -197,6 +197,11 @@ impl AutomationService {
     }
 
     pub fn list(&self, project_id: &str) -> ServiceResult<Vec<Automation>> {
+        if project_id.starts_with(MEMBER_PREFIX) {
+            return Err(ServiceError::InvalidInput(
+                "a crew member's routines are read in Crew".to_string(),
+            ));
+        }
         Ok(self.engine.store().list(Some(project_id))?)
     }
 
@@ -302,7 +307,7 @@ impl AutomationService {
                 current: current.revision,
             });
         }
-        if scope::ops_add_chat(ops) && Scope::member(&current.project_id).is_none() {
+        if scope::ops_add_chat(ops) {
             return Err(ServiceError::InvalidInput(
                 "a chat node works only in a crew member's routine".to_string(),
             ));
@@ -321,6 +326,7 @@ impl AutomationService {
                 "layout: the position of {key:?} is not a finite number"
             )));
         }
+        self.refuse_routine(id)?;
         let saved = self.engine.store().set_layout(id, layout)?;
         log::info!(
             "[Automation] layout saved for {id}: {} position(s)",
@@ -352,16 +358,30 @@ impl AutomationService {
     /// Soft-deletes and cancels a run in flight.
     pub fn delete(&self, id: &AutomationId) -> ServiceResult<()> {
         let automation = self.load(id)?;
+        self.delete_loaded(&automation)
+    }
+
+    pub(super) fn delete_loaded(&self, automation: &Automation) -> ServiceResult<()> {
+        let id = &automation.id;
         if !self.engine.store().soft_delete(id, self.engine.now_ms())? {
             return Err(ServiceError::NotFound(id.to_string()));
         }
         self.engine.cancel_automation(id);
         log::info!("[Automation] deleted {id}");
-        self.changed(&automation);
+        self.changed(automation);
         Ok(())
     }
 
     pub fn set_enabled(&self, id: &AutomationId, enabled: bool) -> ServiceResult<Automation> {
+        self.refuse_routine(id)?;
+        self.store_enabled(id, enabled)
+    }
+
+    pub(super) fn store_enabled(
+        &self,
+        id: &AutomationId,
+        enabled: bool,
+    ) -> ServiceResult<Automation> {
         let saved = self
             .engine
             .store()
@@ -412,21 +432,22 @@ impl AutomationService {
     /// Starts a manual run of the approved revision. While a run is in flight
     /// the new one is recorded `skipped`.
     pub fn run_now(&self, id: &AutomationId) -> ServiceResult<Run> {
-        let automation = self.load(id)?;
+        self.run_loaded(&self.load(id)?)
+    }
+
+    pub(super) fn run_loaded(&self, automation: &Automation) -> ServiceResult<Run> {
         if automation.approved_revision != Some(automation.revision) {
             return Err(ServiceError::NotApproved);
         }
         let now = self.engine.now_ms();
         Ok(self
             .engine
-            .start_run(&automation, RunTrigger::Manual, now)?)
+            .start_run(automation, RunTrigger::Manual, now)?)
     }
 
     /// `false` when the run is not in flight.
     pub fn cancel_run(&self, run_id: &RunId) -> ServiceResult<bool> {
-        if self.engine.store().get_run(run_id)?.is_none() {
-            return Err(ServiceError::NotFound(run_id.to_string()));
-        }
+        self.project_run(run_id)?;
         Ok(self.engine.cancel_run(run_id))
     }
 
@@ -440,11 +461,7 @@ impl AutomationService {
         node_id: &NodeId,
         approved: bool,
     ) -> ServiceResult<bool> {
-        let run = self
-            .engine
-            .store()
-            .get_run(run_id)?
-            .ok_or_else(|| ServiceError::NotFound(run_id.to_string()))?;
+        let run = self.project_run(run_id)?;
         if run.graph.node(node_id).map(|n| n.spec.kind()) != Some(NodeKind::Approval) {
             return Err(ServiceError::InvalidInput(format!(
                 "{node_id} is not an approval node of run {run_id}"
@@ -461,6 +478,7 @@ impl AutomationService {
 
     /// The run in flight first, then newest first, at most 200.
     pub fn list_runs(&self, id: &AutomationId, limit: usize) -> ServiceResult<Vec<Run>> {
+        self.refuse_routine(id)?;
         Ok(self
             .engine
             .store()
@@ -468,6 +486,9 @@ impl AutomationService {
     }
 
     pub fn get_run_steps(&self, run_id: &RunId) -> ServiceResult<Vec<Step>> {
+        if let Some(run) = self.engine.store().get_run(run_id)? {
+            self.refuse_routine(&run.automation_id)?;
+        }
         Ok(self.engine.store().get_steps(run_id)?)
     }
 
@@ -623,10 +644,13 @@ impl AutomationService {
         Ok(candidates)
     }
 
+    /// A project's automation; a member's routine is not found, so only
+    /// `super::routines` reads or changes one.
     fn load(&self, id: &AutomationId) -> ServiceResult<Automation> {
         self.engine
             .store()
             .get(id)?
+            .filter(|automation| Scope::member(&automation.project_id).is_none())
             .ok_or_else(|| ServiceError::NotFound(id.to_string()))
     }
 

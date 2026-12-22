@@ -100,22 +100,107 @@ async fn a_turn_that_cannot_start_now_is_skipped_and_counts_no_error() {
 async fn a_turn_that_fails_gives_its_bare_reason() {
     let gone = run_with(Err(RoutinePostError::MemberGone)).await;
     let refused = run_with(Err(RoutinePostError::Unavailable("chat_unavailable"))).await;
-    let late = run_with(Err(RoutinePostError::TimedOut {
-        chat_id: "chat-ana".to_string(),
-    }))
-    .await;
+    let late = run_with(Err(RoutinePostError::TimedOut)).await;
+    let broken = run_with(Err(RoutinePostError::Unavailable("turn_failed"))).await;
     for (run, reason) in [
         (&gone, "member_gone"),
         (&refused, "chat_unavailable"),
         (&late, "still_working"),
+        (&broken, "turn_failed"),
     ] {
         assert_eq!(
             (run.status, run.stop_reason.as_deref()),
             (RunStatus::Failed, Some(reason))
         );
     }
+    // A turn that started keeps its chat, however it ended.
     assert_eq!(late.conversation_id.as_deref(), Some("chat-ana"));
+    assert_eq!(broken.conversation_id.as_deref(), Some("chat-ana"));
     assert_eq!(gone.conversation_id, None);
+    assert_eq!(refused.conversation_id, None);
+}
+
+#[tokio::test]
+async fn a_run_links_to_its_chat_while_it_works_and_after_a_crash() {
+    let chats = FakeChats::answering(None);
+    let te = engine(&chats);
+    let a = routine(&te, hourly("Digest", "hi"));
+    let run = te.engine.start_run(&a, RunTrigger::Manual, 1_000).unwrap();
+    assert_eq!(run.conversation_id, None);
+    let mut changes = te.engine.subscribe();
+    posted(&chats).await;
+    let working = te.store.get_run(&run.id).unwrap().unwrap();
+    assert_eq!(working.status, RunStatus::Running);
+    assert_eq!(working.conversation_id.as_deref(), Some("chat-ana"));
+    let told = changes.try_recv().unwrap();
+    assert_eq!(told.automation_id, Some(a.id), "watchers hear of the chat");
+
+    // What the next boot does with the run of a host that died now.
+    te.store.reconcile_stranded(2_000).unwrap();
+    let stranded = te.store.get_run(&run.id).unwrap().unwrap();
+    assert_eq!(
+        (stranded.status, stranded.stop_reason.as_deref()),
+        (RunStatus::Failed, Some("stranded"))
+    );
+    assert_eq!(stranded.conversation_id.as_deref(), Some("chat-ana"));
+}
+
+/// A routine whose only slot is `HOUR`.
+fn once() -> RoutineDraft {
+    RoutineDraft {
+        when: Schedule::At { at: HOUR },
+        ..hourly("Digest", "hi")
+    }
+}
+
+#[tokio::test]
+async fn a_one_time_routine_that_cannot_run_at_its_time_fails_visibly() {
+    for (error, reason) in [
+        (RoutinePostError::Paused, "paused"),
+        (RoutinePostError::Busy, "member_busy"),
+    ] {
+        let te = engine(&FakeChats::answering(Some(Err(error))));
+        let a = routine(&te, once());
+        te.clock.set(HOUR);
+        te.engine.tick();
+        let runs = te.store.list_runs(&a.id, 10).unwrap();
+        assert_eq!(runs.len(), 1);
+        let run = run_settled(&te.store, &runs[0].id).await;
+        assert_eq!(
+            (run.status, run.stop_reason.as_deref()),
+            (RunStatus::Failed, Some(reason))
+        );
+        let after = te.store.get(&a.id).unwrap().unwrap();
+        assert_eq!(after.unseen_failures, 1);
+        assert_eq!(after.last_run.unwrap().status, RunStatus::Failed);
+        assert_eq!((after.enabled, after.next_run_at), (false, None));
+
+        // Trying it by hand while the member is busy is no lost slot.
+        let tried = te.engine.start_run(&a, RunTrigger::Manual, HOUR).unwrap();
+        let tried = run_settled(&te.store, &tried.id).await;
+        assert_eq!(tried.status, RunStatus::Skipped);
+    }
+}
+
+#[tokio::test]
+async fn a_one_time_slot_during_a_run_of_the_same_routine_fails_visibly() {
+    let chats = FakeChats::answering(None);
+    let te = engine(&chats);
+    let a = routine(&te, once());
+    let first = te.engine.start_run(&a, RunTrigger::Manual, 1_000).unwrap();
+    posted(&chats).await;
+    let slot = te
+        .engine
+        .start_run(&a, RunTrigger::Scheduled, HOUR)
+        .unwrap();
+    assert_eq!(
+        (slot.status, slot.stop_reason.as_deref()),
+        (RunStatus::Failed, Some(OVERLAP_REASON))
+    );
+    assert_eq!(te.store.get(&a.id).unwrap().unwrap().unseen_failures, 1);
+    assert!(te.engine.cancel_run(&first.id));
+    run_settled(&te.store, &first.id).await;
+    assert_eq!(chats.posts.lock().len(), 1);
 }
 
 #[tokio::test]
