@@ -459,7 +459,7 @@ class Fixture {
       const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
-        cwd,
+        cwd: join(this.workspace, project.dir),
         mcpServers: [],
         ephemeral: false,
         projectId: project.id
