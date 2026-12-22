@@ -89,6 +89,9 @@ pub(super) fn rail<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hook
         let mut e = row()
             .key(tile.key.clone())
             .role("tab")
+            // Opening a provider can start it, so the arrows only reach its tile.
+            .no_focus_follows()
+            .press_on_return()
             .label(tile.label)
             .checked(tile.selected)
             .help(tile.name)

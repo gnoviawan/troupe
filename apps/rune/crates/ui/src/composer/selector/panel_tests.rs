@@ -188,6 +188,9 @@ fn a_provider_shows_its_icon_and_says_its_name_under_the_pointer() {
     assert_eq!(focused(&rt).as_deref(), Some("chat-tab-favorites"));
     press(&mut rt, Key::Down);
     assert_eq!(focused(&rt), Some(format!("chat-tab-{}", samples::CLAUDE)));
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowMore), "the arrows open nothing");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::SelectTab(samples::CLAUDE.into())));
 }
 
 #[test]

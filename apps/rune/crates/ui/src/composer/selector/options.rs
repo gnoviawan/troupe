@@ -232,7 +232,7 @@ impl<S: 'static> Controls<'_, '_, S> {
         let Some(menu) = ChoiceMenu::of(&self.spec.key, section) else { return out };
         let (disabled, touch) = (self.spec.disabled, self.scale().touch);
         let open = self.spec.open_flyout.as_deref() == Some(section.id());
-        let mut out = out.label(format!("{}: {}", title(section), current(section).0)).expanded(open).focusable(!disabled).disabled(disabled);
+        let mut out = out.label(format!("{}: {}", title(section), current(section).0)).expanded(open).focusable(!disabled).press_on_return().disabled(disabled);
         if open {
             option_flyout(self.t, &menu, over, disabled, touch, self.hooks, layer);
             out = out.fill(self.t.colors.foreground.alpha(0.06));
