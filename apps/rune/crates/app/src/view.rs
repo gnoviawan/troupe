@@ -304,14 +304,17 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
-/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset; the
-/// desktop clears the tool strip and rises above a composer docked under the stack
-/// ([`ui::overlay::toast::inset_clear_of`]), from last frame's layout.
+/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
+/// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
+/// Both rise above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]),
+/// from last frame's layout.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
-    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), desktop) else { return [INSET, INSET] };
+    let clears = desktop || s.session.privacy.notice.open;
+    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), clears) else { return [INSET, INSET] };
     let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
-    inset_clear_of(window, INSET + ui::shell::TOOL_STRIP, &composers)
+    let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
+    inset_clear_of(window, right, &composers)
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The

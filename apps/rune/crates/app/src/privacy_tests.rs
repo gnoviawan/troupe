@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use client::http::{HttpError, Method};
+use client::ws::Output;
 use model::privacy::{Answers, Change, Choice};
 use model::setup::{Decision, PRIVACY_STEP, PROJECT_STEP};
 use rune::Runtime;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use super::{PrivacyFetch, SEEN_SECS, STALLED_SECS, StepFailure};
 use crate::State;
 use crate::push_tests::MemoryStore;
-use crate::tests::{connected, loaded, present, runtime_with, tap};
+use crate::tests::{connected, loaded, present, runtime_with, showing_alpha, tap, with_history};
 
 fn view(noticed: bool) -> Value {
     json!({
@@ -184,6 +185,25 @@ fn a_notice_in_a_hidden_window_is_not_seen() {
     rt.state.privacy_tick(20.0);
     rt.state.privacy_tick(20.0 + SEEN_SECS - 0.1);
     assert!(saves(&rt.state).is_empty(), "the time starts again when the window shows");
+}
+
+#[test]
+fn the_notice_sits_above_a_phones_composer() {
+    let mut s = showing_alpha();
+    for call in [8, 9] {
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    with_history(&mut s, "chat-1");
+    s.first_run.latched = Some(Decision::Skip);
+    open_notice(&mut s);
+    let mut rt = runtime_with(s, (390.0, 844.0));
+    redraw(&mut rt);
+    redraw(&mut rt);
+    let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (notice, composer) = (rect("privacy-notice"), rect("composer-chat-chat-1-tray"));
+    assert!(notice[1] + notice[3] <= composer[1], "{notice:?} covers {composer:?}");
 }
 
 #[test]
