@@ -37,6 +37,7 @@ fn fixture_device() -> Device {
         public_spki: PUBLIC_KEY_SECRET.into(),
         credential_hash: CREDENTIAL_HASH_SECRET.into(),
         revoked: false,
+        can_approve: None,
         approval_code_hash: Some(APPROVAL_HASH_SECRET.into()),
         origin: DeviceOrigin::Paired,
         legacy_device_id: None,
@@ -210,6 +211,7 @@ fn admin_context(state_dir: &Path, credential: WebAuthToken) -> ServerAdminConte
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
     }
 }

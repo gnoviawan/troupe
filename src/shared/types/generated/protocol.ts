@@ -413,6 +413,13 @@ export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
   /**
+   * Whether the device may answer permission requests now. The projection
+   * is the effective capability: owner-enabled, approved, non-revoked and
+   * full-control. A view-only device is always false here even when its
+   * stored owner preference is on for a later upgrade.
+   */
+  canApprove?: boolean
+  /**
    * An approved view-only device that signed in through Troupe Connect and
    * asks to make changes. The owner approves it with `devices.approve` and
    * the six-digit code shown on the device, or declines it with
@@ -432,6 +439,17 @@ export type DevicePublic = {
 
 /** `device.revoked` event payload. */
 export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `device_set_can_approve` request payload: change whether an approved
+ * device may answer permission requests. The reply is the updated
+ * [`DevicePublic`]. The request is ledgered and therefore needs a
+ * `command_id` on the outer frame.
+ */
+export type DeviceSetCanApprovePayload = {
+  canApprove: boolean
   deviceId: string
 }
 
@@ -1735,6 +1753,7 @@ export type WsRequestType =
   | 'devices.approve'
   | 'devices.reject'
   | 'devices.set_access'
+  | 'device_set_can_approve'
   | 'devices.request_changes'
   | 'devices.restore'
   | 'devices.forget'
@@ -1909,6 +1928,7 @@ export const WsRequestTypeValues = [
   'devices.approve',
   'devices.reject',
   'devices.set_access',
+  'device_set_can_approve',
   'devices.request_changes',
   'devices.restore',
   'devices.forget',

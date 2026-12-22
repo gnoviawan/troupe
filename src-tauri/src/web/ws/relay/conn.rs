@@ -403,6 +403,12 @@ async fn run_request(request: WsRequest, env: HandlerEnv) {
     }
     // The single admission site: a `commandId` is recorded before the
     // handler runs (after the capability check the read loop already made).
+    // Approval refusals stay outside the ledger so a resend is not stuck on
+    // the first `APPROVE_NOT_ALLOWED`.
+    if let Some(reply) = super::super::dispatch::approve_before_ledger(&request, &env) {
+        env.out_tx.reply(reply).await;
+        return;
+    }
     let reply = execute_request(request, &env).await;
     env.out_tx.reply(reply).await;
 }

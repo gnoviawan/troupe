@@ -11,7 +11,6 @@ import { BrowserAgentIndicator } from '@/components/browser/BrowserAgentStop'
 import { armModelPick } from '@/components/chat/agent-model-selector/use-agent-switch'
 import { MODEL_CATEGORY } from '@/components/chat/chat-input-bar-config'
 import { SkillFilesProvider } from '@/components/chat/skill-file-links'
-import { openChangesTab } from '@/components/shell/column-tab-focus'
 import { TermulMark } from '@/components/TermulMark'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -39,7 +38,6 @@ import { useIsConsentStripHosting } from '@/stores/browser-consent-strip-store'
 import { useSessionDrivesBrowser } from '@/stores/browser-control-store'
 import { useComuControlStore, useSessionDrivesComu } from '@/stores/comu-control-store'
 import { useConnectionStatusStore } from '@/stores/connection-status-store'
-import { useGitSheetStore } from '@/stores/git-sheet-store'
 import { hydrateGithubChatLinks } from '@/stores/github-chat-links-store'
 import { useProjectStore } from '@/stores/project-store'
 import { isAgentDeadError, sessionTurnBusy } from '@/stores/prompt-queue-orchestration'
@@ -58,10 +56,9 @@ import { ChatEmptyState } from './ChatEmptyState'
 import { ChatErrorNotice } from './ChatErrorNotice'
 import { ChatInputBar, type ComposerSendResult } from './ChatInputBar'
 import { ChatStartContextRow } from './ChatStartContextRow'
-import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS, STATUS_RAIL_GUTTER_X } from './chat-layout'
+import { CHAT_GUTTER_X, COMPOSER_CARD_CLASS } from './chat-layout'
 import {
   ChatTimelineView,
-  LiveChatStatusChips,
   LiveSubagentSurface,
   useChatTimelineEmpty,
   useLastUserBlocks
@@ -716,8 +713,7 @@ export function AgentChatPanel({
 
   // Desktop + web parity: the open-in-editor chain is transport-agnostic —
   // where `/fs/info` is loopback-guarded on remote peers, resolution falls
-  // back to the deliberately unguarded `/fs/read` open path (the same one
-  // the changed-files list in ChatStatusChips uses).
+  // back to the deliberately unguarded `/fs/read` open path.
   const projects = useProjectStore((state) => state.projects)
   const indexQuick = useAcpStore((state) =>
     state.sessionIndex.some((entry) => entry.id === sessionId && entry.kind === 'quick')
@@ -772,38 +768,12 @@ export function AgentChatPanel({
     questionId: approvalsLive ? (pendingQuestion?.questionId ?? null) : null,
     elicitationId: approvalsLive ? (pendingElicitation?.requestId ?? null) : null
   })
-  const openGitSheet = useGitSheetStore((s) => s.openGitSheet)
   // The mobile dock (prompts, or the composer)
   // reports its top edge so the toast stack clears it. The wrapper is a plain
   // box on the mobile shell and `display: contents` on desktop, so desktop
   // layout (the spacer's `flex-1`) is unchanged. The hook is also above the
   // early returns: the wrapper may mount long after the first render.
   const dockRef = useDockClearance(isMobileShell && isVisible)
-  // The status rail (subagents, background commands, changes) at the top right
-  // of the chat root. While it shows, the root says so (`data-status-rail`) and
-  // narrow desktop panes keep a right gutter clear of it. On the phone shell it
-  // floats below the plan bar with no gutter, so it never shifts the layout.
-  const [statusRailShown, setStatusRailShown] = useState(false)
-  const statusRail = session ? (
-    <LiveChatStatusChips
-      sessionId={session.id}
-      cwd={session.cwd}
-      projectId={session.projectId}
-      turnActive={session.activeTurn}
-      hideChanges={quickChat}
-      onOpenGitChanges={
-        quickChat
-          ? undefined
-          : (opener) =>
-              isMobileShell
-                ? openGitSheet(session.cwd, opener)
-                : openChangesTab(session.projectId, session.cwd)
-      }
-      hidden={(isMobileShell && osk.isOskOpen) || showTransportOverlay}
-      isVisible={isVisible}
-      onShownChange={setStatusRailShown}
-    />
-  ) : null
   const dockClassName = isMobileShell ? 'flex shrink-0 flex-col' : 'contents'
 
   // An automatic resume keeps the composer (and the draft being typed)
@@ -941,7 +911,6 @@ export function AgentChatPanel({
       ref={rootRef}
       onFocus={onFocus}
       onBlur={onBlur}
-      data-status-rail={statusRailShown && !isMobileShell ? 'shown' : undefined}
       className="@container relative isolate flex h-full flex-col bg-terminal-bg"
       // Story 5.3 (T2.1): apply OSK spacer as bottom padding so the sticky
       // composer card stays visible above the on-screen keyboard. iOS Safari
@@ -963,7 +932,7 @@ export function AgentChatPanel({
         <div
           role="status"
           aria-live="polite"
-          className={`flex items-center gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground ${STATUS_RAIL_GUTTER_X}`}
+          className="flex items-center gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
         >
           <Spinner size={12} decorative />
           Resuming chat…
@@ -974,9 +943,7 @@ export function AgentChatPanel({
         !isLaunchingSession &&
         discoveredReopenContext &&
         session.lastError && (
-          <div
-            className={`flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive ${STATUS_RAIL_GUTTER_X}`}
-          >
+          <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
             <span>Failed to restore agent chat.</span>
             <button
               type="button"
@@ -1003,20 +970,12 @@ export function AgentChatPanel({
           <span>{hostOffline ? 'Host offline' : 'Reconnecting…'}</span>
         </div>
       )}
-      {!isMobileShell && statusRail}
       <PlanPanel
         key={`plan-${session.id}`}
         entries={plan}
         defaultCollapsed={isMobileShell}
         forceCollapsed={compactDock}
       />
-      {isMobileShell && (
-        // Phone: the rail floats over the transcript just below the plan bar.
-        // A zero-height anchor, so it takes no layout and no gutter.
-        <div data-status-rail-anchor="" className="relative h-0 shrink-0">
-          {statusRail}
-        </div>
-      )}
       <ChatTimelineStage
         isEmptyChat={isEmptyChat}
         isMobileShell={isMobileShell}

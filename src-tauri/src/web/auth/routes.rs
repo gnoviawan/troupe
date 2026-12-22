@@ -4,11 +4,14 @@ use std::sync::OnceLock;
 use tokio::sync::watch;
 use troupe_protocol::ws::{Route, RouteKind, RouteSource};
 
+use crate::web::origin::OriginPolicy;
+
 use std::path::{Path, PathBuf};
 #[derive(Default)]
 struct Routes {
     channels: std::collections::BTreeMap<PathBuf, watch::Sender<Vec<Route>>>,
     sources: std::collections::BTreeMap<usize, (PathBuf, Vec<Route>)>,
+    listeners: std::collections::BTreeMap<usize, (PathBuf, SocketAddr, OriginPolicy)>,
 }
 fn state() -> &'static std::sync::Mutex<Routes> {
     static STATE: OnceLock<std::sync::Mutex<Routes>> = OnceLock::new();
@@ -19,6 +22,33 @@ fn channel(dir: &Path) -> watch::Sender<Vec<Route>> {
     state().lock().unwrap().channels.entry(dir).or_insert_with(|| watch::channel(Vec::new()).0).clone()
 }
 pub fn current(dir: &Path) -> Vec<Route> { channel(dir).borrow().clone() }
+/// Whether a page at `origin` is served by this host itself, so a relative
+/// request from its service worker arrives here: an advertised address,
+/// `localhost` on one of the listeners, or an origin the operator listed for a
+/// reverse proxy. The hosted Troupe Connect app is never one, even when listed.
+pub fn serves_origin(dir: &Path, origin: &str) -> bool {
+    let Some(url) = url::Url::parse(origin).ok().filter(|url| matches!(url.scheme(), "http" | "https")) else {
+        return false;
+    };
+    let canonical = url.origin().ascii_serialization();
+    if super::connect_grant::is_hosted_app_origin(&canonical)
+        || crate::remote::connect_service::is_linked_connect_app_origin(&canonical)
+    {
+        return false;
+    }
+    if current(dir).iter().any(|route| route.kind != RouteKind::Relay && route.url == canonical) {
+        return true;
+    }
+    let localhost = url.scheme() == "http" && url.host_str() == Some("localhost");
+    let dir = super::principal::normalized_state_dir(dir);
+    let state = state().lock().unwrap();
+    state.listeners.values().filter(|(path, _, _)| *path == dir).any(|(_, addr, allowed)| {
+        allowed.contains(&canonical)
+            || (localhost
+                && url.port_or_known_default() == Some(addr.port())
+                && (addr.ip().is_loopback() || addr.ip().is_unspecified()))
+    })
+}
 pub fn subscribe(dir: &Path) -> watch::Receiver<Vec<Route>> { channel(dir).subscribe() }
 pub fn clear_source(key: usize) {
     let dir = state().lock().unwrap().sources.get(&key).map(|(dir, _)| dir.clone());
@@ -167,8 +197,9 @@ pub fn source_key() -> usize {
 }
 pub struct ListenerRoutes(usize, tokio::task::JoinHandle<()>, std::sync::Arc<std::sync::Mutex<bool>>);
 impl ListenerRoutes {
-    pub fn new(dir: &Path, addr: SocketAddr) -> Self {
+    pub fn new(dir: &Path, addr: SocketAddr, allowed_origins: OriginPolicy) -> Self {
         let key = source_key();
+        state().lock().unwrap().listeners.insert(key, (super::principal::normalized_state_dir(dir), addr, allowed_origins));
         publish_source(dir, key, lan(addr, interfaces()));
         let dir = dir.to_path_buf();
         let live = std::sync::Arc::new(std::sync::Mutex::new(true));
@@ -192,5 +223,6 @@ impl Drop for ListenerRoutes {
         *live = false;
         self.1.abort();
         clear_source(self.0);
+        state().lock().unwrap().listeners.remove(&self.0);
     }
 }

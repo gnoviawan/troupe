@@ -497,6 +497,9 @@ pub struct Shown<'a, S> {
     pub mcp_image: Option<rune::Image>,
     /// Inline video and audio in a tool result.
     pub clips: Option<&'a super::playable::Clips<S>>,
+    /// The reveal count of the ring this card wears while the agents tray's row for it was just
+    /// pressed (`RevealRing`); a new count mounts a new ring.
+    pub ring: Option<u64>,
 }
 
 /// The card for `tool` keyed `key`.
@@ -542,6 +545,11 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
     let font = TEXT_XS;
     let in_background = shown.background.filter(|b| b.running);
+    // A command left running is a filled card of its own (Wonder S15), not a row.
+    if let Some(bg) = in_background {
+        let ring = shown.ring.map(|nonce| reveal_ring(t, key, nonce));
+        return super::tool_call_background::card(t, key, tool, bg, &shown, actions, ring);
+    }
     // `<Spinner size={13} decorative />` while the command runs on: the shared comet ring, which
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {
@@ -613,6 +621,9 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(IconActionButton::new(&i::EXTERNAL_LINK, "Open file").size(IconActionSize::Sm).build(t).key(format!("{key}-open")).on_press(move |s: &mut S| open(s, file.clone(), None)));
     }
     let mut body = col().key(key.to_owned()).w_full().child(head);
+    if let Some(nonce) = shown.ring {
+        body = body.child(reveal_ring(t, key, nonce));
+    }
     // An answered `ask_user` keeps what the user chose under its question.
     let answer = super::tool_results::ask_user_answer(tool);
     if let Some(words) = super::tool_results::ask_user_answer_line(answer.as_ref()) {
@@ -651,6 +662,27 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     match inline {
         Some(inline) => col().w_full().child(inline).child(body),
         None => body,
+    }
+}
+
+/// `RevealRing`: the outline over a card the agents tray revealed (Wonder "S15 Background
+/// Command Revealed"), a `primary` ring with its soft glow over the card's bounds. An overlay
+/// whose opacity moves (150 ms in, 1.2 s hold, 400 ms out), never an animated shadow; under
+/// reduced motion it shows at full opacity, with no fades. It takes no room and no pointer.
+fn reveal_ring(t: &Tokens, key: &str, nonce: u64) -> El {
+    let c = &t.colors;
+    let ring = el()
+        .key(format!("{key}-ring-{nonce}"))
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(12.0)
+        .border(1.0, c.primary)
+        .box_shadow(rune::Shadow { blur: 16.0, color: c.primary.alpha(0.15), ..rune::Shadow::default() })
+        .a11y_hidden();
+    match super::tray_motion::reveal_ring_sequence(crate::base::shimmer_text::reduced_motion()) {
+        Some(fade) => ring.sequence(fade),
+        None => ring,
     }
 }
 

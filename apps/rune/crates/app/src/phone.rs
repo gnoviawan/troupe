@@ -859,6 +859,7 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
             crate::composer_sheet::ADD_SHEET => {
                 crate::composer_sheet::add_sheet(s, t, window, layer)
             }
+            ui::chat::agents_tray_sheet::KEY => crate::chat_agents_tray::agents_sheet(s, t, window, layer),
             crate::model_sheet::MODEL_SHEET => crate::model_sheet::model_sheet(s, t, window, layer),
             ui::explorer::FILES => crate::phone_files::files_sheet(s, t, window, layer),
             crate::phone_files::FILE_ACTIONS => {
