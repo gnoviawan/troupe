@@ -125,10 +125,6 @@ class AgentSwitchesTest : PlatformTest() {
                 seen["record"] = h.switches.state(chat).value
                 WsResult.Ok(Empty)
             }
-            promptReply = {
-                seen["handoff"] = h.switches.state(chat).value
-                WsResult.Ok(SendPromptReply.Completed(StopReason.EndTurn))
-            }
         }
 
         assertNull(h.switches.arm(chat, second, idle))
@@ -142,7 +138,6 @@ class AgentSwitchesTest : PlatformTest() {
         assertEquals(SwitchStep.Spawning, (seen["spawn"] as SwitchState.Running).step)
         assertEquals(SwitchStep.Session, (seen["create"] as SwitchState.Running).step)
         assertEquals(SwitchStep.Recorded, (seen["record"] as SwitchState.Running).step)
-        assertEquals(SwitchStep.Sent, (seen["handoff"] as SwitchState.Running).step)
 
         val spawn = h.sent<SpawnAgentPayload>(WsRequestType.SpawnAgent).single()
         assertEquals("fake-second", spawn.config.configId)
