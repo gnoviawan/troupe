@@ -49,11 +49,12 @@ fun ComposerScreen(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
+    dock: @Composable () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             transcript()
-            ChatComposer(state, onEvent, editor = editor)
+            ChatComposer(state, onEvent, editor = editor, dock = dock)
         }
         ComposerOverlays(state, onEvent)
     }

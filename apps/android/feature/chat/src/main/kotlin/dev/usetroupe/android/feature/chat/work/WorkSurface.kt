@@ -32,8 +32,9 @@ data class SegmentCount(val count: Int, val running: Boolean)
 
 /**
  * The live strip (v2 `C1`, `F3`): a spinner, a short word and its time on the left; Subagents,
- * Background and Changes segments on the right, each a mark and a count. It shows only while
- * something runs or a step failed: an idle chat reaches the Work sheet from the "Worked" line.
+ * Background and Changes segments on the right, each a mark and a count. Idle, the word and the
+ * spinner go and the segments stay, so the Work sheet is still one tap away after the turn; with
+ * nothing to count the strip is gone.
  */
 data class LiveStrip(
     val status: StripStatus = StripStatus.Idle,
@@ -44,7 +45,7 @@ data class LiveStrip(
     val parent: String? = null,
 ) {
     val visible: Boolean
-        get() = status != StripStatus.Idle || subagents?.running == true || background?.running == true || parent != null
+        get() = status != StripStatus.Idle || changes != null || subagents != null || background != null || parent != null
 
     /** The left side's word: the live or failed step, else what still runs after the turn. */
     val statusText: String?

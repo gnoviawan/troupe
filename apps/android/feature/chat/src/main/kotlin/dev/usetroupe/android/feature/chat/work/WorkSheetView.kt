@@ -130,7 +130,9 @@ private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, count: (WorkTab) ->
                     .testTag("work-tab-${tab.name.lowercase()}")
                     .semantics(mergeDescendants = true) {
                         this.selected = on
-                        contentDescription = listOfNotNull(tab.title, n?.toString()).joinToString(", ")
+                        // The title alone, so it never reads like the strip's "Subagents, 2" segment.
+                        contentDescription = tab.title
+                        if (n != null) stateDescription = "$n"
                     },
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,

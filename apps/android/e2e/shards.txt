@@ -31,7 +31,7 @@ decisions-composer 2 224
 terminal 2 83
 switch-read 2 81
 
-# shard 3: 1177 s
+# shard 3: 996 s
 connect 3 176
 review 3 144
 resume 3 126
@@ -40,6 +40,8 @@ copylog 3 87
 reconnect 3 87
 stop 3 80
 theme 3 51
-work-surface 3 181
 settings-menus 3 125
 host-select 3 28
+
+# shard 5 (C3)
+work-sheet 5 200

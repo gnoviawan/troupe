@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -30,6 +32,8 @@ import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
+import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.QueuedPrompt
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,15 +75,13 @@ class WorkScreenshotTest {
         subtitle: String = "Claude Code · troupe-web",
         busy: Boolean = true,
         from: String? = null,
+        composer: ComposerUiState = if (busy) ComposerFakes.composerBusy else ComposerFakes.composerEmpty,
         before: () -> Unit = {},
     ) = capture(name, dark, before) {
         Column(Modifier.fillMaxSize()) {
             BackTopBar(title = title, subtitle = subtitle, onBack = {})
-            ChatWorkScreen(fake.state, onEvent = {}, modifier = Modifier.weight(1f), initialSheet = sheet) { strip ->
-                ComposerScreen(if (busy) ComposerFakes.composerBusy else ComposerFakes.composerEmpty, onEvent = {}, transcript = {
-                    FakeTranscript(fake, from)
-                    strip()
-                })
+            ChatWorkScreen(fake.state, onEvent = {}, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
+                ComposerScreen(composer, onEvent = {}, transcript = { FakeTranscript(fake, from) }, dock = dock)
             }
         }
     }
@@ -102,7 +104,43 @@ class WorkScreenshotTest {
 
     @Test fun chatWorkingLight() = chat("chat-working_light", WorkFakes.chatWorking, dark = false)
 
-    @Test fun plan() = chat("d-plan", WorkFakes.chatWorking, WorkTab.Plan)
+    // ---- Chat UI v2, flows C and F ---------------------------------------------------------
+
+    @Test fun c1LiveTurn() = chat("v2-c1-live-turn", WorkFakes.liveTurn)
+
+    @Test fun c2ThoughtAndOutput() = chat("v2-c2-thought-output", WorkFakes.thoughtAndOutput) {
+        composeRule.onAllNodesWithText("Thought for", substring = true)[0].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Ran bun test visual --ci", substring = true).performClick()
+    }
+
+    @Test fun c3EditDiff() = chat("v2-c3-edit-diff", WorkFakes.liveTurn) {
+        composeRule.onNodeWithContentDescription("Edited login.spec.ts", substring = true).performClick()
+    }
+
+    @Test fun c4Queue() = chat(
+        "v2-c4-queue",
+        WorkFakes.liveTurn,
+        composer = ComposerFakes.composerBusy.copy(queue = listOf(QueuedPrompt("q1", "Then open a PR with a short summary"))),
+    )
+
+    @Test fun c5Plan() = chat("v2-c5-plan", WorkFakes.chatWorking)
+
+    @Test fun c6Stopped() = chat("v2-c6-stopped", WorkFakes.stoppedTurn, busy = false)
+
+    @Test fun f1Changes() = chat("v2-f1-changes", WorkFake(WorkFakes.gitChanges, emptyList()), WorkTab.Changes, busy = false)
+
+    @Test fun f1DiscardConfirm() = chat("v2-f1-discard-confirm", WorkFake(WorkFakes.gitChanges, emptyList()), WorkTab.Changes, busy = false) {
+        composeRule.onNodeWithTag("discard-all").performClick()
+    }
+
+    @Test fun f5Background() = chat("v2-f5-background", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false)
+
+    @Test fun f5BackgroundOutput() = chat("v2-f5-background-output", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false) {
+        composeRule.onNodeWithContentDescription("bun run lint", substring = true).performClick()
+    }
+
+    // ---- Earlier mockup screens --------------------------------------------------------------
 
     @Test fun changes() = chat("changes", WorkFakes.chatWorking, WorkTab.Changes)
 
@@ -139,8 +177,6 @@ class WorkScreenshotTest {
 
     // ---- Sheet states -----------------------------------------------------------------------
 
-    @Test fun planEmpty() = chat("work_sheet_plan_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Plan)
-
     @Test fun changesEmpty() = chat("work_sheet_changes_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Changes)
 
     @Test fun subagentsEmpty() = chat("work_sheet_subagents_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Subagents)
@@ -167,16 +203,21 @@ class WorkScreenshotTest {
                 WorkFakes.subagentDetail.state,
                 WorkFakes.longTurn.state,
                 ChatWorkUiState(background = WorkFakes.backgroundSheet.background.take(1), nowMs = WorkFakes.NOW),
+                WorkFakes.gitChanges,
                 WorkFakes.emptyWork,
             )
-            states.forEach { state -> LiveStripBar(state.strip, onTap = {}, onParent = {}) }
+            states.forEach { state ->
+                CompositionLocalProvider(LocalWorkEnvironment provides state.environment {}) { LiveStripBar(state.strip, onTap = {}, onParent = {}) }
+            }
         }
     }
 
     @Test fun stripsLight() = capture("work_strip_states_light", dark = false) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf(WorkFakes.chatWorking.state, WorkFakes.failedTurn.state, WorkFakes.subagentDetail.state)
-                .forEach { state -> LiveStripBar(state.strip, onTap = {}, onParent = {}) }
+                .forEach { state ->
+                    CompositionLocalProvider(LocalWorkEnvironment provides state.environment {}) { LiveStripBar(state.strip, onTap = {}, onParent = {}) }
+                }
         }
     }
 
@@ -249,7 +290,8 @@ private fun ColumnScope.FakeTranscript(fake: WorkFake, from: String?) {
                 item is TimelineItem.Message -> PlainNarration(item.message, true)
                 else -> {
                     val parent = (item as? TurnActivityItem)?.let { activityParentTurn(fake.items, it) } ?: ParentTurn.Ended
-                    WorkRow(item, parent)
+                    val stopped = fake.stopped && item == fake.items.lastOrNull { it is TurnActivityItem }
+                    WorkRow(item, parent, stopped = stopped)
                 }
             }
         }

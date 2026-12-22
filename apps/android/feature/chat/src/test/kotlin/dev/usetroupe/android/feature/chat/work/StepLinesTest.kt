@@ -113,4 +113,15 @@ class StepLinesTest {
         assertEquals("src", parentFolder("src/page.tsx"))
         assertNull(parentFolder("page.tsx"))
     }
+
+    @Test
+    fun aStoppedTurnSaysWhichStepItStoppedAndKeepsItOutOfAFold() {
+        val items = activity(WorkFakes.stoppedTurn).items
+        val stopped = stepLines(items, active = false, stopped = true).filterIsInstance<CallLine>().single { it.stopped }
+        assertEquals("Stopped bun test login", stopped.sentence.text)
+        assertEquals(ToolIconName.Stopped, stopped.icon)
+        assertTrue(!stopped.running)
+        val unstopped = stepLines(items, active = false).filterIsInstance<CallLine>()
+        assertTrue(unstopped.none { it.stopped })
+    }
 }
