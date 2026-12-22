@@ -221,7 +221,7 @@ export function FrontmatterProperties({
                       id={fieldId}
                       role="group"
                       aria-labelledby={labelId}
-                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-[3px] pointer-coarse:gap-y-4 pointer-coarse:py-2"
+                      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 py-[3px] pointer-coarse:gap-x-2 pointer-coarse:gap-y-4 pointer-coarse:py-2"
                     >
                       {value.map((item, index) => (
                         <span

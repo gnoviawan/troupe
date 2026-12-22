@@ -246,8 +246,8 @@ fn list_value<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, key: &s
         .min_w(0.0)
         .min_h(look.row)
         .py(if look.touch { 8.0 } else { 3.0 })
-        // On touch, two lines of chips keep their 44 point remove buttons apart.
-        .gaps(if look.touch { TOUCH_TARGET - TOUCH_REMOVE } else { 4.0 }, 4.0)
+        // On touch, neighbouring chips keep their 44 point remove buttons apart.
+        .gaps(if look.touch { TOUCH_TARGET - TOUCH_REMOVE } else { 4.0 }, if look.touch { 8.0 } else { 4.0 })
         .items_center()
         .flex_wrap();
     if items.is_empty() {
