@@ -171,7 +171,7 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
             agent_name: None,
             open: false,
         }),
-        usage: bypass.then(|| UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
+        usage: bypass.then_some(UsageView { used: 168_000.0, size: 200_000.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
     };
     composer(t, spec, &hooks())
