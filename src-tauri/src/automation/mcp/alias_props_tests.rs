@@ -100,6 +100,27 @@ fn map_of(aliases: &Value) -> Map<String, Value> {
     }
 }
 
+/// The ids the documented rule lets an entry have: a string id and name, both non-empty
+/// after trimming, on an item that isn't disabled.
+fn enabled_ids(list: &Value) -> BTreeSet<String> {
+    items_of(list)
+        .iter()
+        .filter(|item| item.get("enabled").and_then(Value::as_bool) != Some(false))
+        .filter(|item| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| !name.trim().is_empty())
+        })
+        .filter_map(|item| {
+            item.get("id")?
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// What `id` names under the documented rule, as an entry id.
 fn expected(base: &[McpServerEntry], list: &Value, aliases: &Value, id: &str) -> Option<String> {
     let enabled = |id: &str| {
@@ -139,6 +160,11 @@ proptest! {
         let base = parse_registry(&list);
         let mut entries = base.clone();
         attach_aliases(&mut entries, &list, &aliases);
+
+        // Only enabled, well-formed items become entries, so neither an id nor an alias can
+        // name a disabled server.
+        let ids: BTreeSet<String> = base.iter().map(|e| e.server_id.clone()).collect();
+        prop_assert_eq!(ids, enabled_ids(&list), "enabled ids");
 
         // Attaching aliases changes nothing else, and each entry holds exactly its aliases.
         prop_assert_eq!(entries.len(), base.len());
