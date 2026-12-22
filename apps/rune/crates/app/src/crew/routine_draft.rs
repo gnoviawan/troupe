@@ -38,8 +38,8 @@ impl Field {
 /// What the dialog says when the host's routine changed under it.
 pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
 
-/// What it says when the proposal it was moving to another member was turned on meanwhile.
-const STAYS: &str = "This routine was just turned on, so it stays with its teammate. Check it, then try again.";
+/// What it says when the proposal it was moving to another member was approved meanwhile.
+const STAYS: &str = "This routine was just approved, so it stays with its teammate. Check it, then try again.";
 
 /// The parts of a routine a person can change here, as the host has them.
 struct Stored {

@@ -657,15 +657,15 @@ impl State {
             Act::Move(then, old) => {
                 let saved = result.is_ok();
                 self.routine_saved(then, tag, result);
-                // Another device may have turned the old one on since. Then it is no proposal to
+                // Another device may have approved the old one since. Then it is no proposal to
                 // replace but a routine somebody wants, so both stay.
                 let stored = self.crew_ui.routines.list.get(&old);
                 let kept = stored.filter(|r| saved && !r.proposed).map(|r| r.name.clone());
                 if saved && stored.is_some_and(|r| r.proposed) {
                     self.routine_command("crew_routine_delete", json!({"routineId": old}), Act::Delete(old));
                 } else if let Some(name) = kept {
-                    log::info!("[crew.routines] the replaced proposal was turned on; keeping it");
-                    let words = format!("{name} was turned on elsewhere, so the old one stays too");
+                    log::info!("[crew.routines] the replaced proposal was approved elsewhere; keeping it");
+                    let words = format!("{name} was approved elsewhere, so the old one stays too");
                     self.toasts.push(self.now, ToastKind::Info, words, None);
                 }
             }
