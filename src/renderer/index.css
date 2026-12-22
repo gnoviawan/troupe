@@ -2511,12 +2511,15 @@
 
 .markdown-editor .bn-editor [data-content-type="table"] th,
 .markdown-editor .bn-editor [data-content-type="table"] td {
-  /* biome-ignore lint/complexity/noImportantStyles: BlockNote gives every cell 120px, which pushes a table that fits past its frame */
-  min-width: 3.5rem !important;
   padding: 0.5625rem 1rem;
   border: 0;
   border-top: 1px solid oklch(var(--border));
   vertical-align: top;
+}
+
+.markdown-editor .bn-editor .bn-block-content[data-content-type="table"] :is(th, td) {
+  /* biome-ignore lint/complexity/noImportantStyles: BlockNote gives every cell 120px, which pushes a table that fits past its frame */
+  min-width: 3.5rem !important;
 }
 
 .markdown-editor .bn-editor [data-content-type="table"] tr:first-child > * {
