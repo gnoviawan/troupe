@@ -48,10 +48,11 @@ export function PrivacyPage() {
       <LegalSection title="What we collect" id="what-we-collect">
         <p>
           The desktop app and troupe-server send telemetry. The browser and
-          phone clients send nothing themselves; the server they connect to
-          applies its own settings. Telemetry is new: builds made before it
-          arrived send nothing, and the changelog names the first version that
-          sends it.
+          phone clients do not send anything to us themselves. They report
+          errors, and how long a chat takes to open, to the server that they
+          connect to. That server applies its own settings and decides what to
+          send. Telemetry is new: builds made before it arrived send nothing,
+          and the changelog names the first version that sends it.
         </p>
         <LegalSubsection title="Three tiers">
           <LegalList>
@@ -180,10 +181,12 @@ export function PrivacyPage() {
       >
         <p>
           Aplikasi desktop dan troupe-server mengirim telemetri. Klien browser
-          dan ponsel tidak mengirim apa pun sendiri; server yang mereka
-          hubungi memakai pengaturannya sendiri. Telemetri ini baru: build
-          yang dibuat sebelumnya tidak mengirim apa pun, dan changelog
-          menyebut versi pertama yang mengirimnya.
+          dan ponsel tidak mengirim apa pun langsung kepada kami. Keduanya
+          melaporkan error, dan waktu yang dibutuhkan chat untuk terbuka, ke
+          server yang mereka hubungi. Server itu memakai pengaturannya sendiri
+          dan menentukan apa yang dikirim. Telemetri ini baru: build yang
+          dibuat sebelumnya tidak mengirim apa pun, dan changelog menyebut
+          versi pertama yang mengirimnya.
         </p>
         <LegalSubsection title="Tiga tingkat">
           <LegalList>
