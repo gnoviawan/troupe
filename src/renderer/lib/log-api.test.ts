@@ -146,6 +146,36 @@ describe('parseStackFrames', () => {
     ])
   })
 
+  it('never reads a line of the message as a frame', () => {
+    const message =
+      'chat "secret plan" for al@devbox:22:5\nplan@http://h/v.js:1:2\n  at x (http://h/y.js:3:4)'
+    const frame = '    at onClick (http://h/assets/a.js:12:34)'
+
+    expect(parseStackFrames(`Error: ${message}\n${frame}`, message)).toEqual([
+      { function: 'onClick', filename: 'http://h/assets/a.js', lineno: 12, colno: 34 }
+    ])
+    expect(parseStackFrames('Error: chat "secret plan" for al@devbox:22:5')).toBeUndefined()
+  })
+
+  it('keeps a first frame whose function has the same name as the message', () => {
+    expect(parseStackFrames('boom@tauri://localhost/a.js:7:8', 'boom')).toEqual([
+      { function: 'boom', filename: 'tauri://localhost/a.js', lineno: 7, colno: 8 }
+    ])
+  })
+
+  it('drops the async marker from an anonymous Chromium frame', () => {
+    expect(parseStackFrames('Error: x\n    at async http://h/v.js:5:6')).toEqual([
+      { filename: 'http://h/v.js', lineno: 5, colno: 6 }
+    ])
+  })
+
+  it('skips a line too long to be a frame', () => {
+    const frame = '    at f (http://h/a.js:1:2)'
+    expect(parseStackFrames(`${'@http://h/'.repeat(1000)}:1:2\n${frame}`)).toEqual([
+      { function: 'f', filename: 'http://h/a.js', lineno: 1, colno: 2 }
+    ])
+  })
+
   it('returns nothing for a stack with no frames', () => {
     expect(parseStackFrames('Error: boom')).toBeUndefined()
     expect(parseStackFrames(undefined)).toBeUndefined()

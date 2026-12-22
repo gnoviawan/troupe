@@ -100,6 +100,68 @@ fn a_path_with_spaces_is_masked_up_to_its_end_without_a_known_root() {
 }
 
 #[test]
+fn a_path_does_not_end_at_a_bracket_comma_apostrophe_or_earlier_mask() {
+    let cases = [
+        (
+            r"open \\192.168.1.5\Team Share\Acme Corp\plan.docx",
+            "open <path>",
+        ),
+        (
+            r"open \\nas.local\Team Share\Acme Corp\plan.docx",
+            "open <path>",
+        ),
+        (
+            r"open \\nas.corp\Team Share\Acme Corp\plan.docx",
+            "open <path>",
+        ),
+        (
+            "open /home/alice/Downloads/deal (1)/Acme plan.docx",
+            "open <home>",
+        ),
+        (
+            r"open C:\Program Files (x86)\Acme Corp\plan.docx",
+            "open <path>",
+        ),
+        (
+            "open /Users/alice/Alice's Stuff/Acme plan.docx",
+            "open <home>",
+        ),
+        ("open /srv/Acme, Inc/plan.docx", "open <path>"),
+        ("open //192.168.1.5/Team Share/plan.docx", "open <path>"),
+        ("open //nas.local/Team Share/plan.docx", "open <path>"),
+        ("load file://nas.local/Team Share/Acme.js", "load file:<path>"),
+        ("open /srv/10.0.0.5/Acme/al@example.com/plan.docx", "open <path>"),
+        ("open /srv/Acme, 10.0.0.5 old/plan.docx", "open <path>"),
+        ("open /home/alice/deal (1) Acme.docx: denied", "open <home>: denied"),
+        ("cd /home/alice/Alice's Stuff", "cd <home>"),
+        ("open /Проекты/Acme/plan.docx", "open <path>"),
+        ("open ~alice/Acme plan.docx", "open <home>"),
+        ("open $HOME/Acme plan.docx", "open <home>"),
+        (r"open %USERPROFILE%\Acme plan.docx", "open <home>"),
+        ("open '/srv/Acme Corp/x.js' (os error 2)", "open '<path>' (os error 2)"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(scrubbed(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn a_sibling_whose_name_extends_a_known_root_is_masked_whole() {
+    let plain = Roots::new(Some("/home/al"), &["/srv/proj"]);
+    let cases = [
+        (&plain, "open /srv/proj copy/Acme.rs", "open <project>"),
+        (&plain, "open /srv/proj (old)/Acme.rs: denied", "open <project>: denied"),
+        (&plain, "open /srv/proj Acme notes.docx", "open <project>"),
+        (&plain, "open /home/al (2)/Acme/x.rs", "open <home>"),
+        (&plain, "cwd /srv/proj is gone", "cwd <project> is gone"),
+        (&plain, "open '/srv/proj' (os error 2)", "open '<project>' (os error 2)"),
+    ];
+    for (roots, input, expected) in cases {
+        assert_eq!(message(input, roots).as_str(), expected, "{input}");
+    }
+}
+
+#[test]
 fn emails_become_the_email_placeholder() {
     assert_eq!(
         scrub_with_home("author jane.doe+ci@example.co.uk pushed", None),

@@ -44,18 +44,37 @@ export interface FrontendErrorPayload {
 }
 
 const MAX_STACK_FRAMES = 30
-/** Chromium: `    at fn (url:1:2)` or `    at url:1:2`. */
-const V8_FRAME = /^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?\s*$/
-/** WebKit and Firefox: `fn@url:1:2` or `@url:1:2`. */
-const AT_SIGN_FRAME = /^\s*(.*?)@(.+?):(\d+):(\d+)\s*$/
+/** Longer lines hold no usable frame and make the lazy patterns below slow. */
+const MAX_FRAME_LINE = 2000
+/** Chromium: `    at fn (url:1:2)`, `    at url:1:2` or `    at async url:1:2`. */
+const V8_FRAME = /^\s*at (?:async )?(?:(.+?) \()?(.+?):(\d+):(\d+)\)?\s*$/
+/** WebKit and Firefox: `fn@url:1:2` or `@url:1:2`. A URL has a scheme; `user@host:1:2` in a message has none. */
+const AT_SIGN_FRAME = /^\s*(.*?)@([a-z][a-z0-9+.-]*:.+?):(\d+):(\d+)\s*$/i
+
+/** Chromium starts a stack with the message, whose own lines can look like frames. */
+function withoutMessage(stack: string, message: string | undefined): string {
+  if (!message) {
+    return stack
+  }
+  const start = stack.indexOf(message)
+  const end = start + message.length
+  const isHeader = start !== -1 && !stack.slice(0, start).includes('\n')
+  return isHeader && (end === stack.length || stack[end] === '\n') ? stack.slice(end) : stack
+}
 
 /** Parse a JS `Error.stack` into frames, innermost first. */
-export function parseStackFrames(stack: string | undefined): StackFrame[] | undefined {
+export function parseStackFrames(
+  stack: string | undefined,
+  message?: string
+): StackFrame[] | undefined {
   if (!stack) {
     return undefined
   }
   const frames: StackFrame[] = []
-  for (const line of stack.split('\n')) {
+  for (const line of withoutMessage(stack, message).split('\n')) {
+    if (line.length > MAX_FRAME_LINE) {
+      continue
+    }
     const match = V8_FRAME.exec(line) ?? AT_SIGN_FRAME.exec(line)
     if (!match) {
       continue
@@ -87,7 +106,8 @@ export async function logFrontendError(payload: FrontendErrorPayload): Promise<v
   try {
     const level = payload.level ?? 'error'
     const frames =
-      payload.frames ?? (level === 'error' ? parseStackFrames(payload.stack) : undefined)
+      payload.frames ??
+      (level === 'error' ? parseStackFrames(payload.stack, payload.message) : undefined)
     if (isTauriContext()) {
       await invoke('log_frontend_error', {
         level,

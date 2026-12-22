@@ -8,6 +8,9 @@ pub const MAX_FRAMES: usize = 30;
 /// The Worker rejects a larger serialized `$exception_list`, and with it the
 /// whole batch the report travels in.
 pub const MAX_LIST_BYTES: usize = 64 * 1024;
+/// Far more than the 512 units kept, so masking still sees whole quotes. The
+/// panic hook runs the masks, and nothing else bounds a panic message.
+const MAX_SCANNED_BYTES: usize = 4 * 1024;
 /// Stands in for quoted text, which can be chat, terminal or file content.
 pub const REDACTED: &str = "<redacted>";
 
@@ -160,6 +163,7 @@ fn without_quoted_input(message: &str) -> &str {
 /// quoted span and every JSON blob is masked. The words around them stay:
 /// "called `Result::unwrap()` on an `Err` value: \"<redacted>\"".
 fn redact_quoted(message: &str) -> String {
+    let message = first_bytes(message, MAX_SCANNED_BYTES);
     let mut out = String::with_capacity(message.len());
     let mut i = 0;
     while let Some(c) = message[i..].chars().next() {
@@ -177,13 +181,21 @@ fn redact_quoted(message: &str) -> String {
     out
 }
 
+fn first_bytes(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 /// The end of the quoted span that opens at `start`, and its masked form.
 fn quoted_span(message: &str, start: usize) -> Option<(usize, String)> {
     let rest = &message[start..];
     let before = message[..start].chars().next_back();
     let after_alnum = |len: usize| rest[len..].chars().next().is_some_and(char::is_alphanumeric);
     match rest.chars().next()? {
-        '{' | '[' => {
+        '{' | '[' if rest.contains('"') => {
             let len = blob_len(rest);
             rest[..len]
                 .contains('"')
@@ -444,8 +456,9 @@ fn web_frame(frame: &FrontendFrame, roots: &Roots) -> Frame {
     };
     Frame {
         lang: Lang::Javascript,
+        // A message line can pass for a frame, with its text as the function.
         function: scrub::message(
-            frame.function.as_deref().unwrap_or("<anonymous>"),
+            &redact_quoted(frame.function.as_deref().unwrap_or("<anonymous>")),
             roots,
         ),
         filename,

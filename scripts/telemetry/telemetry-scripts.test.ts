@@ -40,6 +40,14 @@ describe('gen-docs-table', () => {
     )
   })
 
+  it('matches the shipped docs page, which promises to list every event', () => {
+    const page = readFileSync(
+      join(import.meta.dirname, '../../website-docs/content/docs/telemetry.mdx'),
+      'utf-8'
+    )
+    expect(replaceBetweenMarkers(page, renderTable(catalog, eventDocs))).toBe(page)
+  })
+
   it('refuses a doc without markers', () => {
     expect(() => replaceBetweenMarkers('# no markers', 'NEW')).toThrow(START_MARKER)
   })

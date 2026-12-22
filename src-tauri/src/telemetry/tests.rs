@@ -354,6 +354,19 @@ fn a_panic_writes_a_crash_record_only_while_error_reports_are_granted() {
 }
 
 #[test]
+fn a_panic_reaches_the_local_log_before_its_crash_record_is_built() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    let mut files_when_logged = None;
+    super::crash::log_then_record(&a_panic(), Some(&telemetry), |_| {
+        files_when_logged = Some(crash_files(dir.path()));
+    });
+    assert_eq!(files_when_logged, Some(0));
+    assert_eq!(crash_files(dir.path()), 1);
+}
+
+#[test]
 fn a_panic_while_the_state_lock_is_held_writes_no_crash_record() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open_without_off_switch(dir.path());

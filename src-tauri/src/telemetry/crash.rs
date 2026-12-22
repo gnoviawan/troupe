@@ -68,12 +68,21 @@ pub fn install_panic_hook(log: fn(&Panic)) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let panic = Panic::capture(info);
-        if let Some(telemetry) = super::installed() {
-            record(&telemetry, &panic);
-        }
-        log(&panic);
+        log_then_record(&panic, super::installed().as_deref(), log);
         previous(info);
     }));
+}
+
+/// Logs first: the local log line must survive a slow or failing scrub.
+pub(super) fn log_then_record(
+    panic: &Panic,
+    telemetry: Option<&super::Telemetry>,
+    log: impl FnOnce(&Panic),
+) {
+    log(panic);
+    if let Some(telemetry) = telemetry {
+        record(telemetry, panic);
+    }
 }
 
 pub(super) fn record(telemetry: &super::Telemetry, panic: &Panic) {

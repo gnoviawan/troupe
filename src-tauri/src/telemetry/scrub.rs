@@ -19,20 +19,35 @@ static EMAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("email pattern")
 });
 
-/// A folder name may hold spaces (`C:\Users\Alice Smith`), so a path runs on
-/// to a quote, a `:` before a line number, a closing bracket or the line end.
-/// That can also mask the words after a path; leaking a name is worse.
-const PATH_BODY: &str = r#"(?:[^"'`<>:,)\]\r\n]*[^"'`<>:,)\]\r\n\s])?"#;
+/// Any text on the line up to a double quote, backtick, `:` or placeholder
+/// that is not one of the masks made before the path patterns run.
+const PATH_REST: &str = r#"(?:[^"`<>:\r\n]|<(?:email|github-token|ip|host)>)*"#;
 
+/// Names may hold spaces, brackets, commas and apostrophes (`deal (1)`,
+/// `Alice's Stuff`), so one of those ends a path only when no slash or file
+/// extension follows on the line and no word char follows an apostrophe. This
+/// can also mask the words after a path; leaking a name is worse.
 fn path_regex(head: &str) -> Regex {
-    Regex::new(&format!("{head}{PATH_BODY}")).expect("path pattern")
+    let plain = r#"[^"'`<>:,)\]\r\n]|<(?:email|github-token|ip|host)>|'[\p{L}\p{N}]"#;
+    let last = r#"[^"'`<>:,)\]\r\n\s]|'[\p{L}\p{N}]"#;
+    let bracket = format!(r"[',)\]]{PATH_REST}(?:[/\\]|\.\w)");
+    Regex::new(&format!(
+        r"{head}(?:(?:{plain}|{bracket})*(?:{last}|{bracket}))?"
+    ))
+    .expect("path pattern")
 }
 
 static HOME_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
     path_regex(r#"(?i)(?:/(?:Users|home)/[^/\s"'<>:]|/root\b|[A-Z]:\\Users\\[^\\\s"'<>:])"#)
 });
 
-static ROOT_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| path_regex(r"(<home>|<project>)[/\\]"));
+/// The second form is a sibling whose name extends the root's, as `proj copy`
+/// extends `proj`.
+static ROOT_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    path_regex(&format!(
+        r"(<home>|<project>)(?:[/\\]|[ '(,)\[\]]{PATH_REST}(?:[/\\]|\.\w))"
+    ))
+});
 
 pub const PROJECT_PATH: &str = "<project>";
 
@@ -130,13 +145,20 @@ pub const IP: &str = "<ip>";
 pub const MAX_UTF16_UNITS: usize = 512;
 
 static UNIX_PATH_RE: LazyLock<Regex> =
-    LazyLock::new(|| path_regex(r#"(^|[\s"'(\[=,:/`])/[A-Za-z0-9._~@%+-]"#));
+    LazyLock::new(|| path_regex(r#"(^|[\s"'(\[=,:/`“‘])/[\p{L}\p{N}._~@%+-]"#));
 
-static WINDOWS_PATH_RE: LazyLock<Regex> =
-    LazyLock::new(|| path_regex(r#"(?:\b[A-Za-z]:|\\\\[^\\\s"'<>]+)[\\/]"#));
+static WINDOWS_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    path_regex(r#"(?:\b[A-Za-z]:|\\\\(?:[^\\\s"'<>]|<(?:email|github-token)>)+)[\\/]"#)
+});
 
-static TILDE_PATH_RE: LazyLock<Regex> =
-    LazyLock::new(|| path_regex(r#"(^|[\s"'(\[=,:`])~[/\\]"#));
+/// `//server/share` and `file://server/share`.
+static SLASH_SHARE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    path_regex(r#"(?i)(^|[\s"'(\[=,`“‘]|\bfile:)//(?:[^/\s"'<>]|<(?:email|github-token)>)+/"#)
+});
+
+static TILDE_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    path_regex(r#"(^|[\s"'(\[=,:`“‘])(?:~[\w.-]*|\$\{?HOME\}?|%[A-Za-z]+%)[/\\]"#)
+});
 
 static PRIVATE_HOST_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -185,13 +207,15 @@ impl Scrubbed {
 pub fn message(text: &str, roots: &Roots) -> Scrubbed {
     let text = crate::acp::manager::stderr_ring::redact_line(text);
     let text = scrub_with_roots(&text, roots);
+    // Before the host and IP masks, which would hide a share's server name.
+    let text = WINDOWS_PATH_RE.replace_all(&text, PATH);
+    let text = SLASH_SHARE_RE.replace_all(&text, format!("${{1}}{PATH}"));
     let text = USER_AT_HOST_RE.replace_all(&text, EMAIL);
     let text = URL_HOST_RE.replace_all(&text, format!("${{1}}{HOST}"));
     let text = PRIVATE_HOST_RE.replace_all(&text, HOST);
     let text = IPV6_RE.replace_all(&text, IP);
     let text = IPV4_RE.replace_all(&text, IP);
     let text = TILDE_PATH_RE.replace_all(&text, format!("${{1}}{HOME_PATH}"));
-    let text = WINDOWS_PATH_RE.replace_all(&text, PATH);
     let text = UNIX_PATH_RE.replace_all(&text, format!("${{1}}{PATH}"));
     let text = UUID_RE.replace_all(&text, ID);
     let text = LONG_TOKEN_RE.replace_all(&text, |caps: &regex::Captures| {

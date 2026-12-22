@@ -324,3 +324,40 @@ fn every_rust_string_slice_panic_loses_the_quoted_string() {
         "byte index 9 is out of bounds"
     );
 }
+
+#[test]
+fn a_huge_message_of_unclosed_brackets_is_masked_quickly() {
+    let hostile = "\u{1b}[31m ".repeat(100_000);
+    let started = std::time::Instant::now();
+    let value = panic_value(&hostile);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(value.as_str().unwrap().encode_utf16().count(), 512);
+}
+
+#[test]
+fn a_quote_cut_off_by_the_scan_cap_is_still_masked() {
+    let message = format!("chat \"{}", "\u{65E5}".repeat(5_000));
+    assert_eq!(panic_value(&message), "chat \"<redacted>\"");
+}
+
+#[test]
+fn quoted_text_in_a_frame_function_is_masked() {
+    let frames = [FrontendFrame {
+        function: Some("Error: chat \"secret plan\" for al".into()),
+        filename: Some("devbox".into()),
+        lineno: Some(22.0),
+        colno: Some(5.0),
+    }];
+    let report = ExceptionReport::frontend(&FrontendError {
+        source: Some("window.onerror"),
+        error_type: None,
+        message: "x",
+        frames: &frames,
+    })
+    .unwrap();
+
+    assert_eq!(
+        report.exception_list()[0]["stacktrace"]["frames"][0]["function"],
+        "Error: chat \"<redacted>\" for al"
+    );
+}
