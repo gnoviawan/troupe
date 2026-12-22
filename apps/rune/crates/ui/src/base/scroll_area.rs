@@ -15,6 +15,14 @@ fn bar(t: &Tokens) -> ScrollBarStyle {
     ScrollBarStyle::native(t.colors.muted, t.colors.muted).width(THUMB).hover_width(THUMB)
 }
 
+/// A list's bar: a 4 px thumb over the list's own edge that stays up while there is more, for a
+/// list cut off at a fixed height with no other sign that it goes on (the agents tray).
+#[track_caller]
+pub fn list_bar(t: &Tokens, viewport: El) -> El {
+    let c = &t.colors;
+    viewport.scroll_bar_styled(ScrollBarStyle::native(c.disabled_foreground, c.muted_foreground).inside().always_visible())
+}
+
 /// `content` in a vertical viewport keyed `key`. The bar keeps its state per call site, as
 /// rune-kit's bars do.
 #[track_caller]

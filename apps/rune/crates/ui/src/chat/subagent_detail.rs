@@ -1,5 +1,6 @@
 //! The subagent detail on desktop and web (Wonder S11 to S14): a subagent's work in place of the
-//! chat column, not docked beside it. A breadcrumb header (back, "{chat} / {subagent}", its place
+//! chat column, not docked beside it. A breadcrumb header (back, "{chat} / {subagent}", with the
+//! subagent that started a nested one between them, its place
 //! among the chat's subagents as text, Stop), the agent's icon with its status and meta line,
 //! the workspace, then the work read like a chat (`subagent_panel`'s steps and outcome), and a
 //! footer where the composer was: "You can't message it." with Back to chat. The phone keeps
@@ -17,7 +18,7 @@ use super::subagent_panel::{PanelSpec, format_tokens, missing_task, nav_keys, ou
 use super::agents_tray;
 use super::agents_tray_parts::{STOP_HOVER, STOP_PRESS};
 use super::subagents::{
-    Status, can_stop, child_calls, duration_ms, record, record_num, record_str, reports_back, status, subagent_id, title, tool_id, type_chip, waiting,
+    Status, can_stop, child_calls, duration_ms, parent_of, record, record_num, record_str, reports_back, status, subagent_id, title, tool_id, type_chip, waiting,
 };
 use super::tray_motion::{self, Dir};
 use super::{Ctx, COLUMN_MAX_W, Lenses};
@@ -26,6 +27,10 @@ use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS, sans};
 
 /// The steps' and the result's prose: 15 on a 1.6 line (`Step Text`, `Result Text`).
 pub const PROSE_TEXT: rune::TextStyle = TEXT_TOUCH;
+
+/// The widest the chat and the parent subagent draw in a nested run's breadcrumb, so its own
+/// title keeps the room.
+const CRUMB_MAX_W: f32 = 150.0;
 
 /// What the open detail shows beyond the panel's own spec.
 pub struct DetailSpec<'a> {
@@ -263,16 +268,19 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
         .truncate()
         .min_w(0.0)
         .transition(swap);
-    let mut top = row().w_full().gap(8.0).items_center().child(back_button(t, p.session, back)).child(
-        row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(6.0)
-            .items_center()
-            .child(text(chat_title.to_owned()).key("subagent-crumb-chat").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().truncate().max_w_frac(0.45))
-            .child(text("/").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().a11y_hidden())
-            .child(title_el),
-    );
+    let crumb = |key: &'static str, words: String| text(words).key(key).font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0);
+    let slash = || text("/").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().a11y_hidden();
+    let chat = crumb("subagent-crumb-chat", chat_title.to_owned());
+    let mut crumbs = row().grow(1.0).min_w(0.0).gap(6.0).items_center();
+    // A nested run names the subagent that started it between the chat and itself.
+    crumbs = match parent_of(ctx.tools(state), p.tool) {
+        Some(parent) => crumbs
+            .child(chat.max_w(CRUMB_MAX_W))
+            .child(slash())
+            .child(crumb("subagent-crumb-parent", title(parent)).max_w(CRUMB_MAX_W)),
+        None => crumbs.child(chat.max_w_frac(0.45)),
+    };
+    let mut top = row().w_full().gap(8.0).items_center().child(back_button(t, p.session, back)).child(crumbs.child(slash()).child(title_el));
     if p.total > 1 {
         top = top.child(text(format!("{} of {} · \u{2191}\u{2193}", p.index + 1, p.total)).key("subagent-position").font(TEXT_XS).color(c.muted_foreground).single_line());
     }

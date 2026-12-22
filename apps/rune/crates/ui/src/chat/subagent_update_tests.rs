@@ -173,3 +173,30 @@ fn a_hand_fold_wins_over_the_waiting_question() {
     reader.toggle_update("m", true);
     assert!(!reader.is_update_open("m", true), "the reader's fold wins");
 }
+
+/// "S16 Subagent Update In Chat": a 22 point chip in the middle of a 32 point row.
+#[test]
+fn the_chip_is_22_points_high_in_the_middle_of_its_rule() {
+    let rt = wake_chat();
+    let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (row, chip) = (rect("subagent-update-toggle-wake"), rect("subagent-update-chip-wake"));
+    assert_eq!((row[3], chip[3]), (32.0, 22.0));
+    assert!(((chip[0] + chip[2] / 2.0) - (row[0] + row[2] / 2.0)).abs() < 1.0, "centred: {row:?} {chip:?}");
+}
+
+#[test]
+fn a_long_branch_gives_way_to_the_diff_stat_in_a_narrow_pane() {
+    let mut rt = Runtime::new(std::mem::take(&mut wake_chat().state), view, (360.0, 900.0), Env::new(true, 1.0));
+    rt.update_if(|s, _| {
+        let text = json!([{ "type": "text", "text": PROMPT, "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": [
+            { "kind": "settled", "runId": "r1", "title": "t", "agentName": "Codex", "state": "completed", "branch": "troupe/a-long-branch-name-for-the-check", "diffStat": "12 files changed, +40 -2" },
+        ] } } }]);
+        s.acp.messages.get_mut("c1").unwrap()[2].blocks = serde_json::from_value(text).unwrap();
+        true
+    });
+    settle(&mut rt);
+    press(&mut rt, "subagent-update-toggle-wake");
+    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("subagent-update-wake-0")).expect("the row").rect;
+    let stat = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("12 files changed, +40 -2")).expect("the stat").rect;
+    assert!(stat[0] + stat[2] <= row[0] + row[2] - 10.0 + 0.5, "inside the row's padding: {stat:?} {row:?}");
+}
