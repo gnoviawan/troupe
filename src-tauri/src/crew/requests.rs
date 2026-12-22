@@ -1,10 +1,12 @@
-//! Durable approval history. Never persist raw tool arguments or free text values.
+//! Durable approval history. Never persist raw tool arguments; the only free
+//! text kept is the redacted title and the redacted, bounded message draft.
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::draft::DraftText;
 use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
@@ -55,6 +57,14 @@ pub struct ApprovalRequest {
     pub mcp_server: Option<String>,
     pub options: Vec<Value>,
     pub preview: String,
+    /// The redacted message a message-like tool is about to send.
+    #[serde(default)]
+    pub draft: Option<DraftText>,
+    #[serde(default)]
+    pub draft_truncated: bool,
+    /// The `crew_always_asks` id of the guard that sent this to the user.
+    #[serde(default)]
+    pub always_asks: Option<String>,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,24 +316,41 @@ impl RequestStore {
     }
 }
 
+/// Longest stored preview, in UTF-8 bytes.
+const MAX_PREVIEW_BYTES: usize = 2048;
+
 /// Shape-only preview: arbitrary string values may contain credentials, even
 /// under innocuous keys. Keep field structure and sizes, never their contents.
+/// Always valid JSON (empty without input): trailing fields that do not fit
+/// are replaced by one `{"…": "N more fields"}` entry.
 pub fn preview(raw: Option<&Value>) -> String {
+    fn shown(key: &str) -> bool {
+        let key = key.to_ascii_lowercase();
+        !["token", "password", "key", "secret", "authorization", "credential"].iter().any(|s| key.contains(s))
+    }
     fn summarize(v: &Value, depth: usize) -> Value {
         if depth > 3 { return json!("[nested]"); }
         match v {
-            Value::Object(map) => Value::Array(map.iter().filter(|(k, _)| {
-                let k = k.to_ascii_lowercase();
-                !["token", "password", "key", "secret", "authorization", "credential"].iter().any(|s| k.contains(s))
-            }).take(12).map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect()),
+            Value::Object(map) => Value::Array(map.iter().filter(|(k, _)| shown(k))
+                .take(12).map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect()),
             Value::Array(values) => json!({"items": values.len()}),
             Value::String(s) => json!(format!("[text: {} bytes]", s.len())),
             _ => json!("[scalar]"),
         }
     }
-    let mut text = raw.map(|v| summarize(v, 0).to_string()).unwrap_or_default();
-    let mut end = text.len().min(2048);
-    while !text.is_char_boundary(end) { end -= 1; }
-    text.truncate(end);
-    text
+    let Some(raw) = raw else { return String::new(); };
+    let summary = summarize(raw, 0);
+    let text = summary.to_string();
+    if text.len() <= MAX_PREVIEW_BYTES { return text; }
+    // Only an object's summary can grow past the cap.
+    let mut fields = match summary { Value::Array(fields) => fields, _ => vec![] };
+    let total = raw.as_object().map_or(0, |map| map.keys().filter(|key| shown(key)).count());
+    loop {
+        fields.pop();
+        let more = total.saturating_sub(fields.len());
+        let mut cut = fields.clone();
+        cut.push(json!({"…": format!("{more} more field{}", if more == 1 { "" } else { "s" })}));
+        let text = Value::Array(cut).to_string();
+        if text.len() <= MAX_PREVIEW_BYTES || fields.is_empty() { return text; }
+    }
 }

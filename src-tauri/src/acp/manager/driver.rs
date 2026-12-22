@@ -812,6 +812,7 @@ pub(super) async fn drive_connection(
                 // the guard still reads the original.
                 guard_context.payment_title = crate::crew::approvals::mentions_payment(&raw_title);
                 let title = crate::crew::approvals::redact_title(&raw_title, tool_name.as_deref(), kind.as_deref());
+                let (draft, draft_truncated) = guard_context.draft_for(kind.as_deref(), tool_name.as_deref());
                 let mut crew_request = crate::crew::requests::ApprovalRequest {
                     request_id: format!("perm-{}", uuid::Uuid::new_v4()),
                     agent_id: perm_agent_id.0.clone(),
@@ -825,6 +826,9 @@ pub(super) async fn drive_connection(
                     tool_name,
                     options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
                     preview: guard_context.preview.clone(),
+                    draft,
+                    draft_truncated,
+                    always_asks: None,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,

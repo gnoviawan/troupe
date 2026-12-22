@@ -19,6 +19,7 @@ pub mod approvals;
 pub mod follow_up;
 pub mod requests;
 pub mod chat;
+pub mod draft;
 pub mod home;
 mod load;
 pub mod model;

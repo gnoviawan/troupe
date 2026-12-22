@@ -1128,7 +1128,8 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
 `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
-`toolName`, nullable `mcpServer`, ACP `options`, `preview`, `state`, and nullable
+`toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
+`draftTruncated`, nullable `alwaysAsks`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -1152,7 +1153,32 @@ starts. A request whose turn ended before its entry was written is expired
 right after the write. Turn cancellation, completion and driver shutdown
 also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
-obvious secret fields, and is bounded to 2048 UTF-8 bytes.
+obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
+JSON, or empty when the call reported no input: trailing fields that do not fit
+are replaced by one `{"…": "N more fields"}` entry.
+
+`draft` is the message a message-like tool is about to send: the first nonblank
+text field named `text`, `body`, `message`, `content`, `reply`, `caption` or
+`comment`, in that order, at the top level of the input and then one level deep.
+It is redacted word by word with the same rules as a non-command `title`, keeps
+its line breaks, and is cut at 4096 UTF-8 bytes on a character boundary, with
+`draftTruncated: true` when it was cut. It is `null` for kinds `execute`,
+`delete`, `edit` and `move` (file writes) and `switch_mode`, for an unknown kind,
+for the built-in shell and file tools, and for `content` beside a `path` or
+`file_path` field. A client that seeds an editor from it must expect
+`[redacted]` in the text and a cut end.
+`draft` is user-visible content. It is stored in the ledger like `title`, and is
+sent only in the `requests` scope of the crew watch and in the replies that
+return `{requests}`, both of which need View access. It is never logged. Push
+notifications keep honoring `hide_content` and never include it.
+
+`alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
+the user, or `null` when no guard fired (including requests without a member,
+which the guard does not check). When several guards fire, the first of
+`delete`, `payments`, `mass_messaging`, `unassigned_app` and `unverified` is
+named. `unverified` covers a missing tool, input, title or kind, a mode switch,
+and a request without an allow-once option. `public_posting` is never set.
+Hosts older than these fields omit `draft`, `draftTruncated` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
@@ -1194,7 +1220,7 @@ limited to 4096 calls per driver; evicted context requires confirmation.
 MCP assignment checks resolve stored registry ids
 and aliases to the server names exposed to the agent.
 The public-posting category is role guidance; its general semantics cannot be
-recognized reliably by the host. `crew_always_asks` exposes the five fixed
+recognized reliably by the host. `crew_always_asks` exposes the six fixed
 categories and their settings labels. Ordinary answers continue through
 `respond_permission` and its existing first-response-wins rendezvous.
 

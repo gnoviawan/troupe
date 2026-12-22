@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::draft::{may_draft, Draft, DraftText};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::{CrewError, CrewMember, CrewStore};
@@ -46,7 +47,8 @@ pub fn always_asks() -> Value {
         {"id":"mass_messaging", "label":"Messaging more than 10 people at once"},
         {"id":"delete", "label":"Deleting email, chats or files"},
         {"id":"public_posting", "label":"Posting publicly in a new place"},
-        {"id":"unassigned_app", "label":"Using an app the member wasn't given"}
+        {"id":"unassigned_app", "label":"Using an app the member wasn't given"},
+        {"id":"unverified", "label":"Anything Troupe can't check or allow just once"}
     ])
 }
 
@@ -55,7 +57,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results and a redacted preview, never raw arguments.
+/// Cache only guard results, a shape preview and a redacted, bounded draft,
+/// never raw arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -63,11 +66,21 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    pub draft: Option<Draft>,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw) }
+        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), draft: raw.and_then(Draft::from_raw) }
+    }
+
+    /// The draft a request of this kind and tool may show, and whether it was cut.
+    #[must_use]
+    pub fn draft_for(&self, kind: Option<&str>, tool_name: Option<&str>) -> (Option<DraftText>, bool) {
+        match &self.draft {
+            Some(draft) if may_draft(kind, tool_name) => (Some(draft.text.clone()), draft.truncated),
+            _ => (None, false),
+        }
     }
 }
 
@@ -135,9 +148,9 @@ pub fn redact_title(title: &str, tool_name: Option<&str>, kind: Option<&str>) ->
     } else {
         let mut previous = "";
         title.split_whitespace().map(|word| {
-            let scheme = previous.trim_end_matches(':').to_ascii_lowercase();
+            let redacted = redact_after(previous, word);
             previous = word;
-            if matches!(scheme.as_str(), "bearer" | "basic" | "token") { "[redacted]".to_string() } else { redact_word(word) }
+            redacted
         }).collect::<Vec<_>>().join(" ")
     };
     let mut chars = text.chars();
@@ -175,7 +188,7 @@ fn command_words(command: &str) -> String {
     text
 }
 
-fn secret_name(name: &str) -> bool {
+pub(super) fn secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ["token", "secret", "password", "passwd", "key", "auth", "credential", "signature", "session"].iter().any(|s| name.contains(s))
 }
@@ -188,6 +201,13 @@ fn looks_like_token(word: &str) -> bool {
         && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
         && word.chars().any(|c| c.is_ascii_digit())
         && word.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// `word` as it may be stored, given the word before it: whatever follows an
+/// auth scheme is a credential.
+pub(super) fn redact_after(previous: &str, word: &str) -> String {
+    let scheme = previous.trim_end_matches(':').to_ascii_lowercase();
+    if matches!(scheme.as_str(), "bearer" | "basic" | "token") { "[redacted]".into() } else { redact_word(word) }
 }
 
 fn redact_word(word: &str) -> String {
@@ -211,22 +231,22 @@ fn redact_word(word: &str) -> String {
     if looks_like_token(word) { "[redacted]".into() } else { word.into() }
 }
 
-pub fn must_ask(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> bool {
-    if !context.known || request.title.trim().is_empty() || request.tool_name.as_deref().is_none_or(|name| name.trim().is_empty()) || matches!(request.kind.as_deref(), None | Some("delete" | "switch_mode")) || request.option("allow_once").is_none() {
-        return true;
-    }
-    if request.tool_name.as_deref().is_some_and(|name| name.starts_with("mcp__")) && request.mcp_server.is_none() {
-        return true;
-    }
-    if request.mcp_server.as_ref().is_some_and(|name| !member.mcp_servers.iter().any(|id| {
+/// The [`always_asks`] id of the guard that sends this request to the user,
+/// or `None` when host policy may answer it. A specific category wins over
+/// `unverified`, which covers what the host cannot judge or allow only once.
+#[must_use]
+pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<&'static str> {
+    let tool_name = request.tool_name.as_deref().unwrap_or_default();
+    if request.kind.as_deref() == Some("delete") { return Some("delete"); }
+    if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
+    if context.many_recipients { return Some("mass_messaging"); }
+    let assigned = request.mcp_server.as_ref().map_or(!tool_name.starts_with("mcp__"), |name| member.mcp_servers.iter().any(|id| {
         crate::automation::mcp::find_server(registry, id).is_some_and(|server| server.name == *name && server.acp_server().is_some())
-    })) {
-        return true;
-    }
-    if context.payment_title || mentions_payment(&format!("{} {}", request.tool_name.as_deref().unwrap_or_default(), request.title)) {
-        return true;
-    }
-    context.many_recipients
+    }));
+    if !assigned { return Some("unassigned_app"); }
+    let unverified = !context.known || request.title.trim().is_empty() || tool_name.trim().is_empty()
+        || matches!(request.kind.as_deref(), None | Some("switch_mode")) || request.option("allow_once").is_none();
+    unverified.then_some("unverified")
 }
 
 impl CrewStore {
@@ -276,9 +296,11 @@ impl CrewStore {
     /// None means ask the user. Persistence failure also fails closed.
     pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
+        let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
+        // Before `prepare`, so a read-only crew still names the guard.
+        request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
+        if request.always_asks.is_some() { return Ok(None); }
         let mut next = self.prepare()?;
-        let Some(member) = request.member_id.as_deref().and_then(|id| next.member(id)) else { return Ok(None); };
-        if must_ask(member, request, context, registry) { return Ok(None); }
         let allow_all = member.approvals == SubagentApprovals::AllowAll;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
