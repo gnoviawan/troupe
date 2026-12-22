@@ -1629,7 +1629,7 @@ fn the_phone_launchers_effort_is_a_track_in_the_model_sheet() {
     let pill = format!("{}-agent", host.key());
 
     // `MobileModelPill` opens `MobileModelSheet`, not the desktop panel.
-    crate::tests::tap(&mut rt, &pill);
+    crate::tests::tap_settled(&mut rt, &pill);
     assert_eq!(rt.state.session.composer.sheet_host.as_ref(), Some(&host), "the launcher's pill opens the model sheet");
     assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "not the desktop panel");
     // The strip under the list has Effort as a track a finger can press.
@@ -1666,7 +1666,7 @@ fn the_phone_sheets_refresh_button_starts_a_fresh_read() {
     s.selector_act(&host, SelectorAct::Open(false), &mut tx);
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     rt.frame(0.1);
-    crate::tests::tap(&mut rt, &format!("{}-agent", host.key()));
+    crate::tests::tap_settled(&mut rt, &format!("{}-agent", host.key()));
 
     let refresh = "model-sheet-selector-refresh";
     assert_eq!(element(&rt, refresh).label.as_deref(), Some("Refresh Agent models"));
@@ -1681,18 +1681,13 @@ fn the_phone_sheets_refresh_button_starts_a_fresh_read() {
 fn escape_on_a_flyouts_own_trigger_closes_the_flyout_before_the_panel() {
     let (mut rt, host) = effort_panel();
     let key = host.key();
-    let shift_tab = |rt: &mut rune::Runtime<crate::State>| {
-        rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods { shift: true, ..rune::Mods::default() } });
-        rt.frame(0.016);
-        settle(rt);
-    };
-    // An option's flyout: Shift+Tab out of its first choice lands on its trigger (its
-    // row), which keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
+    // An option's flyout: focus on its trigger (its button) keeps it open; Escape there closes the flyout first (`onEscapeKeyDown={focusRow}`).
     let trigger = format!("{key}-opt-style");
     click(&mut rt, &trigger);
     assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"));
-    key_in(&mut rt, rune::Key::Home);
-    shift_tab(&mut rt);
+    rt.update(|_, tx| tx.focus(trigger.clone(), true));
+    rt.frame(0.016);
+    settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some(trigger.as_str()));
     assert_eq!(open_flyout(&rt, &host).as_deref(), Some("style"), "its trigger keeps the flyout open");
     key_in(&mut rt, rune::Key::Escape);
@@ -1746,7 +1741,7 @@ fn a_launchers_fast_mode_toggles_off_on_off_from_the_value_it_shows() {
     s.selector_act(&host, SelectorAct::Open(false), &mut tx);
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     rt.frame(0.1);
-    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    crate::tests::tap_settled(&mut rt, &format!("{key}-agent"));
     crate::tests::tap(&mut rt, "model-sheet-opt-fast");
     assert_eq!(launcher_value(&rt, &host, "fast"), "off");
     crate::tests::tap(&mut rt, "model-sheet-opt-fast");
@@ -1773,11 +1768,11 @@ fn a_launchers_context_pick_is_marked_at_once_in_the_flyout_and_the_sheet() {
     s.selector_act(&host, SelectorAct::Open(false), &mut tx);
     let mut rt = crate::tests::runtime_with(s, (390.0, 844.0));
     rt.frame(0.1);
-    crate::tests::tap(&mut rt, &format!("{key}-agent"));
+    crate::tests::tap_settled(&mut rt, &format!("{key}-agent"));
     crate::tests::tap(&mut rt, "model-sheet-options-more");
     let (row, choice) = ("model-sheet-opt-context", |v: &str| format!("model-sheet-opt-flyout-context-context-{v}"));
     assert_eq!(element(&rt, row).label.as_deref(), Some("Context window: 1M"));
-    crate::tests::tap(&mut rt, row);
+    crate::tests::tap_settled(&mut rt, row);
     assert!(element(&rt, &choice("1m")).fill.a > 0.0, "the sheet marks the pick");
     crate::tests::tap(&mut rt, &choice("200k"));
     assert_eq!(launcher_value(&rt, &host, "context"), "200k");

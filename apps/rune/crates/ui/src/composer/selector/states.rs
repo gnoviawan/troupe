@@ -10,7 +10,7 @@ use theme::icons as i;
 use super::rows::{ROW_PX, Scale};
 use super::{SelectorAct, SelectorHooks, SignInView};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
-use crate::{Button, ButtonSize, ButtonVariant, Spinner, skeleton};
+use crate::{Button, ButtonSize, ButtonVariant, skeleton};
 
 /// What leads a message.
 #[derive(Clone, Copy, PartialEq, Eq)]

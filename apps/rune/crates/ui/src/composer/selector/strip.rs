@@ -181,6 +181,7 @@ pub(super) fn more_options<S: 'static>(
         .radius(6.0)
         .hover(c.foreground.alpha(0.06))
         .press(c.foreground.alpha(GHOST_PRESS))
+        .press_on_return()
         .focusable(true)
         .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(section_label(t, scale, "Options"))

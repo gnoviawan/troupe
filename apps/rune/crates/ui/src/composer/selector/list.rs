@@ -263,6 +263,7 @@ fn section_heading<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, sect
         .radius(6.0)
         .hover(c.foreground.alpha(0.06))
         .press(c.foreground.alpha(GHOST_PRESS))
+        .press_on_return()
         .focusable(!spec.disabled)
         .disabled(spec.disabled)
         .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground).a11y_hidden())
