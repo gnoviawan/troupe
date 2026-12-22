@@ -88,6 +88,8 @@ pub struct State {
     pub review_on: u64,
     /// Kitchen sink: the agents tray's chat.
     pub agents: sink::agents::Demo,
+    /// Kitchen sink: the cards that wait on the user.
+    pub prompts: sink::prompts::Demo,
 }
 
 impl Default for State {
@@ -139,6 +141,7 @@ impl Default for State {
             sink_draft: TextEdit::new(""),
             review_on: 0,
             agents: sink::agents::Demo::default(),
+            prompts: sink::prompts::Demo::default(),
         }
     }
 }
@@ -303,7 +306,10 @@ pub fn start() {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: registry::SETTERS,
-        setup: Some(|_, wake| history::install(wake)),
+        setup: Some(|s: &mut State, wake| {
+            history::install(wake.clone());
+            s.prompts.icons = ui::agent_icon::AgentIcons::new(wake);
+        }),
         poll: Some(poll),
         ..AppSpec::new("Troupe gallery", (1280.0, 900.0), State::default, view)
     };

@@ -9,6 +9,7 @@ mod color;
 mod components;
 pub(crate) mod composer;
 mod motion;
+pub(crate) mod prompts;
 mod shape;
 mod together;
 mod type_;
@@ -47,6 +48,7 @@ pub fn page(c: &Ctx) -> El {
                 .child(section(t, "Components", "Every primitive in ui/src/base and ui/src/overlay with the states it has. Triggers open their surfaces.", components::section(c)))
                 .child(section(t, "Agents tray", "Subagents and the ones they started, as the chat shows them above its composer and in the phone's sheet.", agents::section(c)))
                 .child(section(t, "Composer", "The chat composer in the states of its shell: one line while it is empty, two with content.", composer::section(c)))
+                .child(section(t, "Prompts", "What waits on the user above or in place of the composer: permission, questions, a form or a link, consents and the automation suggestion.", prompts::section(c, &mut c.layer.borrow_mut())))
                 .child(section(t, "Together", "One chat pane built only from the parts above. Plain markup marks a part the system has no component for.", together::section(c))),
         )
 }
