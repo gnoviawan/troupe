@@ -1,5 +1,11 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -50,6 +56,16 @@ class AgentSheetVoiceTest {
         composeRule.onAllNodesWithText("\u2192 Codex", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("\u00B7 next message", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("\u00B7 High", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aNarrowPillKeepsTheArmedAgentAndCutsTheNote() {
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                Box(Modifier.width(150.dp)) { ModelPill(PickerFakes.armed.picker.copy(label = "\u2192 Fake Second"), onClick = {}) }
+            }
+        }
+        composeRule.onNodeWithText("\u2192 Fake Second", useUnmergedTree = true).assertWidthIsAtLeast(80.dp)
     }
 
     @Test

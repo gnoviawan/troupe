@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -189,15 +190,20 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
     val quiet = if (enabled) colors.mutedForeground else colors.disabledForeground
     ChipFrame(pillDescription(picker), enabled, onClick, modifier, height = 36.dp) {
         AgentGlyph(logo = picker.logo, size = 16.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
-        Text(
-            picker.label,
-            style = PillText,
-            color = if (enabled) colors.secondaryForeground else colors.disabledForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        val tail = pillTail(picker)
+        LabelThenTail(
+            label = {
+                Text(
+                    picker.label,
+                    style = PillText,
+                    color = if (enabled) colors.secondaryForeground else colors.disabledForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            tail = tail?.let { words -> { Text("\u00B7 $words", style = PillText, color = quiet, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) } },
             modifier = Modifier.weight(1f, fill = false),
         )
-        pillTail(picker)?.let { Text("\u00B7 $it", style = PillText, color = quiet, maxLines = 1) }
         val mode = picker.modeId
         if (pillShowsMode(mode)) {
             Icon(
@@ -208,6 +214,30 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
             )
         }
         PendingOrChevron(picker.pending, quiet)
+    }
+}
+
+/** Narrower than this, the tail is left out rather than shown as a lone ellipsis. */
+private val TailMin = 28.dp
+
+/**
+ * The pill's label, then its muted tail, 6dp apart. The label is measured first, so a narrow pill
+ * (Stop and Queue beside it while a turn runs) cuts the tail, never the armed `→ Agent`.
+ */
+@Composable
+private fun LabelThenTail(label: @Composable () -> Unit, tail: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
+    Layout(content = { label(); tail?.invoke() }, modifier = modifier) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0)
+        val labelPlaceable = measurables[0].measure(loose)
+        val gap = 6.dp.roundToPx()
+        val room = constraints.maxWidth - labelPlaceable.width - gap
+        val tailPlaceable = measurables.getOrNull(1)?.takeIf { room >= TailMin.roundToPx() }?.measure(loose.copy(maxWidth = room))
+        val width = labelPlaceable.width + (tailPlaceable?.let { gap + it.width } ?: 0)
+        val height = maxOf(labelPlaceable.height, tailPlaceable?.height ?: 0)
+        layout(width, height) {
+            labelPlaceable.placeRelative(0, (height - labelPlaceable.height) / 2)
+            tailPlaceable?.placeRelative(labelPlaceable.width + gap, (height - tailPlaceable.height) / 2)
+        }
     }
 }
 
