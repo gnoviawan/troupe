@@ -20,6 +20,15 @@ describe('gen-docs-table', () => {
       '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
+      '| `acquisition_answered` | Usage stats | Once, if you answer "How did you hear about Troupe?" in onboarding | `source` (`github`, `x`, `youtube`, `friend`, `search`, `newsletter` or `other`) |'
+    )
+    expect(rows).toContain(
+      '| `download_clicked` | Website visits | Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count | `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |'
+    )
+    expect(rows).toContain(
+      '| `landing_viewed` | Website visits | Each page you open on usetroupe.dev, except the docs | `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |'
+    )
+    expect(rows).toContain(
       '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
     )
     expect(rows).toContain(

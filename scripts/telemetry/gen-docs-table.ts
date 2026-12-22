@@ -14,7 +14,7 @@ const STRUCTURED_TYPES: Record<string, string> = {
   exception_list: 'error message and stack trace',
   debug_images: 'build ID, memory address and size of the crashed program'
 }
-const MAX_LISTED_CHOICES = 8
+const MAX_LISTED_CHOICES = 9
 
 function structuredText(type: PropertyType): string | undefined {
   return typeof type === 'string' ? STRUCTURED_TYPES[type] : undefined

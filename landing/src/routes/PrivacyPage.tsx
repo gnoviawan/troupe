@@ -25,9 +25,9 @@ export function PrivacyPage() {
           once, it also sends usage stats tied to a random install ID. Both are
           on by default. Error reports are sent only if you turn them on. The
           ping and usage stats never contain your code, prompts or file paths.
-          This website (usetroupe.dev) loads Google Tag Manager, may load
-          Cloudflare Web Analytics, and stores testimonial submissions. Details
-          below.
+          This website (usetroupe.dev) counts page views and download clicks
+          without cookies, loads Google Tag Manager, may load Cloudflare Web
+          Analytics, and stores testimonial submissions. Details below.
         </p>
         <p lang="id">
           <em>Ringkasan:</em> sejak pertama kali dijalankan, aplikasi Troupe
@@ -35,9 +35,10 @@ export function PrivacyPage() {
           kali, aplikasi juga mengirim statistik pemakaian yang terikat pada ID
           instalasi acak. Keduanya nyala secara default. Laporan error hanya
           dikirim jika Anda menyalakannya. Ping dan statistik pemakaian tidak
-          pernah berisi kode, prompt, atau path file Anda. Situs ini memakai
-          Google Tag Manager, mungkin memuat Cloudflare Web Analytics, dan
-          menyimpan testimoni yang dikirim lewat formulir. Lihat{' '}
+          pernah berisi kode, prompt, atau path file Anda. Situs ini menghitung
+          kunjungan halaman dan klik unduhan tanpa cookie, memakai Google Tag
+          Manager, mungkin memuat Cloudflare Web Analytics, dan menyimpan
+          testimoni yang dikirim lewat formulir. Lihat{' '}
           <a href="#apa-yang-kami-kumpulkan" className={inlineLinkClass}>
             Apa yang kami kumpulkan
           </a>
@@ -67,12 +68,14 @@ export function PrivacyPage() {
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
               which agent you picked, how long the app takes to start and a chat
-              takes to open, and the days you use it. For each day, how many turns and tokens each
-              agent and model used. These events carry a random install ID that
-              Troupe makes on your computer, and you can reset it. If the
-              computer is linked to Troupe Connect, one event ties the install
-              ID to a keyed hash of your Connect account. Troupe sends nothing
-              from this tier until it has shown you the notice.
+              takes to open, the days you use it, and where you heard about
+              Troupe if you answer that question during setup. For each day, how
+              many turns and tokens each agent and model used. These events
+              carry a random install ID that Troupe makes on your computer, and
+              you can reset it. If the computer is linked to Troupe Connect, one
+              event ties the install ID to a keyed hash of your Connect account.
+              Troupe sends nothing from this tier until it has shown you the
+              notice.
             </li>
             <li>
               <strong>Error reports</strong> (off until you turn them on).
@@ -202,10 +205,12 @@ export function PrivacyPage() {
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
               misalnya memulai chat dan agen yang Anda pilih, waktu yang
-              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, dan hari
-              Anda memakainya. Untuk setiap hari, jumlah giliran dan token
-              yang dipakai setiap agen dan model. Peristiwa ini membawa ID instalasi acak yang dibuat Troupe di komputer
-              Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
+              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, hari Anda
+              memakainya, dan dari mana Anda mengenal Troupe jika Anda menjawab
+              pertanyaan itu saat penyiapan. Untuk setiap hari, jumlah giliran
+              dan token yang dipakai setiap agen dan model. Peristiwa ini
+              membawa ID instalasi acak yang dibuat Troupe di komputer Anda, dan
+              Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
               peristiwa menghubungkan ID instalasi dengan hash berkunci dari
               akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat
               ini sebelum menampilkan pemberitahuan.
@@ -313,6 +318,21 @@ export function PrivacyPage() {
 
       <LegalSection title="Website: analytics and third-party requests">
         <LegalList>
+          <li>
+            <strong>Page views and download clicks</strong>: each page you
+            open, except the docs, sends <code>landing_viewed</code> to
+            t.usetroupe.dev. Each link to an app download that you click sends{' '}
+            <code>download_clicked</code>; links to the releases page do not.
+            The service forwards them to PostHog in the EU (PostHog Cloud EU). An
+            event holds the page name, the operating system and release channel
+            of the download you clicked, and the <code>utm_source</code> and{' '}
+            <code>utm_campaign</code> of the link you followed. The service adds
+            your country. It uses your IP address only for that and to limit
+            requests, and does not pass it on. The site sets no cookie and
+            writes nothing to browser storage for this. Each page load gets a
+            new random ID that is kept only in memory. Nothing is sent when your
+            browser has Global Privacy Control or Do Not Track turned on.
+          </li>
           <li>
             <strong>Google Tag Manager</strong> (container{' '}
             <code>GTM-M7G7GR3C</code>) is loaded on every page. What it

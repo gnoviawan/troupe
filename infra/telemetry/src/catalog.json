@@ -4,6 +4,9 @@
     "$exception_list": "exception_list",
     "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"]
   },
+  "acquisition_answered": {
+    "source": ["github", "x", "youtube", "friend", "search", "newsletter", "other"]
+  },
   "active_day": {},
   "agent_failed": {
     "agent": [
@@ -299,6 +302,23 @@
     "version": "semver"
   },
   "device_paired": {},
+  "download_clicked": {
+    "channel": ["stable", "nightly"],
+    "os": ["macos", "windows", "linux", "other"],
+    "page": [
+      "home",
+      "features",
+      "pricing",
+      "faq",
+      "compare",
+      "privacy",
+      "terms",
+      "testimonials",
+      "other"
+    ],
+    "utm_campaign": "slug",
+    "utm_source": "slug"
+  },
   "first_chat": {},
   "first_turn": {},
   "heartbeat": {
@@ -365,6 +385,21 @@
   },
   "install_owner_observed": {
     "owner_hash": "hex64"
+  },
+  "landing_viewed": {
+    "page": [
+      "home",
+      "features",
+      "pricing",
+      "faq",
+      "compare",
+      "privacy",
+      "terms",
+      "testimonials",
+      "other"
+    ],
+    "utm_campaign": "slug",
+    "utm_source": "slug"
   },
   "mcp_installed": {
     "source": ["registry", "custom"]

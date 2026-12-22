@@ -32,7 +32,7 @@ pub struct Queued {
 impl Queued {
     pub fn new(event: TelemetryEvent, install_id: InstallId, now: DateTime<Utc>) -> Self {
         let distinct_id = match event.tier() {
-            Tier::Anonymous => Uuid::new_v4().to_string(),
+            Tier::Anonymous | Tier::Website => Uuid::new_v4().to_string(),
             Tier::Usage | Tier::Errors => install_id.to_wire(),
         };
         Self {
@@ -46,7 +46,8 @@ impl Queued {
     /// False for an event recorded under an install ID that was reset since.
     /// The ping carries no install ID, so a reset never makes it stale.
     pub fn is_current(&self, install_id: InstallId) -> bool {
-        self.event.tier() == Tier::Anonymous || self.distinct_id == install_id.to_wire()
+        matches!(self.event.tier(), Tier::Anonymous | Tier::Website)
+            || self.distinct_id == install_id.to_wire()
     }
 
     pub fn to_wire(&self) -> Value {

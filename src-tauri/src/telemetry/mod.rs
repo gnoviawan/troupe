@@ -55,7 +55,9 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use agent_usage::{FinishedTurn, UsageLog};
-use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
+use catalog::{
+    AcquisitionSource, AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version,
+};
 use client::Occurrence;
 use heartbeat::{Tally, Tick};
 use once::Once;
@@ -145,6 +147,11 @@ pub struct ConsentChange {
     /// field refused after it is ignored. Absent: every answer applies.
     #[serde(default)]
     pub consent_count: Option<u64>,
+    /// The onboarding answer to "How did you hear about Troupe?". It is not
+    /// stored, only sent as `acquisition_answered`, once per host, if usage
+    /// stats are allowed after this change.
+    #[serde(default)]
+    pub heard_from: Option<AcquisitionSource>,
 }
 
 /// A client reports that the user left an onboarding step forward.
@@ -526,6 +533,10 @@ impl Telemetry {
             next.reset_install_id();
             next.date_errors_grant(now_ms);
         }
+        let heard_from = change
+            .heard_from
+            .filter(|_| !next.acquisition_answered && policy::allowed(Tier::Usage, &next, &env));
+        next.acquisition_answered |= heard_from.is_some();
         state::save(&self.dir, &next)?;
         self.state_dirty.store(false, Ordering::Relaxed);
         *state = next.clone();
@@ -549,6 +560,7 @@ impl Telemetry {
             install_id_reset = reset,
             consent_count = next.consent_count,
             stale_grant_ignored = stale_grant,
+            heard_from = heard_from.is_some(),
             "consent changed"
         );
         let mut pending = self.pending.lock();
@@ -582,6 +594,10 @@ impl Telemetry {
         drop(pending);
         if errors_off {
             crash::clear(&self.spool_dir());
+        }
+        if let Some(source) = heard_from {
+            self.record(TelemetryEvent::AcquisitionAnswered(source));
+            self.wake.notify_one();
         }
         self.prune_agent_usage(Utc::now());
         Ok(self.view())

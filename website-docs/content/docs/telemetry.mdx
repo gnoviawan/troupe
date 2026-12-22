@@ -27,6 +27,8 @@ From the first start, once a day, Troupe sends one `daily_ping` event. The ping 
 
 Usage stats are on by default. Troupe sends none until it has shown you a notice once: a step during setup, or a card on the first start after an update. You can turn usage stats off in that notice or at any time later.
 
+Setup also asks where you heard about Troupe. The question is optional. Your answer is sent once, as a usage event, and is not stored on your computer.
+
 Usage stats are not anonymous. Every usage event carries an install ID. The install ID is a random value that Troupe makes on your computer. It is not your device name or the ID that Connect and paired devices see. **Reset ID** makes a new one.
 
 If a computer is linked to Troupe Connect, its install ID can be tied to your Connect account. Troupe sends at most one `install_owner_observed` event for each link. Computers that you linked before Troupe had this event are included. The event pairs the install ID with an owner hash, a code that Connect makes from your GitHub user ID with a secret key. The computer never gets the key, and the hash contains no user name, user ID or email address.
@@ -74,6 +76,7 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
 | `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |
+| `acquisition_answered` | Usage stats | Once, if you answer "How did you hear about Troupe?" in onboarding | `source` (`github`, `x`, `youtube`, `friend`, `search`, `newsletter` or `other`) |
 | `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
 | `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
@@ -88,11 +91,13 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 | `crew_member_hired` | Usage stats | Each time you hire a Crew member | None |
 | `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
 | `device_paired` | Usage stats | Each time you pair a device | None |
+| `download_clicked` | Website visits | Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count | `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |
 | `first_chat` | Usage stats | Once, when you start your first chat | None |
 | `first_turn` | Usage stats | Once, when you send your first prompt | None |
 | `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |
 | `install_first_seen` | Usage stats | Once, the first time usage stats are on | `first_version` |
 | `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |
+| `landing_viewed` | Website visits | Each page you open on usetroupe.dev, except the docs | `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |
 | `mcp_installed` | Usage stats | Each time you install an MCP server from the catalog or from a chat | `source` (`registry` or `custom`) |
 | `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
@@ -175,4 +180,6 @@ To turn off all telemetry in the file, add this to `server-config.json`:
 
 ## The website
 
-This page is about the app. For what the usetroupe.dev website collects, see the [privacy page](https://usetroupe.dev/privacy/).
+The two `Website visits` events in the list come from the usetroupe.dev pages, not from the app. They count page views and download clicks by page, operating system, release channel and the `utm_source` and `utm_campaign` of the link you followed, and the service adds your country. The site stores no cookie and nothing in browser storage for them, and each page load gets a new random ID that is kept only in memory. Nothing is sent when your browser has Global Privacy Control or Do Not Track turned on. The app never sends these events.
+
+For everything else the usetroupe.dev website collects, see the [privacy page](https://usetroupe.dev/privacy/).

@@ -56,6 +56,8 @@ pub struct TelemetryState {
     pub consent_count: u64,
     #[serde(default)]
     pub refused_at: RefusedAt,
+    #[serde(default)]
+    pub acquisition_answered: bool,
 }
 
 /// The `consent_count` of the last refusal of each field. 0 is never.
@@ -114,6 +116,7 @@ impl TelemetryState {
             reached: None,
             consent_count: 0,
             refused_at: RefusedAt::default(),
+            acquisition_answered: false,
         }
     }
 
@@ -306,6 +309,7 @@ fn recover(text: &str) -> TelemetryState {
         reached: field(text, "reached"),
         consent_count: field(text, "consent_count").unwrap_or(0),
         refused_at: field(text, "refused_at").unwrap_or_default(),
+        acquisition_answered: field(text, "acquisition_answered").unwrap_or(false),
     }
 }
 
