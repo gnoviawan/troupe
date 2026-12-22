@@ -1,0 +1,83 @@
+# C6: start a chat (chat v2 flow A). Pass: New chat shows the computer and branch strip
+# (start-strip.png) and, on a project with no chats, the hero (start-hero.png); `@guide` finds the
+# file (start-mention.png); the Add sheet lists the pushed JPEG under Recent photos
+# (start-add-sheet.png) and a tap attaches it inside the composer card (start-attached.png); in a
+# running chat a `/` typed mid-sentence opens the menu (start-slash.png) and the picked command is
+# sent where it was typed (start-sent.png). Video C6-review.mp4 covers the whole flow.
+appId: ${APP_ID}
+---
+- addMedia:
+    - "../media/c6-photo.jpg"
+- runFlow: common/workspace.yaml
+- startRecording: C6-review
+- tapOn: "Agent .*, change agent"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Branch main"
+    timeout: 15000
+- takeScreenshot: start-strip
+- tapOn: "Project alpha-app.*"
+- tapOn: "beta-service"
+- extendedWaitUntil:
+    visible: "What should we build?"
+    timeout: 10000
+- assertVisible: "(?s)Runs on .* in beta-service\\."
+- takeScreenshot: start-hero
+- tapOn: "Project beta-service.*"
+- tapOn: "alpha-app"
+- extendedWaitUntil:
+    visible: "Branch main"
+    timeout: 10000
+- tapOn: "Agent prompt"
+- inputText: "Fix @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: start-mention
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "Recent photo 1"
+    timeout: 15000
+- assertVisible: "Mention a repo file"
+- takeScreenshot: start-add-sheet
+- tapOn: "Recent photo 1"
+- extendedWaitUntil:
+    visible: "Recent photo 1, attached"
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    notVisible: "Recent photo 1, attached"
+    timeout: 10000
+- assertVisible: "Photo .*"
+- takeScreenshot: start-attached
+- back
+- runFlow: common/open-seeded-chat.yaml
+# The fake agent lists review, compact and init with one available_commands_update.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[COMMANDS] list them"
+- extendedWaitUntil:
+    visible: "(?s).*Commands listed\\..*"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "Please /rev"
+- extendedWaitUntil:
+    visible: "/review, Review the changes so far"
+    timeout: 10000
+- takeScreenshot: start-slash
+- tapOn: "/review, Review the changes so far"
+# [REPLY:20] makes the fake agent answer at once and echo the prompt text it got.
+- inputText: "[REPLY:20]"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Please /review.*"
+    timeout: 30000
+- takeScreenshot: start-sent
+- stopRecording

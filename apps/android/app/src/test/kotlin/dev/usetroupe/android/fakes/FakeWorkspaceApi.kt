@@ -131,7 +131,11 @@ class FakeWorkspaceApi(
     /** The skills `/skills` lists; every query reads the same list. */
     var skillList: List<AgentSkill> = emptyList()
 
-    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> = WorkspaceResult.Ok(skillList)
+    /** Set: `/skills` fails with this message. */
+    var skillsFailure: String? = null
+
+    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> =
+        skillsFailure?.let { WorkspaceResult.Failed("http", it) } ?: WorkspaceResult.Ok(skillList)
 
     override suspend fun searchText(root: String, query: String) = WorkspaceResult.Ok(
         TextResults(
