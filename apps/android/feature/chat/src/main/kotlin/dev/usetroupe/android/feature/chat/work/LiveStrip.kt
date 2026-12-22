@@ -17,7 +17,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,7 +51,11 @@ private val SegmentShape = RoundedCornerShape(9.dp)
 @Composable
 fun LiveStripBar(strip: LiveStrip, onTap: (StripTap) -> Unit, onParent: () -> Unit, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
-    val status = strip.statusText
+    val full = strip.statusText
+    val short = strip.shortStatusText
+    // The word never ends in "…": when it overflows beside the segments, the short word stands in.
+    var tight by remember(full, short) { mutableStateOf(false) }
+    val status = if (tight && short != null) short else full
     Row(
         modifier
             .fillMaxWidth()
@@ -87,6 +94,7 @@ fun LiveStripBar(strip: LiveStrip, onTap: (StripTap) -> Unit, onParent: () -> Un
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (it.hasVisualOverflow && short != null && !tight) tight = true },
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 (strip.status as? StripStatus.Working)?.sinceMs?.let { StripTime(it) }

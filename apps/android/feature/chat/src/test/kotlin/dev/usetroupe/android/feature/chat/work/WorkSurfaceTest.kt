@@ -87,6 +87,10 @@ class WorkSurfaceTest {
         val subagents = liveStrip(StripStatus.Idle, ChangesUiState(), listOf(subagent("s", SubagentStatus.Running)), emptyList())
         assertEquals(STRIP_WORD_SUBAGENTS, subagents.statusText)
         listOf(STRIP_WORD_BACKGROUND, STRIP_WORD_SUBAGENTS).forEach { assertTrue("$it fits the strip", it.length <= 18) }
+        assertEquals("the short word when it does not fit beside three segments", STRIP_WORD_WAITING, subagents.shortStatusText)
+        assertNull("In background is short already", background.shortStatusText)
+        assertEquals(STRIP_WORD_WAITING, LiveStrip(StripStatus.Working("2 subagents working", short = STRIP_WORD_WAITING)).shortStatusText)
+        assertNull(LiveStrip(StripStatus.Working("Running tests")).shortStatusText)
     }
 
     @Test

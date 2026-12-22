@@ -30,6 +30,7 @@ import dev.usetroupe.android.feature.chat.work.ParentTurn
 import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.PlanPriority
 import dev.usetroupe.android.feature.chat.work.PlanStatus
+import dev.usetroupe.android.feature.chat.work.STRIP_WORD_WAITING
 import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentActivity
 import dev.usetroupe.android.feature.chat.work.SubagentEndReason
@@ -715,7 +716,7 @@ object WorkMapping {
             val running = tools.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
             if (running != null) return StripStatus.Working(stripWord(running), running.timestamp)
             val subagents = tools.count { it.isSubagentCall && it.subagent?.activity == SubagentActivity.Running }
-            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), activity?.startedAt)
+            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), activity?.startedAt, short = STRIP_WORD_WAITING)
             val thinking = activity?.items?.lastOrNull() is TimelineItem.ThoughtGroup
             return StripStatus.Working(if (thinking) "Thinking" else WORKING, activity?.startedAt)
         }

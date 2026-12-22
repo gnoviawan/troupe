@@ -44,4 +44,4 @@ settings-menus 3 125
 host-select 3 28
 
 # shard 5 (C3)
-work-sheet 5 200
+work-sheet 5 330

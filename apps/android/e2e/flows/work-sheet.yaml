@@ -9,9 +9,11 @@
 # Two turns from the fake agent (tests/e2e/fake-longrun-agent.ts):
 # - `[BG_SHELL:240]` leaves a command running in the background (Claude `run_in_background`:
 #   a terminal and no `terminal_exit`), which the host lists in `background_commands`;
-# - `[DOCK] [WRITE] [SUBAGENTS:40]` sends a five-step plan and three edits with diffs, writes the
+# - `[DOCK] [WRITE] [SUBAGENTS:90]` sends a five-step plan and three edits with diffs, writes the
 #   three files into alpha-app (a git repository, so `/git/status` lists them), and runs two
-#   legacy background `Agent` dispatches for 40 s.
+#   legacy background `Agent` dispatches for 90 s. The plan docks only while the turn runs, and
+#   the queue and plan steps take about 45 s, so the turn must outlast them: when it ends the
+#   dock goes and the rows under a pending tap move.
 # The background turn goes first: a new turn hides the earlier turn's settled subagents.
 appId: ${APP_ID}
 ---
@@ -26,7 +28,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[DOCK] [WRITE] [SUBAGENTS:40] C3 work sheet"
+      PROMPT: "[DOCK] [WRITE] [SUBAGENTS:90] C3 work sheet"
 - extendedWaitUntil:
     visible: "(?s).*I will run two reviewers in the background.*"
     timeout: 60000
@@ -71,7 +73,7 @@ appId: ${APP_ID}
 # After the turn: no word and no plan any more, the segments stay.
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
-    timeout: 90000
+    timeout: 150000
 - extendedWaitUntil:
     visible: "Subagents, 2"
     timeout: 15000

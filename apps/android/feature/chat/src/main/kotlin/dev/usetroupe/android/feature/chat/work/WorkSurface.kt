@@ -15,8 +15,11 @@ enum class WorkTab(val title: String) { Changes("Changes"), Subagents("Subagents
 sealed interface StripStatus {
     data object Idle : StripStatus
 
-    /** A muted spinner and a short word ("Running tests"), running since [sinceMs]. */
-    data class Working(val text: String, val sinceMs: Long? = null) : StripStatus
+    /**
+     * A muted spinner and a short word ("Running tests"), running since [sinceMs]. [short] stands in
+     * when [text] does not fit beside the segments, so the word never ends in "…".
+     */
+    data class Working(val text: String, val sinceMs: Long? = null, val short: String? = null) : StripStatus
 
     /** A destructive dot and the step that failed ("bun run lint failed"). */
     data class Failed(val text: String) : StripStatus
@@ -59,6 +62,14 @@ data class LiveStrip(
             }
         }
 
+    /** The word to show when [statusText] does not fit: the segments already say what works. */
+    val shortStatusText: String?
+        get() = when (status) {
+            is StripStatus.Working -> status.short
+            is StripStatus.Failed -> null
+            StripStatus.Idle -> if (subagents?.running == true) STRIP_WORD_WAITING else null
+        }
+
     /** One TalkBack sentence for the whole strip. */
     val label: String
         get() = listOfNotNull(
@@ -72,6 +83,9 @@ data class LiveStrip(
 /** The idle strip's words: short, so the strip never cuts them ("1 command …"). */
 const val STRIP_WORD_SUBAGENTS = "Subagents working"
 const val STRIP_WORD_BACKGROUND = "In background"
+
+/** The short word while only subagents work: their segment spins beside it. */
+const val STRIP_WORD_WAITING = "Waiting"
 
 fun planProgress(entries: List<PlanItem>): PlanProgress? {
     if (entries.isEmpty()) return null
