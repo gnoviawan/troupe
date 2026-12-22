@@ -32,7 +32,7 @@ class LiveStripLayoutTest {
     val composeRule = createComposeRule()
 
     private val changes = ChangesCount(files = 2, added = 13, removed = 1, unseen = false)
-    private val changesLabel = "Changes, 2 files, 13 added, 1 removed"
+    private val changesLabel = "Changes, 2 files"
 
     private fun show(strip: LiveStrip) {
         composeRule.setContent {

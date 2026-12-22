@@ -71,6 +71,9 @@
  *   tool calls (src/auth.ts +10, src/session.ts +4, src/token.ts +3 -2:
  *   +17 -2 in total): the content of the chat dock's plan bar and the
  *   status pill's changed files.
+ * - `[WRITE]` with `[DOCK]` also writes each edit's new text under the
+ *   session's cwd, as a real agent would, so git lists the files (the Android
+ *   Changes list reads `/git/status`). Without it nothing touches the disk.
  * - `[ASK:permission]`, `[ASK:permission-none]` (a request with no
  *   options), `[ASK:question]` or `[ASK:elicitation]` sends the matching
  *   agent-to-client request. When the client answers, the agent streams one
@@ -146,7 +149,8 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, unlinkSync } from 'node:fs'
+import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -562,7 +566,7 @@ function onAskAnswered(
 }
 
 /** `[DOCK]`: the plan and changed-files content of the mobile chat dock. */
-function pushDock(sessionId: string): void {
+function pushDock(sessionId: string, write = false): void {
   notify('session/update', {
     sessionId,
     update: {
@@ -587,7 +591,13 @@ function pushDock(sessionId: string): void {
       newText: 'keep\nnew1\nnew2\nnew3\nend'
     }
   ]
+  const cwd = cwdBySession.get(sessionId)
   edits.forEach((edit, i) => {
+    if (write && cwd) {
+      const file = join(cwd, edit.path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `${edit.newText}\n`)
+    }
     notify('session/update', {
       sessionId,
       update: {
@@ -909,6 +919,14 @@ interface StdioMcpConfig {
  * and friends. `[SPAWN:]` spawns it verbatim (command, args, env).
  */
 const troupeMcpBySession = new Map<string, StdioMcpConfig>()
+
+/** Each session's cwd from `session/new` / `session/load`, where `[WRITE]` writes. */
+const cwdBySession = new Map<string, string>()
+
+function rememberCwd(sid: string, p: Record<string, JsonValue>): void {
+  const cwd = typeof p.cwd === 'string' ? p.cwd : ''
+  if (isAbsolute(cwd)) cwdBySession.set(sid, cwd)
+}
 
 /** The `troupe` stdio entry of a `mcpServers` param list, else null. */
 function troupeMcpConfig(params: Record<string, JsonValue>): StdioMcpConfig | null {
@@ -1383,6 +1401,7 @@ function handle(msg: JsonRpcMessage): void {
       const sid = `sess-${randomUUID().slice(0, 8)}`
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      rememberCwd(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
         respond(id, {
@@ -1423,6 +1442,7 @@ function handle(msg: JsonRpcMessage): void {
       const sid = String(p.sessionId ?? `sess-${randomUUID().slice(0, 8)}`)
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
+      rememberCwd(sid, p)
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }
@@ -1461,7 +1481,7 @@ function handle(msg: JsonRpcMessage): void {
       }
       const subagentSec = subagentSeconds(p.prompt)
       if (subagentSec !== null && id !== undefined) {
-        if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId)
+        if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
         runSubagentTurn(id, sessionId, subagentSec, backgroundTailSeconds(p.prompt))
         return
       }
@@ -1518,7 +1538,7 @@ function handle(msg: JsonRpcMessage): void {
         // observes a dead child with an in-flight turn, same as a real crash.
         setTimeout(() => process.exit(1), Math.max(0, crashAfterSec * 1000))
       }
-      if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId)
+      if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
       const asked = askKind(p.prompt)
       if (asked) {
         const askDelaySec = askDelaySeconds(p.prompt)

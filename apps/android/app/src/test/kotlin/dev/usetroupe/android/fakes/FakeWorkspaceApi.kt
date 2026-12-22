@@ -185,6 +185,14 @@ class FakeWorkspaceApi(
         return WorkspaceResult.Ok(Unit)
     }
 
+    val discarded = mutableListOf<Pair<String, String>>()
+
+    override suspend fun discard(cwd: String, path: String): WorkspaceResult<Unit> {
+        refuseWrite()?.let { return it }
+        discarded += cwd to path
+        return WorkspaceResult.Ok(Unit)
+    }
+
     override suspend fun unstage(cwd: String, path: String): WorkspaceResult<Unit> {
         refuseWrite()?.let { return it }
         index.remove(path)

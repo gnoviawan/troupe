@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
@@ -40,7 +41,6 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.answers
-import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -53,8 +53,9 @@ import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
-import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.TransportState
+import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -112,6 +113,9 @@ sealed interface ChatNav {
 
     /** The chat on screen switched agents and continues as [chatId]: that chat takes its place. */
     data class Continue(val chatId: String) : ChatNav
+
+    /** "Open in Git" on the Work sheet's Changes tab: the Files tab and its git changes. */
+    data object OpenGit : ChatNav
 }
 
 /**
@@ -157,6 +161,8 @@ private data class WorkLocal(
     val seen: Map<String, Map<String, String>> = emptyMap(),
     /** Dispatch tool call ids whose stop was sent and not yet confirmed. */
     val stopping: Set<String> = emptySet(),
+    /** "Discard all" in flight, or how the last one failed. */
+    val discard: DiscardState = DiscardState(),
 )
 
 /** Everything one chat's screen is built from, per update. */
@@ -298,8 +304,21 @@ class ChatViewModel(
             }
         }
 
+    /** The open chat's uncommitted files, for the Changes list (a quick chat has none). */
+    private val git = ChatGitSource(
+        viewModelScope,
+        projected.map { p ->
+            val chat = p.inputs.chat
+            GitTarget(
+                api = p.inputs.workspace?.files,
+                cwd = chat?.cwd?.takeIf { !chat.quick },
+                refreshKey = WorkMapping.gitRefreshKey(p.inputs.model, p.projection?.calls.orEmpty()),
+            )
+        },
+    )
+
     /** The live strip and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
-    val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks) { p, link, w, now ->
+    val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks, git.changes) { p, link, w, now, gitChanges ->
         val i = p.inputs
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
         val liveAgent = id?.let { i.workspace?.agentFor(it) }
@@ -315,6 +334,8 @@ class ChatViewModel(
             background = WorkMapping.backgroundCommandsFor(liveAgent, id?.let { i.workspace?.backgroundCommands(it) }, i.model?.backgroundCommands),
             agentName = agentEntry(i)?.name,
             projection = p.projection,
+            git = gitChanges,
+            discard = w.discard,
         ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
@@ -514,8 +535,11 @@ class ChatViewModel(
                 val id = chatId.value?.let(::SessionId) ?: return
                 sendText(ws, id, event.text)
             }
-            // The subagent screen pops itself; this client has no editor (`canOpenFiles` is false).
-            WorkEvent.OpenParent, is WorkEvent.OpenFile -> Unit
+            WorkEvent.OpenGit -> _nav.tryEmit(ChatNav.OpenGit)
+            WorkEvent.DiscardAll -> if (subagentId == null) discardAll()
+            // The subagent screen pops itself; this client has no editor (`canOpenFiles` is false);
+            // the screen opens its own Work sheet.
+            WorkEvent.OpenParent, is WorkEvent.OpenFile, is WorkEvent.OpenWork -> Unit
         }
     }
 
@@ -550,6 +574,33 @@ class ChatViewModel(
                 local.update { it.copy(localError = result.message ?: STOP_FAILED, localErrorTitle = STOP_FAILED) }
             }
             workLocal.update { it.copy(stopping = it.stopping - toolCallId) }
+        }
+    }
+
+    /**
+     * "Discard all" (`ChangesPanel.tsx` `discardAll`, `git-status-store.ts` `discardFiles`): revert
+     * each listed file in the repository root, one `POST /git/discard` at a time, then read git
+     * again. Refused while the turn runs. The first failure stops the run and shows its message.
+     */
+    private fun discardAll() {
+        val api = sessions.workspace.value?.files ?: return
+        val root = (git.changes.value as? GitChanges.Ready)?.root ?: return
+        val changes = work.value.changes
+        if (!changes.canDiscard || changes.turnActive || workLocal.value.discard.running) return
+        val paths = changes.files.mapNotNull { FilesMapping.gitPath(root, it.path) }
+        if (paths.isEmpty()) return
+        workLocal.update { it.copy(discard = DiscardState(running = true)) }
+        viewModelScope.launch {
+            var error: String? = null
+            for (path in paths) {
+                val result = api.discard(root, path)
+                if (result is WorkspaceResult.Failed) {
+                    error = result.message.ifBlank { DISCARD_FAILED }
+                    break
+                }
+            }
+            git.refresh()
+            workLocal.update { it.copy(discard = DiscardState(error = error)) }
         }
     }
 
@@ -900,6 +951,7 @@ class ChatViewModel(
         const val SEND_FAILED = "The message was not sent."
         const val QUESTION_FAILED = "The answer was not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
+        const val DISCARD_FAILED = "Couldn't discard the changes"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
         const val PARENT_AGENT = "the parent agent"
         const val ARMED_HINT = "next message"

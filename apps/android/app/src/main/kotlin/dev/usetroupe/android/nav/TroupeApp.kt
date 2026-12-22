@@ -235,6 +235,7 @@ fun TroupeApp(
                     is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
                     is ChatNav.OpenDiff ->
                         tabs = tabs.edit(Tab.Chats) { BackStack.openDiff(it, Route.Diff(nav.chatId, nav.path, nav.subagentId)) }
+                    ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
                     // The switched chat's new session replaces it on screen, so Back skips the old one.
                     is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.openChat(it, nav.chatId) }
                 }
@@ -639,12 +640,7 @@ private fun ChatPane(chat: ChatViewModel) {
                     onEvent = chat::onTranscript,
                     modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = {
-                        Column(Modifier.fillMaxWidth()) {
-                            strip()
-                            ChatComposer(composer, chat::onComposer)
-                        }
-                    },
+                    composer = { ChatComposer(composer, chat::onComposer, dock = strip) },
                 )
             }
         }
@@ -684,7 +680,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                         agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                         composer = {
                             Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                                strip()
+                                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) { strip() }
                                 if (s.running) {
                                     SubagentReadOnlyBar(s.agentName, canStop = s.canStop, stopping = s.stopping, onStop = { confirmStop = true })
                                 }
