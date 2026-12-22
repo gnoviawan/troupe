@@ -22,7 +22,7 @@ appId: ${APP_ID}
     timeout: 30000
 - assertVisible: "Run this command?"
 - assertVisible: "Reject"
-- assertVisible: "Waiting for you"
+- assertVisible: "Needs you"
 - takeScreenshot: approval
 - tapOn: "Allow once"
 - extendedWaitUntil:

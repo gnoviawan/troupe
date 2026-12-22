@@ -24,7 +24,7 @@ import dev.usetroupe.android.feature.chat.composer.decisionLayout
 import dev.usetroupe.android.feature.hosts.ChangesRefusal
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
-import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -87,7 +87,7 @@ class DecisionsComposerViewModelTest {
         assertEquals("allow-once", layout.primary?.optionId)
         assertEquals("reject-once", layout.reject.optionId)
         assertEquals(listOf("allow-always"), layout.quiet.map { it.optionId })
-        assertEquals(ChatStatusWord.WaitingForYou, vm.status.value)
+        assertEquals(ChatHeaderStatus.NeedsYou, vm.status.value)
 
         vm.onComposer(ComposerEvent.RespondPermission("req-1", layout.primary!!.optionId))
         runCurrent()
@@ -182,7 +182,7 @@ class DecisionsComposerViewModelTest {
         ws.transcript("c1", ws.transcriptOf("c1").value.copy(pendingQuestions = listOf(question)))
         val vm = open(ws)
         assertEquals("q-1", vm.composer.value.question?.requestId)
-        assertEquals(ChatStatusWord.WaitingForYou, vm.status.value)
+        assertEquals(ChatHeaderStatus.NeedsYou, vm.status.value)
 
         vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("unit")))
         runCurrent()

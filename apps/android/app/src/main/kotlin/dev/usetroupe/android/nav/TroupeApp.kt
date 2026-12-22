@@ -577,15 +577,16 @@ private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEv
 internal fun initials(login: String?): String? =
     login?.filter { it.isLetterOrDigit() }?.take(2)?.uppercase(Locale.ROOT)?.ifEmpty { null }
 
-/** A chat full screen: its top bar (back, title, `agent · project`, ⋮) over the chat. */
+/** A chat full screen: its top bar (back, title, `logo · project · branch · status`, ⋮) over the chat. */
 @Composable
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val status by vms.chat.status.collectAsStateWithLifecycle()
+    val branch by vms.chat.branch.collectAsStateWithLifecycle()
     // The transcript's actions sheet draws over the top bar too.
     TranscriptOverlayBox {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status)
+            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status, branch = branch)
             LinkStrip(vms)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ChatPane(vms.chat)
