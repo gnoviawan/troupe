@@ -3,7 +3,7 @@
 //! scrim. `ConfirmDialog` has `default` and `danger` variants, never `destructive`; a danger
 //! confirm opens on Cancel so a stray Return destroys nothing.
 
-use rune::{El, col, icon, row, text};
+use rune::{El, Shadow, col, icon, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
@@ -179,6 +179,7 @@ pub struct ConfirmDialog {
     confirm: Option<Close>,
     secondary: Option<(String, Close)>,
     extra: Option<El>,
+    phone: bool,
     max_h: Option<f32>,
 }
 
@@ -197,6 +198,7 @@ impl ConfirmDialog {
             confirm: None,
             secondary: None,
             extra: None,
+            phone: false,
             max_h: None,
         }
     }
@@ -209,6 +211,13 @@ impl ConfirmDialog {
     /// A row under the message (`ConfirmDialog`'s children), such as a "Don't ask again" box.
     pub fn extra(mut self, el: El) -> Self {
         self.extra = Some(el);
+        self
+    }
+    /// The phone shell's alert (`alert-dialog` on the mobile shell, Wonder "P6 Phone Stop
+    /// Confirm"): a 16-radius card 32 points in from the sides, the title over the message, and
+    /// Cancel and the confirm side by side as 44-point buttons.
+    pub fn phone(mut self, on: bool) -> Self {
+        self.phone = on;
         self
     }
     /// As [`Dialog::max_height`].
@@ -247,7 +256,11 @@ impl ConfirmDialog {
         self
     }
 
-    pub fn build(self, t: &Tokens, layer: &mut Vec<El>) {
+    pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) {
+        if self.phone && self.open {
+            let (Some(cancel), Some(confirm)) = (self.cancel.take(), self.confirm.take()) else { return };
+            return self.build_phone(t, cancel, confirm, layer);
+        }
         let (Some(cancel), Some(confirm), true) = (self.cancel, self.confirm, self.open) else { return };
         let c = &t.colors;
         let danger = self.variant == ConfirmVariant::Danger;
@@ -327,5 +340,48 @@ impl ConfirmDialog {
         let card = cancel.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
         layer.push(centred_layer(format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
+    }
+
+    /// [`ConfirmDialog::phone`]'s card.
+    fn build_phone(self, t: &Tokens, cancel: Close, confirm: Close, layer: &mut Vec<El>) {
+        let c = &t.colors;
+        let danger = self.variant == ConfirmVariant::Danger;
+        let disabled = self.loading;
+        let button = |label: String, key: &'static str, fill: rune::Color, ink: rune::Color, ring: bool| {
+            let b = row().key(key).role("button").label(label.clone()).grow(1.0).h(44.0).center().radius(10.0).fill(fill).focusable(!disabled).child(text(label).font(sans(15.0, 500.0, 22.5)).color(ink).single_line());
+            if ring { shadows(b, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }]) } else { b }
+        };
+        let mut cancel_button = button(self.cancel_label, "cancel", c.muted, c.foreground, true);
+        let label = if self.loading { "Loading...".to_owned() } else { self.confirm_label };
+        let (fill, ink) = if danger { (c.destructive, c.primary_foreground) } else { (c.primary_fill, c.primary_foreground) };
+        let mut confirm_button = button(label, "confirm", fill, ink, false);
+        if !disabled {
+            cancel_button = cancel.press(cancel_button).autofocus();
+            confirm_button = confirm.press(confirm_button);
+        } else {
+            cancel_button = cancel_button.opacity(0.5);
+            confirm_button = confirm_button.opacity(0.5);
+        }
+        let words = col()
+            .gap(6.0)
+            .child(text(self.title.clone()).key("title").font(sans(17.0, 500.0, 25.5)).color(c.foreground).wrap())
+            .child(text(self.message.clone()).key("message").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).wrap())
+            .children(self.extra.map(|extra| extra.mt(8.0)));
+        let card = col()
+            .key(format!("{}-dialog", self.key))
+            .role("alertdialog")
+            .label(self.title)
+            .description(self.message)
+            .w_full()
+            .padding(20.0)
+            .gap(16.0)
+            .radius(16.0)
+            .fill(c.popover)
+            .child(words)
+            .child(row().key("footer").w_full().gap(8.0).child(cancel_button).child(confirm_button));
+        let card = shadows(card, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }, Shadow { y: 12.0, blur: 32.0, color: rune::Color::BLACK.alpha(0.6), ..Shadow::default() }]);
+        let card = cancel.surface(animate(card, OverlayMotion::Dialog, t));
+        layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
+        layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().px(32.0).center().child(card));
     }
 }

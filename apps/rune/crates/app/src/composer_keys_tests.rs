@@ -266,7 +266,7 @@ fn undoing_a_selection_pill_does_not_revive_the_browse() {
     with_history(&mut rt);
     assert!(recall(&mut rt, Key::Up));
     rt.update_if(|s, tx| {
-        s.session.chat.selection.held = Some(crate::chat_changes::Held {
+        s.session.chat.selection.held = Some(crate::chat_selection::Held {
             session: "chat-1".into(),
             context: ui::composer::Context { text: "selected line".into(), language: None },
             source: None,

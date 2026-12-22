@@ -56,7 +56,7 @@ fn switching_to_another_chat_closes_the_table() {
     });
     settle(&mut rt);
     assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "chat-2 shows now");
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     settle(&mut rt);
     let_go(&rt);
     assert!(!present(&rt, "table-zoom-exit"), "chat-1's table no longer covers chat-2");
@@ -68,11 +68,11 @@ fn a_thread_window_keeps_its_own_chats_table() {
     let mut rt = zoomed();
     rt.state.route = crate::Route::ThreadWindow(CHAT.into());
     rt.state.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-2".into(), None));
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the thread window still shows its chat");
     assert_eq!(rt.state.session.chat.zoomed_session.as_deref(), Some(CHAT));
     rt.state.route = crate::Route::Snapshots;
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(!rt.state.overlays.is_open(TABLE_ZOOM), "no chat is shown under Snapshots");
     assert!(rt.state.session.chat.zoomed_table.is_none());
 }
@@ -108,7 +108,7 @@ fn closing_the_zoomed_table_lets_its_download_menu_go() {
 #[test]
 fn the_table_stays_while_its_chat_shows() {
     let mut rt = zoomed();
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     settle(&mut rt);
     assert!(rt.state.overlays.is_open(TABLE_ZOOM));
     assert_eq!(rt.state.session.chat.zoomed_session.as_deref(), Some(CHAT));
@@ -125,7 +125,7 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
         true
     });
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the quick chat is the main view");
     assert_eq!(rt.state.session.chat.zoomed_session.as_deref(), Some("chat-q"));
     // Leaving the quick chat for the workspace, where chat-1 shows, closes it.
@@ -134,7 +134,7 @@ fn a_quick_chats_table_stays_while_the_quick_chat_shows() {
         true
     });
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     let_go(&rt);
 }
 
@@ -157,7 +157,7 @@ fn a_table_opened_full_window_from_a_pane_that_is_not_the_active_one_stays_open(
     });
     assert_eq!(rt.state.session.workspace.tree().active_pane_id, chat_pane, "opening the table focuses the pane it was drawn in");
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     assert!(rt.state.overlays.is_open(TABLE_ZOOM), "the full-window table outlives the next tick");
     assert_eq!(rt.state.session.chat.zoomed_session.as_deref(), Some(CHAT));
 }
@@ -173,10 +173,10 @@ fn a_chat_switch_closes_the_download_menu_and_marks_the_frame() {
         true
     });
     assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "chat-2 shows now");
-    let (changed, _) = rt.state.chat_changes_tick();
+    let (changed, _) = rt.state.selection_tick();
     assert!(changed, "closing the menu marks the poll so the frame drops it");
     assert!(rt.state.session.chat.table_download.is_none(), "chat-2 does not keep chat-1's Download menu");
-    let (again, _) = rt.state.chat_changes_tick();
+    let (again, _) = rt.state.selection_tick();
     assert!(!again, "a second tick changes nothing");
 }
 
@@ -242,7 +242,7 @@ fn a_table_download_menu_opened_in_a_pane_that_is_not_the_active_one_stays_open(
         true
     });
     settle(&mut rt);
-    rt.state.chat_changes_tick();
+    rt.state.selection_tick();
     settle(&mut rt);
     assert!(rt.state.session.chat.table_download.is_some(), "the menu outlives the next tick");
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its chat's pane is the active one");

@@ -1,4 +1,5 @@
 import {
+  DETAIL_SUBAGENTS,
   FORM_MESSAGE,
   HOLD_REPLY,
   MATRIX_PROMPTS,
@@ -61,6 +62,15 @@ const ask = (prompt: string, settleMs = 4000): Action[] => [
   wait(settleMs)
 ]
 const chatMenu = click(css('button[aria-label^="More actions for How does"]'))
+
+/**
+ * Open `title`'s detail from the agents tray, after `matrix subagent-detail` announced one
+ * running, one done and one failed subagent (the tray's rows: "1 working · 1 done · 1 failed").
+ */
+const OPEN_DETAIL = (title: string) => [
+  step('b-collapsed', ask(MATRIX_PROMPTS.subagentDetail, 5000), see('1 working')),
+  step('c-detail', [click(txt('1 working')), wait(600), click(txt(title)), wait(900)], see(title))
+]
 
 const THREAD_WINDOW = {
   id: 'chat.thread-window',
@@ -233,17 +243,14 @@ export const CHAT: Surface[] = [
     source: { journey: 'starter' },
     steps: [
       DASHBOARD,
+      step('b-running', ask(MATRIX_PROMPTS.subagent, 5000), see('2 working')),
+      // The agents tray is collapsed until opened: open it to read the rows.
       step(
-        'b-running',
-        [
-          click(css('[contenteditable="true"], textarea')),
-          type('matrix subagent'),
-          press('Enter'),
-          wait(5000)
-        ],
+        'c-expanded',
+        [click(txt('2 working')), wait(600)],
         see('Explore the router', 'Write the router tests')
       ),
-      step('c-still-running', [wait(15000)], see('Explore the router', 'Write the router tests'))
+      step('d-still-running', [wait(15000)], see('Explore the router', 'Write the router tests'))
     ]
   },
   {
@@ -285,21 +292,29 @@ export const CHAT: Surface[] = [
     ]
   },
   {
-    id: 'chat.status-chip',
+    // The agents tray above the composer (#2975), driven by the scripted agent's two running
+    // sub-agents (`matrix subagent`): the 32px strip collapsed, its rows expanded (Stop only on
+    // the one the agent can stop), then settled once that Stop ends both (dimmed avatars, no
+    // spinner). The "Subagents + Background" frame needs a background command, which the
+    // scripted agent never leaves running; `use-agents-tray.test.tsx` and the Rune tray tests
+    // cover it until the agent can.
+    id: 'chat.agents-tray',
     area: 'chat',
-    title: 'Status rail segment panel',
-    source: { overlay: ['components/chat/StatusChip.tsx', 'components/chat/StatusChip.tsx'] },
+    title: 'Agents tray: collapsed, expanded, settled',
+    source: { overlay: ['components/chat/AgentsTray.tsx'] },
+    roi: '[data-agents-tray]',
     steps: [
       DASHBOARD,
+      step('b-collapsed', ask(MATRIX_PROMPTS.subagent, 5000), see('2 working')),
       step(
-        'b-running',
-        ask(MATRIX_PROMPTS.subagent, 5000),
-        see('Explore the router', 'Write the router tests')
+        'c-expanded',
+        [click(txt('2 working')), wait(600)],
+        see('Explore the router', 'Write the router tests', 'Click a row to open it')
       ),
       step(
-        'c-segment',
-        [click(css('[role="group"][aria-label="Session status"] button'))],
-        see('Explore the router')
+        'd-settled',
+        [click(label('Stop Explore the router', 'button')), wait(2500)],
+        see('1 done · 1 stopped')
       )
     ]
   },
@@ -326,7 +341,52 @@ export const CHAT: Surface[] = [
         ask(MATRIX_PROMPTS.subagent, 5000),
         see('Explore the router', 'Write the router tests')
       ),
-      step('c-panel', [click(txt('Explore the router'))], see('Subagent of this chat'))
+      step('c-panel', [click(txt('Explore the router'))], see("You can't message it."))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-running',
+    area: 'chat',
+    title: 'Subagent detail: running',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.running.title),
+      step('d-footer', [], see('It reports back to this chat when it finishes.', 'Stop', 'Working'))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-done',
+    area: 'chat',
+    title: 'Subagent detail: done',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.done.title),
+      step('d-done', [], see('Done', "You can't message it."))
+    ]
+  },
+  {
+    id: 'chat.subagent-detail-result-only',
+    area: 'chat',
+    title: 'Subagent detail: result only',
+    source: { journey: 'subagent-detail' },
+    blocked:
+      'the result-only state needs a subagent whose agent reports the final result but no steps (`caps.transcript` final, an orchestrated run); the scripted agent speaks the RFD `subagent_update` form, which is a live transcript, so it cannot produce S13 yet. The Rune and React unit tests cover it (`subagent_detail_tests.rs`, `SubagentDetail.test.tsx`)',
+    steps: []
+  },
+  {
+    id: 'chat.subagent-detail-failed',
+    area: 'chat',
+    title: 'Subagent detail: failed',
+    source: { journey: 'subagent-detail' },
+    roi: '[data-subagent-detail]',
+    steps: [
+      DASHBOARD,
+      ...OPEN_DETAIL(DETAIL_SUBAGENTS.failed.title),
+      step('d-failed', [], see('Failed', DETAIL_SUBAGENTS.failed.error))
     ]
   },
   {

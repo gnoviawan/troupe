@@ -314,7 +314,7 @@ export function spliceReloadMarker(
 
 /**
  * A failed or unfinished tool call flags the turn. Subagents are left out:
- * their group shows each one's state, and a background one is meant to
+ * the agents tray shows each one's state, and a background one is meant to
  * outlive the turn.
  */
 export function activityNeedsAttention(items: TimelineItem[]): boolean {

@@ -75,6 +75,7 @@ const {
   mockSaveAgentConfig,
   mockSessionIndex,
   mockMessages,
+  mockBackgroundCommands,
   batchCb,
   doneCb
 } = vi.hoisted(() => {
@@ -168,7 +169,8 @@ const {
     mockCancelPrompt: vi.fn(async () => {}),
     mockSaveAgentConfig: vi.fn(async () => {}),
     mockSessionIndex: { current: [] as Array<Record<string, unknown>> },
-    mockMessages: { current: {} as Record<string, unknown[]> }
+    mockMessages: { current: {} as Record<string, unknown[]> },
+    mockBackgroundCommands: { current: [] as Array<Record<string, unknown>> }
   }
 })
 
@@ -247,7 +249,12 @@ vi.mock('@/stores/acp-store', () => {
       'session-1': {
         agentId: mockSessionAgentId.current,
         launchConfigId: mockLaunchConfigId.current,
-        switching: mockSwitching.current
+        switching: mockSwitching.current,
+        backgroundCommands: {
+          agentId: mockSessionAgentId.current,
+          revision: 1,
+          commands: mockBackgroundCommands.current
+        }
       }
     },
     configToLiveAgent: { 'acp-registry:cursor\0/work': 'agent-1' },
@@ -387,6 +394,7 @@ vi.mock('@/lib/acp-api', () => ({
 }))
 
 beforeEach(() => {
+  mockBackgroundCommands.current = []
   persistenceStore.clear()
   fakePersistenceApi.readFails = false
   fakePersistenceApi.read.mockClear()
@@ -784,6 +792,32 @@ describe('ChatInputBar Composer V2 (desktop)', () => {
     expect(
       within(foot as HTMLElement).getByRole('button', { name: /^Connectors/ })
     ).toBeInTheDocument()
+  })
+
+  it('mounts no agents tray until a background command or subagent exists', () => {
+    const { container } = renderInputBar()
+    expect(container.querySelector('[data-agents-tray]')).toBeNull()
+  })
+
+  it('mounts the agents tray above the composer card, as wide as its column, outside the card', () => {
+    mockBackgroundCommands.current = [
+      {
+        toolCallId: 'exec-dev',
+        title: 'Start the dev server',
+        command: 'bun run dev',
+        startedAtMs: Date.now() - 5_000,
+        state: 'running'
+      }
+    ]
+    const { container } = renderInputBar()
+    const tray = container.querySelector('[data-agents-tray]') as HTMLElement
+    expect(tray).toBeInTheDocument()
+    const composer = container.querySelector('[data-chat-composer="true"]') as HTMLElement
+    expect(composer.contains(tray)).toBe(false)
+    expect(tray.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Same column as the composer: the tray's wrapper is the same `max-w-3xl` width.
+    expect(tray.parentElement).toHaveClass('max-w-3xl')
+    expect(screen.getByRole('button', { name: '1 command running' })).toBeInTheDocument()
   })
 
   it('puts the mode chip right of +, away from the model chip and send', () => {

@@ -52,8 +52,6 @@ enum Then {
     /// A stage or unstage of files (`runStage`, `runUnstage`): on success the selection of
     /// the surface it came from clears, as `use-git-actions` does after the write lands.
     Index { fail: &'static str, surface: Option<String> },
-    /// A chat's Changes panel's Discard all.
-    ChatDiscard { session: String, cwd: String, root: String },
     /// The diff read for this key ended.
     Diff(String),
     /// `handleExecuteSwitchBranch('stash')`: stash, then switch, then pop.
@@ -545,10 +543,6 @@ impl State {
                     }
                 }
             }
-            Then::ChatDiscard { session, cwd, root } => {
-                self.git_write_done(write_root);
-                self.chat_discard_settled(session, cwd, root, failed);
-            }
             Then::Diff(key) => {
                 self.session.git.reading.remove(&key);
             }
@@ -887,14 +881,6 @@ impl State {
         log::info!("[git] unstage hunk write started");
         let root = cwd.clone();
         self.git_write(root, Event::UnstageHunk(cwd, path, hunk_patch), Then::Toast { ok: None, fail: "Failed to unstage hunk" });
-    }
-
-    /// Discards `paths` (relative to `root`) for a chat's Changes panel.
-    pub(crate) fn git_chat_discard(&mut self, session: String, cwd: String, root: String, paths: Vec<String>) {
-        if self.write_refused("git discard (chat changes)") {
-            return;
-        }
-        self.git_write(root.clone(), Event::DiscardFiles(root.clone(), paths), Then::ChatDiscard { session, cwd, root });
     }
 
     /// `requestDiscard`: the confirm names the paths.

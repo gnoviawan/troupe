@@ -32,9 +32,8 @@ import { useNoteSources } from '../notes/note-sources'
 import { AgentSwitchSeparator } from './AgentSwitchSeparator'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatMessage } from './ChatMessage'
-import { CHAT_GUTTER_X, NOTE_RAIL_GUTTER_L, STATUS_RAIL_GUTTER_X } from './chat-layout'
+import { CHAT_GUTTER_X, NOTE_RAIL_GUTTER_L } from './chat-layout'
 import {
-  activityParentTurn,
   groupTurnActivity,
   stabilizedTimeline,
   type TimelineItem,
@@ -45,7 +44,6 @@ import { useOlderHistoryPhase } from './older-history-phase'
 import { useOpencodeStatusLine } from './opencode-status'
 import { RowReveal } from './RowReveal'
 import { SelectionContextLayer } from './SelectionContextLayer'
-import { SubagentGroup } from './SubagentGroup'
 import { ThoughtGroup } from './ThoughtGroup'
 import { ToolCallCard } from './ToolCallCard'
 import { TurnActivity } from './TurnActivity'
@@ -146,7 +144,6 @@ interface TimelineRenderProps {
   onEditMessage?: (text: string) => void
   onRetry?: () => void
   filePathContext?: FilePathResolutionContext
-  parentTurnActive: boolean
   statusLine: string | null
   /** Whether the scroller log announces additions (off on the mobile shell). */
   live: boolean
@@ -171,7 +168,6 @@ function VirtualizedTimeline({
   onEditMessage,
   onRetry,
   filePathContext,
-  parentTurnActive,
   statusLine,
   live,
   notes,
@@ -342,7 +338,6 @@ function VirtualizedTimeline({
         <TurnActivity
           items={item.items}
           active={item.active}
-          parentTurn={activityParentTurn(groupedItems, item)}
           durationMs={item.durationMs}
           attentionRequired={item.attentionRequired}
           hasFinalResponse={item.hasFinalResponse}
@@ -353,17 +348,12 @@ function VirtualizedTimeline({
       )
     }
     if (item.kind === 'tool') {
+      // A subagent lives in the agents tray above the composer, not in the transcript.
+      if (isSubagentCall(item.tool)) return <></>
       const id = item.tool.toolCallId
       return (
         <RowReveal animate={enter.animate(id)} staggerIndex={enter.staggerIndex(id)}>
-          {isSubagentCall(item.tool) ? (
-            <SubagentGroup
-              calls={[item.tool]}
-              parentTurn={parentTurnActive ? 'active' : 'superseded'}
-            />
-          ) : (
-            <ToolCallCard toolCall={item.tool} filePathContext={filePathContext} />
-          )}
+          <ToolCallCard toolCall={item.tool} filePathContext={filePathContext} />
         </RowReveal>
       )
     }
@@ -561,9 +551,7 @@ export function ChatMessageList({
         <MessageScrollerProvider autoScroll followContent={false} contentResize="reported">
           <ItemCountReporter count={stableItems.length} />
           <MessageScroller>
-            <MessageScrollerViewport
-              className={cn(CHAT_GUTTER_X, STATUS_RAIL_GUTTER_X, railShown && NOTE_RAIL_GUTTER_L)}
-            >
+            <MessageScrollerViewport className={cn(CHAT_GUTTER_X, railShown && NOTE_RAIL_GUTTER_L)}>
               <VirtualizedTimeline
                 sessionId={sessionId}
                 groupedItems={stableItems}
@@ -572,7 +560,6 @@ export function ChatMessageList({
                 filePathContext={filePathContext}
                 onEditMessage={onEditMessage}
                 onRetry={onRetry}
-                parentTurnActive={showRunningIndicator}
                 statusLine={statusLine}
                 live={live}
                 notes={notes}

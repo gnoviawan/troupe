@@ -1,4 +1,4 @@
-import { useReducedMotion } from 'framer-motion'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion'
 import {
   type ReactNode,
   useCallback,
@@ -14,8 +14,11 @@ import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import type { ToolCall } from '@/lib/acp-api'
 import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import { logFrontendError } from '@/lib/log-api'
+import { cn } from '@/lib/utils'
 import type { ChatMessage } from '@/stores/acp-store/types'
 import { useOverlayRegistration } from '@/stores/overlay-stack-store'
+import { chatReturn, detailEnter, detailExit, detailLeave } from './chat-motion'
+import { type AvatarFlight, SubagentAvatarGhost } from './SubagentAvatarGhost'
 import { SUBAGENT_TITLE_CLASS, SubagentPanel } from './SubagentPanel'
 import { lastUserBoundary, subagentParentTurn, subagentStatus } from './subagent-strip'
 import {
@@ -23,70 +26,6 @@ import {
   SubagentSurfaceContext,
   useSessionAgentLive
 } from './subagent-surface-context'
-
-/** Chat width from which the panel docks beside the chat instead of sliding over it. */
-const DOCK_MIN_PX = 720
-
-/** Docked panel close: the entrance in reverse, faster (the user has moved on). */
-const DOCK_EXIT_MS = 150
-
-const DOCK_CLASS = 'h-full w-[clamp(20rem,38%,30rem)] shrink-0 border-l border-border bg-card'
-
-/**
- * The docked panel. It stays the same element through its exit, so the panel
- * inside keeps its state and scroll and does not mount again. Open: one
- * entrance, a fade and a 12px slide from the right. Exiting: out of the
- * layout at once (the chat takes the width back), then a fade and a 12px
- * slide to the right, held at the end until it unmounts. Opacity only under
- * reduced motion.
- */
-function DockedAside({
-  exiting,
-  onExited,
-  children
-}: {
-  exiting: boolean
-  onExited: () => void
-  children: ReactNode
-}): React.JSX.Element {
-  const ref = useRef<HTMLElement>(null)
-  const reduced = useReducedMotion() ?? false
-  useLayoutEffect(() => {
-    if (!exiting) return
-    const el = ref.current
-    if (!el || typeof el.animate !== 'function') {
-      onExited()
-      return
-    }
-    const animation = el.animate(
-      [
-        { opacity: 1, transform: 'translateX(0)' },
-        { opacity: 0, transform: reduced ? 'translateX(0)' : 'translateX(12px)' }
-      ],
-      { duration: DOCK_EXIT_MS, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' }
-    )
-    animation.onfinish = onExited
-    return () => {
-      animation.onfinish = null
-      animation.cancel()
-    }
-  }, [exiting, onExited, reduced])
-  return (
-    <aside
-      ref={ref}
-      aria-label={exiting ? undefined : 'Subagent'}
-      aria-hidden={exiting ? 'true' : undefined}
-      {...(exiting ? { inert: '' } : {})}
-      className={
-        exiting
-          ? `${DOCK_CLASS} pointer-events-none absolute inset-y-0 right-0`
-          : `${DOCK_CLASS} animate-in fade-in-0 duration-200 ease-[var(--ease-out)] motion-safe:slide-in-from-right-3`
-      }
-    >
-      {children}
-    </aside>
-  )
-}
 
 interface PanelEntry {
   id: string
@@ -97,17 +36,52 @@ function log(level: 'info' | 'warn', message: string): void {
   void logFrontendError({ level, source: 'chat.subagentPanel', message })
 }
 
-/** Measured width of `ref`; 0 until laid out (jsdom stays 0). */
-function useWidth(ref: React.RefObject<HTMLElement | null>): number {
-  const [width, setWidth] = useState(0)
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setWidth(el.getBoundingClientRect().width))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [ref])
-  return width
+/** The element with `data-subagent-row={id}` in `root`: the tray row of that subagent. */
+function findRow(root: HTMLElement | null, id: string): HTMLElement | null {
+  const rows = root?.querySelectorAll<HTMLElement>('[data-subagent-row]') ?? []
+  return Array.from(rows).find((row) => row.getAttribute('data-subagent-row') === id) ?? null
+}
+
+/** The x translation `el` carries right now (0 without a transform or before layout). */
+function translateX(el: HTMLElement | null): number {
+  if (!el || typeof DOMMatrixReadOnly === 'undefined') return 0
+  const transform = getComputedStyle(el).transform
+  return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0
+}
+
+/** `rect` as it will sit once its tree has finished moving `x` px sideways. */
+function settled(rect: DOMRect, x: number): DOMRect {
+  return new DOMRect(rect.left - x, rect.top, rect.width, rect.height)
+}
+
+/**
+ * The detail in the chat column's place: it fades in with a 12px slide from
+ * the right, 60ms after the chat starts leaving, and on the way out it fades
+ * with a 12px slide to the right while the chat returns. It covers the chat,
+ * which stays mounted underneath, so its scroll and its draft are still there
+ * on Back. Instant under reduced motion.
+ */
+function DetailOverlay({ children }: { children: ReactNode }): React.JSX.Element {
+  const reduced = useReducedMotion() ?? false
+  const present = useIsPresent()
+  const enter = detailEnter(reduced)
+  const leave = detailLeave(reduced)
+  return (
+    <motion.div
+      data-subagent-detail=""
+      initial={enter.initial}
+      animate={enter.animate}
+      exit={reduced ? undefined : { ...leave.animate, transition: leave.transition }}
+      transition={enter.transition}
+      {...(present ? {} : { inert: '' })}
+      className={cn(
+        'absolute inset-0 z-10 flex min-w-0 bg-terminal-bg',
+        !present && 'pointer-events-none'
+      )}
+    >
+      {children}
+    </motion.div>
+  )
 }
 
 interface SubagentSurfaceProps {
@@ -123,10 +97,10 @@ interface SubagentSurfaceProps {
 }
 
 /**
- * Owns a chat's subagent panel. Rows anywhere in the chat open it through
- * {@link SubagentSurfaceContext}. A wide desktop chat docks it on the right
- * so the transcript stays readable; a narrow pane slides it over from the
- * right, and the phone shows it as a full-height bottom sheet.
+ * Owns a chat's subagent detail. Rows anywhere in the chat open it through
+ * {@link SubagentSurfaceContext}. On desktop and web, at any width, the detail
+ * takes the chat column's place (the composer goes with the chat; the detail's
+ * footer stands where it was); on the phone it is a full-height bottom sheet.
  */
 export function SubagentSurfaceProvider({
   sessionId,
@@ -141,25 +115,25 @@ export function SubagentSurfaceProvider({
   const isMobile = useMobileWebShell()
   const reduced = useReducedMotion() ?? false
   const rootRef = useRef<HTMLDivElement>(null)
+  const chatRef = useRef<HTMLDivElement>(null)
   const sheetContentRef = useRef<HTMLDivElement>(null)
   const sheetCloseRef = useRef<HTMLButtonElement>(null)
   const sheetDrag = useSheetDrag(sheetContentRef, sheetCloseRef, reduced)
-  const width = useWidth(rootRef)
-  const docked = !isMobile && (width === 0 || width >= DOCK_MIN_PX)
   const [stack, setStack] = useState<PanelEntry[]>([])
   const top = stack[stack.length - 1] ?? null
-  // Where the clicked row's avatar was: the panel avatar grows out of it once.
-  // Back, the arrows and close show the next subagent with no morph.
+  // Which way the last step went: the y of the sibling swap.
+  const [direction, setDirection] = useState<1 | -1>(1)
+  // Where the clicked row's avatar was: the header avatar grows out of it once
+  // (the phone sheet's own morph, or the column's flight). Back, the arrows
+  // and close show the next subagent with no morph.
   const [morph, setMorph] = useState<{ id: string; rect: DOMRect } | null>(null)
+  // The avatar in flight between a tray row and the header (desktop and web).
+  const [flight, setFlight] = useState<AvatarFlight | null>(null)
+  const flightKey = useRef(0)
+  // The subagent whose tray row takes focus back when the detail closes.
+  const returnFocus = useRef<string | null>(null)
 
-  // The last docked panel. A pointer close (Close, Back to chat, Back from the
-  // last subagent) keeps it on screen for its exit, set in the same update as
-  // the close so it never unmounts. A keyboard close, a session switch or a
-  // hidden tab just empties the panel.
-  const lastDocked = useRef<ReactNode>(null)
-  const [exiting, setExiting] = useState<ReactNode>(null)
   const open = useCallback<SubagentSurface['open']>((id, siblings, options) => {
-    setExiting(null)
     setMorph(options?.origin ? { id, rect: options.origin } : null)
     setStack((prev) =>
       options?.nested && prev.length > 0 ? [...prev, { id, siblings }] : [{ id, siblings }]
@@ -169,25 +143,58 @@ export function SubagentSurfaceProvider({
     setMorph(null)
     setStack([])
   }, [])
+
+  const toolCall = top ? toolCalls.find((tc) => tc.toolCallId === top.id) : undefined
+  const topId = top?.id
+  const detailOpen = !isMobile && top !== null && toolCall !== undefined
+
+  /**
+   * Back to the chat: the header avatar flies back into its tray row, which
+   * takes focus once the chat is live again (the tray header when the row is
+   * gone). A close from a hidden tab or another session does neither.
+   */
+  const leaveDetail = useCallback(() => {
+    if (isMobile || !topId) return
+    returnFocus.current = topId
+    if (reduced || !toolCall) return
+    const root = rootRef.current
+    const icon = root?.querySelector<HTMLElement>('[data-subagent-header-icon]')
+    const avatar = findRow(root, topId)?.querySelector<HTMLElement>('[data-subagent-avatar]')
+    if (!icon || !avatar) return
+    const from = icon.getBoundingClientRect()
+    const to = avatar.getBoundingClientRect()
+    if (from.width === 0 || to.width === 0) return
+    // The detail is the one that leaves; the avatar flies, the icon stays out of sight.
+    icon.style.opacity = '0'
+    flightKey.current += 1
+    setFlight({
+      key: flightKey.current,
+      toolCall,
+      from,
+      to: settled(to, translateX(chatRef.current))
+    })
+  }, [isMobile, topId, reduced, toolCall])
+
+  const depth = stack.length
   const dismiss = useCallback(
-    (keyboard: boolean) => {
-      if (!keyboard) setExiting(lastDocked.current)
+    (_keyboard: boolean) => {
+      leaveDetail()
       close()
     },
-    [close]
+    [leaveDetail, close]
   )
-  const depth = stack.length
   const back = useCallback(
-    (keyboard: boolean) => {
-      // Back from the last subagent closes the panel.
-      if (!keyboard && depth <= 1) setExiting(lastDocked.current)
+    (_keyboard: boolean) => {
+      // Back from the last subagent closes the detail.
+      if (depth <= 1) leaveDetail()
       setMorph(null)
       setStack((prev) => prev.slice(0, -1))
     },
-    [depth]
+    [depth, leaveDetail]
   )
   const step = useCallback((delta: -1 | 1) => {
     setMorph(null)
+    setDirection(delta)
     setStack((prev) => {
       const current = prev[prev.length - 1]
       if (!current) return prev
@@ -205,7 +212,6 @@ export function SubagentSurfaceProvider({
     if (!isVisible) setStack([])
   }, [isVisible])
 
-  const toolCall = top ? toolCalls.find((tc) => tc.toolCallId === top.id) : undefined
   const agentLive = useSessionAgentLive(sessionId)
   const missing = top !== null && toolCall === undefined
   useEffect(() => {
@@ -227,59 +233,116 @@ export function SubagentSurfaceProvider({
     )
   }, [openId, sessionId])
 
+  // Opening: the row's avatar flies to the header icon, which stays hidden
+  // until it lands. The detail is still 12px to the right of its place when
+  // this measures, so the landing spot is taken from where it will settle.
+  useLayoutEffect(() => {
+    if (!morph || !detailOpen) return
+    setMorph(null)
+    if (reduced || !toolCall) return
+    const root = rootRef.current
+    const icon = root?.querySelector<HTMLElement>('[data-subagent-header-icon]')
+    if (!icon) return
+    const to = icon.getBoundingClientRect()
+    if (to.width === 0 || morph.rect.width === 0) return
+    const detail = root?.querySelector<HTMLElement>('[data-subagent-detail]') ?? null
+    flightKey.current += 1
+    setFlight({
+      key: flightKey.current,
+      toolCall,
+      from: morph.rect,
+      to: settled(to, translateX(detail))
+    })
+  }, [morph, detailOpen, reduced, toolCall])
+
+  // Focus: onto Back when the detail opens, back to the subagent's row (or the
+  // tray's header, when the row is gone) when it closes.
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (detailOpen && !wasOpen.current) {
+      rootRef.current
+        ?.querySelector<HTMLElement>('[data-subagent-back]')
+        ?.focus({ preventScroll: true })
+    }
+    if (!detailOpen && wasOpen.current && returnFocus.current) {
+      const root = rootRef.current
+      const target =
+        findRow(root, returnFocus.current) ??
+        root?.querySelector<HTMLElement>('[data-agents-tray-header]')
+      target?.focus({ preventScroll: true })
+    }
+    if (!detailOpen) returnFocus.current = null
+    wasOpen.current = detailOpen
+  }, [detailOpen])
+
   useOverlayRegistration('subagent-panel', isMobile && toolCall !== undefined, close)
 
   const value = useMemo<SubagentSurface>(
-    () => ({ sessionId, agentId, filePathContext, openId, opensDialog: !docked, open }),
-    [sessionId, agentId, filePathContext, openId, docked, open]
+    () => ({ sessionId, agentId, filePathContext, openId, opensDialog: isMobile, open }),
+    [sessionId, agentId, filePathContext, openId, isMobile, open]
   )
 
-  let panel: ((sheet: boolean) => ReactNode) | null = null
-  if (top && toolCall) {
+  const panel = (layout: 'column' | 'sheet'): ReactNode => {
+    if (!top || !toolCall) return null
     const parentTurn = subagentParentTurn(toolCall, lastUserBoundary(messages), turnActive)
     const index = top.siblings.indexOf(top.id)
-    panel = (sheet) => (
+    const sheet = layout === 'sheet'
+    return (
       <SubagentPanel
-        key={toolCall.toolCallId}
+        key={sheet ? toolCall.toolCallId : 'column'}
+        layout={layout}
         toolCall={toolCall}
         status={subagentStatus(toolCall, parentTurn, agentLive)}
-        parentTurn={parentTurn}
         position={{ index: Math.max(0, index), total: Math.max(1, top.siblings.length) }}
+        direction={direction}
+        iconHidden={flight !== null}
         onBack={back}
         onClose={dismiss}
         onStep={step}
-        morphFrom={morph?.id === toolCall.toolCallId ? morph.rect : null}
+        morphFrom={sheet && morph?.id === toolCall.toolCallId ? morph.rect : null}
         renderTitle={
           sheet
             ? (title) => <SheetTitle className={SUBAGENT_TITLE_CLASS}>{title}</SheetTitle>
             : undefined
         }
-        mobileSheetDrag={sheet && isMobile ? sheetDrag : undefined}
+        mobileSheetDrag={sheet ? sheetDrag : undefined}
       />
     )
   }
 
-  const dockedNode = docked && panel ? panel(false) : null
-  useEffect(() => {
-    lastDocked.current = dockedNode
-  })
-  const endExit = useCallback(() => setExiting(null), [])
+  const chatOut = detailExit(reduced)
+  const chatBack = chatReturn(reduced)
+  const endFlight = useCallback(() => setFlight(null), [])
 
   return (
     <SubagentSurfaceContext.Provider value={value}>
       <div ref={rootRef} className="relative flex h-full min-w-0">
-        <div className="h-full min-w-0 flex-1">{children}</div>
-        {(dockedNode ?? exiting) && (
-          <DockedAside exiting={dockedNode === null} onExited={endExit}>
-            {dockedNode ?? exiting}
-          </DockedAside>
-        )}
+        {/* The chat stays mounted under the detail: its scroll, draft and tray are as they were on Back. */}
+        <motion.div
+          ref={chatRef}
+          data-subagent-chat=""
+          initial={false}
+          animate={detailOpen ? chatOut.animate : chatBack.animate}
+          transition={detailOpen ? chatOut.transition : chatBack.transition}
+          aria-hidden={detailOpen ? 'true' : undefined}
+          {...(detailOpen ? { inert: '' } : {})}
+          className="h-full min-w-0 flex-1"
+        >
+          {children}
+        </motion.div>
+        <AnimatePresence initial={false}>
+          {detailOpen && <DetailOverlay key="detail">{panel('column')}</DetailOverlay>}
+        </AnimatePresence>
       </div>
-      {!docked && (
-        <Sheet open={panel !== null} onOpenChange={(next) => !next && close()}>
+      {flight && <SubagentAvatarGhost flight={flight} onDone={endFlight} />}
+      {isMobile && (
+        <Sheet
+          open={toolCall !== undefined && top !== null}
+          onOpenChange={(next) => !next && close()}
+        >
           <SheetContent
             ref={sheetContentRef}
-            side={isMobile ? 'bottom' : 'right'}
+            side="bottom"
             closeButton={false}
             aria-describedby={undefined}
             onOpenAutoFocus={(event) => {
@@ -294,20 +357,14 @@ export function SubagentSurfaceProvider({
                 close()
               }
             }}
-            className={
-              isMobile
-                ? // Pin all four edges (`inset-0`) instead of `bottom-0 h-[100dvh]`:
-                  // on iOS Safari with the floating toolbar, `bottom-0 h-[100dvh]`
-                  // can extend above `top: 0` and slice off the top bar + title.
-                  // Bottom safe-area lives on the panel footer (no double padding).
-                  'inset-0 flex h-auto max-h-none flex-col gap-0 overflow-hidden rounded-none border-t-0 bg-card p-0 pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] data-[drag-dismissed]:animate-none!'
-                : 'flex w-[min(30rem,90%)] flex-col gap-0 bg-card p-0 sm:max-w-none'
-            }
+            // Pin all four edges (`inset-0`) instead of `bottom-0 h-[100dvh]`:
+            // on iOS Safari with the floating toolbar, `bottom-0 h-[100dvh]`
+            // can extend above `top: 0` and slice off the top bar + title.
+            // Bottom safe-area lives on the panel footer (no double padding).
+            className="inset-0 flex h-auto max-h-none flex-col gap-0 overflow-hidden rounded-none border-t-0 bg-card p-0 pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] data-[drag-dismissed]:animate-none!"
           >
-            {isMobile ? (
-              <SheetClose ref={sheetCloseRef} tabIndex={-1} aria-hidden="true" className="hidden" />
-            ) : null}
-            {panel?.(true)}
+            <SheetClose ref={sheetCloseRef} tabIndex={-1} aria-hidden="true" className="hidden" />
+            {panel('sheet')}
           </SheetContent>
         </Sheet>
       )}
