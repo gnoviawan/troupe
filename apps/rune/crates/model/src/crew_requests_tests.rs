@@ -173,22 +173,28 @@ fn the_hosts_always_asks_answer_wins_over_the_guess() {
 #[test]
 fn a_draft_fills_the_preview_and_seeds_edit() {
     let mut v = entry("p", "pending", 1);
-    v["draft"] = json!("Halo Pak Budi,\n\nMaaf.");
-    v["draftTruncated"] = json!(false);
+    v["draft"] = json!("Halo Pak Budi,\n\nMaaf.\n");
     let r: ApprovalRequest = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi,\n\nMaaf.".into())));
-    assert_eq!(r.edit_seed(), "Halo Pak Budi,\n\nMaaf.");
-    assert_eq!(r.draft_note(true), None);
+    assert_eq!(r.edit_seed(), "Halo Pak Budi,\n\nMaaf.\n", "the exact text, last line break too");
 
-    v["draftTruncated"] = json!(true);
-    let cut: ApprovalRequest = serde_json::from_value(v.clone()).unwrap();
-    assert!(cut.draft_note(false).is_some(), "a cut draft says so on the card");
-    assert!(cut.draft_note(true).is_some(), "and in the editor");
+    // No draft: the size summary, and Edit opens empty.
+    v["draft"] = Value::Null;
+    let r: ApprovalRequest = serde_json::from_value(v).unwrap();
+    assert!(matches!(r.preview_line(), Some(Preview::Shape(_))));
+    assert_eq!(r.edit_seed(), "");
+}
 
-    v["draftTruncated"] = json!(false);
-    v["draft"] = json!("The code is [redacted].");
-    let masked: ApprovalRequest = serde_json::from_value(v).unwrap();
-    assert!(masked.draft_note(true).unwrap().contains("[redacted]"));
+#[test]
+fn a_new_link_asks_again_for_what_the_host_did_not_have() {
+    let mut a = Approvals { edit: Support::No, rules: Support::No, ..Approvals::default() };
+    a.relink();
+    assert_eq!((a.edit, a.rules), (Support::Unknown, Support::Unknown));
+    // What it had stays, so the buttons do not move while the link comes back.
+    a.edit = Support::Yes;
+    a.rules = Support::Yes;
+    a.relink();
+    assert_eq!((a.edit, a.rules), (Support::Yes, Support::Yes));
 }
 
 #[test]
@@ -245,15 +251,19 @@ fn unknown_command_is_recognised_in_code_or_message() {
 }
 
 #[test]
-fn preview_shapes_read_as_counts_and_text_seeds_edit() {
+fn preview_shapes_read_as_counts_and_only_a_draft_seeds_edit() {
     let r: ApprovalRequest = serde_json::from_value(entry("p", "pending", 1)).unwrap();
     assert_eq!(r.preview_line(), Some(Preview::Shape("Contents not shown · 1 detail, 120 bytes of text".into())));
     assert_eq!(r.edit_seed(), "", "a shape is not draft text");
     let mut v = entry("p", "pending", 1);
     v["preview"] = json!("Halo Pak Budi, maaf atas keterlambatannya.");
     let r: ApprovalRequest = serde_json::from_value(v).unwrap();
-    assert_eq!(r.edit_seed(), "Halo Pak Budi, maaf atas keterlambatannya.");
+    assert_eq!(r.edit_seed(), "", "a preview may be cut, so it never becomes the text to send");
     assert_eq!(r.preview_line(), Some(Preview::Text("Halo Pak Budi, maaf atas keterlambatannya.".into())));
+    let mut v = entry("p", "pending", 1);
+    v["preview"] = json!(r#"[{"fieldBytes":2,"value":"[text: 120 bytes]"},{"…":"1 more field"}]"#);
+    let r: ApprovalRequest = serde_json::from_value(v).unwrap();
+    assert_eq!(r.preview_line(), Some(Preview::Shape("Contents not shown · 1 detail, 120 bytes of text or more".into())));
 }
 
 #[test]

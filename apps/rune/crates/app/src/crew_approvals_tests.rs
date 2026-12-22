@@ -115,10 +115,14 @@ fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
     rt.frame(0.05);
     assert!(!present(&rt, "crew-approval-perm-leo"));
     assert!(!present(&rt, "crew-approval-row-perm-raka"));
-    assert!(present(&rt, "crew-approval-perm-bima"), "the one left opens");
+    assert!(!present(&rt, "crew-approval-perm-bima"), "nothing opens by itself in the resolved card's place");
+    assert!(present(&rt, "crew-approval-row-perm-bima"), "the one left stays a row");
     assert!(present(&rt, "crew-approval-result-perm-leo"));
     assert_eq!(rt.state.crew_ui.approvals.result_line(rt.state.crew_ui.approvals.get("perm-leo").unwrap()), "Sent · from Dina's phone");
     assert!(!present(&rt, "crew-approval-result-perm-raka"), "an expired request drops out");
+
+    tap(&mut rt, "crew-approval-look-perm-bima");
+    assert!(present(&rt, "crew-approval-perm-bima"), "Look opens it");
 
     // Nothing pending: the group is gone, so Today's zero states are unchanged.
     rt.update_if(|s, _| {
@@ -127,6 +131,58 @@ fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
     });
     rt.frame(0.1);
     assert!(!present(&rt, "crew-waiting"));
+}
+
+/// The ledger with Leo's request answered, as the host pushes it.
+fn leo_answered(s: &State) -> Value {
+    let mut list = ledger(s);
+    for r in list.as_array_mut().unwrap() {
+        if r["requestId"] == "perm-leo" {
+            r["state"] = json!("answered");
+            r["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+        }
+    }
+    list
+}
+
+#[test]
+fn a_double_click_on_send_answers_only_the_card_it_was_aimed_at() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crate::crew::today_waiting_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        let (x, y) = rt.find("crew-approval-send-perm-leo").expect("Leo's Send");
+        tap(&mut rt, "crew-approval-send-perm-leo");
+        let list = leo_answered(&rt.state);
+        rt.update(|s, _| s.apply(requests_frame(list)));
+        rt.settle_all();
+        rt.frame(0.05);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.05);
+        let sent = responds(&rt.state);
+        assert_eq!(sent.len(), 1, "the second click answers nothing at {size:?}");
+        assert_eq!(sent[0]["requestId"], "perm-leo");
+    }
+}
+
+#[test]
+fn coming_back_to_today_opens_the_first_card_again() {
+    let mut s = State::default();
+    crate::crew::today_waiting_scene(&mut s);
+    let list = leo_answered(&s);
+    s.apply(requests_frame(list));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-approval-perm-raka"));
+    assert!(present(&rt, "crew-approval-row-perm-raka"));
+    rt.update(|s, tx| {
+        s.open_crew_page(model::crew::CrewPage::Activity);
+        s.crew_approvals_tick(0.1, tx);
+        s.open_crew_page(model::crew::CrewPage::Today);
+    });
+    rt.settle_all();
+    rt.frame(0.05);
+    assert!(present(&rt, "crew-approval-perm-raka"));
 }
 
 #[test]
@@ -224,6 +280,9 @@ fn unknown_rule_commands_hide_the_switch_and_edit() {
     s.apply(Output::Reply { call, result: err("BAD_REQUEST", "Unknown command: crew_rules") });
     assert_eq!(s.crew_ui.approvals.rules, model::crew_requests::Support::No);
     assert_eq!(s.crew_ui.approvals.edit, model::crew_requests::Support::No);
+    // A host that lacks the command is not asked again on this link.
+    s.apply(requests_frame(json!([])));
+    assert_eq!(raw_calls(&s, "crew_rules").len(), 1);
 
     let mut s = State::default();
     crate::crew::approval_chat_scene(&mut s);
@@ -233,6 +292,60 @@ fn unknown_rule_commands_hide_the_switch_and_edit() {
     assert!(present(&rt, "crew-approval-send-perm-mia"));
     assert!(!present(&rt, "crew-approval-rule-perm-mia"));
     assert!(!present(&rt, "crew-approval-edit-perm-mia"));
+}
+
+#[test]
+fn edit_comes_back_after_a_failed_rules_read() {
+    let mut s = connected();
+    s.apply(requests_frame(json!([])));
+    let (call, _) = raw_calls(&s, "crew_rules")[0];
+    s.apply(Output::Reply { call, result: err("INTERNAL", "the store is busy") });
+    assert_eq!(s.crew_ui.approvals.edit, model::crew_requests::Support::Unknown);
+    s.apply(requests_frame(json!([])));
+    let calls = raw_calls(&s, "crew_rules");
+    assert_eq!(calls.len(), 2, "the next ledger frame asks again");
+    s.apply(Output::Reply { call: calls[1].0, result: Ok(Some(json!({"rules": []}))) });
+    assert_eq!(s.crew_ui.approvals.edit, model::crew_requests::Support::Yes);
+}
+
+/// Two seconds of frames: long enough for a glide to land and report where it ended.
+fn frames(rt: &mut rune::Runtime<State>) {
+    for _ in 0..120 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn a_waiting_card_out_of_view_shows_the_way_back() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crate::crew::approval_chat_scene(&mut s);
+        for n in 0..60 {
+            let note = serde_json::from_value(json!({
+                "id": format!("long-{n}"), "role": "agent", "streaming": false, "timestamp": 10 + n,
+                "blocks": [{"type": "text", "text": format!("Note {n} about the order.")}]
+            }))
+            .expect("a message");
+            s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat").push(note);
+        }
+        let mut rt = runtime_with(s, size);
+        frames(&mut rt);
+        assert_eq!(rt.scroll_at_bottom("chat-scroll-crew-mia"), Some(true), "opens at the card");
+        assert!(!present(&rt, "chat-latest-crew-mia"));
+
+        for _ in 0..5 {
+            rt.wheel(size.0 * 0.6, 300.0, 300.0);
+            rt.frame(0.016);
+        }
+        frames(&mut rt);
+        assert_eq!(rt.scroll_at_bottom("chat-scroll-crew-mia"), Some(false));
+        assert!(present(&rt, "chat-latest-crew-mia"), "the card is below: the arrow shows");
+
+        tap(&mut rt, "chat-latest-crew-mia");
+        frames(&mut rt);
+        assert_eq!(rt.scroll_at_bottom("chat-scroll-crew-mia"), Some(true));
+        assert!(!present(&rt, "chat-latest-crew-mia"));
+    }
 }
 
 /// The scene's one request, answered with an edit, as the host reports it.
@@ -291,9 +404,12 @@ fn an_edit_whose_follow_up_was_not_delivered_says_so() {
             s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS + 1.0, tx);
         });
         rt.settle_all();
+        rt.frame(0.05);
+        assert!(present(&rt, "crew-waiting"), "Today is on screen");
         assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
         tap(&mut rt, "crew-approval-dismiss-perm-mia");
         rt.settle_all();
+        rt.frame(0.05);
         assert!(!present(&rt, "crew-waiting"));
     }
 }
@@ -307,6 +423,23 @@ fn a_queued_edit_that_fails_later_turns_into_a_failure() {
     s.apply(requests_frame(queued));
     let mut rt = runtime_with(s, DESKTOP);
     assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Edit queued"));
+    rt.update(|s, _| s.apply(requests_frame(failed)));
+    rt.frame(0.05);
+    assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
+}
+
+#[test]
+fn an_edit_queued_before_a_reload_still_reports_its_failure() {
+    let mut s = State::default();
+    crate::crew::approval_edit_scene(&mut s);
+    s.session.chat.acp.pending_permissions.remove("perm-mia");
+    let (queued, failed) = (edited(&s, "queued"), edited(&s, "not_delivered"));
+    // A reload starts with nothing; the first ledger already has the queued edit.
+    s.crew_ui.approvals = model::crew_requests::Approvals::default();
+    s.crew_ui.approval = crate::crew::approvals::CardUi::default();
+    s.apply(requests_frame(queued));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-approval-result-perm-mia"), "old news shows no line");
     rt.update(|s, _| s.apply(requests_frame(failed)));
     rt.frame(0.05);
     assert!(label(&rt, "crew-approval-result-perm-mia").starts_with("Not sent: Mia"));
@@ -364,11 +497,13 @@ fn the_last_answer_shows_its_result_for_a_few_seconds() {
         s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS - 0.5, tx);
     });
     rt.settle_all();
+    rt.frame(0.05);
     assert!(present(&rt, "crew-waiting"));
     rt.update(|s, tx| {
         s.crew_approvals_tick(crate::crew::approvals::RESULT_SECS + 0.1, tx);
     });
     rt.settle_all();
+    rt.frame(0.05);
     assert!(!present(&rt, "crew-waiting"), "then the group hides");
 }
 
@@ -393,6 +528,7 @@ fn the_chat_result_clears_when_the_user_writes_again() {
         s.crew_approvals_tick(0.1, tx);
     });
     rt.settle_all();
+    rt.frame(0.05);
     assert!(!present(&rt, "crew-approval-result-perm-mia"));
 }
 
@@ -424,10 +560,12 @@ fn edit_opens_with_focus_and_cancel_hands_it_back() {
     let mut rt = runtime_with(s, DESKTOP);
     tap(&mut rt, "crew-approval-edit-perm-mia");
     rt.settle_all();
+    rt.frame(0.05);
     let focused = |rt: &rune::Runtime<State>| rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
     assert_eq!(focused(&rt).as_deref(), Some("crew-approval-edit-field-perm-mia"));
     tap(&mut rt, "crew-approval-edit-cancel");
     rt.settle_all();
+    rt.frame(0.05);
     assert_eq!(focused(&rt).as_deref(), Some("crew-approval-edit-perm-mia"));
 }
 

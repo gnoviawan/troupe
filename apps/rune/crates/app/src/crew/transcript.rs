@@ -2,7 +2,7 @@
 //! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
-use rune::{El, col, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -123,15 +123,21 @@ pub fn view(
                 .color(t.colors.muted_foreground),
         );
     }
-    col()
-        .key(format!("chat-rows-{session}"))
+    let id = session.to_owned();
+    let list = col()
+        .key(ui::chat::scroll_key(session))
         .w_full()
-        .grow(1.0)
+        .h_full()
         .min_h(0.0)
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
-        .child(content)
+        .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
+        .child(content);
+    // The waiting card is the last thing here: scrolled up from it, the way back shows.
+    let jump = (waiting && s.session.chat.reader.is_away(session))
+        .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));
+    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(jump)
 }
 
 /// Something the member said: face, name, time, then `body`.

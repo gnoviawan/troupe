@@ -1,6 +1,7 @@
 //! The approval card (mockups 11, 14, 66): Today's "Waiting on you N" group and the card in a
-//! member chat's transcript. Today opens one request and lists the rest as rows; the chat adds
-//! the "without asking" switch. An answered request reads as one line.
+//! member chat's transcript. Today opens one request and lists the rest as rows, which stay
+//! rows after it resolves until the user presses Look; the chat adds the "without asking"
+//! switch. An answered request reads as one line.
 
 use model::crew_requests::{Act, ApprovalRequest, MAX_EDIT_BYTES, Preview, READ_ONLY_COPY, Support};
 use rune::{El, col, el, icon, row, text};
@@ -23,10 +24,10 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
     let a = &s.crew_ui.approvals;
     let open = s.crew_today_open();
     let results: Vec<El> = s.crew_today_results().map(|r| result_line(s, t, r, phone, Place::Today)).collect();
-    if open.is_none() && results.is_empty() {
+    let count = a.pending_count();
+    if count == 0 && results.is_empty() {
         return None;
     }
-    let count = a.pending_count();
     let mut group = col().key("crew-waiting").role("region").label("Waiting on you").w_full().gap(10.0);
     if !phone {
         group = group.child(
@@ -135,7 +136,7 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
     let out = region(s, t, r).px(16.0).py(16.0).gap(12.0).child(head).child(title(t, r, phone));
     let editing = editing(s, id);
     let out = if editing {
-        out.child(edit_field(s, t, r, phone)).children(draft_note(t, r, phone, true))
+        out.child(edit_field(s, t, r, phone))
     } else {
         out.children(preview(s, t, r, phone).map(|p| p.px(12.0).py(10.0).radius(8.0).fill(c.muted)))
     };
@@ -156,7 +157,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) ->
         .child(title(t, r, phone).grow(1.0).min_w(0.0))
         .children(r.always_asks(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, id, &label)));
     let body = if editing(s, id) {
-        Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)).children(draft_note(t, r, phone, true)))
+        Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)))
     } else {
         preview(s, t, r, phone).map(|p| p.px(16.0).py(14.0))
     };
@@ -204,18 +205,7 @@ fn preview(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> O
                 }
             })
     });
-    Some(col().w_full().gap(4.0).items_start().child(line).children(more).children(draft_note(t, r, phone, false)))
-}
-
-/// The host cut the draft or masked parts of it.
-fn draft_note(t: &Tokens, r: &ApprovalRequest, phone: bool, editing: bool) -> Option<El> {
-    r.draft_note(editing).map(|note| {
-        text(note)
-            .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 18.0))
-            .color(t.colors.muted_foreground)
-            .wrap()
-            .key(format!("crew-approval-draft-note-{}", r.request_id))
-    })
+    Some(col().w_full().gap(4.0).items_start().child(line).children(more))
 }
 
 /// About how many lines `words` take in a phone card (about 34 letters a line). A low guess

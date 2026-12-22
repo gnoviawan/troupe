@@ -86,12 +86,10 @@ pub struct ApprovalRequest {
     pub options: Vec<RequestOption>,
     #[serde(default)]
     pub preview: String,
-    /// The words a message-like tool will send, when the host shares them.
+    /// The exact words a message-like tool will send, never cut or masked. None when the host
+    /// does not share them.
     #[serde(default)]
     pub draft: Option<String>,
-    /// The host cut `draft` at its size limit.
-    #[serde(default)]
-    pub draft_truncated: bool,
     /// The Always-asks category the host put this request in. The outer None is a host that
     /// does not say; `Some(None)` is a host that says no guard fired.
     #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
@@ -246,22 +244,7 @@ impl ApprovalRequest {
     }
 
     fn drafted(&self) -> Option<&str> {
-        self.draft.as_deref().map(str::trim).filter(|d| !d.is_empty())
-    }
-
-    /// What to know about the draft before acting on it: the host cut its end, or masked parts
-    /// of it. Edit sends exactly what its field holds, so neither may pass unsaid.
-    #[must_use]
-    pub fn draft_note(&self, editing: bool) -> Option<&'static str> {
-        let draft = self.drafted()?;
-        let masked = draft.contains("[redacted]");
-        match (editing, self.draft_truncated, masked) {
-            (false, true, _) => Some("Only the start of the message is shown."),
-            (true, true, false) => Some("Only the start of the message is here. Add the rest before you send."),
-            (true, true, true) => Some("Only the start of the message is here, with private details hidden. Fill in both before you send."),
-            (true, false, true) => Some("Private details are hidden. Replace each [redacted] before you send."),
-            (_, false, _) => None,
-        }
+        self.draft.as_deref().filter(|d| !d.trim().is_empty())
     }
 
     /// The request answers someone ("Send reply" rather than "Send").
@@ -340,13 +323,17 @@ impl ApprovalRequest {
             && self.always_asks(categories).is_none()
     }
 
-    /// Text the Edit field opens with: the words when the host shares them, never a shape.
+    /// Text the Edit field opens with: the exact draft, else nothing. Never the preview, which
+    /// the host may cut or mask.
     #[must_use]
     pub fn edit_seed(&self) -> String {
-        match self.preview_line() {
-            Some(Preview::Text(words)) => words,
-            _ => String::new(),
-        }
+        self.drafted().unwrap_or_default().to_owned()
+    }
+
+    /// Answered with an edit that still waits to reach its member.
+    #[must_use]
+    pub fn edit_queued(&self) -> bool {
+        !self.is_pending() && self.answer.as_ref().is_some_and(|a| a.edited && a.follow_up.as_deref() == Some("queued"))
     }
 
     /// The preview box: the draft or plain text as is, a shape as a readable summary. The
@@ -355,7 +342,7 @@ impl ApprovalRequest {
     #[must_use]
     pub fn preview_line(&self) -> Option<Preview> {
         if let Some(draft) = self.drafted() {
-            return Some(Preview::Text(draft.to_owned()));
+            return Some(Preview::Text(draft.trim().to_owned()));
         }
         let p = self.preview.trim();
         if p.is_empty() {
@@ -382,7 +369,7 @@ impl ApprovalRequest {
             return (!parses).then(|| Preview::Shape("Contents not shown".to_owned()));
         }
         // The host folds the fields that did not fit into one "N more fields" entry.
-        let more = if parses && !p.contains(" more fields\"") { "" } else { " or more" };
+        let more = if parses && !p.contains(" more field") { "" } else { " or more" };
         Some(Preview::Shape(format!("Contents not shown · {}{more}", parts.join(", "))))
     }
 }
@@ -542,10 +529,16 @@ impl Approvals {
     }
 
     /// A new link to the same host: the last ledger stays on screen until the fresh one
-    /// replaces it. Whether this device may approve is told again.
+    /// replaces it. Whether this device may approve is told again, and a command the host did
+    /// not have is asked for again: it may have been updated.
     pub fn relink(&mut self) {
         self.unsupported = false;
         self.view_only = false;
+        for support in [&mut self.edit, &mut self.rules] {
+            if *support == Support::No {
+                *support = Support::Unknown;
+            }
+        }
     }
 }
 

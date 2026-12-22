@@ -30,6 +30,9 @@ pub struct CardUi {
     /// The Today card shown in full. Pinned while Today is on screen, so a request that
     /// arrives never swaps the card under the pointer.
     pub expanded: Option<String>,
+    /// A card was open since Today came on screen. From then on only Look opens another: one
+    /// that opened by itself would put its Send under a pointer aimed at the last card's.
+    pub opened: bool,
     /// Requests whose "without asking" switch is on.
     pub rule_on: BTreeSet<String>,
     /// Requests whose Edit field is open. The text lives in `edits`: a field can still write
@@ -99,8 +102,9 @@ impl State {
         });
     }
 
-    /// Ask what this host supports, once per link, when its first ledger frame arrives: a
-    /// host without the ledger is never asked, and the boot reads keep their call numbers.
+    /// Ask what this host supports when a link's first ledger frame arrives, and again on a
+    /// later frame if reading the rules failed. A host without the ledger is never asked, and
+    /// the boot reads keep their call numbers.
     fn crew_approvals_probe(&mut self) {
         if std::mem::replace(&mut self.crew_ui.approval.probed, true) {
             return;
@@ -145,6 +149,7 @@ impl State {
                         ..Shown::default()
                     });
                 }
+                self.crew_results_watch_queued();
                 self.crew_results_note_failures();
                 if auto && self.crew_ui.approvals.rules == Support::Yes {
                     self.raw_call("crew_rules", json!({}), Pending::Crew(Call::Approval(ApprovalCall::Rules)));
@@ -178,6 +183,23 @@ impl State {
             .or_else(|| members.iter().find(|m| m.chat_id.as_deref() == Some(r.session_id.as_str())))
     }
 
+    /// An edit already queued when this client first saw it (it reloaded, say) shows no line,
+    /// but is followed so that a later failure is news.
+    fn crew_results_watch_queued(&mut self) {
+        let results = &mut self.crew_ui.approval.results;
+        for r in self.crew_ui.approvals.requests.iter().filter(|r| r.edit_queued()) {
+            if results.iter().all(|x| x.id != r.request_id) {
+                results.push(Shown {
+                    id: r.request_id.clone(),
+                    was_pending: true,
+                    expired: true,
+                    chat_over: true,
+                    ..Shown::default()
+                });
+            }
+        }
+    }
+
     /// A result that turned into a failure (an edit's follow-up can fail minutes after it was
     /// queued) is news again, wherever its line had already gone.
     fn crew_results_note_failures(&mut self) {
@@ -199,11 +221,14 @@ impl State {
         self.crew_ui.approval.results = results;
     }
 
-    /// Keep the card Today shows open until it is answered or another is picked.
+    /// Keep the card Today shows open until it is answered or another is picked. Leaving
+    /// Today lets the next visit open its first card again.
     fn crew_today_pin(&mut self) {
         let today = self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
         let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
-        self.crew_ui.approval.expanded = open;
+        let ui = &mut self.crew_ui.approval;
+        ui.opened = today && (ui.opened || open.is_some());
+        ui.expanded = open;
     }
 
     /// Pin Today's open card and retire the result lines that had their time.
@@ -244,16 +269,17 @@ impl State {
         changed
     }
 
-    /// Today's open card: the pinned one, else one being edited, else the newest.
+    /// Today's open card: the pinned one. Before any was open on this visit, one being
+    /// edited, else the newest.
     pub(crate) fn crew_today_open(&self) -> Option<&ApprovalRequest> {
         let a = &self.crew_ui.approvals;
         let ui = &self.crew_ui.approval;
         let waits = |id: &String| a.get(id).filter(|r| r.is_pending());
-        ui.expanded
-            .as_ref()
-            .and_then(waits)
-            .or_else(|| ui.editing.iter().find_map(waits))
-            .or_else(|| a.pending().next())
+        let pinned = ui.expanded.as_ref().and_then(waits);
+        if pinned.is_some() || ui.opened {
+            return pinned;
+        }
+        ui.editing.iter().find_map(waits).or_else(|| a.pending().next())
     }
 
     /// The results Today still shows, newest first.
@@ -458,10 +484,15 @@ impl State {
                     }
                 }
                 Err(e) if e.code == CLOSED => {}
-                Err(e) => {
+                Err(e) if unknown_command(&e.code, &e.message) => {
                     log::info!("[crew.approvals] rules unavailable: {}", e.code);
                     a.rules = Support::No;
                     a.edit = Support::No;
+                }
+                // The host has the command, this read failed: the next ledger frame asks again.
+                Err(e) => {
+                    log::warn!("[crew.approvals] could not read the rules: {}", e.code);
+                    self.crew_ui.approval.probed = false;
                 }
             },
             ApprovalCall::Respond(id) => {
