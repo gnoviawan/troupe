@@ -49,6 +49,13 @@ export interface ServerSetupAnswers {
   telemetry?: { enabled: boolean }
 }
 
+export interface SetupPrivacyAnswers {
+  usageStats: boolean
+  errorReports: boolean
+}
+
+export type ServerSetupApplyBody = ServerSetupAnswers & { privacy?: SetupPrivacyAnswers }
+
 /** `GET /health` gains `setupRequired` (server HealthBody). */
 export interface SetupStatusResponse {
   setupRequired: boolean

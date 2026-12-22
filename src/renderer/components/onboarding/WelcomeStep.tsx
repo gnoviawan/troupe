@@ -8,6 +8,7 @@ import { ONBOARDING_TITLE_CLASS, TOUCH_TARGET_CLASS, useStepTitleFocus } from '.
 
 const OUTLINE = [
   'Check the agents on this computer',
+  'Choose what Troupe shares',
   'Pick a project folder',
   'Send your first message'
 ] as const

@@ -1,0 +1,21 @@
+export type TelemetryChoice = 'undecided' | 'granted' | 'denied'
+
+export type TelemetryDisabledBy = 'env' | 'ci' | 'config'
+
+export interface TelemetryView {
+  install_id: string
+  anonymous: boolean
+  usage: TelemetryChoice
+  errors: TelemetryChoice
+  noticed_at_ms: number | null
+  disabled_by: TelemetryDisabledBy | null
+  disabled_by_var: string | null
+}
+
+export interface TelemetryConsentChange {
+  anonymous?: boolean
+  usage?: TelemetryChoice
+  errors?: TelemetryChoice
+  noticed?: boolean
+  reset_install_id?: boolean
+}

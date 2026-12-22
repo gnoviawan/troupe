@@ -1,6 +1,11 @@
 import { BROWSER_ANCHORS } from '@/components/settings/browser-policy-copy'
 import { COMU_ANCHORS } from '@/components/settings/ComuPolicySettings'
 import {
+  PRIVACY_ANCHORS,
+  PRIVACY_COPY,
+  PRIVACY_PAGE_ID
+} from '@/components/settings/privacy/privacy-copy'
+import {
   REMOTE_ACCESS_ANCHORS as A,
   REMOTE_ACCESS_COPY as C,
   REMOTE_ACCESS_PAGE_ID
@@ -192,6 +197,34 @@ const APP_PREF_SEARCH_INDEX: SettingsSearchEntry[] = [
     description: 'Where Troupe downloads GitHub repositories that are not on this computer yet.',
     keywords: ['workspace', 'folder', 'clone', 'repositories', 'downloads'],
     anchorId: A.workspaceFolder
+  },
+  {
+    categoryId: PRIVACY_PAGE_ID,
+    label: PRIVACY_COPY['anonymous.label'],
+    description: PRIVACY_COPY['anonymous.description'],
+    keywords: ['privacy', 'telemetry', 'ping', 'anonymous', 'analytics', 'tracking'],
+    anchorId: rowId(PRIVACY_ANCHORS.anonymous)
+  },
+  {
+    categoryId: PRIVACY_PAGE_ID,
+    label: PRIVACY_COPY['usage.label'],
+    description: PRIVACY_COPY['usage.description'],
+    keywords: ['privacy', 'telemetry', 'usage', 'analytics', 'statistics', 'tracking', 'opt out'],
+    anchorId: rowId(PRIVACY_ANCHORS.usage)
+  },
+  {
+    categoryId: PRIVACY_PAGE_ID,
+    label: PRIVACY_COPY['errors.label'],
+    description: PRIVACY_COPY['errors.description'],
+    keywords: ['privacy', 'telemetry', 'crash', 'error reports', 'bug', 'diagnostics'],
+    anchorId: rowId(PRIVACY_ANCHORS.errors)
+  },
+  {
+    categoryId: PRIVACY_PAGE_ID,
+    label: PRIVACY_COPY['install.label'],
+    description: PRIVACY_COPY['install.description'],
+    keywords: ['privacy', 'telemetry', 'install id', 'reset id', 'identifier'],
+    anchorId: rowId(PRIVACY_ANCHORS.installId)
   },
   // Troupe MCP
   {

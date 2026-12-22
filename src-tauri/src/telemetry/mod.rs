@@ -119,6 +119,8 @@ struct Pending {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TelemetryView {
+    /// The random id usage stats and error reports carry. Not the host id.
+    pub install_id: String,
     pub anonymous: bool,
     pub usage: Choice,
     pub errors: Choice,
@@ -143,7 +145,17 @@ pub struct ConsentChange {
     /// `true` records that the one-time notice was shown.
     #[serde(default)]
     pub noticed: Option<bool>,
+    /// `true` replaces the install id with a fresh random one.
+    #[serde(default)]
+    pub reset_install_id: Option<bool>,
 }
+
+pub const SERVER_NOTICE: &str = "Troupe sends an anonymous daily ping. Usage stats \
+(which features and agents are used, tied to a random install ID) start once a paired Troupe \
+app has shown this notice. The anonymous ping and usage stats never contain your code, prompts, \
+file paths or project names. Error reports are sent only if someone turns them on. Choose in \
+Settings > Privacy, or set TROUPE_TELEMETRY=off to turn everything off. What is collected: \
+https://usetroupe.dev/docs/telemetry";
 
 pub fn start(
     state_dir: &Path,
@@ -154,7 +166,7 @@ pub fn start(
     INSTALLED
         .get_or_init(|| {
             Arc::new(Telemetry::open(
-                state_dir.join("telemetry"),
+                state::telemetry_dir(state_dir),
                 sessions_dir,
                 surface,
                 config_off,
@@ -306,6 +318,7 @@ impl Telemetry {
         let state = self.state.lock();
         let off = self.env.lock().off;
         TelemetryView {
+            install_id: state.install_id.to_wire(),
             anonymous: state.anonymous,
             usage: state.usage,
             errors: state.errors,
@@ -393,6 +406,15 @@ impl Telemetry {
         self.wake.notify_one();
     }
 
+    pub fn print_notice_if_unrecorded(&self) -> bool {
+        let view = self.view();
+        if view.noticed_at_ms.is_some() || view.disabled_by.is_some() {
+            return false;
+        }
+        eprintln!("{SERVER_NOTICE}");
+        true
+    }
+
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
         let env = *self.env.lock();
         let mut state = self.state.lock();
@@ -411,6 +433,9 @@ impl Telemetry {
         if change.noticed == Some(true) && next.noticed_at_ms.is_none() {
             next.noticed_at_ms = Some(Utc::now().timestamp_millis());
         }
+        if change.reset_install_id == Some(true) {
+            next.install_id = state::InstallId::mint();
+        }
         state::save(&self.dir, &next)?;
         *state = next.clone();
         drop(state);
@@ -420,6 +445,7 @@ impl Telemetry {
             usage = ?next.usage,
             errors = ?next.errors,
             noticed = next.noticed_at_ms.is_some(),
+            install_id_reset = change.reset_install_id == Some(true),
             "consent changed"
         );
         let mut pending = self.pending.lock();

@@ -138,7 +138,7 @@ fn read_control_discovery(state_dir: &Path) -> Result<Option<ControlDiscovery>, 
     Ok(Some(discovery))
 }
 
-pub(super) fn control_ports(state_dir: &Path) -> Result<Vec<u16>, String> {
+pub(crate) fn control_ports(state_dir: &Path) -> Result<Vec<u16>, String> {
     // The owner-only discovery document is the only port source. In particular
     // there is no guessing at the configured/default port: a stale guess could
     // send the host-local credential to whichever unrelated local process now

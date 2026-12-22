@@ -298,7 +298,7 @@
     },
     "setup": {
       "sources": {
-        "src/renderer/components/setup/ServerSetupWizard.tsx": "20e5522cc5ab2cc15e3cba6ffdee8237eefed478",
+        "src/renderer/components/setup/ServerSetupWizard.tsx": "e76d9c20a65171143f01b6b9bd6cd46f9b34242c",
         "src/renderer/components/setup/RestartingScreen.tsx": "f362a6376b52771b5dcd26f7cdcaee1dd9ebc081",
         "src/renderer/components/onboarding/onboarding-gate.ts": "7440f31af72b763d5e4de10e8cdec6aa4d297ba9",
         "src/renderer/components/onboarding/land-onboarding.ts": "c85cf73b73c42056b73daaaebc30f7bce1fea5b9"

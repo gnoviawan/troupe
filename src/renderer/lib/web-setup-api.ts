@@ -43,6 +43,7 @@ import {
   SETUP_TOKEN_PARAM,
   type ServerConfigResponse,
   type ServerSetupAnswers,
+  type ServerSetupApplyBody,
   type SetupApplyReply,
   type SetupStatusResponse,
   type SetupValidateResponse
@@ -201,7 +202,7 @@ function desktopUnsupported<T>(operation: string): IpcResult<T> {
 export interface WebSetupApi {
   getStatus(): Promise<IpcResult<SetupStatusResponse>>
   validate(answers: ServerSetupAnswers): Promise<IpcResult<SetupValidateResponse>>
-  apply(answers: ServerSetupAnswers): Promise<IpcResult<SetupApplyReply>>
+  apply(answers: ServerSetupApplyBody): Promise<IpcResult<SetupApplyReply>>
   getServerConfig(): Promise<IpcResult<ServerConfigResponse>>
   applyServerConfig(answers: ServerSetupAnswers): Promise<IpcResult<SetupApplyReply>>
 }
@@ -230,7 +231,7 @@ export const webSetupApi: WebSetupApi = {
    * reply ({host, port, webAuthToken?}) arrives before the ~400ms-delayed
    * restart; the wizard's restarting screen owns the reconnect/redirect.
    */
-  async apply(answers: ServerSetupAnswers): Promise<IpcResult<SetupApplyReply>> {
+  async apply(answers: ServerSetupApplyBody): Promise<IpcResult<SetupApplyReply>> {
     if (isTauriContext()) return desktopUnsupported('Server setup')
     const result = await setupPostJson<SetupApplyReply>(SETUP_API_PATHS.apply, answers)
     if (result.success) {
