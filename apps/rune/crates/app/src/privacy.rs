@@ -310,9 +310,11 @@ impl State {
         let late = p.stalled.iter().position(|out| out.seq == seq).map(|i| p.stalled.remove(i));
         let mut again = false;
         let mut refusal_saved = false;
+        let mut stale_grant = false;
         let mut undone = Vec::new();
         let outcome = reply.map(|view| {
             let Some(request) = answered.or(late) else { return };
+            stale_grant = request.change.is_some_and(|change| change.ignored_in(&view));
             if seq > p.applied {
                 p.applied = seq;
                 p.elsewhere += u64::from(view.moved_elsewhere(p.view.as_ref(), request.change.as_ref()));
@@ -335,6 +337,11 @@ impl State {
         {
             undone = p.saved(&change, asked, true);
         }
+        let outcome = if stale_grant {
+            Err(Failure::new("TELEMETRY_STALE_GRANT", "The host kept a refusal newer than this answer."))
+        } else {
+            outcome
+        };
         if answered.is_some() {
             p.out = None;
         }
