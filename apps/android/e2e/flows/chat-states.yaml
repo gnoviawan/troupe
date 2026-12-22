@@ -108,9 +108,9 @@ appId: ${APP_ID}
 
 - tapOn: "Add to chat"
 - extendedWaitUntil:
-    visible: "Photo"
+    visible: "Photos"
     timeout: 10000
-- tapOn: "Photo"
+- tapOn: "Photos"
 - extendedWaitUntil:
     visible: "(?i)photo taken on.*"
     timeout: 20000
