@@ -20,6 +20,8 @@ use super::TermulBrowserInput;
 
 const ACTIONS: [&str; 5] = ["navigate", "click", "wait", "new_tab", "screenshot"];
 const KEYS: [&str; 6] = ["url", "selector", "text", "ms", "tabId", "x"];
+/// A number no other argument carries, so its text in a rejection can only be a quote.
+const BAD_NUMBER: u64 = 987_654_321;
 
 #[derive(Clone, Debug)]
 enum Place {
@@ -189,7 +191,12 @@ proptest! {
         action in select(&ACTIONS[..]),
         arguments in arguments(),
         wrong in 0usize..6,
-        bad in value(99).prop_filter("not a string or null", |v| !v.is_string() && !v.is_null()),
+        bad in prop_oneof![
+            Just(json!(BAD_NUMBER)),
+            Just(json!(true)),
+            Just(json!({ "inner": "VALUE-bad-inner" })),
+            Just(json!(["VALUE-bad-item"])),
+        ],
     ) {
         let mut raw = call(action, &arguments, &Element::None, 0).raw;
         let map = raw.as_object_mut().expect("an object");
@@ -212,6 +219,12 @@ proptest! {
         let error = TermulBrowserInput::parse(raw.clone()).expect_err("a wrongly typed call");
         let mut quoted = Vec::new();
         markers(&raw, &mut quoted);
+        // A scalar wrong value is quoted only as its type name, never as its text.
+        match &bad {
+            Value::Number(_) => quoted.push(BAD_NUMBER.to_string()),
+            Value::Bool(_) => quoted.push("true".to_owned()),
+            _ => {}
+        }
         for marker in quoted {
             prop_assert!(!error.contains(&marker), "{:?} quotes {:?} from {}", error, marker, raw);
         }
