@@ -235,16 +235,16 @@ async fn letting_a_member_go_deletes_their_routines() {
     );
     assert!(reply.ok, "{reply:?}");
     assert!(host.service.routines().unwrap().is_empty());
-    for request in ["crew_routine_save", "crew_routine_ask"] {
+    for (request, command) in [
+        ("crew_routine_save", "gone-2"),
+        ("crew_routine_ask", "gone-3"),
+    ] {
         let payload = if request == "crew_routine_ask" {
             json!({ "memberId": "rt-gone", "text": "Every day" })
         } else {
             digest("rt-gone")
         };
-        assert_eq!(
-            code(env, request, Some("gone-2"), payload).await,
-            "not_found"
-        );
+        assert_eq!(code(env, request, Some(command), payload).await, "not_found");
     }
 }
 
