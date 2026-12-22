@@ -116,7 +116,10 @@
       "custom"
     ]
   },
+  "connect_host_linked": {},
   "connect_linked": {},
+  "connect_relay_session_started": {},
+  "connect_signed_up": {},
   "crew_member_hired": {},
   "daily_ping": {
     "arch": ["x86_64", "aarch64", "other"],
@@ -189,6 +192,9 @@
   },
   "install_first_seen": {
     "first_version": "semver"
+  },
+  "install_owner_observed": {
+    "owner_hash": "hex64"
   },
   "mcp_installed": {
     "source": ["registry", "custom"]

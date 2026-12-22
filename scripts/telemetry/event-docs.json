@@ -23,9 +23,21 @@
     "sent_when": "Each time you start a chat",
     "tier": "Usage stats"
   },
+  "connect_host_linked": {
+    "sent_when": "Each time you link a computer to your Troupe Connect account",
+    "tier": "Troupe Connect account"
+  },
   "connect_linked": {
     "sent_when": "Each time you link this computer to Troupe Connect",
     "tier": "Usage stats"
+  },
+  "connect_relay_session_started": {
+    "sent_when": "When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer",
+    "tier": "Troupe Connect account"
+  },
+  "connect_signed_up": {
+    "sent_when": "Once, when you first sign in to Troupe Connect",
+    "tier": "Troupe Connect account"
   },
   "crew_member_hired": {
     "sent_when": "Each time you hire a Crew member",
@@ -53,6 +65,10 @@
   },
   "install_first_seen": {
     "sent_when": "Once, the first time usage stats are on",
+    "tier": "Usage stats"
+  },
+  "install_owner_observed": {
+    "sent_when": "Once for each link of this computer to Troupe Connect",
     "tier": "Usage stats"
   },
   "mcp_installed": {

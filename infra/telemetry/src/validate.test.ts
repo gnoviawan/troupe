@@ -6,6 +6,7 @@ import {
   MAX_EXCEPTION_LIST_BYTES,
   MAX_EXCEPTIONS,
   MAX_FRAMES,
+  OWNER_KEYED_EVENTS,
   parseBatch,
   parseCatalog
 } from './validate'
@@ -199,6 +200,38 @@ describe('parseBatch', () => {
     expect(reasonFor({ count: 1.5 })).toBe('invalid_property')
     expect(reasonFor({ count: '3' })).toBe('invalid_property')
     expect(reasonFor({ ratio: '0.5' })).toBe('invalid_property')
+  })
+
+  test('accepts only 64 lowercase hex characters in a hex64 field', () => {
+    const catalog = parseCatalog({ daily_ping: { owner_hash: 'hex64' } })
+    const reasonFor = (owner_hash: unknown) => {
+      const result = parseBatch(body(ping({ properties: { owner_hash } })), NOW, catalog)
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor('a'.repeat(64))).toBe('ok')
+    expect(reasonFor('0123456789abcdef'.repeat(4))).toBe('ok')
+    expect(reasonFor('A'.repeat(64))).toBe('invalid_property')
+    expect(reasonFor('a'.repeat(63))).toBe('invalid_property')
+    expect(reasonFor('a'.repeat(65))).toBe('invalid_property')
+    expect(reasonFor('g'.repeat(64))).toBe('invalid_property')
+    expect(reasonFor('72639723')).toBe('invalid_property')
+    expect(reasonFor('me@example.com')).toBe('invalid_property')
+  })
+
+  test('Connect events are keyed by an owner hash and every other event by a UUID', () => {
+    const hash = '0123456789abcdef'.repeat(4)
+    const reasonFor = (event: string, distinct_id: string) => {
+      const result = parseBatch(body(ping({ event, distinct_id, properties: {} })), NOW)
+      return result.ok ? result.events[0]?.distinct_id : result.reason
+    }
+    for (const event of OWNER_KEYED_EVENTS) {
+      expect(reasonFor(event, hash)).toBe(hash)
+      expect(reasonFor(event, ID)).toBe('invalid_shape')
+      expect(reasonFor(event, hash.slice(1))).toBe('invalid_shape')
+      expect(reasonFor(event, '72639723')).toBe('invalid_shape')
+    }
+    expect(reasonFor('daily_ping', hash)).toBe('invalid_shape')
+    expect(reasonFor('install_owner_observed', hash)).toBe('invalid_shape')
   })
 
   test('names the index of the first bad event', () => {

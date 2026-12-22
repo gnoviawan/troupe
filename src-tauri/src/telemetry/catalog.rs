@@ -26,6 +26,7 @@ impl Tier {
 pub enum PropType {
     Semver,
     Integer,
+    Hex64,
     OneOf(&'static [&'static str]),
     /// `agent:class:stage` of an [`AgentFailure`].
     Fingerprint,
@@ -39,6 +40,7 @@ impl PropType {
         match self {
             Self::Semver => "semver".into(),
             Self::Integer => "integer".into(),
+            Self::Hex64 => "hex64".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
             Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
@@ -237,6 +239,15 @@ const HEARTBEAT: EventSpec = usage(
     ],
 );
 
+const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
+    name: "install_owner_observed",
+    tier: Tier::Usage,
+    sent_when: "Once for each link of this computer to Troupe Connect",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[("owner_hash", PropType::Hex64)],
+};
+
 pub const CATALOG: &[EventSpec] = &[
     DAILY_PING,
     TELEMETRY_OPTED_OUT,
@@ -252,10 +263,37 @@ pub const CATALOG: &[EventSpec] = &[
     CONNECT_LINKED,
     CREW_MEMBER_HIRED,
     HEARTBEAT,
+    INSTALL_OWNER_OBSERVED,
     EXCEPTION,
     AGENT_FAILED,
     WRITER_UNHEALTHY,
     UPDATE_FAILED,
+];
+
+/// An event the Troupe Connect service sends for a signed-in account, keyed by
+/// its owner hash. Hosts never record these; they are listed here so the
+/// ingest allowlist and the docs table come from one catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectEventSpec {
+    pub name: &'static str,
+    pub sent_when: &'static str,
+}
+
+pub const CONNECT_TIER_LABEL: &str = "Troupe Connect account";
+
+pub const CONNECT_EVENTS: &[ConnectEventSpec] = &[
+    ConnectEventSpec {
+        name: "connect_signed_up",
+        sent_when: "Once, when you first sign in to Troupe Connect",
+    },
+    ConnectEventSpec {
+        name: "connect_host_linked",
+        sent_when: "Each time you link a computer to your Troupe Connect account",
+    },
+    ConnectEventSpec {
+        name: "connect_relay_session_started",
+        sent_when: "When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer",
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,6 +321,7 @@ pub enum TelemetryEvent {
     ConnectLinked,
     CrewMemberHired,
     Heartbeat(Heartbeat),
+    InstallOwnerObserved(OwnerHash),
 }
 
 impl TelemetryEvent {
@@ -306,6 +345,7 @@ impl TelemetryEvent {
             Self::ConnectLinked => &CONNECT_LINKED,
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
+            Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
         }
     }
 
@@ -328,6 +368,9 @@ impl TelemetryEvent {
                 props.insert("arch".into(), ping.arch.as_str().into());
                 props.insert("channel".into(), ping.channel.as_str().into());
                 props.insert("surface".into(), ping.surface.as_str().into());
+            }
+            Self::InstallOwnerObserved(owner) => {
+                props.insert("owner_hash".into(), owner.as_str().into());
             }
             Self::Exception(report) => {
                 props.insert("$exception_list".into(), report.exception_list());
@@ -580,6 +623,26 @@ impl DailyPing {
     }
 }
 
+/// The keyed hash Troupe Connect computes from an account's GitHub user id.
+/// Only Connect holds the key, so the host can pass the hash on but never
+/// derive it or reverse it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerHash(String);
+
+impl OwnerHash {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let is_hex64 = raw.len() == 64
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        is_hex64.then(|| Self(raw.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Version(&'static str);
 
@@ -654,6 +717,11 @@ pub fn catalog_json() -> Value {
                 .collect();
             (spec.name, keys)
         })
+        .chain(
+            CONNECT_EVENTS
+                .iter()
+                .map(|spec| (spec.name, BTreeMap::new())),
+        )
         .collect();
     serde_json::to_value(events).unwrap_or_default()
 }
@@ -668,6 +736,13 @@ pub fn event_docs_json() -> Value {
             });
             (spec.name, docs)
         })
+        .chain(CONNECT_EVENTS.iter().map(|spec| {
+            let docs = serde_json::json!({
+                "tier": CONNECT_TIER_LABEL,
+                "sent_when": spec.sent_when,
+            });
+            (spec.name, docs)
+        }))
         .collect();
     serde_json::to_value(events).unwrap_or_default()
 }

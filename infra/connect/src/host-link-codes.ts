@@ -2,6 +2,7 @@ import { atRestSecretMaterial, type ConnectRuntime, jsonResponse, requireSession
 import { mapHostConflictError } from './app-hosts'
 import { encryptSecretAtRest, randomToken, sha256B64Url } from './crypto'
 import { linkRequestAllowsLogin } from './store-core'
+import { recordConnectEvent } from './telemetry'
 import type { ConnectUser, HostLinkRequestRecord } from './types'
 import { HOST_LINK_CODE_TTL_MS, MAX_HOST_REQUEST_ATTEMPTS } from './types'
 
@@ -145,6 +146,7 @@ export async function handleRedeemHostLinkCode(
           return expiredResponse(request)
         case 'approved':
           console.info(`host ${res.hostId} linked by one-click code for ${user.githubUserId}`)
+          recordConnectEvent(rt, 'connect_host_linked', user.githubUserId)
           return jsonResponse(request, 200, {
             ok: true,
             hostId: res.hostId,

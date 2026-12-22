@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use super::catalog::{
     catalog_json, event_docs_json, join_within, AgentFailure, AgentFailureClass, AgentKind,
     AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource, Os,
-    Surface, TelemetryEvent, Tier, UpdateStage, Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
+    OwnerHash, Surface, TelemetryEvent, Tier, UpdateStage, Version, WriterFailure, CATALOG,
+    WIRE_STRING_MAX,
 };
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -70,9 +71,29 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
             "agent_failed",
             "writer_unhealthy",
             "update_failed",
+            "connect_host_linked",
+            "connect_relay_session_started",
+            "connect_signed_up",
+            "install_owner_observed",
         ]),
         json!({
+            "connect_host_linked": {
+                "tier": "Troupe Connect account",
+                "sent_when": "Each time you link a computer to your Troupe Connect account",
+            },
+            "connect_relay_session_started": {
+                "tier": "Troupe Connect account",
+                "sent_when": "When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer",
+            },
+            "connect_signed_up": {
+                "tier": "Troupe Connect account",
+                "sent_when": "Once, when you first sign in to Troupe Connect",
+            },
             "daily_ping": { "tier": "Anonymous ping", "sent_when": "Once per day (UTC)" },
+            "install_owner_observed": {
+                "tier": "Usage stats",
+                "sent_when": "Once for each link of this computer to Troupe Connect",
+            },
             "telemetry_opted_out": {
                 "tier": "Usage stats",
                 "sent_when": "Each time you turn usage stats off after the notice",
@@ -104,8 +125,15 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
         json!({
             "daily_ping": catalog["daily_ping"],
             "telemetry_opted_out": catalog["telemetry_opted_out"],
+            "connect_host_linked": catalog["connect_host_linked"],
+            "connect_relay_session_started": catalog["connect_relay_session_started"],
+            "connect_signed_up": catalog["connect_signed_up"],
+            "install_owner_observed": catalog["install_owner_observed"],
         }),
         json!({
+            "connect_host_linked": {},
+            "connect_relay_session_started": {},
+            "connect_signed_up": {},
             "daily_ping": {
                 "arch": ["x86_64", "aarch64", "other"],
                 "channel": ["stable", "nightly"],
@@ -113,10 +141,13 @@ fn the_catalog_lists_the_ping_with_exactly_its_five_properties() {
                 "surface": ["desktop", "server"],
                 "version": "semver",
             },
+            "install_owner_observed": { "owner_hash": "hex64" },
             "telemetry_opted_out": {},
         })
     );
 }
+
+const OWNER_HASH: &str = "8f3b2a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a";
 
 fn samples() -> Vec<TelemetryEvent> {
     vec![
@@ -156,6 +187,7 @@ fn samples() -> Vec<TelemetryEvent> {
             idle_rss_mb: Some(120),
             ..Heartbeat::default()
         }),
+        TelemetryEvent::InstallOwnerObserved(OwnerHash::parse(OWNER_HASH).unwrap()),
     ]
 }
 
@@ -407,6 +439,48 @@ fn the_heartbeat_joins_agents_and_omits_an_unknown_rss() {
             "subagents_7d": 1,
             "chats_7d": 3,
             "agents_used": "claude-acp,codex-acp,custom",
+        })
+    );
+}
+
+#[test]
+fn an_owner_hash_is_exactly_64_lowercase_hex_characters() {
+    assert_eq!(
+        OwnerHash::parse(OWNER_HASH).map(|hash| hash.as_str().to_string()),
+        Some(OWNER_HASH.to_string())
+    );
+    let bad = [
+        String::new(),
+        "72639723".to_string(),
+        "me@example.com".to_string(),
+        OWNER_HASH[1..].to_string(),
+        format!("{OWNER_HASH}0"),
+        OWNER_HASH.to_uppercase(),
+        format!("{}g", &OWNER_HASH[1..]),
+    ];
+    for raw in bad {
+        assert_eq!(OwnerHash::parse(&raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn the_owner_event_is_a_usage_event_keyed_by_the_install_id_with_only_the_hash() {
+    let install_id = InstallId::mint();
+    let at = Utc.with_ymd_and_hms(2026, 12, 22, 4, 0, 0).unwrap();
+    let event = TelemetryEvent::InstallOwnerObserved(OwnerHash::parse(OWNER_HASH).unwrap());
+    assert_eq!(event.tier(), Tier::Usage);
+    let queued = Queued::new(event, install_id, at);
+    let body: Value = serde_json::from_slice(&batch_body(std::slice::from_ref(&queued))).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "batch": [{
+                "event": "install_owner_observed",
+                "uuid": queued.uuid.to_string(),
+                "distinct_id": install_id.to_wire(),
+                "timestamp": "2026-12-22T04:00:00.000Z",
+                "properties": { "owner_hash": OWNER_HASH },
+            }],
         })
     );
 }

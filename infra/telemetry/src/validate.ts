@@ -3,6 +3,7 @@ import catalogJson from './catalog.json'
 export type PropertyType =
   | 'string'
   | 'semver'
+  | 'hex64'
   | 'integer'
   | 'number'
   | 'boolean'
@@ -48,9 +49,24 @@ export const MAX_EXCEPTION_LIST_BYTES = 64 * 1024
 const MAX_EVENT_AGE_MS = 30 * 24 * 60 * 60 * 1000
 const MAX_EVENT_LEAD_MS = 24 * 60 * 60 * 1000
 
-const NAMED_TYPES = new Set(['string', 'semver', 'integer', 'number', 'boolean', 'exception_list'])
+const NAMED_TYPES = new Set([
+  'string',
+  'semver',
+  'hex64',
+  'integer',
+  'number',
+  'boolean',
+  'exception_list'
+])
 const EVENT_FIELDS = new Set(['event', 'distinct_id', 'uuid', 'timestamp', 'properties'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HEX64 = /^[0-9a-f]{64}$/
+/** Sent by Troupe Connect and keyed by the account's owner hash; every other event has a UUID. */
+export const OWNER_KEYED_EVENTS: ReadonlySet<string> = new Set([
+  'connect_signed_up',
+  'connect_host_linked',
+  'connect_relay_session_started'
+])
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.\d{1,8})?)?$/
 const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
@@ -104,6 +120,8 @@ function matchesType(
       return typeof value === 'string'
     case 'semver':
       return typeof value === 'string' && SEMVER.test(value)
+    case 'hex64':
+      return typeof value === 'string' && HEX64.test(value)
     case 'boolean':
       return typeof value === 'boolean'
     case 'integer':
@@ -227,7 +245,8 @@ function parseEvent(
   if (typeof event !== 'string') return { ok: false, reason: 'invalid_shape' }
   const allowed = catalog.get(event)
   if (!allowed) return { ok: false, reason: 'unknown_event' }
-  if (typeof distinct_id !== 'string' || !UUID.test(distinct_id)) {
+  const idShape = OWNER_KEYED_EVENTS.has(event) ? HEX64 : UUID
+  if (typeof distinct_id !== 'string' || !idShape.test(distinct_id)) {
     return { ok: false, reason: 'invalid_shape' }
   }
   if (typeof uuid !== 'string' || !UUID.test(uuid)) return { ok: false, reason: 'invalid_shape' }
