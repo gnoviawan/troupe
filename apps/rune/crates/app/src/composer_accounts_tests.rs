@@ -168,6 +168,38 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
     assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "the restart finished");
 }
 
+/// The model panel's account row and its list do all the toolbar chip did.
+#[test]
+fn the_model_panel_picks_and_manages_the_chats_account() {
+    const CHAT_KEY: &str = "composer-chat-chat-1";
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, &format!("{CHAT_KEY}-agent"));
+    let row = format!("{CHAT_KEY}-account");
+    assert_eq!(chip_label(&rt, &row).as_deref(), Some("Claude account: Personal, 5-hour 42% used. Change account"));
+    crate::tests::tap(&mut rt, &row);
+    let work = format!("{CHAT_KEY}-account-row-work");
+    assert!(crate::tests::present(&rt, &work), "the list takes the panel's place");
+    crate::tests::tap(&mut rt, &work);
+    let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
+    assert_eq!(set["accountId"], "work");
+    assert!(!crate::tests::present(&rt, &work), "and the models come back");
+
+    // Closing the panel leaves the list, so it opens on the models again.
+    let mut rt = claude_chat();
+    crate::tests::tap(&mut rt, &format!("{CHAT_KEY}-agent"));
+    crate::tests::tap(&mut rt, &row);
+    let host = Host::Chat(CHAT.into());
+    let open = |rt: &mut Runtime<State>, open: bool| rt.update(|s, tx| s.selector_act(&host, ui::composer::selector::SelectorAct::Open(open), tx));
+    open(&mut rt, false);
+    open(&mut rt, true);
+    settle(&mut rt);
+    assert!(crate::tests::present(&rt, &row));
+    crate::tests::tap(&mut rt, &row);
+    crate::tests::tap(&mut rt, &format!("{CHAT_KEY}-account-manage"));
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open), "Manage accounts closes the panel");
+    assert!(rt.state.session.composer.account_chips.open.is_none());
+}
+
 #[test]
 fn a_busy_chat_moves_to_its_new_account_when_its_reply_ends() {
     let mut rt = claude_chat();

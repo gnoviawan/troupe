@@ -896,7 +896,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     }
     if let Some(selector) = &spec.selector {
         let close = hooks.agent.clone();
-        let chip = super::selector::selector_chip(t, selector, rest, &hooks.selector, move |s: &mut S| close(s, false), layer);
+        let chip = super::selector::selector_chip(t, selector, rest, &hooks.selector, move |s: &mut S| close(s, false));
         if spec.place == Place::Phone {
             start = start.child(chip);
         } else {
@@ -1020,7 +1020,8 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(8.0), None, Some(8.0), Some(4.0));
         host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
     }
-    host.child(tray).children(std::mem::take(layer))
+    let handoff = spec.selector.as_ref().and_then(|s| super::selector::handoff_line(t, s));
+    host.children(handoff).child(tray).children(std::mem::take(layer))
 }
 
 /// The field's text style: the suggestion overlay draws in it so it sits where the placeholder

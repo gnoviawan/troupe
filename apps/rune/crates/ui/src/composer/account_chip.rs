@@ -72,7 +72,7 @@ pub enum AccountAct {
 
 pub type OnAccount<S> = Rc<dyn Fn(&mut S, &'static str, AccountAct)>;
 
-fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
+pub(super) fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
     let c = &t.colors;
     match tone {
         UsageTone::Normal => c.secondary_foreground,
@@ -81,7 +81,7 @@ fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
     }
 }
 
-fn dot(t: &Tokens, d: ChipDot) -> El {
+pub(super) fn dot(t: &Tokens, d: ChipDot) -> El {
     let c = &t.colors;
     let fill = match d {
         ChipDot::Ok => c.success,

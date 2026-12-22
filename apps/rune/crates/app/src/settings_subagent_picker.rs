@@ -360,7 +360,11 @@ impl State {
             pill_label: pill.label,
             pill_aria: pill.aria,
             armed: false,
+            armed_name: None,
             pending: false,
+            current_config_id: ctx.current.clone(),
+            opens_below: false,
+            account: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             context_summary: None,
@@ -369,6 +373,7 @@ impl State {
             starred_ids: pill.starred_ids,
             open_flyout: panel.open_flyout.clone(),
             setup: None,
+            confirm_model: None,
             other_sign_in: None,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
@@ -428,11 +433,7 @@ impl State {
             SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
             SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
             SelectorAct::SetOption { option_id, value } => {
-                // A footer option's flyout closes on its pick; the Edit flyout stays open.
-                let panel = &mut self.subagents_ui.panel;
-                if panel.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
-                    panel.open_flyout = None;
-                }
+                self.subagents_ui.panel.open_flyout = None;
                 let Some((_, ctx)) = self.subagent_picker_ctx(id) else { return };
                 let option = ctx.option(&option_id);
                 let context = option.is_some_and(sel::is_context_option);
@@ -475,6 +476,7 @@ impl State {
             | SelectorAct::OpenFactoryKey { .. }
             | SelectorAct::SaveFactoryKey { .. }
             | SelectorAct::CancelFactoryKey
+            | SelectorAct::Account { .. }
             | SelectorAct::Wait
             | SelectorAct::CancelTurnAndSwitch
             | SelectorAct::CancelSwitch
@@ -605,9 +607,9 @@ fn subagent_selector_hooks(id: &str) -> SelectorHooks<State> {
 }
 
 /// The profile's model chip (`AgentModelSelector` on `ProfileRow`): the composer's pill and
-/// `SelectorPanelV2` over the profile's selector.
-pub(crate) fn profile_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer: &mut Vec<El>) -> El {
+/// panel over the profile's selector.
+pub(crate) fn profile_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object]) -> El {
     let id = p["id"].as_str().unwrap_or_default();
     let spec = s.subagent_selector_spec(p, all);
-    selector_chip(t, &spec, false, &subagent_selector_hooks(id), State::subagents_close_picker, layer)
+    selector_chip(t, &spec, false, &subagent_selector_hooks(id), State::subagents_close_picker)
 }

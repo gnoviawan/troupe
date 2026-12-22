@@ -1,17 +1,49 @@
-//! Status blocks, busy confirmation, install state, in-picker agent setup and
-//! sign-in forms (`SelectorRows.tsx`, `PanelAgentSetup.tsx`, `SignInActions.tsx`).
+//! In-picker agent setup and the sign-in form (`PanelAgentSetup.tsx`, `SignInActions.tsx`), and
+//! the phone sheet's status blocks (`SelectorRows.tsx`; the panel's are in `states`).
 
 use crate::overlay::FieldMenu as _;
 use model::selector::{AgentTab, ModelStatus, SetupPhase};
-use rune::{El, Tx, col, icon, row, text, text_input};
+use rune::{El, Span, TextEdit, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::rows::{agent_glyph, list_message, tab_icon_data};
+use super::rows::{ROW_PX, agent_glyph, tab_icon_data};
 use crate::agent_icon::AgentIcons;
 use super::{SelectorAct, SelectorHooks, SetupView, SignInView};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS};
-use crate::{Button, ButtonSize, ButtonVariant, Spinner};
+use crate::{Button, ButtonSize, ButtonVariant, Spinner, panel_field_state};
+
+fn list_message(t: &Tokens, title: String, detail: Option<&str>, loading: bool) -> El {
+    let c = &t.colors;
+    let mut lead = row().gap(6.0).items_center();
+    if loading {
+        lead = lead.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
+    }
+    lead = lead.child(
+        text(title)
+            .font(TEXT_XS)
+            .color(c.foreground)
+            .wrap(),
+    );
+    let mut box_el = col()
+        .role("status")
+        .w_full()
+        .min_h(64.0)
+        .justify_center()
+        .gap(2.0)
+        .px(8.0)
+        .py(6.0)
+        .child(lead);
+    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
+        box_el = box_el.child(
+            text(detail.to_owned())
+                .font(TEXT_XS)
+                .color(c.muted_foreground)
+                .wrap(),
+        );
+    }
+    box_el
+}
 
 pub(super) fn busy_block<S: 'static>(
     t: &'static Tokens,
@@ -189,14 +221,51 @@ pub(super) fn status_actions<S: 'static>(
     out
 }
 
-/// `SignInActions`: agent and terminal method buttons (agent-run methods first), API-key input
-/// (masked), gateway form, and guidance notes. Secrets are never logged.
+/// The sign-in form in the phone sheet, whose fields keep the sheet's own look.
 pub(super) fn sign_in_actions<S: 'static>(
     t: &'static Tokens,
     key: &str,
     sign: &SignInView<'_>,
     disabled: bool,
     retry_act: SelectorAct,
+    hooks: &SelectorHooks<S>,
+) -> El {
+    sign_in_form(t, key, sign, disabled, retry_act, sheet_field, hooks)
+}
+
+/// How a sign-in field is drawn: its text, placeholder and whether it is off.
+type Field = fn(&Tokens, &TextEdit, &str, bool) -> El;
+
+fn sheet_field(t: &Tokens, edit: &TextEdit, placeholder: &str, disabled: bool) -> El {
+    let c = &t.colors;
+    text_input(edit, TEXT_XS)
+        .label(placeholder.to_owned())
+        .placeholder(placeholder.to_owned(), c.muted_foreground)
+        .color(c.foreground)
+        .h(30.0)
+        .align_y(rune::Align::Center)
+        .px(8.0)
+        .radius(6.0)
+        .fill(c.input)
+        .border(0.5, c.border)
+        .disabled(disabled)
+}
+
+/// The panel's field: 32 px (44 for a finger), its edge 3:1 against the card.
+fn setup_field(t: &Tokens, edit: &TextEdit, placeholder: &str, disabled: bool) -> El {
+    let field = panel_field_state(t, edit, placeholder, crate::pointer::coarse(), disabled);
+    if disabled { field } else { field.border(1.0, t.colors.field_border) }
+}
+
+/// `SignInActions`: agent and terminal method buttons (agent-run methods first), API-key input
+/// (masked), gateway form, and guidance notes. Secrets are never logged.
+fn sign_in_form<S: 'static>(
+    t: &'static Tokens,
+    key: &str,
+    sign: &SignInView<'_>,
+    disabled: bool,
+    retry_act: SelectorAct,
+    field: Field,
     hooks: &SelectorHooks<S>,
 ) -> El {
     let c = &t.colors;
@@ -218,14 +287,7 @@ pub(super) fn sign_in_actions<S: 'static>(
     }
 
     let factory = sign.methods.iter().find(|m| m.id == "factory-api-key");
-    let mut runnable: Vec<_> = sign
-        .methods
-        .iter()
-        .filter(|m| (m.kind == "agent" || m.kind == "terminal") && m.id != "factory-api-key")
-        .collect();
-    // `byInPlaceFirst`: agent-run methods finish in place, a terminal opens a tab; the sort is
-    // stable, so each group keeps the agent's order.
-    runnable.sort_by_key(|m| m.kind == "terminal");
+    let runnable = sign.runnable();
     let api_keys: Vec<_> = sign.methods.iter().filter(|m| m.kind == "api-key" && m.id != "factory-api-key").collect();
     let gateway = sign.methods.iter().find(|m| m.kind == "gateway");
     let guidance: Vec<_> = sign.methods.iter().filter(|m| m.kind == "guidance").collect();
@@ -264,18 +326,10 @@ pub(super) fn sign_in_actions<S: 'static>(
         let on = hooks.act.clone();
         let cid = sign.config_id.clone();
         let mid = method.id.clone();
-        let input = text_input(sign.api_key_edit, TEXT_XS)
+        let input = field(t, sign.api_key_edit, "API key", false)
             .key(format!("{key}-apikey-{}", method.id))
             .label("API key")
-            .placeholder("API key", c.muted_foreground)
-            .color(c.foreground)
             .w_full()
-            .h(30.0)
-            .align_y(rune::Align::Center)
-            .px(8.0)
-            .radius(6.0)
-            .fill(c.input)
-            .border(0.5, c.border)
             // Masked: bullets as the key is typed; no copy, undo or accessible text.
             .secure()
             .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)));
@@ -309,31 +363,15 @@ pub(super) fn sign_in_actions<S: 'static>(
         let on = hooks.act.clone();
         let cid = sign.config_id.clone();
         let mid = gw.id.clone();
-        let url_input = text_input(sign.gateway_url_edit, TEXT_XS)
+        let url_input = field(t, sign.gateway_url_edit, "Gateway base URL", false)
             .key(format!("{key}-gw-url"))
             .label("Gateway base URL")
-            .placeholder("Gateway base URL", c.muted_foreground)
-            .color(c.foreground)
             .w_full()
-            .h(30.0)
-            .align_y(rune::Align::Center)
-            .px(8.0)
-            .radius(6.0)
-            .fill(c.input)
-            .border(0.5, c.border)
             .on_edit_menu(rune::edit_access(move |s: &mut S| url_access(s)));
-        let key_input = text_input(sign.gateway_key_edit, TEXT_XS)
+        let key_input = field(t, sign.gateway_key_edit, "API key (optional)", false)
             .key(format!("{key}-gw-key"))
             .label("Gateway API key")
-            .placeholder("API key (optional)", c.muted_foreground)
-            .color(c.foreground)
             .w_full()
-            .h(30.0)
-            .align_y(rune::Align::Center)
-            .px(8.0)
-            .radius(6.0)
-            .fill(c.input)
-            .border(0.5, c.border)
             .secure()
             .on_edit_menu(rune::edit_access(move |s: &mut S| key_access(s)));
         let can_submit = !disabled && !sign.gateway_url_edit.text.trim().is_empty();
@@ -373,20 +411,11 @@ pub(super) fn sign_in_actions<S: 'static>(
         let cid = sign.config_id.clone();
         if sign.factory_open {
             let edit_access = hooks.factory_key_edit.clone();
-            let input = text_input(sign.factory_key_edit, TEXT_XS)
+            let input = field(t, sign.factory_key_edit, "Factory API key", sign.factory_saving)
                 .key(format!("{key}-factory-key"))
                 .label("Factory API key")
-                .placeholder("Factory API key", c.muted_foreground)
-                .color(c.foreground)
                 .w_full()
-                .h(30.0)
-                .align_y(rune::Align::Center)
-                .px(8.0)
-                .radius(6.0)
-                .fill(c.input)
-                .border(0.5, c.border)
                 .secure()
-                .disabled(sign.factory_saving)
                 .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)));
             let can_save = !sign.factory_saving && !sign.factory_key_edit.text.trim().is_empty();
             let save_on = on.clone();
@@ -452,27 +481,18 @@ pub(super) fn sign_in_actions<S: 'static>(
             out = out.child(note(t, desc.to_owned()));
         }
     }
-    if let Some(first) = runnable.first() {
-        let copy = if first.kind == "terminal" {
-            "Opens a sign-in terminal on this server.".to_owned()
-        } else {
-            format!(
-                "{} opens its sign-in page. Come back here when you are done.",
-                sign.agent_name
-            )
-        };
+    if let Some(copy) = sign.note() {
         out = out.child(note(t, copy));
     }
     out
 }
 
 fn note(t: &Tokens, copy: String) -> El {
-    row().w_full().px(12.0).justify_center().child(
-        text(copy)
-            .font(TEXT_XS)
-            .color(t.colors.muted_foreground)
-            .wrap(),
-    )
+    centered(t, text(copy))
+}
+
+fn centered(t: &Tokens, copy: El) -> El {
+    row().w_full().px(12.0).justify_center().child(copy.font(TEXT_XS).color(t.colors.muted_foreground).align(rune::Align::Center).wrap_anywhere().shrink().min_w(0.0))
 }
 
 /// `PanelAgentSetup`: in-picker agent setup flow.
@@ -493,11 +513,12 @@ pub(super) fn setup_view<S: 'static>(
         .label("Back to agents")
         .w_full()
         .min_h(if touch { 44.0 } else { 28.0 })
-        .px(8.0)
+        .px(ROW_PX)
         .gap(8.0)
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(0.06))
+        .focusable(true)
         .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(
             text("Back to agents")
@@ -512,7 +533,7 @@ pub(super) fn setup_view<S: 'static>(
             .w_full()
             .items_center()
             .gap(4.0)
-            .px(12.0)
+            .px(ROW_PX)
             .pt(4.0)
             .child(
                 row()
@@ -533,7 +554,9 @@ pub(super) fn setup_view<S: 'static>(
                 text(d)
                     .font(TEXT_XS)
                     .color(c.muted_foreground)
-                    .wrap(),
+                    .align(rune::Align::Center)
+                    .wrap_anywhere()
+                    .w_full(),
             );
         }
         h
@@ -555,7 +578,9 @@ pub(super) fn setup_view<S: 'static>(
                     }),
             );
             if let Some(cmd) = &setup.command {
-                act_col = act_col.child(note(t, format!("Runs with {cmd}.")));
+                const LEAD: &str = "Runs with ";
+                let command = Span::new(LEAD.len(), LEAD.len() + cmd.len()).color(c.foreground);
+                act_col = act_col.child(centered(t, text(format!("{LEAD}{cmd}.")).spans(vec![command])));
             }
             (
                 hero(
@@ -588,12 +613,13 @@ pub(super) fn setup_view<S: 'static>(
         ),
         SetupPhase::SignIn { error } => {
             let actions = match &setup.sign_in {
-                Some(sign) => sign_in_actions(
+                Some(sign) => sign_in_form(
                     t,
                     &format!("{key}-setup"),
                     sign,
                     disabled,
                     SelectorAct::SetupRetry,
+                    setup_field,
                     hooks,
                 ),
                 None => {
@@ -640,8 +666,8 @@ pub(super) fn setup_view<S: 'static>(
         .key(format!("{key}-setup"))
         .w_full()
         .gap(8.0)
-        .pb(8.0)
+        .pb(ROW_PX)
         .child(back)
         .child(hero_el)
-        .child(col().w_full().px(8.0).gap(8.0).child(actions_el))
+        .child(col().w_full().px(ROW_PX).gap(8.0).child(actions_el))
 }
