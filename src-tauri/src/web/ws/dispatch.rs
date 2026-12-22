@@ -151,6 +151,15 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         }
         "respond_permission" => {
             let reply = handle_respond_permission(id, &req.payload, relay, env.connection_id).await;
+            if reply.ok {
+                if let Some(store) = crate::crew::installed() {
+                    let request_id = req.payload["requestId"].as_str().unwrap_or_default();
+                    let option = req.payload["optionId"].as_str().map(str::to_string);
+                    if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
+                        log::warn!("[crew-approvals] device attribution could not be saved");
+                    }
+                }
+            }
             relay.refresh_pending_chat_activity();
             reply
         }
@@ -380,6 +389,27 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "subagent_settings_get" => handle_subagent_settings_get(id),
         "subagent_settings_set" => handle_subagent_settings_set(id, &req.payload),
         // Crew: the host-owned record of members and groups (`crate::crew`).
+        "crew_requests" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rules" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_always_asks" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_request_edit" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_set_enabled" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_delete" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
+        "crew_rule_from_request" => {
+            super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => handle_crew_member_upsert(id, &req.payload, acp).await,
         "crew_member_memory" => {

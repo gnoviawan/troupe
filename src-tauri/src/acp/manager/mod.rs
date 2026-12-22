@@ -1337,6 +1337,9 @@ impl AcpManager {
         let thread_stderr_ring = stderr_ring.clone();
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
+        let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
+            crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
+        }));
         let stable_namespace = stable_agent_namespace(&config);
         let join_handle = std::thread::Builder::new()
             .name(format!("acp-agent-{agent_id}"))
@@ -1345,6 +1348,7 @@ impl AcpManager {
                     thread_config,
                     sinks,
                     thread_host_plan_server,
+                    thread_mcp_registry,
                     thread_agent_id,
                     command_rx,
                     init_tx,
@@ -3559,3 +3563,6 @@ mod tests;
 mod time_limits_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
+
+#[cfg(test)]
+mod approval_test_agent;

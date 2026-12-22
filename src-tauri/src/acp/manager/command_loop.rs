@@ -1883,9 +1883,19 @@ pub(super) async fn run_command_loop(
                 };
                 match pending {
                     Some(permission) => {
+                        let option = serde_json::to_value(&outcome).ok()
+                            .and_then(|v| v.get("optionId").and_then(serde_json::Value::as_str).map(str::to_string));
                         let result = permission
                             .responder
                             .respond(RequestPermissionResponse::new(outcome));
+                        if let Some(store) = crate::crew::installed() {
+                            let saved = if result.is_ok() {
+                                store.requests.answer(&request_id, option, None, false)
+                            } else {
+                                store.requests.expire(std::slice::from_ref(&request_id))
+                            };
+                            if saved.is_err() { log::warn!("[crew-approvals] response state could not be saved"); }
+                        }
                         let _ = reply.send(result.map_err(|e| e.to_string()));
                     }
                     None => {

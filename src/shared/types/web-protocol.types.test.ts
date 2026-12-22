@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 165 request types, including Crew memory commands', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(165)
+  it('exports exactly 172 request types, including Crew approval commands', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(172)
     const expected = [
       'connect.status',
       'connect.link',
@@ -210,6 +210,13 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'set_chat_mcp_servers',
       // Crew: the host-owned record of members and groups.
       'crew_list',
+      'crew_requests',
+      'crew_request_edit',
+      'crew_rules',
+      'crew_rule_set_enabled',
+      'crew_rule_delete',
+      'crew_rule_from_request',
+      'crew_always_asks',
       'crew_member_upsert',
       'crew_member_let_go',
       'crew_group_upsert',

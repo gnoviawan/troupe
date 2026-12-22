@@ -15,6 +15,9 @@
 //! of a member who was let go ([`reopen`]). The member's MCP server list is
 //! resolved on launch and saved on its chat for host reopens.
 
+pub mod approvals;
+pub mod follow_up;
+pub mod requests;
 pub mod chat;
 pub mod home;
 mod load;
@@ -66,6 +69,10 @@ pub fn install(data_dir: &Path, relay: Arc<WsRelaySink>) -> Arc<CrewStore> {
 /// Send each change of `store` to every `crew` watcher of `relay`, as one
 /// delta carrying the whole view.
 pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
+    let request_relay = Arc::clone(&relay);
+    store.requests.on_change(move |requests| {
+        request_relay.watches().publish(WatchKind::Crew, "requests", || requests.clone());
+    });
     store.on_change(move |view| {
         relay
             .watches()
