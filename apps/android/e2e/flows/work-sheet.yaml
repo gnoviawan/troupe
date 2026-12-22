@@ -60,7 +60,15 @@ appId: ${APP_ID}
 - assertVisible: "Background, 1, running"
 - takeScreenshot: working
 
-# After the turn: no word for the turn any more, the segments stay.
+# While the turn runs, the plan dock folds to one row that names the current step.
+- tapOn: "Plan, step 4 of 5"
+- extendedWaitUntil:
+    visible: "Plan, step 4 of 5, Cover login with tests"
+    timeout: 5000
+- takeScreenshot: plan-collapsed
+- tapOn: "Plan, step 4 of 5, Cover login with tests"
+
+# After the turn: no word and no plan any more, the segments stay.
 - extendedWaitUntil:
     visible: "(?s).*Both reviewers finished.*"
     timeout: 90000
@@ -68,15 +76,8 @@ appId: ${APP_ID}
     visible: "Subagents, 2"
     timeout: 15000
 - assertVisible: "Changes, 3 files, new"
+- assertNotVisible: "Plan, step .*"
 - takeScreenshot: strip
-
-# The plan dock folds to one row that names the current step.
-- tapOn: "Plan, step 4 of 5"
-- extendedWaitUntil:
-    visible: "Plan, step 4 of 5, Cover login with tests"
-    timeout: 5000
-- takeScreenshot: plan-collapsed
-- tapOn: "Plan, step 4 of 5, Cover login with tests"
 
 # Changes: git's uncommitted files that this chat touched.
 - tapOn: "Changes, 3 files, new"

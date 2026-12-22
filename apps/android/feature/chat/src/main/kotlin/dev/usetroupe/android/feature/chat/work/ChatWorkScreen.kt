@@ -64,7 +64,9 @@ fun ChatWorkScreen(
     // clock tick, but the strip only counts rows, so equal strips keep the instance and skip.
     val computed = state.strip
     val strip = remember(computed) { computed }
-    val plan = state.plan.takeIf { it.isNotEmpty() && !isSettledPlan(it) }
+    // The plan docks only while the turn runs (v2 `C5`): a plan the agent left unfinished in an
+    // ended turn would otherwise sit over the transcript for good.
+    val plan = state.plan.takeIf { it.isNotEmpty() && !isSettledPlan(it) && state.status is StripStatus.Working }
 
     // Captures no clock: strong skipping keeps this lambda while the strip and the sheet hold still,
     // so the content around it skips on each tick.
