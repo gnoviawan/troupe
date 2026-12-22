@@ -9,7 +9,7 @@ use ui::agent_icon::{AgentIconData, AgentIcons};
 use ui::composer::connectors::{ConnectorRow, Connectors};
 use ui::composer::controls::{ModeRow, ModeView, UsageView};
 use ui::composer::field::insert_pill_at_caret;
-use ui::composer::selector::SelectorHooks;
+use ui::composer::selector::samples::{self, Fields, Sample};
 use ui::composer::selector::sheet::CompactView;
 use ui::composer::view::{FOLLOW_UP, Foot, Hooks, Mode, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, Workspace, composer};
 use ui::composer::{Attachment, Pill};
@@ -47,7 +47,7 @@ pub const STATES: &[(&str, f32)] = &[
 
 pub fn section(c: &Ctx) -> El {
     let room = c.window.0.min(1240.0) - 64.0;
-    let card = |name: &'static str, w: f32| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.prompts.icons, name)));
+    let card = |name: &'static str, w: f32| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.icons, name)));
     let strip = |name: &'static str| cell(c.t, name, col().w(768.0_f32.min(room)).child(composer_notices::strip(c.t, name)));
     row()
         .w_full()
@@ -61,7 +61,7 @@ pub fn section(c: &Ctx) -> El {
 fn hooks() -> Hooks<State> {
     let edit: Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit> = Rc::new(|s| &mut s.sink_draft);
     Hooks {
-        edit: edit.clone(),
+        edit,
         send: Rc::new(|_, _| {}),
         cancel: Rc::new(|_, _| {}),
         changed: Rc::new(|_, _| {}),
@@ -79,14 +79,7 @@ fn hooks() -> Hooks<State> {
         agent: Rc::new(|_, _| {}),
         pick_agent: Rc::new(|_, _, _| {}),
         switch: Rc::new(|_, _, _| {}),
-        selector: SelectorHooks {
-            act: Rc::new(|_, _, _| {}),
-            search_edit: edit.clone(),
-            api_key_edit: edit.clone(),
-            gateway_url_edit: edit.clone(),
-            gateway_key_edit: edit.clone(),
-            factory_key_edit: edit,
-        },
+        selector: super::selector::hooks(),
         account: Rc::new(|_, _, _| {}),
         attachment: Rc::new(|_, _| {}),
         queue: Rc::new(|_, _, _| {}),
@@ -136,24 +129,34 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let busy = matches!(name, "running" | "queueing" | "queue running");
     let bypass = name == "near limit, bypass";
     let context = name == "context";
+    let stopped = matches!(name, "stopped" | "signed out" | "interrupted");
     let resuming = name.contains("resuming");
     let queued = match name {
         "queue" | "queue running" => 2,
         "resuming queue" | "phone resuming queue" => 1,
         _ => 0,
     };
+    let fields = Fields::of(Sample::Main);
+    let key = format!("sink-composer-{}", name.replace([' ', ','], "-"));
+    let selector = (!phone).then(|| {
+        let mut chip = samples::spec(Sample::Main, &key, &fields);
+        chip.open = false;
+        chip.agent_icons = Some(icons);
+        chip
+    });
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
     let spec = Spec {
-        key: format!("sink-composer-{}", name.replace([' ', ','], "-")),
+        key,
         chat: name != "phone launcher",
         edit: &edit,
         place,
         one_row: !narrow && edit.text.is_empty() && attachments.is_empty() && !(phone && (suggestion.is_some() || queued > 0)),
         narrow,
         busy,
-        disabled: name == "read-only",
+        disabled: name == "read-only" || stopped,
         placeholder: match () {
             _ if suggestion.is_some() => String::new(),
+            _ if stopped => "Resume the chat to send a message".into(),
             _ if name == "read-only" => "This older chat is read-only".into(),
             _ if busy => FOLLOW_UP.into(),
             _ if phone || narrow => PHONE_PLACEHOLDER.into(),
@@ -165,7 +168,7 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
         agent_icons: Some(icons),
         agent_open: false,
         switch: None,
-        selector: None,
+        selector,
         accounts: Vec::new(),
         foot: if name == "phone launcher" {
             Foot::Launcher {

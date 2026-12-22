@@ -478,3 +478,71 @@ fn installed_config_filters_non_string_install_env_before_overrides() {
     let config = super::installed_config(&install, Some(&outcome)).expect("installed config");
     assert_eq!(config["env"], json!({ "GOOD": "override" }));
 }
+
+const OTHER: &str = "agent-2";
+
+/// A live chat on agent 1, its panel open on agent 2, whose models ask for a sign-in.
+fn chat_viewing_a_signed_out_agent() -> (crate::State, Host) {
+    let mut s = crate::tests::showing_alpha();
+    let saved = json!([
+        { "id": "agent-1", "name": "Agent", "command": "agent", "args": [], "env": {} },
+        { "id": OTHER, "name": "Other", "command": "other", "args": [], "env": {} }
+    ]);
+    s.agents_loaded(Some(saved));
+    s.install_new_chat("chat-1", "agent-a");
+    s.session.composer.namespaces.insert("chat-1".into(), "config:agent-1".into());
+    s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest.insert("cwd".into(), json!("/work"));
+    let host = Host::Chat("chat-1".into());
+    let cwd = s.selector_ctx(&host).cwd;
+    let key = model::acp::State::prepare_key(OTHER, &cwd);
+    s.session.chat.acp.prepare_chat_errors.insert(key, json!({ "category": "auth", "label": "Authentication required", "detail": "" }));
+    let live = match s.project_of(&host) {
+        Some(project) => format!("{OTHER}\0{cwd}\0project\0{project}"),
+        None => format!("{OTHER}\0{cwd}"),
+    };
+    s.session.chat.acp.config_to_live_agent.insert(live, json!("live-2"));
+    s.session.chat.acp.agents.insert("live-2".into(), json!({ "authMethods": [{ "id": "browser", "name": "Browser" }] }));
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.selector_act(&host, SelectorAct::SelectTab(OTHER.into()), &mut tx);
+    (s, host)
+}
+
+#[test]
+fn a_chat_offers_another_agents_sign_in_and_shows_its_models_after_it() {
+    let (mut s, host) = chat_viewing_a_signed_out_agent();
+    let place = ui::composer::view::Place::Chat;
+    let sign = s.selector_spec(&host, place).and_then(|spec| spec.other_sign_in).expect("the panel offers the sign-in");
+    assert_eq!((sign.config_id.as_str(), sign.agent_name.as_str(), sign.methods.len()), (OTHER, "Other", 1));
+
+    // Sign in opens the agent's own sign-in screen, the launcher's.
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::OpenSetup(OTHER.into()), &mut tx);
+    let phase = |s: &crate::State| s.selector_spec(&host, place).and_then(|spec| spec.setup.map(|v| v.phase));
+    assert!(matches!(phase(&s), Some(model::selector::SetupPhase::SignIn { .. })));
+    s.selector_tick(0.0);
+    assert!(phase(&s).is_some(), "it waits for the sign-in");
+
+    // Signed in, the agent lists its models: the panel leaves the setup for them.
+    let cwd = s.selector_ctx(&host).cwd;
+    s.session.chat.acp.prepare_chat_errors.remove(&model::acp::State::prepare_key(OTHER, &cwd));
+    let models = json!({ "currentModelId": "m", "availableModels": [{ "modelId": "m", "name": "M" }] });
+    s.session.chat.acp.agent_options_cache.insert(OTHER.into(), json!({ "configOptions": [], "models": models }));
+    s.selector_tick(0.0);
+    assert_eq!(phase(&s), None);
+    let spec = s.selector_spec(&host, place).expect("the selector");
+    assert_eq!(spec.projection.view_id.as_deref(), Some(OTHER));
+    assert!(matches!(spec.projection.view, model::selector::PanelView::Other { .. }));
+}
+
+#[test]
+fn a_saved_model_list_does_not_hide_the_sign_in_an_agent_asks_for() {
+    let (mut s, host) = chat_viewing_a_signed_out_agent();
+    let models = json!({ "currentModelId": "m", "availableModels": [{ "modelId": "m", "name": "M" }] });
+    s.session.chat.acp.agent_options_cache.insert(OTHER.into(), json!({ "configOptions": [], "models": models }));
+    s.selector_act(&host, SelectorAct::OpenSetup(OTHER.into()), &mut rune::Tx::default());
+    s.selector_tick(0.0);
+    let setup = s.selector_spec(&host, ui::composer::view::Place::Chat).and_then(|spec| spec.setup).expect("the sign-in stays");
+    assert!(matches!(setup.phase, model::selector::SetupPhase::SignIn { .. }));
+    assert!(setup.sign_in.is_some());
+}

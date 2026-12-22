@@ -102,7 +102,8 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         agent_open: draft.agent_open,
         switch: s.switch_view(host),
         selector: s.selector_spec(host, place),
-        accounts: s.account_chip_views(host, place),
+        // Elsewhere the model panel holds the account.
+        accounts: if place == Place::Phone { s.account_chip_views(host, place) } else { Vec::new() },
         foot: s.foot(host),
         connectors: s.connectors(host),
         attachments: &draft.attachments,
