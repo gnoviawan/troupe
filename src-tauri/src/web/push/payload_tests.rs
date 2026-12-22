@@ -287,7 +287,12 @@ fn approve_needs_the_whole_tool_title_on_show_and_its_own_token() {
     // The request names no tool, and the user hid the content.
     let unnamed = actions(&permission_event(None), false);
     let hidden = actions(&permission_event(Some("Run tests")), true);
-    for payload in [crowded, unnamed, hidden] {
+    // The title was cut to its length limit before it reached the payload.
+    let long = super::payload::sanitize_title(&format!("echo {} && rm -rf ~", "a".repeat(120))).unwrap();
+    let small = |approve: bool| Some(if approve { "approve-token" } else { "reject-token" }.to_string());
+    let encoded = encode_with_answer("host-1", &permission_event(Some(&long)), false, small).unwrap();
+    let cut = serde_json::from_slice::<serde_json::Value>(&encoded).unwrap();
+    for payload in [crowded, unnamed, hidden, cut] {
         assert_eq!(payload["actions"], serde_json::json!([{"action": "reject", "title": "Reject"}]));
         assert_eq!(payload["answerToken"], "reject-token", "a Reject-only push never carries the approving token");
     }

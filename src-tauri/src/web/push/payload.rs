@@ -260,8 +260,9 @@ pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8
 /// Encode a permission push with answer actions. `mint` issues the token for
 /// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
 /// only reject. Approve is offered only when the notification shows, in full,
-/// the tool it would approve; hidden content, a request without a tool title
-/// and a body cut to fit the cap get Reject alone.
+/// the tool it would approve; hidden content, a request without a tool title,
+/// a title [`sanitize_title`] cut short and a body cut to fit the cap get
+/// Reject alone.
 pub fn encode_with_answer(
     host_id: &str,
     event: &Event,
@@ -275,7 +276,13 @@ pub fn encode_with_answer(
     else {
         return encode(host_id, event, hide_content);
     };
-    if !hide_content && permission.tool_title.is_some() {
+    // A cut title always ends in an ellipsis. One that ends so by itself is
+    // treated the same: what it leaves out is not on show either.
+    let whole_title = permission
+        .tool_title
+        .as_deref()
+        .is_some_and(|title| !title.ends_with('…'));
+    if !hide_content && whole_title {
         if let Some(token) = mint(true) {
             let payload = build_with_answer(host_id, event, hide_content, Some(token), true);
             let bytes = serde_json::to_vec(&payload).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
