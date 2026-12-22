@@ -34,9 +34,20 @@ class AgentSheetVoiceTest {
     private fun tap(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
 
     @Test
-    fun theSheetListsEveryAgentAndMarksTheMissingOne() {
+    fun readyAgentsAreOnTheRootAndTheMissingOneIsBehindMore() {
         show(PickerFakes.agentPicker)
-        PickerFakes.agents.forEach { composeRule.onNodeWithTag("picker-agent-${it.id}", useUnmergedTree = true).assertExists() }
+        PickerFakes.agents.filter { it.group == AgentGroup.Ready }.forEach {
+            composeRule.onNodeWithTag("picker-agent-${it.id}", useUnmergedTree = true).assertExists()
+        }
+        composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertDoesNotExist()
+        tap("picker-more-agents")
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenMoreAgents)), events)
+    }
+
+    @Test
+    fun theMoreListShowsTheMissingAgentUnderItsGroup() {
+        show(PickerFakes.agentPickerMore)
+        composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertExists()
         composeRule.onAllNodesWithText("Not installed", useUnmergedTree = true).assertCountEquals(1)
     }
 

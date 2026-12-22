@@ -92,6 +92,12 @@ object PickerFakes {
         picker = beforeStart.copy(agentId = "devin", agentName = "Devin", agentLogo = null, sheetOpen = true),
     )
 
+    /** The agents that cannot start yet, behind "More agents". */
+    val agentPickerMore = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.MoreAgents)))
+
+    /** A switch to Codex armed for the next message (S2 sets it). */
+    val armed = ComposerUiState(picker = chat.copy(label = "\u2192 Codex", note = "next message", agentLogo = AgentLogoSpec(templateId = "codex-acp")), agentName = "Claude Code")
+
     /** B2: the model sub-sheet. */
     val agentPickerModels = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Models)))
 

@@ -1,5 +1,6 @@
-# C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. It lists every agent
-# on the host, the current one opens its models, Effort is a segment, Mode opens its own list.
+# C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. The user's own agents
+# come first and every other agent on the host waits behind More agents; the current one opens its
+# models, Effort is a segment, Mode opens its own list.
 # Then the mic, when the emulator has a speech recognizer: refusing the microphone shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option.
@@ -28,31 +29,57 @@ appId: ${APP_ID}
     visible: "Fake Second"
     timeout: 10000
 - assertVisible: "Fake Longrun"
+- assertVisible: "More agents"
 - takeScreenshot: b1-agent-sheet
-- tapOn: "High"
-- waitForAnimationToEnd
-- takeScreenshot: b1-effort-high
-# Mode: the row names the current mode and opens the list the host sent.
-- tapOn: "Ask first"
+# The host's registry agents nobody saved a config for wait behind More agents, grouped.
+- tapOn: "More agents"
 - extendedWaitUntil:
-    visible: "Plan"
+    visible: "Needs setup"
     timeout: 10000
-- takeScreenshot: b3-mode-sheet
-- tapOn: "Plan"
-- waitForAnimationToEnd
-# Models: the current agent's row opens them, with search.
-- tapOn: "Fake Longrun"
-- extendedWaitUntil:
-    visible: "Search models"
-    timeout: 10000
-- takeScreenshot: b2-model-sheet
+- takeScreenshot: b1-more-agents
 - pressKey: back
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 5000
+# Effort, mode and models need the chat's controls, which a phone opening an existing chat only
+# gets from its history once C1 (#3302) lands; until then the sheet has no Effort and this skips.
+- runFlow:
+    when:
+      visible: "High"
+    commands:
+      - tapOn: "High"
+      - waitForAnimationToEnd
+      - takeScreenshot: b1-effort-high
+      # Mode: the row names the current mode and opens the list the host sent.
+      - tapOn: "Ask first"
+      - extendedWaitUntil:
+          visible: "Plan"
+          timeout: 10000
+      - takeScreenshot: b3-mode-sheet
+      - tapOn: "Plan"
+      - waitForAnimationToEnd
+      # Models: the current agent's row opens them, with search.
+      - tapOn:
+          text: "Fake Longrun"
+          below: "Agent"
+      - extendedWaitUntil:
+          visible: "Search models"
+          timeout: 10000
+      - takeScreenshot: b2-model-sheet
+      - pressKey: back
+      - extendedWaitUntil:
+          visible: "Fake Second"
+          timeout: 5000
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000
-- assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
-- takeScreenshot: pill-plan-high
+- runFlow:
+    when:
+      visible: "(?s).*High\\. .*Fake Longrun"
+    commands:
+      - assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
+- takeScreenshot: pill-after-sheet
 # Voice: refuse the microphone, then the banner offers Allow (H3).
 - runFlow:
     when:

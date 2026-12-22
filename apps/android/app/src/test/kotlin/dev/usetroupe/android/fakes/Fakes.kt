@@ -129,6 +129,7 @@ object Fixtures {
         name = "Claude Code",
         config = StoredAgentConfig(id = "acp-registry:claude-acp", name = "Claude Code", command = "npx"),
         status = AgentStatus.Ready,
+        stored = true,
     )
 
     val codex = ComposerAgentEntry(

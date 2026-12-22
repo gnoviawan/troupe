@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import java.text.Collator
 
 /** A segmented control holds at most this many choices; a longer list falls back to a row that opens it. */
 const val SEGMENT_MAX = 3
@@ -39,18 +40,31 @@ sealed interface SettingRow {
 /** What the sheet's root shows, top to bottom (B1). */
 @Immutable
 data class PickerSheetModel(
-    /** Ready agents, then those that need setup, then those to install. */
+    /** The agents that can start, A to Z, with the current one even when it cannot. */
     val agents: List<AgentChoice>,
+    /** Behind "More agents": those to set up, then those to install, each A to Z. */
+    val more: List<AgentChoice>,
     /** The picked agent cannot start yet: says where to set it up. */
     val hint: String?,
     val settings: List<SettingRow>,
 )
 
-fun pickerSheet(picker: ModelPickerState): PickerSheetModel = PickerSheetModel(
-    agents = AgentGroup.entries.flatMap { group -> picker.agents.filter { it.group == group } },
-    hint = picker.agent?.let(::agentHint),
-    settings = settingRows(picker.options),
-)
+/**
+ * `selector-model.ts` `orderAgentTabs` and `splitAgentTabs`: Ready, then Needs setup, then
+ * Install, each A to Z ignoring case and accents. Only Ready agents sit on the root; the rest go
+ * behind "More agents", so a host with dozens of registry agents still shows the user's own first.
+ */
+fun pickerSheet(picker: ModelPickerState): PickerSheetModel {
+    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+    val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenComparator { a, b -> collator.compare(a.name, b.name) })
+    val (root, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId }
+    return PickerSheetModel(
+        agents = root,
+        more = more,
+        hint = picker.agent?.let(::agentHint),
+        settings = settingRows(picker.options),
+    )
+}
 
 /**
  * The hint under the agent list. Installing needs the client to save the agent's launch config

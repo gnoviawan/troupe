@@ -67,7 +67,7 @@ fun pillDescription(picker: ModelPickerState): String {
     val mode = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }?.current
     return listOfNotNull(
         picker.label,
-        picker.effortLabel,
+        picker.note ?: picker.effortLabel,
         mode?.let { "${modeChipLabel(it.value, it.name)} mode" },
         picker.agentName,
     ).joinToString(". ")
@@ -79,8 +79,17 @@ fun pillShowsMode(modeId: String?): Boolean = modeId != null && modeId != "defau
 /** The effort follows the model name only once a model is known (`AgentModelSelector.tsx:299-301`). */
 fun pillEffort(picker: ModelPickerState): String? = picker.effortLabel?.takeIf { picker.modelName != null }
 
+/** The muted words after the label: the [ModelPickerState.note] when set (`→ Agent · next message`), else the effort. */
+fun pillTail(picker: ModelPickerState): String? = picker.note ?: pillEffort(picker)
+
 private val ChipShape = RoundedCornerShape(17.dp)
 private val OptionShape = RoundedCornerShape(12.dp)
+
+/** The root row that opens the agents that cannot start yet, and that list's title. */
+const val MORE_AGENTS = "More agents"
+
+/** Under the "More agents" list: where those agents get set up. */
+const val MORE_AGENTS_NOTE = "Set these up or add them in Troupe on the computer."
 
 /** Picks in the model list take effect on the next send (B2). */
 const val MODEL_PICK_NOTE = "Picks apply to your next message."
@@ -188,7 +197,7 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        pillEffort(picker)?.let { Text("\u00B7 $it", style = PillText, color = quiet, maxLines = 1) }
+        pillTail(picker)?.let { Text("\u00B7 $it", style = PillText, color = quiet, maxLines = 1) }
         val mode = picker.modeId
         if (pillShowsMode(mode)) {
             Icon(
@@ -205,6 +214,7 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
 private fun ModelPickerState.routeFor(key: String?): ModelSheetRoute? = when {
     key == null -> null
     key == ModelSheetRoute.Models.key -> ModelSheetRoute.Models
+    key == ModelSheetRoute.MoreAgents.key -> ModelSheetRoute.MoreAgents
     key.startsWith("option:") -> ModelSheetRoute.Option(key.removePrefix("option:"))
     key.startsWith("confirm:") -> key.removePrefix("confirm:").split("=", limit = 2).let { ModelSheetRoute.ConfirmBypass(it[0], it.getOrElse(1) { "" }) }
     else -> path.lastOrNull()
@@ -223,6 +233,7 @@ internal fun ModelSheet(picker: ModelPickerState, onEvent: (ModelPickerEvent) ->
     val title = when (val top = picker.path.lastOrNull()) {
         null -> "Agent"
         ModelSheetRoute.Models -> "Model"
+        ModelSheetRoute.MoreAgents -> MORE_AGENTS
         is ModelSheetRoute.Option -> picker.optionLabel(top.optionId) ?: "Options"
         is ModelSheetRoute.ConfirmBypass -> "Bypass permissions?"
     }
@@ -237,6 +248,7 @@ internal fun ModelSheet(picker: ModelPickerState, onEvent: (ModelPickerEvent) ->
         when (val route = picker.routeFor(key)) {
             null -> ModelSheetRoot(picker, onEvent)
             ModelSheetRoute.Models -> ModelsView(picker, onEvent)
+            ModelSheetRoute.MoreAgents -> MoreAgentsView(picker, onEvent)
             is ModelSheetRoute.Option -> ChoiceView(picker, route.optionId, onEvent)
             is ModelSheetRoute.ConfirmBypass -> ConfirmBypassView(picker, route, onEvent)
         }
@@ -248,6 +260,17 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
     val model = pickerSheet(picker)
     SheetGroup(Modifier.testTag("picker-agents")) {
         model.agents.forEach { agent -> AgentRow(picker, agent, onEvent) }
+        if (model.more.isNotEmpty()) {
+            SheetRow(
+                title = MORE_AGENTS,
+                icon = TroupeIcons.MoreHorizontal,
+                value = model.more.size.toString(),
+                chevron = true,
+                enabled = picker.enabled,
+                onClick = { onEvent(ModelPickerEvent.OpenMoreAgents) },
+                modifier = Modifier.testTag("picker-more-agents"),
+            )
+        }
     }
     model.hint?.let { AgentHintRow(it) }
     model.settings.filterIsInstance<SettingRow.Segmented>().forEach { row ->
@@ -286,6 +309,22 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
     }
 }
 
+/** The agents behind "More agents", one card per group under its name. */
+@Composable
+private fun MoreAgentsView(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit) {
+    pickerSheet(picker).more.groupBy { it.group }.forEach { (group, agents) ->
+        SheetGroup(label = group.status) {
+            agents.forEach { agent -> AgentRow(picker, agent, onEvent, showStatus = false) }
+        }
+    }
+    Text(
+        MORE_AGENTS_NOTE,
+        style = TroupeTheme.typography.sheetRowSubtitle,
+        color = TroupeTheme.colors.mutedForeground,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+    )
+}
+
 private fun ModelPickerState.choice(optionId: String): AgentOption.Choice? =
     options.firstOrNull { it.id == optionId } as? AgentOption.Choice
 
@@ -294,12 +333,12 @@ private fun ModelPickerState.choice(optionId: String): AgentOption.Choice? =
  * a chevron to the model list. An agent that cannot start says so and dims its logo.
  */
 @Composable
-private fun AgentRow(picker: ModelPickerState, agent: AgentChoice, onEvent: (ModelPickerEvent) -> Unit) {
+private fun AgentRow(picker: ModelPickerState, agent: AgentChoice, onEvent: (ModelPickerEvent) -> Unit, showStatus: Boolean = true) {
     val current = agent.id == picker.agentId
     val ready = agent.group == AgentGroup.Ready
     SheetRow(
         title = agent.name,
-        subtitle = agent.group.status,
+        subtitle = agent.group.status.takeIf { showStatus },
         leading = { Box(Modifier.alpha(if (ready) 1f else 0.45f)) { EntryGlyph(agent.name, agent.logo, size = 18.dp) } },
         value = if (current && ready) picker.label else null,
         chevron = current && ready,

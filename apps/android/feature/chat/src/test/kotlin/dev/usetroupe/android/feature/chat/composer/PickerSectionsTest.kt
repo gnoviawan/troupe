@@ -73,17 +73,41 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun everyAgentIsListedReadyFirstThenSetupThenInstall() {
+    fun readyAgentsSitOnTheRootAndTheRestWaitBehindMore() {
         val mixed = listOf(
             AgentChoice("devin", "Devin", group = AgentGroup.Install),
             AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup),
-            AgentChoice("claude", "Claude Code"),
+            AgentChoice("aider", "aider", group = AgentGroup.Setup),
             AgentChoice("codex", "Codex"),
+            AgentChoice("claude", "Claude Code"),
         )
-        val agents = pickerSheet(picker.copy(agents = mixed)).agents
-        assertEquals(listOf("claude", "codex", "gemini", "devin"), agents.map { it.id })
-        assertEquals(listOf(null, null, "Needs setup", "Not installed"), agents.map { it.group.status })
-        assertEquals("all 48 of a busy host", 48, pickerSheet(ComposerFakes.fakeLongrun).agents.size)
+        val sheet = pickerSheet(picker.copy(agents = mixed))
+        assertEquals("ready ones, A to Z", listOf("claude", "codex"), sheet.agents.map { it.id })
+        assertEquals("setup A to Z ignoring case, then install", listOf("aider", "gemini", "devin"), sheet.more.map { it.id })
+        val busy = pickerSheet(ComposerFakes.fakeLongrun)
+        assertEquals("all 48 of a busy host", 48, busy.agents.size + busy.more.size)
+    }
+
+    @Test
+    fun theCurrentAgentStaysOnTheRootEvenWhenItCannotStart() {
+        val sheet = pickerSheet(PickerFakes.agentPickerInstall.picker)
+        assertTrue(sheet.agents.any { it.id == "devin" })
+        assertTrue(sheet.more.none { it.id == "devin" })
+    }
+
+    @Test
+    fun moreAgentsOpensItsOwnListAndAPickLandsOnTheRoot() {
+        val more = picker.reduce(ModelPickerEvent.OpenMoreAgents)
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.MoreAgents), more.path)
+        assertTrue(more.reduce(ModelPickerEvent.PickAgent("gemini")).path.isEmpty())
+    }
+
+    @Test
+    fun anArmedSwitchReplacesTheEffortWithItsNote() {
+        val armed = PickerFakes.chat.copy(label = "\u2192 Codex", note = "next message")
+        assertEquals("next message", pillTail(armed))
+        assertEquals("High", pillTail(PickerFakes.chat))
+        assertTrue(pillDescription(armed).startsWith("\u2192 Codex. next message"))
     }
 
     @Test

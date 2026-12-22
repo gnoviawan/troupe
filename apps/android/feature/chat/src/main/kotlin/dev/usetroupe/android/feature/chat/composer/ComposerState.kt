@@ -148,6 +148,11 @@ sealed interface ModelSheetRoute {
         override val key = "models"
     }
 
+    /** The agents that cannot start yet: those to set up, then those to install (desktop "More"). */
+    data object MoreAgents : ModelSheetRoute {
+        override val key = "more-agents"
+    }
+
     /** B3 for the mode, or the full list of any option too long for a segment. */
     @Immutable
     data class Option(val optionId: String) : ModelSheetRoute {
@@ -173,6 +178,8 @@ data class ModelPickerState(
     /** The pill label: the model name, `Loading model…`, `→ {armed}` or an error. */
     val label: String,
     val effortLabel: String? = null,
+    /** Muted words after the label in place of the effort, such as `next message` while a switch is armed. */
+    val note: String? = null,
     /** The current permission mode id; the pill shows its icon unless it is the default. */
     val modeId: String? = null,
     val pending: Boolean = false,

@@ -12,6 +12,7 @@ sealed interface ModelPickerEvent {
 
     /** The current agent's row: its model list (B2). */
     data object OpenModels : ModelPickerEvent
+    data object OpenMoreAgents : ModelPickerEvent
     data class OpenOption(val optionId: String) : ModelPickerEvent
     data class QueryChanged(val query: String) : ModelPickerEvent
 
@@ -112,6 +113,7 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     ModelPickerEvent.Close -> copy(sheetOpen = false, path = emptyList())
     ModelPickerEvent.Back -> copy(path = path.dropLast(1))
     ModelPickerEvent.OpenModels -> copy(path = path + ModelSheetRoute.Models, query = "")
+    ModelPickerEvent.OpenMoreAgents -> copy(path = path + ModelSheetRoute.MoreAgents)
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))
     is ModelPickerEvent.QueryChanged -> copy(query = event.query)
     is ModelPickerEvent.PickAgent -> copy(path = emptyList(), query = "")

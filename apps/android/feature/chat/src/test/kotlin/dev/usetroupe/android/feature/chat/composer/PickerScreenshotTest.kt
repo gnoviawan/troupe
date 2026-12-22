@@ -59,6 +59,7 @@ class PickerScreenshotTest {
 
     // Chat spec v2: flow B (agent sheet), the pill states, flow H (voice).
     @Test fun b1AgentSheet() = composer("b1-agent-sheet", PickerFakes.agentPicker)
+    @Test fun b1MoreAgents() = composer("b1-more-agents", PickerFakes.agentPickerMore)
 
     @Test fun b2ModelSheet() = composer("b2-model-sheet", PickerFakes.agentPickerModels)
 
@@ -69,6 +70,7 @@ class PickerScreenshotTest {
     @Test fun pillWorking() = composer("pill-working", PickerFakes.working)
 
     @Test fun pillBypass() = composer("pill-bypass", PickerFakes.idle.copy(picker = PickerFakes.bypass))
+    @Test fun pillArmed() = composer("pill-armed", PickerFakes.armed)
 
     @Test fun h1Listening() = composer(
         "h1-listening",
