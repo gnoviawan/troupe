@@ -16,7 +16,6 @@ import dev.usetroupe.android.core.data.domain.SwitchChain
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
-import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
@@ -727,7 +726,7 @@ class ChatViewModel(
 
     private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, skills: List<AgentSkill>, files: FileSearch): ComposerUiState {
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, skills: SkillsLoad, files: FileSearch): ComposerUiState {
         val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
@@ -772,7 +771,8 @@ class ChatViewModel(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
                 commands = i.model?.commands.orEmpty(),
-                skills = skills,
+                skills = skills.skills,
+                skillsError = skills.error,
                 files = files,
                 local = l.assist,
             ),

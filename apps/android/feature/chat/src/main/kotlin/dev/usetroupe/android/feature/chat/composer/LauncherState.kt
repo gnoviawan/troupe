@@ -135,14 +135,30 @@ data class LauncherUiState(
     val recent: List<LauncherRecentChat> = emptyList(),
     /** What the `+` sheet and the `@` and `/` menus offer; before Send there is no session, so skills only. */
     val assist: ComposerAssist = ComposerAssist(beforeSession = true),
+    /** The computer the chat will run on, for the hero line and the strip; null while unknown. */
+    val computerName: String? = null,
+    /** The project's current branch (`/git/commit-context`); null when not a repository or unknown. */
+    val branch: String? = null,
 ) {
-    val heroText: String get() = if (projectName != null) "What should we do in $projectName?" else "What should we do?"
+    val heroText: String get() = HERO_TEXT
+
+    /** Chat v2 A1: "Runs on {computer} in {project}.", either half dropped when unknown. */
+    val heroDetail: String? get() = when {
+        computerName != null && projectName != null -> "Runs on $computerName in $projectName."
+        computerName != null -> "Runs on $computerName."
+        projectName != null -> "Runs in $projectName."
+        else -> null
+    }
     val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
     val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
     val canLaunch: Boolean get() = canLaunch(this)
 
     /** The `@` or `/` menu open above the composer, if any. */
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
+
+    companion object {
+        const val HERO_TEXT = "What should we build?"
+    }
 }
 
 /**
