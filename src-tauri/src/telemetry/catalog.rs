@@ -835,20 +835,36 @@ impl TryFrom<String> for Version {
 }
 
 /// What the ingest Worker takes as a `semver`.
-static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.[0-9]{1,8})?)?$",
     )
     .expect("version pattern")
 });
 
+/// A stamped build has more after that: `0.8.0-nightly.20261223.45.gabcdef1`,
+/// `0.0.0-dispatch.123`.
+static STAMPED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8})(?:(-(?:alpha|beta|rc|nightly|dev))(?:\.[0-9A-Za-z.-]+)?|-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+    )
+    .expect("stamped version pattern")
+});
+
 impl Version {
     pub fn current() -> Self {
-        Self(env!("CARGO_PKG_VERSION").to_string())
+        Self::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|| Self("0.0.0".into()))
     }
 
+    /// Shortens a stamped version to the part that the ingest takes. `None` for
+    /// text that is no version.
     pub fn parse(raw: &str) -> Option<Self> {
-        VERSION_RE.is_match(raw).then(|| Self(raw.to_string()))
+        if VERSION_RE.is_match(raw) {
+            return Some(Self(raw.to_string()));
+        }
+        let stamped = STAMPED_RE.captures(raw)?;
+        let prerelease = stamped.get(2).map_or("", |tag| tag.as_str());
+        Some(Self(format!("{}{prerelease}", &stamped[1])))
     }
 
     pub fn as_str(&self) -> &str {

@@ -9,7 +9,7 @@ use super::catalog::{
     catalog_json, event_docs_json, join_within, AcquisitionSource, AgentFailure, AgentFailureClass,
     AgentKind, AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat,
     McpSource, OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier,
-    UpdateStage, Version, WriterFailure, CATALOG, WEBSITE_EVENTS, WIRE_STRING_MAX,
+    UpdateStage, Version, WriterFailure, CATALOG, VERSION_RE, WEBSITE_EVENTS, WIRE_STRING_MAX,
 };
 use super::chat_opens::ChatOpens;
 use super::client::ClientKind;
@@ -431,10 +431,13 @@ fn a_version_parses_only_in_the_form_the_ingest_takes() {
         "v0.8.0",
         "0.8.0 ",
         "0.8.0\n",
-        "0.8.0+build",
-        "0.8.0-alice",
-        "0.8.0-rc.x",
+        "0.8.0 alice",
+        "0.8.0-",
+        "0.8.0-/home/alice",
+        "0.8.0-nightly.20261223/alice",
         "123456.0.0",
+        "123456.0.0-nightly.20261223.45.gabcdef1",
+        "unknown build",
         "/home/alice",
         "\u{0661}.0.0",
     ] {
@@ -444,6 +447,24 @@ fn a_version_parses_only_in_the_form_the_ingest_takes() {
         Version::parse(env!("CARGO_PKG_VERSION")),
         Some(Version::current())
     );
+}
+
+#[test]
+fn a_stamped_version_is_shortened_to_one_the_ingest_takes() {
+    for (stamped, short) in [
+        ("0.8.0-nightly.20261223.45.gabcdef1", "0.8.0-nightly"),
+        ("0.0.0-dispatch.123", "0.0.0"),
+        ("0.8.0-rc.1+build.7", "0.8.0-rc"),
+        ("0.8.0+build", "0.8.0"),
+        ("0.8.0-nightly-alice", "0.8.0"),
+    ] {
+        let version = Version::parse(stamped).expect(stamped);
+        assert_eq!(version.as_str(), short);
+        assert!(VERSION_RE.is_match(version.as_str()), "{short}");
+        assert_eq!(Version::parse(short), Some(version));
+    }
+    let nightly = Version::parse("0.8.0-nightly.20261223.45.gabcdef1").unwrap();
+    assert_eq!(Channel::of(&nightly), Channel::Nightly);
 }
 
 #[test]
