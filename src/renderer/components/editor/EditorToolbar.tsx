@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ChevronRight, Code2, Columns2, Eye, PanelRight, Save } from '@/components/icons'
+import { ChevronRight, Code2, Columns2, Eye, FullWidth, PanelRight, Save } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { FOCUS_RING_CLASS, SEGMENTED_TRACK_CLASS, segmentClass } from '@/components/ui/panel-styles'
+import { useUpdateAppSetting } from '@/hooks/use-app-settings'
 import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import { type EditorViewMode, textPreviewForPath, viewModesForPath } from '@/lib/editor-file-kind'
 import { requestSaveEditorFile } from '@/lib/editor-save'
 import { cn } from '@/lib/utils'
+import { useMarkdownFullWidth } from '@/stores/app-settings-store'
 import { useEditorStore } from '@/stores/editor-store'
 import { useTocIsVisible, useTocSettingsStore } from '@/stores/toc-settings-store'
 import { formatDocumentStats, getDocumentStats } from './outline/document-stats'
@@ -15,6 +17,17 @@ interface EditorToolbarProps {
   onViewModeChange: (mode: EditorViewMode) => void
   filePath: string
 }
+
+/** An icon toggle at the end of the toolbar. */
+const toolToggleClass = (on: boolean) =>
+  cn(
+    'flex items-center justify-center rounded-md transition-colors duration-150 ease-out',
+    FOCUS_RING_CLASS,
+    'disabled:pointer-events-none disabled:opacity-50',
+    on
+      ? 'bg-foreground/[0.06] text-foreground'
+      : 'text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground'
+  )
 
 /** 44px touch target on the mobile web shell: an invisible hit-slop overlay. */
 const TOUCH_TARGET_CLASS = "relative min-h-11 after:absolute after:-inset-1.5 after:content-['']"
@@ -41,6 +54,8 @@ export function EditorToolbar({
   const folderName = getParentFolderName(filePath)
   const isTocVisible = useTocIsVisible()
   const toggleTocVisibility = useTocSettingsStore((state) => state.toggleVisibility)
+  const fullWidth = useMarkdownFullWidth()
+  const updateSetting = useUpdateAppSetting<'markdownFullWidth'>()
   // Story 9: on the mobile web shell the desktop controls are far under the
   // 44px touch floor. Swap them to the `touch` button size (h-11 + hit-slop
   // overlay); desktop keeps the compact h-6 track.
@@ -143,7 +158,21 @@ export function EditorToolbar({
         </div>
 
         {isMarkdown && !isMobileWebShell && (
-          <span aria-hidden="true" className="h-4 w-px bg-border" />
+          <>
+            <span aria-hidden="true" className="h-4 w-px bg-border" />
+            {/* Off, not gone, in source view: the switch beside it must not move under the pointer. */}
+            <button
+              type="button"
+              onClick={() => void updateSetting('markdownFullWidth', !fullWidth)}
+              disabled={viewMode !== 'preview'}
+              title={fullWidth ? 'Use a boxed column' : 'Use the full width'}
+              aria-label="Full width"
+              aria-pressed={fullWidth}
+              className={cn(toolToggleClass(fullWidth), 'size-7')}
+            >
+              <FullWidth size={14} aria-hidden="true" />
+            </button>
+          </>
         )}
 
         {isMarkdown && (
@@ -154,12 +183,8 @@ export function EditorToolbar({
             aria-label="Outline"
             aria-pressed={isTocVisible}
             className={cn(
-              'flex items-center justify-center rounded-md transition-colors duration-150 ease-out',
-              FOCUS_RING_CLASS,
-              isMobileWebShell ? cn(TOUCH_TARGET_CLASS, 'min-w-11') : 'size-7',
-              isTocVisible
-                ? 'bg-foreground/[0.06] text-foreground'
-                : 'text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground'
+              toolToggleClass(isTocVisible),
+              isMobileWebShell ? cn(TOUCH_TARGET_CLASS, 'min-w-11') : 'size-7'
             )}
           >
             <PanelRight size={14} aria-hidden="true" />

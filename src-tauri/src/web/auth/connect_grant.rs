@@ -913,13 +913,16 @@ impl RemoteAuth {
         } else {
             (Approval::Approved, access, None, None)
         };
+        // The setting belongs to one key. Without this, signing in again from
+        // a new browser profile would get approving back.
+        let can_approve = connect_approving_turned_off(&registry).then_some(false);
         let device = Device {
             id: uuid::Uuid::new_v4().to_string(),
             name: device_name,
             platform: device_platform,
             first_seen: now,
             last_seen: now,
-            can_approve: None,
+            can_approve,
             access,
             approval,
             public_spki: public_spki.to_string(),
@@ -951,11 +954,12 @@ impl RemoteAuth {
             },
         );
         log::info!(
-            "Troupe Connect account device {} enrolled (approval={:?}, access={:?}, requireApproval={})",
+            "Troupe Connect account device {} enrolled (approval={:?}, access={:?}, requireApproval={}, approvingWithheld={})",
             crate::web::ws::ClientIdentity::log_label(&device.id),
             device.approval,
             device.access,
-            registry.require_approval
+            registry.require_approval,
+            can_approve.is_some()
         );
         let fresh_code = approval_code.is_some();
         Ok(ConnectEnrollment {
@@ -967,6 +971,17 @@ impl RemoteAuth {
             upgraded: false,
         })
     }
+}
+
+/// Whether approving is explicitly off on any Troupe Connect device. Every one
+/// of them proves the same owner account, so a new sign-in cannot be told apart
+/// from the device that was turned off. Removed devices count too, or a device
+/// could remove itself and sign in again.
+fn connect_approving_turned_off(registry: &DeviceRegistry) -> bool {
+    registry
+        .devices
+        .iter()
+        .any(|device| device.origin == DeviceOrigin::Connect && device.can_approve == Some(false))
 }
 
 #[cfg(test)]

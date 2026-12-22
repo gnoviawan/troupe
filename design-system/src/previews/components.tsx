@@ -25,6 +25,7 @@ import { Bubble, BubbleContent, BubbleGroup, BubbleReactions } from '@/component
 import { Button } from '@/components/ui/button'
 import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { CopyAction } from '@/components/ui/copy-action'
 import { CountBadge } from '@/components/ui/count-badge'
 import { DiffStatCounts } from '@/components/ui/diff-stat-counts'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
@@ -682,6 +683,10 @@ export function IconActions() {
             <Trash2 aria-hidden />
           </IconActionButton>
         </IconActionGroup>
+      </Row>
+      <Row label="CopyAction" center>
+        <CopyAction text={() => 'bun run test'} />
+        <CopyAction text={() => ''} disabled />
       </Row>
     </Pad>
   )

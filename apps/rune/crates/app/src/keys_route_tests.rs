@@ -161,3 +161,24 @@ fn alt_comma_in_a_focused_editor_opens_settings_and_types_nothing() {
     assert_eq!(rt.state.session.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "no comma typed");
     assert!(rt.state.overlays.is_open(crate::settings_view::APP), "Settings opened");
 }
+
+/// An editor stays the last focused one after the keyboard moves to a control such as Copy.
+#[test]
+fn composed_text_reaches_the_editor_only_while_its_surface_has_focus() {
+    let mut rt = rune::Runtime::new(editing(), crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let commit = rune::Ime::Commit("\u{65e5}".into());
+    let text = |s: &State| s.session.editors.docs.docs[PATH].editor.rope().to_string();
+    rt.update(|s, tx| {
+        s.session.editors.focused = Some(PATH.into());
+        tx.blur();
+    });
+    rt.frame(0.05);
+    rt.update(|s, tx| assert!(!crate::editor_host::on_ime(s, &commit, tx)));
+    assert_eq!(text(&rt.state), "ab", "nothing typed while the keyboard is elsewhere");
+    rt.update(|_, tx| tx.focus(ui::editor::surface_key(PATH), false));
+    rt.frame(0.1);
+    rt.update(|s, tx| assert!(crate::editor_host::on_ime(s, &commit, tx)));
+    assert_eq!(text(&rt.state), "ab\u{65e5}");
+}

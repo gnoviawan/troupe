@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { FrontmatterProperties } from '@/components/editor/FrontmatterProperties'
 import { requestExternalLinkOpen } from '@/components/external-link/ExternalLinkConfirm'
 import { useBlockNote } from '@/hooks/use-blocknote'
+import { useMobileWebShell } from '@/hooks/use-mobile-web-shell'
 import {
   registerEditorContentFlusher,
   unregisterEditorContentFlusher
@@ -12,6 +13,7 @@ import {
   type FrontmatterMap,
   splitFrontmatter
 } from '@/lib/markdown-frontmatter'
+import { useMarkdownFullWidth } from '@/stores/app-settings-store'
 import { EditorTocLayout } from './EditorTocLayout'
 import { TocPanel } from './TocPanel'
 import '@blocknote/react/style.css'
@@ -157,6 +159,9 @@ export function MarkdownEditor({
   }, [])
 
   const isDark = useIsDark()
+  // A phone has no width toggle, so its document always fills the pane.
+  const isMobileWebShell = useMobileWebShell()
+  const fullWidth = useMarkdownFullWidth() || isMobileWebShell
   // Callback ref: the outline observes the scroll root once it mounts.
   const [blockNoteContainer, setBlockNoteContainer] = useState<HTMLDivElement | null>(null)
 
@@ -200,20 +205,16 @@ export function MarkdownEditor({
     >
       <div
         ref={setBlockNoteContainer}
+        data-full-width={fullWidth || undefined}
         className="markdown-editor flex h-full min-w-0 flex-1 flex-col overflow-auto"
       >
         <div className="markdown-editor-document flex min-h-full w-full flex-col">
           {hasFrontmatter && (
-            <div
-              className={readOnly ? 'pointer-events-none opacity-60' : undefined}
-              aria-disabled={readOnly || undefined}
-              // `inert` (React 18 types lack it; an empty string renders the
-              // attribute) removes the fields from the tab order and a11y
-              // tree so keyboard users cannot edit during a draft conflict.
-              {...(readOnly ? ({ inert: '' } as Record<string, string>) : {})}
-            >
-              <FrontmatterProperties data={frontmatter} onChange={handleFrontmatterChange} />
-            </div>
+            <FrontmatterProperties
+              data={frontmatter}
+              readOnly={readOnly}
+              onChange={handleFrontmatterChange}
+            />
           )}
           <div className="min-h-0 flex-1">
             <BlockNoteViewRaw

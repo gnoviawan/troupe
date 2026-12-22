@@ -91,6 +91,9 @@ export const useAcpTurnTimeout = () =>
 export const useEditorAutoSave = () => useAppSettingsStore((state) => state.settings.editorAutoSave)
 export const useEditorAutoSaveDelayMs = () =>
   useAppSettingsStore((state) => state.settings.editorAutoSaveDelayMs)
+// Strict `=== true`: a missing or corrupt persisted value keeps the boxed column.
+export const useMarkdownFullWidth = () =>
+  useAppSettingsStore((state) => state.settings.markdownFullWidth === true)
 export const useAcpTurnIdleTimeout = () =>
   useAppSettingsStore((state) => state.settings.acpTurnIdleTimeoutSecs)
 export const useAcpSessionNewTimeout = () =>
