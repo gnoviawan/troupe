@@ -4,6 +4,7 @@
 //! page reports the crash itself (`errorReporter` in `index.html`), because the app is gone.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use client::http::{HttpError, HttpRequest, Method};
 use serde::{Deserialize, Serialize};
@@ -138,6 +139,8 @@ fn head_of(text: &str, max: usize) -> &str {
 #[derive(Debug, Default)]
 pub struct ClientReports {
     unsent: Option<Vec<Crash>>,
+    /// The store may still hold these, if it refused to drop them.
+    answered: HashSet<String>,
     next_try: f64,
     #[cfg(test)]
     pub sent: Vec<HttpRequest>,
@@ -188,14 +191,15 @@ impl State {
 
     /// Changes the stored crashes. Every parked computer and every open app shares them, so the
     /// change starts from what the store holds now. The host takes a report ID once, so a crash
-    /// that another one sent meanwhile may go again.
-    fn change_crashes(&mut self, change: impl FnOnce(&mut Vec<Crash>)) {
+    /// that another one sent meanwhile may go again. False when the store refused the change.
+    fn change_crashes(&mut self, change: impl FnOnce(&mut Vec<Crash>)) -> bool {
         let mut unsent = stored_crashes(self.push.store.as_ref());
         for crash in self.client_reports.unsent.take().unwrap_or_default() {
             if !unsent.iter().any(|kept| kept.id == crash.id) {
                 unsent.push(crash);
             }
         }
+        unsent.retain(|crash| !self.client_reports.answered.contains(&crash.id));
         change(&mut unsent);
         let kept = if unsent.is_empty() { None } else { serde_json::to_string(&unsent).ok() };
         self.client_reports.unsent = Some(unsent);
@@ -203,9 +207,10 @@ impl State {
             Some(kept) => self.push.store.set_item(UNSENT_CRASHES_KEY, &kept),
             None => self.push.store.remove_item(UNSENT_CRASHES_KEY),
         };
-        if let Err(e) = written {
+        if let Err(e) = &written {
             log::warn!("[client-reports] could not keep the unsent crashes on this device: {e}");
         }
+        written.is_ok()
     }
 
     /// Takes the text of a crash file for the host the window shows. `recovered`: the crash
@@ -290,8 +295,10 @@ impl State {
                         return;
                     }
                 }
-                self.change_crashes(|unsent| unsent.retain(|crash| crash.id != id));
-                self.client_reports.next_try = 0.0;
+                self.client_reports.answered.insert(id);
+                if self.change_crashes(|_| {}) {
+                    self.client_reports.next_try = 0.0;
+                }
             }
         }
     }
