@@ -174,6 +174,22 @@ class TranscriptScreenshotTest {
     }
 
     @Test
+    fun longLinkDark() {
+        val reply = "Release link: https://github.com/gnoviawan/troupe/releases/tag/v0.7.0-nightly-build-315\n\n" +
+            "Docs: https://github.com/troupe-e2e/alpha-app/blob/main/docs/a-very-long-path/that-keeps-going/session-refresh-retry-behaviour.md#retry-once"
+        screen(
+            TranscriptFakes.MarkdownCode.copy(
+                rows = listOf(
+                    TranscriptRow.User(key = "u1", messageId = "u1", text = "Where is the release?"),
+                    TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = reply, lastReply = true, retryOffered = true),
+                ),
+            ),
+            title = "Where is the release?",
+        )
+        capture("transcript_long_link_dark")
+    }
+
+    @Test
     fun restoringDark() {
         screen(ChatTranscriptUiState(phase = ChatPhase.Restoring), title = "Restoring")
         capture("chat_restoring_dark")

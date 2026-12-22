@@ -19,9 +19,9 @@ import kotlinx.coroutines.launch
  *   and a chat's rename, delete and close, which show in [chats] at once.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
- * events (they are not in `SessionControls`' own stream), and the prompt queue is released by the
- * transcript's turn ends, and an answered question leaves the transcript through the actions.
- * Doing that here keeps the classes independently testable.
+ * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
+ * released by the transcript's turn ends, and an answered question leaves the transcript through
+ * the actions. Doing that here keeps the classes independently testable.
  */
 class HostDomain(
     link: HostLink,
@@ -41,7 +41,7 @@ class HostDomain(
     val picker: PickerRepository = PickerRepository(link, scope)
 
     val transcript: TranscriptRepository =
-        TranscriptRepository(link, hostId, scope, cache, clock, pageSize)
+        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
 
     val actions: ChatActions = ChatActions(
         link = link,
