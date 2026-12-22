@@ -100,7 +100,6 @@ pub struct Hooks<S> {
     /// The agent and model selector (`SelectorPanelV2`), when the host draws it.
     pub selector: super::selector::SelectorHooks<S>,
     /// The account chips' presses.
-    pub account: super::account_chip::OnAccount<S>,
     pub attachment: OnAttachment<S>,
     pub queue: OnQueue<S>,
     /// The mode chip and the context ring.
@@ -133,7 +132,6 @@ impl<S> Clone for Hooks<S> {
             pick_agent: self.pick_agent.clone(),
             switch: self.switch.clone(),
             selector: self.selector.clone(),
-            account: self.account.clone(),
             attachment: self.attachment.clone(),
             queue: self.queue.clone(),
             control: self.control.clone(),
@@ -201,7 +199,6 @@ pub struct Spec<'a> {
     pub selector: Option<super::selector::SelectorSpec<'a>>,
     /// The Claude, Codex or Antigravity account chip of the agent a phone's composer runs.
     /// Elsewhere the model panel holds the account.
-    pub accounts: Vec<super::account_chip::AccountChipView>,
     /// The working copy under the card.
     pub foot: Foot,
     /// The desktop foot row's Connectors menu.
@@ -364,13 +361,11 @@ fn model_chip<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
 /// The row under the card: the working copy at the start, the chips at the end.
 fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let phone = spec.place == Place::Phone;
-    let accounts: Vec<El> = spec.accounts.iter().map(|a| super::account_chip::account_chip(t, &spec.key, a, &hooks.account, layer)).collect();
     let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
     let model = model_chip(t, spec, hooks, layer);
     let mut chips = row()
         .key(format!("{}-foot-chips", spec.key))
         .items_center()
-        .children(accounts)
         .children(ring)
         .children(model);
     let foot = row().key(format!("{}-foot", spec.key)).w_full().items_center();

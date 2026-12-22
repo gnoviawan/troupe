@@ -21,7 +21,6 @@ struct App {
     used: f64,
     prompt: bool,
     removed: Vec<usize>,
-    accounts: Vec<crate::composer::account_chip::AccountChipView>,
 }
 
 impl Default for App {
@@ -36,7 +35,6 @@ impl Default for App {
             used: 0.0,
             prompt: false,
             removed: Vec::new(),
-            accounts: Vec::new(),
         }
     }
 }
@@ -70,7 +68,6 @@ fn hooks() -> Hooks<App> {
             gateway_key_edit: edit.clone(),
             factory_key_edit: edit,
         },
-        account: Rc::new(|_, _, _| {}),
         attachment: Rc::new(|s, act| {
             if let AttachAct::Remove(n) = act {
                 s.removed.push(n);
@@ -104,7 +101,6 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         agent_open: false,
         switch: None,
         selector: None,
-        accounts: s.accounts.clone(),
         foot: Foot::Chat { worktree: Some("charming".into()), branch: Some("claude/charming".into()) },
         connectors: Connectors { rows: (0..3).map(connector).collect(), ..Connectors::default() },
         attachments: &s.attachments,
@@ -269,25 +265,4 @@ fn a_phone_keeps_only_the_model_under_the_card() {
 #[test]
 fn a_command_pill_reads_as_it_is_typed() {
     assert_eq!(super::Pill::Command { name: "compact".into() }.label(), "/compact");
-}
-
-#[test]
-fn the_phones_foot_holds_its_account_chip_as_a_touch_target() {
-    use crate::composer::account_chip::{AccountChipView, ChipDot};
-    let chip = AccountChipView {
-        provider: "codex",
-        name: "Work".into(),
-        chat_only: false,
-        readings: Vec::new(),
-        dot: ChipDot::Ok,
-        aria: "Codex account: Work".into(),
-        switching: false,
-        open: false,
-        heading: "Account for this chat".into(),
-        rows: Vec::new(),
-    };
-    let rt = draw(App { place: Place::Phone, narrow: true, accounts: vec![chip], ..App::default() });
-    assert_eq!(label(&rt, "c-account-codex").as_deref(), Some("Codex account: Work"));
-    assert_eq!(rect(&rt, "c-account-codex")[3], 44.0);
-    assert!(rect(&rt, "c-account-codex")[1] > rect(&rt, "c-card")[1], "in the row under the card");
 }

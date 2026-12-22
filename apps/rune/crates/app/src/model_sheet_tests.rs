@@ -5,9 +5,16 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use crate::State;
+use crate::composer_accounts_tests::{answer, claude_snapshot, settle};
 use crate::tests::present;
+use model::settings::account_chip as chip;
+use model::settings::accounts::Provider;
 use ui::composer::selector::SelectorAct;
 use ui::composer::selector::sheet::{SheetAct, SheetRoute};
+
+/// The chat's model chip, and the account's row in the sheet it opens.
+const CHIP: &str = "composer-chat-chat-1-agent";
+const USAGE: &str = "model-sheet-account";
 
 /// Taps `key`, then lets the sheet's slide settle.
 fn tap(rt: &mut Runtime<State>, key: &str) {
@@ -205,49 +212,106 @@ fn a_provider_not_set_up_opens_its_setup_screen() {
     assert!(present(&rt, "model-sheet-setup-confirm"), "the setup screen asks to set it up");
 }
 
+/// A phone chat on `provider` with its accounts read: it follows its project's Personal, which
+/// used 42 % of its first window; Work is signed in and Old is not.
+fn phone_chat_with_accounts(provider: Provider) -> Runtime<State> {
+    let mut rt = phone_chat_on(chip::config_for(provider));
+    settle(&mut rt);
+    let (list, usage) = match provider {
+        Provider::Claude => (WsRequestType::ListClaudeAccounts, WsRequestType::ListClaudeUsage),
+        Provider::Codex => (WsRequestType::ListCodexAccounts, WsRequestType::ListCodexUsage),
+        Provider::Antigravity => (WsRequestType::ListAntigravityAccounts, WsRequestType::ListAntigravityUsage),
+    };
+    answer(&mut rt, list, claude_snapshot(json!({}), json!({})));
+    let window = json!({ "kind": "session", "group": "session", "scope": null, "label": "Gemini 3 Pro", "modelId": "g3", "percent": 42, "resetsAt": null, "severity": null });
+    answer(&mut rt, usage, json!({ "usage": [{ "accountId": "personal", "status": "ok", "checkedAt": 0, "message": null, "windows": [window] }] }));
+    rt
+}
+
+fn set_account(provider: Provider) -> WsRequestType {
+    match provider {
+        Provider::Claude => WsRequestType::SetChatClaudeAccount,
+        Provider::Codex => WsRequestType::SetChatCodexAccount,
+        Provider::Antigravity => WsRequestType::SetChatAntigravityAccount,
+    }
+}
+
 #[test]
-fn the_usage_card_shows_the_claude_accounts_five_hour_use() {
-    let mut rt = phone_chat_on("acp-registry:claude-acp");
+fn the_usage_row_opens_the_accounts_and_switches_for_every_provider() {
+    for provider in Provider::ALL {
+        let mut rt = phone_chat_with_accounts(provider);
+        assert!(
+            !rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("composer-chat-chat-1-account"))),
+            "the row under the composer has no account chip"
+        );
+        tap(&mut rt, CHIP);
+        let label = label_of(&rt, USAGE).expect("the usage row");
+        assert!(label.starts_with(&format!("Usage. {} account: Personal", provider.name())) && label.contains("42% used"), "{label}");
+        tap(&mut rt, USAGE);
+        assert_eq!(rt.state.session.composer.model_sheet.routes, [SheetRoute::Accounts]);
+        assert!(present(&rt, "model-sheet-account-follow"), "Follow project comes first");
+        tap(&mut rt, "model-sheet-account-old");
+        assert!(sent(&rt.state, set_account(provider)).is_empty(), "a signed-out account cannot be picked");
+        tap(&mut rt, "model-sheet-account-work");
+        assert_eq!(
+            sent(&rt.state, set_account(provider)),
+            [json!({ "projectId": "p-a", "sessionId": "chat-1", "accountId": "work", "expectedAccountId": "personal" })]
+        );
+        assert!(rt.state.session.composer.model_sheet.routes.is_empty() && present(&rt, "model-sheet-provider"), "the pick goes back to the models");
+        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(USAGE) && !e.exiting).expect("the usage row");
+        assert!(row.disabled, "the row is off while the account changes");
+    }
+}
+
+#[test]
+fn back_leaves_the_accounts_and_manage_accounts_opens_settings_in_the_sheets_place() {
+    let mut rt = phone_chat_with_accounts(Provider::Claude);
+    tap(&mut rt, CHIP);
+    tap(&mut rt, USAGE);
+    assert!(rt.state.session.composer.account_chips.open.is_some());
+    let reads = sent(&rt.state, WsRequestType::ListClaudeAccounts).len();
+    assert_eq!(reads, 2, "opening the list reads the accounts again");
+    act(&mut rt, SheetAct::Pop);
+    assert!(rt.state.session.composer.model_sheet.routes.is_empty());
+    assert!(rt.state.session.composer.account_chips.open.is_none(), "Back closes the list for the desktop panel too");
+    tap(&mut rt, USAGE);
+    tap(&mut rt, "model-sheet-manage-accounts");
+    assert!(!rt.state.overlays.is_open(crate::model_sheet::MODEL_SHEET), "the sheet closes");
+    assert!(rt.state.settings_window().is_some(), "Settings opens");
+    assert_eq!(rt.state.settings_ui.page, Some(crate::settings_accounts::PAGE));
+}
+
+#[test]
+fn the_phone_chip_says_when_its_account_needs_a_look() {
+    let mut rt = phone_chat_with_accounts(Provider::Codex);
+    rt.frame(0.5);
+    assert!(!present(&rt, "account-dot"), "a calm account adds nothing");
+    let quiet = label_of(&rt, CHIP).expect("the chip");
     rt.update_if(|s, _| {
-        s.accounts_reload(model::settings::accounts::Provider::Claude);
+        s.accounts_usage(Provider::Codex, false);
         true
     });
-    let snapshot = json!({
-        "accounts": [{ "id": "personal", "name": "Personal", "builtin": true, "signedIn": true }],
-        "defaultAccountId": "personal", "projectAccounts": {}, "chatAccounts": {}, "autoSwitch": false
+    let near = json!({ "kind": "session", "percent": 86, "resetsAt": null });
+    answer(&mut rt, WsRequestType::ListCodexUsage, json!({ "usage": [{ "accountId": "personal", "status": "ok", "checkedAt": 0, "message": null, "windows": [near] }] }));
+    assert!(present(&rt, "account-dot"));
+    assert_eq!(label_of(&rt, CHIP), Some(format!("{quiet}. Codex account: Personal, 5-hour 86% used. Change account")));
+}
+
+#[test]
+fn a_chat_account_of_its_own_wears_the_pin_and_can_follow_the_project_again() {
+    let mut rt = phone_chat_with_accounts(Provider::Claude);
+    rt.update_if(|s, _| {
+        s.accounts_reload(Provider::Claude);
+        true
     });
-    let usage = json!({ "usage": [{ "accountId": "personal", "status": "ok", "subscriptionType": "max", "checkedAt": 0, "message": null,
-        "windows": [{ "kind": "session", "group": "session", "scope": null, "percent": 42, "resetsAt": null, "severity": null }] }] });
-    for (kind, value) in [(WsRequestType::ListClaudeAccounts, snapshot), (WsRequestType::ListClaudeUsage, usage)] {
-        rt.update_if(|s, _| {
-            s.accounts_usage(model::settings::accounts::Provider::Claude, false);
-            let call = s
-                .session.sync
-                .sent
-                .iter()
-                .rev()
-                .find_map(|c| match c {
-                    Command::Call { call, kind: k, .. } if *k == kind => Some(*call),
-                    _ => None,
-                })
-                .expect("a read");
-            s.apply(Output::Reply { call, result: Ok(Some(value.clone())) });
-            true
-        });
-    }
-    let card = rt.state.sheet_usage(&host()).expect("a usage card");
-    assert_eq!(
-        card.claude,
-        Some(ui::composer::selector::sheet::ClaudeUsage::Reading {
-            label: "5-hour".into(),
-            percent: 42,
-            tone: model::settings::accounts::UsageTone::Normal,
-            account: "Personal".into()
-        })
-    );
-    tap(&mut rt, "composer-chat-chat-1-agent");
-    let label = rt.elements().iter().find(|e| e.key.as_deref() == Some("model-sheet-usage-claude")).and_then(|e| e.label.clone());
-    assert_eq!(label.as_deref(), Some("Usage, 42%, 5-hour limit · Personal"));
+    answer(&mut rt, WsRequestType::ListClaudeAccounts, claude_snapshot(json!({ "chat-1": "work" }), json!({})));
+    tap(&mut rt, CHIP);
+    let label = label_of(&rt, USAGE).expect("the account row");
+    assert!(label.contains("Claude account for this chat only: Work"), "{label}");
+    tap(&mut rt, USAGE);
+    tap(&mut rt, "model-sheet-account-follow");
+    let set = sent(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick");
+    assert_eq!(set["accountId"], Value::Null, "it follows the project again");
 }
 
 /// The chat's agent lists `/compact`, and the chat has a context reading.

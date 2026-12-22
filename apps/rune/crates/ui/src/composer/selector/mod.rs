@@ -274,3 +274,7 @@ impl<S> Clone for SelectorHooks<S> {
 #[cfg(test)]
 #[path = "panel_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sheet_tests.rs"]
+mod sheet_tests;

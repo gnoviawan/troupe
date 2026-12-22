@@ -138,7 +138,6 @@ pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
         agent_open: false,
         switch: None,
         selector,
-        accounts: Vec::new(),
         foot: if name == "phone launcher" {
             Foot::Launcher {
                 branch: Some("dev".into()),
