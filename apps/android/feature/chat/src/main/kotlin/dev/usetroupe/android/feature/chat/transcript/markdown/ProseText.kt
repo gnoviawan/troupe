@@ -80,7 +80,7 @@ internal enum class InlineCodeKind { Code, File, Skill }
 
 private val FILE_NAME = Regex("""^[\w@.~/-]*[\w-]\.([A-Za-z][A-Za-z0-9]{0,9})$""")
 
-/** Extensions a bare `name.ext` code span must end in to read as a file rather than `obj.field`. */
+/** Extensions a code path must end in to read as a file rather than `pkg/obj.field`. */
 private val FILE_EXTENSIONS = setOf(
     "c", "cc", "cpp", "cs", "css", "csv", "dart", "env", "gif", "go", "gradle", "h", "hpp", "html", "ini", "java", "jpeg", "jpg",
     "js", "json", "jsonc", "jsx", "kt", "kts", "lock", "lua", "md", "mdx", "mjs", "mp3", "mp4", "pdf", "php", "png", "py", "rb",
@@ -88,14 +88,20 @@ private val FILE_EXTENSIONS = setOf(
 )
 
 /**
- * A code span that names a file (`login.css`, `src/session.ts`) reads as a file chip; one followed
- * by " skill" (`` the `frontend-design` skill ``) reads as a skill chip. Anything else stays code.
+ * A code span that is a path to a file (`src/styles/login.css`) reads as a file chip labelled with
+ * its name; a bare `login.css` stays code (v2 E1), as the web app only links text with a slash
+ * (`file-path-links.ts` `looksLikeFilePath`). One followed by " skill"
+ * (`` the `frontend-design` skill ``) reads as a skill chip. Anything else stays code.
  */
 internal fun inlineCodeKind(code: String, following: String?): InlineCodeKind {
     if (following != null && SKILL_FOLLOW.containsMatchIn(following) && SKILL_NAME.matches(code)) return InlineCodeKind.Skill
+    if ('/' !in code || "://" in code) return InlineCodeKind.Code
     val ext = FILE_NAME.matchEntire(code)?.groupValues?.get(1)?.lowercase() ?: return InlineCodeKind.Code
     return if (ext in FILE_EXTENSIONS) InlineCodeKind.File else InlineCodeKind.Code
 }
+
+/** A file chip's label: the path's last segment. */
+internal fun chipFileName(path: String): String = path.trimEnd('/').substringAfterLast('/')
 
 private val SKILL_FOLLOW = Regex("^\\s+skills?\\b", RegexOption.IGNORE_CASE)
 private val SKILL_NAME = Regex("^[a-z0-9][a-z0-9:_-]*$")
@@ -153,7 +159,7 @@ internal fun buildProse(
                 is MdEmphasis -> builder.withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendNodes(node.children) }
                 is MdStrike -> builder.withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { appendNodes(node.children) }
                 is MdCode -> when (inlineCodeKind(node.code, (nodes.getOrNull(index + 1) as? MdText)?.text)) {
-                    InlineCodeKind.File -> appendChip(INLINE_FILE, node.code) { actions.onFilePath(node.code, null) }
+                    InlineCodeKind.File -> appendChip(INLINE_FILE, chipFileName(node.code)) { actions.onFilePath(node.code, null) }
                     InlineCodeKind.Skill -> appendChip(INLINE_SKILL, node.code, onClick = null)
                     InlineCodeKind.Code -> appendCode(node.code)
                 }

@@ -469,6 +469,7 @@ internal data class FenceInfo(val language: String?, val title: String?) {
         fun parse(info: String): FenceInfo {
             val words = info.trim().split(' ', '\t').filter { it.isNotEmpty() }
             val first = words.firstOrNull() ?: return FenceInfo(null, null)
+            if (TITLE_ATTR.find(first)?.range?.first == 0) return FenceInfo(null, TITLE_ATTR.find(info)?.groupValues?.get(1)?.let(::baseName))
             val (lang, inlinePath) = if (':' in first) first.substringBefore(':') to first.substringAfter(':') else first to null
             val attr = TITLE_ATTR.find(info)?.groupValues?.get(1)
             val path = attr ?: inlinePath?.takeIf { FILE.matches(it) } ?: words.getOrNull(1)?.takeIf { FILE.matches(it) }
