@@ -38,7 +38,7 @@ pub const PRIVACY_COPY: &[(&str, &str)] = &[
     ("anonymous.label", "Anonymous daily ping"),
     ("anonymous.description", "Version, OS, processor type, release channel and app type, once a day, with a new random ID each time, so pings cannot be linked."),
     ("usage.label", "Usage stats"),
-    ("usage.description", "Which features, agents and models you use, how many turns and tokens, how long the app and your chats take to open, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account."),
+    ("usage.description", "Which features, agents and models you use, how many turns and tokens, how long the app and your chats take to open, the days you use it, and where you heard about Troupe if you answer that question during setup. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account."),
     ("errors.label", "Error reports"),
     ("errors.description", "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first."),
     ("install.title", "This install"),
