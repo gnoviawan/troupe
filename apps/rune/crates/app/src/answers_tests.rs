@@ -150,9 +150,20 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "matrix subagent" }] }, 19] }));
     ask(&mut rt, dispatch("running", None));
-    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
+    assert!(!present(&rt, "subagent-row-termul-subagent:child-explore"), "the agents tray starts collapsed");
+    rt.update_if(|s, tx| {
+        s.set_tray_open("chat-1", true, tx);
+        true
+    });
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a row of the open tray");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
+    // The detail lands 60 ms after the chat starts leaving; it takes input once it has.
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
     tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),

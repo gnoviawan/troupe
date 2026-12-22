@@ -138,3 +138,57 @@ async fn only_an_authorized_subscriber_can_answer_and_the_first_answer_wins() {
     .await;
     assert_eq!(err_code(&reply), "stale");
 }
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_cannot_answer_an_install() {
+    use crate::web::auth::principal::{DevicePrincipal, RemoteAuth};
+    use crate::web::auth::registry::{Access, Approval, Device, DeviceOrigin};
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.registry
+        .write()
+        .upsert(
+            dir.path(),
+            Device {
+                id: "phone".into(),
+                name: "Phone".into(),
+                platform: "ios".into(),
+                first_seen: 1,
+                last_seen: 1,
+                access: Access::FullControl,
+                approval: Approval::Approved,
+                public_spki: "public".into(),
+                credential_hash: "hash".into(),
+                revoked: false,
+                can_approve: Some(false),
+                approval_code_hash: None,
+                origin: DeviceOrigin::Paired,
+                legacy_device_id: None,
+            },
+        )
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let registry = Arc::new(ProjectRegistry::new());
+    let server = acp.host_plan_server_for_tests();
+    server.set_mcp_install_answer_floor_for_tests(std::time::Duration::ZERO);
+    let mut waiting = server.park_mcp_install_for_tests("mcp-gated", SESSION);
+    let mut env = env(&acp, &relay, &registry, Carrier::Ws, true, &[SESSION]);
+    env.remote_auth_dir = Some(dir.path().to_path_buf());
+    env.principal
+        .set(DevicePrincipal::Device {
+            device_id: "phone".into(),
+            access: Access::FullControl,
+            approval: Approval::Approved,
+        })
+        .unwrap();
+
+    let refused = route(&frame("mcp-gated", SESSION, "decline"), &env).await;
+    assert_eq!(err_code(&refused), "APPROVE_NOT_ALLOWED");
+    assert!(waiting.try_recv().is_err(), "a refused answer must not reach the install");
+
+    auth.registry.write().set_can_approve(auth.dir(), "phone", true).unwrap();
+    let allowed = route(&frame("mcp-gated", SESSION, "decline"), &env).await;
+    assert!(allowed.ok, "{}", err_code(&allowed));
+    assert!(matches!(waiting.try_recv().unwrap(), McpInstallDecision::Decline));
+}

@@ -1,11 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { endedState, subagentToolCall } from '@/lib/test-utils/subagent'
 import type { ChatMessage } from '@/stores/acp-store'
 import type { TimelineItem } from './chat-timeline'
 import { TurnActivity } from './TurnActivity'
-import type { ParentTurn } from './tool-call-summary'
 import type { EnterTracker } from './use-enter-tracker'
 
 vi.mock('framer-motion', async () => {
@@ -41,13 +40,12 @@ const items: TimelineItem[] = [
   narration('m2', 'Waiting for them.')
 ]
 
-function turn(active: boolean, parentTurn: ParentTurn): React.JSX.Element {
+function turn(active: boolean): React.JSX.Element {
   return (
     <TooltipProvider>
       <TurnActivity
         items={items}
         active={active}
-        parentTurn={parentTurn}
         durationMs={active ? null : 5000}
         attentionRequired={false}
         hasFinalResponse
@@ -57,35 +55,35 @@ function turn(active: boolean, parentTurn: ParentTurn): React.JSX.Element {
   )
 }
 
-function groupHeaders(): HTMLElement[] {
-  return screen.queryAllByRole('button', { name: /^2 subagents:/ })
+function subagentCards(): HTMLElement[] {
+  return [
+    ...document.querySelectorAll<HTMLElement>('[data-subagent-row], [data-turn-subagents]'),
+    ...screen.queryAllByRole('button', { name: /subagents?:/ })
+  ]
 }
 
 describe('TurnActivity subagents', () => {
-  it('a settled turn keeps its subagent group in the transcript while folded', () => {
-    render(turn(false, 'ended'))
+  it('a settled turn shows no subagent card while folded', () => {
+    render(turn(false))
     expect(screen.getByRole('button', { name: 'Worked for 5s' })).toBeInTheDocument()
     expect(screen.queryByText('Waiting for them.')).not.toBeInTheDocument()
-    expect(groupHeaders()).toHaveLength(1)
+    expect(screen.queryByText('Review the store')).not.toBeInTheDocument()
+    expect(subagentCards()).toHaveLength(0)
   })
 
-  it('the group stays when a live turn ends and folds', async () => {
-    const view = render(turn(true, 'active'))
-    expect(groupHeaders()).toHaveLength(1)
-    view.rerender(turn(false, 'ended'))
-    expect(groupHeaders()).toHaveLength(1)
-    await waitFor(() => expect(screen.queryByText('Waiting for them.')).not.toBeInTheDocument())
-    expect(groupHeaders()).toHaveLength(1)
-  })
-
-  it('opening the turn shows the group once, in its place among the steps', () => {
-    render(turn(false, 'superseded'))
+  it('opening the turn shows the narration around the subagents and no card for them', () => {
+    render(turn(false))
     fireEvent.click(screen.getByRole('button', { name: 'Worked for 5s' }))
-    const [header] = groupHeaders()
-    expect(groupHeaders()).toHaveLength(1)
-    const before = screen.getByText('I will run two reviewers.')
-    const after = screen.getByText('Waiting for them.')
-    expect(before.compareDocumentPosition(header!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(header!.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText('I will run two reviewers.')).toBeInTheDocument()
+    expect(screen.getByText('Waiting for them.')).toBeInTheDocument()
+    expect(screen.queryByText('Review the store')).not.toBeInTheDocument()
+    expect(screen.queryByText('Review the host')).not.toBeInTheDocument()
+    expect(subagentCards()).toHaveLength(0)
+  })
+
+  it('a live turn shows no subagent card either', () => {
+    render(turn(true))
+    expect(screen.queryByText('Review the store')).not.toBeInTheDocument()
+    expect(subagentCards()).toHaveLength(0)
   })
 })

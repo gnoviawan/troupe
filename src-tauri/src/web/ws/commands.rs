@@ -13,8 +13,9 @@ use serde_json::json;
 
 use crate::web::command_ledger::{
     class_of, is_valid_command_id, run_command, ClassKind, Command, CommandResult, Fingerprint,
-    Settled, MAX_COMMAND_ID_LEN,
+    Ran, Settled, MAX_COMMAND_ID_LEN,
 };
+use crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE;
 use crate::web::prompt_turn::ReceiptKind;
 
 use super::*;
@@ -73,7 +74,18 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         &env.relay,
         &env.acp,
         command,
-        async move { settled_of(&route_and_stamp(request, &job_env).await) },
+        async move {
+            let reply = route_and_stamp(request, &job_env).await;
+            let settled = settled_of(&reply);
+            // Approving can be turned off between the check before admission
+            // and the handler's own. That refusal had no effect, so it is not
+            // recorded: the same commandId works once approving is back on.
+            if reply.err.is_some_and(|error| error.code == APPROVE_NOT_ALLOWED_CODE) {
+                Ran::Released(settled)
+            } else {
+                Ran::Settled(settled)
+            }
+        },
     )
     .await;
     reply_of(id, kind, result)

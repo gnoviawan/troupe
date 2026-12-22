@@ -523,9 +523,10 @@ export const SETTINGS: Surface[] = [
     id: 'settings.remote-access-device-confirms',
     area: 'settings',
     title:
-      'Remote access: remove a device, delete a removed one, and lower This device to View only',
+      'Remote access: remove a device, remove them all, delete a removed one, and lower This device to View only',
     source: {
       overlay: [
+        'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx'

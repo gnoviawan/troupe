@@ -133,10 +133,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
+    if matches!(key.key, Key::Escape) && s.collapse_focused_tray(tx) {
+        return true;
+    }
     if s.question_key(key, tx) {
         return true;
     }
+    let back_to = s.subagent_return_focus().filter(|_| matches!(key.key, Key::Escape));
     if s.subagent_key(key, tx.focused()) {
+        // Escape from the chat's own surface leaves the detail for the row it ended on.
+        if let Some(target) = back_to {
+            tx.focus_when_shown(target, tx.focus_visible());
+        }
         return true;
     }
     if matches!(key.key, Key::Escape) {

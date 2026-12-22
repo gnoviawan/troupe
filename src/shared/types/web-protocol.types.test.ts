@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 172 request types, including Crew approval commands', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(172)
+  it('exports exactly 173 request types, including Crew approvals and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(173)
     const expected = [
       'connect.status',
       'connect.link',
@@ -156,6 +156,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.approve',
       'devices.reject',
       'devices.set_access',
+      // The owner toggles whether one approved device may answer permissions.
+      'device_set_can_approve',
       // An approved view-only Troupe Connect device asks to make changes.
       'devices.request_changes',
       'devices.restore',

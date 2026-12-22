@@ -106,6 +106,7 @@ import {
   LockIcon,
   MapsIcon,
   Menu01Icon,
+  MessageBlockedIcon,
   MessageQuestionIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
@@ -233,6 +234,7 @@ export const Minus = hugeIcon('Minus', MinusIcon)
 export const Check = hugeIcon('Check', CheckIcon)
 export const Eye = hugeIcon('Eye', EyeIcon)
 export const Grid3X3 = hugeIcon('Grid3X3', Grid3X3Icon)
+export const MessageOff = hugeIcon('MessageOff', MessageBlockedIcon)
 export const MessageSquare = hugeIcon('MessageSquare', MessageSquareIcon)
 export const Info = hugeIcon('Info', InformationCircleIcon)
 export const Sliders = hugeIcon('Sliders', SlidersHorizontalIcon)

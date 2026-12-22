@@ -67,7 +67,7 @@ impl SessionPersistence {
                     "[acp-history] session {} reopened writer failed its durability probe",
                     crate::logging::redact_session_id(session_id)
                 );
-                *runtime.unhealthy.lock() = Some(error.to_string());
+                super::writer::latch_unhealthy(&runtime.unhealthy, &error);
                 let _ = self
                     .finalize_locked(session_id, &runtime, PersistedSessionStatus::Error)
                     .await;

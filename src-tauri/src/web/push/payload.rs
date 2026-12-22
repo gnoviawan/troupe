@@ -9,6 +9,12 @@ pub const MAX_PAYLOAD_BYTES: usize = 3072;
 const VISIBLE_TITLE_MAX_CHARS: usize = 120;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Action {
+    pub action: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Payload {
     pub v: u32,
@@ -20,6 +26,10 @@ pub struct Payload {
     pub url: String,
     pub title: String,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<Action>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer_token: Option<String>,
 }
 
 /// Build a same-origin relative path strictly from host-owned ids.
@@ -83,6 +93,20 @@ pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
 }
 
 pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
+    build_with_answer(host_id, event, hide_content, None, false)
+}
+
+/// Build the payload with a per-device answer credential. The fixed action
+/// labels are present exactly when the token is; devices without the approve
+/// capability receive the same notification without either field.
+pub fn build_with_answer(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    answer_token: Option<String>,
+    include_approve: bool,
+) -> Payload {
+    let answer_token = answer_token.filter(|_| event.kind == Kind::PermissionNeeded);
     let chat_id = match event.kind {
         Kind::DevicePaired | Kind::DeviceChangesRequested => None,
         _ => event
@@ -111,7 +135,12 @@ pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
         };
         let body = match event.kind {
             Kind::TurnFinished => "Agent finished".to_string(),
-            Kind::PermissionNeeded => "Approval needed".to_string(),
+            Kind::PermissionNeeded => event
+                .permission
+                .as_ref()
+                .and_then(|permission| permission.tool_title.clone())
+                .map(|tool| format!("Approval needed: {tool}"))
+                .unwrap_or_else(|| "Approval needed".to_string()),
             Kind::QuestionWaiting => "Question waiting".to_string(),
             Kind::DevicePaired => "New device paired".to_string(),
             Kind::DeviceChangesRequested => match event.chat_title.as_deref().and_then(sanitize_title) {
@@ -130,6 +159,21 @@ pub fn build(host_id: &str, event: &Event, hide_content: bool) -> Payload {
         url,
         title,
         body,
+        actions: answer_token.as_ref().map(|_| {
+            let mut actions = Vec::new();
+            if include_approve {
+                actions.push(Action {
+                    action: "approve".to_string(),
+                    title: "Approve".to_string(),
+                });
+            }
+            actions.push(Action {
+                action: "reject".to_string(),
+                title: "Reject".to_string(),
+            });
+            actions
+        }),
+        answer_token,
     }
 }
 
@@ -211,4 +255,48 @@ pub fn encode_bounded(mut payload: Payload, max_bytes: usize) -> Result<Vec<u8>,
 
 pub fn encode(host_id: &str, event: &Event, hide_content: bool) -> Result<Vec<u8>, &'static str> {
     encode_bounded(build(host_id, event, hide_content), MAX_PAYLOAD_BYTES)
+}
+
+/// Encode a permission push with answer actions. `mint` issues the token for
+/// the offered choices: `mint(true)` may approve or reject, `mint(false)` may
+/// only reject. Approve is offered only when the notification shows, in full,
+/// the tool it would approve; hidden content, a request without a tool title,
+/// a title [`sanitize_title`] cut short and a body cut to fit the cap get
+/// Reject alone.
+pub fn encode_with_answer(
+    host_id: &str,
+    event: &Event,
+    hide_content: bool,
+    mint: impl Fn(bool) -> Option<String>,
+) -> Result<Vec<u8>, &'static str> {
+    let Some(permission) = event
+        .permission
+        .as_ref()
+        .filter(|_| event.kind == Kind::PermissionNeeded)
+    else {
+        return encode(host_id, event, hide_content);
+    };
+    // A cut title always ends in an ellipsis. One that ends so by itself is
+    // treated the same: what it leaves out is not on show either.
+    let whole_title = permission
+        .tool_title
+        .as_deref()
+        .is_some_and(|title| !title.ends_with('…'));
+    if !hide_content && whole_title {
+        if let Some(token) = mint(true) {
+            let payload = build_with_answer(host_id, event, hide_content, Some(token), true);
+            let bytes = serde_json::to_vec(&payload).map_err(|_| "PUSH_PAYLOAD_ENCODE")?;
+            if bytes.len() <= MAX_PAYLOAD_BYTES {
+                return Ok(bytes);
+            }
+        }
+    }
+    let Some(token) = mint(false) else {
+        return encode(host_id, event, hide_content);
+    };
+    let payload = build_with_answer(host_id, event, hide_content, Some(token), false);
+    match encode_bounded(payload, MAX_PAYLOAD_BYTES) {
+        Err("PUSH_PAYLOAD_TOO_LARGE") => encode(host_id, event, hide_content),
+        encoded => encoded,
+    }
 }

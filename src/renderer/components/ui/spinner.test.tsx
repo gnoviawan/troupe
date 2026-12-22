@@ -42,4 +42,12 @@ describe('Spinner reduced motion', () => {
 
     expect(cometPlayState(container)).toBe('running')
   })
+
+  it('keeps turning under reduced motion when asked to', () => {
+    reducedMotionRef.current = true
+    const { container } = render(<Spinner keepSpinning />)
+
+    expect(cometPlayState(container)).toBe('running')
+    expect(container.querySelector('.tm-comet')).toHaveAttribute('data-keep-spinning')
+  })
 })

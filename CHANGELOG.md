@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changes to know about
+
+- **Telemetry starts in this release.** Builds from this release on send one anonymous ping a day with the app version, OS, architecture, release channel and whether it is the desktop app or the server. Usage stats wait until Troupe has shown its one-time notice, and error reports stay off until you turn them on. `DO_NOT_TRACK=1`, `TROUPE_TELEMETRY=off`, a CI environment, or `"telemetry": {"enabled": false}` in `server-config.json` turns everything off. The Telemetry page in the docs lists every event. (#3204)
+
 ## [0.7.0] - 2026-12-07
 
 ### Highlights

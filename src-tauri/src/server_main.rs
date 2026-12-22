@@ -54,6 +54,9 @@ fn effective_bind_mode_for_start(
 mod server_main_tests;
 
 fn main() -> ExitCode {
+    termul_manager_lib::telemetry::crash::install_panic_hook(|panic| {
+        error!("[PANIC] {}", panic.log_line());
+    });
     // Marks this process as the headless server. Windows agent spawns read it
     // to hide browser login (`NO_BROWSER=1`). Desktop builds never set it.
     for name in brand_env::names("SERVER") {
@@ -768,6 +771,18 @@ fn main() -> ExitCode {
         if !launch.desktop {
             spawn_periodic_update_loop(&data_paths.state_dir);
         }
+        let telemetry = termul_manager_lib::telemetry::start(
+            &data_paths.state_dir,
+            if launch.desktop {
+                termul_manager_lib::telemetry::catalog::Surface::Desktop
+            } else {
+                termul_manager_lib::telemetry::catalog::Surface::Server
+            },
+            server_config_file::telemetry_config(&data_paths.state_dir)
+                .is_some_and(|config| !config.enabled),
+        );
+        tokio::spawn(telemetry.run());
+        termul_manager_lib::telemetry::crash::test_panic_if_requested();
         match serve(
             acp,
             pty,

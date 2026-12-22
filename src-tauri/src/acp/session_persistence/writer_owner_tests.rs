@@ -294,3 +294,36 @@ async fn a_failed_reopen_closes_a_claimed_writer_whose_holder_already_stopped() 
     );
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_full_disk_is_told_apart_from_other_write_failures() {
+    use crate::telemetry::catalog::WriterFailure;
+    let failure = |error| super::writer::writer_failure(&error);
+    #[cfg(not(windows))]
+    let disk_full_code = 28;
+    #[cfg(windows)]
+    let disk_full_code = 112;
+
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from(
+            io::ErrorKind::StorageFull
+        ))),
+        WriterFailure::DiskFull
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from_raw_os_error(
+            disk_full_code
+        ))),
+        WriterFailure::DiskFull
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::Io(io::Error::from(
+            io::ErrorKind::PermissionDenied
+        ))),
+        WriterFailure::Io
+    );
+    assert_eq!(
+        failure(SessionPersistenceError::CorruptSession),
+        WriterFailure::Other
+    );
+}
