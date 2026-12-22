@@ -158,6 +158,25 @@ fn two_parked_computers_keep_each_others_crashes() {
 }
 
 #[test]
+fn a_store_that_refuses_writes_does_not_send_an_answered_crash_again() {
+    let store = Arc::new(MemoryStore::default());
+    let mut s = state(&store);
+    s.report_crash_file(&crash_file("one", 0.0), false);
+    s.report_crash_file(&crash_file("two", 0.0), false);
+    store.set_fail_writes(true);
+    s.client_reports_tick(0.0);
+    answer(&mut s, Ok(Value::Null));
+    assert_eq!(s.client_reports_tick(1.0), Some(RETRY_SECS), "no burst while the store refuses");
+    assert_eq!(messages(&s), ["one"]);
+    s.client_reports_tick(RETRY_SECS);
+    answer(&mut s, Ok(Value::Null));
+    for minute in 2..6 {
+        s.client_reports_tick(f64::from(minute) * RETRY_SECS);
+    }
+    assert_eq!(messages(&s), ["one", "two"], "each went once");
+}
+
+#[test]
 fn a_malformed_stored_entry_does_not_hide_the_others() {
     let store = Arc::new(MemoryStore::default());
     state(&store).report_crash_file(&crash_file("boom", 0.0), false);
