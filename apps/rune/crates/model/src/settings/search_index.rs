@@ -169,7 +169,7 @@ pub const APP: [Entry; 78] = [
     e(
         "privacy",
         "Usage stats",
-        "Which features and agents you use, how long the app takes to start, and the days you use it. Tied to the install ID below, which is not your account.",
+        "Which features and agents you use, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.",
         &["privacy", "telemetry", "usage", "analytics", "statistics", "tracking", "opt out"],
         Some("telemetry-usage"),
     ),
@@ -183,7 +183,7 @@ pub const APP: [Entry; 78] = [
     e(
         "privacy",
         "Install ID",
-        "A random ID made on this host. It is not your Connect account or your host ID.",
+        "A random ID made on this host. It is not your host ID.",
         &["privacy", "telemetry", "install id", "reset id", "identifier"],
         Some("telemetry-install-id"),
     ),
