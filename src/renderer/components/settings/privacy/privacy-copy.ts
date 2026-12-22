@@ -33,7 +33,7 @@ export const PRIVACY_COPY = {
   'anonymous.description': PING,
   'usage.label': 'Usage stats',
   'usage.description':
-    'Which features, agents and models you use, how many turns and tokens, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
+    'Which features, agents and models you use, how many turns and tokens, how long the app and your chats take to open, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
   'errors.label': 'Error reports',
   'errors.description': ERROR_REPORTS,
   'install.title': 'This install',
