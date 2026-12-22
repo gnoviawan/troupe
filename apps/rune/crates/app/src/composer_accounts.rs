@@ -238,7 +238,6 @@ impl State {
             open: ui.open.as_ref().is_some_and(|(h, p)| h == host && *p == provider.id()),
             heading: if session.is_some() { "Account for this chat" } else { "Account for this project" }.to_owned(),
             rows,
-            phone: place == Place::Phone,
         }]
     }
 

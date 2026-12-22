@@ -199,7 +199,8 @@ pub struct Spec<'a> {
     pub switch: Option<super::agent_menu::SwitchView>,
     /// The agent and model selector; when set it replaces the plain agent menu.
     pub selector: Option<super::selector::SelectorSpec<'a>>,
-    /// The Claude, Codex or Antigravity account chip of the agent the composer runs.
+    /// The Claude, Codex or Antigravity account chip of the agent a phone's composer runs.
+    /// Elsewhere the model panel holds the account.
     pub accounts: Vec<super::account_chip::AccountChipView>,
     /// The working copy under the card.
     pub foot: Foot,
@@ -354,7 +355,7 @@ fn shown_mode<'a>(spec: &'a Spec) -> Option<&'a super::controls::ModeView> {
 fn model_chip<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> Option<El> {
     if let Some(selector) = &spec.selector {
         let close = hooks.agent.clone();
-        return Some(super::selector::selector_chip(t, selector, spec.narrow, &hooks.selector, move |s: &mut S| close(s, false), layer));
+        return Some(super::selector::selector_chip(t, selector, spec.narrow, &hooks.selector, move |s: &mut S| close(s, false)));
     }
     let agent = spec.agent.as_ref()?;
     Some(super::agent_menu::agent_chip(t, spec, agent, hooks, layer))
@@ -363,7 +364,6 @@ fn model_chip<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, lay
 /// The row under the card: the working copy at the start, the chips at the end.
 fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
     let phone = spec.place == Place::Phone;
-    // The account chips stay here until the model menu lists the accounts.
     let accounts: Vec<El> = spec.accounts.iter().map(|a| super::account_chip::account_chip(t, &spec.key, a, &hooks.account, layer)).collect();
     let ring = spec.usage.as_ref().filter(|u| u.shown()).map(|u| super::controls::context_ring(t, &spec.key, u, &hooks.control, layer));
     let model = model_chip(t, spec, hooks, layer);
@@ -422,6 +422,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         .key(spec.key.clone())
         .w_full()
         .on_layout_tx(move |s: &mut S, rect, tx| measured(s, rect[2], tx));
+    host = host.children(spec.selector.as_ref().and_then(|s| super::selector::handoff_line(t, s)));
     if let Some(menu) = &spec.menu {
         let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(8.0), None, Some(8.0), Some(4.0));
         host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));

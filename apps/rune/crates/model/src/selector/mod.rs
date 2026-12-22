@@ -54,9 +54,9 @@ pub use panel::{
 pub use entries::resolve_catalog_entries;
 pub use tabs::{
     AGENT_GROUPS, AgentGroup, AgentRail, AgentStatus, AgentTab, AgentTabGroup, AgentTabSource,
-    MAX_VISIBLE_AGENT_TABS, MORE_AGENTS_VIEW, StoredConfig, SupportedEntry, TabSplit,
+    MAX_VISIBLE_AGENT_TABS, MORE_AGENTS_VIEW, StoredConfig, SupportedEntry, TabRoom, TabSplit,
     agent_group, agent_tab_selected, agent_tab_view_id, agent_track_capacity, all_agent_tabs,
-    armable_config_id, build_agent_tabs, entry_disable_reason, group_agent_tabs, is_installed_tab,
+    armable_config_id, build_agent_tabs, entry_disable_reason, fit_agent_tabs, group_agent_tabs, is_installed_tab,
     model_matches, order_agent_tabs, split_agent_tabs, stable_agent_tabs, status_badge,
     tab_track_capacity,
 };

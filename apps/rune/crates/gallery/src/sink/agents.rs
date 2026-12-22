@@ -8,7 +8,7 @@ use std::rc::Rc;
 use model::acp;
 use rune::{El, Tx, col, row};
 use serde_json::{Value, json};
-use ui::agent_icon::{AgentIconInput, AgentIcons};
+use ui::agent_icon::AgentIconInput;
 use ui::chat::agents_tray::tray;
 use ui::chat::{Lenses, Reader, agents_tray_sheet as sheet, agents_tray_view as view};
 
@@ -24,17 +24,6 @@ pub struct Demo {
     acp: acp::State,
     reader: Reader,
     open: bool,
-    /// The bundled logos; `start` gives them a decoder.
-    pub icons: AgentIcons,
-    /// [`AgentIcons::revision`] of the logos on screen.
-    pub drawn: u64,
-}
-
-impl Demo {
-    /// Whether the view on screen drew every logo decoded.
-    pub fn shows_logos(&self) -> bool {
-        !self.icons.is_decoding() && self.icons.revision() == self.drawn
-    }
 }
 
 struct NoIds;
@@ -95,7 +84,7 @@ impl Default for Demo {
         // `copy` is the run this chat dropped.
         let held = [run("port", "Port composer fold to Rune", None, "codex-acp", 372.0, done(31, 102_400)), run("matrix", "Run the parity matrix", None, "claude-acp", 115.0, Value::Null)];
         acp.tool_calls.insert(UPDATES.to_owned(), held.into_iter().filter_map(|r| serde_json::from_value(r).ok()).collect());
-        Demo { acp, reader: Reader::default(), open: true, icons: AgentIcons::default(), drawn: 0 }
+        Demo { acp, reader: Reader::default(), open: true }
     }
 }
 
@@ -111,8 +100,7 @@ fn lenses() -> Lenses<State> {
         open_file: |_, _, _, _| {},
         agent_glyph: |s: &State, t, agent_id, _, name, size| {
             let input = AgentIconInput { agent_id: Some(agent_id), name, ..AgentIconInput::default() };
-            let icons = &s.agents.icons;
-            icons.following(|| icons.view_or_bot(t, input, size, 2.0, t.colors.foreground.alpha(0.8), t.dark))
+            s.icons.view_or_bot(t, input, size, 2.0, t.colors.foreground.alpha(0.8), t.dark)
         },
         session_glyph: |_, t, _, size| ui::agent_icon::bot(t, size),
         edit_message: |_, _, _, _| {},

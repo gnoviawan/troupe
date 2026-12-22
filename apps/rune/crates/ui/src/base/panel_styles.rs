@@ -2,7 +2,9 @@
 //! panel field, the 40 px panel header and the quiet icon buttons. As on the web, these hold only
 //! the look; heights and widths stay at the call site unless the constant fixes them.
 
-use rune::{El, Icon, TextEdit, Tx, el, icon, row, text, text_input};
+use std::rc::Rc;
+
+use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx, el, icon, row, text, text_input};
 use theme::Tokens;
 
 use crate::paint::shadows;
@@ -64,6 +66,7 @@ pub struct Segmented<'a> {
     items: &'a [&'a str],
     active: usize,
     icons: Option<&'a [&'static Icon]>,
+    options: Option<&'a [bool]>,
 }
 
 impl<'a> Segmented<'a> {
@@ -73,7 +76,17 @@ impl<'a> Segmented<'a> {
             items,
             active,
             icons: None,
+            options: None,
         }
+    }
+
+    /// A setting's values rather than views: a `radiogroup` as wide as its parent with equal
+    /// segments. `enabled[i]` is whether segment `i` can be picked. Left, Right, Home and End
+    /// move focus between the segments that can; Return and Space pick. An `active` past the
+    /// last segment draws none as chosen.
+    pub fn options(mut self, enabled: &'a [bool]) -> Self {
+        self.options = Some(enabled);
+        self
     }
 
     /// Icon segments: segment `i` draws `icons[i]` (14 px) and keeps `items[i]` as its
@@ -96,26 +109,32 @@ impl<'a> Segmented<'a> {
         // outer edge. A Rune border is drawn inside the padding box and takes no layout space, so
         // the 1 px border joins the padding here: 3, not 2.
         let mut track = row()
-            .role("tablist")
+            .role(if self.options.is_some() { "radiogroup" } else { "tablist" })
             .label(self.label)
             .gap(2.0)
             .padding(3.0)
             .radius(8.0)
             .fill(c.card)
             .border(1.0, c.border);
+        if self.options.is_some() {
+            track = track.w_full();
+        }
+        let stops: Rc<[usize]> = self.options.unwrap_or_default().iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
         for (i, item) in self.items.iter().enumerate() {
+            let enabled = self.options.is_none_or(|on| on.get(i).copied().unwrap_or(false));
             let active = i == self.active;
             let name = if capitalize { capitalized(item) } else { (*item).to_owned() };
             let mut seg = row()
                 .key(Self::segment_key(key, i))
-                .role("tab")
+                .role(if self.options.is_some() { "radio" } else { "tab" })
                 .label(name.clone())
                 .checked(active)
                 .h(SEGMENT_H)
                 .px(8.0)
                 .center()
                 .radius(6.0)
-                .focusable(true)
+                .focusable(enabled)
+                .disabled(!enabled)
                 // Inset: segments sit 2 px apart, so an outset ring would cover the neighbour.
                 .focus_ring(2.0, -2.0, c.focus_ring);
             let ink = if active { c.foreground } else { c.muted_foreground };
@@ -125,9 +144,15 @@ impl<'a> Segmented<'a> {
             }
             let mut label = match glyph {
                 Some(g) => icon(g, 14.0).color(ink),
-                None => text(name).font(TEXT_XS_MEDIUM).color(ink),
+                None => text(name).font(TEXT_XS_MEDIUM).color(ink).single_line(),
             };
-            if !active {
+            if self.options.is_some() {
+                seg = seg.grow(1.0).flex_basis(0.0).min_w(0.0).px(4.0);
+                label = label.truncate().min_w(0.0);
+            }
+            if !enabled {
+                seg = seg.opacity(0.5);
+            } else if !active {
                 // `hover:text-foreground active:bg-foreground/[0.06]`.
                 label = label.group_color(c.foreground);
                 seg = seg.hover_group_pointer().press(c.foreground.alpha(0.06));
@@ -135,6 +160,25 @@ impl<'a> Segmented<'a> {
             seg = seg.child(label);
             if active {
                 seg = shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
+            }
+            if !enabled {
+                track = track.child(seg);
+                continue;
+            }
+            if let Some(at) = stops.iter().position(|s| *s == i) {
+                let (key, stops) = (key.to_owned(), stops.clone());
+                seg = seg.on_key(move |_: &mut S, k: &KeyEvent, tx: &mut Tx| {
+                    let last = stops.len() - 1;
+                    let to = match k.key {
+                        Key::Left => at.saturating_sub(1),
+                        Key::Right => (at + 1).min(last),
+                        Key::Home => 0,
+                        Key::End => last,
+                        _ => return false,
+                    };
+                    tx.focus(Self::segment_key(&key, stops[to]), true);
+                    true
+                });
             }
             let pick = on_pick.clone();
             // A finger reaches across the track's inset above and below, so the whole track

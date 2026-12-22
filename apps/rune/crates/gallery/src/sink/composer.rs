@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use rune::{El, TextEdit, col, row};
 use theme::Tokens;
-use ui::agent_icon::AgentIconData;
+use ui::agent_icon::{AgentIconData, AgentIcons};
 use ui::composer::connectors::{ConnectorRow, Connectors};
 use ui::composer::controls::{ModeRow, ModeView, UsageView};
 use ui::composer::field::insert_pill_at_caret;
-use ui::composer::selector::SelectorHooks;
+use ui::composer::selector::samples::{self, Fields, Sample};
 use ui::composer::view::{FOLLOW_UP, Foot, Hooks, Mode, PHONE_PLACEHOLDER, PLACEHOLDER, Place, Spec, Workspace, composer};
 use ui::composer::{Attachment, Pill};
 
@@ -35,13 +35,13 @@ pub const STATES: &[(&str, f32)] = &[
 
 pub fn section(c: &Ctx) -> El {
     let room = c.window.0.min(1240.0) - 64.0;
-    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, name)))))
+    row().w_full().flex_wrap().gap(32.0).children(STATES.iter().map(|&(name, w)| cell(c.t, name, col().w(w.min(room)).child(state(c.t, &c.s.icons, name)))))
 }
 
 fn hooks() -> Hooks<State> {
     let edit: Rc<dyn for<'a> Fn(&'a mut State) -> &'a mut TextEdit> = Rc::new(|s| &mut s.sink_draft);
     Hooks {
-        edit: edit.clone(),
+        edit,
         send: Rc::new(|_, _| {}),
         cancel: Rc::new(|_, _| {}),
         changed: Rc::new(|_, _| {}),
@@ -59,14 +59,7 @@ fn hooks() -> Hooks<State> {
         agent: Rc::new(|_, _| {}),
         pick_agent: Rc::new(|_, _, _| {}),
         switch: Rc::new(|_, _, _| {}),
-        selector: SelectorHooks {
-            act: Rc::new(|_, _, _| {}),
-            search_edit: edit.clone(),
-            api_key_edit: edit.clone(),
-            gateway_url_edit: edit.clone(),
-            gateway_key_edit: edit.clone(),
-            factory_key_edit: edit,
-        },
+        selector: super::selector::hooks(),
         account: Rc::new(|_, _, _| {}),
         attachment: Rc::new(|_, _| {}),
         queue: Rc::new(|_, _, _| {}),
@@ -93,7 +86,7 @@ fn pills() -> TextEdit {
 }
 
 /// The composer in one of [`STATES`].
-pub fn state(t: &'static Tokens, name: &str) -> El {
+pub fn state(t: &'static Tokens, icons: &AgentIcons, name: &str) -> El {
     let place = if name.starts_with("phone") { Place::Phone } else { Place::Chat };
     let phone = place == Place::Phone;
     let narrow = name == "narrow";
@@ -113,9 +106,17 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
     };
     let busy = matches!(name, "running" | "queueing");
     let bypass = name == "near limit, bypass";
+    let fields = Fields::of(Sample::Main);
+    let key = format!("sink-composer-{}", name.replace([' ', ','], "-"));
+    let selector = (!phone).then(|| {
+        let mut chip = samples::spec(Sample::Main, &key, &fields);
+        chip.open = false;
+        chip.agent_icons = Some(icons);
+        chip
+    });
     let mode = |id: &str, name: &str| ModeRow { id: id.into(), name: name.into(), description: None };
     let spec = Spec {
-        key: format!("sink-composer-{}", name.replace([' ', ','], "-")),
+        key,
         chat: name != "phone launcher",
         edit: &edit,
         place,
@@ -133,10 +134,10 @@ pub fn state(t: &'static Tokens, name: &str) -> El {
         agent: Some("Opus 4.5".into()),
         agent_visual: Some(AgentIconData { agent_id: Some("claude-acp".into()), ..AgentIconData::default() }),
         agents: Vec::new(),
-        agent_icons: None,
+        agent_icons: Some(icons),
         agent_open: false,
         switch: None,
-        selector: None,
+        selector,
         accounts: Vec::new(),
         foot: if name == "phone launcher" {
             Foot::Launcher {

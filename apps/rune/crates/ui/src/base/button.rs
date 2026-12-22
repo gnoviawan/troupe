@@ -242,6 +242,7 @@ pub struct Button {
     glyph: Option<f32>,
     trailing: Option<El>,
     round: bool,
+    wrap: bool,
 }
 
 impl Button {
@@ -265,6 +266,7 @@ impl Button {
             glyph: None,
             trailing: None,
             round: false,
+            wrap: false,
         }
     }
 
@@ -289,6 +291,12 @@ impl Button {
     /// A 16 px glyph before the label.
     pub fn icon(mut self, i: &'static Icon) -> Self {
         self.icon = Some(i);
+        self
+    }
+    /// A label someone else wrote (an agent's option): one wider than the container wraps and
+    /// the button grows taller, so the whole choice stays readable.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
         self
     }
     /// Any element before the label. For a wait, prefer [`Self::loading`], which keeps the
@@ -421,7 +429,8 @@ impl Button {
             _ => None,
         };
         let wrapped = slop.is_some();
-        let mut v = row().h(h).gap(8.0).center().radius(radius);
+        let v = if self.wrap { row().min_h(h).max_w_full().py((h - font.line_height) / 2.0) } else { row().h(h) };
+        let mut v = v.gap(8.0).center().radius(radius);
         v = match px {
             // `has-[>svg]:px-*`: the glyph side sits 2 px tighter than the text side.
             // An icon-only touch button is the 44 px square, not a padded pill.
@@ -513,7 +522,11 @@ impl Button {
         if self.show_label {
             let label = ink(text(self.label.clone()).font(font));
             // Beside a trailing element the label gives way first, cut with "…".
-            let label = if has_trailing { label.shrink().truncate().min_w(0.0) } else { label };
+            let label = match (self.wrap, has_trailing) {
+                (true, _) => label.wrap_anywhere().shrink().min_w(0.0),
+                (false, true) => label.shrink().truncate().min_w(0.0),
+                (false, false) => label,
+            };
             v = v.child(if look.hover_underline && (live || underline_at_rest) {
                 // `underline-offset-4`: a 1 px rule at the foot of the 20 px line, 4 px under the
                 // baseline, out of flow so the button keeps its size.

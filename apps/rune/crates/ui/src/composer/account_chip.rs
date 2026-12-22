@@ -57,8 +57,6 @@ pub struct AccountChipView {
     /// "Account for this chat" / "Account for this project".
     pub heading: String,
     pub rows: Vec<AccountRow>,
-    /// Drawn in the phone composer: a 44px target and the 15px phone text floor.
-    pub phone: bool,
 }
 
 /// A press on the chip or in its menu.
@@ -72,7 +70,7 @@ pub enum AccountAct {
 
 pub type OnAccount<S> = Rc<dyn Fn(&mut S, &'static str, AccountAct)>;
 
-fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
+pub(super) fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
     let c = &t.colors;
     match tone {
         UsageTone::Normal => c.secondary_foreground,
@@ -81,7 +79,7 @@ fn tone_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
     }
 }
 
-fn dot(t: &Tokens, d: ChipDot) -> El {
+pub(super) fn dot(t: &Tokens, d: ChipDot) -> El {
     let c = &t.colors;
     let fill = match d {
         ChipDot::Ok => c.success,
@@ -92,7 +90,7 @@ fn dot(t: &Tokens, d: ChipDot) -> El {
     el().key("dot").w(6.0).h(6.0).radius(3.0).fill(fill).a11y_hidden()
 }
 
-/// The chip and its menu.
+/// The phone composer's chip and its menu.
 pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, on: &OnAccount<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let base = format!("{key}-account-{}", view.provider);
@@ -102,13 +100,13 @@ pub fn account_chip<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChi
     } else {
         dot(t, view.dot)
     };
-    let label_font = if view.phone { TEXT_TOUCH } else { TEXT_XS };
+    let label_font = TEXT_TOUCH;
     let mut chip = row()
         .key(base.clone())
         .role("button")
         .label(view.aria.clone())
-        .h(if view.phone { 44.0 } else { 32.0 })
-        .my(if view.phone { -6.0 } else { 0.0 })
+        .h(44.0)
+        .my(-6.0)
         .px(6.0)
         .gap(6.0)
         .items_center()
