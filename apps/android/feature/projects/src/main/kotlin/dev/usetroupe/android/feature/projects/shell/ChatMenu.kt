@@ -50,7 +50,9 @@ import dev.usetroupe.android.core.design.troupeShadow
  *   (`crates/troupe-protocol/src/terminal.rs:20`) in the chat's folder.
  * - Open files: the Files tab over the `/fs/` routes (`src-tauri/src/web/router/mod.rs:210-219`).
  * - Reload chat: closes the chat's subscription and loads it again (`ChatViewModel.reload`). It does
- *   not restart the agent: the PWA's "Reload agent" sends `kill_agent`, which this client lacks.
+ *   not restart the agent. The PWA's restart (`stores/reload-chat.ts` `reloadAgentChat`) is more than
+ *   `kill_agent`: it closes the chat on a process other chats share, reopens it on a new process
+ *   with its MCP servers, and blocks while a reply, queue or question is open.
  * - Copy chat ID: the chat id, as the PWA's "Copy chat ID" (`rail-chat-menu.tsx:197-202`); there is
  *   no chat URL to copy.
  * - Close chat: `close_session`.
