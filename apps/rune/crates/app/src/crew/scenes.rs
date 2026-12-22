@@ -196,3 +196,54 @@ pub fn code_collapsed_scene(s: &mut State) {
     code_expanded_scene(s);
     s.crew.code_rail_collapsed = true;
 }
+
+/// `--scene crew-settings-approvals`: Settings → Approvals as mockup 41 draws it.
+pub fn approval_settings_scene(s: &mut State) {
+    use model::crew_rules::{Support, always_asks, rules};
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    s.crew.apply_watch(json!({
+        "members": [
+            {"id":"leo","name":"Leo","avatar":"face2:0.0.1.1.1","title":"Inbox","brain":{"agentId":"assistant"}},
+            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"}},
+            {"id":"raka","name":"Raka","avatar":"face2:2.6.0.0.3","title":"Instagram","brain":{"agentId":"assistant"}},
+            {"id":"bima","name":"Bima","avatar":"face2:3.1.0.2.0","title":"Bookkeeping","brain":{"agentId":"assistant"}}
+        ]
+    })).expect("scene crew");
+    let day = 86_400_000;
+    let now = crate::ids::now_ms() as u64;
+    let host = s.session.device_id.clone();
+    let device = |id: &str, name: &str| {
+        serde_json::from_value(json!({
+            "id": id, "name": name, "platform": "iOS", "firstSeen": now - 9 * day, "lastSeen": now,
+            "access": "full-control", "approval": "approved", "revoked": false
+        }))
+        .expect("scene device")
+    };
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.troupe_connect.notice_host_writes = Some(true);
+    s.device_trust.list.devices = vec![device("dina", "Dina's iPhone"), device("kasir", "Kasir phone")];
+    s.device_trust.list.has_loaded = true;
+    let ui = &mut s.crew_ui.approval_settings;
+    ui.rules = rules(&json!({"rules": [
+        {"id":"r-leo","memberId":"leo","label":"Leo replies in existing customer threads","createdAt":now - 10 * day,"createdByDevice":"dina","uses":14,"enabled":true},
+        {"id":"r-mia","memberId":"mia","label":"Mia answers stock and price questions","createdAt":now - 8 * day,"createdByDevice":host,"uses":63,"enabled":true},
+        {"id":"r-raka","memberId":"raka","label":"Raka thanks people who comment","createdAt":now - 7 * day,"createdByDevice":null,"uses":22,"enabled":true},
+        {"id":"r-bima","memberId":"bima","label":"Bima updates \"Penjualan 2026\"","createdAt":now - 12 * day,"createdByDevice":null,"uses":18,"enabled":true}
+    ]})).expect("scene rules");
+    ui.rules_support = Support::Yes;
+    ui.always = always_asks(&json!([
+        {"id":"payments","label":"Paying, refunding or making payment links"},
+        {"id":"mass_messaging","label":"Messaging more than 10 people at once"},
+        {"id":"delete","label":"Deleting email, chats or files"},
+        {"id":"public_posting","label":"Posting publicly in a new place"},
+        {"id":"unassigned_app","label":"Using an app the member wasn't given"}
+    ])).expect("scene categories");
+    ui.always_support = Support::Yes;
+    ui.approvers = ["dina".to_owned()].into();
+    ui.approve_support = Support::Yes;
+    // The scene is its own answer: nothing is read from a host.
+    ui.asked = true;
+    ui.devices_asked = true;
+    s.crew.open_page(CrewPage::Settings);
+}

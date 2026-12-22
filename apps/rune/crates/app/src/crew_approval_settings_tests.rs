@@ -1,0 +1,363 @@
+//! Crew Settings → Approvals: what the page reads and when, the commands its controls send,
+//! and what is left on a host that does not know them.
+
+use client::ws::{Command, Output};
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
+
+use crate::tests::{present, runtime_with, tap};
+use crate::{State, crew};
+use model::crew::CrewPage;
+use model::crew_requests::Act;
+use model::crew_rules::Support;
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+fn scene() -> State {
+    let mut s = State::default();
+    crew::approval_settings_scene(&mut s);
+    s
+}
+
+/// Crew on Today, linked, with nothing about approvals read yet.
+fn before_settings() -> State {
+    let mut s = State::default();
+    crew::members_scene(&mut s);
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.troupe_connect.notice_host_writes = Some(true);
+    s
+}
+
+fn raw(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::RawCall { call, kind, payload, command_id } if kind == want => {
+                Some((*call, payload.clone(), command_id.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn lists(s: &State) -> Vec<u64> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::DevicesList, .. } => Some(*call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ok(s: &mut State, call: u64, value: Value) {
+    s.apply(Output::Reply { call, result: Ok(Some(value)) });
+}
+
+fn refuse(s: &mut State, call: u64, code: &str) {
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError { code: code.into(), message: String::new(), details: None }),
+    });
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+/// The request ledger the approval cards watch, with nothing waiting.
+fn ledger_frame(s: &mut State) {
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: "requests".into(),
+        delta: json!({"requests": []}),
+    });
+}
+
+fn rect(rt: &Runtime<State>, what: &str, is: impl Fn(&rune::ElementInfo) -> bool) -> [f32; 4] {
+    rt.elements().iter().find(|&e| !e.exiting && is(e)).unwrap_or_else(|| panic!("{what} shows")).rect
+}
+
+fn keyed(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rect(rt, key, |e| e.key.as_deref() == Some(key))
+}
+
+fn words(rt: &Runtime<State>, starts: &str) -> [f32; 4] {
+    rect(rt, starts, |e| e.text.as_deref().is_some_and(|t| t.starts_with(starts)))
+}
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0] && inner[0] + inner[2] <= outer[0] + outer[2]
+}
+
+fn device(id: &str, extra: Value) -> Value {
+    let mut d = json!({"id": id, "name": id, "platform": "iOS", "firstSeen": 1, "lastSeen": 2,
+        "access": "full-control", "approval": "approved", "revoked": false});
+    for (k, v) in extra.as_object().expect("fields") {
+        d[k] = v.clone();
+    }
+    d
+}
+
+#[test]
+fn the_page_reads_when_it_opens_and_not_before() {
+    let mut s = before_settings();
+    s.crew_approval_settings_tick();
+    assert!(raw(&s, "crew_rules").is_empty() && lists(&s).is_empty());
+    s.open_crew_page(CrewPage::Settings);
+    assert_eq!(raw(&s, "crew_rules").len(), 1);
+    assert_eq!(raw(&s, "crew_always_asks").len(), 1);
+    assert_eq!(lists(&s).len(), 1);
+    assert!(s.settings_window().is_none(), "the app's Settings window stays closed");
+    s.crew_approval_settings_tick();
+    assert_eq!(raw(&s, "crew_rules").len(), 1, "the tick asks once");
+    s.leave_crew_settings();
+    assert_eq!(s.crew.crew_page, CrewPage::Today);
+}
+
+#[test]
+fn devices_wait_for_the_remote_policy() {
+    let mut s = before_settings();
+    s.first_run.remote_policy = None;
+    s.open_crew_page(CrewPage::Settings);
+    assert!(lists(&s).is_empty());
+    s.first_run.remote_policy = Some("unrestricted".into());
+    s.crew_approval_settings_tick();
+    assert_eq!(lists(&s).len(), 1);
+}
+
+#[test]
+fn the_switch_sends_one_command_and_shows_the_change_at_once() {
+    let mut rt = runtime_with(scene(), DESKTOP);
+    tap(&mut rt, "crew-rule-switch-r-leo");
+    tap(&mut rt, "crew-rule-switch-r-leo");
+    let sent = raw(&rt.state, "crew_rule_set_enabled");
+    assert_eq!(sent.len(), 1, "a second press waits for the host");
+    assert_eq!(sent[0].1, json!({"ruleId": "r-leo", "enabled": false}));
+    assert!(sent[0].2.as_ref().is_some_and(|id| !id.is_empty()), "a command id");
+    let on = |s: &State| s.crew_ui.approval_settings.shown_rules().find(|(r, _)| r.id == "r-leo").map(|(_, on)| on);
+    assert_eq!(on(&rt.state), Some(false));
+    refuse(&mut rt.state, sent[0].0, "CREW_WRITE_FAILED");
+    assert_eq!(on(&rt.state), Some(true), "a refusal puts it back");
+    assert!(rt.state.crew_ui.approval_settings.rule_errors.contains_key("r-leo"));
+}
+
+#[test]
+fn delete_sends_a_command_and_takes_the_hosts_list() {
+    let mut s = scene();
+    s.crew_rule_delete("r-mia");
+    let sent = raw(&s, "crew_rule_delete");
+    assert_eq!(sent[0].1, json!({"ruleId": "r-mia"}));
+    assert!(sent[0].2.is_some());
+    assert_eq!(s.crew_ui.approval_settings.shown_rules().count(), 3);
+    ok(&mut s, sent[0].0, json!({"rules": []}));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rules-empty"));
+}
+
+#[test]
+fn the_crew_view_keeps_the_rules_live() {
+    let mut s = scene();
+    s.crew_watched(json!({"members": [], "rules": [{"id":"new","memberId":"leo","label":"New one","enabled":true}]}));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rule-new") && !present(&rt, "crew-rule-r-leo"));
+}
+
+#[test]
+fn an_older_host_keeps_the_page_without_controls() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    for kind in ["crew_rules", "crew_always_asks"] {
+        let call = raw(&s, kind)[0].0;
+        refuse(&mut s, call, "not_implemented");
+    }
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rules-older") && present(&rt, "crew-always-older"));
+    assert!(present(&rt, "crew-approver-host"));
+
+    let mut s = scene();
+    s.crew_rule_set_enabled("r-leo", false);
+    let call = raw(&s, "crew_rule_set_enabled")[0].0;
+    refuse(&mut s, call, "not_implemented");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rule-r-leo") && !present(&rt, "crew-rule-switch-r-leo"));
+}
+
+#[test]
+fn this_computer_always_approves_and_has_no_control() {
+    let rt = runtime_with(scene(), DESKTOP);
+    assert!(present(&rt, "crew-approver-host") && !present(&rt, "crew-approver-host-choice"));
+    let words = texts(&rt);
+    assert!(words.iter().any(|w| w == "This computer") && words.iter().any(|w| w == "Always"));
+}
+
+#[test]
+fn a_device_choice_sends_can_approve_with_a_command_id() {
+    let mut rt = runtime_with(scene(), DESKTOP);
+    tap(&mut rt, "crew-approver-kasir-approve");
+    let sent = raw(&rt.state, "device_set_can_approve");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, json!({"deviceId": "kasir", "canApprove": true}));
+    assert!(sent[0].2.is_some());
+    ok(&mut rt.state, sent[0].0, device("kasir", json!({"canApprove": true})));
+    assert!(rt.state.crew_ui.approval_settings.approvers.contains("kasir"));
+    assert_eq!(lists(&rt.state).len(), 1, "the list is read again");
+}
+
+#[test]
+fn this_device_cannot_change_itself() {
+    let mut s = scene();
+    s.device_trust.list.current_device_id = Some("kasir".into());
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approver-kasir-choice"));
+    assert!(texts(&rt).iter().any(|w| w.starts_with("This is the device you're on")));
+    tap(&mut rt, "crew-approver-kasir-approve");
+    rt.state.device_set_can_approve("kasir", true);
+    assert!(raw(&rt.state, "device_set_can_approve").is_empty());
+}
+
+#[test]
+fn without_can_approve_an_older_host_shows_only_the_access() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    let call = lists(&s)[0];
+    ok(&mut s, call, json!([device("dina", json!({})), device("tab", json!({"access": "view-only"}))]));
+    let probe = raw(&s, "device_set_can_approve");
+    assert_eq!(probe.len(), 1);
+    assert_eq!(probe[0].1, json!({}), "it names no device, so it can change none");
+    refuse(&mut s, probe[0].0, "not_implemented");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approver-dina-access") && !present(&rt, "crew-approver-dina-choice"));
+    let words = texts(&rt);
+    assert!(words.iter().any(|w| w == "Full control") && words.iter().any(|w| w == "Watch only"));
+}
+
+/// The host leaves `canApprove` out when it is false, so the last device turned off must not
+/// lose the control that turns it back on.
+#[test]
+fn with_every_device_off_a_newer_host_still_offers_the_choice() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    let call = lists(&s)[0];
+    ok(&mut s, call, json!([device("dina", json!({}))]));
+    let probe = raw(&s, "device_set_can_approve")[0].0;
+    refuse(&mut s, probe, "VALIDATION_ERROR");
+    assert_eq!(s.crew_ui.approval_settings.approve_support, Support::Yes);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-approver-dina-choice"));
+}
+
+#[test]
+fn a_host_that_marks_a_device_is_not_asked() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    let call = lists(&s)[0];
+    ok(&mut s, call, json!([device("dina", json!({"canApprove": true}))]));
+    assert!(raw(&s, "device_set_can_approve").is_empty());
+    assert_eq!(s.crew_ui.approval_settings.approve_support, Support::Yes);
+}
+
+#[test]
+fn the_phone_page_has_every_section_and_control() {
+    let rt = runtime_with(scene(), PHONE);
+    for key in ["crew-rule-switch-r-leo", "crew-rule-delete-r-leo", "crew-always-payments", "crew-approver-dina-choice"] {
+        assert!(present(&rt, key), "{key}");
+    }
+}
+
+#[test]
+fn a_phone_wraps_the_empty_line_inside_its_card() {
+    let mut s = scene();
+    s.crew_ui.approval_settings.rules.clear();
+    let rt = runtime_with(s, PHONE);
+    let (line, card) = (words(&rt, "Nothing yet."), keyed(&rt, "crew-rules-card"));
+    assert!(inside(line, card), "{line:?} runs out of {card:?}");
+    assert!(line[3] >= 40.0, "more than one 20 px line: {line:?}");
+}
+
+#[test]
+fn a_phone_puts_the_choice_under_the_device_name() {
+    let rt = runtime_with(scene(), PHONE);
+    let (name, choice) = (words(&rt, "Dina's iPhone"), keyed(&rt, "crew-approver-dina-choice"));
+    assert!(name[3] < 40.0, "the name keeps to one line: {name:?}");
+    assert!(choice[1] >= name[1] + name[3], "{choice:?} is under {name:?}");
+    assert!(inside(choice, keyed(&rt, "crew-approvers-card")));
+}
+
+/// The approval cards and this page read the same two lists.
+#[test]
+fn a_link_asks_once_for_the_cards_and_the_page() {
+    for page_first in [true, false] {
+        let mut s = before_settings();
+        if page_first {
+            s.open_crew_page(CrewPage::Settings);
+            ledger_frame(&mut s);
+        } else {
+            ledger_frame(&mut s);
+            s.open_crew_page(CrewPage::Settings);
+        }
+        let (rules, always) = (raw(&s, "crew_rules"), raw(&s, "crew_always_asks"));
+        assert_eq!((rules.len(), always.len()), (1, 1), "page first: {page_first}");
+        ok(&mut s, rules[0].0, json!({"rules": [{"id":"r","memberId":"leo","label":"Replies","match":{"toolName":"send"},"enabled":true}]}));
+        ok(&mut s, always[0].0, json!([{"id":"payments","label":"Paying"}]));
+        assert_eq!(s.crew_ui.approval_settings.rules.len(), 1);
+        assert_eq!(s.crew_ui.approvals.saved_rules.len(), 1);
+        assert_eq!(s.crew_ui.approval_settings.always.len(), 1);
+        assert_eq!(s.crew_ui.approvals.always_asks.len(), 1);
+        s.leave_crew_settings();
+        s.open_crew_page(CrewPage::Settings);
+        assert_eq!(raw(&s, "crew_rules").len(), 1, "opening it again reads nothing new");
+    }
+}
+
+#[test]
+fn try_again_reads_both_lists_again() {
+    let mut s = before_settings();
+    s.open_crew_page(CrewPage::Settings);
+    for kind in ["crew_rules", "crew_always_asks"] {
+        let call = raw(&s, kind)[0].0;
+        refuse(&mut s, call, "INTERNAL");
+    }
+    s.crew_approval_settings_tick();
+    assert_eq!(raw(&s, "crew_rules").len(), 1, "a failure is not asked again by itself");
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-always-failed"));
+    tap(&mut rt, "crew-rules-failed-retry");
+    assert_eq!(raw(&rt.state, "crew_rules").len(), 2);
+    assert_eq!(raw(&rt.state, "crew_always_asks").len(), 2);
+    assert!(present(&rt, "crew-rules-loading"));
+}
+
+#[test]
+fn a_rule_made_from_an_approval_card_shows_on_the_page() {
+    let mut s = State::default();
+    crew::approval_chat_scene(&mut s);
+    s.open_crew_page(CrewPage::Settings);
+    let call = raw(&s, "crew_rules")[0].0;
+    ok(&mut s, call, json!({"rules": []}));
+    s.crew_approval_rule_toggle("perm-mia");
+    s.crew_approval_act("perm-mia", Act::Allow);
+    let call = raw(&s, "crew_rule_from_request")[0].0;
+    ok(&mut s, call, json!({"rule": {"id":"r-new","memberId":"mia","label":"Send the reply",
+        "match":{"toolName":"mcp__gmail__send_reply"},"createdAt":1,"uses":0,"enabled":true}}));
+    assert_eq!(s.crew_ui.approvals.saved_rules.len(), 1);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rule-r-new") && !present(&rt, "crew-rules-empty"));
+}
+
+#[test]
+fn a_device_that_may_not_approve_is_told_why_it_cannot_let_another() {
+    let mut s = scene();
+    s.device_set_can_approve("kasir", true);
+    let call = raw(&s, "device_set_can_approve")[0].0;
+    refuse(&mut s, call, "APPROVE_NOT_ALLOWED");
+    assert!(s.crew_ui.approvals.view_only, "the approval cards turn read-only too");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(texts(&rt).iter().any(|w| w.starts_with("This device can't approve")));
+}

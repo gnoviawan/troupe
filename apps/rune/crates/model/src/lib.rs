@@ -27,6 +27,7 @@ pub mod consent_arm;
 pub mod crew;
 pub mod crew_face;
 pub mod crew_requests;
+pub mod crew_rules;
 pub mod device_changes;
 pub mod device_groups;
 pub mod device_trust;

@@ -185,6 +185,8 @@ mod crew_members_tests;
 #[cfg(test)]
 mod crew_code_rail_tests;
 #[cfg(test)]
+mod crew_approval_settings_tests;
+#[cfg(test)]
 mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_shell_tests;
@@ -1322,6 +1324,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_approvals_tick(now, tx);
+    state.crew_approval_settings_tick();
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1431,6 +1434,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
             ("crew-stopped", crew::stopped_scene),
+            ("crew-settings-approvals", crew::approval_settings_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),

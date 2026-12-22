@@ -259,7 +259,7 @@ fn phone_title(s: &State) -> String {
             let tab = today::chat_tab(session_id);
             crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned())
         }
-        model::crew::CrewPage::Settings => "Settings".to_owned(),
+        model::crew::CrewPage::Settings => "Approvals".to_owned(),
         model::crew::CrewPage::Member { id } => s
             .crew
             .members

@@ -43,6 +43,8 @@ pub struct Ui {
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,
+    /// Settings → Approvals.
+    pub approval_settings: super::approval_settings::Ui,
     /// The hire form's "More options" disclosure (Title and model).
     pub more_open: bool,
     pub place_loaded: bool,
@@ -108,6 +110,7 @@ impl Editor {
 pub(crate) enum Call {
     Open(String, u64),
     Collapse(bool),
+    Settings(super::approval_settings::SettingsCall),
     Save {
         id: String,
         editor: bool,
@@ -136,6 +139,7 @@ impl State {
     }
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
+        self.crew_rules_learned(&value);
         // B10: a device that may view but not approve.
         if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
             self.crew_ui.approvals.view_only = !can;
@@ -416,6 +420,10 @@ impl State {
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
         match &call {
+            Call::Settings(settings) => {
+                self.crew_settings_reply(settings.clone(), result);
+                return;
+            }
             Call::MemoryRead(id, call) => {
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;

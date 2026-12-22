@@ -653,16 +653,21 @@ impl State {
                     }
                 }
             }
-            DeviceTrustCall::List { generation } => match decode_devices_list_reply(result) {
-                Ok(devices) => {
-                    self.device_trust.list.apply_list_ok(generation, devices);
-                }
-                Err(err) => {
-                    if self.device_trust.list.apply_list_err(generation, Some(&err.code)) {
-                        log::warn!("[device-trust] devices.list failed (code={})", err.code);
+            DeviceTrustCall::List { generation } => {
+                let approvers = result.as_ref().ok().and_then(Option::as_ref).map(model::crew_rules::approvers).unwrap_or_default();
+                match decode_devices_list_reply(result) {
+                    Ok(devices) => {
+                        if self.device_trust.list.apply_list_ok(generation, devices) {
+                            self.crew_approvers_listed(approvers);
+                        }
+                    }
+                    Err(err) => {
+                        if self.device_trust.list.apply_list_err(generation, Some(&err.code)) {
+                            log::warn!("[device-trust] devices.list failed (code={})", err.code);
+                        }
                     }
                 }
-            },
+            }
             DeviceTrustCall::Approve(id) => match decode_devices_approve_reply(result) {
                 Ok(_) => {
                     log::info!("[device-trust] devices.approve succeeded");
@@ -853,7 +858,7 @@ impl State {
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
             DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
-        if self.remote_access_open() || self.remote_manages_devices() {
+        if self.remote_access_open() || self.remote_manages_devices() || self.crew_approval_settings_open() {
             self.refresh_devices();
         }
     }
