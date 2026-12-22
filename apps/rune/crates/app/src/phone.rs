@@ -136,7 +136,6 @@ fn place(s: &State, drawer: bool) -> Place {
 
 /// The phone frame: header, main area, and the drawer when open.
 pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
-    let c = &t.colors;
     let attention = attention_count(s);
     let folded = attention > 0 && width <= phone_shell::NARROW_WIDTH;
     let header = row()
@@ -144,10 +143,9 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
         .w_full()
         .h(mobile::HEADER)
         .items_center()
-        .px(8.0)
+        .px(12.0)
         .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(menu_button(t, attention, folded))
+        .child(menu_button(t, attention, folded).mr(4.0))
         .child(mobile::header_title(
             t,
             &header_title(s),
@@ -226,8 +224,8 @@ fn attention_pill(t: &'static Tokens, attention: usize) -> Option<El> {
         .px(8.0)
         .gap(4.0)
         .items_center()
-        .radius(14.0)
-        .fill(c.warning.alpha(0.2))
+        .radius(6.0)
+        .fill(c.warning.alpha(0.1))
         .child(
             el().size(8.0, 8.0)
                 .radius(4.0)
@@ -266,19 +264,20 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
             .key("phone-new-chat")
             .on_press(|s: &mut State| s.new_terminal(None));
     }
-    mobile::icon_button(t, glyph("MessageSquarePlus"), "New chat")
+    mobile::icon_button(t, glyph("ChatEdit"), "New chat")
         .key("phone-new-chat")
         .on_press(|s: &mut State| s.open_new_chat(None, None, "menu"))
 }
 
 /// `MobileChatShell`'s `headerTitle`: a chat shows its own title ("Agent Chat" before it has
-/// one), a file its name, and a Git History tab reads "Git History". Everything else still
-/// reads "Troupe".
+/// one), a file its name, a Git History tab "Git History" and the launcher "New chat".
+/// Everything else reads "Troupe".
 fn header_title(s: &State) -> String {
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
     }
-    if s.new_chat.quick.is_some() {
+    let tree = s.session.workspace.tree();
+    if s.new_chat.quick.is_some() || s.session.workspace.launcher_pane() == Some(&tree.active_pane_id) {
         return "New chat".to_owned();
     }
     let active = model::workspace::query(&s.session.workspace.store, model::workspace::Query::GetActiveTab);
@@ -306,6 +305,7 @@ fn header_title(s: &State) -> String {
         model::workspace::Reply::Tab(Some(model::workspace::Tab::GitHistory { .. })) => {
             "Git History".to_owned()
         }
+        model::workspace::Reply::Tab(None) if s.active_project().is_some() => "New chat".to_owned(),
         _ => "Troupe".to_owned(),
     }
 }
