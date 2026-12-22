@@ -246,6 +246,7 @@ object V1 {
         "list_acp_catalog" to WsMethods.ListAcpCatalog,
         "get_acp_agent_overlay" to WsMethods.GetAcpAgentOverlay,
         "spawn_agent" to WsMethods.SpawnAgent,
+        "kill_agent" to WsMethods.KillAgent,
         "create_session" to WsMethods.CreateSession,
         "load_session" to WsMethods.LoadSession,
         "resume_session" to WsMethods.ResumeSession,

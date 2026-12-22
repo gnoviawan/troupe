@@ -43,3 +43,7 @@ theme 3 51
 work-surface 3 181
 settings-menus 3 125
 host-select 3 28
+
+# shard 9 (S2)
+switch-agent 9 120
+switch-busy 9 120
