@@ -791,10 +791,10 @@ impl OrchestratorEngine {
 
     /// [`update_settings`](Self::update_settings) with an edit that may
     /// refuse; a refusal leaves the settings unchanged.
-    pub fn try_update_settings(
+    pub fn try_update_settings<E: From<String>>(
         &self,
-        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), String>,
-    ) -> Result<OrchestratorSettings, String> {
+        edit: impl FnOnce(&mut OrchestratorSettings) -> Result<(), E>,
+    ) -> Result<OrchestratorSettings, E> {
         self.settings.try_update(edit)
     }
 }

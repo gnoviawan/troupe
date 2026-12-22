@@ -78,7 +78,9 @@ pub(super) async fn handle_http_invoke(
     let method = request.method.clone();
     let route = route_of(&request.path).to_string();
     let started = std::time::Instant::now();
-    let result = invoke(router, HttpBridgeOrigin { principal, proxied }, peer, request).await;
+    let approving_off = super::dispatch::approve_capability_refusal(&id, env).is_some();
+    let origin = HttpBridgeOrigin { principal, proxied, approving_off };
+    let result = invoke(router, origin, peer, request).await;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         Ok(reply) => {

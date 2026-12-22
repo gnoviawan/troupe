@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::acp::orchestrator::SubagentApprovals;
+use crate::web::auth::devices::{APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE};
 
 /// The record schema this build reads and writes. A file with a higher
 /// `version` was saved by a newer host: it loads read-only.
@@ -270,6 +271,8 @@ pub enum CrewError {
     },
     /// The record or a home folder could not be written.
     Io(String),
+    /// The change lets a member ask less, from a device that may not approve.
+    ApproveNotAllowed,
 }
 
 impl std::fmt::Display for CrewError {
@@ -280,6 +283,7 @@ impl std::fmt::Display for CrewError {
             Self::UnknownMember(id) => write!(f, "no crew member is named {id}"),
             Self::UnknownGroup(id) => write!(f, "no crew group is named {id}"),
             Self::ReadOnly { reason } => write!(f, "the crew is read-only: {reason}"),
+            Self::ApproveNotAllowed => f.write_str(APPROVE_NOT_ALLOWED_MESSAGE),
         }
     }
 }
@@ -295,6 +299,7 @@ impl CrewError {
             Self::UnknownMember(_) | Self::UnknownGroup(_) => "not_found",
             Self::ReadOnly { .. } => "CREW_READ_ONLY",
             Self::Io(_) => "CREW_WRITE_FAILED",
+            Self::ApproveNotAllowed => APPROVE_NOT_ALLOWED_CODE,
         }
     }
 

@@ -312,7 +312,7 @@ pub(crate) async fn control_devices_access(
         Ok(auth) => auth,
         Err(response) => return *response,
     };
-    match set_device_access_and_wake(&auth, &body.device_id, registry_access(body.access), None) {
+    match set_device_access_and_wake(&auth, None, &body.device_id, registry_access(body.access), None) {
         Ok(device) => {
             emit_device_access_changed(&auth, &device);
             Json(ipc_ok(device)).into_response()

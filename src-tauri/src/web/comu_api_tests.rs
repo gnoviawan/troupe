@@ -133,3 +133,25 @@ async fn comu_routes_match_service_views_and_enforce_token_and_write_guards() {
     assert_eq!(headless_stop["success"], false);
     assert_eq!(headless_stop["code"], "CAPABILITY_UNAVAILABLE");
 }
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_only_makes_the_policy_stricter() {
+    let dir = TempDir::new().unwrap();
+    let service = Arc::new(ComuPolicyService::new(dir.path().to_path_buf(), vec![]));
+    let router = test_router(Some(service), true, false)
+        .layer(axum::Extension(crate::web::auth::approving_off::ApprovingOff));
+    let post = |uri: &'static str, op: Value| {
+        let body = json!({ "projectId": "p1", "expectedRevision": 0, "op": op });
+        send(router.clone(), Method::POST, uri, Some(body), true, "127.0.0.1")
+    };
+    for (uri, op) in [
+        (APP_POLICY_ROUTE, json!({ "op": "set_enabled", "enabled": true })),
+        (APP_POLICY_ROUTE, json!({ "op": "set_ask_before_driving_apps", "enabled": false })),
+        (PROJECT_POLICY_ROUTE, json!({ "op": "add_app", "app": "Notes" })),
+    ] {
+        let reply = post(uri, op).await;
+        assert_eq!(reply["code"], "APPROVE_NOT_ALLOWED", "{reply}");
+    }
+    let reply = post(APP_POLICY_ROUTE, json!({ "op": "set_enabled", "enabled": false })).await;
+    assert_ne!(reply["code"], "APPROVE_NOT_ALLOWED", "{reply}");
+}

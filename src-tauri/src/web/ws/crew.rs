@@ -68,8 +68,15 @@ pub(super) struct MemberUpsertPayload {
     role: Option<String>,
 }
 
-/// `crew_member_upsert` `{ member, role? }` → the view.
-pub(super) async fn handle_crew_member_upsert(id: String, payload: &Value, acp: &AcpManager) -> WsReply {
+/// `crew_member_upsert` `{ member, role? }` → the view. `refusal` is the
+/// reply of a device that may not approve: it answers a change that lets the
+/// member ask less, and nothing of that change is saved.
+pub(super) async fn handle_crew_member_upsert(
+    id: String,
+    payload: &Value,
+    acp: &AcpManager,
+    refusal: Option<WsReply>,
+) -> WsReply {
     let parsed: MemberUpsertPayload =
         match parse(&id, payload, "crew_member_upsert", "member, role?") {
             Ok(parsed) => parsed,
@@ -77,7 +84,15 @@ pub(super) async fn handle_crew_member_upsert(id: String, payload: &Value, acp: 
         };
     let Some(store) = crate::crew::installed() else { return no_crew(id); };
     let member_id = parsed.member.id.clone();
-    let result = store.upsert_member(parsed.member, parsed.role);
+    let result = if refusal.is_some() {
+        store.upsert_member_keeping_approvals(parsed.member, parsed.role)
+    } else {
+        store.upsert_member(parsed.member, parsed.role)
+    };
+    if let (Err(CrewError::ApproveNotAllowed), Some(refusal)) = (&result, refusal) {
+        info!("[crew] crew_member_upsert refused: the device may not approve");
+        return refusal;
+    }
     let member = store.state().member(&member_id).cloned();
     if result.is_ok() {
         if let Some(member) = member {
@@ -103,8 +118,26 @@ pub(super) fn handle_crew_member_let_go(id: String, payload: &Value) -> WsReply 
         Err(reply) => return *reply,
     };
     with_store(id, "crew_member_let_go", |store| {
-        store.let_go(&parsed.member_id)
+        let (result, ended) = store.let_go_dated(&parsed.member_id);
+        if let Some(ended) = ended {
+            stop_routines(&parsed.member_id, ended);
+        }
+        result
     })
+}
+
+/// The member is gone, so its routines from before `ended` stop and are
+/// deleted. One left behind would only fail `member_gone` at its next slot.
+fn stop_routines(member: &str, ended: u64) {
+    let (Some(service), Ok(member)) = (
+        crate::automation::service::installed(),
+        crate::crew::MemberId::parse(member),
+    ) else {
+        return;
+    };
+    if let Err(error) = service.delete_member_routines(&member, ended) {
+        log::warn!("[crew] the routines of a let-go member were not all deleted: {error}");
+    }
 }
 
 #[derive(Debug, Deserialize)]

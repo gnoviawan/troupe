@@ -308,14 +308,26 @@ pub async fn serve(
             acp.clone(),
             project_roots,
             mcp_servers,
+            Some(crate::crew::routine_chat::HostMemberChats::new(
+                acp.clone(),
+                ws_relay.clone(),
+            )),
         ) {
             Ok(service) => {
                 let service = Arc::new(service);
+                if let Some(crew) = crate::crew::installed() {
+                    crate::crew::routine_watch::delete_orphans(&service, &crew);
+                }
                 let engine = service
                     .engine()
                     .start(&tokio::runtime::Handle::current());
                 tokio::spawn(crate::web::automation_api::forward_changes(
                     service.subscribe(),
+                    ws_relay.clone(),
+                ));
+                tokio::spawn(crate::crew::routine_watch::forward_changes(
+                    service.subscribe(),
+                    Arc::downgrade(&service),
                     ws_relay.clone(),
                 ));
                 crate::automation::service::install(service);

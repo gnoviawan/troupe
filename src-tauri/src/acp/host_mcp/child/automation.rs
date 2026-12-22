@@ -1,4 +1,4 @@
-//! The `automation_*` tools: each forwards its arguments to the parent as an
+//! The `automation_*` tools and `crew_routine_propose`: each forwards its arguments to the parent as an
 //! `Automation` frame and returns the parent's JSON or text verbatim.
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -10,7 +10,8 @@ use super::TermulPlanServer;
 use crate::acp::host_mcp::automation_tools::{
     AutomationApplyOpsInput, AutomationCreateInput, AutomationRefInput, AutomationTool,
     APPLY_OPS_DESCRIPTION, CAPABILITIES_DESCRIPTION, CREATE_DESCRIPTION, GET_DESCRIPTION,
-    GUIDE_DESCRIPTION, LIST_DESCRIPTION, PROPOSE_DESCRIPTION,
+    GUIDE_DESCRIPTION, LIST_DESCRIPTION, PROPOSE_DESCRIPTION, ROUTINE_PROPOSE_DESCRIPTION,
+    RoutineProposeInput,
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
@@ -118,6 +119,19 @@ impl TermulPlanServer {
         Parameters(input): Parameters<AutomationRefInput>,
     ) -> CallToolResult {
         self.automation(AutomationTool::Propose, arguments(input))
+            .await
+    }
+
+    #[tool(
+        name = "crew_routine_propose",
+        description = ROUTINE_PROPOSE_DESCRIPTION,
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn crew_routine_propose(
+        &self,
+        Parameters(input): Parameters<RoutineProposeInput>,
+    ) -> CallToolResult {
+        self.automation(AutomationTool::ProposeRoutine, arguments(input))
             .await
     }
 }
