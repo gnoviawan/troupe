@@ -152,3 +152,47 @@ fn a_file_that_is_not_utf8_is_kept_aside_with_its_install_id() {
     assert_eq!(state.errors, Choice::Denied);
     assert_eq!(corrupt_copies(dir.path()), vec![bytes]);
 }
+
+#[test]
+fn wizard_answers_record_the_notice_and_both_choices() {
+    let cases = [
+        ((true, false), (Choice::Granted, Choice::Denied)),
+        ((false, false), (Choice::Denied, Choice::Denied)),
+        ((true, true), (Choice::Granted, Choice::Granted)),
+        ((false, true), (Choice::Denied, Choice::Granted)),
+    ];
+    for ((usage, errors), expected) in cases {
+        let mut state = TelemetryState::fresh();
+        state.answer(usage, errors, 1_700_000_000_000);
+        assert_eq!(
+            (state.usage, state.errors, state.noticed_at_ms),
+            (expected.0, expected.1, Some(1_700_000_000_000)),
+            "usage={usage} errors={errors}"
+        );
+    }
+}
+
+#[test]
+fn a_second_wizard_run_keeps_the_first_notice_time() {
+    let mut state = TelemetryState::fresh();
+    state.answer(true, false, 10);
+    state.answer(false, true, 20);
+    assert_eq!(
+        (state.usage, state.errors, state.noticed_at_ms),
+        (Choice::Denied, Choice::Granted, Some(10))
+    );
+}
+
+#[test]
+fn saved_wizard_answers_land_in_the_telemetry_state_file() {
+    let state_dir = tempfile::tempdir().unwrap();
+    let saved = state::save_answers(state_dir.path(), false, true).unwrap();
+    let on_disk: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(state_dir.path().join("telemetry").join("state.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(on_disk["usage"], "denied");
+    assert_eq!(on_disk["errors"], "granted");
+    assert_eq!(on_disk["install_id"], saved.install_id.to_wire().as_str());
+    assert!(on_disk["noticed_at_ms"].as_i64().is_some());
+}

@@ -92,9 +92,29 @@ impl TelemetryState {
             reached: None,
         }
     }
+
+    pub fn answer(&mut self, usage: bool, errors: bool, now_ms: i64) {
+        self.noticed_at_ms.get_or_insert(now_ms);
+        self.usage = Choice::answered(usage);
+        self.errors = Choice::answered(errors);
+    }
+}
+
+impl Choice {
+    pub fn answered(yes: bool) -> Self {
+        if yes {
+            Self::Granted
+        } else {
+            Self::Denied
+        }
+    }
 }
 
 pub const STATE_FILE: &str = "state.json";
+
+pub fn telemetry_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("telemetry")
+}
 
 pub fn state_path(dir: &Path) -> PathBuf {
     dir.join(STATE_FILE)
@@ -208,4 +228,16 @@ pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
     std::fs::rename(&tmp, state_path(dir))
+}
+
+pub fn save_answers(
+    state_dir: &Path,
+    usage: bool,
+    errors: bool,
+) -> std::io::Result<TelemetryState> {
+    let dir = telemetry_dir(state_dir);
+    let mut state = load_or_create(&dir).state;
+    state.answer(usage, errors, chrono::Utc::now().timestamp_millis());
+    save(&dir, &state)?;
+    Ok(state)
 }

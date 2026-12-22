@@ -61,6 +61,7 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
     assert_eq!(
         restarted.view(),
         TelemetryView {
+            install_id: view.install_id.clone(),
             anonymous: true,
             usage: Choice::Granted,
             errors: Choice::Granted,
@@ -689,4 +690,52 @@ fn the_owner_link_waits_for_the_notice_and_never_leaves_when_usage_is_denied() {
         .unwrap();
     telemetry.record(owner());
     assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"]);
+}
+
+#[test]
+fn reset_install_id_mints_a_new_id_and_persists_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let before = telemetry.view().install_id;
+    let after = telemetry
+        .update(&ConsentChange {
+            reset_install_id: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap()
+        .install_id;
+    assert_ne!(after, before);
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(state::state_path(dir.path())).unwrap())
+            .unwrap();
+    assert_eq!(on_disk["install_id"], after.as_str());
+    assert_eq!(open_without_off_switch(dir.path()).view().install_id, after);
+}
+
+#[test]
+fn a_server_prints_the_notice_on_every_start_until_an_app_records_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    assert!(telemetry.print_notice_if_unrecorded());
+    assert_eq!(telemetry.view().noticed_at_ms, None);
+    assert!(open_without_off_switch(dir.path()).print_notice_if_unrecorded());
+    telemetry
+        .update(&ConsentChange {
+            noticed: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    assert!(!telemetry.print_notice_if_unrecorded());
+    assert!(!open_without_off_switch(dir.path()).print_notice_if_unrecorded());
+}
+
+#[test]
+fn an_off_switch_skips_the_startup_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::DoNotTrack),
+    };
+    assert!(!telemetry.print_notice_if_unrecorded());
+    assert_eq!(telemetry.view().noticed_at_ms, None);
 }
