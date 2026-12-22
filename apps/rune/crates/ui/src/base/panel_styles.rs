@@ -68,6 +68,7 @@ pub struct Segmented<'a> {
     icons: Option<&'a [&'static Icon]>,
     options: Option<&'a [bool]>,
     helps: Option<&'a [Option<&'a str>]>,
+    touch: Option<rune::TextStyle>,
 }
 
 impl<'a> Segmented<'a> {
@@ -79,6 +80,7 @@ impl<'a> Segmented<'a> {
             icons: None,
             options: None,
             helps: None,
+            touch: None,
         }
     }
 
@@ -105,6 +107,12 @@ impl<'a> Segmented<'a> {
         self
     }
 
+    /// A track as tall as a finger needs, its names in `font`.
+    pub fn touch(mut self, font: rune::TextStyle) -> Self {
+        self.touch = Some(font);
+        self
+    }
+
     /// The track; segment `i` is keyed `"{key}/{i}"`, and pressing it calls `on_pick(state, i)`.
     pub fn build<S: 'static>(
         self,
@@ -117,6 +125,7 @@ impl<'a> Segmented<'a> {
         // React's `p-0.5` sits inside a 1 px border, so a segment starts 3 px in from the track's
         // outer edge. A Rune border is drawn inside the padding box and takes no layout space, so
         // the 1 px border joins the padding here: 3, not 2.
+        let (seg_h, font) = self.touch.map_or((SEGMENT_H, TEXT_XS_MEDIUM), |font| (TOUCH_TARGET - 2.0 * TRACK_INSET, font));
         let mut track = row()
             .role(if self.options.is_some() { "radiogroup" } else { "tablist" })
             .label(self.label)
@@ -138,7 +147,7 @@ impl<'a> Segmented<'a> {
                 .role(if self.options.is_some() { "radio" } else { "tab" })
                 .label(name.clone())
                 .checked(active)
-                .h(SEGMENT_H)
+                .h(seg_h)
                 .px(8.0)
                 .center()
                 .radius(6.0)
@@ -159,7 +168,7 @@ impl<'a> Segmented<'a> {
             }
             let mut label = match glyph {
                 Some(g) => icon(g, 14.0).color(ink),
-                None => text(name).font(TEXT_XS_MEDIUM).color(ink).single_line(),
+                None => text(name).font(font).color(ink).single_line(),
             };
             if self.options.is_some() {
                 seg = seg.grow(1.0).flex_basis(0.0).min_w(0.0).px(4.0);
@@ -200,8 +209,8 @@ impl<'a> Segmented<'a> {
             // height presses; the strips stay inside the track, so they never cover what sits
             // above or below it. The width stays the segment's, so neighbours' hit boxes never
             // overlap. (React has no reach here at all; a mouse gets none.)
-            let hit_h = if coarse() { SEGMENT_H + 2.0 * TRACK_INSET } else { 0.0 };
-            seg = reach_press(seg, 0.0, SEGMENT_H, 0.0, hit_h, move |s: &mut S, _: &mut Tx| pick(s, i));
+            let hit_h = if coarse() { seg_h + 2.0 * TRACK_INSET } else { 0.0 };
+            seg = reach_press(seg, 0.0, seg_h, 0.0, hit_h, move |s: &mut S, _: &mut Tx| pick(s, i));
             track = track.child(seg);
         }
         track

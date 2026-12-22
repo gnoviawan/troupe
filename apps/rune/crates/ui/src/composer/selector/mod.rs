@@ -1,5 +1,6 @@
-//! The composer's agent and model selector: the desktop panel (search, agent tabs, one model
-//! list, the active model's options, the context bar and the account) and the phone's sheet.
+//! The composer's agent and model selector: the desktop panel (a search over every provider,
+//! the providers by icon beside one list, and the active model with its options) and the
+//! phone's sheet, which is the same panel at a finger's size.
 //!
 //! Shared by both the chat composer and the launcher composer. Pure projection state comes
 //! from `model::selector`; this module renders the Rune view and forwards user actions via
@@ -8,15 +9,17 @@
 pub mod account;
 pub mod chip;
 pub mod flyout;
-pub mod options;
+pub mod list;
+mod options;
 pub mod panel;
+mod rail;
 pub mod rows;
 #[doc(hidden)]
 pub mod samples;
 pub mod setup;
 pub mod sheet;
-pub mod states;
-pub mod tabs;
+mod states;
+mod strip;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -30,9 +33,13 @@ use crate::agent_icon::{AgentIconData, AgentIcons};
 pub(super) use chip::chip_size;
 pub use chip::{ChipRoom, handoff_line, selector_chip};
 pub use flyout::flyout_focus_keys;
-pub use panel::selector_panel;
+pub use list::row_key;
+pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, selector_panel};
 pub use rows::tab_icon_data;
-pub use tabs::{tab_room, tab_width};
+
+/// The option id of the chat's mode among the phone's options: it is no option of the agent, so
+/// a pick of it sets the mode.
+pub const MODE_OPTION: &str = "\0mode";
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,31 +94,6 @@ pub struct SetupView<'a> {
     pub sign_in: Option<SignInView<'a>>,
 }
 
-/// Context window summary row inside the panel (`ContextSummary`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct ContextSummaryView {
-    pub conversation_used: f64,
-    pub conversation_size: f64,
-    pub percent: f64,
-    /// The whole window (`totalSize`), setup included.
-    pub total_size: f64,
-    /// The reported cost, formatted, for the row's hover text.
-    pub cost: Option<String>,
-}
-
-impl ContextSummaryView {
-    /// The row's `title`: "Context window: 200K tokens. 150K remaining. Reported cost: $0.12."
-    pub fn title(&self) -> String {
-        let remaining = (self.conversation_size - self.conversation_used).max(0.0);
-        let cost = self.cost.as_ref().map(|c| format!(" Reported cost: {c}.")).unwrap_or_default();
-        format!(
-            "Context window: {} tokens. {} remaining.{cost}",
-            super::controls::token_count(self.total_size),
-            super::controls::token_count(remaining)
-        )
-    }
-}
-
 /// Everything the selector's chip and its desktop panel draw.
 pub struct SelectorSpec<'a> {
     pub key: String,
@@ -128,7 +110,7 @@ pub struct SelectorSpec<'a> {
     pub armed: bool,
     /// The armed target's name: whom the next message goes to.
     pub armed_name: Option<String>,
-    /// The composer's own agent, armed or not: its tab carries the dot while another is viewed.
+    /// The composer's own agent, armed or not: its tile carries a dot while another is viewed.
     pub current_config_id: Option<String>,
     /// The panel opens under the chip (the launcher, whose composer has the room there).
     pub opens_below: bool,
@@ -136,15 +118,16 @@ pub struct SelectorSpec<'a> {
     pub account: Option<AccountChipView>,
     /// Effort, Context window and Fast mode of the active model.
     pub edit_sections: Vec<ChoiceSection>,
-    /// Remaining generic session options in the panel footer.
+    /// Remaining generic session options.
     pub rest_sections: Vec<ChoiceSection>,
-    pub context_summary: Option<ContextSummaryView>,
     pub capabilities: Option<String>,
     pub pinned_name: String,
     /// Set of `favorite_id` keys currently starred.
     pub starred_ids: BTreeSet<String>,
     /// The option whose flyout is open.
     pub open_flyout: Option<String>,
+    /// The options the strip has no room for show in the list's place.
+    pub options_open: bool,
     /// When set, replaces the list body with `PanelAgentSetup`.
     pub setup: Option<SetupView<'a>>,
     /// The model a busy chat asks about before it switches to it.
@@ -161,8 +144,6 @@ pub struct SelectorSpec<'a> {
     pub can_refresh_models: bool,
     /// A model-catalog refresh for the viewed provider is in flight.
     pub models_refreshing: bool,
-    /// Highlighted row index in search results.
-    pub highlight: usize,
     pub empty_chat: bool,
     pub turn_busy: bool,
     pub current_agent_name: String,
@@ -189,6 +170,10 @@ pub enum NavKey {
     Enter,
     Down,
     Up,
+    PreviousProvider,
+    NextProvider,
+    LessEffort,
+    MoreEffort,
     Escape,
 }
 
@@ -199,7 +184,13 @@ pub enum SelectorAct {
     SearchChanged,
     SearchKey(NavKey),
     SelectTab(String),
+    ShowFavorites,
+    /// "Add provider".
     ShowMore,
+    /// A press on the heading of a list section that folds.
+    ToggleSection(String),
+    /// "More options" opened or closed.
+    ShowOptions(bool),
     OpenSetup(String),
     SetupBack,
     SetupStart,

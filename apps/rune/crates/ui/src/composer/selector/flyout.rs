@@ -1,5 +1,5 @@
-//! The flyout of an option row: its choices in one menu, opened beside the row on the overlay
-//! layer (a bottom sheet on touch), never inline in the panel.
+//! The flyout of an option: its choices in one menu on the overlay layer (a bottom sheet on
+//! touch), beside its row in the option list and over its button in the strip.
 
 use model::selector::{ChoiceSection, OptionChoice};
 use rune::{El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, row, text};
@@ -8,7 +8,7 @@ use theme::Tokens;
 use super::rows::{PANEL_PAD, ROW_PX};
 use super::{SelectorAct, SelectorHooks};
 use crate::overlay::Placement;
-use crate::type_::{LABEL_SECTION, TEXT_SM_MEDIUM, TEXT_XS};
+use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
 /// A choice the agent refused (`use-option-values`' `REJECTED_TITLE`).
 pub(super) const REJECTED_TITLE: &str = "Not available for this agent";
@@ -21,15 +21,16 @@ pub fn flyout_focus_keys(panel_key: &str, id: &str) -> (String, String) {
     (format!("{panel_key}-opt-flyout-{id}"), format!("{panel_key}-opt-{id}"))
 }
 
-/// `flyoutMotion` (`animated-menu-content.tsx`): it slides 4 points out of its row and fades
+/// `flyoutMotion` (`animated-menu-content.tsx`): it slides 4 points out of its anchor and fades
 /// in over `--duration-quick` (150 ms), and fades out in two thirds of that, both on
 /// `--ease-smooth-out`. A `Transition` runs on springs only, so critically damped smooth springs
 /// of those token durations stand in for the curve. Reduced motion: no animation at all.
-fn flyout_motion(t: &Tokens) -> Transition {
+fn flyout_motion(t: &Tokens, over: bool) -> Transition {
     if crate::base::shimmer_text::reduced_motion() {
         return Transition::none();
     }
-    Transition::asymmetric(Transition::offset(-4.0, 0.0).combined(Transition::opacity()), Transition::opacity())
+    let (x, y) = if over { (0.0, 4.0) } else { (-4.0, 0.0) };
+    Transition::asymmetric(Transition::offset(x, y).combined(Transition::opacity()), Transition::opacity())
         .springs(SpringPair::new(Spring::smooth(secs(t.numbers.duration_quick), 0.0), Spring::smooth(secs(t.numbers.duration_quick * EXIT_RATIO), 0.0)))
 }
 
@@ -90,12 +91,13 @@ pub(super) fn open_choices<S: 'static>(act: &super::OnSelector<S>, s: &mut S, id
     }
 }
 
-/// The choices beside their row, on the panel surface (180 to 256 wide), or in a bottom sheet
-/// on touch. Focus starts on the picked choice; Up, Down, Home and End move; Left, Escape and a
+/// The choices beside their row (`over` their button, in the strip) on the panel surface (180 to
+/// 256 wide), or in a bottom sheet on touch. Focus starts on the picked choice; Up, Down, Home and End move; Left, Escape and a
 /// press outside close it and focus goes back to the row.
 pub(super) fn option_flyout<S: 'static>(
     t: &'static Tokens,
     menu: &ChoiceMenu<'_>,
+    over: bool,
     disabled: bool,
     touch: bool,
     hooks: &SelectorHooks<S>,
@@ -126,7 +128,7 @@ pub(super) fn option_flyout<S: 'static>(
             .focus_return(&menu.anchor)
             .child(
                 text(menu.label.to_owned())
-                    .font(TEXT_SM_MEDIUM)
+                    .font(TEXT_TOUCH_MEDIUM)
                     .color(c.popover_foreground)
                     .single_line()
                     .truncate()
@@ -167,15 +169,19 @@ pub(super) fn option_flyout<S: 'static>(
             .child(list),
         &t.shadows.rail_hover_panel_shadow,
     );
-    let surface = surface.offset(0.0, -4.0).transition(flyout_motion(t));
-    crate::overlay::at_anchor(&menu.anchor, Placement::RightStart, 8.0, surface, layer);
+    let surface = surface.transition(flyout_motion(t, over));
+    if over {
+        crate::overlay::at_anchor(&menu.anchor, Placement::TopEnd, 4.0, surface, layer);
+    } else {
+        crate::overlay::at_anchor(&menu.anchor, Placement::RightStart, 8.0, surface.offset(0.0, -4.0), layer);
+    }
 }
 
 /// The choices as one menu under the option's name. The picked choice takes the selected fill,
 /// with no tick; a refused one says so and cannot be picked.
 fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: bool, touch: bool, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
-    let row_h = if touch { 44.0 } else { 28.0 };
+    let (row_h, words) = if touch { (44.0, TEXT_TOUCH) } else { (28.0, TEXT_XS) };
     let stops = std::rc::Rc::new(if disabled { Vec::new() } else { menu.stops() });
     let first = menu.first();
     // Up and Down stop at the ends, Home and End jump there.
@@ -225,7 +231,7 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             .radius(6.0)
             .focusable(!off)
             .disabled(off)
-            .child(text(choice.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
+            .child(text(choice.name.clone()).font(words).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
         if let Some(d) = choice.description.as_ref().filter(|_| !choice.unavailable) {
             item = item.help(d.clone());
         }
@@ -233,7 +239,7 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             item = item.fill(c.foreground.alpha(0.10));
         }
         if choice.unavailable {
-            item = item.opacity(0.6).child(text("Not available").font(TEXT_XS).color(c.muted_foreground).single_line());
+            item = item.opacity(0.6).child(text("Not available").font(words).color(c.muted_foreground).single_line());
         } else if !disabled {
             let on = hooks.act.clone();
             let (option_id, value) = (menu.option_id.to_owned(), choice.value.clone());

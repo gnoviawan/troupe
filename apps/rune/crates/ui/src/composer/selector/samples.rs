@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{
     AgentStatus, CatalogModel, CatalogSource, ChoiceSection, FavoriteModel, ModelCatalog, ModelStatus, OptionChoice, PanelInputs,
-    PanelUiState, PrepareError, SetupPhase, StoredConfig, SupportedEntry, SwitchModelPick, agent_tab_selected, favorite_model_id, project_panel,
+    PanelUiState, PrepareError, SetupPhase, StoredConfig, SupportedEntry, SwitchModelPick, favorite_model_id, project_panel,
 };
 use model::settings::accounts::UsageTone;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::{AuthMethodView, ContextSummaryView, SelectorSpec, SetupView, SignInView, tab_icon_data, tab_room, tab_width};
+use super::{AuthMethodView, SelectorSpec, SetupView, SignInView, tab_icon_data};
 use crate::composer::account_chip::{AccountChipView, AccountRow, ChipDot, ChipReading};
 
 pub const CLAUDE: &str = "acp-registry:claude-acp";
@@ -25,7 +25,10 @@ pub const CURSOR: &str = "acp-registry:cursor";
 pub enum Sample {
     Main,
     Favorites,
+    NoFavorites,
     ManyModels,
+    Families,
+    MoreOptions,
     PinnedModel,
     AccountWarning,
     NoOptions,
@@ -57,10 +60,13 @@ pub enum Sample {
 }
 
 impl Sample {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::Main,
         Self::Favorites,
+        Self::NoFavorites,
         Self::ManyModels,
+        Self::Families,
+        Self::MoreOptions,
         Self::PinnedModel,
         Self::AccountWarning,
         Self::NoOptions,
@@ -94,19 +100,22 @@ impl Sample {
     pub fn name(self) -> &'static str {
         match self {
             Self::Main => "Models, options and account",
-            Self::Favorites => "Favorites and more options",
-            Self::ManyModels => "Many models",
+            Self::Favorites => "Favorites",
+            Self::NoFavorites => "No favorites",
+            Self::ManyModels => "Many models and options",
+            Self::Families => "A long list in families",
+            Self::MoreOptions => "More options",
             Self::PinnedModel => "Current model not in the list",
             Self::AccountWarning => "Account near its limit",
             Self::NoOptions => "Agent without options",
-            Self::OtherAgent => "Another agent",
+            Self::OtherAgent => "Another provider",
             Self::KeepsAgent => "Chat's own agent while a switch waits",
             Self::Busy => "Switch while a turn runs",
             Self::BusyWait => "Switch while the chat is busy",
             Self::Search => "Search",
             Self::NoMatch => "Search without a match",
-            Self::MoreAgents => "More agents",
-            Self::Loading => "Loading and refreshing",
+            Self::MoreAgents => "Add provider",
+            Self::Loading => "Loading",
             Self::Error => "Models could not load",
             Self::Stale => "Models from the last session",
             Self::SignIn => "Another agent asks for a sign-in",
@@ -204,7 +213,19 @@ fn codex_catalog() -> ModelCatalog {
     ]))
 }
 
-fn radio(id: &str, label: &str, value: &str, names: &[&str]) -> ChoiceSection {
+/// A provider that lists other makers' models: a small family, two larger ones, and one so long
+/// that it starts folded.
+fn families() -> Vec<CatalogModel> {
+    let model = |name: String| CatalogModel { value: name.clone(), name, description: None };
+    let named = |family: &str, count: usize| (1..=count).map(|n| model(format!("{family} {n}"))).collect::<Vec<_>>();
+    let mut out = vec![model("Auto".to_owned())];
+    out.extend(named("Claude", 5));
+    out.extend(named("GPT", 4));
+    out.extend(named("Fusion", 40));
+    out
+}
+
+pub(super) fn radio(id: &str, label: &str, value: &str, names: &[&str]) -> ChoiceSection {
     let choices = names.iter().map(|n| OptionChoice { value: (*n).to_owned(), name: (*n).to_owned(), description: None, unavailable: false });
     ChoiceSection::Radio {
         id: id.to_owned(),
@@ -308,7 +329,9 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
     match sample {
         S::OtherAgent | S::StartsChat | S::Busy | S::BusyWait | S::SignIn => ui.view = Some(CODEX.to_owned()),
         S::KeepsAgent | S::LongName => ui.view = Some(GEMINI.to_owned()),
+        S::Favorites | S::NoFavorites => ui.show_favorites(),
         S::MoreAgents => ui.show_more(),
+        S::MoreOptions => ui.options_open = true,
         S::Setup | S::SettingUp | S::Starting => ui.open_setup(OPENCODE.to_owned()),
         S::SetupSignIn | S::SigningIn | S::Gateway | S::FactoryKey => ui.open_setup(CODEX.to_owned()),
         _ => {}
@@ -321,6 +344,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
     let own = match sample {
         S::NoOptions => models(&[("Gemini 3 Pro", "Largest model"), ("Gemini 3 Flash", "Faster answers")]),
         S::ManyModels | S::Search => models(&CLAUDE_MODELS),
+        S::Families => families(),
         _ => models(&CLAUDE_MODELS[..3]),
     };
     let model_value = if sample == S::PinnedModel { "Opus 4.1".to_owned() } else { own[0].value.clone() };
@@ -371,9 +395,6 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         other_catalog: (sample != S::SignIn).then(codex_catalog),
         other_error: (sample == S::SignIn).then_some(&other_error),
         favorites: &favorites,
-        tab_room: Some(tab_room(&|tab| tab_width(&tab.name, agent_tab_selected(tab, Some(current))))),
-        stable_tab_capacity: None,
-        reserve_more_tab: false,
         update_agent_ids: &BTreeSet::new(),
         known_catalog: &|id| match id {
             CODEX => Some(codex_catalog()),
@@ -432,29 +453,25 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         } else {
             Vec::new()
         },
-        rest_sections: if matches!(sample, S::Favorites | S::ManyModels) {
-            vec![radio("style", "Style", "Terse", &["Terse", "Chatty"]), toggle("verbose", "Verbose")]
+        rest_sections: if matches!(sample, S::Favorites | S::ManyModels | S::MoreOptions) {
+            vec![radio("style", "Output style", "Explanatory", &["Concise", "Explanatory"]), toggle("verbose", "Verbose tool output")]
         } else {
             Vec::new()
         },
-        context_summary: (current != CURSOR).then(|| {
-            let size = if sample == S::PinnedModel { 1_000_000.0 } else { 200_000.0 };
-            ContextSummaryView { conversation_used: 48_000.0, conversation_size: size, percent: 4_800_000.0 / size, total_size: size, cost: None }
-        }),
         capabilities: None,
         pinned_name: model_value.clone(),
         model_value: Some(model_value),
         starred_ids: favorites.iter().map(favorite_model_id).collect(),
         open_flyout: None,
+        options_open: ui.options_open,
         setup,
         confirm_model: ui.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
         other_sign_in: (sample == S::SignIn).then(|| sign_in(sample, fields)),
         badges: [(CURSOR.to_owned(), "Needs Node".to_owned())].into_iter().collect(),
         not_set_up: [OPENCODE.to_owned()].into_iter().collect(),
         update_agent_ids: BTreeSet::new(),
-        can_refresh_models: matches!(sample, S::OtherAgent | S::Busy | S::Favorites | S::ManyModels | S::Loading | S::Stale),
+        can_refresh_models: matches!(sample, S::OtherAgent | S::Busy | S::ManyModels | S::Loading | S::Stale),
         models_refreshing: sample == S::Loading,
-        highlight: 0,
         empty_chat: sample == S::StartsChat,
         turn_busy: sample == S::Busy,
         current_agent_name: "Claude Code".to_owned(),
