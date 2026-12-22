@@ -17,7 +17,7 @@ use proptest::prelude::*;
 use serde_json::{json, Map, Value};
 
 use super::registry::{agent_servers, attach_aliases, find_server, parse_registry};
-use super::McpServerEntry;
+use super::{McpServerConfig, McpServerEntry};
 
 const POOL: [&str; 5] = ["a", "b", "c", "d", "e"];
 
@@ -152,6 +152,25 @@ fn queries() -> Vec<String> {
     queries
 }
 
+/// An entry built by hand, so an alias may collide with another entry's id, which
+/// `attach_aliases` never produces.
+fn entry(id: usize, aliases: &[usize]) -> McpServerEntry {
+    McpServerEntry {
+        server_id: POOL[id].to_owned(),
+        name: format!("srv-{id}"),
+        config: McpServerConfig {
+            r#type: None,
+            name: format!("srv-{id}"),
+            command: Some("run".into()),
+            args: vec![],
+            env: vec![],
+            url: None,
+            headers: vec![],
+        },
+        aliases: aliases.iter().map(|a| POOL[*a].to_owned()).collect(),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -187,6 +206,27 @@ proptest! {
         for query in queries() {
             let found = find_server(&entries, &query).map(|e| e.server_id.clone());
             prop_assert_eq!(found, expected(&base, &list, &aliases, &query), "query {:?}", query);
+        }
+    }
+
+    #[test]
+    fn an_id_wins_over_a_colliding_alias(
+        shapes in proptest::collection::vec(
+            (0..POOL.len(), proptest::collection::vec(0..POOL.len(), 0..4)),
+            0..6,
+        ),
+    ) {
+        let entries: Vec<McpServerEntry> =
+            shapes.iter().map(|(id, aliases)| entry(*id, aliases)).collect();
+        for query in POOL {
+            let want = entries
+                .iter()
+                .position(|e| e.server_id == query)
+                .or_else(|| entries.iter().position(|e| e.aliases.iter().any(|a| a == query)));
+            let found = find_server(&entries, query).map(|found| {
+                entries.iter().position(|e| std::ptr::eq(e, found)).expect("an entry of the list")
+            });
+            prop_assert_eq!(found, want, "query {}", query);
         }
     }
 
