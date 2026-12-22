@@ -34,6 +34,15 @@ fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
 }
 
 #[derive(Default)]
+pub(crate) struct Feeds {
+    /// Schedule lists every routine instead of the week.
+    pub all_routines: bool,
+    pub filter: model::crew_activity::Filter,
+    /// Activity keeps one member's rows.
+    pub member: Option<String>,
+}
+
+#[derive(Default)]
 pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
@@ -50,7 +59,12 @@ pub struct Ui {
     pub place_loaded: bool,
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
+    pub(crate) routines: super::routines::RoutinesUi,
+    /// What Schedule and Activity show of the week.
+    pub(crate) feeds: Feeds,
     pub mutation_pending: bool,
+    /// How wide the desktop main pane is this frame, for a page that splits only with room.
+    pub(crate) pane_width: std::cell::Cell<f32>,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
@@ -123,6 +137,8 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    /// A routine request, with a read's call id or a command's fingerprint.
+    Routine(super::routines::Act, u64),
     Approval(super::approvals::ApprovalCall),
 }
 
@@ -139,6 +155,7 @@ impl State {
     }
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
+        let before = self.crew.members.clone();
         self.crew_rules_learned(&value);
         // B10: a device that may view but not approve.
         if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
@@ -151,6 +168,7 @@ impl State {
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
+        self.drop_gone_routines(&before);
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -198,6 +216,7 @@ impl State {
         }
         self.crew_ui.about = false;
         self.crew_ui.code_open = None;
+        self.crew.last_member = Some(id.to_owned());
         self.open_crew_page(CrewPage::Member { id: id.into() });
         self.request_crew_member_chat(id);
     }
@@ -420,6 +439,10 @@ impl State {
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
         match &call {
+            Call::Routine(act, tag) => {
+                self.crew_routine_reply(act.clone(), *tag, result);
+                return;
+            }
             Call::Settings(settings) => {
                 self.crew_settings_reply(settings.clone(), result);
                 return;

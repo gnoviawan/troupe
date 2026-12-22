@@ -1,5 +1,5 @@
-//! About a member: Job, Brain, Abilities and Memory and files, with Routines and
-//! Initiative still marked as coming soon. The tab bodies live in sibling modules so this
+//! About a member: Job, Brain, Abilities, Routines and Memory and files, with Initiative
+//! still marked as coming soon. The tab bodies live in sibling modules so this
 //! file stays the page frame and shared path helpers.
 
 #[path = "about_job.rs"]
@@ -10,6 +10,8 @@ mod brain;
 mod abilities;
 #[path = "about_memory.rs"]
 mod memory;
+#[path = "about_routines.rs"]
+pub(super) mod routines;
 
 use crate::State;
 use model::crew::{CrewMemberView, MemberChat};
@@ -120,6 +122,16 @@ pub(super) fn open_member_in_code(s: &mut State, id: &str) {
     s.open_code_crew_member(id);
 }
 
+/// The design's column on a desktop window, and its space from the rail.
+const COLUMN: f32 = 900.0;
+const PAD: f32 = 56.0;
+
+/// The room the sections have in a `pane` wide main pane. Before the first layout it is the
+/// whole column.
+fn column_width(pane: f32) -> f32 {
+    if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
+}
+
 pub fn page(
     s: &State,
     t: &'static Tokens,
@@ -171,7 +183,7 @@ pub fn page(
         .child(super::member_view::avatar(
             s,
             m,
-            48.0,
+            if phone { 48.0 } else { 56.0 },
             ui::crew_face::Motion::Ambient,
         ))
         .child(
@@ -203,25 +215,38 @@ pub fn page(
                 .key("crew-member-edit")
                 .on_press(move |s: &mut State| s.edit_crew_member(Some(&edit_id))),
         );
-    let width = if phone { 390.0 } else { 900.0 };
+    let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
     let sections = settings::page(width, || {
         match s.crew_ui.about_tab {
-            AboutTab::Job => job::sections(s, t, m, phone),
+            AboutTab::Job => {
+                let mut out = job::sections(s, t, m, phone);
+                if phone {
+                    out.extend(routines::phone_list(s, t, m));
+                }
+                out
+            }
             AboutTab::Brain => brain::sections(s, t, m, phone, layer),
             AboutTab::Abilities => abilities::sections(s, t, m, phone),
             AboutTab::Memory => memory::sections(s, t, m, phone),
-            AboutTab::Routines | AboutTab::Initiative => Vec::new(),
+            AboutTab::Routines => routines::sections(s, t, m, phone, layer),
+            AboutTab::Initiative => Vec::new(),
         }
     });
     let mut content = col()
         .key("crew-about")
         .w_full()
-        .max_w(900.0)
-        .px(if phone { 16.0 } else { 56.0 })
+        .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
+        .px(if phone { 16.0 } else { PAD })
         .py(24.0)
-        .gap(if phone { 24.0 } else { 32.0 })
-        .child(head)
-        .child(tabs(s, t));
+        .gap(24.0)
+        .child(
+            col()
+                .key("crew-about-top")
+                .w_full()
+                .gap(if phone { 24.0 } else { 18.0 })
+                .child(head)
+                .child(tabs(s, t)),
+        );
     content = content.children(sections);
     col()
         .key("crew-about-page")
@@ -235,7 +260,6 @@ pub fn page(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .items_center()
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
@@ -338,6 +362,9 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("crew-let-go-list")
                 .w_full()
                 .gap(8.0)
+                .children(
+                    super::routine_parts::stops_words(s, id).map(|words| line(&i::CALENDAR_X, words)),
+                )
                 .child(line(
                     &i::PAUSE,
                     format!("{name} leaves your crew and takes no new work."),

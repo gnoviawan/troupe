@@ -34,18 +34,8 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
             &format!("Group {id}"),
             "No group conversations yet.",
         ),
-        CrewPage::Schedule => placeholder(
-            t,
-            phone,
-            "Schedule",
-            "Nothing scheduled yet. Routines will appear here when available.",
-        ),
-        CrewPage::Activity => placeholder(
-            t,
-            phone,
-            "Activity",
-            "Nothing finished yet. What your crew finishes shows up here.",
-        ),
+        CrewPage::Schedule => super::schedule::page(s, t, phone, layer),
+        CrewPage::Activity => super::activity::page(s, t, phone, layer),
         CrewPage::Today => today_pane(s, t, phone),
     }
 }
@@ -170,45 +160,20 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .min_h(0.0)
         .child(if phone { col() } else { today_bar(s, t) })
         .child(if phone {
-            body.scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })
+            body.child(super::today_routines::columns(s, t, true))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
         } else {
             row()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(body.scroll(rune::ScrollSpec {
+                // The design's 640 px column, 48 px from the routine columns.
+                .child(body.pr(48.0).max_w(760.0).scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 }))
-                .child(
-                    col()
-                        .w(280.0)
-                        .pr(48.0)
-                        .pt(140.0)
-                        .gap(16.0)
-                        .child(
-                            text("Coming up")
-                                .font(sans(14.0, 500.0, 20.0))
-                                .color(t.colors.foreground),
-                        )
-                        .child(
-                            text("Nothing scheduled yet.")
-                                .font(sans(12.0, 400.0, 20.0))
-                                .color(t.colors.muted_foreground),
-                        )
-                        .child(
-                            text("Done today")
-                                .font(sans(14.0, 500.0, 20.0))
-                                .color(t.colors.foreground),
-                        )
-                        .child(
-                            text("Nothing yet. What your crew finishes shows up here.")
-                                .font(sans(12.0, 400.0, 20.0))
-                                .color(t.colors.muted_foreground)
-                                .wrap(),
-                        ),
-                )
+                .child(super::today_routines::columns(s, t, false))
         })
 }
 
@@ -379,7 +344,7 @@ fn placeholder(t: &'static Tokens, phone: bool, title: &str, copy: &str) -> El {
         )
 }
 
-fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {
+pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {
     let mut bar = row()
         .key("crew-top")
         .w_full()

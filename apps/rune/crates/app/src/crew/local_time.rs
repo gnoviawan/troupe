@@ -1,0 +1,183 @@
+//! Times of day and days as Crew writes them ("08:05", "Tomorrow 08:00", "Thu 10 Dec"), in the
+//! user's local zone on both targets.
+
+use ui::overlay::Minute;
+
+const DAY_MS: f64 = 86_400_000.0;
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// The local minute of `ms`, and its weekday with Sunday 0.
+fn local(ms: i64) -> Option<(Minute, usize)> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use chrono::{Datelike, Local, TimeZone, Timelike};
+        let at = Local.timestamp_millis_opt(ms).single()?;
+        let minute = Minute {
+            year: i64::from(at.year()),
+            month: at.month() as u8,
+            day: at.day() as u8,
+            hour: at.hour() as u8,
+            minute: at.minute() as u8,
+        };
+        Some((minute, at.weekday().num_days_from_sunday() as usize))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let at = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64));
+        if at.get_time().is_nan() {
+            return None;
+        }
+        let minute = Minute {
+            year: i64::from(at.get_full_year()),
+            month: at.get_month() as u8 + 1,
+            day: at.get_date() as u8,
+            hour: at.get_hours() as u8,
+            minute: at.get_minutes() as u8,
+        };
+        Some((minute, at.get_day() as usize))
+    }
+}
+
+/// The local minute of `ms`, for a date and time field.
+pub(super) fn minute(ms: i64) -> Minute {
+    local(ms).map_or(Minute { year: 1970, month: 1, day: 1, hour: 0, minute: 0 }, |(at, _)| at)
+}
+
+/// The moment a local minute names. None for one the clocks skip.
+pub(super) fn moment_ms(at: Minute) -> Option<i64> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use chrono::{Local, TimeZone};
+        Local
+            .with_ymd_and_hms(
+                i32::try_from(at.year).ok()?,
+                u32::from(at.month),
+                u32::from(at.day),
+                u32::from(at.hour),
+                u32::from(at.minute),
+                0,
+            )
+            .earliest()
+            .map(|at| at.timestamp_millis())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let date = js_sys::Date::new_with_year_month_day_hr_min(
+            u32::try_from(at.year).ok()?,
+            i32::from(at.month) - 1,
+            i32::from(at.day),
+            i32::from(at.hour),
+            i32::from(at.minute),
+        );
+        let ms = date.get_time();
+        (!ms.is_nan()).then_some(ms as i64)
+    }
+}
+
+/// The moment a picked minute names. When the clocks skip it, the nearest minute past the gap in
+/// the direction picked from `from`, so a step never gets stuck in front of the gap.
+pub(super) fn moment_toward(at: Minute, from: i64) -> Option<i64> {
+    // A browser answers a skipped minute with a later one instead of nothing.
+    if let Some(ms) = moment_ms(at).filter(|ms| minute(*ms) == at) {
+        return Some(ms);
+    }
+    let order = |m: Minute| (m.year, m.month, m.day, m.hour, m.minute);
+    over_gap(at, order(at) > order(minute(from)), moment_ms, minute)
+}
+
+/// A minute the clocks skip, read on the clock after the gap (which lands before it) or, when
+/// `later`, moved past it by the gap's length. Clocks change at night, so noon tells the offset.
+fn over_gap(
+    at: Minute,
+    later: bool,
+    moment: impl Fn(Minute) -> Option<i64>,
+    local: impl Fn(i64) -> Minute,
+) -> Option<i64> {
+    let of_day = |m: Minute| i64::from(m.hour) * 60 + i64::from(m.minute);
+    let noon = moment(Minute { hour: 12, minute: 0, ..at })?;
+    let before = noon - (12 * 60 - of_day(at)) * 60_000;
+    let gap = (of_day(at) - of_day(local(before))).rem_euclid(24 * 60);
+    Some(if later { before + gap * 60_000 } else { before })
+}
+
+/// Whole local days from `now` to `ms`: 0 today, 1 tomorrow, -1 yesterday.
+pub(super) fn days_from(ms: i64, now: i64) -> i64 {
+    let start = |at: i64| crate::ids::day_start(at as f64);
+    ((start(ms) - start(now)) / DAY_MS).round() as i64
+}
+
+/// "08:05".
+pub(super) fn clock(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| format!("{:02}:{:02}", at.hour, at.minute))
+}
+
+/// "12 Dec".
+fn date(at: Minute) -> String {
+    let month = MONTHS.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
+    format!("{} {month}", at.day)
+}
+
+/// [`date`], with the year when it is not the one `now` is in.
+fn dated(at: Minute, now: i64) -> String {
+    match local(now) {
+        Some((today, _)) if today.year == at.year => date(at),
+        _ => format!("{} {}", date(at), at.year),
+    }
+}
+
+/// "Thu 10 Dec".
+pub(super) fn weekday_date(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, day)| format!("{} {}", DAYS[day % 7], date(at)))
+}
+
+/// "Saturday".
+pub(super) fn weekday(ms: i64) -> &'static str {
+    local(ms).map_or("", |(_, day)| model::crew_routine_when::WEEKDAYS[day % 7])
+}
+
+/// "19 Dec".
+pub(super) fn day_date(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| date(at))
+}
+
+/// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
+pub(super) fn date_at(ms: i64) -> String {
+    date_at_from(ms, crate::ids::now_ms() as i64)
+}
+
+fn date_at_from(ms: i64, now: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| format!("{} at {}", dated(at, now), clock(ms)))
+}
+
+/// Whether `ms` falls on the day after `now`.
+pub(super) fn is_tomorrow(ms: i64, now: i64) -> bool {
+    days_from(ms, now) == 1
+}
+
+/// A slot ahead: "Today 15:00", "Tomorrow 08:00", "Fri 08:00".
+pub(super) fn slot(ms: i64, now: i64) -> String {
+    let time = clock(ms);
+    match (days_from(ms, now), local(ms)) {
+        (0, _) => format!("Today {time}"),
+        (1, _) => format!("Tomorrow {time}"),
+        (2..=6, Some((_, day))) => format!("{} {time}", DAYS[day % 7]),
+        (_, Some((at, _))) => format!("{} {time}", dated(at, now)),
+        (_, None) => time,
+    }
+}
+
+/// When something ended: "08:05" today, "Yesterday", else "12 Dec".
+pub(super) fn ended(ms: i64, now: i64) -> String {
+    match (days_from(ms, now), local(ms)) {
+        (0, _) | (_, None) => clock(ms),
+        (-1, _) => "Yesterday".to_owned(),
+        (_, Some((at, _))) => dated(at, now),
+    }
+}
+
+#[cfg(test)]
+#[path = "local_time_tests.rs"]
+mod tests;

@@ -1,0 +1,435 @@
+//! A crew member's routines: the host's records and runs, the live list the `routines` watch
+//! replaces, and what a run reads as in plain words. The host owns every fact; this module
+//! only orders, compares and describes them.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::crew_routine_when::When;
+
+/// The Crew watch scope that carries every member's routines.
+pub const SCOPE: &str = "routines";
+/// The host's limits on what a person writes.
+pub const MAX_NAME_CHARS: usize = 80;
+pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
+pub const MAX_ASK_BYTES: usize = 2 * 1024;
+/// A run that starts this long after its slot was late: the computer was asleep.
+pub const LATE_MS: i64 = 15 * 60_000;
+/// Shown in place of routines on a host without them.
+pub const UNSUPPORTED: &str = "Routines need a newer Troupe server";
+/// The first line of the message a routine posts in the member's chat.
+const MARKER: &str = "Routine · ";
+
+/// What happens to a slot the computer slept through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Missed {
+    #[default]
+    RunOnce,
+    Skip,
+}
+
+impl Missed {
+    pub const ALL: [Missed; 2] = [Missed::RunOnce, Missed::Skip];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Missed::RunOnce => "Run when it wakes",
+            Missed::Skip => "Skip it",
+        }
+    }
+
+    #[must_use]
+    pub fn wire(self) -> &'static str {
+        match self {
+            Missed::RunOnce => "run_once",
+            Missed::Skip => "skip",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Skipped,
+    /// A state this client does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastRun {
+    pub run_id: String,
+    pub status: RunStatus,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewRoutine {
+    pub id: String,
+    pub member_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub message: String,
+    /// The automation `Schedule` JSON, or an event trigger this client only describes.
+    #[serde(default)]
+    pub when: Value,
+    #[serde(default)]
+    pub when_label: String,
+    #[serde(default)]
+    pub missed: Missed,
+    #[serde(default)]
+    pub enabled: bool,
+    /// On, approved and with a slot ahead.
+    #[serde(default)]
+    pub armed: bool,
+    /// The member set it up and nobody has approved this revision.
+    #[serde(default)]
+    pub proposed: bool,
+    #[serde(default)]
+    pub revision: i64,
+    /// Slots in the next seven days, epoch ms.
+    #[serde(default)]
+    pub upcoming: Vec<i64>,
+    #[serde(default)]
+    pub last_run: Option<LastRun>,
+    /// Failed runs nobody has looked at yet.
+    #[serde(default)]
+    pub unseen_failures: u32,
+}
+
+impl CrewRoutine {
+    /// Started by something arriving, not by a clock.
+    #[must_use]
+    pub fn is_event(&self) -> bool {
+        self.when.get("kind").and_then(Value::as_str) == Some("app_items")
+    }
+
+    /// A one-time routine whose moment is gone. The host turned it off when that came, and it
+    /// never runs again until a person picks a new time. One paused before its moment is not.
+    #[must_use]
+    pub fn spent(&self, now: i64) -> bool {
+        let once = self.when.get("kind").and_then(Value::as_str) == Some("at");
+        let gone = self.when.get("at").and_then(Value::as_i64).is_some_and(|at| at <= now);
+        once && gone && !self.proposed && !self.armed
+    }
+
+    /// When it runs: plain words where the schedule has them, else the host's label.
+    #[must_use]
+    pub fn when_words(&self, zone: &str, at: impl Fn(i64) -> String) -> String {
+        When::parse(&self.when).words(zone, at).unwrap_or_else(|| self.when_label.clone())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRun {
+    pub run_id: String,
+    pub routine_id: String,
+    pub member_id: String,
+    #[serde(default)]
+    pub routine_name: String,
+    #[serde(default)]
+    pub scheduled_for: i64,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub finished_at: Option<i64>,
+    pub status: RunStatus,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
+impl RoutineRun {
+    /// When it ended, or began while it still runs.
+    #[must_use]
+    pub fn at(&self) -> i64 {
+        self.finished_at.unwrap_or(self.started_at)
+    }
+
+    /// It started well after its slot.
+    #[must_use]
+    pub fn late(&self) -> bool {
+        self.status == RunStatus::Succeeded && self.started_at - self.scheduled_for > LATE_MS
+    }
+
+    /// The app that stopped it, when signing in again would fix it.
+    #[must_use]
+    pub fn signed_out_app(&self) -> Option<&str> {
+        let reason = self.stop_reason.as_deref()?;
+        let app = reason.strip_prefix("app_unavailable")?.trim_start_matches(':').trim();
+        (self.status == RunStatus::Failed).then_some(app)
+    }
+
+    fn summary(&self) -> Option<&str> {
+        self.summary.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// One plain line about how it went. `clock` prints a time of day.
+    #[must_use]
+    pub fn line(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
+        match self.status {
+            RunStatus::Running => "Working on it".to_owned(),
+            RunStatus::Cancelled => "You stopped it".to_owned(),
+            RunStatus::Succeeded if self.late() => {
+                format!("Ran at {} when the computer woke", clock(self.started_at))
+            }
+            RunStatus::Succeeded => self.summary().unwrap_or("Finished").to_owned(),
+            RunStatus::Failed => {
+                let reason = self.stop_reason.as_deref().unwrap_or("");
+                only_slot_words(reason, member).unwrap_or_else(|| reason_words(reason, member))
+            }
+            RunStatus::Skipped | RunStatus::Unknown => {
+                reason_words(self.stop_reason.as_deref().unwrap_or(""), member)
+            }
+        }
+    }
+
+    /// The line for Recent runs, where a late run's result says more than its lateness.
+    #[must_use]
+    pub fn result(&self, member: &str, clock: impl Fn(i64) -> String) -> String {
+        match (self.status, self.summary()) {
+            (RunStatus::Succeeded, Some(summary)) => summary.to_owned(),
+            _ => self.line(member, clock),
+        }
+    }
+}
+
+/// Why a one-time routine failed at its only slot. A repeating routine is skipped for the same
+/// reasons, and its next slot makes up for it.
+fn only_slot_words(reason: &str, member: &str) -> Option<String> {
+    match reason {
+        "paused" => Some("Paused when it was due".to_owned()),
+        "member_busy" => Some(format!("{member} was busy when it was due")),
+        "overlap" => Some("The run before was still going when it was due".to_owned()),
+        _ => None,
+    }
+}
+
+/// Whether a `VALIDATION_ERROR` refuses a one-time routine because its moment is gone. The
+/// issue code (`schedule_in_past`) is not on a replayed refusal; the message always is.
+#[must_use]
+pub fn time_has_passed(message: &str) -> bool {
+    message.contains("time of this routine has passed")
+}
+
+/// A run's stop reason in plain words.
+#[must_use]
+pub fn reason_words(reason: &str, member: &str) -> String {
+    if let Some(app) = reason.strip_prefix("app_unavailable") {
+        let app = app.trim_start_matches(':').trim();
+        let app = if app.is_empty() { "An app" } else { app };
+        return format!("{app} is signed out or unavailable");
+    }
+    match reason {
+        "paused" => "Paused, didn't run".to_owned(),
+        "member_busy" => format!("{member} was busy"),
+        "missed" => "Skipped, the computer was asleep".to_owned(),
+        "still_working" => "Still working after 2 hours".to_owned(),
+        "member_gone" => format!("{member} isn't on the crew any more"),
+        "app_items_invalid" => "Couldn't read what's new".to_owned(),
+        "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
+        "turn_failed" => format!("{member} couldn't finish it"),
+        "agent_not_installed" => format!("{member}'s agent isn't installed"),
+        "agent_did_not_start" => format!("{member}'s agent didn't start"),
+        "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
+            format!("{member}'s chat didn't open")
+        }
+        "routines_unavailable" | "crew_unavailable" => {
+            "Routines weren't running on this computer".to_owned()
+        }
+        "not_a_routine" => "It was changed outside Crew".to_owned(),
+        "overlap" => "Still running from last time".to_owned(),
+        _ => "Didn't finish".to_owned(),
+    }
+}
+
+/// Whether this client has the routines, and why not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Loading,
+    Ready,
+    /// The host does not know routines.
+    Unsupported,
+    Error(String),
+}
+
+/// The most runs the host lists at once.
+pub const RUNS_LISTED: usize = 100;
+
+/// Whether the host may have left out runs that were going on at `since` or later: it listed as
+/// many as it can and they do not reach far enough back. It lists by start, and a run can take
+/// hours, so the list has to reach a day further.
+#[must_use]
+pub fn runs_cut(runs: &[RoutineRun], since: i64) -> bool {
+    const DAY: i64 = 24 * 3_600_000;
+    runs.len() >= RUNS_LISTED && runs.iter().all(|run| run.started_at >= since - DAY)
+}
+
+/// Every member's routines, as the host last sent them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Routines {
+    pub status: Status,
+    all: Vec<CrewRoutine>,
+}
+
+impl Routines {
+    /// Replace the list with the host's. Answers `(member, routine)` for each proposal that was
+    /// not waiting before; nothing in the first list is news.
+    pub fn replace(&mut self, value: &Value) -> Result<Vec<(String, String)>, serde_json::Error> {
+        let next: Vec<CrewRoutine> =
+            serde_json::from_value(value.get("routines").cloned().unwrap_or(Value::Null))?;
+        let mut proposals = Vec::new();
+        if self.status == Status::Ready {
+            for routine in next.iter().filter(|r| r.proposed) {
+                if !self.get(&routine.id).is_some_and(|old| old.proposed) {
+                    proposals.push((routine.member_id.clone(), routine.id.clone()));
+                }
+            }
+        }
+        self.all = next;
+        self.status = Status::Ready;
+        Ok(proposals)
+    }
+
+    /// Put one routine a command answered with in the list, ahead of the watch.
+    pub fn upsert(&mut self, routine: CrewRoutine) {
+        match self.all.iter_mut().find(|r| r.id == routine.id) {
+            // The watch may already have carried a newer edit than this reply.
+            Some(old) if old.revision > routine.revision => {}
+            Some(old) => *old = routine,
+            None => self.all.push(routine),
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.all.retain(|r| r.id != id);
+    }
+
+    /// Everyone's, in the host's order.
+    #[must_use]
+    pub fn all(&self) -> &[CrewRoutine] {
+        &self.all
+    }
+
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&CrewRoutine> {
+        self.all.iter().find(|r| r.id == id)
+    }
+
+    /// One member's routines: what waits for a check first, then the host's order.
+    #[must_use]
+    pub fn of(&self, member: &str) -> Vec<&CrewRoutine> {
+        let mut out: Vec<_> = self.all.iter().filter(|r| r.member_id == member).collect();
+        out.sort_by_key(|r| !r.proposed);
+        out
+    }
+
+    /// How many routines stop when a member leaves. None while the list is unknown.
+    #[must_use]
+    pub fn count(&self, member: &str) -> Option<usize> {
+        (self.status == Status::Ready).then(|| self.of(member).len())
+    }
+
+    /// The next `n` slots across the crew, soonest first. The host skips a slot of a `held`
+    /// member, but still lists it.
+    #[must_use]
+    pub fn coming_up(&self, now: i64, n: usize, held: impl Fn(&str, i64) -> bool) -> Vec<(i64, &CrewRoutine)> {
+        let mut out: Vec<_> = self
+            .all
+            .iter()
+            .filter(|r| r.enabled && !r.proposed)
+            .flat_map(|r| r.upcoming.iter().map(move |at| (*at, r)))
+            .filter(|(at, r)| *at > now && !held(&r.member_id, *at))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        out.truncate(n);
+        out
+    }
+}
+
+/// The runs of a reply, newest first. A run this client cannot read is left out rather than
+/// hiding the rest.
+#[must_use]
+pub fn parse_runs(value: &Value) -> Vec<RoutineRun> {
+    let mut runs: Vec<RoutineRun> = value
+        .get("runs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|run| serde_json::from_value(run.clone()).ok())
+        .collect();
+    runs.sort_by_key(|run| std::cmp::Reverse(run.started_at));
+    runs
+}
+
+/// What finished since `midnight`, newest first.
+#[must_use]
+pub fn done_since(runs: &[RoutineRun], midnight: i64) -> Vec<&RoutineRun> {
+    let mut out: Vec<_> = runs
+        .iter()
+        .filter(|run| run.status == RunStatus::Succeeded && run.at() >= midnight)
+        .collect();
+    out.sort_by_key(|run| std::cmp::Reverse(run.at()));
+    out
+}
+
+/// A routine's post in the member's chat: its name, and the message under it.
+#[must_use]
+pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
+    let rest = text.strip_prefix(MARKER)?;
+    let (name, body) = rest.split_once('\n').unwrap_or((rest, ""));
+    let name = name.trim();
+    (!name.is_empty()).then_some((name, body.trim()))
+}
+
+/// A new routine's name, from what it does: the first line, cut at a word.
+#[must_use]
+pub fn name_from(message: &str) -> String {
+    const WANT: usize = 48;
+    let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    // The host refuses control characters in a name, a tab included.
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = line.trim_end_matches(['.', '!', ',', ';', ':']);
+    if line.chars().count() <= WANT {
+        return line.to_owned();
+    }
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > WANT {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out.chars().take(MAX_NAME_CHARS).collect()
+}
+
+/// The longest whole-character prefix of `text` within `max` bytes.
+#[must_use]
+pub fn clip_bytes(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+#[path = "crew_routines_tests.rs"]
+mod tests;

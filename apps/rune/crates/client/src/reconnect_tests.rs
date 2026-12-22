@@ -689,6 +689,29 @@ fn raw_call_forwards_type_replies_and_fails_with_closed_on_drop() {
 }
 
 #[test]
+fn a_refusal_with_unknown_details_still_settles_its_call() {
+    let mut host = Host::new();
+    host.connect();
+    for (call, details) in [(21, json!({ "issues": [{ "message": "no time" }] })), (22, json!({ "currentRevision": 5 }))] {
+        host.command(Command::RawCall {
+            call,
+            kind: "crew_routine_save".into(),
+            payload: json!({ "memberId": "mia" }),
+            command_id: Some(format!("save-{call}")),
+        });
+        let id = host.request("crew_routine_save")["id"].clone();
+        let out = host.frame(json!({
+            "id": id, "ok": false, "err": { "code": "VALIDATION_ERROR", "message": "no time", "details": details }
+        }));
+        assert!(
+            matches!(&out[..], [Output::Reply { call: settled, result: Err(e) }]
+                if *settled == call && e.code == "VALIDATION_ERROR" && e.message == "no time" && e.details.is_none()),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn a_raw_call_with_a_command_id_is_ledgered_and_resent_with_it() {
     let mut host = Host::new();
     host.connect();

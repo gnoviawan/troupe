@@ -1,0 +1,111 @@
+//! Snapshot scenes for Schedule and Activity (mockups 33 and 36).
+
+use model::crew::CrewPage;
+use model::crew_activity::Filter;
+use serde_json::{Value, json};
+
+use super::approval_scenes::{request, today_waiting_scene};
+use super::routine_scenes::{propose, routine, run, show, today};
+use super::routines::RunsOf;
+use crate::State;
+
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+
+/// Leo, Raka and Bima, with nothing waiting on the ledger.
+fn crew(s: &mut State) {
+    today_waiting_scene(s);
+    s.crew_ui.approvals.apply(&json!({"requests": []})).expect("scene requests");
+}
+
+fn event(id: &str, member: &str, name: &str) -> Value {
+    let mut out = routine(id, member, name, "0 8 * * *", 0);
+    out["when"] = json!({"kind": "app_items"});
+    out["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
+    out["upcoming"] = json!([]);
+    out
+}
+
+/// One of everything a week shows. What still runs is on later days, so the hour the runner
+/// draws at changes no row.
+fn week() -> Vec<Value> {
+    let sweep = routine("sweep", "leo", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
+    let stock = routine("stock", "raka", "Stock update to regulars", "0 10 * * *", today(DAY + 10 * HOUR));
+    let sales = routine("sales", "bima", "December sales so far", "0 8 * * 1", today(4 * DAY + 8 * HOUR));
+    let mut promo = routine("promo", "raka", "Post the weekend promo", "0 10 * * *", today(2 * DAY + 10 * HOUR));
+    promo["when"] = json!({"kind": "at", "at": today(2 * DAY + 10 * HOUR)});
+    let mut chase = routine("chase", "leo", "Chase unpaid invoices", "0 9 1,15 * *", 0);
+    chase["enabled"] = json!(false);
+    chase["armed"] = json!(false);
+    chase["upcoming"] = json!([]);
+    let mut friday = routine("friday", "bima", "Weekly sales summary", "0 17 * * 5", today(5 * DAY + 17 * HOUR));
+    propose(&mut friday);
+    vec![sweep, stock, sales, promo, event("emails", "leo", "When a customer emails"), chase, friday]
+}
+
+fn runs() -> Vec<Value> {
+    let emails = ("emails", "When a customer emails");
+    let mut out: Vec<Value> = (1..=6)
+        .map(|n| run(&format!("e{n}"), emails, "leo", "succeeded", today(n), json!("Answered Bu Sari about the beans")))
+        .collect();
+    out.push(run("r1", ("sweep", "Morning inbox sweep"), "leo", "succeeded", today(7), json!("42 emails, 1 needs you")));
+    out.push(run("r2", ("stock", "Stock update to regulars"), "raka", "cancelled", today(8), Value::Null));
+    let mut failed = run("r3", emails, "leo", "failed", today(-10 * HOUR), Value::Null);
+    failed["stopReason"] = json!("app_unavailable: WhatsApp");
+    out.push(failed);
+    let mut stuck = run("r4", ("sales", "December sales so far"), "bima", "failed", today(-3 * DAY), Value::Null);
+    stuck["stopReason"] = json!("turn_failed");
+    out.push(stuck);
+    out
+}
+
+/// `--scene crew-schedule`: the week.
+pub fn schedule_scene(s: &mut State) {
+    crew(s);
+    show(s, week());
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
+    s.crew.open_page(CrewPage::Schedule);
+}
+
+pub fn schedule_all_scene(s: &mut State) {
+    schedule_scene(s);
+    s.crew_ui.feeds.all_routines = true;
+}
+
+pub fn schedule_empty_scene(s: &mut State) {
+    crew(s);
+    show(s, vec![]);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": [] }));
+    s.crew.open_page(CrewPage::Schedule);
+}
+
+/// `--scene crew-activity`: something of every kind.
+pub fn activity_scene(s: &mut State) {
+    today_waiting_scene(s);
+    let mut auto = request("auto-leo", "leo", "crew-leo", 0, "Send 2 replies to customers", "mcp__gmail__send_reply", "gmail", None, None);
+    auto["state"] = json!("auto_allowed");
+    auto["resolvedAt"] = json!(today(9));
+    let mut allowed = request("yes-bima", "bima", "crew-bima", 0, "Update the November sheet", "mcp__sheets__append_row", "sheets", None, None);
+    allowed["state"] = json!("answered");
+    allowed["resolvedAt"] = json!(today(-2 * DAY));
+    allowed["answer"] = json!({"optionId": "allow", "at": today(-2 * DAY), "deviceName": "Dina's phone"});
+    let promo = request("ask-raka", "raka", "crew-raka", 20, "wants to post the weekend promo on Instagram", "mcp__instagram__publish_post", "instagram", None, None);
+    s.crew_ui.approvals.apply(&json!({"requests": [promo, auto, allowed]})).expect("scene requests");
+    s.crew_ui.approvals.note_rules(&json!({"rules": [{
+        "id": "replies", "memberId": "leo", "label": "Replies to customers", "enabled": true,
+        "createdAt": 1, "match": {"toolName": "mcp__gmail__send_reply", "kind": "other"},
+    }]}));
+    show(s, week());
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
+    s.crew.open_page(CrewPage::Activity);
+}
+
+pub fn activity_needs_you_scene(s: &mut State) {
+    activity_scene(s);
+    s.crew_ui.feeds.filter = Filter::NeedsYou;
+}
+
+pub fn activity_failed_scene(s: &mut State) {
+    activity_scene(s);
+    s.crew_ui.feeds.filter = Filter::Failed;
+}

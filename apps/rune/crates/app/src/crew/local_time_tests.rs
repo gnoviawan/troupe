@@ -1,0 +1,59 @@
+use super::*;
+
+const DAY: i64 = 86_400_000;
+
+fn noon() -> i64 {
+    moment_ms(Minute { year: 2026, month: 12, day: 17, hour: 12, minute: 0 }).expect("a real minute")
+}
+
+#[test]
+fn a_minute_survives_the_round_trip() {
+    let at = minute(noon());
+    assert_eq!((at.year, at.month, at.day, at.hour, at.minute), (2026, 12, 17, 12, 0));
+    assert_eq!(moment_ms(at), Some(noon()));
+}
+
+#[test]
+fn slots_and_endings_name_their_day() {
+    let now = noon();
+    assert_eq!(slot(now + 3 * 3_600_000, now), "Today 15:00");
+    assert_eq!(slot(now + DAY, now), "Tomorrow 12:00");
+    assert_eq!(slot(now + 2 * DAY, now), "Sat 12:00");
+    assert_eq!(slot(now + 8 * DAY, now), "25 Dec 12:00");
+    assert_eq!(ended(now, now), "12:00");
+    assert_eq!(ended(now - DAY, now), "Yesterday");
+    assert_eq!(ended(now - 3 * DAY, now), "14 Dec");
+    assert_eq!(weekday_date(now), "Thu 17 Dec");
+    assert_eq!((weekday(now), day_date(now).as_str()), ("Thursday", "17 Dec"));
+    assert_eq!(date_at_from(now, now), "17 Dec at 12:00");
+    assert!(is_tomorrow(now + DAY, now) && !is_tomorrow(now, now));
+}
+
+#[test]
+fn another_year_is_named() {
+    let now = noon();
+    let later = moment_ms(Minute { year: 2027, month: 12, day: 17, hour: 8, minute: 0 }).expect("a real minute");
+    assert_eq!(date_at_from(later, now), "17 Dec 2027 at 08:00");
+    assert_eq!(slot(later, now), "17 Dec 2027 08:00");
+    assert_eq!(ended(now, later), "17 Dec 2026");
+}
+
+#[test]
+fn a_skipped_minute_is_stepped_over() {
+    // The clocks go from 02:00 to 03:00. Moments count from midnight.
+    let at = |hour, minute| Minute { year: 2026, month: 3, day: 29, hour, minute };
+    let local = |ms: i64| {
+        let passed = ms / 60_000;
+        let shown = if passed < 120 { passed } else { passed + 60 };
+        at((shown / 60) as u8, (shown % 60) as u8)
+    };
+    let noon = |_: Minute| Some(11 * 3_600_000);
+    let step = |later| over_gap(at(2, 30), later, noon, local).map(local);
+    assert_eq!(step(true), Some(at(3, 30)));
+    assert_eq!(step(false), Some(at(1, 30)));
+}
+
+#[test]
+fn a_real_minute_is_kept() {
+    assert_eq!(moment_toward(minute(noon()), noon() - DAY), Some(noon()));
+}

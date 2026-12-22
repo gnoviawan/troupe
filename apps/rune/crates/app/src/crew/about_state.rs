@@ -17,7 +17,7 @@ use super::members::Call;
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
 pub(crate) const MEMORY_UNSUPPORTED: &str = "Memory needs a newer Troupe server";
 
-/// The About tabs. Routines and Initiative are visible but still intentionally disabled.
+/// The About tabs. Initiative is visible but still intentionally disabled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AboutTab {
     #[default]
@@ -51,7 +51,7 @@ impl AboutTab {
     }
 
     pub(crate) fn enabled(self) -> bool {
-        !matches!(self, AboutTab::Routines | AboutTab::Initiative)
+        self != AboutTab::Initiative
     }
 }
 
@@ -202,6 +202,11 @@ impl State {
         {
             self.crew_ui.memory.stale = true;
             self.open_about_memory(&id);
+        }
+        if tab == AboutTab::Routines
+            && let Some(id) = self.about_member_id()
+        {
+            self.hold_ask_for(&id);
         }
     }
 

@@ -55,6 +55,18 @@ pub fn field_text(value: Minute) -> String {
     )
 }
 
+/// `17 Dec 2026, 15:00`, for a caller that writes days first on a 24-hour clock.
+pub fn day_first_text(value: Minute) -> String {
+    format!(
+        "{} {} {}, {:02}:{:02}",
+        value.day,
+        &MONTHS[value.month as usize - 1][..3],
+        value.year,
+        value.hour,
+        value.minute
+    )
+}
+
 /// Sunday is column 0. Days outside `month` are `None`.
 pub fn month_cells(year: i64, month: u8) -> [Option<u8>; 42] {
     let mut cells = [None; 42];
@@ -115,6 +127,7 @@ pub struct DateTimeField {
     label: String,
     open: bool,
     touch: bool,
+    day_first: bool,
     toggle: Option<Box<dyn FnOnce(El) -> El>>,
     change: Option<Change>,
     close: Option<Close>,
@@ -134,6 +147,7 @@ impl DateTimeField {
             label: String::new(),
             open: false,
             touch: false,
+            day_first: false,
             toggle: None,
             change: None,
             close: None,
@@ -157,6 +171,12 @@ impl DateTimeField {
 
     pub fn touch(mut self, touch: bool) -> Self {
         self.touch = touch;
+        self
+    }
+
+    /// Show the day before the month and a 24-hour clock, in the field and in its panel.
+    pub fn day_first(mut self) -> Self {
+        self.day_first = true;
         self
     }
 
@@ -200,7 +220,7 @@ impl DateTimeField {
             .border(1.0, c.border.alpha(0.6))
             .focusable(true)
             .child(
-                text(field_text(self.value))
+                text(if self.day_first { day_first_text(self.value) } else { field_text(self.value) })
                     .font(font)
                     .color(c.foreground)
                     .truncate()
@@ -346,12 +366,14 @@ impl DateTimeField {
 
     fn time_row(&self, t: &Tokens, change: &Change) -> El {
         let value = self.value;
-        let hour = if value.hour == 0 {
-            12
+        let hour = if self.day_first {
+            format!("{:02}", value.hour)
+        } else if value.hour == 0 {
+            "12".to_owned()
         } else if value.hour > 12 {
-            value.hour - 12
+            (value.hour - 12).to_string()
         } else {
-            value.hour
+            value.hour.to_string()
         };
         let half = if value.hour < 12 { "AM" } else { "PM" };
         let next_hour = Minute {
@@ -374,13 +396,13 @@ impl DateTimeField {
             hour: (value.hour + 12) % 24,
             ..value
         };
-        row()
+        let out = row()
             .w_full()
             .gap(8.0)
             .items_center()
             .child(self.step(t, change, "Earlier hour", prev_hour, "ChevronLeft"))
             .child(
-                text(format!("{hour}"))
+                text(hour)
                     .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
@@ -396,8 +418,9 @@ impl DateTimeField {
                     .font(TEXT_SM_MEDIUM)
                     .color(t.colors.foreground),
             )
-            .child(self.step(t, change, "Later minute", next_minute, "ChevronRight"))
-            .child(self.word(t, change, half, flipped))
+            .child(self.step(t, change, "Later minute", next_minute, "ChevronRight"));
+        // A 24-hour clock has no halves to switch between.
+        if self.day_first { out } else { out.child(self.word(t, change, half, flipped)) }
     }
 
     fn word(&self, t: &Tokens, change: &Change, name: &str, next: Minute) -> El {

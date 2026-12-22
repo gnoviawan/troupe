@@ -231,10 +231,19 @@ async function captureFailureTree() {
   }
 }
 
+// A step whose part of the host does not exist yet returns `skipped(why)`: the summary marks
+// it, so a skip never reads as a pass.
+const skipped = (why) => ({ skip: why })
+
 async function step(name, fn) {
   const started = Date.now()
   try {
     const note = await fn()
+    if (note?.skip) {
+      steps.push({ name, status: 'skip', note: `SKIPPED: ${note.skip}`, ms: Date.now() - started })
+      log(`STEP SKIP ${name}: ${note.skip}`)
+      return
+    }
     steps.push({ name, status: 'pass', note: note ?? '', ms: Date.now() - started })
     log(`STEP PASS ${name}`)
   } catch (error) {
@@ -351,16 +360,18 @@ async function sendComposer(base, text) {
 }
 
 async function writeSummary(finalError) {
+  const marks = { pass: '✅', skip: '⏭️', fail: '❌' }
+  const skips = steps.filter((s) => s.status === 'skip').length
   const rows = steps
     .map(
       (s) =>
-        `| ${s.status === 'pass' ? '✅' : '❌'} | ${s.name} | ${s.ms} ms | ${String(s.note).replaceAll('|', '\\|')} |`
+        `| ${marks[s.status]} | ${s.name} | ${s.ms} ms | ${String(s.note).replaceAll('|', '\\|')} |`
     )
     .join('\n')
   writeFileSync(
     summaryPath,
     `# Rune Crew live E2E\n\n` +
-      `Result: **${finalError ? 'FAIL' : 'PASS'}**\n\n` +
+      `Result: **${finalError ? 'FAIL' : 'PASS'}**${skips ? `, ${skips} step(s) skipped` : ''}\n\n` +
       `| | Step | Time | Evidence |\n|---|---|---:|---|\n${rows}\n` +
       `${finalError ? `\nFailure: \`${String(finalError.message ?? finalError).replaceAll('`', "'")}\`\n` : ''}\n` +
       `Screenshots are beside this file; the raw driver exchange is in \`drive.log\`.\n`
@@ -526,6 +537,93 @@ async function run() {
     return `${job}, ${brain}, ${abilities}, ${memory}`
   })
 
+  // The fixture's host may pre-date routines. The tab then says so, and the steps that need
+  // the host's routine commands are skipped with that reason.
+  let routines = false
+  const NO_ROUTINES = 'this host has no routine commands yet'
+
+  await step('open the Routines tab', async () => {
+    await clickKey('crew-about-tab-routines')
+    await pollAny(
+      'the Routines tab result',
+      [{ key: 'crew-routines-empty' }, { key: 'crew-routines-unsupported' }],
+      20_000
+    )
+    routines = Boolean(findElement(await tree(), { key: 'crew-routines-empty' }))
+    const shot = await snapSettled(routines ? 'about-routines-empty' : 'about-routines-unsupported')
+    return routines ? shot : `${shot}: ${NO_ROUTINES}`
+  })
+
+  await step('set up a routine by hand and turn it on', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    await clickKey('crew-routine-new')
+    await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    await sleep(500)
+    await typeInto('crew-routine-message', 'Say good morning')
+    const dialog = await snapSettled('routine-new')
+    await clickKey('crew-routine-save')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 15_000)
+    await poll('the new routine row', { contains: 'Every day at 08:00' }, 15_000)
+    return `${dialog}, ${await snapSettled('routine-added')}`
+  })
+
+  await step('run the routine now and see it finish', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    const more = await poll('the row menu', { keyPrefix: 'crew-routine-more-' }, 10_000)
+    await clickElement(more)
+    await clickElement(await poll('Run now', { text: 'Run now', role: 'menuitem' }, 10_000))
+    const id = more.key.slice('crew-routine-more-'.length)
+    await clickKey(`crew-routine-${id}`)
+    await poll('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    await poll('a finished run', { text: 'Done' }, 90_000)
+    const panel = await snapSettled('routine-panel')
+    await keyPress('Escape')
+    await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    await poll('the run in Recent runs', { keyPrefix: 'crew-routine-run-open-' }, 15_000)
+    return `${panel}, ${await snapSettled('routine-ran')}`
+  })
+
+  await step("see the routine's marker in the member chat", async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    await clickKey('crew-about-back')
+    await waitForComposerReady()
+    await poll('the routine marker', { keyPrefix: 'crew-routine-marker-' }, 15_000)
+    const shot = await snapSettled('routine-marker')
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    return shot
+  })
+
+  await step('see the routine on Today, Schedule and Activity, then switch it off', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    // Paused routines have no next slot, so Today comes before the switch.
+    await clickKey('crew-nav-Today')
+    await poll('a Coming up row', { keyPrefix: 'crew-today-slot-' }, 15_000)
+    const today = await snapSettled('today-coming-up')
+    // A routine turned off has no slot either, so the week comes before the switch too.
+    await clickKey('crew-nav-Schedule')
+    await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
+    const week = await snapSettled('schedule-week')
+    await clickKey('crew-nav-Activity')
+    // Schedule shows the same words, so the page has to be there first.
+    await poll('the Activity list', { key: 'crew-activity-list' }, 15_000)
+    await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
+    const feed = await snapSettled('activity-feed')
+    await clickKey('crew-member-ana')
+    await waitForComposerReady()
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    await clickElement(await poll('the switch', { keyPrefix: 'crew-routine-switch-' }, 10_000))
+    await poll('the paused line', { contains: '· Paused' }, 15_000)
+    return `${today}, ${week}, ${feed}, ${await snapSettled('routine-paused')}`
+  })
+
+  await step('return to the Job tab', async () => {
+    await clickKey('crew-about-tab-job')
+    await poll('the Job tab after routines', { key: 'crew-about-role' }, 10_000)
+    return ''
+  })
+
   await step('pause Ana and show the paused mark', async () => {
     // The Working switch lives on the About page's Job tab, which the tab walk
     // left open.
@@ -581,17 +679,29 @@ async function run() {
     return shot
   })
 
-  await step('resize to a 390×844 phone window and show the member list drawer', async () => {
-    await resizeWindow(390, 844)
-    // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
-    await poll('the phone member chat', { key: 'crew-member-back' }, 15_000)
-    await clickKey('crew-member-back')
-    await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
-    const today = await snapSettled('phone-today')
-    await clickKey('crew-phone-tab-Crew')
-    await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
-    return `${today}, ${await snapSettled('phone-member-list')}`
-  })
+  await step(
+    'resize to a 390×844 phone window, visit its pages and show the member list drawer',
+    async () => {
+      await resizeWindow(390, 844)
+      // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
+      await poll('the phone member chat', { key: 'crew-member-back' }, 15_000)
+      await clickKey('crew-member-back')
+      await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+      const today = await snapSettled('phone-today')
+      await clickKey('crew-phone-tab-Schedule')
+      await poll('the phone Schedule page', { key: 'crew-schedule-scroll' }, 10_000)
+      const week = await snapSettled('phone-schedule')
+      // Activity has no tab: it is a row of the list the Crew tab opens.
+      await clickKey('crew-phone-tab-Crew')
+      await clickKey('crew-nav-Activity')
+      await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+      await poll('the phone Activity page', { key: 'crew-activity-scroll' }, 10_000)
+      const feed = await snapSettled('phone-activity')
+      await clickKey('crew-phone-tab-Crew')
+      await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
+      return `${today}, ${week}, ${feed}, ${await snapSettled('phone-member-list')}`
+    }
+  )
 
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')

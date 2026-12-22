@@ -19,6 +19,7 @@ import {
   Bug01Icon,
   Calendar01Icon,
   CalendarClockIcon,
+  CalendarXIcon,
   Camera01Icon,
   CancelCircleIcon,
   CanvasIcon,
@@ -92,6 +93,7 @@ import {
   Home01Icon,
   HourglassIcon,
   Image02Icon,
+  InboxIcon,
   InformationCircleIcon,
   KeyboardIcon,
   KeyRoundIcon,
@@ -147,6 +149,7 @@ import {
   ScissorsIcon,
   Search01Icon,
   SearchList01Icon,
+  Sent02Icon,
   ServerIcon,
   Settings01Icon,
   ShieldAlertIcon,
@@ -240,6 +243,7 @@ export const Eye = hugeIcon('Eye', EyeIcon)
 export const Grid3X3 = hugeIcon('Grid3X3', Grid3X3Icon)
 export const MessageOff = hugeIcon('MessageOff', MessageBlockedIcon)
 export const MessageSquare = hugeIcon('MessageSquare', MessageSquareIcon)
+export const Inbox = hugeIcon('Inbox', InboxIcon)
 export const Info = hugeIcon('Info', InformationCircleIcon)
 export const Sliders = hugeIcon('Sliders', SlidersHorizontalIcon)
 export const Bookmark = hugeIcon('Bookmark', Bookmark02Icon)
@@ -370,6 +374,7 @@ export const Ruler = hugeIcon('Ruler', RulerIcon)
 export const Smartphone = hugeIcon('Smartphone', SmartPhone01Icon)
 export const Tablet = hugeIcon('Tablet', Tablet01Icon)
 export const Scissors = hugeIcon('Scissors', ScissorsIcon)
+export const Send = hugeIcon('Send', Sent02Icon)
 export const Server = hugeIcon('Server', ServerIcon)
 export const ShieldAlert = hugeIcon('ShieldAlert', ShieldAlertIcon)
 export const ShieldCheck = hugeIcon('ShieldCheck', ShieldCheckIcon)
@@ -444,6 +449,7 @@ export const ChatEdit = hugeIcon('ChatEdit', ChatEdit01Icon)
 export const SearchList = hugeIcon('SearchList', SearchList01Icon)
 export const Canvas = hugeIcon('Canvas', CanvasIcon)
 export const CalendarClock = hugeIcon('CalendarClock', CalendarClockIcon)
+export const CalendarX = hugeIcon('CalendarX', CalendarXIcon)
 export const Note = hugeIcon('Note', Note01Icon)
 
 // Crew settings glyphs.

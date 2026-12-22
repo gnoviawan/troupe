@@ -470,6 +470,13 @@ impl State {
             }
         }
         memory.stale = kept;
+        let mut routines = if kept {
+            std::mem::take(&mut self.crew_ui.routines)
+        } else {
+            crate::crew::routines::RoutinesUi::default()
+        };
+        routines.relink();
+        let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
@@ -484,6 +491,8 @@ impl State {
             about_tab,
             role,
             memory,
+            routines,
+            feeds,
             approvals,
             approval,
             ..Default::default()
@@ -997,13 +1006,11 @@ impl State {
                 }
             }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
-            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => {
-                if scope == crate::crew::approvals::SCOPE {
-                    self.crew_requests_watched(&state);
-                } else {
-                    self.crew_watched(state);
-                }
-            }
+            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
+                model::crew_routines::SCOPE => self.crew_routines_watched(&state),
+                crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
+                _ => self.crew_watched(state),
+            },
             Output::WatchState {
                 watch: WsWatchName::Projects,
                 state,
@@ -1095,10 +1102,10 @@ impl State {
                     self.fs_ended(&scope);
                 }
                 if watch == WsWatchName::Crew {
-                    if scope == crate::crew::approvals::SCOPE {
-                        self.crew_requests_refused(&error);
-                    } else {
-                        self.crew_watch_failed(&error);
+                    match scope.as_str() {
+                        model::crew_routines::SCOPE => self.crew_routines_refused(&error),
+                        crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
+                        _ => self.crew_watch_failed(&error),
                     }
                 }
             }

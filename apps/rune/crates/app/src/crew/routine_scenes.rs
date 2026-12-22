@@ -1,0 +1,319 @@
+//! Snapshot scenes for the routine views. Times hang off the clock, so a relative word such as
+//! "Tomorrow" stays the same whenever the runner draws them.
+
+use model::crew::CrewPage;
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsError;
+
+use super::about_state::AboutTab;
+use super::routine_draft::Draft;
+use super::routines::{Act, RunsOf, Then};
+use super::scenes::{about_scene, members_scene, simple_scene};
+use crate::State;
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+fn now() -> i64 {
+    crate::ids::now_ms() as i64
+}
+
+/// Local midnight today plus `ms`.
+pub(super) fn today(ms: i64) -> i64 {
+    crate::ids::day_start(crate::ids::now_ms()) as i64 + ms
+}
+
+pub(super) fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
+    json!({
+        "id": id, "memberId": member, "name": name, "revision": 1, "enabled": true, "proposed": false,
+        "message": "Sort the new emails. Put anything from a customer under Customers, and tell me what needs an answer.",
+        "when": {"kind": "cron", "expr": cron, "timezone": crate::chat_strips::user_timezone()},
+        "whenLabel": format!("cron \"{cron}\""),
+        "missed": "run_once", "armed": true, "approvedRevision": 1,
+        "upcoming": [next],
+        "consecutiveErrors": 0, "unseenFailures": 0, "createdAt": 1, "updatedAt": 1,
+    })
+}
+
+pub(super) fn run(id: &str, routine: (&str, &str), member: &str, status: &str, at: i64, summary: Value) -> Value {
+    let mut out = json!({
+        "runId": id, "routineId": routine.0, "routineName": routine.1, "memberId": member, "trigger": "scheduled",
+        "scheduledFor": at, "startedAt": at, "status": status, "chatId": format!("crew-{member}"),
+    });
+    // The host leaves out what a run does not have.
+    if status != "running" {
+        out["finishedAt"] = json!(at + 5 * MINUTE);
+    }
+    if !summary.is_null() {
+        out["summary"] = summary;
+    }
+    out
+}
+
+fn rows() -> Vec<Value> {
+    let mut sweep = routine("sweep", "mia", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
+    sweep["lastRun"] = json!({"runId": "r1", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
+    let mut emails = routine("emails", "mia", "When a customer emails", "0 8 * * *", 0);
+    emails["when"] = json!({"kind": "app_items"});
+    emails["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
+    emails["upcoming"] = json!([]);
+    let mut chase = routine("chase", "mia", "Chase unpaid invoices", "0 9 1,15 * *", 0);
+    chase["enabled"] = json!(false);
+    chase["armed"] = json!(false);
+    chase["upcoming"] = json!([]);
+    vec![sweep, emails, chase]
+}
+
+pub(super) fn show(s: &mut State, routines: Vec<Value>) {
+    s.crew_routines_watched(&json!({ "routines": routines }));
+}
+
+fn member_runs() -> Vec<Value> {
+    let mut failed = run("r3", ("emails", "When a customer emails"), "mia", "failed", today(-10 * HOUR), Value::Null);
+    failed["stopReason"] = json!("app_unavailable: WhatsApp");
+    vec![
+        run("r1", ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("42 emails, 1 needs you")),
+        run("r2", ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!("replied to Bu Sari about beans stock")),
+        failed,
+    ]
+}
+
+fn tab(s: &mut State) {
+    about_scene(s);
+    s.select_about_tab(AboutTab::Routines);
+}
+
+/// `--scene crew-routines`: three routines and what ran lately.
+pub fn routines_scene(s: &mut State) {
+    tab(s);
+    show(s, rows());
+    s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": member_runs() }));
+}
+
+pub fn routines_empty_scene(s: &mut State) {
+    tab(s);
+    show(s, vec![]);
+}
+
+/// A routine Mia set up, waiting to be checked.
+pub fn routines_proposal_scene(s: &mut State) {
+    tab(s);
+    show(s, proposed());
+}
+
+fn proposed() -> Vec<Value> {
+    let mut all = rows();
+    let mut friday = routine("friday", "mia", "Weekly sales summary", "0 17 * * 5", 0);
+    friday["upcoming"] = json!([next_friday()]);
+    friday["message"] = json!("Total sales Monday to Friday, the best 3 beans, and the unpaid invoices.");
+    propose(&mut friday);
+    all.push(friday);
+    all
+}
+
+/// The next Friday at 17:00 that is not today.
+fn next_friday() -> i64 {
+    let day = (1..8).find(|day| super::local_time::weekday_date(today(day * DAY + 12 * HOUR)).starts_with("Fri"));
+    today(day.unwrap_or(1) * DAY + 17 * HOUR)
+}
+
+pub(super) fn propose(routine: &mut Value) {
+    routine["proposed"] = json!(true);
+    routine["armed"] = json!(false);
+    routine["proposedBy"] = json!("Mia");
+    routine.as_object_mut().expect("a routine").remove("approvedRevision");
+}
+
+/// A one-time routine whose moment, yesterday at 09:00, has passed: the host turned it off.
+fn once(id: &str, name: &str) -> Value {
+    let mut out = routine(id, "mia", name, "0 9 * * *", 0);
+    out["when"] = json!({"kind": "at", "at": today(-DAY + 9 * HOUR)});
+    out["message"] = json!("Tell every regular that the shop closes early on Friday.");
+    out["enabled"] = json!(false);
+    out["armed"] = json!(false);
+    out["upcoming"] = json!([]);
+    out
+}
+
+/// A one-time routine that came due while Mia was busy, with its panel open.
+pub fn once_failed_scene(s: &mut State) {
+    tab(s);
+    let mut notice = once("notice", "Early closing notice");
+    let at = today(-DAY + 9 * HOUR);
+    notice["lastRun"] = json!({"runId": "n1", "status": "failed", "finishedAt": at + 10 * MINUTE});
+    notice["unseenFailures"] = json!(1);
+    let mut all = rows();
+    all.push(notice);
+    show(s, all);
+    let mut failed = run("n1", ("notice", "Early closing notice"), "mia", "failed", at, Value::Null);
+    failed["stopReason"] = json!("member_busy");
+    failed.as_object_mut().expect("a run").remove("chatId");
+    let runs = json!({ "runs": [failed] });
+    s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &runs);
+    s.crew_ui.routines.fill(RunsOf::Routine("notice".into()), &runs);
+    s.crew_ui.routines.panel = Some("notice".into());
+}
+
+/// The same routine opened with Edit: Save leaves it off, and the dialog says so.
+pub fn dialog_off_scene(s: &mut State) {
+    once_failed_scene(s);
+    s.crew_ui.routines.panel = None;
+    s.edit_routine("notice");
+}
+
+/// A proposal approved after its only moment: the host refused, and the dialog asks for a new
+/// time.
+pub fn dialog_late_scene(s: &mut State) {
+    tab(s);
+    let mut late = once("late", "Early closing notice");
+    propose(&mut late);
+    show(s, vec![late]);
+    s.edit_routine("late");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.saving = Some(Then::Close);
+    }
+    let refused = WsError {
+        code: "VALIDATION_ERROR".into(),
+        message: "the time of this routine has passed; pick a new time".into(),
+        details: None,
+    };
+    s.crew_routine_reply(Act::Approve(Then::Close), 0, Err(refused));
+}
+
+/// A routine Mia suggests on her own, on a schedule the picker has no mode for.
+pub fn dialog_custom_scene(s: &mut State) {
+    tab(s);
+    let name = "Check the shop inbox for wholesale orders and flag the urgent ones";
+    let mut hourly = routine("hourly", "mia", name, "0 8-17 * * 1-5", 0);
+    hourly["upcoming"] = json!([today(DAY + 8 * HOUR), today(DAY + 9 * HOUR), today(DAY + 10 * HOUR)]);
+    propose(&mut hourly);
+    show(s, vec![hourly]);
+    s.edit_routine("hourly");
+}
+
+/// An edit whose routine changed on another device meanwhile.
+pub fn dialog_changed_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.message = rune::TextEdit::new("Sort the new emails. Leave the newsletters unread.");
+    }
+    let mut all = rows();
+    all[0]["revision"] = json!(2);
+    all[0]["name"] = json!("Inbox sweep");
+    all[0]["message"] = json!("Sort the new emails and archive the newsletters.");
+    show(s, all);
+}
+
+/// A paused member's routines, with the runs the host would not list.
+pub fn routines_paused_scene(s: &mut State) {
+    tab(s);
+    show(s, rows());
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.paused = true;
+    }
+    s.crew_ui.routines.fail(RunsOf::Member("mia".into()));
+}
+
+pub fn routines_unsupported_scene(s: &mut State) {
+    tab(s);
+    s.crew_routine_reply(
+        Act::List,
+        0,
+        Err(WsError {
+            code: "not_implemented".into(),
+            message: "`crew_routines` is not implemented by this server".into(),
+            details: None,
+        }),
+    );
+}
+
+/// "Set it up yourself", with the When row unfolded.
+pub fn dialog_new_scene(s: &mut State) {
+    routines_empty_scene(s);
+    s.new_routine("mia");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.when_open = true;
+    }
+}
+
+pub fn dialog_proposal_scene(s: &mut State) {
+    routines_proposal_scene(s);
+    let ui = &mut s.crew_ui.routines;
+    ui.dialog = ui.list.get("friday").map(|routine| {
+        Draft::of(routine, Some("Every Friday at 17:00, send me the week's sales".into()), now())
+    });
+}
+
+/// The side panel with a run of every kind.
+pub fn panel_scene(s: &mut State) {
+    routines_scene(s);
+    let sweep = ("sweep", "Morning inbox sweep");
+    let running = run("p0", sweep, "mia", "running", today(0), Value::Null);
+    let mut late = run("p2", sweep, "mia", "succeeded", today(-2 * DAY), json!("38 emails"));
+    late["startedAt"] = json!(today(-2 * DAY + 7 * HOUR + 12 * MINUTE));
+    late["finishedAt"] = json!(today(-2 * DAY + 7 * HOUR + 15 * MINUTE));
+    let mut failed = run("p3", sweep, "mia", "failed", today(-3 * DAY), Value::Null);
+    failed["stopReason"] = json!("app_unavailable: Gmail");
+    let done = run("p1", sweep, "mia", "succeeded", today(-DAY), json!("42 emails, 1 needs you"));
+    s.crew_ui.routines.panel = Some("sweep".into());
+    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed] }));
+}
+
+/// The Job tab, which on a phone ends in the routines and their switches.
+pub fn about_phone_scene(s: &mut State) {
+    about_scene(s);
+    show(s, rows());
+}
+
+/// "Done today" with every run shown: longer than the window.
+pub fn today_all_scene(s: &mut State) {
+    today_columns_scene(s);
+    let done: Vec<Value> = (0..30)
+        .map(|n| run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("Mia sorted 42 emails")))
+        .collect();
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
+    s.crew_ui.routines.done_all = true;
+}
+
+/// A few routines on the host, for a scene of another page.
+pub(super) fn some_routines(s: &mut State) {
+    show(s, rows());
+}
+
+pub fn today_columns_scene(s: &mut State) {
+    members_scene(s);
+    // A paused member has nothing coming up.
+    s.crew.members.iter_mut().for_each(|m| m.paused = false);
+    s.crew.open_page(CrewPage::Today);
+    let mut all = rows();
+    all.push(routine("promo", "leo", "Weekend promo post", "0 10 * * *", today(DAY + 10 * HOUR)));
+    all.push(routine("sales", "mia", "December sales so far", "0 12 * * *", today(DAY + 12 * HOUR)));
+    show(s, all);
+    let done: Vec<Value> = (0..6)
+        .map(|n| {
+            let (member, words) = if n % 2 == 0 { ("mia", "Mia sorted 42 emails") } else { ("leo", "Leo matched 18 payments to invoices") };
+            run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), member, "succeeded", today(0), json!(words))
+        })
+        .collect();
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
+}
+
+/// The chat with a routine's run in it.
+pub fn marker_simple_scene(s: &mut State) {
+    simple_scene(s);
+    let message = json!({
+        "id": "routine", "role": "user", "streaming": false, "timestamp": 0.0,
+        "blocks": [{"type": "text", "text": "Routine · Morning inbox sweep\nSort the new emails and tell me what needs an answer."}],
+    });
+    let message = serde_json::from_value(message).expect("scene message");
+    if let Some(messages) = s.session.chat.acp.messages.get_mut("crew-mia") {
+        messages.insert(0, message);
+    }
+}
+
+pub fn marker_detailed_scene(s: &mut State) {
+    marker_simple_scene(s);
+    s.crew.detailed = true;
+}

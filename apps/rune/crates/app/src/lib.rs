@@ -189,6 +189,10 @@ mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
 #[cfg(test)]
+mod crew_routines_tests;
+#[cfg(test)]
+mod crew_schedule_tests;
+#[cfg(test)]
 mod crew_shell_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
@@ -1324,6 +1328,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_routines_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     let waits = [
@@ -1454,6 +1459,30 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),
             ("crew-faces-done", crew::faces_done_scene),
+            ("crew-routines", crew::routines_scene),
+            ("crew-routines-empty", crew::routines_empty_scene),
+            ("crew-routines-proposal", crew::routines_proposal_scene),
+            ("crew-routines-unsupported", crew::routines_unsupported_scene),
+            ("crew-routines-paused", crew::routines_paused_scene),
+            ("crew-routine-new", crew::dialog_new_scene),
+            ("crew-routine-proposal", crew::dialog_proposal_scene),
+            ("crew-routine-late", crew::dialog_late_scene),
+            ("crew-routine-custom", crew::dialog_custom_scene),
+            ("crew-routine-changed", crew::dialog_changed_scene),
+            ("crew-routine-off", crew::dialog_off_scene),
+            ("crew-routine-panel", crew::panel_scene),
+            ("crew-routine-once-failed", crew::once_failed_scene),
+            ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-routines", crew::today_columns_scene),
+            ("crew-today-routines-all", crew::today_all_scene),
+            ("crew-routine-marker-simple", crew::marker_simple_scene),
+            ("crew-routine-marker-detailed", crew::marker_detailed_scene),
+            ("crew-schedule", crew::schedule_scene),
+            ("crew-schedule-all", crew::schedule_all_scene),
+            ("crew-schedule-empty", crew::schedule_empty_scene),
+            ("crew-activity", crew::activity_scene),
+            ("crew-activity-needs-you", crew::activity_needs_you_scene),
+            ("crew-activity-failed", crew::activity_failed_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-edit", crew::approval_edit_scene),

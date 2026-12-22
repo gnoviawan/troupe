@@ -224,7 +224,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
             if !s.layout.record.rail_expanded {
                 hide_traffic_lights(cx);
             }
-            root.children(crate::crew::desktop_frame(s, t, caption.lights, layer))
+            root.children(crate::crew::desktop_frame(s, t, window.0, caption.lights, layer))
         }
     } else if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };

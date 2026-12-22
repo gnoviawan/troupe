@@ -114,6 +114,8 @@ pub struct Rule {
     pub label: String,
     #[serde(default, rename = "match")]
     pub matcher: RuleMatch,
+    #[serde(default)]
+    pub created_at: Option<u64>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -149,6 +151,15 @@ impl Rule {
             && m.tool_name.as_ref().is_none_or(|v| r.tool_name.as_ref() == Some(v))
             && m.mcp_server.as_ref().is_none_or(|v| r.mcp_server.as_ref() == Some(v))
             && m.kind.as_ref().is_none_or(|v| r.kind.as_ref() == Some(v))
+    }
+
+    /// Whether this rule can be what let `r` through: it matches, it was there first, and it is
+    /// for the kind "other" when the request is, as the host asks of a rule.
+    #[must_use]
+    pub fn let_through(&self, r: &ApprovalRequest) -> bool {
+        self.matches(r)
+            && self.created_at.is_some_and(|at| at < r.created_at)
+            && (r.kind.as_deref() != Some("other") || self.matcher.kind.as_deref() == Some("other"))
     }
 }
 
@@ -241,6 +252,15 @@ impl ApprovalRequest {
     pub fn sends(&self) -> bool {
         let tool = self.tool_name.as_deref().unwrap_or_default();
         contains_word(tool, &SEND_WORDS) || contains_word(&self.title, &SEND_WORDS)
+    }
+
+    /// It was answered with one of its allow options.
+    #[must_use]
+    pub fn allowed(&self) -> bool {
+        let picked = self.answer.as_ref().and_then(|a| a.option_id.as_deref());
+        self.options
+            .iter()
+            .any(|o| Some(o.option_id.as_str()) == picked && matches!(o.kind.as_str(), "allow_once" | "allow_always"))
     }
 
     fn drafted(&self) -> Option<&str> {
@@ -486,10 +506,6 @@ impl Approvals {
     pub fn result_line(&self, r: &ApprovalRequest) -> String {
         let sends = r.sends();
         let answer = r.answer.as_ref();
-        let picked_kind = answer
-            .and_then(|a| a.option_id.as_deref())
-            .and_then(|id| r.options.iter().find(|o| o.option_id == id))
-            .map(|o| o.kind.as_str());
         let base = match r.state {
             RequestState::AutoAllowed => match self.saved_rules.iter().find(|rule| rule.matches(r)) {
                 Some(rule) => format!("Allowed by rule {}", rule.label),
@@ -502,9 +518,7 @@ impl Approvals {
                 _ => "Edited",
             }
             .to_owned(),
-            _ if matches!(picked_kind, Some("allow_once" | "allow_always")) => {
-                (if sends { "Sent" } else { "Allowed" }).to_owned()
-            }
+            _ if r.allowed() => (if sends { "Sent" } else { "Allowed" }).to_owned(),
             _ => (if sends { "Didn't send" } else { "Didn't allow" }).to_owned(),
         };
         match answer.and_then(|a| a.device_name.as_deref()).filter(|n| !n.is_empty()) {

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 const SHAPE: &str = r#"[{"fieldBytes":2,"value":"[text: 18 bytes]"},{"fieldBytes":7,"value":"[text: 16 bytes]"},{"fieldBytes":4,"value":"[text: 540 bytes]"}]"#;
 const DRAFT: &str = "Halo Pak Budi,\n\nMaaf atas keterlambatannya. Pesanan sudah kami kirim ulang hari ini, dan ongkir untuk order berikutnya gratis.\n\nSalam,\nDina";
 
-fn request(id: &str, member: &str, session: &str, ago_min: u64, title: &str, tool: &str, server: &str, draft: Option<&str>, always: Option<&str>) -> Value {
+pub(super) fn request(id: &str, member: &str, session: &str, ago_min: u64, title: &str, tool: &str, server: &str, draft: Option<&str>, always: Option<&str>) -> Value {
     let now = crate::ids::now_ms() as u64;
     json!({
         "requestId": id, "agentId": "assistant", "sessionId": session, "memberId": member,
