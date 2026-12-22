@@ -73,6 +73,7 @@ vi.mock('@/components/ui/context-menu', () => import('@/lib/test-utils/context-m
 // Setup mock data
 beforeEach(() => {
   useProjectStore.setState(useProjectStore.getInitialState(), true)
+  useRailFilterStore.setState(useRailFilterStore.getInitialState(), true)
   useLocalSectionFolds.setState({ folded: {} })
   mockGetAvailableShells.mockReset()
   mockGetAvailableShells.mockResolvedValue({
