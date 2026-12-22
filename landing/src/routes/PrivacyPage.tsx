@@ -25,9 +25,11 @@ export function PrivacyPage() {
           once, it also sends usage stats tied to a random install ID. Both are
           on by default. Error reports are sent only if you turn them on. The
           ping and usage stats never contain your code, prompts or file paths.
-          This website (usetroupe.dev) counts page views and download clicks
-          without cookies, loads Google Tag Manager, may load Cloudflare Web
-          Analytics, and stores testimonial submissions. Details below.
+          This website (usetroupe.dev) counts page views and download clicks.
+          Our own counter uses no cookies. The website also loads Google Tag
+          Manager, which runs Google Analytics and sets cookies. It may load
+          Cloudflare Web Analytics, and it stores testimonial submissions.
+          Details below.
         </p>
         <p lang="id">
           <em>Ringkasan:</em> sejak pertama kali dijalankan, aplikasi Troupe
@@ -36,9 +38,11 @@ export function PrivacyPage() {
           instalasi acak. Keduanya nyala secara default. Laporan error hanya
           dikirim jika Anda menyalakannya. Ping dan statistik pemakaian tidak
           pernah berisi kode, prompt, atau path file Anda. Situs ini menghitung
-          kunjungan halaman dan klik unduhan tanpa cookie, memakai Google Tag
-          Manager, mungkin memuat Cloudflare Web Analytics, dan menyimpan
-          testimoni yang dikirim lewat formulir. Lihat{' '}
+          kunjungan halaman dan klik unduhan. Penghitung kami sendiri tidak
+          memakai cookie. Situs ini juga memuat Google Tag Manager, yang
+          menjalankan Google Analytics dan memasang cookie. Situs ini mungkin
+          memuat Cloudflare Web Analytics, dan menyimpan testimoni yang dikirim
+          lewat formulir. Lihat{' '}
           <a href="#apa-yang-kami-kumpulkan" className={inlineLinkClass}>
             Apa yang kami kumpulkan
           </a>
@@ -335,11 +339,13 @@ export function PrivacyPage() {
           </li>
           <li>
             <strong>Google Tag Manager</strong> (container{' '}
-            <code>GTM-M7G7GR3C</code>) is loaded on every page. What it
-            collects depends on the tags configured inside that container,
-            which is not visible in this repository. Google Analytics domains
-            are allowed by the site&apos;s Content Security Policy, but we
-            have not verified which tags actually run.
+            <code>GTM-M7G7GR3C</code>) is loaded on every page. When we last
+            checked, on 22 December 2026, it ran Google Analytics 4, which
+            sends page views to Google and sets the cookies <code>_ga</code>{' '}
+            and <code>_ga_*</code> for 400 days. It does this also when your
+            browser has Global Privacy Control or Do Not Track turned on. The
+            tags are configured inside that container, which is not visible in
+            this repository.
           </li>
           <li>
             <strong>Cloudflare Web Analytics</strong>: the Content Security
