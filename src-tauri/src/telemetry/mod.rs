@@ -468,7 +468,7 @@ impl Telemetry {
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
         self.allows(Tier::Errors)
-            && exception::ExceptionReport::frontend(error)
+            && exception::ExceptionReport::frontend(error, exception::source_maps_uploaded())
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 

@@ -124,7 +124,7 @@ fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
             colno: Some(4.0),
         },
     ];
-    let report = ExceptionReport::frontend(&FrontendError {
+    let report = without_source_maps(&FrontendError {
         source: Some("window.onerror"),
         error_type: Some("TypeError"),
         message:
@@ -169,7 +169,7 @@ fn a_frontend_error_keeps_asset_paths_and_drops_hosts() {
 
 #[test]
 fn an_error_boundary_report_is_handled_and_may_have_no_frames() {
-    let report = ExceptionReport::frontend(&FrontendError {
+    let report = without_source_maps(&FrontendError {
         source: Some("ErrorBoundary:Terminal Pane"),
         error_type: None,
         message: "render failed",
@@ -207,8 +207,12 @@ fn messages_that_quote_user_input_lose_the_quote() {
     );
 }
 
+fn without_source_maps(error: &FrontendError<'_>) -> Option<ExceptionReport> {
+    ExceptionReport::frontend(error, false)
+}
+
 fn uncaught(message: &str) -> ExceptionReport {
-    ExceptionReport::frontend(&FrontendError {
+    without_source_maps(&FrontendError {
         source: Some("window.onerror"),
         error_type: None,
         message,
@@ -224,7 +228,7 @@ fn panic_value(message: &str) -> serde_json::Value {
 #[test]
 fn an_ordinary_error_log_line_is_no_exception() {
     for source in [None, Some("renderer"), Some("file-explorer"), Some("acp-store")] {
-        let report = ExceptionReport::frontend(&FrontendError {
+        let report = without_source_maps(&FrontendError {
             source,
             error_type: None,
             message: "paste move failed for plan.docx",
@@ -288,7 +292,7 @@ fn a_report_of_wide_frames_sheds_outer_frames_to_fit_the_worker_cap() {
             colno: Some(1.0),
         })
         .collect();
-    let report = ExceptionReport::frontend(&FrontendError {
+    let report = without_source_maps(&FrontendError {
         source: Some("window.onerror"),
         error_type: Some(wide.as_str()),
         message: &"\u{1F600}".repeat(512),
@@ -359,7 +363,7 @@ fn quoted_text_in_a_frame_function_is_masked() {
         lineno: Some(22.0),
         colno: Some(5.0),
     }];
-    let report = ExceptionReport::frontend(&FrontendError {
+    let report = without_source_maps(&FrontendError {
         source: Some("window.onerror"),
         error_type: None,
         message: "x",
@@ -373,11 +377,11 @@ fn quoted_text_in_a_frame_function_is_masked() {
     );
 }
 
-/// What a stripped release build prints for `{:#}`, as captured from one.
+/// The `{:#}` form of a backtrace from a stripped release build.
 const ADDRESSED_BACKTRACE: &str = "   0:     0x5939a3fdf80b - <std[5167731717db2e51]::backtrace::Backtrace>::create
    1:     0x5939a3fdb25d - __rustc[4b1ee1ef74718a7b]::rust_begin_unwind
    2:     0x5939a400297c - core[8c5ac2f034688f9a]::panicking::panic_bounds_check
-   3:     0x5939a3fc13b5 - <termul_manager_lib[6ab68c262d61f9cf]::acp::Store>::open::<[u8; 4]>
+   3:     0x5939a3fc13b5 - <termul_manager_lib[6ab68c262d61f9cf]::acp::Store>::open::<[u8; 4usize]>
    4:     0x5939a3fc0f06 - tokio::runtime::task::harness::poll::h0123456789abcdef
    5:     0x7ac47b69c874 - start_thread
                                at ./nptl/pthread_create.c:447:8
@@ -479,7 +483,7 @@ fn a_report_with_no_address_in_our_program_names_no_debug_image() {
     assert_eq!(plain.debug_images(), None);
 }
 
-fn web_frames(filenames: &[&str]) -> serde_json::Value {
+fn web_frames(filenames: &[&str], source_maps_uploaded: bool) -> serde_json::Value {
     let frames: Vec<FrontendFrame> = filenames
         .iter()
         .map(|filename| FrontendFrame {
@@ -489,13 +493,13 @@ fn web_frames(filenames: &[&str]) -> serde_json::Value {
             colno: Some(2048.0),
         })
         .collect();
-    let report = ExceptionReport::frontend(&FrontendError {
+    let error = FrontendError {
         source: Some("window.onerror"),
         error_type: None,
         message: "x",
         frames: &frames,
-    })
-    .unwrap();
+    };
+    let report = ExceptionReport::frontend(&error, source_maps_uploaded).unwrap();
     assert_eq!(report.debug_images(), None);
     report.exception_list()[0]["stacktrace"]["frames"].clone()
 }
@@ -504,10 +508,9 @@ fn web_frames(filenames: &[&str]) -> serde_json::Value {
 fn a_script_of_ours_is_keyed_by_the_asset_path_its_source_map_is_uploaded_under() {
     // The run after `assets/` looks like a token, so the filename is masked.
     let masked = "assets/highlighted-body-KQOG7T2V-k9TE3lth.js";
-    let frames = web_frames(&[
-        &format!("tauri://localhost/{masked}?v=1"),
-        "http://192.168.1.4:3000/assets/index-Ab_12.js",
-    ]);
+    let tauri_url = format!("tauri://localhost/{masked}?v=1");
+    let lan_url = "http://192.168.1.4:3000/assets/index-Ab_12.js";
+    let frames = web_frames(&[&tauri_url, lan_url], true);
 
     assert_eq!(
         frames,
@@ -539,9 +542,43 @@ fn a_script_of_ours_is_keyed_by_the_asset_path_its_source_map_is_uploaded_under(
 }
 
 #[test]
+fn a_build_that_uploads_no_source_maps_keeps_the_readable_frame() {
+    assert_eq!(
+        web_frames(&["tauri://localhost/assets/index-Ab_12.js"], false),
+        json!([{
+            "platform": "custom",
+            "lang": "javascript",
+            "function": "t",
+            "filename": "assets/index-Ab_12.js",
+            "lineno": 1,
+            "colno": 2048,
+            "resolved": true,
+            "in_app": true,
+        }])
+    );
+}
+
+#[test]
+fn a_name_loses_the_parts_that_only_an_addressed_backtrace_prints() {
+    let cases = [
+        ("cg[1f2e]::run::<3usize>", "cg::run::<3>"),
+        ("<cg[1f2e]::A as cg[1f2e]::Tr<7u8>>::go", "<cg::A as cg::Tr<7>>::go"),
+        ("cg::f::<-5i32, [i8; 2usize]>", "cg::f::<-5, [i8; 2]>"),
+        ("cg::read_u8::<u8, usize>::{closure#0}", "cg::read_u8::<u8, usize>::{closure#0}"),
+        ("cg::run::h0123456789abcdef", "cg::run"),
+    ];
+    for (printed, short) in cases {
+        let backtrace = format!("   0:     0x1010 - {printed}\n");
+        let report = ExceptionReport::panic("boom", "src/app.rs:1:1", &backtrace, None);
+        let list = report.exception_list();
+        assert_eq!(list[0]["stacktrace"]["frames"][0]["function"], short);
+    }
+}
+
+#[test]
 fn a_path_that_is_not_a_built_script_gets_no_chunk_id() {
     let long = format!("https://app/assets/{}.js", "a".repeat(201));
-    let frames = web_frames(&[
+    let urls = [
         "https://app/assets/sub/index.js",
         "https://app/assets/my%20notes.js",
         "https://app/assets/index.css",
@@ -549,8 +586,9 @@ fn a_path_that_is_not_a_built_script_gets_no_chunk_id() {
         "https://app/src/main.tsx",
         "chrome-extension://abcdefghijkl/assets/index.js",
         "assets/index.js",
-        &long,
-    ]);
+        long.as_str(),
+    ];
+    let frames = web_frames(&urls, true);
 
     for frame in frames.as_array().unwrap() {
         assert_eq!(frame["platform"], "custom", "{frame}");

@@ -119,14 +119,14 @@ impl ExceptionReport {
 
     /// `None` for an ordinary error log line: only uncaught errors and error
     /// boundary reports are exceptions.
-    pub fn frontend(error: &FrontendError<'_>) -> Option<Self> {
+    pub fn frontend(error: &FrontendError<'_>, source_maps_uploaded: bool) -> Option<Self> {
         let source = FrontendSource::of(error.source?)?;
         let roots = Roots::current();
         let frames = error
             .frames
             .iter()
             .take(MAX_FRAMES)
-            .map(|frame| web_frame(frame, &roots))
+            .map(|frame| web_frame(frame, source_maps_uploaded, &roots))
             .collect();
         let report = Self {
             error_type: scrub::message(error.error_type.unwrap_or("Error"), &roots),
@@ -355,7 +355,7 @@ fn parse_backtrace(backtrace: &str) -> Vec<RawFrame> {
                 }
                 frames.push(RawFrame {
                     address,
-                    function: without_crate_hashes(function),
+                    function: short_name(function),
                     file: None,
                     line: None,
                     col: None,
@@ -374,9 +374,31 @@ fn split_address(function: &str) -> (Option<u64>, &str) {
         .map_or((None, function), |(address, name)| (Some(address), name))
 }
 
-/// Drops the build-specific hashes that `{:#}` backtraces keep in a name
-/// (`app[1f2e]::run`, or `app::run::h0123456789abcdef` in the older mangling),
-/// so that a crash groups the same across builds.
+/// Gives a name from a `{:#}` backtrace the form it has in a `{}` one, so that
+/// a crash groups the same across builds: no build-specific hash
+/// (`app[1f2e]::run`, or `app::run::h0123456789abcdef` in the older mangling)
+/// and no integer types (`run::<3usize>`).
+fn short_name(name: &str) -> String {
+    without_integer_types(&without_crate_hashes(name))
+}
+
+fn without_integer_types(name: &str) -> String {
+    const INTEGERS: &[&str] = &[
+        "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
+    ];
+    name.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_')
+        .flat_map(|piece| {
+            let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            let value = INTEGERS
+                .iter()
+                .find_map(|integer| word.strip_suffix(*integer))
+                .filter(|value| value.starts_with(|c: char| c.is_ascii_digit()))
+                .unwrap_or(word);
+            [value, &piece[word.len()..]]
+        })
+        .collect()
+}
+
 fn without_crate_hashes(name: &str) -> String {
     let is_hex = |text: &str| {
         !text.is_empty() && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -556,14 +578,14 @@ impl FrontendSource {
     }
 }
 
-fn web_frame(frame: &FrontendFrame, roots: &Roots) -> Frame {
+fn web_frame(frame: &FrontendFrame, source_maps_uploaded: bool, roots: &Roots) -> Frame {
     let lineno = frame.lineno.and_then(position);
     let colno = frame.colno.and_then(position);
     let (filename, chunk_id, in_app) = match frame.filename.as_deref() {
         Some(url) => {
             let (file, in_app) = web_file(url);
-            let positioned = lineno.is_some() && colno.is_some();
-            let chunk_id = chunk_id(&file).filter(|_| in_app && positioned);
+            let mapped = source_maps_uploaded && in_app && lineno.is_some() && colno.is_some();
+            let chunk_id = chunk_id(&file).filter(|_| mapped);
             (Some(scrub::message(&file, roots)), chunk_id, in_app)
         }
         None => (None, None, false),
@@ -609,6 +631,13 @@ fn web_file(url: &str) -> (String, bool) {
     let path = rest.split_once('/').map_or("", |(_, path)| path);
     let path = path.split(['?', '#']).next().unwrap_or_default();
     (path.to_string(), true)
+}
+
+/// Set at compile time by the workflows that upload source maps. PostHog shows
+/// a `web:javascript` frame without its map as a bare function name, so every
+/// other build keeps the readable `custom` frame.
+pub fn source_maps_uploaded() -> bool {
+    option_env!("TROUPE_SYMBOLS_UPLOAD") == Some("1")
 }
 
 pub fn record_frontend(error: &FrontendError<'_>) {
