@@ -10,12 +10,14 @@ use super::approvals::{permission_prompt, question_card};
 use super::elicitation::{Form, Hooks, prompt};
 use super::{Lenses, Reader, comu_consent, consent, suggestion};
 
+type Draw = Box<dyn Fn(&S, &'static Tokens) -> El>;
+
 struct S {
     acp: acp::State,
     reader: Reader,
     form: Form,
     width: f32,
-    draw: Box<dyn Fn(&S, &'static Tokens) -> El>,
+    draw: Draw,
 }
 
 fn lenses() -> Lenses<S> {
