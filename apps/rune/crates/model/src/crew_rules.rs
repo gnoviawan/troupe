@@ -7,14 +7,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// Whether the host answered a command this page needs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Support {
-    #[default]
-    Unknown,
-    Yes,
-    No,
-}
+pub use crate::crew_requests::{Support, unknown_command};
 
 /// One thing a member may do without asking (`ApprovalRule` in the host contract).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -46,6 +39,12 @@ pub struct AlwaysAsks {
 #[must_use]
 pub fn rules(value: &Value) -> Option<Vec<Rule>> {
     Some(entries(value.get("rules")?.as_array()?))
+}
+
+/// The `{rule}` a `crew_rule_from_request` reply carries.
+#[must_use]
+pub fn rule(value: &Value) -> Option<Rule> {
+    Rule::deserialize(value.get("rule")?).ok()
 }
 
 /// The `crew_always_asks` reply.
@@ -85,15 +84,6 @@ pub fn always_icon(id: &str) -> &'static str {
         "unassigned_app" => "Plug",
         _ => "Lock",
     }
-}
-
-/// `not_implemented` is the host's answer to a request type it does not know; some older
-/// builds spell it in the message instead.
-#[must_use]
-pub fn unknown_command(code: &str, message: &str) -> bool {
-    code == "not_implemented"
-        || code == "unknown_command"
-        || message.to_lowercase().contains("unknown command")
 }
 
 /// The devices a raw `devices.list` reply says may approve. A host leaves `canApprove` out

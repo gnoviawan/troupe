@@ -1,14 +1,18 @@
 //! Crew Settings → Approvals, state and host calls: the rules a member follows without asking,
 //! the fixed always-asks list, and which devices may approve (`device_set_can_approve`).
 //!
-//! Nothing here runs at boot. The page reads when it opens, and [`State::crew_approvals_tick`]
-//! reads again when a link, a restored place or the remote policy arrives while it is open.
-//! Rules stay live through the Crew view, devices through the `device.*` events.
+//! Nothing here runs at boot. The page reads when it opens, and
+//! [`State::crew_approval_settings_tick`] reads again when a link, a restored place or the
+//! remote policy arrives while it is open. The approval cards need the rules and the
+//! always-asks list too, so a link asks for each once, whoever comes first
+//! ([`State::crew_approvals_probe`]). Rules stay live through the Crew view, devices through
+//! the `device.*` events.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use client::link::Status;
 use model::crew::CrewPage;
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use model::crew_rules::{self, AlwaysAsks, Rule, Support, unknown_command};
 use model::device_trust::is_compat_device;
 use serde_json::{Value, json};
@@ -20,6 +24,7 @@ use crate::sync::{CLOSED, Pending};
 
 const RULE_FAILED: &str = "Could not change this. Try again.";
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
+const NOT_AN_APPROVER: &str = "This device can't approve, so it can't let another one.";
 pub(crate) const NEEDS_FULL_CONTROL: &str = "Give it full control in Remote access first.";
 
 /// A rule change on the wire, drawn at once and dropped when the host answers.
@@ -73,8 +78,6 @@ impl Ui {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsCall {
-    Rules,
-    AlwaysAsks,
     Rule(String),
     CanApprove(String, bool),
     /// Asks only whether the host knows `device_set_can_approve`.
@@ -83,39 +86,35 @@ pub(crate) enum SettingsCall {
 
 impl State {
     /// Crew Settings → Approvals is on screen.
-    pub(crate) fn crew_approvals_open(&self) -> bool {
+    pub(crate) fn crew_approval_settings_open(&self) -> bool {
         self.in_crew() && self.crew.crew_page == CrewPage::Settings
     }
 
-    /// The page opened: read it all again.
-    pub(crate) fn crew_approvals_opened(&mut self) {
+    /// The page opened, or Try again was pressed: read what this link has not answered yet.
+    pub(crate) fn crew_approval_settings_opened(&mut self) {
         let ui = &mut self.crew_ui.approval_settings;
         ui.asked = false;
         ui.devices_asked = false;
+        ui.rules_failed = false;
+        ui.always_failed = false;
         ui.rule_errors.clear();
         ui.approve_errors.clear();
-        self.crew_approvals_tick();
+        self.crew_approval_settings_tick();
     }
 
     /// Send the open page's reads once they can be answered. Cheap when there is nothing to do.
-    pub(crate) fn crew_approvals_tick(&mut self) {
-        if !self.crew_approvals_open() || self.session.status != Status::Live {
+    pub(crate) fn crew_approval_settings_tick(&mut self) {
+        if !self.crew_approval_settings_open() || self.session.status != Status::Live {
             return;
         }
         if !std::mem::replace(&mut self.crew_ui.approval_settings.asked, true) {
-            log::info!("[crew.settings] reading approval rules");
-            self.crew_settings_read("crew_rules", SettingsCall::Rules);
-            self.crew_settings_read("crew_always_asks", SettingsCall::AlwaysAsks);
+            self.crew_approvals_probe();
         }
         // The device list waits for the administrator's remote policy.
         if !self.crew_ui.approval_settings.devices_asked && self.device_trust_policy().allows_device_trust() {
             self.crew_ui.approval_settings.devices_asked = true;
             self.refresh_devices();
         }
-    }
-
-    fn crew_settings_read(&mut self, kind: &str, call: SettingsCall) {
-        self.raw_call(kind, json!({}), Pending::Crew(Call::Settings(call)));
     }
 
     fn crew_settings_command(&mut self, kind: &str, payload: Value, call: SettingsCall) {
@@ -171,13 +170,60 @@ impl State {
         self.crew_settings_command("device_set_can_approve", payload, SettingsCall::CanApprove(id.to_owned(), can));
     }
 
-    /// The Crew view carries the rules on a host that has them.
-    pub(crate) fn crew_rules_watched(&mut self, view: &Value) {
-        if let Some(rules) = crew_rules::rules(view) {
-            let ui = &mut self.crew_ui.approval_settings;
+    /// Rules from the host, for this page and the approval cards alike: the whole list (the
+    /// Crew view, `crew_rules`, a rule command's reply) or the one a card just made.
+    pub(crate) fn crew_rules_learned(&mut self, value: &Value) {
+        let ui = &mut self.crew_ui.approval_settings;
+        if let Some(rules) = crew_rules::rules(value) {
             ui.rules = rules;
             ui.rules_support = Support::Yes;
             ui.rules_failed = false;
+        } else if let Some(rule) = crew_rules::rule(value) {
+            // Before the list is read, one rule would pass for all of them.
+            if ui.rules_support == Support::Yes {
+                match ui.rules.iter_mut().find(|r| r.id == rule.id) {
+                    Some(known) => *known = rule,
+                    None => ui.rules.push(rule),
+                }
+            }
+        } else {
+            return;
+        }
+        self.crew_ui.approvals.note_rules(value);
+    }
+
+    /// The link's `crew_rules` answer. A closed link says nothing: the next one asks again.
+    pub(crate) fn crew_rules_read(&mut self, result: &Result<Option<Value>, WsError>) {
+        if let Ok(Some(value)) = result {
+            self.crew_rules_learned(value);
+        }
+        let ui = &mut self.crew_ui.approval_settings;
+        match result {
+            Err(e) if e.code == CLOSED => {}
+            Err(e) if unknown_command(&e.code, &e.message) => ui.rules_support = Support::No,
+            _ => ui.rules_failed = ui.rules_support != Support::Yes,
+        }
+        if ui.rules_failed {
+            self.crew_ui.approval.probed = false;
+        }
+    }
+
+    /// The link's `crew_always_asks` answer.
+    pub(crate) fn crew_always_asks_read(&mut self, result: &Result<Option<Value>, WsError>) {
+        let ui = &mut self.crew_ui.approval_settings;
+        if let Some(list) = result.as_ref().ok().and_then(Option::as_ref).and_then(crew_rules::always_asks) {
+            ui.always = list;
+            ui.always_support = Support::Yes;
+            ui.always_failed = false;
+            return;
+        }
+        match result {
+            Err(e) if e.code == CLOSED => {}
+            Err(e) if unknown_command(&e.code, &e.message) => ui.always_support = Support::No,
+            _ => {
+                ui.always_failed = true;
+                self.crew_ui.approval.probed = false;
+            }
         }
     }
 
@@ -197,7 +243,7 @@ impl State {
                     && !is_compat_device(d)
             });
         if ambiguous
-            && self.crew_approvals_open()
+            && self.crew_approval_settings_open()
             && self.remote_manages_devices()
             && !std::mem::replace(&mut self.crew_ui.approval_settings.probed, true)
         {
@@ -214,30 +260,12 @@ impl State {
             log::warn!("[crew.settings] {call:?} refused: {}", e.code);
         }
         match call {
-            SettingsCall::Rules => match result.ok().flatten().as_ref().and_then(crew_rules::rules) {
-                Some(rules) => {
-                    ui.rules = rules;
-                    ui.rules_support = Support::Yes;
-                    ui.rules_failed = false;
-                }
-                None if unknown => ui.rules_support = Support::No,
-                None => ui.rules_failed = true,
-            },
-            SettingsCall::AlwaysAsks => match result.ok().flatten().as_ref().and_then(crew_rules::always_asks) {
-                Some(list) => {
-                    ui.always = list;
-                    ui.always_support = Support::Yes;
-                    ui.always_failed = false;
-                }
-                None if unknown => ui.always_support = Support::No,
-                None => ui.always_failed = true,
-            },
             SettingsCall::Rule(id) => {
                 ui.rule_changes.remove(&id);
                 match result {
                     Ok(value) => {
                         if let Some(value) = value {
-                            self.crew_rules_watched(&value);
+                            self.crew_rules_learned(&value);
                         }
                     }
                     Err(_) if unknown => ui.rules_fixed = true,
@@ -264,6 +292,10 @@ impl State {
                         self.refresh_devices();
                     }
                     Err(_) if unknown => ui.approve_support = Support::No,
+                    Err(e) if e.code == APPROVE_NOT_ALLOWED => {
+                        ui.approve_errors.insert(id, NOT_AN_APPROVER.to_owned());
+                        self.crew_ui.approvals.view_only = true;
+                    }
                     Err(_) => {
                         ui.approve_errors.insert(id, DEVICE_FAILED.to_owned());
                     }

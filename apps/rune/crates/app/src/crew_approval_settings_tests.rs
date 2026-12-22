@@ -81,14 +81,14 @@ fn device(id: &str, extra: Value) -> Value {
 #[test]
 fn the_page_reads_when_it_opens_and_not_before() {
     let mut s = before_settings();
-    s.crew_approvals_tick();
+    s.crew_approval_settings_tick();
     assert!(raw(&s, "crew_rules").is_empty() && lists(&s).is_empty());
     s.open_crew_page(CrewPage::Settings);
     assert_eq!(raw(&s, "crew_rules").len(), 1);
     assert_eq!(raw(&s, "crew_always_asks").len(), 1);
     assert_eq!(lists(&s).len(), 1);
     assert!(s.settings_window().is_none(), "the app's Settings window stays closed");
-    s.crew_approvals_tick();
+    s.crew_approval_settings_tick();
     assert_eq!(raw(&s, "crew_rules").len(), 1, "the tick asks once");
     s.leave_crew_settings();
     assert_eq!(s.crew.crew_page, CrewPage::Today);
@@ -101,7 +101,7 @@ fn devices_wait_for_the_remote_policy() {
     s.open_crew_page(CrewPage::Settings);
     assert!(lists(&s).is_empty());
     s.first_run.remote_policy = Some("unrestricted".into());
-    s.crew_approvals_tick();
+    s.crew_approval_settings_tick();
     assert_eq!(lists(&s).len(), 1);
 }
 

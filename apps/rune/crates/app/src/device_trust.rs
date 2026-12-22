@@ -858,7 +858,7 @@ impl State {
             DeviceTrustEvent::Revoked(ev) => self.device_trust.list.on_device_revoked(ev),
             DeviceTrustEvent::Enrolled(ev) => self.device_enrolled(ev),
         }
-        if self.remote_access_open() || self.remote_manages_devices() || self.crew_approvals_open() {
+        if self.remote_access_open() || self.remote_manages_devices() || self.crew_approval_settings_open() {
             self.refresh_devices();
         }
     }

@@ -3,6 +3,10 @@
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
 mod about;
+pub(crate) mod approvals;
+mod approval_card;
+mod approval_scenes;
+pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, payment_scene as approval_payment_scene, shape_scene as approval_shape_scene, today_waiting_scene};
 pub(crate) mod about_state;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
@@ -110,7 +114,7 @@ impl State {
         self.crew.open_page(page);
         if settings {
             self.route = crate::Route::Workspace;
-            self.crew_approvals_opened();
+            self.crew_approval_settings_opened();
         }
         if close_about {
             self.close_crew_about();

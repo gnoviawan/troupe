@@ -1,8 +1,8 @@
-//! Crew's reading view. Tool detail is opt-in; pending questions and approvals remain in
-//! the shared chat dock. Never expose raw transport errors as conversation text.
+//! Crew's reading view. Tool detail is opt-in; a pending approval sits where it was asked
+//! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
-use rune::{El, col, icon, row, text};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -32,24 +32,20 @@ pub fn view(
         .map_or(&[][..], Vec::as_slice);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
-    for message in messages {
-        if !model::crew::simple_message(&message.role) {
-            continue;
-        }
+    let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
+    let mut item = super::approval_card::chat_item(s, t, session, phone);
+    let waiting = item.as_ref().is_some_and(|i| i.asked.is_some());
+    for (n, message) in shown.iter().enumerate() {
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
-            if tool
-                .get("timestamp")
-                .and_then(serde_json::Value::as_f64)
-                .unwrap_or(0.0)
-                > message.timestamp
-            {
+            if tool_at(tool) > message.timestamp {
                 break;
             }
             steps.push(tool);
             next_tool += 1;
         }
-        content = content.children(tool_steps(s, t, session, &steps));
+        let due = item.take_if(|i| i.at < message.timestamp);
+        content = content.children(with_item(s, t, member, phone, tool_steps(s, t, session, &steps), due));
         let words = message
             .blocks
             .iter()
@@ -100,73 +96,87 @@ pub fn view(
                 ),
             );
         } else {
-            let time = crate::crew::transcript::clock(message.timestamp);
-            let header = row()
-                .items_center()
-                .gap(6.0)
-                .child(
-                    text(member.name.clone())
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
-                        .color(t.colors.foreground),
-                )
-                .child(
-                    text(time)
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                        .color(t.colors.muted_foreground),
-                );
-            content = content.child(
-                row()
-                    .w_full()
-                    .gap(12.0)
-                    .items_start()
-                    .child(super::member_view::avatar(
-                        s,
-                        member,
-                        32.0,
-                        ui::crew_face::Motion::Still,
-                    ))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(4.0)
-                            .child(header)
-                            .child(prose),
-                    ),
-            );
+            // An approval that comes next is part of this message (mockup 14).
+            let next = shown.get(n + 1).map(|m| m.timestamp);
+            let steps_follow = tools.get(next_tool).is_some_and(|tool| next.is_none_or(|at| tool_at(tool) <= at));
+            let due = item.take_if(|i| !steps_follow && next.is_none_or(|at| i.at < at));
+            let prose = prose.children(due.map(|i| col().w_full().pt(6.0).child(i.el)));
+            content = content.child(said(s, t, member, message.timestamp, phone, prose));
         }
     }
-    content = content.children(tool_steps(
-        s,
-        t,
-        session,
-        &tools[next_tool..].iter().collect::<Vec<_>>(),
-    ));
+    let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
+    content = content.children(with_item(s, t, member, phone, steps, item));
     let busy = s.session
         .chat
         .acp
         .sessions
         .get(session)
         .is_some_and(model::acp::types::Session::turn_busy);
-    if busy {
+    // Nothing is being worked on while the card waits for the user.
+    if busy && !waiting {
         content = content.child(working(s, t, member, session, phone));
     }
-    if messages.is_empty() && !busy {
+    if messages.is_empty() && !busy && !waiting {
         content = content.child(
             text(format!("Message {} to get started.", member.name))
                 .font(sans(16.0, 400.0, 24.0))
                 .color(t.colors.muted_foreground),
         );
     }
-    col()
-        .key(format!("chat-rows-{session}"))
+    let id = session.to_owned();
+    let list = col()
+        .key(ui::chat::scroll_key(session))
         .w_full()
-        .grow(1.0)
+        .h_full()
         .min_h(0.0)
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
-        .child(content)
+        .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
+        .child(content);
+    // The waiting card is the last thing here: scrolled up from it, the way back shows.
+    let jump = (waiting && s.session.chat.reader.is_away(session))
+        .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));
+    el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(jump)
+}
+
+/// Something the member said: face, name, time, then `body`.
+fn said(s: &State, t: &'static Tokens, member: &model::crew::CrewMemberView, at: f64, phone: bool, body: El) -> El {
+    let size = if phone { 15.0 } else { 12.0 };
+    let header = row()
+        .items_center()
+        .gap(6.0)
+        .child(text(member.name.clone()).font(sans(size, 500.0, 20.0)).color(t.colors.foreground))
+        .child(text(clock(at)).font(sans(size, 400.0, 20.0)).color(t.colors.muted_foreground));
+    row()
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .child(super::member_view::avatar(s, member, 32.0, ui::crew_face::Motion::Still))
+        .child(col().grow(1.0).min_w(0.0).gap(4.0).child(header).child(body))
+}
+
+/// The steps before a message, with an approval that belongs after them. An approval with
+/// nothing above it to belong to gets its own message header.
+fn with_item(
+    s: &State,
+    t: &'static Tokens,
+    member: &model::crew::CrewMemberView,
+    phone: bool,
+    steps: Option<El>,
+    item: Option<super::approval_card::ChatItem>,
+) -> Option<El> {
+    let Some(item) = item else { return steps };
+    Some(match (steps, item.asked) {
+        (Some(steps), _) => steps.child(col().w_full().pt(6.0).child(item.el)),
+        (None, Some(asked)) => said(s, t, member, asked, phone, item.el),
+        (None, None) => col().w_full().pl(44.0).child(item.el),
+    })
+}
+
+/// A tool call's host timestamp.
+fn tool_at(tool: &model::acp::types::Object) -> f64 {
+    tool.get("timestamp").and_then(serde_json::Value::as_f64).unwrap_or(0.0)
 }
 
 fn clock(ms: f64) -> String {

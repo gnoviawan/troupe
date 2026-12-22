@@ -25,6 +25,8 @@ fn rules_skip_an_entry_they_cannot_read_and_keep_the_rest() {
     assert_eq!(read.len(), 1);
     assert_eq!((read[0].uses, read[0].enabled), (Some(2), true));
     assert!(rules(&json!({"members": []})).is_none(), "an older view has no list");
+    let one = rule(&json!({"rule": {"id":"r2","memberId":"mia","label":"Mia replies","enabled":true}}));
+    assert_eq!(one.map(|r| r.id).as_deref(), Some("r2"));
 }
 
 #[test]

@@ -168,7 +168,7 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let rows = match ui.rules_support {
         Support::No => vec![line(t, phone, "crew-rules-older", OLDER_HOST)],
         Support::Unknown if ui.rules_failed => {
-            vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approvals_opened())]
+            vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }
         Support::Unknown => vec![line(t, phone, "crew-rules-loading", LOADING)],
         Support::Yes => {
@@ -246,7 +246,7 @@ fn always_card(s: &State, t: &'static Tokens, phone: bool) -> El {
     let rows = match ui.always_support {
         Support::No => vec![line(t, phone, "crew-always-older", OLDER_HOST)],
         Support::Unknown if ui.always_failed => {
-            vec![retry(t, phone, "crew-always-failed", FAILED, |s: &mut State| s.crew_approvals_opened())]
+            vec![retry(t, phone, "crew-always-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }
         Support::Unknown => vec![line(t, phone, "crew-always-loading", LOADING)],
         Support::Yes => ui
