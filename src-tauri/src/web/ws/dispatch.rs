@@ -29,9 +29,8 @@ pub(super) async fn cleanup_connection_subscriptions(
 /// `auth::devices` so the durable-approval commands can call the same rule.
 fn approve_capability_refusal(id: &str, env: &HandlerEnv) -> Option<WsReply> {
     let principal = env.principal.get()?.clone();
-    if principal.signed_device().is_none() {
-        return None;
-    }
+    // Host-local and legacy principals keep the write check they already passed.
+    principal.signed_device()?;
     let Some(auth) = env.remote_auth() else {
         return Some(WsReply::err_with_code(
             id,
