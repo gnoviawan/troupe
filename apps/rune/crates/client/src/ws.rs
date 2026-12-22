@@ -897,6 +897,11 @@ impl WsClient {
                 if self.raw_event_frame(text, now, fx) {
                     return;
                 }
+                if let Some(reply) = refusal_without_details(text) {
+                    log::debug!("[client] a refusal with details this client cannot read");
+                    self.reply(reply, now, fx);
+                    return;
+                }
                 log::warn!("[client] unreadable /ws frame ({} bytes): {e}", text.len());
                 return;
             }
@@ -1500,4 +1505,16 @@ fn cas_payload(kind: WsRequestType, mut payload: Value, command_id: Option<&str>
         fields.entry("commandId").or_insert_with(|| Value::from(id));
     }
     payload
+}
+
+/// A failed reply whose `err.details` is not a shape this client knows (a command's validation
+/// issues, say). Its code and message still settle the call; dropping the frame would leave the
+/// caller waiting forever.
+fn refusal_without_details(text: &str) -> Option<WsReply> {
+    let mut value = serde_json::from_str::<Value>(text).ok()?;
+    if value.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    value.get_mut("err")?.as_object_mut()?.remove("details")?;
+    serde_json::from_value(value).ok()
 }
