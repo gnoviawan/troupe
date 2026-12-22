@@ -22,7 +22,13 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Checked against:"
     timeout: 30000
-- hideKeyboard
+# hideKeyboard presses Back, which leaves the chat when no keyboard is up, so it only runs when
+# the keyboard's "Switch input method" key shows.
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
 - assertVisible: "(?s).*example\\.com.*"
 - assertVisible: "Footer before"
 - takeScreenshot: reply-media
@@ -47,20 +53,28 @@ appId: ${APP_ID}
       focused: true
     timeout: 10000
 - takeScreenshot: copied
-# Clear the draft. The keyboard opening brings the list back to the live edge.
+# Clear the draft. Paste from the selection toolbar usually leaves the keyboard down and the list
+# where it was; if the keyboard came up, the list went back to the live edge, below the table, so
+# the table is looked for upward either way.
 - longPressOn:
     text: "(?s).*margin-top: auto;.*"
     focused: true
 - tapOn: "Select all"
 - pressKey: Backspace
-- hideKeyboard
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
 - scrollUntilVisible:
     element: "38.9 s"
     direction: UP
 - assertVisible: "visual"
+# Centred, so the "Latest" pill at the foot of the list never sits under the tap.
 - scrollUntilVisible:
     element: "Footer before"
     direction: DOWN
+    centerElement: true
 - tapOn: "Footer before"
 - extendedWaitUntil:
     visible: "Close"
@@ -76,6 +90,7 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: "Checked against:"
     direction: DOWN
+    centerElement: true
 - longPressOn: "Checked against:"
 - extendedWaitUntil:
     visible: "Select text"
