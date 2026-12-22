@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,19 +30,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
+import dev.usetroupe.android.core.data.composer.SlashItem
+import dev.usetroupe.android.core.data.composer.matchedIndices
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -52,10 +64,17 @@ private val MenuShape = RoundedCornerShape(16.dp)
 
 /**
  * The `@` or `/` menu, a popover card just above the composer so the rows sit near the thumb
- * (mockup `c-attach` notes). It scrolls past five rows; Back closes it until the word changes.
+ * (chat v2 A2, A3). It scrolls past five rows; Back closes it until the word changes. A Model or
+ * option row of the `/` menu sends its event to [onPicker].
  */
 @Composable
-internal fun InlineMenuPanel(menu: InlineMenu, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit, modifier: Modifier = Modifier) {
+internal fun InlineMenuPanel(
+    menu: InlineMenu,
+    assist: ComposerAssist,
+    onAssist: (AssistEvent) -> Unit,
+    onPicker: (ModelPickerEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = TroupeTheme.colors
     BackHandler { onAssist(AssistEvent.DismissMenu) }
     Column(
@@ -64,11 +83,12 @@ internal fun InlineMenuPanel(menu: InlineMenu, assist: ComposerAssist, onAssist:
             .troupeShadow(TroupeTheme.shadows.menu, MenuShape, fill = colors.popover)
             .border(TroupeHairline.Thin, colors.border, MenuShape)
             .clip(MenuShape)
+            .padding(bottom = 4.dp)
             .testTag(if (menu is InlineMenu.Mention) "mention-menu" else "slash-menu"),
     ) {
         when (menu) {
             is InlineMenu.Mention -> MentionMenu(menu, assist, onAssist)
-            is InlineMenu.Slash -> SlashMenu(menu, assist, onAssist)
+            is InlineMenu.Slash -> SlashMenu(menu, assist, onAssist, onPicker)
         }
     }
 }
@@ -78,7 +98,7 @@ private val MenuMaxHeight = 264.dp
 @Composable
 private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
     val where = assist.projectName ?: "this project"
-    MenuHeader("Files in $where")
+    MenuHeader("Files")
     val note = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
     when (val search = menu.search) {
         FileSearch.Idle -> MenuNote("Type a file name to search $where", note)
@@ -88,8 +108,8 @@ private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssi
             MenuNote("No files match “${search.query}”", note)
         } else {
             LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-                items(search.files, key = { it.absPath }) { file ->
-                    FileRow(file, onClick = { onAssist(AssistEvent.PickFile(file)) })
+                itemsIndexed(search.files, key = { _, file -> file.absPath }) { index, file ->
+                    FileRow(file, query = search.query, highlighted = index == 0, onClick = { onAssist(AssistEvent.PickFile(file)) })
                 }
             }
         }
@@ -97,52 +117,158 @@ private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssi
 }
 
 @Composable
-private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
-    MenuHeader(if (assist.beforeSession) "Skills" else "Commands and skills")
-    if (menu.items.isEmpty()) {
+private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit, onPicker: (ModelPickerEvent) -> Unit) {
+    assist.skillsError?.let { SkillsError(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) }
+    if (menu.sections.isEmpty()) {
         MenuNote(slashEmptyText(assist, menu.trigger.filter), Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
         return
     }
+    val first = menu.rows.first().key
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-        items(menu.items, key = { it.key }) { item ->
-            SlashRow(item, enabled = true, onClick = { onAssist(AssistEvent.PickSlash(item)) }, inset = 16.dp)
+        menu.sections.forEach { section ->
+            item(key = "heading:${section.heading}") { MenuHeader(section.heading) }
+            items(section.rows, key = { it.key }) { row ->
+                SlashMenuRow(
+                    row,
+                    query = menu.trigger.filter,
+                    highlighted = row.key == first,
+                    onClick = {
+                        when (row) {
+                            is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
+                            is SlashRow.Control -> {
+                                onAssist(AssistEvent.PickControl(menu.trigger))
+                                row.event?.let(onPicker)
+                            }
+                        }
+                    },
+                )
+            }
         }
     }
 }
 
+/** `GET /skills` failed: said in the menu, so an empty Skills list does not read as "none installed". */
 @Composable
-private fun MenuHeader(text: String) {
+internal fun SkillsError(message: String, modifier: Modifier = Modifier) {
     Text(
-        text,
+        "Couldn't load skills. $message",
         style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
-        color = TroupeTheme.colors.mutedForeground,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+        color = TroupeTheme.colors.destructive,
+        modifier = modifier.fillMaxWidth().testTag("skills-error"),
     )
 }
 
-/** A file hit: the name over its folder, both one line. */
+/** `PICKER_LABEL`: 12/16 muted over each group. */
 @Composable
-private fun FileRow(file: FileMention, onClick: () -> Unit) {
+internal fun MenuHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = TroupeTheme.typography.row.copy(fontSize = 12.sp, lineHeight = 16.sp),
+        color = TroupeTheme.colors.mutedForeground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp).semantics { heading() },
+    )
+}
+
+/** A file or folder hit: the name, matched letters bold, over its parent folder. */
+@Composable
+private fun FileRow(file: FileMention, query: String, highlighted: Boolean, onClick: () -> Unit) {
+    val path = file.display.trimEnd('/')
+    val name = path.substringAfterLast('/') + if (file.isFolder) "/" else ""
+    val folder = path.substringBeforeLast('/', missingDelimiterValue = "")
+    MenuRow(
+        icon = if (file.isFolder) TroupeIcons.Folder else TroupeIcons.FileText,
+        title = boldMatches(name, query),
+        hint = folder.ifEmpty { null },
+        highlighted = highlighted,
+        description = "Mention ${file.display}",
+        onClick = onClick,
+    )
+}
+
+/** A skill (name), a command (`/name`) or a Model or option value, over its one-line hint. */
+@Composable
+internal fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
+    when (row) {
+        is SlashRow.Item -> {
+            val item = row.item
+            val title = if (item is SlashItem.Command) "/${item.name}" else item.name
+            MenuRow(
+                icon = if (item is SlashItem.Command) TroupeIcons.TerminalSquare else TroupeIcons.Sparkles,
+                title = boldMatches(title, query),
+                hint = item.detail.ifBlank { null },
+                highlighted = highlighted,
+                enabled = enabled,
+                description = "/${item.name}, ${item.detail}",
+                onClick = onClick,
+            )
+        }
+        is SlashRow.Control -> MenuRow(
+            icon = when (val icon = row.icon) {
+                ControlIcon.Model -> TroupeIcons.Cpu
+                ControlIcon.Option -> TroupeIcons.Brain
+                is ControlIcon.Mode -> modeIcon(icon.modeId)
+            },
+            title = boldMatches(row.label, query),
+            hint = row.hint?.ifBlank { null },
+            highlighted = highlighted || row.selected,
+            enabled = enabled,
+            description = listOfNotNull(row.label, row.hint, "current".takeIf { row.selected }).joinToString(", "),
+            onClick = onClick,
+        )
+    }
+}
+
+private val RowShape = RoundedCornerShape(10.dp)
+
+/**
+ * A two-line menu row (`mode-menu.tsx`): a 16dp glyph lane, the title over a muted hint. The
+ * picked row has the `foreground`/10 fill and no tick (docs/design menus.md).
+ */
+@Composable
+private fun MenuRow(
+    icon: ImageVector,
+    title: AnnotatedString,
+    hint: String?,
+    highlighted: Boolean,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     val colors = TroupeTheme.colors
-    val name = file.display.substringAfterLast('/')
-    val folder = file.display.substringBeforeLast('/', missingDelimiterValue = "")
     Row(
         Modifier
+            .padding(horizontal = 4.dp)
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "Mention ${file.display}" }
-            .padding(horizontal = 16.dp),
+            .heightIn(min = 48.dp)
+            .clip(RowShape)
+            .background(if (highlighted) colors.foreground.copy(alpha = 0.1f) else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.5f)
+            .semantics(mergeDescendants = true) { contentDescription = description }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(TroupeIcons.File, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, style = TroupeTheme.typography.row.copy(fontSize = 15.sp), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (folder.isNotEmpty()) {
-                Text(folder, style = TroupeTheme.typography.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = TroupeTheme.typography.row.copy(fontSize = 15.sp, lineHeight = 20.sp), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (hint != null) {
+                Text(hint, style = TroupeTheme.typography.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** [text] with the letters [query] matched in semibold (`matchedIndices`). */
+@Composable
+private fun boldMatches(text: String, query: String): AnnotatedString {
+    val bold = remember(text, query) { matchedIndices(text, query).toSet() }
+    return remember(text, bold) {
+        buildAnnotatedString {
+            text.forEachIndexed { i, c ->
+                if (i in bold) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(c) } else append(c)
             }
         }
     }
@@ -245,9 +371,15 @@ private fun FileChip(attachment: PendingAttachment.TextFile) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(TroupeIcons.FileText, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
-        Text(attachment.name, style = TroupeTheme.typography.row.copy(fontSize = 13.sp), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(attachment.name, style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sizeLabel(attachment.text.encodeToByteArray().size), style = TroupeTheme.typography.caption.copy(fontSize = 11.sp, lineHeight = 14.sp), color = colors.mutedForeground, maxLines = 1)
+        }
     }
 }
+
+/** A chip's size line (chat v2 A5 "212 KB"): bytes under 1 KB, else whole KB. */
+internal fun sizeLabel(bytes: Int): String = if (bytes < 1024) "$bytes B" else "${(bytes + 512) / 1024} KB"
 
 private const val THUMB_PX = 168
 

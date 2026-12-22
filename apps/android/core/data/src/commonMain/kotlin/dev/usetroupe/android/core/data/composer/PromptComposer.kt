@@ -42,6 +42,9 @@ sealed interface PendingAttachment {
  */
 data class FileMention(val display: String, val absPath: String) {
     val token: String get() = "@$display"
+
+    /** A folder (`isFolderTokenPath`): the send writes its bare path and links nothing. */
+    val isFolder: Boolean get() = absPath.endsWith("/")
 }
 
 /**
@@ -89,9 +92,9 @@ fun composePrompt(draft: PromptDraft): OutgoingPrompt? {
     }
     var inline = draft.text
     for (skill in skills) inline = replaceToken(inline, skill.token, "(${skill.name})")
-    for (mention in mentions) inline = replaceToken(inline, mention.token, "(${mention.display})")
+    for (mention in mentions) inline = replaceToken(inline, mention.token, if (mention.isFolder) mention.display else "(${mention.display})")
     val wireText = frameSkills(skills, inline.trim())
-    val wire = dedupeLinks(textBlock(wireText) + attachmentBlocks + mentions.map(::mentionBlock))
+    val wire = dedupeLinks(textBlock(wireText) + attachmentBlocks + mentions.filterNot { it.isFolder }.map(::mentionBlock))
     val shown = dedupeLinks(textBlock(display) + attachmentBlocks)
     return OutgoingPrompt(display, PromptBlocks(wire, shown))
 }

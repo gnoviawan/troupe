@@ -31,12 +31,58 @@ class ComposerAssistTest {
         assertNull(typed("/").copy(enabled = false).menu)
     }
 
+    private fun slash(state: ComposerUiState) = state.menu as InlineMenu.Slash
+
     @Test
-    fun `the slash menu lists commands then skills for the filter`() {
-        assertEquals(listOf("review", "compact", "init", "bmad-build"), (typed("/").menu as InlineMenu.Slash).items.map { it.name })
-        assertEquals(listOf("compact"), (typed("/co").menu as InlineMenu.Slash).items.map { it.name })
-        assertTrue((typed("/zzz").menu as InlineMenu.Slash).items.isEmpty())
-        assertNull(typed("fix /co").menu)
+    fun `the slash menu lists skills, commands, then the chat's model and options`() {
+        val menu = slash(typed("/"))
+        assertEquals(listOf("Skills", "Commands", "Model", "Effort", "Mode"), menu.sections.map { it.heading })
+        assertEquals(listOf("bmad-build"), menu.sections[0].rows.map { (it as SlashRow.Item).item.name })
+        assertEquals(listOf("review", "compact", "init"), menu.sections[1].rows.map { (it as SlashRow.Item).item.name })
+        assertEquals(listOf("compact"), slash(typed("/co")).rows.map { (it as SlashRow.Item).item.name })
+        assertTrue(slash(typed("/zzz")).sections.isEmpty())
+    }
+
+    @Test
+    fun `a slash opens the menu wherever a word starts`() {
+        assertEquals(listOf("compact"), slash(typed("fix it /co")).rows.map { (it as SlashRow.Item).item.name })
+        assertNull(typed("open src/co").menu)
+    }
+
+    @Test
+    fun `the current value is marked and has no event, a risky mode is left out`() {
+        val mode = slash(typed("/")).sections.single { it.heading == "Mode" }.rows.map { it as SlashRow.Control }
+        assertEquals(listOf("Ask first", "Accept edits", "Plan only"), mode.map { it.label })
+        assertTrue(mode.first().selected)
+        assertNull(mode.first().event)
+        assertEquals(ModelPickerEvent.SetOption("mode", "plan"), mode.last().event)
+        val opus = slash(typed("/opus")).rows.single() as SlashRow.Control
+        assertEquals(ModelPickerEvent.SelectModel("opus"), opus.event)
+    }
+
+    @Test
+    fun `the filter finds an option's values by its name`() {
+        assertEquals(listOf("Low", "Medium", "High"), slash(typed("/effort")).rows.map { (it as SlashRow.Control).label })
+    }
+
+    @Test
+    fun `picking a model row takes the slash word out`() {
+        val state = typed("fix it /opus").let { it.reduce(ComposerEvent.Assist(AssistEvent.PickControl(slash(it).trigger))) }
+        assertEquals("fix it ", state.draft.text)
+        assertNull(state.menu)
+    }
+
+    @Test
+    fun `a menu pick replaces the slash word where it is`() {
+        val start = typed("fix it /co")
+        val state = start.reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("compact", "Shorten"), slash(start).trigger)))
+        assertEquals("fix it /compact ", state.draft.text)
+    }
+
+    @Test
+    fun `a skills failure still opens the menu with the agent's commands`() {
+        val state = typed("/").let { it.copy(assist = it.assist.copy(skills = emptyList(), skillsError = "HTTP 500")) }
+        assertEquals(listOf("Commands", "Model", "Effort", "Mode"), slash(state).sections.map { it.heading })
     }
 
     @Test
@@ -52,9 +98,9 @@ class ComposerAssistTest {
 
     @Test
     fun `picking a skill from the sheet puts it first, closes the sheet and frames the send`() {
-        val skill = MenuFakes.attachSheet.assist.sheetItems.last() as SlashItem.Skill
+        val skill = MenuFakes.attachSheet.assist.sheetItems.first() as SlashItem.Skill
         val state = MenuFakes.attachSheet.copy(draft = ComposerDraft("the login story"))
-            .reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill)))
+            .reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill, null)))
         assertNull(state.sheet)
         assertEquals("/bmad-build the login story", state.draft.text)
         val wire = (state.draft.prompt()!!.blocks!!.wire.single() as ContentBlock.Text).text
@@ -64,7 +110,7 @@ class ComposerAssistTest {
 
     @Test
     fun `a command stays plain text on the wire`() {
-        val state = typed("/re").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"))))
+        val state = typed("/re").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"), null)))
         assertEquals("/review ", state.draft.text)
         assertNull(state.draft.prompt()!!.blocks)
     }
@@ -111,7 +157,7 @@ class ComposerAssistTest {
     @Test
     fun `the launcher menus run on the same reducer`() {
         val skill = MenuFakes.launcherSlash.assist.sheetItems.single()
-        val state = MenuFakes.launcherSlash.reduce(LauncherEvent.Assist(AssistEvent.PickSlash(skill)))
+        val state = MenuFakes.launcherSlash.reduce(LauncherEvent.Assist(AssistEvent.PickSlash(skill, (MenuFakes.launcherSlash.menu as InlineMenu.Slash).trigger)))
         assertEquals("/bmad-build ", state.draft.text)
         assertEquals(listOf("bmad-build"), state.draft.skills.map { it.name })
     }

@@ -8,7 +8,7 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.workspace.AgentSkill
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -32,6 +32,7 @@ import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,9 +40,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -91,6 +94,8 @@ private data class LauncherData(
 class LauncherViewModel(
     private val sessions: SessionPort,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The shown computer's name, for the hero line and the strip. */
+    computerName: Flow<String?> = flowOf(null),
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
 
@@ -111,8 +116,19 @@ class LauncherViewModel(
         local.map { it.draft },
     )
 
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, assistSource.skills, assistSource.files) { d, l, ws, skills, files ->
-        stateOf(d, l, connected = ws != null, skills = skills, files = files)
+    /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
+    private val branch: Flow<String?> = combine(sessions.workspace, data, local.map { it.projectId }) { ws, d, projectId ->
+        ws to projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
+    }.distinctUntilChanged().mapLatest { (ws, path) ->
+        if (ws == null || path == null) null else (ws.files.commitContext(path) as? WorkspaceResult.Ok)?.value?.branch
+    }
+
+    private val where: Flow<Pair<String?, String?>> = combine(computerName, branch) { c, b -> c to b }
+
+    private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
+
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, where) { d, l, ws, (skills, files), (computer, branch) ->
+        stateOf(d, l, connected = ws != null, skills = skills, files = files).copy(computerName = computer, branch = branch)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
@@ -177,7 +193,7 @@ class LauncherViewModel(
         }
     }
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: List<AgentSkill>, files: FileSearch): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: SkillsLoad, files: FileSearch): LauncherUiState {
         val projects = d.projects
         val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
@@ -215,7 +231,8 @@ class LauncherViewModel(
             assist = ComposerAssist(
                 projectName = project?.name,
                 canMention = project?.path != null,
-                skills = skills,
+                skills = skills.skills,
+                skillsError = skills.error,
                 beforeSession = true,
                 files = files,
                 local = l.assist,

@@ -89,7 +89,9 @@ fun ChatComposer(
         state.permission?.let { PermissionPrompt(it, onEvent) }
         state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
-        state.menu?.let { menu -> InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }) }
+        state.menu?.let { menu ->
+            InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }, onPicker = { onEvent(ComposerEvent.Picker(it)) })
+        }
         if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
         val listening = voice.phase as? VoicePhase.Listening
         if (listening != null) {
@@ -143,6 +145,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         visible = state.sheet == ComposerSheet.Add,
         enabled = state.enabled,
         assist = state.assist,
+        attached = state.draft.attachments.mapTo(HashSet()) { it.id },
         onDismiss = { onEvent(ComposerEvent.CloseSheet) },
         onPick = { source ->
             onEvent(ComposerEvent.CloseSheet)
@@ -327,10 +330,15 @@ internal fun StopButton(prominent: Boolean, onClick: () -> Unit) {
 /** The toolbar's mic (chat spec v2 `.tl` mic): starts dictation, asking for the microphone first. */
 @Composable
 internal fun MicButton(enabled: Boolean, onClick: () -> Unit) {
+    val focus = LocalFocusManager.current
     ToolbarIconButton(
         icon = ComposerGlyphs.Mic,
         contentDescription = "Dictate",
-        onClick = onClick,
+        // The waveform replaces the field, so the keyboard has nothing left to type into.
+        onClick = {
+            focus.clearFocus()
+            onClick()
+        },
         enabled = enabled,
         modifier = Modifier.testTag("composer-mic"),
     )

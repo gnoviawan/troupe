@@ -3,6 +3,11 @@
     <!-- The composer's mic: dictation on the phone's own speech recognizer, asked on first use. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- The Add sheet's recent photos, asked for only when the user taps Allow. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
     <!-- Android 11+ hides the recognizer service from isRecognitionAvailable without this. -->
     <queries>
         <intent>
