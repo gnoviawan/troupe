@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -29,20 +29,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
@@ -60,14 +63,13 @@ typealias SubagentRowContent = @Composable (row: SubagentRowState, onOpen: () ->
 val DefaultSubagentRow: SubagentRowContent = { row, onOpen, _ -> SubagentRow(row, onOpen = onOpen, popover = true) }
 
 private val CardShape = RoundedCornerShape(16.dp)
-private val WellShape = RoundedCornerShape(10.dp)
 
 /** Lines of a background command's output its card shows before "View full log". */
 private const val BACKGROUND_TAIL_LINES = 3
 
 /**
- * The Work sheet: one sheet, four tabs (mockup `d-plan`, `changes`, `d-subagents`, `d-background`).
- * [sheet] says which tab is up; the screen owns it.
+ * The Work sheet (v2 `F1`, `F5`): one sheet, three tabs, Changes, Subagents and Background, each
+ * with its count. [sheet] says which tab is up; the screen owns it.
  */
 @Composable
 fun WorkSheetView(
@@ -88,12 +90,11 @@ fun WorkSheetView(
         // The sheet's body already scrolls (and pads for the navigation bar), so the tabs and their
         // bodies are plain columns inside it: a second vertical scroll would measure unbounded.
         Column(Modifier.fillMaxWidth()) {
-            WorkTabs(tabs, sheet.tab) { onSheet(sheet.select(it)) }
+            WorkTabs(tabs, sheet.tab, count = state::tabCount) { onSheet(sheet.select(it)) }
             // Opening a diff or a subagent leaves the sheet up on its tab, so back lands here
             // (mockup `d-subagent-detail`: back returns to the Subagents tab).
             when (sheet.tab) {
-                WorkTab.Plan -> PlanTab(state)
-                WorkTab.Changes -> ChangesTab(state.changes.files, onOpen = { path -> onEvent(WorkEvent.OpenChangedFile(path)) })
+                WorkTab.Changes -> ChangesTab(state.changes, onEvent)
                 WorkTab.Subagents -> SubagentsTab(state, subagentRow, onOpen = { id ->
                     onEvent(WorkEvent.OpenSubagent(id, state.subagents.map { it.toolCallId }))
                 }, onEvent = onEvent)
@@ -103,30 +104,36 @@ fun WorkSheetView(
     }
 }
 
-/** The segmented control: a muted track, the picked tab on a keycap (`.seg2`). */
+/** The segmented control: a muted track, the picked tab on a keycap, each title with its muted count (`.seg2`). */
 @Composable
-private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, onSelect: (WorkTab) -> Unit) {
+private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, count: (WorkTab) -> Int?, onSelect: (WorkTab) -> Unit) {
     val colors = TroupeTheme.colors
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp)
+            .padding(bottom = 4.dp)
             .background(colors.muted, TroupeRadii.XlShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         tabs.forEach { tab ->
             val on = tab == selected
-            Box(
+            val n = count(tab)
+            Row(
                 Modifier
                     .weight(1f)
                     .height(48.dp)
                     .then(if (on) Modifier.keycap(RoundedCornerShape(9.dp)) else Modifier)
                     .clip(RoundedCornerShape(9.dp))
                     .clickable(role = Role.Tab) { onSelect(tab) }
-                    .semantics { this.selected = on },
-                contentAlignment = Alignment.Center,
+                    .testTag("work-tab-${tab.name.lowercase()}")
+                    .semantics(mergeDescendants = true) {
+                        this.selected = on
+                        contentDescription = listOfNotNull(tab.title, n?.toString()).joinToString(", ")
+                    },
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     tab.title,
@@ -135,6 +142,7 @@ private fun WorkTabs(tabs: List<WorkTab>, selected: WorkTab, onSelect: (WorkTab)
                     maxLines = 1,
                     softWrap = false,
                 )
+                if (n != null) Text("$n", style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -183,161 +191,86 @@ private fun RowDivider() {
     Box(Modifier.fillMaxWidth().padding(start = 68.dp).height(TroupeHairline.Thin).background(TroupeTheme.colors.border))
 }
 
-/** A 40dp well holding the row's glyph. */
-@Composable
-private fun IconWell(icon: ImageVector) {
-    val colors = TroupeTheme.colors
-    Box(
-        Modifier.size(40.dp).troupeShadow(TroupeTheme.shadows.control, WellShape, fill = colors.secondary),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
-    }
-}
-
-// ---- Plan --------------------------------------------------------------------------------------
-
-@Composable
-private fun PlanTab(state: ChatWorkUiState) {
-    val entries = state.plan
-    val progress = planProgress(entries)
-    TabBody {
-        if (progress == null) {
-            TabNote("No plan yet. When the agent writes one, its steps show here.")
-            return@TabBody
-        }
-        TabHeader("Step ${progress.step} of ${progress.total}", "${progress.done} done")
-        PlanBar(entries)
-        Column(Modifier.fillMaxWidth()) {
-            entries.forEach { entry -> PlanRow(entry, state) }
-        }
-    }
-}
-
-/** One segment per entry: settled entries full, the one in progress half, the rest empty. */
-@Composable
-private fun PlanBar(entries: List<PlanItem>) {
-    val colors = TroupeTheme.colors
-    Row(Modifier.fillMaxWidth().height(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        entries.forEach { entry ->
-            val fill = when (entry.status) {
-                PlanStatus.Completed, PlanStatus.Cancelled -> 1f
-                PlanStatus.InProgress -> 0.45f
-                PlanStatus.Pending -> 0f
-            }
-            Box(Modifier.weight(1f).fillMaxHeight().background(colors.muted, TroupeRadii.Full)) {
-                if (fill > 0f) Box(Modifier.fillMaxWidth(fill).fillMaxHeight().background(colors.mutedForeground, TroupeRadii.Full))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlanRow(entry: PlanItem, state: ChatWorkUiState) {
-    val colors = TroupeTheme.colors
-    val active = entry.status == PlanStatus.InProgress
-    val settled = entry.status == PlanStatus.Completed || entry.status == PlanStatus.Cancelled
-    val working = state.status as? StripStatus.Working
-    val detail = if (active) {
-        working?.let { live ->
-            val since = live.sinceMs
-            val elapsed = if (since != null) formatStepDuration(LocalWorkEnvironment.current.nowMs - since) else null
-            listOfNotNull(live.text, elapsed).joinToString(" · ")
-        } ?: entry.detail
-    } else {
-        null
-    }
-    val cardShape = RoundedCornerShape(14.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .then(if (active) Modifier.troupeShadow(TroupeTheme.shadows.control, cardShape, fill = colors.card) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(
-                    entry.content,
-                    when (entry.status) {
-                        PlanStatus.Completed -> "done"
-                        PlanStatus.Cancelled -> "cancelled"
-                        PlanStatus.InProgress -> "in progress"
-                        PlanStatus.Pending -> "to do"
-                    },
-                    detail,
-                ).joinToString(", ")
-            },
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = if (detail != null) Alignment.Top else Alignment.CenterVertically,
-    ) {
-        Box(Modifier.padding(top = if (detail != null) 2.dp else 0.dp).size(20.dp), contentAlignment = Alignment.Center) {
-            when (entry.status) {
-                PlanStatus.Completed -> Icon(TroupeIcons.CheckCircle2, contentDescription = null, tint = colors.success, modifier = Modifier.size(20.dp))
-                PlanStatus.InProgress -> CometSpinner(size = 16.dp)
-                PlanStatus.Cancelled -> Icon(TroupeIcons.CircleMinus, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-                PlanStatus.Pending -> Icon(TroupeIcons.Circle, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                entry.content,
-                style = TroupeTheme.typography.body.copy(
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    textDecoration = if (entry.status == PlanStatus.Cancelled) TextDecoration.LineThrough else null,
-                ),
-                color = if (settled) colors.mutedForeground else colors.foreground,
-            )
-            if (detail != null) {
-                Text(detail, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
 // ---- Changes -----------------------------------------------------------------------------------
 
+/** "This chat · 3 files, not committed": what the list holds and where it came from. */
+fun changesHeading(changes: ChangesUiState): String {
+    val files = plural(changes.files.size, "file")
+    return if (changes.source == ChangesSource.Git) "This chat · $files, not committed" else "This chat · $files"
+}
+
+/** The in-place confirm's question (`ChangesPanel.tsx` discard confirm). */
+fun discardQuestion(count: Int): String =
+    "Discard changes in ${plural(count, "file")}? New files are deleted, and your own edits in these files go too. You can't undo this."
+
 @Composable
-private fun ChangesTab(files: List<ChangedFile>, onOpen: (String) -> Unit) {
-    TabBody {
-        if (files.isEmpty()) {
-            TabNote("No changes from this chat yet.")
-            return@TabBody
+private fun ChangesTab(changes: ChangesUiState, onEvent: (WorkEvent) -> Unit) {
+    val colors = TroupeTheme.colors
+    val files = changes.files
+    if (files.isEmpty()) {
+        TabBody { TabNote(if (changes.source == ChangesSource.Git) "Nothing from this chat is waiting to be committed." else "No changes from this chat yet.") }
+        return
+    }
+    GroupLabel(changesHeading(changes)) { DiffStat(changes.added, changes.removed, alwaysShowAdded = true) }
+    Group {
+        files.forEachIndexed { index, file ->
+            if (index > 0) GroupDivider()
+            ChangedFileRow(file) { onEvent(WorkEvent.OpenChangedFile(file.path)) }
         }
-        val added = files.sumOf { it.added }
-        val removed = files.sumOf { it.removed }
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(plural(files.size, "file"), style = TroupeTheme.typography.body.copy(fontWeight = FontWeight.SemiBold), color = TroupeTheme.colors.foreground, modifier = Modifier.semantics { heading() })
-            DiffStat(added, removed, alwaysShowAdded = true)
-            Text("· from this chat", style = TroupeTheme.typography.row, color = TroupeTheme.colors.mutedForeground)
-        }
-        SheetCard {
-            files.forEachIndexed { index, file ->
-                if (index > 0) RowDivider()
-                ChangedFileRow(file) { onOpen(file.path) }
+    }
+    var confirming by rememberSaveable { mutableStateOf(false) }
+    val discardable = changes.canDiscard && changes.source == ChangesSource.Git
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (confirming && discardable) {
+            Text(
+                discardQuestion(files.size),
+                style = TroupeTheme.typography.row,
+                color = colors.foreground,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TroupeButton(text = "Cancel", onClick = { confirming = false }, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
+                TroupeButton(
+                    text = "Discard",
+                    onClick = {
+                        confirming = false
+                        onEvent(WorkEvent.DiscardAll)
+                    },
+                    variant = TroupeButtonVariant.Destructive,
+                    modifier = Modifier.weight(1f).testTag("discard-confirm"),
+                )
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TroupeButton(text = "Open in Git", onClick = { onEvent(WorkEvent.OpenGit) }, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
+                if (discardable) {
+                    TroupeButton(
+                        onClick = { confirming = true },
+                        variant = TroupeButtonVariant.Secondary,
+                        enabled = !changes.turnActive && !changes.discarding,
+                        modifier = Modifier.weight(1f).testTag("discard-all"),
+                    ) {
+                        Text(if (changes.discarding) "Discarding…" else "Discard all", style = TroupeTheme.typography.button, color = colors.destructive, maxLines = 1)
+                    }
+                }
+            }
+            when {
+                changes.discardError != null -> Text(changes.discardError, style = TroupeTheme.typography.row, color = colors.destructive)
+                discardable && changes.turnActive -> TabNote("Stop the turn to discard.")
+                files.any { it.unseen } -> TabNote("A blue dot marks changes you have not opened yet.")
             }
         }
-        TabNote(if (files.any { it.unseen }) "Tap a file to see its diff. A blue dot marks changes you have not opened yet." else "Tap a file to see its diff.")
-    }
-    if (files.isNotEmpty()) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            TroupeButton(text = "Review all", onClick = { onOpen(files.first().path) }, modifier = Modifier.fillMaxWidth())
-        }
     }
 }
 
-private fun ChangedFileStatus?.word(): String = when (this) {
-    ChangedFileStatus.Added, ChangedFileStatus.Untracked -> "created"
+private fun ChangedFileStatus?.word(): String? = when (this) {
+    ChangedFileStatus.Added, ChangedFileStatus.Untracked -> "new"
     ChangedFileStatus.Deleted -> "deleted"
     ChangedFileStatus.Renamed -> "moved"
-    else -> "edited"
+    else -> null
 }
 
-private fun ChangedFileStatus?.icon(): ImageVector = when (this) {
-    ChangedFileStatus.Added, ChangedFileStatus.Untracked -> TroupeIcons.FilePlus
-    ChangedFileStatus.Deleted -> TroupeIcons.Trash2
-    ChangedFileStatus.Renamed -> TroupeIcons.FolderInput
-    else -> TroupeIcons.FilePen
-}
-
+/** One file (v2 `F1`): its icon, name over folder, then `+a −b`; a tap opens the full-screen diff. */
 @Composable
 private fun ChangedFileRow(file: ChangedFile, onOpen: () -> Unit) {
     val colors = TroupeTheme.colors
@@ -347,35 +280,69 @@ private fun ChangedFileRow(file: ChangedFile, onOpen: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 60.dp)
             .background(pressFill(interaction))
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClickLabel = "Open diff", onClick = onOpen)
             .semantics(mergeDescendants = true) {
                 contentDescription = listOfNotNull(
-                    "${file.path}, $where",
+                    name,
+                    where.ifEmpty { null },
                     "${file.added} added, ${file.removed} removed",
                     "not opened yet".takeIf { file.unseen },
                 ).joinToString(", ")
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconWell(file.status.icon())
+        Icon(TroupeIcons.File, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(name, style = TroupeTheme.typography.body.copy(fontWeight = FontWeight.Medium), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (file.unseen) Box(Modifier.size(7.dp).background(colors.primary, TroupeRadii.Full))
+                Text(name, style = TroupeTheme.typography.sheetRowTitle, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (file.unseen) Box(Modifier.size(6.dp).background(colors.primary, TroupeRadii.Full))
             }
-            Text(where, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (where.isNotEmpty()) {
+                Text(where, style = TroupeTheme.typography.sheetRowSubtitle, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        DiffStat(file.added, file.removed, alwaysShowAdded = true)
-        Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        DiffStat(file.added, file.removed, alwaysShowAdded = file.removed == 0 || file.added > 0)
     }
 }
 
 /** The file name a changed-file row shows. */
 internal fun changedFileName(path: String): String = baseName(path).ifEmpty { path }
+
+/** A group's label over its card (`.slab`), with an optional trailing summary. */
+@Composable
+private fun GroupLabel(text: String, trailing: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp).semantics(mergeDescendants = true) { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = TroupeTheme.typography.sheetRowSubtitle, color = TroupeTheme.colors.mutedForeground, modifier = Modifier.weight(1f))
+        trailing?.invoke()
+    }
+}
+
+/** A grouped card (`.grp`): muted fill, 12dp corners, hairline edge. */
+@Composable
+private fun Group(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .background(TroupeTheme.colors.muted, shape)
+            .border(TroupeHairline.Thin, TroupeTheme.colors.border, shape)
+            .clip(shape),
+        content = content,
+    )
+}
+
+@Composable
+private fun GroupDivider() {
+    Box(Modifier.fillMaxWidth().padding(start = 44.dp).height(TroupeHairline.Thin).background(TroupeTheme.colors.border))
+}
 
 // ---- Subagents ---------------------------------------------------------------------------------
 
@@ -423,80 +390,100 @@ private fun SubagentsTab(state: ChatWorkUiState, subagentRow: SubagentRowContent
 
 // ---- Background --------------------------------------------------------------------------------
 
+/** How a command did (v2 `F5`): an icon and a word, never colour alone. */
+enum class CommandOutcome(val word: String) { Running("Running"), Passed("Passed"), Failed("Failed"), Ended("Ended") }
+
+fun BackgroundRow.outcome(): CommandOutcome = when {
+    command.state == BackgroundCommandState.Running -> CommandOutcome.Running
+    exitCode == 0 -> CommandOutcome.Passed
+    exitCode != null -> CommandOutcome.Failed
+    else -> CommandOutcome.Ended
+}
+
+/** The row's second line: "4m" while it runs, "Passed · exit 0 · 38s" once it ended. */
+fun BackgroundRow.detail(nowMs: Long): String {
+    val outcome = outcome()
+    val end = command.endedAtMs ?: nowMs
+    val took = formatSubagentElapsed((if (outcome == CommandOutcome.Running) nowMs else end) - command.startedAtMs)
+    return when (outcome) {
+        CommandOutcome.Running -> took
+        CommandOutcome.Ended -> "Ended · $took"
+        else -> "${outcome.word} · exit $exitCode · $took"
+    }
+}
+
+/**
+ * Running commands, then finished ones with their exit code (v2 `F5`). A row with output opens to
+ * its last lines and "View full log". No Stop: the host has no method to stop one yet.
+ */
 @Composable
 private fun BackgroundTab(state: ChatWorkUiState) {
     val rows = state.background
-    TabBody {
-        if (rows.isEmpty()) {
-            TabNote("No commands running in the background.")
-            return@TabBody
-        }
-        val running = rows.count { it.command.state == BackgroundCommandState.Running }
-        val lead = if (running > 0) "$running running" else "${rows.size - running} done"
-        TabHeader(lead, if (running > 0 && rows.size > running) "· ${rows.size - running} done" else null)
-        rows.forEach { BackgroundCard(it, state.nowMs) }
-        if (running > 0) TabNote("${state.agentName ?: "The agent"} gets each result when the command ends.")
+    if (rows.isEmpty()) {
+        TabBody { TabNote("No commands running in the background.") }
+        return
     }
-}
-
-/** How an ended command did: its exit code when the agent reported one. */
-private enum class Outcome(val word: String) { Running("Running"), Passed("Passed"), Failed("Failed"), Ended("Ended") }
-
-private fun BackgroundRow.outcome(): Outcome = when {
-    command.state == BackgroundCommandState.Running -> Outcome.Running
-    exitCode == 0 -> Outcome.Passed
-    exitCode != null -> Outcome.Failed
-    else -> Outcome.Ended
+    val running = rows.filter { it.command.state == BackgroundCommandState.Running }
+    val finished = rows - running.toSet()
+    if (running.isNotEmpty()) {
+        GroupLabel("Running")
+        Group { running.forEachIndexed { i, row -> if (i > 0) GroupDivider(); BackgroundCommandRow(row, state.nowMs) } }
+    }
+    if (finished.isNotEmpty()) {
+        GroupLabel("Finished")
+        Group { finished.forEachIndexed { i, row -> if (i > 0) GroupDivider(); BackgroundCommandRow(row, state.nowMs) } }
+    }
+    if (running.isNotEmpty()) {
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { TabNote("${state.agentName ?: "The agent"} gets each result when the command ends.") }
+    }
 }
 
 @Composable
-private fun BackgroundCard(row: BackgroundRow, nowMs: Long) {
+private fun BackgroundCommandRow(row: BackgroundRow, nowMs: Long) {
     val colors = TroupeTheme.colors
     val command = row.command
     val outcome = row.outcome()
-    var full by rememberSaveable(command.toolCallId) { mutableStateOf(false) }
+    var open by rememberSaveable(command.toolCallId) { mutableStateOf(false) }
+    var full by rememberSaveable(command.toolCallId + ":full") { mutableStateOf(false) }
     val lines = remember(row.output) { row.output.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList() }
-    val time = if (outcome == Outcome.Running) {
-        formatSubagentElapsed(nowMs - command.startedAtMs)
-    } else {
-        "${formatSubagentElapsed(nowMs - (command.endedAtMs ?: nowMs))} ago"
-    }
-    val title = command.title.ifBlank { "Command" }
-    SheetCard {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = "$title, ${outcome.word}, $time" },
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                IconWell(TroupeIcons.TerminalSquare)
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = TroupeTheme.typography.body.copy(fontWeight = FontWeight.Medium), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    command.command?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = TroupeTheme.typography.code, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+    val text = command.command?.takeIf { it.isNotBlank() } ?: command.title.ifBlank { "Command" }
+    val detail = row.detail(nowMs)
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .then(if (lines.isNotEmpty()) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Hide output" else "Show output") { open = !open } else Modifier)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$text, ${outcome.word}, $detail"
+                    if (lines.isNotEmpty()) stateDescription = if (open) "Expanded" else "Collapsed"
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    when (outcome) {
-                        Outcome.Running -> CometSpinner(size = 14.dp)
-                        Outcome.Passed -> Icon(TroupeIcons.Check, contentDescription = null, tint = colors.success, modifier = Modifier.size(16.dp))
-                        Outcome.Failed -> Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-                        Outcome.Ended -> Box(Modifier.size(6.dp).background(colors.mutedForeground, TroupeRadii.Full))
-                    }
-                    Text(
-                        "${outcome.word} · $time",
-                        style = TroupeTheme.typography.numeric,
-                        color = if (outcome == Outcome.Failed) colors.destructive else colors.mutedForeground,
-                        maxLines = 1,
-                    )
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                when (outcome) {
+                    CommandOutcome.Running -> CometSpinner(size = 13.dp)
+                    CommandOutcome.Passed -> Icon(TroupeIcons.CircleCheck, contentDescription = null, tint = colors.success, modifier = Modifier.size(18.dp))
+                    CommandOutcome.Failed -> Icon(TroupeIcons.XCircle, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(18.dp))
+                    CommandOutcome.Ended -> Icon(TroupeIcons.Circle, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
                 }
             }
-            if (lines.isNotEmpty()) {
+            Column(Modifier.weight(1f)) {
+                Text(text, style = TroupeTheme.typography.code, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = TroupeTheme.typography.sheetRowSubtitle.copy(fontFeatureSettings = "tnum"), color = colors.mutedForeground, maxLines = 1)
+            }
+            if (lines.isNotEmpty()) DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground)
+        }
+        ChatCollapse(open) {
+            Column(Modifier.fillMaxWidth().padding(start = 44.dp, end = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val shown = if (full) lines else lines.takeLast(BACKGROUND_TAIL_LINES)
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = if (full) 320.dp else 120.dp)
-                        .background(colors.muted, RoundedCornerShape(12.dp))
+                        .background(colors.background, RoundedCornerShape(10.dp))
                         .verticalScroll(rememberScrollState(), enabled = full)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp, vertical = 10.dp),

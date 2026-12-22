@@ -4,62 +4,73 @@ import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.BackgroundCommandState
 
 /*
- * The live strip above the composer and the Work sheet it opens (mockup `chat-working`, `d-plan`,
- * `changes`, `d-subagents`, `d-background`). Plain Kotlin with no Compose types: the iOS wave
- * moves this file into shared code.
+ * The live strip above the composer and the Work sheet it opens (Chat UI v2 flows C and F). Plain
+ * Kotlin with no Compose types: the iOS wave moves this file into shared code.
  */
 
-/** The Work sheet's tabs, left to right. */
-enum class WorkTab(val title: String) { Plan("Plan"), Changes("Changes"), Subagents("Subagents"), Background("Background") }
+/** The Work sheet's tabs, left to right (v2 `F1`, `F5`). The plan docks above the composer instead. */
+enum class WorkTab(val title: String) { Changes("Changes"), Subagents("Subagents"), Background("Background") }
 
 /** What the strip's left side says about the turn. */
 sealed interface StripStatus {
     data object Idle : StripStatus
 
-    /** A muted spinner and the step that runs now ("Running bun test login"), running since [sinceMs]. */
+    /** A muted spinner and a short word ("Running tests"), running since [sinceMs]. */
     data class Working(val text: String, val sinceMs: Long? = null) : StripStatus
 
     /** A destructive dot and the step that failed ("bun run lint failed"). */
     data class Failed(val text: String) : StripStatus
 }
 
-/** "Plan n/m": [step] is the one in progress, else the count of settled entries. */
+/** "Plan 2 of 5": [step] is the one in progress, else the count of settled entries. */
 data class PlanProgress(val step: Int, val total: Int, val done: Int)
 
 data class ChangesCount(val files: Int, val added: Int, val removed: Int, val unseen: Boolean)
 
+/** A segment's count and whether something in it still runs (its spinner mark). */
+data class SegmentCount(val count: Int, val running: Boolean)
+
+/**
+ * The live strip (v2 `C1`, `F3`): a spinner, a short word and its time on the left; Subagents,
+ * Background and Changes segments on the right, each a mark and a count. It shows only while
+ * something runs or a step failed: an idle chat reaches the Work sheet from the "Worked" line.
+ */
 data class LiveStrip(
     val status: StripStatus = StripStatus.Idle,
-    val plan: PlanProgress? = null,
     val changes: ChangesCount? = null,
-    /** The current turn's subagents; 0 hides the segment. */
-    val subagents: Int = 0,
-    val subagentsRunning: Boolean = false,
-    /** Commands still running in the background: the idle status says so. */
-    val backgroundRunning: Int = 0,
+    val subagents: SegmentCount? = null,
+    val background: SegmentCount? = null,
     /** On a subagent's screen: the parent chat the Parent segment goes back to. */
     val parent: String? = null,
 ) {
     val visible: Boolean
-        get() = status != StripStatus.Idle || plan != null || changes != null || subagents > 0 || backgroundRunning > 0 || parent != null
+        get() = status != StripStatus.Idle || subagents?.running == true || background?.running == true || parent != null
 
-    /** The left side's words: the live or failed step, else the running background commands. */
+    /** The left side's word: the live or failed step, else what still runs after the turn. */
     val statusText: String?
         get() = when (status) {
             is StripStatus.Working -> status.text
             is StripStatus.Failed -> status.text
-            StripStatus.Idle -> backgroundHint(backgroundRunning)
+            StripStatus.Idle -> when {
+                subagents?.running == true -> STRIP_WORD_SUBAGENTS
+                background?.running == true -> STRIP_WORD_BACKGROUND
+                else -> null
+            }
         }
 
     /** One TalkBack sentence for the whole strip. */
     val label: String
         get() = listOfNotNull(
             statusText,
-            plan?.let { "Plan step ${it.step} of ${it.total}" },
-            changes?.let { "${plural(it.files, "changed file")}, ${it.added} added, ${it.removed} removed" + if (it.unseen) ", new" else "" },
-            subagents.takeIf { it > 0 }?.let { plural(it, "subagent") },
+            subagents?.let { plural(it.count, "subagent") + if (it.running) ", running" else "" },
+            background?.let { plural(it.count, "background command") + if (it.running) ", running" else "" },
+            changes?.let { plural(it.files, "changed file") + if (it.unseen) ", new" else "" },
         ).joinToString(". ")
 }
+
+/** The idle strip's words: short, so the strip never cuts them ("1 command …"). */
+const val STRIP_WORD_SUBAGENTS = "Subagents working"
+const val STRIP_WORD_BACKGROUND = "In background"
 
 fun planProgress(entries: List<PlanItem>): PlanProgress? {
     if (entries.isEmpty()) return null
@@ -71,7 +82,6 @@ fun planProgress(entries: List<PlanItem>): PlanProgress? {
 /** The strip for one chat screen; [parent] is set only on a subagent's screen. */
 fun liveStrip(
     status: StripStatus,
-    plan: List<PlanItem>,
     changes: ChangesUiState,
     subagents: List<SubagentRowState>,
     background: List<BackgroundCommand>,
@@ -80,13 +90,15 @@ fun liveStrip(
     val files = if (changes.hidden) emptyList() else changes.files
     return LiveStrip(
         status = status,
-        plan = planProgress(plan),
         changes = files.takeIf { it.isNotEmpty() }?.let { list ->
             ChangesCount(list.size, list.sumOf { it.added }, list.sumOf { it.removed }, unseen = list.any { it.unseen })
         },
-        subagents = subagents.size,
-        subagentsRunning = subagents.any { it.status == SubagentStatus.Running },
-        backgroundRunning = background.count { it.state == BackgroundCommandState.Running },
+        subagents = subagents.takeIf { it.isNotEmpty() }?.let { rows ->
+            SegmentCount(rows.size, running = rows.any { it.status == SubagentStatus.Running })
+        },
+        background = background.takeIf { it.isNotEmpty() }?.let { commands ->
+            SegmentCount(commands.size, running = commands.any { it.state == BackgroundCommandState.Running })
+        },
         parent = parent,
     )
 }
@@ -95,32 +107,42 @@ fun liveStrip(
 fun workTabs(changesHidden: Boolean): List<WorkTab> =
     if (changesHidden) WorkTab.entries - WorkTab.Changes else WorkTab.entries
 
+/** The muted count next to a tab's title ("Changes 3"); null draws none. */
+fun ChatWorkUiState.tabCount(tab: WorkTab): Int? = when (tab) {
+    WorkTab.Changes -> changes.files.size
+    WorkTab.Subagents -> subagents.size
+    WorkTab.Background -> background.size
+}.takeIf { it > 0 }
+
 /** What a strip tap asks for. Parent is navigation, so the sheet never sees it. */
-enum class StripTap { Status, Plan, Changes, Subagents }
+enum class StripTap { Status, Changes, Subagents, Background }
 
 /** Whether the Work sheet is up, and on which tab. */
-data class WorkSheet(val open: Boolean = false, val tab: WorkTab = WorkTab.Plan) {
+data class WorkSheet(val open: Boolean = false, val tab: WorkTab = WorkTab.Changes) {
     fun close(): WorkSheet = copy(open = false)
 
     fun select(tab: WorkTab): WorkSheet = copy(tab = tab)
 
+    /** Opens on [tab], or the first tab the chat has. */
+    fun openOn(tab: WorkTab, tabs: List<WorkTab>): WorkSheet = WorkSheet(open = true, tab = if (tab in tabs) tab else tabs.first())
+
     /**
-     * A segment opens its own tab. The status opens the tab that explains it: Background when only
-     * commands run, else the first tab with something in it.
+     * A segment opens its own tab. The status opens the tab that explains it: running subagents,
+     * then running commands, then the changes so far.
      */
     fun onTap(tap: StripTap, strip: LiveStrip, tabs: List<WorkTab>): WorkSheet {
         val wanted = when (tap) {
-            StripTap.Plan -> WorkTab.Plan
             StripTap.Changes -> WorkTab.Changes
             StripTap.Subagents -> WorkTab.Subagents
+            StripTap.Background -> WorkTab.Background
             StripTap.Status -> when {
-                strip.status == StripStatus.Idle && strip.backgroundRunning > 0 -> WorkTab.Background
-                strip.plan != null -> WorkTab.Plan
+                strip.subagents?.running == true -> WorkTab.Subagents
+                strip.background?.running == true -> WorkTab.Background
                 strip.changes != null -> WorkTab.Changes
-                strip.subagents > 0 -> WorkTab.Subagents
+                strip.subagents != null -> WorkTab.Subagents
                 else -> WorkTab.Background
             }
         }
-        return WorkSheet(open = true, tab = if (wanted in tabs) wanted else tabs.first())
+        return openOn(wanted, tabs)
     }
 }

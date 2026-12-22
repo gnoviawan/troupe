@@ -6,6 +6,9 @@ import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.data.workspace.GitFileStatus
+import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PlanEntry
@@ -16,6 +19,7 @@ import dev.usetroupe.android.feature.chat.work.AgentSwitch
 import dev.usetroupe.android.feature.chat.work.BackgroundRow
 import dev.usetroupe.android.feature.chat.work.ChangedFile
 import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
+import dev.usetroupe.android.feature.chat.work.ChangesSource
 import dev.usetroupe.android.feature.chat.work.ChangesUiState
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.LineStat
@@ -54,6 +58,7 @@ import dev.usetroupe.android.feature.chat.work.groupTurnActivity
 import dev.usetroupe.android.feature.chat.work.readableOutput
 import dev.usetroupe.android.feature.chat.work.subagentRowState
 import dev.usetroupe.android.feature.chat.work.subagentStatus
+import dev.usetroupe.android.feature.chat.work.toolCallChangedPaths
 import dev.usetroupe.android.feature.chat.work.toolCallPath
 import dev.usetroupe.android.feature.chat.work.troupeToolName
 import kotlinx.serialization.json.Json
@@ -479,13 +484,14 @@ object WorkMapping {
     /**
      * The files the chat's edit, delete and move calls touched, one row per resolved path with
      * summed counts and the status of the last call that took effect (`extractChangedFiles`, the
-     * session source of `use-chat-changed-files.ts`: this client reads no Git status).
+     * session source of `use-chat-changed-files.ts`). Only used outside a git repository: in one,
+     * [chatChangedFiles] lists git's uncommitted files instead.
      */
     fun changedFiles(calls: List<WorkToolCall>, cwd: String): List<ChangedFile> {
         val byPath = LinkedHashMap<String, ChangedFile>()
         for (call in calls) {
             val kind = call.kind?.value ?: continue
-            if (kind != "edit" && kind != "delete" && kind != "move") continue
+            if (kind !in CHANGE_KINDS) continue
             val raw = toolCallPath(call)?.trim()
             if (raw.isNullOrEmpty()) continue
             val path = resolveFilePath(raw, cwd).trim()
@@ -502,6 +508,75 @@ object WorkMapping {
             }
         }
         return byPath.values.toList()
+    }
+
+    private val CHANGE_KINDS = setOf("edit", "delete", "move")
+
+    /**
+     * Every resolved path the chat's file-changing calls touched, both ends of a move and every file
+     * of a multi-file edit included: the git rows the chat may claim. A failed call claims none
+     * (`sessionTouchedPaths`, `use-chat-changed-files.ts:160-171`).
+     */
+    fun sessionTouchedPaths(calls: List<WorkToolCall>, cwd: String): Set<String> {
+        val paths = LinkedHashSet<String>()
+        for (call in calls) {
+            if (call.kind?.value !in CHANGE_KINDS || call.status == ToolCallStatus.Failed) continue
+            for (raw in toolCallChangedPaths(call)) {
+                val path = resolveFilePath(raw, cwd)
+                if (path.isNotEmpty()) paths += path
+            }
+        }
+        return paths
+    }
+
+    /**
+     * One row per path of `/git/status` in its order, with `/git/diff-stat`'s counts; a path the
+     * stat does not list yet counts 0 (`gitChangedFiles`, `use-git-changed-files.ts:42-58`). A file
+     * with staged and unstaged entries shows its working-tree state unless that is a plain edit.
+     */
+    fun gitChangedFiles(statuses: List<GitStatusEntry>, stat: GitDiffStat?): List<GitChangedFile> =
+        statuses.groupBy { it.path }.map { (path, entries) ->
+            val unstaged = entries.firstOrNull { !it.staged }?.status
+            val staged = entries.firstOrNull { it.staged }?.status
+            val status = when {
+                unstaged != null && unstaged != GitFileStatus.Modified -> unstaged
+                staged != null && staged != GitFileStatus.Modified -> staged
+                else -> GitFileStatus.Modified
+            }
+            val counts = stat?.files?.get(path)
+            GitChangedFile(path, FilesMapping.changedStatus(status), counts?.added ?: 0, counts?.removed ?: 0)
+        }
+
+    /**
+     * The Changes list (`useChatChangedFiles`, `use-chat-changed-files.ts:184-210`): in a git
+     * repository, the uncommitted files this chat touched, with git's status and line counts, so a
+     * committed, discarded or deleted file drops out and files changed outside the chat never show.
+     * Outside one, every file the chat touched. Nothing while git is still being read.
+     */
+    fun chatChangedFiles(calls: List<WorkToolCall>, cwd: String, git: GitChanges): Pair<List<ChangedFile>, ChangesSource> = when (git) {
+        GitChanges.Unavailable -> changedFiles(calls, cwd) to ChangesSource.Session
+        GitChanges.Loading -> emptyList<ChangedFile>() to ChangesSource.Git
+        is GitChanges.Ready -> {
+            val touched = sessionTouchedPaths(calls, cwd)
+            git.files.mapNotNull { file ->
+                val path = resolveFilePath(file.path, git.root)
+                if (path !in touched) return@mapNotNull null
+                ChangedFile(path = path, dir = dirName(path, git.root), added = file.added, removed = file.removed, status = file.status)
+            } to ChangesSource.Git
+        }
+    }
+
+    /**
+     * What makes the Changes list worth reading again (`useGitChangedFiles` refresh triggers): a
+     * file-changing or shell call settling, and the turn starting or ending. An agent's own
+     * `git commit` touches no file the watcher sees, so a settled command counts too.
+     */
+    fun gitRefreshKey(model: TranscriptModel?, calls: List<WorkToolCall>): String {
+        if (model == null) return ""
+        val settled = calls.count { call ->
+            (call.kind?.value in CHANGE_KINDS || call.kind?.value == "execute") && !call.isRunning
+        }
+        return "$settled:${activeTurn(model)}"
     }
 
     /**
@@ -574,10 +649,10 @@ object WorkMapping {
     // ---- the chrome ----------------------------------------------------------------------------
 
     /**
-     * The live strip and the Work sheet of the open chat. This client has no editor and no Git
-     * sheet, so file opening stays off and the Changes list is the session's own (the web's no-Git
-     * source). [seen] maps a file path to the [fileStamp] it had when its diff was last opened.
-     * [background] is the newest list the chat's live agent sent ([backgroundCommandsFor]).
+     * The live strip and the Work sheet of the open chat. This client has no editor, so file
+     * opening stays off. The Changes list reads [git] ([chatChangedFiles]). [seen] maps a file path
+     * to the [fileStamp] it had when its diff was last opened. [background] is the newest list the
+     * chat's live agent sent ([backgroundCommandsFor]).
      */
     fun work(
         model: TranscriptModel?,
@@ -591,11 +666,14 @@ object WorkMapping {
         agentName: String? = null,
         parent: String? = null,
         projection: WorkProjection? = model?.let(::project),
+        git: GitChanges = GitChanges.Unavailable,
+        discard: DiscardState = DiscardState(),
     ): ChatWorkUiState {
         if (model == null || projection == null) {
             return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, agentName = agentName, parent = parent)
         }
-        val files = changedFiles(projection.calls, chat?.cwd.orEmpty()).map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
+        val (listed, source) = chatChangedFiles(projection.calls, chat?.cwd.orEmpty(), git)
+        val files = listed.map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
         val calls = projection.calls.associateBy { it.toolCallId }
         return ChatWorkUiState(
             plan = plan(model),
@@ -605,7 +683,15 @@ object WorkMapping {
                 val call = calls[command.toolCallId]
                 BackgroundRow(command, output = call?.let(::commandOutput).orEmpty(), exitCode = call?.terminalExitCode)
             },
-            changes = ChangesUiState(files = files, hidden = chat?.quick == true),
+            changes = ChangesUiState(
+                files = files,
+                hidden = chat?.quick == true,
+                source = source,
+                canDiscard = canControl && git is GitChanges.Ready,
+                turnActive = activeTurn(model),
+                discarding = discard.running,
+                discardError = discard.error,
+            ),
             parent = parent,
             agentName = agentName,
             nowMs = nowMs,
@@ -659,3 +745,22 @@ object WorkMapping {
 
     private fun lastLine(text: String?): String? = text?.lineSequence()?.map { it.trim() }?.lastOrNull { it.isNotEmpty() }
 }
+
+/**
+ * The checkout's uncommitted files (`GitChangedFiles`, `use-git-changed-files.ts:20-27`). Loading
+ * until `/git/status` and `/git/diff-stat` both answered; unavailable when the chat has no folder or
+ * status failed (not a repository); [Ready.root] is the repository root the paths are relative to.
+ */
+sealed interface GitChanges {
+    data object Loading : GitChanges
+
+    data object Unavailable : GitChanges
+
+    data class Ready(val root: String, val files: List<GitChangedFile>) : GitChanges
+}
+
+/** One uncommitted file; [path] is relative to the repository root. */
+data class GitChangedFile(val path: String, val status: ChangedFileStatus, val added: Int, val removed: Int)
+
+/** "Discard all" in flight, or how the last one failed. */
+data class DiscardState(val running: Boolean = false, val error: String? = null)
