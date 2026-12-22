@@ -160,7 +160,8 @@ describe('web-server-api (fetch client)', () => {
         stack: 's'.repeat(4097),
         componentStack: null,
         errorType: null,
-        frames: null
+        frames: null,
+        pageAgeMs: expect.any(Number)
       })
     })
 

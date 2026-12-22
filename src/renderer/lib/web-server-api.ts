@@ -54,6 +54,7 @@ import {
   parseBody,
   postJson,
   runIpcCommand,
+  servedPageAgeMs,
   serverBase,
   worktreeCreateKey
 } from './ipc/http'
@@ -514,7 +515,8 @@ export const webServerLog = {
         payload.componentStack === undefined ? null : capLogField(payload.componentStack),
       errorType: payload.errorType === undefined ? null : capLogField(payload.errorType),
       frames: payload.frames ?? null,
-      client: 'react-web'
+      client: 'react-web',
+      pageAgeMs: servedPageAgeMs()
     })
     if (!res.success) throw new Error(res.error)
   }

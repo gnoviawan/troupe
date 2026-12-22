@@ -84,6 +84,18 @@ export function serverBase(): string {
 }
 
 /**
+ * How long ago the host behind `serverBase()` served this page, which then has that host's
+ * version. Null for a page from elsewhere: another saved host's, or Connect's web app, which
+ * reaches a host by a relay path of its own origin.
+ */
+export function servedPageAgeMs(): number | null {
+  const base = serverBase()
+  if (!base || base !== globalThis.location?.origin) return null
+  // Not `performance.now()`, which can stop while the computer sleeps.
+  return Math.max(0, Date.now() - performance.timeOrigin)
+}
+
+/**
  * A typed device-trust refusal (`DEVICE_REVOKED`, `REMOTE_POLICY_OFF`, ...)
  * from a remote host: drop that host's credential so revoked trust is not kept
  * locally. Only while `remote` is still the active route does it also drop the
