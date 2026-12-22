@@ -381,19 +381,21 @@ class ChatViewModel(
                 .distinctUntilChanged()
                 .collect { (ws, chat) -> if (ws != null && chat != null) ws.markRead(chat.id) }
         }
-        // A switch that lands while the chat is on screen moves it to the new session.
+        // A chat the list folds into a newer session (a switch made here or anywhere, landing while
+        // it is on screen or before the list had loaded) moves to that session.
         viewModelScope.launch {
-            modelSource.flatMapLatest { it ?: flowOf(null) }
-                .map { it?.let(SwitchChain::forwardOf) }
+            combine(sessions.workspace.flatMapLatest { it?.chats ?: flowOf(emptyList()) }, chatId) { chats, id ->
+                id?.let { newerOf(chats, it) }
+            }
                 .distinctUntilChanged()
-                .collect { forward -> if (forward != null) follow(forward) }
+                .collect { newer -> if (newer != null) follow(SessionId(newer)) }
         }
     }
 
     /**
      * Shows [requested] (null: no chat). Idempotent for the same chat. A chat that switched agents
      * shows as its newest session, the one the chat list's row stands for, with the earlier ones
-     * drawn above it; when the list has not named it yet, the chat's own switch marker does.
+     * drawn above it.
      */
     fun show(requested: String?) {
         val id = requested?.let(::newestOf)
@@ -421,7 +423,6 @@ class ChatViewModel(
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             try {
                 val model = ws.openTranscript(SessionId(id))
-                if (SwitchChain.forwardOf(model.value)?.let(::follow) == true) return@launch
                 modelSource.value = model
                 opening.value = ChatMapping.Opening.Open
             } catch (e: CancellationException) {
@@ -433,16 +434,14 @@ class ChatViewModel(
     }
 
     /**
-     * Moves to [forward], the session this chat switched to, keeping the draft: at open, and when
-     * the switch lands while the chat is on screen. False for a session already followed (a cycle)
-     * or past [SwitchChain.MAX_HOPS].
+     * Moves to [forward], the session this chat continues in, keeping the draft. Skips a session
+     * already followed (a cycle) and stops after [SwitchChain.MAX_HOPS].
      */
-    private fun follow(forward: SessionId): Boolean {
-        if (followed.size > SwitchChain.MAX_HOPS || !followed.add(forward.value)) return false
+    private fun follow(forward: SessionId) {
+        if (followed.size > SwitchChain.MAX_HOPS || !followed.add(forward.value)) return
         val draft = local.value.draft
         open(forward.value)
         local.update { it.copy(draft = draft) }
-        return true
     }
 
     /** Reload: close and reopen the transcript (cache, tail, live stream). */
@@ -700,8 +699,16 @@ class ChatViewModel(
     private fun transcriptModel(): TranscriptModel? = modelSource.value?.value
 
     /** The session the chat list's row for [id] stands for: [id] itself unless it switched agents. */
-    private fun newestOf(id: String): String =
-        sessions.workspace.value?.chats?.value?.firstOrNull { row -> row.chainIds.any { it.value == id } }?.id?.value ?: id
+    private fun newestOf(id: String): String = newerOf(sessions.workspace.value?.chats?.value.orEmpty(), id) ?: id
+
+    /**
+     * The newer session [id] continues in, by the list's fold of the host's `continuedFrom` edges.
+     * The edge, not the old session's switch marker (`resolveSwitchRedirect`), decides: a marker
+     * can outlive its target, or name one the host never linked back, and following it would hide
+     * a transcript that is still readable here.
+     */
+    private fun newerOf(chats: List<ChatSummary>, id: String): String? =
+        chats.firstOrNull { row -> row.id.value != id && row.chainIds.any { it.value == id } }?.id?.value
 
     /** Agent names by stored config id and catalog id, for the switch divider. */
     private fun agentNames(entries: List<ComposerAgentEntry>): Map<String, String> =

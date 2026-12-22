@@ -168,8 +168,6 @@ class SwitchChainTest : PlatformTest() {
         assertFalse(spliced.canLoadOlder)
 
         assertEquals(spliced, SwitchChain.splice(spliced, SwitchChain.EarlierStep.Tail(source), sourcePage, limit = 50).copy(earlier = spliced.earlier), "a repeated page adds nothing")
-        assertNull(SwitchChain.forwardOf(spliced), "the earlier session's marker is not a redirect")
-        assertEquals(target, SwitchChain.forwardOf(TranscriptFold.fromHistory(source, sourcePage)))
     }
 
     @Test

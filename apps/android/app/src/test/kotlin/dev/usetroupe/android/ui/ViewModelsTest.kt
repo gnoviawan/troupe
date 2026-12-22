@@ -626,14 +626,16 @@ class ViewModelsTest {
         vm.show("c2")
         runCurrent()
         vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("half typed")))
-        val switched = SwitchMarker("switch:seq-9", 9, "claude-acp", "codex-acp", SessionId("c9"), "summary")
-        ws.transcriptOf("c2").update { it.copy(switches = listOf(switched)) }
+        val marker = SwitchMarker("switch:seq-9", 9, "claude-acp", "codex-acp", SessionId("c9"), "summary")
+        ws.transcriptOf("c2").update { it.copy(switches = listOf(marker)) }
+        runCurrent()
+        assertEquals("the marker alone does not move: the list has not linked c9 back", "c2", places.load().chatId)
+        val c2 = ws.chats.value.first { it.id.value == "c2" }
+        ws.chats.value = ws.chats.value.filterNot { it == c2 } +
+            c2.copy(id = SessionId("c9"), chainIds = listOf(SessionId("c2"), SessionId("c9")))
         runCurrent()
         assertEquals("c9", places.load().chatId)
         assertEquals("half typed", vm.composer.value.draft.text)
-        ws.transcriptOf("c9").update { it.copy(switches = listOf(switched.copy(key = "switch:seq-2", newSessionId = SessionId("c2")))) }
-        runCurrent()
-        assertEquals("a cycle back to a followed session stays put", "c9", places.load().chatId)
     }
 
     @Test

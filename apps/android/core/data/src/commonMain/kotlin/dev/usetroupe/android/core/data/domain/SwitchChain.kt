@@ -16,8 +16,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * as one chat; these pure rules do the same here:
  * - the handoff prompt's wire framing never shows as the user's message ([stripHandoff]);
  * - the chat draws the earlier session above its own items ([splice], [nextEarlierStep]);
- * - the chat list shows one row per chain, the newest session ([foldChains]);
- * - opening an older session lands on the newest one ([forwardOf]).
+ * - the chat list shows one row per chain, the newest session, and opening any session of it
+ *   lands there ([foldChains], [ChatSummary.chainIds]).
  */
 object SwitchChain {
     /** Key prefix of the items and markers drawn from an earlier session (`SWITCH_SPLICE_ID_PREFIX`). */
@@ -195,16 +195,6 @@ object SwitchChain {
             earlier = into.earlier ?: from.earlier,
             continuedFrom = into.continuedFrom ?: from.continuedFrom,
         )
-    }
-
-    /**
-     * Where opening [model]'s chat should land instead: the session its newest own marker names
-     * (`resolveSwitchRedirect`, `stores/acp-store/helpers.ts`). Null when it was never switched
-     * away from, or the marker is corrupt.
-     */
-    fun forwardOf(model: TranscriptModel): SessionId? {
-        val last = model.switches.lastOrNull { !it.spliced } ?: return null
-        return last.newSessionId.takeIf { it.value.isNotBlank() && it != model.chatId && last.toConfigId.isNotBlank() }
     }
 
     // ---- the chat list -------------------------------------------------------------------------
