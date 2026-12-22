@@ -60,7 +60,6 @@ fn hooks() -> Hooks<State> {
         pick_agent: Rc::new(|_, _, _| {}),
         switch: Rc::new(|_, _, _| {}),
         selector: super::selector::hooks(),
-        account: Rc::new(|_, _, _| {}),
         attachment: Rc::new(|_, _| {}),
         queue: Rc::new(|_, _, _| {}),
         control: Rc::new(|_, _| {}),
