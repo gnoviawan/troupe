@@ -353,9 +353,12 @@ async fn a_member_missing_from_a_whole_record_keeps_their_routines_at_start() {
     assert_eq!(scopes(&service), ["crew:reader", "crew:writer"]);
 }
 
+/// A way to spoil the crew folder, with the name a failure prints.
+type Damage = (&'static str, fn(&std::path::Path));
+
 #[tokio::test]
 async fn a_crew_record_that_did_not_load_whole_deletes_nothing_at_start() {
-    let damages: [(&str, fn(&std::path::Path)); 4] = [
+    let damages: [Damage; 4] = [
         ("missing", |dir| {
             std::fs::remove_file(dir.join("crew.json")).unwrap();
         }),
