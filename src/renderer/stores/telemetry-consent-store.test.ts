@@ -60,6 +60,7 @@ function heldHost(initial: TelemetryView) {
   let state = initial
   const held: Array<() => void> = []
   const failed = new Set<number>()
+  const lost = new Set<number>()
   mocks.get.mockImplementation(
     () =>
       new Promise<IpcResult<TelemetryView>>((resolve) => {
@@ -81,6 +82,10 @@ function heldHost(initial: TelemetryView) {
             errors: change.errors ?? state.errors,
             noticed_at_ms: change.noticed ? 1 : state.noticed_at_ms
           }
+          if (lost.has(index)) {
+            resolve({ success: false, error: 'connection lost', code: 'NETWORK' })
+            return
+          }
           resolve({ success: true, data: state })
         })
       })
@@ -99,6 +104,10 @@ function heldHost(initial: TelemetryView) {
     },
     async fail(index: number) {
       failed.add(index)
+      await this.serve(index)
+    },
+    async loseReply(index: number) {
+      lost.add(index)
       await this.serve(index)
     }
   }
@@ -286,16 +295,34 @@ describe('useTelemetryConsentStore', () => {
       expect(sent()).toEqual([{ usage: 'granted', errors: 'granted' }, { usage: 'denied' }])
     })
 
-    it('is refused again when the newer refusal could not be saved', async () => {
+    it('is refused again when the newer refusal could not be saved, and only that', async () => {
+      const host = heldHost(VIEW)
+      const { change } = useTelemetryConsentStore.getState()
+      void change({ usage: 'granted', errors: 'granted' })
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      void change({ usage: 'denied' })
+      await host.fail(1)
+
+      await host.serve(0)
+      await host.serve(2)
+      expect(host.state).toMatchObject({ usage: 'denied', errors: 'granted' })
+      expect(sent()).toEqual([
+        { usage: 'granted', errors: 'granted' },
+        { usage: 'denied' },
+        { usage: 'denied' }
+      ])
+    })
+
+    it('is refused again when it granted over a newer refusal and its reply was lost', async () => {
       const host = heldHost(VIEW)
       const { change } = useTelemetryConsentStore.getState()
       void change({ usage: 'granted' })
       await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
       void change({ usage: 'denied' })
-      await vi.advanceTimersByTimeAsync(0)
-      await host.fail(1)
+      await host.serve(1)
 
-      await host.serve(0)
+      await host.loseReply(0)
+      expect(host.state.usage).toBe('granted')
       await host.serve(2)
       expect(host.state.usage).toBe('denied')
       expect(sent()).toEqual([{ usage: 'granted' }, { usage: 'denied' }, { usage: 'denied' }])

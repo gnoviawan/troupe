@@ -83,6 +83,8 @@ pub struct NoticeUi {
     pub asked_host: bool,
     pub open: bool,
     pub saving: Option<Answers>,
+    /// The usage switch's last press. After one, the notice never records itself.
+    pressed: Option<bool>,
     pub not_saved: bool,
     seen_since: Option<f64>,
     seen_recorded: bool,
@@ -244,6 +246,12 @@ impl State {
                 undone = p.saved(&change, request.asked, late.is_some());
             }
         });
+        // A late save may have landed although its reply was lost.
+        if outcome.is_err()
+            && let Some(Out { asked, change: Some(change), .. }) = late
+        {
+            undone = p.saved(&change, asked, true);
+        }
         if let Some(out) = answered {
             p.out = None;
             self.privacy_settled(out.purpose, outcome.map_err(|failure| failure.code));
@@ -358,7 +366,7 @@ impl State {
         let visible = self.notify.visible;
         let front = visible && self.toasts.visible().is_empty();
         let p = &mut self.session.privacy;
-        if !p.notice.open || p.notice.seen_recorded || p.noticed() {
+        if !p.notice.open || p.notice.seen_recorded || p.notice.pressed.is_some() || p.noticed() {
             return None;
         }
         if !(front && p.notice.drawn.get()) {
@@ -376,9 +384,11 @@ impl State {
         None
     }
 
+    /// `with_usage` saves the usage answer alone: a press on its switch answers nothing about
+    /// error reports.
     fn privacy_record(&mut self, answers: Answers, with_usage: bool) {
         let p = &mut self.session.privacy;
-        let change = if p.unsaved_pending().is_some() {
+        let change = if !with_usage && p.unsaved_pending().is_some() {
             answers.change()
         } else {
             Change {
@@ -396,13 +406,18 @@ impl State {
         let answers = p.notice_answers();
         let next = Answers { usage: !answers.usage, ..answers };
         p.notice.saving = Some(next);
+        p.notice.pressed = Some(next.usage);
         self.privacy_record(next, true);
     }
 
     pub(crate) fn privacy_notice_close(&mut self, reason: &str) {
-        let answers = self.session.privacy.notice_answers();
-        if !self.session.privacy.noticed() {
-            self.privacy_record(answers, false);
+        let p = &self.session.privacy;
+        let noticed = p.noticed();
+        let pressed = p.notice.pressed.filter(|_| !noticed);
+        let shown = p.notice_answers();
+        let answers = Answers { usage: pressed.unwrap_or(shown.usage), ..shown };
+        if !noticed {
+            self.privacy_record(answers, pressed.is_some());
         }
         log::info!("[privacy-notice] {reason}: usage={}", on_off(answers.usage));
         self.session.privacy.notice.open = false;
