@@ -23,6 +23,9 @@ pub const PRIVACY_COPY: &[(&str, &str)] = &[
     ("answers.errors.description", "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first, but text it does not recognise, such as a name, a key or part of a file, can still get through."),
     ("onboarding.title", "Help make Troupe better"),
     ("onboarding.body", "Choose what this computer shares with the Troupe team. You can change it any time in Settings, Privacy."),
+    ("acquisition.label", "How did you hear about Troupe?"),
+    ("acquisition.description", "Optional. Sent once with your usage stats."),
+    ("acquisition.placeholder", "Choose one"),
     ("onboarding.ping", "Troupe also sends an anonymous ping."),
     ("notice.title", "Troupe now shares usage stats"),
     ("notice.body", "Which features and agents you use, tied to a random install ID. Never your code, prompts or file paths."),
@@ -56,6 +59,31 @@ pub const PRIVACY_COPY: &[(&str, &str)] = &[
     ("error.save", "Could not save the change. Try again."),
     ("error.continueUnsaved", "Continue without saving"),
     ("viewOnly", "View only on this device. The host owner changes what this host shares."),
+];
+
+/// Where a new user heard about Troupe (`AcquisitionSource`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcquisitionSource {
+    Github,
+    X,
+    Youtube,
+    Friend,
+    Search,
+    Newsletter,
+    Other,
+}
+
+/// `ACQUISITION_OPTIONS`. `None` declines to answer, and nothing is sent for it.
+pub const ACQUISITION_OPTIONS: [(Option<AcquisitionSource>, &str); 8] = [
+    (Some(AcquisitionSource::Github), "GitHub"),
+    (Some(AcquisitionSource::X), "X or Twitter"),
+    (Some(AcquisitionSource::Youtube), "YouTube"),
+    (Some(AcquisitionSource::Friend), "A friend"),
+    (Some(AcquisitionSource::Search), "Search"),
+    (Some(AcquisitionSource::Newsletter), "A newsletter"),
+    (Some(AcquisitionSource::Other), "Other"),
+    (None, "Prefer not to say"),
 ];
 
 /// The string for `key`. Panics on an unknown key: a typo is a bug, caught by any test that
@@ -127,6 +155,8 @@ pub struct Change {
     /// The count of the view a grant acted on. An older host rejects this field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub consent_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard_from: Option<AcquisitionSource>,
 }
 
 /// The host's consent count as this client knows it. `elsewhere` grows when the count moved by

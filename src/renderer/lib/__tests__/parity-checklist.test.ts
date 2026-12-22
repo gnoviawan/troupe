@@ -4417,6 +4417,18 @@ describe('Privacy consent parity (React, Rune)', () => {
     expect(Object.fromEntries(rust)).toEqual({ ...PRIVACY_COPY })
   })
 
+  it('Rune asks where the user heard about Troupe with the same options', async () => {
+    const { ACQUISITION_OPTIONS } = await import('../../components/settings/privacy/privacy-copy')
+    const model = readFileSync(RUNE_PRIVACY, 'utf-8')
+    const table = model.match(/ACQUISITION_OPTIONS[^=]*=\s*\[([\s\S]*?)\n\];/)?.[1] ?? ''
+    const rows = [...table.matchAll(/\((?:Some\(AcquisitionSource::(\w+)\)|None), "([^"]+)"\)/g)]
+    expect(
+      rows.map(([, source, label]) => ({ value: source?.toLowerCase() ?? 'none', label }))
+    ).toEqual([...ACQUISITION_OPTIONS])
+    const step = readFileSync(join(RUNE_APP, 'first_run_privacy.rs'), 'utf-8')
+    expect(step).toContain('if p.asks_acquisition()')
+  })
+
   it('Rune reads and changes consent through /api/telemetry with the same fields', () => {
     const model = readFileSync(RUNE_PRIVACY, 'utf-8')
     expect(model).toContain('ROUTE: &str = "/api/telemetry"')
@@ -4426,7 +4438,8 @@ describe('Privacy consent parity (React, Rune)', () => {
       'errors',
       'anonymous',
       'reset_install_id',
-      'consent_count'
+      'consent_count',
+      'heard_from'
     ]) {
       expect(model).toMatch(new RegExp(`pub ${field}: Option<`))
     }
