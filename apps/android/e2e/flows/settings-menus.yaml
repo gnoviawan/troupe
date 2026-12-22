@@ -37,15 +37,17 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: "Add to chat"
 - extendedWaitUntil:
-    visible: "Mention a file"
+    visible: "Mention a repo file"
     timeout: 10000
 - takeScreenshot: menus-attach
+- tapOn: "Skills and commands.*"
 - scrollUntilVisible:
     element: "/review, Review the changes so far"
     direction: DOWN
 - back
+- back
 - extendedWaitUntil:
-    notVisible: "Mention a file"
+    notVisible: "Mention a repo file"
     timeout: 10000
 - tapOn: "Message"
 - inputText: "/rev"

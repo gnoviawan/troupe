@@ -34,6 +34,7 @@ import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 
 /**
  * The only activity. It builds the screen models from the [AppGraph], opens Connect sign-in in
@@ -63,7 +64,12 @@ class MainActivity : ComponentActivity() {
                     hosts = hostsVm,
                     shell = shellVm,
                     chat = viewModel { ChatViewModel(c.sessions, c.appState) },
-                    launcher = viewModel { LauncherViewModel(c.sessions) },
+                    launcher = viewModel {
+                        LauncherViewModel(
+                            c.sessions,
+                            computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
+                        )
+                    },
                     settings = viewModel {
                         SettingsViewModel(
                             settings = c.settings,

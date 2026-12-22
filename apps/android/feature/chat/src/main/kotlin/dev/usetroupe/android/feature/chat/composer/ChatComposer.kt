@@ -86,7 +86,9 @@ fun ChatComposer(
         state.permission?.let { PermissionPrompt(it, onEvent) }
         state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
-        state.menu?.let { menu -> InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }) }
+        state.menu?.let { menu ->
+            InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }, onPicker = { onEvent(ComposerEvent.Picker(it)) })
+        }
         DockedComposerCard(dock) {
             state.notice?.let { NoticeDock(it, onEvent) }
             AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
@@ -127,6 +129,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         visible = state.sheet == ComposerSheet.Add,
         enabled = state.enabled,
         assist = state.assist,
+        attached = state.draft.attachments.mapTo(HashSet()) { it.id },
         onDismiss = { onEvent(ComposerEvent.CloseSheet) },
         onPick = { source ->
             onEvent(ComposerEvent.CloseSheet)
