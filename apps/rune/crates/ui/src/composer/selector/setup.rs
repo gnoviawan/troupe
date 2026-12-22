@@ -277,7 +277,7 @@ fn sign_in_form<S: 'static>(
             .find(|m| &m.id == mid)
             .map_or(mid.as_str(), |m| m.name.as_str());
         return out.child(
-            Button::new(format!("Signing in with {name}…"))
+            Button::new(format!("Signing in with {}…", name.strip_prefix("Sign in with ").unwrap_or(name)))
                 .variant(ButtonVariant::Default)
                 .size(ButtonSize::Sm)
                 .disabled(true)

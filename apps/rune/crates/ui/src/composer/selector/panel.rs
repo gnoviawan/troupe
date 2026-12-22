@@ -10,14 +10,16 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::account::{account_list, account_row};
-use super::chip::{search_bar, tab_strip};
+use super::chip::search_bar;
 use super::flyout::flyout_focus_keys;
-use super::options::session_options;
+use super::options::{EFFORT, session_options};
 use super::rows::{Glyphs, ModelRow, PANEL_PAD, agent_row, context_summary, divider, hint_row, model_row, section_label};
 use super::setup::setup_view;
 use super::states::{Lead, busy, install, message, other_error, own_error};
+use super::tabs::tab_strip;
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
 
+pub(super) const PANEL_WIDTH: f32 = 340.0;
 /// How tall the list grows before it scrolls.
 const LIST_MAX: f32 = 288.0;
 /// What a short window leaves of it: three rows. Below that the whole middle scrolls.
@@ -98,7 +100,7 @@ pub fn selector_panel<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, h
     // Not while a busy chat asks its question, nor for an agent without models.
     let nothing_to_choose = matches!(p.view, PanelView::Other { confirming: true, .. } | PanelView::Current { catalog: None });
     if let Some(other) = p.other_hint_tab.as_ref().filter(|_| spec.setup.is_none() && !nothing_to_choose) {
-        middle = middle.child(hint_row(t, None, format!("Choose a model to set Thinking and Fast mode for {}.", other.name)));
+        middle = middle.child(hint_row(t, None, format!("Choose a model to set {EFFORT} and Fast mode for {}.", other.name)));
     }
 
     let mut panel = panel.child(search_bar(t, spec, hooks)).child(middle);

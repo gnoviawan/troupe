@@ -16,6 +16,7 @@ pub mod samples;
 pub mod setup;
 pub mod sheet;
 pub mod states;
+pub mod tabs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -30,6 +31,7 @@ pub use chip::{handoff_line, selector_chip};
 pub use flyout::flyout_focus_keys;
 pub use panel::selector_panel;
 pub use rows::tab_icon_data;
+pub use tabs::{tab_room, tab_width};
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +127,6 @@ pub struct SelectorSpec<'a> {
     pub armed: bool,
     /// The armed target's name: whom the next message goes to.
     pub armed_name: Option<String>,
-    pub pending: bool,
     /// The composer's own agent, armed or not: its tab carries the dot while another is viewed.
     pub current_config_id: Option<String>,
     /// The panel opens under the chip (the launcher, whose composer has the room there).

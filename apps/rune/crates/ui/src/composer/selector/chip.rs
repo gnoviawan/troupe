@@ -2,30 +2,30 @@
 //! that says who gets the next message after a switch.
 
 use crate::overlay::FieldMenu as _;
-use model::selector::{AgentTab, PanelView, agent_tab_selected, same_config};
-use rune::{El, KeyEvent, Span, Tx, col, el, icon, row, text, text_input};
+use model::selector::PanelView;
+use rune::{El, KeyEvent, Span, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::account::chip_dot;
-use super::panel::selector_panel;
-use super::rows::{agent_glyph, agent_glyph_or_bot, divider, section_label, tab_icon_data};
+use super::panel::{PANEL_WIDTH, selector_panel};
+use super::rows::agent_glyph_or_bot;
 use crate::composer::account_chip::ChipDot;
+use crate::composer::controls::{chevron, chip};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::Spinner;
-use crate::base::button::GHOST_PRESS;
 use crate::base::diff_stat_counts::tabular;
 use crate::base::{IconActionButton, IconActionSize};
 use crate::overlay::{PANELS, Placement, Popover};
 use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 
 /// The composer's agent and model chip with its panel (on the phone it opens the sheet), and the
-/// cancel button when a mid-chat switch is armed. `compact` (the composer at
-/// rest) drops the effort and the chevron.
+/// cancel button when a mid-chat switch is armed. A `narrow` composer has no
+/// room for the effort.
 pub fn selector_chip<S: 'static>(
     t: &'static Tokens,
     spec: &SelectorSpec<'_>,
-    compact: bool,
+    narrow: bool,
     hooks: &SelectorHooks<S>,
     on_close: impl Fn(&mut S) + Clone + 'static,
 ) -> El {
@@ -87,21 +87,13 @@ pub fn selector_chip<S: 'static>(
         let on = hooks.act.clone();
         let next_open = !spec.open;
         let account = spec.account.as_ref();
-        let mut pill = row()
-            .key(format!("{}-agent", spec.key))
-            .role("button")
-            .label(match account {
-                Some(a) if a.dot != ChipDot::Ok => format!("{}. {}", spec.pill_aria, a.aria),
-                _ => spec.pill_aria.clone(),
-            })
-            .h(28.0)
-            .px(6.0)
-            .gap(6.0)
-            .items_center()
+        let label = match account {
+            Some(a) if a.dot != ChipDot::Ok => format!("{}. {}", spec.pill_aria, a.aria),
+            _ => spec.pill_aria.clone(),
+        };
+        let mut pill = chip(t, format!("{}-agent", spec.key), label, spec.open)
             .min_w(0.0)
             .max_w(240.0)
-            .radius(8.0)
-            .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(GHOST_PRESS))
             .disabled(spec.disabled)
             .child(chip_glyph(14.0))
             .child(
@@ -113,7 +105,7 @@ pub fn selector_chip<S: 'static>(
                     .min_w(0.0),
             );
         if !spec.armed
-            && !compact
+            && !narrow
             && let Some(effort) = &spec.effort_name
         {
             pill = pill.child(
@@ -124,11 +116,8 @@ pub fn selector_chip<S: 'static>(
             );
         }
         pill = pill.children(account.and_then(|a| chip_dot(t, a)));
-        if !spec.armed && (!compact || spec.pending) {
-            pill = pill.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).a11y_hidden());
-        }
-        if spec.open {
-            pill = pill.fill(c.foreground.alpha(0.10));
+        if !spec.armed {
+            pill = pill.child(chevron(c.muted_foreground));
         }
         if !spec.disabled {
             pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
@@ -142,7 +131,7 @@ pub fn selector_chip<S: 'static>(
         let panel = selector_panel(t, spec, hooks, &mut flyouts);
         let trigger = Popover::new(format!("{}-agent-menu", spec.key), pill)
             .label("Agent and model selector")
-            .width(340.0)
+            .width(PANEL_WIDTH)
             .padding(0.0)
             .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
             .open(spec.open)
@@ -264,71 +253,4 @@ pub(super) fn search_bar<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>
         bar = bar.child(text(count.to_string()).key(format!("{}-selector-count", spec.key)).font(tabular(TEXT_XS)).color(c.muted_foreground).pr(6.0));
     }
     bar
-}
-
-/// The agents a pick can go to, by name, and the rest behind "More agents". While another
-/// agent's models show, the composer's own agent carries a dot.
-pub(super) fn tab_strip<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>) -> Option<El> {
-    let p = &spec.projection;
-    let has_more = !p.tabs.overflow.is_empty();
-    if p.searching || (p.tabs.visible.len() <= 1 && !has_more) {
-        return None;
-    }
-    let c = &t.colors;
-    let h = if spec.touch { 44.0 } else { 28.0 };
-    let tab_box = |key: String, label: String, selected: bool, act: SelectorAct| -> El {
-        let mut tab = row()
-            .key(key)
-            .role("tab")
-            .label(label)
-            .checked(selected)
-            .h(h)
-            .gap(6.0)
-            .center()
-            .radius(8.0)
-            .hover(c.foreground.alpha(if selected { 0.0 } else { 0.06 }))
-            .press(c.foreground.alpha(GHOST_PRESS))
-            .focusable(!spec.disabled)
-            .disabled(spec.disabled);
-        if selected {
-            tab = tab.fill(c.foreground.alpha(0.10));
-        }
-        if !spec.disabled {
-            let on = hooks.act.clone();
-            tab = tab.on_press(move |s: &mut S, tx: &mut Tx| on(s, act.clone(), tx));
-        }
-        tab
-    };
-    let ink = |selected: bool| if selected { c.foreground } else { c.muted_foreground };
-    let mut strip = row().key(format!("{}-selector-tabs", spec.key)).role("tablist").label("Agents").mx(4.0).gap(2.0).items_center();
-    let viewing_current = p.showing_more || same_config(p.view_id.as_deref(), spec.current_config_id.as_deref());
-    for tab in &p.tabs.visible {
-        let selected = !p.showing_more && agent_tab_selected(tab, p.view_id.as_deref());
-        let current = !viewing_current && is_current(tab, spec);
-        let label = if current { format!("{}, current agent", tab.name) } else { tab.name.clone() };
-        let mut btn = tab_box(format!("{}-tab-{}", spec.key, tab.config_id), label, selected, SelectorAct::SelectTab(tab.config_id.clone()))
-            .px(6.0)
-            .min_w(0.0)
-            .child(agent_glyph(t, spec.agent_icons, &tab_icon_data(tab), 14.0, ink(selected)))
-            .child(text(tab.name.clone()).key("name").font(TEXT_XS).color(ink(selected)).single_line().truncate().shrink().min_w(0.0));
-        // The picked tab keeps its whole name; the others give way.
-        btn = if selected { btn } else { btn.shrink().help_when_descendant_truncated("name", tab.name.clone(), None) };
-        if current {
-            btn = btn.child(el().key("current").size(6.0, 6.0).radius(3.0).fill(c.success).a11y_hidden());
-        }
-        strip = strip.child(btn);
-    }
-    if has_more {
-        let selected = p.showing_more || p.view_in_overflow;
-        strip = strip.child(
-            tab_box(format!("{}-tab-more", spec.key), "More agents".to_owned(), selected, SelectorAct::ShowMore)
-                .w(h)
-                .child(icon(&i::MORE_HORIZONTAL, 14.0).color(ink(selected)).a11y_hidden()),
-        );
-    }
-    Some(col().w_full().child(section_label(t, "Agent")).child(strip).child(divider(t).mt(8.0)))
-}
-
-fn is_current(tab: &AgentTab, spec: &SelectorSpec<'_>) -> bool {
-    agent_tab_selected(tab, spec.current_config_id.as_deref())
 }

@@ -15,6 +15,7 @@ struct S {
     flyout: Option<String>,
     accounts_open: bool,
     open: bool,
+    narrow: bool,
     /// The width of the pane the composer sits in, against the window's left edge.
     pane: f32,
     acts: Vec<SelectorAct>,
@@ -50,7 +51,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
     if let Some(account) = &mut spec.account {
         account.open |= s.accounts_open;
     }
-    let chip = selector_chip(t, &spec, false, &hooks(), |_| {});
+    let chip = selector_chip(t, &spec, s.narrow, &hooks(), |_| {});
     let pane = col()
         .w(s.pane)
         .h_full()
@@ -63,7 +64,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
 }
 
 fn window(sample: Sample, size: (f32, f32), pane: f32) -> Runtime<S> {
-    let state = S { sample, fields: Fields::of(sample), flyout: None, accounts_open: false, open: true, pane, acts: Vec::new() };
+    let state = S { sample, fields: Fields::of(sample), flyout: None, accounts_open: false, open: true, narrow: false, pane, acts: Vec::new() };
     let mut rt = Runtime::new(state, view, size, Env::new(true, 1.0));
     settle(&mut rt);
     rt
@@ -139,7 +140,7 @@ fn no_state_draws_past_the_panels_sides() {
 fn the_hint_under_another_agents_models_wraps() {
     // #3166: the line ran out of the panel.
     let rt = shown(Sample::OtherAgent);
-    let hint = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Choose a model to set Thinking and Fast mode for Codex.")).expect("the hint");
+    let hint = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Choose a model to set Effort and Fast mode for Codex.")).expect("the hint");
     assert!(hint.rect[3] >= 32.0, "two lines: {:?}", hint.rect);
     assert_inside(&rt, Sample::OtherAgent);
 }
@@ -334,4 +335,99 @@ fn the_handoff_line_names_the_agent_the_next_message_goes_to() {
     assert_eq!(line(Sample::KeepsAgent, |s| s.empty_chat = true).as_deref(), Some("Your next message goes to Codex."));
     assert_eq!(line(Sample::KeepsAgent, |s| s.phone_sheet = true), None);
     assert_eq!(line(Sample::Main, |_| {}), None);
+}
+
+#[test]
+fn no_agent_name_is_cut_in_the_tabs() {
+    let whole = |rt: &Runtime<S>, case: &str| {
+        let strip = at(rt, "selector-tabs");
+        let inside: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&strip.path) && !e.exiting).collect();
+        let more = at(rt, "tab-more").rect;
+        assert!(more[0] + more[2] <= strip.rect[0] + strip.rect[2] + 0.5, "{case}: the last tab leaves the row");
+        for name in inside.iter().filter(|e| e.text.is_some()) {
+            assert!(!name.text_cut, "{case}: {:?} is cut", name.text);
+        }
+    };
+    for sample in Sample::ALL {
+        let rt = shown(sample);
+        if find(&rt, "chat-selector-tabs").is_some() {
+            whole(&rt, &format!("{sample:?}"));
+        }
+    }
+    let rt = window(Sample::LongName, (400.0, 900.0), 400.0);
+    whole(&rt, "a narrow pane");
+    for shown in [samples::CLAUDE, samples::GEMINI] {
+        assert!(find(&rt, &format!("chat-tab-{shown}")).is_some(), "the chat's agent and the viewed one stay");
+    }
+    assert!(find(&rt, &format!("chat-tab-{}", samples::DROID)).is_none(), "the rest wait in More agents");
+}
+
+#[test]
+fn a_name_too_long_for_the_row_is_cut_and_the_chats_agent_keeps_its_own() {
+    fn draw(fields: &Fields, _: &mut rune::Cx<Fields>) -> El {
+        let mut spec = samples::spec(Sample::LongName, KEY, fields);
+        for tab in &mut spec.projection.tabs.visible {
+            if tab.config_id == samples::GEMINI {
+                tab.name = "An agent whose name alone is wider than the panel it sits in".to_owned();
+            }
+        }
+        let act: SelectorHooks<Fields> = SelectorHooks {
+            act: Rc::new(|_, _, _| {}),
+            search_edit: Rc::new(|f| &mut f.search),
+            api_key_edit: Rc::new(|f| &mut f.empty),
+            gateway_url_edit: Rc::new(|f| &mut f.empty),
+            gateway_key_edit: Rc::new(|f| &mut f.empty),
+            factory_key_edit: Rc::new(|f| &mut f.empty),
+        };
+        col().child(col().w(340.0).child(selector_panel(theme::tokens(theme::DEFAULT_FAMILY, true), &spec, &act, &mut Vec::new())))
+    }
+    let mut rt = Runtime::new(Fields::of(Sample::LongName), draw, (600.0, 700.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let all = rt.elements();
+    let by = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+    let (strip, more) = (by("chat-selector-tabs").rect, by("chat-tab-more").rect);
+    assert!(more[0] + more[2] <= strip[0] + strip[2] + 0.5, "More agents stays in the row");
+    let cut = |words: &str| all.iter().find(|e| e.key.as_deref() == Some("name") && e.text.as_deref().is_some_and(|t| t.starts_with(words))).expect("the name").text_cut;
+    assert!(cut("An agent"));
+    assert!(!cut("Claude Code"));
+}
+
+#[test]
+fn a_narrow_composers_chip_drops_the_effort_and_keeps_its_chevron() {
+    let mut rt = shown(Sample::Main);
+    rt.update(|s, _| s.open = false);
+    settle(&mut rt);
+    let width = |rt: &Runtime<S>| at(rt, "agent").rect[2];
+    let words = |rt: &Runtime<S>| -> Vec<String> {
+        let chip = at(rt, "agent").path;
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&chip)).filter_map(|e| e.text).collect()
+    };
+    let (wide, all) = (width(&rt), words(&rt));
+    assert_eq!(all, ["Opus 4.5", "High"]);
+    rt.update(|s, _| s.narrow = true);
+    settle(&mut rt);
+    assert_eq!(words(&rt), ["Opus 4.5"]);
+    let effort = rune::text::advance("High", crate::type_::TEXT_XS) + 6.0;
+    assert!((wide - width(&rt) - effort).abs() < 1.5, "only the effort went: {wide} to {}", width(&rt));
+}
+
+#[test]
+fn an_agent_on_its_way_says_the_step_it_is_at() {
+    let button = |sample: Sample, words: &str| {
+        let rt = shown(sample);
+        let label = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting).unwrap_or_else(|| panic!("{sample:?}: no {words:?} in {:?}", texts(&rt)));
+        rt.elements().into_iter().filter(|e| e.role == "button" && label.path.starts_with(&e.path)).max_by_key(|e| e.path.len()).expect("a button").disabled
+    };
+    for (sample, words) in [
+        (Sample::Installing, "Installing…"),
+        (Sample::SettingUp, "Setting up…"),
+        (Sample::Starting, "Starting…"),
+        (Sample::SigningIn, "Signing in with ChatGPT…"),
+        (Sample::Gateway, "Use a gateway"),
+    ] {
+        assert!(button(sample, words), "{sample:?}: {words} waits");
+    }
+    assert!(!button(Sample::FactoryKey, "Cancel"));
+    assert!(says(&shown(Sample::StartsChat), "Starts this chat on Codex."));
+    assert!(says(&shown(Sample::Unavailable), "Cursor Agent is not available"));
 }

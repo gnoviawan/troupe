@@ -10,32 +10,33 @@ use theme::Tokens;
 use theme::icons as i;
 
 use super::flyout::{ChoiceMenu, open_choices, option_flyout};
-use super::rows::{ROW_PX, section_label};
+use super::panel::PANEL_WIDTH;
+use super::rows::{PANEL_PAD, ROW_PX, section_label};
 use super::{SelectorAct, SelectorHooks};
 use crate::base::switch::{Switch, SwitchSize};
 use crate::base::Segmented;
-use crate::type_::TEXT_XS;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
+
+/// The control of an agent's thinking levels.
+pub(super) const EFFORT: &str = "Effort";
 
 /// The words the panel shows for an option: the model's Thinking and Context sections read
 /// "Effort" and "Context window" here (the phone sheet has its own words for them).
 fn title(section: &ChoiceSection) -> &str {
     match section {
-        ChoiceSection::Radio { id, .. } if id == "thinking" => "Effort",
+        ChoiceSection::Radio { id, .. } if id == "thinking" => EFFORT,
         ChoiceSection::Radio { id, .. } if id == "context" => "Context window",
         ChoiceSection::Radio { label, .. } | ChoiceSection::Toggle { label, .. } => label,
     }
 }
 
-/// How wide a letter of a segment's label runs at most on average (12 px medium).
-const LETTER: f32 = 7.0;
-
-/// Whether every level's name fits its segment of an equal split of the track (300 px panel).
-/// Levels that would be cut open a flyout instead.
+/// Whether every level's name fits its segment of an equal split of the track. Levels that would
+/// be cut open a flyout instead.
 fn fits_track(choices: &[OptionChoice]) -> bool {
-    const TRACK: f32 = 262.0;
+    const TRACK: f32 = PANEL_WIDTH - 2.0 * (PANEL_PAD + ROW_PX) - 6.0;
     let n = choices.len() as f32;
     let each = (TRACK - 2.0 * (n - 1.0)) / n - 8.0;
-    choices.len() > 1 && choices.iter().all(|c| c.name.chars().count() as f32 * LETTER <= each)
+    choices.len() > 1 && choices.iter().all(|c| rune::text::advance(&c.name, TEXT_XS_MEDIUM) <= each)
 }
 
 /// How an option is drawn.

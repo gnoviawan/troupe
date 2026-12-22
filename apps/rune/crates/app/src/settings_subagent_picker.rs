@@ -362,7 +362,6 @@ impl State {
             pill_aria: pill.aria,
             armed: false,
             armed_name: None,
-            pending: false,
             current_config_id: ctx.current.clone(),
             opens_below: false,
             account: None,

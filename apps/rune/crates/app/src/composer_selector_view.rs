@@ -136,9 +136,6 @@ impl SelectorCtx {
     }
 }
 
-/// The slots of the panel's tab row: three agents by name, and "More agents" for the rest.
-const PANEL_TABS: usize = 4;
-
 impl State {
     pub(crate) fn stored_configs(&self) -> Vec<StoredConfig> {
         self.session.composer.agents.iter().filter_map(|a| StoredConfig::from_value(&a.raw)).collect()
@@ -370,6 +367,7 @@ impl State {
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.session.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
+        let tab_width = |tab: &AgentTab| ui::composer::selector::tab_width(&tab.name, sel::agent_tab_selected(tab, ctx.current.as_deref()));
         let other_catalog = other.and_then(known);
         let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
         project(
@@ -391,7 +389,8 @@ impl State {
                 other_catalog,
                 other_error: other_error.as_ref(),
                 favorites: &favorites,
-                stable_tab_capacity: Some(if phone { sel::agent_track_capacity(AgentRail::Top, true, None) } else { PANEL_TABS }),
+                tab_room: (!phone).then(|| ui::composer::selector::tab_room(&tab_width)),
+                stable_tab_capacity: phone.then(|| sel::agent_track_capacity(AgentRail::Top, true, None)),
                 reserve_more_tab: false,
                 update_agent_ids: &updates,
                 known_catalog: &known,
@@ -463,7 +462,6 @@ impl State {
             pill_aria: pill.aria,
             armed: pill.armed_name.is_some(),
             armed_name: pill.armed_name,
-            pending: false,
             current_config_id: ctx.current.clone(),
             opens_below: place == Place::Start,
             account,

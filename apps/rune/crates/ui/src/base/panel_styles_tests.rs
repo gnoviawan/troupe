@@ -331,7 +331,7 @@ mod options {
     #[test]
     fn the_arrows_move_focus_between_the_segments_that_can_be_picked() {
         let mut rt = runtime();
-        let mut press = |rt: &mut Runtime<S>, key| {
+        let press = |rt: &mut Runtime<S>, key| {
             rt.key(KeyEvent { key, mods: Mods::default() });
             rt.frame(0.016);
             focused(rt)

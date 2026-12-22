@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{
     AgentStatus, CatalogModel, CatalogSource, ChoiceSection, FavoriteModel, ModelCatalog, ModelStatus, OptionChoice, PanelInputs,
-    PanelUiState, PrepareError, SetupPhase, StoredConfig, SupportedEntry, SwitchModelPick, favorite_model_id, project_panel,
+    PanelUiState, PrepareError, SetupPhase, StoredConfig, SupportedEntry, SwitchModelPick, agent_tab_selected, favorite_model_id, project_panel,
 };
 use model::settings::accounts::UsageTone;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::{AuthMethodView, ContextSummaryView, SelectorSpec, SetupView, SignInView, tab_icon_data};
+use super::{AuthMethodView, ContextSummaryView, SelectorSpec, SetupView, SignInView, tab_icon_data, tab_room, tab_width};
 use crate::composer::account_chip::{AccountChipView, AccountRow, ChipDot, ChipReading};
 
 pub const CLAUDE: &str = "acp-registry:claude-acp";
@@ -45,10 +45,19 @@ pub enum Sample {
     Setup,
     SetupSignIn,
     Accounts,
+    LongName,
+    StartsChat,
+    Installing,
+    Unavailable,
+    SettingUp,
+    Starting,
+    SigningIn,
+    Gateway,
+    FactoryKey,
 }
 
 impl Sample {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 31] = [
         Self::Main,
         Self::Favorites,
         Self::ManyModels,
@@ -71,6 +80,15 @@ impl Sample {
         Self::Setup,
         Self::SetupSignIn,
         Self::Accounts,
+        Self::LongName,
+        Self::StartsChat,
+        Self::Installing,
+        Self::Unavailable,
+        Self::SettingUp,
+        Self::Starting,
+        Self::SigningIn,
+        Self::Gateway,
+        Self::FactoryKey,
     ];
 
     pub fn name(self) -> &'static str {
@@ -97,6 +115,15 @@ impl Sample {
             Self::Setup => "Agent to set up",
             Self::SetupSignIn => "Sign-in",
             Self::Accounts => "Accounts",
+            Self::LongName => "Agent with a long name",
+            Self::StartsChat => "Switch of an empty chat",
+            Self::Installing => "Agent being installed",
+            Self::Unavailable => "Agent that cannot be installed",
+            Self::SettingUp => "Agent being set up",
+            Self::Starting => "Agent starting",
+            Self::SigningIn => "Sign-in running",
+            Self::Gateway => "Sign-in through a gateway",
+            Self::FactoryKey => "Factory API key",
         }
     }
 }
@@ -222,11 +249,10 @@ pub fn account(warning: bool) -> AccountChipView {
             row(Some("personal"), "Personal", "Pro · 5-hour 8% · Weekly 31%"),
             row(Some("client"), "Client", "Signed out · sign in from Manage accounts"),
         ],
-        phone: false,
     }
 }
 
-fn sign_in(fields: &Fields) -> SignInView<'_> {
+fn sign_in(sample: Sample, fields: &Fields) -> SignInView<'_> {
     let method = |id: &str, name: &str, kind: &str| AuthMethodView {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -236,12 +262,17 @@ fn sign_in(fields: &Fields) -> SignInView<'_> {
     SignInView {
         config_id: CODEX.to_owned(),
         agent_name: "Codex".to_owned(),
-        methods: vec![method("chatgpt", "Sign in with ChatGPT", "agent"), method("key", "Use API key", "api-key")],
-        signing_in_method: None,
+        methods: match sample {
+            Sample::SigningIn => vec![method("chatgpt", "Sign in with ChatGPT", "agent")],
+            Sample::Gateway => vec![method("gateway", "Use a gateway", "gateway")],
+            Sample::FactoryKey => vec![method("factory-api-key", "Factory API key", "api-key")],
+            _ => vec![method("chatgpt", "Sign in with ChatGPT", "agent"), method("key", "Use API key", "api-key")],
+        },
+        signing_in_method: (sample == Sample::SigningIn).then(|| "chatgpt".to_owned()),
         api_key_edit: &fields.empty,
         gateway_url_edit: &fields.empty,
         gateway_key_edit: &fields.empty,
-        factory_open: false,
+        factory_open: sample == Sample::FactoryKey,
         factory_saving: false,
         factory_key_edit: &fields.empty,
     }
@@ -250,29 +281,35 @@ fn sign_in(fields: &Fields) -> SignInView<'_> {
 /// `sample` as the composer keyed `key` hands it to the selector.
 pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'a> {
     use Sample as S;
-    let configs = [stored(CLAUDE, "Claude Code"), stored(CODEX, "Codex"), stored(GEMINI, "Gemini"), stored(DROID, "Factory Droid")];
+    let cursor = match sample {
+        S::Install | S::Installing => AgentStatus::InstallRequired,
+        S::Unavailable => AgentStatus::Unavailable,
+        _ => AgentStatus::NeedsRuntime,
+    };
+    let gemini = if sample == S::LongName { "Gemini Enterprise CLI" } else { "Gemini" };
+    let configs = [stored(CLAUDE, "Claude Code"), stored(CODEX, "Codex"), stored(GEMINI, gemini), stored(DROID, "Factory Droid")];
     let entries = [
         entry(CLAUDE, "Claude Code", AgentStatus::Ready),
         entry(CODEX, "Codex", AgentStatus::Ready),
-        entry(GEMINI, "Gemini", AgentStatus::Ready),
+        entry(GEMINI, gemini, AgentStatus::Ready),
         entry(DROID, "Factory Droid", AgentStatus::Ready),
         entry(OPENCODE, "OpenCode", AgentStatus::Ready),
-        entry(CURSOR, "Cursor Agent", if sample == S::Install { AgentStatus::InstallRequired } else { AgentStatus::NeedsRuntime }),
+        entry(CURSOR, "Cursor Agent", cursor),
     ];
     let current = match sample {
         S::NoOptions | S::KeepsAgent => GEMINI,
-        S::Install => CURSOR,
+        S::Install | S::Installing | S::Unavailable => CURSOR,
         _ => CLAUDE,
     };
     let armed = (sample == S::KeepsAgent).then_some(CODEX);
 
     let mut ui = PanelUiState { query: fields.search.text.clone(), ..PanelUiState::default() };
     match sample {
-        S::OtherAgent | S::Busy | S::BusyWait | S::SignIn => ui.view = Some(CODEX.to_owned()),
-        S::KeepsAgent => ui.view = Some(GEMINI.to_owned()),
+        S::OtherAgent | S::StartsChat | S::Busy | S::BusyWait | S::SignIn => ui.view = Some(CODEX.to_owned()),
+        S::KeepsAgent | S::LongName => ui.view = Some(GEMINI.to_owned()),
         S::MoreAgents => ui.show_more(),
-        S::Setup => ui.open_setup(OPENCODE.to_owned()),
-        S::SetupSignIn => ui.open_setup(CODEX.to_owned()),
+        S::Setup | S::SettingUp | S::Starting => ui.open_setup(OPENCODE.to_owned()),
+        S::SetupSignIn | S::SigningIn | S::Gateway | S::FactoryKey => ui.open_setup(CODEX.to_owned()),
         _ => {}
     }
     let confirm = SwitchModelPick { model_id: "GPT-5.2-Codex".to_owned(), model_config_id: None, values: None };
@@ -321,7 +358,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         current_config_id: Some(current),
         armed_config_id: armed,
         blocked: false,
-        installing_config_id: None,
+        installing_config_id: (sample == S::Installing).then_some(CURSOR),
         entries: &entries,
         agent_configs: &configs,
         model_option: has_models.then_some(&option),
@@ -333,7 +370,8 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         other_catalog: (sample != S::SignIn).then(codex_catalog),
         other_error: (sample == S::SignIn).then_some(&other_error),
         favorites: &favorites,
-        stable_tab_capacity: Some(4),
+        tab_room: Some(tab_room(&|tab| tab_width(&tab.name, agent_tab_selected(tab, Some(current))))),
+        stable_tab_capacity: None,
         reserve_more_tab: false,
         update_agent_ids: &BTreeSet::new(),
         known_catalog: &|id| match id {
@@ -344,19 +382,28 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         cached_options_of: &|_| Vec::new(),
     });
 
-    let options = !matches!(sample, S::NoOptions | S::Loading | S::Error | S::NoModelChoice | S::Install);
+    let options = !matches!(sample, S::NoOptions | S::Loading | S::Error | S::NoModelChoice | S::Install | S::Installing | S::Unavailable);
     let tab = |id: &str| projection.all_tabs.iter().find(|t| t.config_id == id).cloned().expect("a sample agent");
     let setup = match sample {
-        S::Setup => Some(SetupView { tab: tab(OPENCODE), phase: SetupPhase::Confirm, command: Some("opencode acp".to_owned()), sign_in: None }),
-        S::SetupSignIn => Some(SetupView {
+        S::Setup | S::SettingUp | S::Starting => Some(SetupView {
+            tab: tab(OPENCODE),
+            phase: match sample {
+                S::Setup => SetupPhase::Confirm,
+                S::SettingUp => SetupPhase::Saving,
+                _ => SetupPhase::Starting,
+            },
+            command: Some("opencode acp".to_owned()),
+            sign_in: None,
+        }),
+        S::SetupSignIn | S::SigningIn | S::Gateway | S::FactoryKey => Some(SetupView {
             tab: tab(CODEX),
             phase: SetupPhase::SignIn { error: other_error.clone() },
             command: None,
-            sign_in: Some(sign_in(fields)),
+            sign_in: Some(sign_in(sample, fields)),
         }),
         _ => None,
     };
-    let mut account = (current == CLAUDE && sample != S::Install).then(|| account(sample == S::AccountWarning));
+    let mut account = (current == CLAUDE).then(|| account(sample == S::AccountWarning));
     if let Some(account) = account.as_mut() {
         account.open = sample == S::Accounts;
     }
@@ -372,9 +419,8 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         pill_aria: "Agent and model".to_owned(),
         armed: armed.is_some(),
         armed_name: armed.map(|_| "Codex".to_owned()),
-        pending: false,
         current_config_id: Some(current.to_owned()),
-        opens_below: sample == S::Install,
+        opens_below: current == CURSOR,
         account,
         edit_sections: if options {
             vec![
@@ -390,7 +436,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         } else {
             Vec::new()
         },
-        context_summary: (sample != S::Install).then(|| {
+        context_summary: (current != CURSOR).then(|| {
             let size = if sample == S::PinnedModel { 1_000_000.0 } else { 200_000.0 };
             ContextSummaryView { conversation_used: 48_000.0, conversation_size: size, percent: 4_800_000.0 / size, total_size: size, cost: None }
         }),
@@ -401,14 +447,14 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         open_flyout: None,
         setup,
         confirm_model: ui.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
-        other_sign_in: (sample == S::SignIn).then(|| sign_in(fields)),
+        other_sign_in: (sample == S::SignIn).then(|| sign_in(sample, fields)),
         badges: [(CURSOR.to_owned(), "Needs Node".to_owned())].into_iter().collect(),
         not_set_up: [OPENCODE.to_owned()].into_iter().collect(),
         update_agent_ids: BTreeSet::new(),
         can_refresh_models: matches!(sample, S::OtherAgent | S::Busy | S::Favorites | S::ManyModels | S::Loading | S::Stale),
         models_refreshing: sample == S::Loading,
         highlight: 0,
-        empty_chat: false,
+        empty_chat: sample == S::StartsChat,
         turn_busy: sample == S::Busy,
         current_agent_name: "Claude Code".to_owned(),
         phone_sheet: false,
