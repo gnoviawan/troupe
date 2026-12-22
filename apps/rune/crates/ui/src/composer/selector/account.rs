@@ -82,12 +82,12 @@ pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &Acco
         }
     }
     // While the account changes the row does nothing but still holds focus: a pick in the list
-    // sends focus back to it.
+    // sends focus back to it. Its name says why.
     let inert = disabled || view.switching;
     let mut out = plain_row(t, 44.0)
         .key(row_key(key))
         .role("button")
-        .label(view.aria.clone())
+        .label(if view.switching { format!("{}. Changing account", view.aria) } else { view.aria.clone() })
         .expanded(false)
         .focusable(!disabled)
         .disabled(disabled)

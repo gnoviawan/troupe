@@ -356,7 +356,9 @@ fn the_chip_stays_disabled_until_the_restart_finished_and_refuses_a_second_pick(
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 1, "the idle chat restarts");
     assert!(switching(&rt, &chat), "the account stays disabled through the restart");
     crate::tests::tap(&mut rt, CHIP);
-    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(ACCOUNT) && e.disabled));
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(ACCOUNT) && e.label.as_deref().is_some_and(|l| l.ends_with("Changing account"))));
+    crate::tests::tap(&mut rt, ACCOUNT);
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref().is_some_and(|k| k.ends_with("-account-list"))), "a press opens no list");
 
     // A second pick while the chat restarts is refused: the host never records it.
     choose(&mut rt, &chat, "personal");

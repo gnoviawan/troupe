@@ -332,6 +332,7 @@ fn a_picked_account_keeps_the_focus_on_its_row_while_it_switches() {
     press(&mut rt, Key::Right);
     tap(&mut rt, "account");
     assert_eq!(rt.state.acts.len(), sent, "the row does nothing until the switch ends");
+    assert!(at(&rt, "account").label.is_some_and(|l| l.ends_with(". Changing account")));
     rt.update(|s, _| s.switching = false);
     settle(&mut rt);
     assert_eq!(focused(&rt).as_deref(), Some("chat-account"));
