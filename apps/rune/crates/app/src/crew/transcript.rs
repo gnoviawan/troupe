@@ -60,7 +60,9 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
+        // The host posts a routine as text alone, so a message with a file in it is the user's.
         if message.role == Role::User
+            && message.blocks.iter().all(|b| b.get("text").is_some())
             && let Some((name, body)) = model::crew_routines::chat_marker(&words)
         {
             let time = clock(message.timestamp);

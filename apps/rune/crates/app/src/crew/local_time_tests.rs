@@ -37,3 +37,23 @@ fn another_year_is_named() {
     assert_eq!(slot(later, now), "17 Dec 2027 08:00");
     assert_eq!(ended(now, later), "17 Dec 2026");
 }
+
+#[test]
+fn a_skipped_minute_is_stepped_over() {
+    // The clocks go from 02:00 to 03:00. Moments count from midnight.
+    let at = |hour, minute| Minute { year: 2026, month: 3, day: 29, hour, minute };
+    let local = |ms: i64| {
+        let passed = ms / 60_000;
+        let shown = if passed < 120 { passed } else { passed + 60 };
+        at((shown / 60) as u8, (shown % 60) as u8)
+    };
+    let noon = |_: Minute| Some(11 * 3_600_000);
+    let step = |later| over_gap(at(2, 30), later, noon, local).map(local);
+    assert_eq!(step(true), Some(at(3, 30)));
+    assert_eq!(step(false), Some(at(1, 30)));
+}
+
+#[test]
+fn a_real_minute_is_kept() {
+    assert_eq!(moment_toward(minute(noon()), noon() - DAY), Some(noon()));
+}

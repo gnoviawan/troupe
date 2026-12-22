@@ -487,7 +487,7 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
             .on_open(|s: &mut State| s.overlays.open(DATE))
             .on_change(|s: &mut State, next: Minute| {
                 if let Some(draft) = &mut s.crew_ui.routines.dialog
-                    && let Some(at) = local_time::moment_ms(next)
+                    && let Some(at) = local_time::moment_toward(next, draft.when.at)
                 {
                     draft.when.at = at;
                 }

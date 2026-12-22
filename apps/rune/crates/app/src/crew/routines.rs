@@ -41,8 +41,8 @@ pub(crate) enum RunsOf {
 impl RunsOf {
     fn payload(&self) -> Value {
         match self {
-            RunsOf::Member(id) => json!({"memberId": id, "limit": 10}),
-            RunsOf::Routine(id) => json!({"routineId": id, "limit": 10}),
+            RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
+            RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
             RunsOf::Today => json!({"limit": 50}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
         }
@@ -68,6 +68,9 @@ pub(crate) enum Then {
     /// Try it now: the routine runs once and the dialog stays.
     Try,
 }
+
+/// How many runs a member's or a routine's list reads.
+pub(super) const RUNS_READ: usize = 10;
 
 /// A routine request on the wire.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,6 +103,9 @@ pub(crate) struct RoutinesUi {
     pub ask: TextEdit,
     pub(super) ask_member: Option<String>,
     pub ask_note: Option<AskNote>,
+    /// The request the box waits for. Leaving the member gives it up, so a late answer does not
+    /// take words typed since.
+    pub(super) asking: Option<u64>,
     /// The sentence each member was last sent and when, until a proposal answers it.
     pub(super) asked: BTreeMap<String, (String, f64)>,
     /// The sentence each proposed routine answers, to quote over it.
@@ -282,7 +288,7 @@ impl State {
         let ui = &self.crew_ui.routines;
         let listed = ui
             .runs(&RunsOf::Routine(id.to_owned()))
-            .is_some_and(|runs| runs.loaded && runs.call.is_none() && !runs.stale);
+            .is_some_and(|runs| runs.loaded && !runs.failed && runs.call.is_none() && !runs.stale);
         let last = ui.list.get(id).filter(|r| listed && r.unseen_failures > 0).and_then(|r| r.last_run.as_ref());
         let Some(last) = last.map(|run| run.run_id.clone()) else { return false };
         if ui.seen.get(id) == Some(&last) || self.routines_locked() {
@@ -604,9 +610,10 @@ impl State {
     }
 
     /// Send one change. The same change again while it is unanswered does nothing, and a retry
-    /// after a dropped link reuses its command id, so the host runs it once. An approval always
-    /// gets a new id: twice does no harm, while the host's replayed answer could say "on" for a
-    /// routine turned off since. Answers the fingerprint its reply comes back with.
+    /// after a dropped link reuses its command id, so the host runs it once. A switch and a look
+    /// at the failures always get a new id: twice does no harm, while for a used id the host only
+    /// replays its old answer, and a routine switched since would stay as it is. Answers the
+    /// fingerprint its reply comes back with.
     pub(super) fn routine_command(&mut self, kind: &'static str, payload: Value, act: Act) -> u64 {
         // A switch or a setting settles on its own: the dialog may send the very same change.
         let own = matches!(act, Act::Enable(_) | Act::Missed(_));
@@ -616,8 +623,9 @@ impl State {
         if !ui.busy.insert(print) {
             return print;
         }
+        let repeats = matches!(kind, "crew_routine_approve" | "crew_routine_set_enabled" | "crew_routine_seen");
         let id = match ui.commands.get(&print) {
-            Some((id, at)) if kind != "crew_routine_approve" && now - at < RETRY_MS => id.clone(),
+            Some((id, at)) if !repeats && now - at < RETRY_MS => id.clone(),
             _ => crate::ids::uuid(),
         };
         ui.commands.insert(print, (id.clone(), now));
@@ -707,7 +715,7 @@ impl State {
                 }
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
             },
-            Act::Ask(member) => self.asked(&member, result),
+            Act::Ask(member) => self.asked(&member, tag, result),
             Act::List | Act::Refresh | Act::Runs(_) => {}
         }
     }

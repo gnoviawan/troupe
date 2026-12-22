@@ -12,7 +12,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::local_time;
-use super::routines::RunsOf;
+use super::routines::{RUNS_READ, RunsOf};
 use crate::State;
 
 /// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
@@ -211,7 +211,7 @@ pub(super) fn last_failure(s: &State, m: &CrewMemberView, routine: &CrewRoutine)
         .iter()
         .filter_map(|of| s.crew_ui.routines.runs(of))
         .flat_map(|runs| &runs.rows)
-        .find(|run| run.run_id == last.run_id)
+        .find(|run| run.run_id == last.run_id && run.status == RunStatus::Failed)
         .map(|run| run.line(&m.name, local_time::clock))
 }
 
@@ -246,14 +246,18 @@ fn last_words(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<St
     }
     if routine.is_event() {
         let midnight = crate::ids::day_start(now as f64) as i64;
-        let times = runs?
-            .rows
+        let rows = &runs?.rows;
+        // A full list whose oldest run is from today may leave out more of today's.
+        let cut = rows.len() >= RUNS_READ && rows.last().is_some_and(|run| run.started_at >= midnight);
+        let times = rows
             .iter()
             .filter(|run| run.routine_id == routine.id && run.started_at >= midnight)
             .count();
         return match times {
             0 => None,
+            1 if cut => Some("at least once today".to_owned()),
             1 => Some("once today".to_owned()),
+            n if cut => Some(format!("{n}+ times today")),
             n => Some(format!("{n} times today")),
         };
     }

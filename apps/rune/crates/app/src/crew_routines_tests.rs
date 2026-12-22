@@ -10,7 +10,7 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 use crate::crew::about_state::AboutTab;
 use crate::crew::routine_draft::{Draft, Field};
 use crate::crew::routine_ask::AskNote;
-use crate::crew::routines::Then;
+use crate::crew::routines::{RunsOf, Then};
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -431,6 +431,86 @@ fn turning_on_again_after_a_dropped_link_is_a_new_command() {
     assert_eq!(sent[0].1, sent[1].1);
     assert!(sent[1].2.is_some());
     assert_ne!(sent[0].2, sent[1].2, "the host would replay its old answer to a used id");
+}
+
+#[test]
+fn turning_off_again_after_a_dropped_link_is_a_new_command() {
+    let mut off = routine("a");
+    off["enabled"] = json!(false);
+    off["armed"] = json!(false);
+    let mut s = with(&[routine("a")]);
+    s.set_routine_enabled("a", false);
+    answer(&mut s, "crew_routine_set_enabled", Err((CLOSED, "")));
+    // The host did turn it off before the link dropped.
+    frame(&mut s, &[off]);
+    s.set_routine_enabled("a", true);
+    answer(&mut s, "crew_routine_approve", Ok(json!({"routine": routine("a")})));
+    s.set_routine_enabled("a", false);
+    let sent = calls(&s, "crew_routine_set_enabled");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].1, sent[1].1);
+    assert!(sent[1].2.is_some());
+    assert_ne!(sent[0].2, sent[1].2, "a replayed answer would leave the routine on");
+}
+
+#[test]
+fn a_late_answer_keeps_the_words_typed_since() {
+    let mut s = with(&[]);
+    s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
+    s.ask_for_routine("mia");
+    s.hold_ask_for("leo");
+    s.hold_ask_for("mia");
+    s.crew_ui.routines.ask = TextEdit::new("Every Monday, plan the week");
+    answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
+    assert_eq!(s.crew_ui.routines.ask.text, "Every Monday, plan the week");
+    assert_eq!(s.crew_ui.routines.ask_note, None);
+}
+
+#[test]
+fn a_full_list_of_runs_says_at_least_how_often() {
+    let mut event = routine("a");
+    event["when"] = json!({"kind": "app_items"});
+    let now = crate::ids::now_ms() as i64;
+    event["lastRun"] = json!({"runId": "r0", "status": "succeeded", "finishedAt": now});
+    let says = |count: usize, words: &str| {
+        let mut s = with(std::slice::from_ref(&event));
+        let runs: Vec<Value> = (0..count)
+            .map(|n| {
+                json!({
+                    "runId": format!("r{n}"), "routineId": "a", "memberId": "mia", "routineName": "Morning sweep",
+                    "trigger": "scheduled", "scheduledFor": now, "startedAt": now, "finishedAt": now,
+                    "status": "succeeded",
+                })
+            })
+            .collect();
+        s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": runs }));
+        let rt = runtime_with(s, DESKTOP);
+        rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains(words)))
+    };
+    assert!(says(9, "9 times today"));
+    assert!(says(10, "10+ times today"), "older runs of today may be left out");
+}
+
+#[test]
+fn a_member_who_left_takes_no_place_on_today() {
+    let mut s = State::default();
+    crew::today_columns_scene(&mut s);
+    s.crew.members.retain(|m| m.id != "leo");
+    let now = crate::ids::now_ms() as i64;
+    let mut gone = routine("gone");
+    gone["memberId"] = json!("leo");
+    gone["upcoming"] = json!([now + 3_600_000, now + 7_200_000, now + 10_800_000]);
+    let mut later = routine("later");
+    later["upcoming"] = json!([now + 14_400_000]);
+    frame(&mut s, &[gone, later]);
+    let rt = runtime_with(s, DESKTOP);
+    let count = |start: &str| {
+        rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|key| key.starts_with(start))).count()
+    };
+    assert_eq!(count("crew-today-slot-later-"), 1);
+    assert_eq!(count("crew-today-slot-"), 1);
+    assert_eq!(count("crew-today-done-d"), 3);
+    assert!(!present(&rt, "crew-today-done-more"), "nothing is hidden");
 }
 
 #[test]

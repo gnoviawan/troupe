@@ -77,6 +77,32 @@ pub(super) fn moment_ms(at: Minute) -> Option<i64> {
     }
 }
 
+/// The moment a picked minute names. When the clocks skip it, the nearest minute past the gap in
+/// the direction picked from `from`, so a step never gets stuck in front of the gap.
+pub(super) fn moment_toward(at: Minute, from: i64) -> Option<i64> {
+    // A browser answers a skipped minute with a later one instead of nothing.
+    if let Some(ms) = moment_ms(at).filter(|ms| minute(*ms) == at) {
+        return Some(ms);
+    }
+    let order = |m: Minute| (m.year, m.month, m.day, m.hour, m.minute);
+    over_gap(at, order(at) > order(minute(from)), moment_ms, minute)
+}
+
+/// A minute the clocks skip, read on the clock after the gap (which lands before it) or, when
+/// `later`, moved past it by the gap's length. Clocks change at night, so noon tells the offset.
+fn over_gap(
+    at: Minute,
+    later: bool,
+    moment: impl Fn(Minute) -> Option<i64>,
+    local: impl Fn(i64) -> Minute,
+) -> Option<i64> {
+    let of_day = |m: Minute| i64::from(m.hour) * 60 + i64::from(m.minute);
+    let noon = moment(Minute { hour: 12, minute: 0, ..at })?;
+    let before = noon - (12 * 60 - of_day(at)) * 60_000;
+    let gap = (of_day(at) - of_day(local(before))).rem_euclid(24 * 60);
+    Some(if later { before + gap * 60_000 } else { before })
+}
+
 /// Whole local days from `now` to `ms`: 0 today, 1 tomorrow, -1 yesterday.
 pub(super) fn days_from(ms: i64, now: i64) -> i64 {
     let start = |at: i64| crate::ids::day_start(at as f64);

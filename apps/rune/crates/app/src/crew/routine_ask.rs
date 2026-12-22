@@ -33,6 +33,7 @@ impl State {
             ui.ask_member = Some(member.to_owned());
             ui.ask = TextEdit::default();
             ui.ask_note = None;
+            ui.asking = None;
         }
     }
 
@@ -45,11 +46,12 @@ impl State {
         self.crew.last_member = Some(member.to_owned());
         self.persist_crew();
         self.crew_ui.routines.ask_note = Some(AskNote::Sending);
-        self.routine_command(
+        let sent = self.routine_command(
             "crew_routine_ask",
             json!({"memberId": member, "text": text}),
             Act::Ask(member.to_owned()),
         );
+        self.crew_ui.routines.asking = Some(sent);
     }
 
     /// Who the box on Schedule sends to: the one picked there, else the member last used on
@@ -76,7 +78,7 @@ impl State {
         }
     }
 
-    pub(super) fn asked(&mut self, member: &str, result: Result<Option<Value>, WsError>) {
+    pub(super) fn asked(&mut self, member: &str, tag: u64, result: Result<Option<Value>, WsError>) {
         let name = self.crew.members.iter().find(|m| m.id == member).map_or(member, |m| m.name.as_str());
         let note = match &result {
             Ok(_) => AskNote::Sent,
@@ -86,9 +88,10 @@ impl State {
             Err(e) => AskNote::Failed(words(e)),
         };
         let ui = &mut self.crew_ui.routines;
-        if ui.ask_member.as_deref() != Some(member) {
+        if ui.asking != Some(tag) {
             return;
         }
+        ui.asking = None;
         if result.is_ok() {
             let sentence = std::mem::take(&mut ui.ask).text.trim().to_owned();
             ui.asked.insert(member.to_owned(), (sentence, now_ms()));

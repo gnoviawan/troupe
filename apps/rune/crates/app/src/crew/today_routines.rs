@@ -90,7 +90,7 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         .crew_ui
         .routines
         .list
-        .coming_up(now, COMING_UP, |member, at| held(s, member, at))
+        .coming_up(now, COMING_UP, |id, at| member(s, id).is_none() || held(s, id, at))
         .into_iter()
         .filter_map(|(at, routine)| {
             let m = member(s, &routine.member_id)?;
@@ -101,7 +101,7 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
         .collect();
     if rows.is_empty() {
-        let paused = !s.crew_ui.routines.list.coming_up(now, 1, |_, _| false).is_empty();
+        let paused = !s.crew_ui.routines.list.coming_up(now, 1, |id, _| member(s, id).is_none()).is_empty();
         let crew = u64::try_from(now).is_ok_and(|now| s.crew.paused_at(now));
         let words = match (paused, crew) {
             (false, _) => "Nothing scheduled yet.",
@@ -118,7 +118,9 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let now = crate::ids::now_ms();
     let read = ui.runs(&RunsOf::Today);
     let runs = read.map_or(&[][..], |runs| runs.rows.as_slice());
-    let done = done_since(runs, crate::ids::day_start(now) as i64);
+    let mut done = done_since(runs, crate::ids::day_start(now) as i64);
+    // Runs of a member who left have no row here, so they do not count or fill the list.
+    done.retain(|run| member(s, &run.member_id).is_some());
     let mut out = section(t, "crew-today-done", "Done today", done.len(), phone);
     if read.is_some_and(|runs| runs.failed) {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
