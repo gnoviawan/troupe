@@ -13,7 +13,7 @@ use theme::icons as i;
 
 use crate::composer::dock::{self, Dock, Tone};
 use crate::composer::glyphs::CIRCLE_PAUSE;
-use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use super::strips::{status_card, strip_bar, strip_text};
 use crate::{Button, ButtonSize, ButtonVariant, Spinner};
 
@@ -135,29 +135,20 @@ pub fn pending_restart_banner<S: 'static>(t: &'static Tokens, key: String, versi
         .child(open)
 }
 
-/// `AgentUpdateCta`: the launcher's one pill for an agent update, Update → Updating… →
-/// Restart; `a11y` is its accessible name. A busy pill shows a spinner and takes no press.
+/// `AgentUpdateCta`: the launcher's button for an agent update, Update → Updating… → Restart;
+/// `a11y` is its accessible name. A busy one shows a spinner and takes no press.
 #[allow(clippy::too_many_arguments)]
 pub fn update_cta<S: 'static>(t: &'static Tokens, key: String, label: &str, a11y: &str, busy: bool, phone: bool, on_press: impl Fn(&mut S) + 'static) -> El {
-    let c = &t.colors;
-    let medium = if phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM };
-    let mut pill = row()
-        .key(key)
-        .role("button")
-        .label(a11y.to_owned())
+    let button = Button::new(label)
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .icon(&i::DOWNLOAD)
+        .loading(busy)
         .disabled(busy)
-        .gap(6.0)
-        .px(10.0)
-        .min_h(if phone { 44.0 } else { 24.0 })
-        .items_center()
-        .radius(9999.0)
-        .fill(c.connection.alpha(0.15));
-    if busy {
-        pill = pill.child(crate::Spinner::new().size(11.0).decorative().build(c.connection, false).key("spinner")).opacity(0.7);
-    } else {
-        pill = pill.hover(c.connection.alpha(0.25)).focusable(true).on_press(on_press);
-    }
-    pill.child(text(label).font(medium).color(c.connection).single_line())
+        .build(t)
+        .key(key)
+        .label(a11y.to_owned());
+    if busy { button } else { button.on_press(on_press) }
 }
 
 /// The transcript's "Reconnecting…" or "Host offline" pill.
@@ -170,3 +161,7 @@ pub fn transport_pill(t: &Tokens, key: String, host_offline: bool, phone: bool) 
         .child(lamp(t, state, 8.0, true))
         .child(text(if host_offline { "Host offline" } else { "Reconnecting…" }).font(font).color(c.muted_foreground))
 }
+
+#[cfg(test)]
+#[path = "lifecycle_tests.rs"]
+mod tests;
