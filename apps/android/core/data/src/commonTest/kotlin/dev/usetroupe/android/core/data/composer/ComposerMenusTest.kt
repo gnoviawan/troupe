@@ -33,11 +33,19 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `a slash opens the command menu only as the first word`() {
-        assertEquals(SlashTrigger(1, ""), findSlashTrigger("/", 1))
-        assertEquals(SlashTrigger(7, "rev"), findSlashTrigger("/review the diff", 4))
+    fun `a slash opens the command menu wherever a word starts`() {
+        assertEquals(SlashTrigger(0, 1, ""), findSlashTrigger("/", 1))
+        assertEquals(SlashTrigger(0, 4, "rev"), findSlashTrigger("/review the diff", 4))
+        assertEquals(SlashTrigger(4, 11, "review"), findSlashTrigger("see /review", 11))
+        assertEquals(SlashTrigger(4, 7, "co"), findSlashTrigger("fix\n/co", 7))
+    }
+
+    @Test
+    fun `a slash inside a word, a caret after a space or no caret opens nothing`() {
         assertNull(findSlashTrigger("/review the diff", 9))
-        assertNull(findSlashTrigger("see /review", 11))
+        assertNull(findSlashTrigger("/review ", 8))
+        assertNull(findSlashTrigger("open src/app", 12))
+        assertNull(findSlashTrigger("see http://x", 12))
         assertNull(findSlashTrigger("/review", 0))
     }
 
@@ -49,17 +57,29 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `picking a command replaces the leading slash word or goes first`() {
+    fun `picking a command from the sheet replaces the leading slash word or goes first`() {
         assertEquals(TextEdit("/review ", 8), applySlash("/rev", "review"))
         assertEquals(TextEdit("/review the diff", 8), applySlash("/re the diff", "review"))
         assertEquals(TextEdit("/compact keep the plan", 9), applySlash("keep the plan", "compact"))
     }
 
     @Test
-    fun `commands come before skills and a command that repeats a skill is hidden`() {
+    fun `picking from the menu replaces the slash word where it is`() {
+        assertEquals(TextEdit("see /review now", 12), applySlash("see /re now", "review", SlashTrigger(4, 7, "re")))
+        assertEquals(TextEdit("see /review ", 12), applySlash("see /re", "review", SlashTrigger(4, 7, "re")))
+    }
+
+    @Test
+    fun `a pick that writes no text takes the slash word out`() {
+        assertEquals(TextEdit("see now", 4), clearSlash("see /mo now", SlashTrigger(4, 7, "mo")))
+        assertEquals(TextEdit("", 0), clearSlash("/mo", SlashTrigger(0, 3, "mo")))
+    }
+
+    @Test
+    fun `skills come before commands and a command that repeats a skill is hidden`() {
         val items = slashItems(commands, skills, "")
-        assertEquals(listOf("review", "compact", "init", "bmad-build"), items.map { it.name })
-        assertEquals(SlashItem.Skill("bmad-build", "build a story end to end", "/s/bmad-build/SKILL.md"), items.last())
+        assertEquals(listOf("bmad-build", "review", "compact", "init"), items.map { it.name })
+        assertEquals(SlashItem.Skill("bmad-build", "build a story end to end", "/s/bmad-build/SKILL.md"), items.first())
     }
 
     @Test
@@ -76,15 +96,36 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `file hits become mentions joined to the root with files only and ignored last`() {
+    fun `file hits become mentions joined to the root, files then folders, ignored last`() {
         val hits = listOf(
             FileNameHit("node_modules/x/login.ts", isDirectory = false, ignored = true),
-            FileNameHit("src", isDirectory = true, ignored = false),
+            FileNameHit("src/routes/login", isDirectory = true, ignored = false),
             FileNameHit("src/login.ts", isDirectory = false, ignored = false),
         )
         assertEquals(
-            listOf(FileMention("src/login.ts", "/w/app/src/login.ts"), FileMention("node_modules/x/login.ts", "/w/app/node_modules/x/login.ts")),
+            listOf(
+                FileMention("src/login.ts", "/w/app/src/login.ts"),
+                FileMention("node_modules/x/login.ts", "/w/app/node_modules/x/login.ts"),
+                FileMention("src/routes/login/", "/w/app/src/routes/login/"),
+            ),
             fileMentions("/w/app/", hits),
         )
+    }
+
+    @Test
+    fun `files and folders are capped apart so files never crowd folders out`() {
+        val files = (1..150).map { FileNameHit("f$it.ts", isDirectory = false, ignored = false) }
+        val folders = (1..30).map { FileNameHit("d$it", isDirectory = true, ignored = false) }
+        val rows = fileMentions("/w", files + folders)
+        assertEquals(MAX_FILE_RESULTS, rows.count { !it.isFolder })
+        assertEquals(MAX_FOLDER_RESULTS, rows.count { it.isFolder })
+    }
+
+    @Test
+    fun `the bold letters are the query's run, else its letters in order`() {
+        assertEquals(listOf(0, 1, 2, 3, 4), matchedIndices("login.css", "Login"))
+        assertEquals(listOf(0, 3, 6), matchedIndices("login.css", "lis"))
+        assertEquals(emptyList(), matchedIndices("login.css", "zz"))
+        assertEquals(emptyList(), matchedIndices("login.css", " "))
     }
 }
