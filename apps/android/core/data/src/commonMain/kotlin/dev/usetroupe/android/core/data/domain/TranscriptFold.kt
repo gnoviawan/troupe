@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.ElicitationMode
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.TitleChange
 import dev.usetroupe.android.core.model.ToolCall
 import dev.usetroupe.android.core.model.ToolCallContent
@@ -97,6 +98,7 @@ object TranscriptFold {
                     openTurn = event.turnId,
                     agentWorking = false,
                     lastError = null,
+                    stopped = false,
                 )
             }
 
@@ -138,6 +140,7 @@ object TranscriptFold {
                     openTurn = if (ended == null || next.openTurn == ended) null else next.openTurn,
                     completedTurns = ended?.let { next.completedTurns + it } ?: next.completedTurns,
                     lastError = event.error?.let { TranscriptError(it.message, it.code, it.providerCode) },
+                    stopped = event.stopReason == StopReason.Cancelled,
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
                     pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
                 )
