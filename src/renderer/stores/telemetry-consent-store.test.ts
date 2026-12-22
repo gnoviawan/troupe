@@ -317,6 +317,21 @@ describe('useTelemetryConsentStore', () => {
       expect(sent()).toEqual([{ usage: 'granted', errors: 'granted' }, { usage: 'denied' }])
     })
 
+    it('is refused again without its acquisition answer or its ID reset', async () => {
+      const host = heldHost(VIEW)
+      const { change } = useTelemetryConsentStore.getState()
+      const once = { usage: 'granted', heard_from: 'friend', reset_install_id: true } as const
+      void change(once)
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      void change({ usage: 'denied', noticed: true })
+      await host.serve(1)
+
+      await host.serve(0)
+      await host.serve(2)
+      await host.serve(3)
+      expect(sent()).toEqual([once, { usage: 'denied', noticed: true }, { usage: 'denied' }])
+    })
+
     it('is refused again when the newer refusal could not be saved, and only that', async () => {
       const host = heldHost(VIEW)
       const { change } = useTelemetryConsentStore.getState()
