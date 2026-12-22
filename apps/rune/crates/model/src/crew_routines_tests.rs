@@ -88,8 +88,12 @@ fn coming_up_is_the_soonest_slots_of_what_is_on() {
     let mut proposed = with("proposed", &[12]);
     proposed["proposed"] = json!(true);
     let routines = list(&[with("a", &[5, 20, 40]), with("b", &[30]), off, proposed]);
-    let next: Vec<_> = routines.coming_up(10, 3).into_iter().map(|(at, r)| (at, r.id.as_str())).collect();
-    assert_eq!(next, [(20, "a"), (30, "b"), (40, "a")]);
+    let next = |held: fn(&str, i64) -> bool| -> Vec<i64> {
+        routines.coming_up(10, 3, held).into_iter().map(|(at, _)| at).collect()
+    };
+    assert_eq!(next(|_, _| false), [20, 30, 40]);
+    assert_eq!(next(|_, at| at < 30), [30, 40], "the crew is paused until then");
+    assert!(next(|member, _| member == "mia").is_empty());
 }
 
 #[test]

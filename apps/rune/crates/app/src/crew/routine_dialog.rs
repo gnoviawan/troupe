@@ -3,18 +3,18 @@
 
 use model::crew::CrewMemberView;
 use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
-use model::crew_routines::{MAX_MESSAGE_BYTES, Missed};
+use model::crew_routines::{MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed};
 use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
-use ui::base::panel_styles::{panel_field_h, pressed_toggle};
+use ui::base::panel_styles::{panel_field_h, panel_field_state, pressed_toggle};
 use ui::overlay::{DateTimeField, Dialog, FieldMenu, Minute, MobileSheet};
 use ui::settings::card;
 use ui::type_::sans;
-use ui::{Button, ButtonVariant, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::local_time;
 use super::routine_draft::{Draft, Field};
-use super::routine_parts::{MISSED_LABELS, choices, missed_at, picker};
+use super::routine_parts::{FADE, MISSED_LABELS, choices, device_zone, missed_at, picker};
 use super::routines::Then;
 use crate::State;
 
@@ -78,8 +78,12 @@ fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool)
     let size = if touch { 15.0 } else { 12.0 };
     let stored = draft.routine.as_ref().and_then(|id| s.crew_ui.routines.list.get(id));
     let (lead, rest) = match stored {
-        _ if draft.proposed => (m.name.clone(), "set this up from what you wrote".to_owned()),
-        Some(routine) if !draft.fresh => (routine.name.clone(), m.name.clone()),
+        // Only a routine that answers this person's own sentence is from what they wrote.
+        _ if draft.proposed && draft.sentence.is_some() => {
+            (m.name.clone(), "set this up from what you wrote".to_owned())
+        }
+        _ if draft.proposed => (m.name.clone(), "suggests this routine".to_owned()),
+        Some(routine) if !draft.fresh => (routine.name.clone(), format!("· {}", m.name)),
         _ => ("New routine".to_owned(), format!("for {}", m.name)),
     };
     row()
@@ -94,8 +98,8 @@ fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool)
                 .min_w(0.0)
                 .gap(6.0)
                 .items_center()
-                .child(text(lead).font(sans(size, 500.0, 16.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
-                .child(text(rest).font(sans(size, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)),
+                .child(text(lead).font(sans(size, 500.0, 16.0)).color(c.foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0))
+                .child(text(rest).font(sans(size, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0)),
         )
 }
 
@@ -142,7 +146,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             }
         },
     );
-    out.push(card(t, "crew-routine-card", vec![who, when_row(s, t, draft, locked, touch, menus), what_row(t, draft, locked, touch), then, missed]));
+    out.push(card(t, "crew-routine-card", vec![who, name_row(t, draft, locked, touch), when_row(s, t, draft, locked, touch, menus), what_row(t, draft, locked, touch), then, missed]));
     if let Some((Field::Form, why)) = &draft.error {
         out.push(error(t, why, touch).key("crew-routine-error"));
     } else if draft.tried {
@@ -175,7 +179,7 @@ fn value(t: &Tokens, words: &str, touch: bool) -> El {
         .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
         .color(t.colors.muted_foreground)
         .single_line()
-        .truncate()
+        .truncate_fade_width(FADE)
         .shrink()
         .min_w(0.0)
 }
@@ -197,6 +201,9 @@ fn edit(s: &mut State, get: fn(&mut Draft) -> &mut TextEdit) -> &mut TextEdit {
     }
 }
 
+fn edit_name(s: &mut State) -> &mut TextEdit {
+    edit(s, |d| &mut d.name)
+}
 fn edit_time(s: &mut State) -> &mut TextEdit {
     edit(s, |d| &mut d.time)
 }
@@ -216,12 +223,67 @@ fn when_words(draft: &Draft) -> String {
         return draft.when_label.clone();
     }
     match draft.picked() {
-        Ok(when) if when.repeat == Repeat::Custom => format!("Custom · {}", draft.when_label),
-        Ok(when) => when
-            .words(&crate::chat_strips::user_timezone(), local_time::date_at)
-            .unwrap_or_else(|| when.repeat.label().to_owned()),
+        Ok(when) => when.words(&device_zone(), local_time::date_at).unwrap_or_else(|| {
+            let custom = when.repeat == Repeat::Custom;
+            if custom { format!("Custom · {}", draft.when_label) } else { when.repeat.label().to_owned() }
+        }),
         Err(_) => draft.when.repeat.label().to_owned(),
     }
+}
+
+/// When it runs next, so a schedule can be checked against the calendar.
+fn next_words(draft: &Draft) -> Option<String> {
+    let now = crate::ids::now_ms() as i64;
+    let slots = draft.next(now)?;
+    if slots.is_empty() {
+        return Some("No runs in the next 7 days".to_owned());
+    }
+    let slots: Vec<String> = slots.into_iter().map(|at| local_time::slot(at, now)).collect();
+    Some(format!("Next: {}", slots.join(", then ")))
+}
+
+/// The routine's name, which the member reads with every run. A long one is spelled out under
+/// its field.
+fn name_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
+    let size = if touch { 15.0 } else { 12.0 };
+    let field = panel_field_state(t, &draft.name, "What to call it", touch, locked)
+        .key("crew-routine-name")
+        .label("Name")
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit_menu(edit_name)
+        .on_input_change(|s: &mut State, _| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.name_changed();
+            }
+        });
+    let mut out = col().key("crew-routine-name-row").w_full().child(
+        row()
+            .w_full()
+            .min_h(52.0)
+            .px(14.0)
+            .py(8.0)
+            .gap(24.0)
+            .items_center()
+            .child(text("Name").font(sans(size, 500.0, 16.0)).color(t.colors.foreground).single_line())
+            .child(field),
+    );
+    let fits = if touch { MAX_NAME_CHARS / 3 } else { MAX_NAME_CHARS * 3 / 4 };
+    if draft.name.text.chars().count() > fits {
+        out = out.child(
+            row().w_full().px(14.0).pb(10.0).child(
+                text(draft.name.text.clone())
+                    .key("crew-routine-name-whole")
+                    .font(sans(size, 400.0, 18.0))
+                    .color(t.colors.muted_foreground)
+                    .wrap(),
+            ),
+        );
+    }
+    if let Some((Field::Name, why)) = &draft.error {
+        out = out.child(row().w_full().px(14.0).pb(10.0).child(error(t, why, touch)));
+    }
+    out
 }
 
 fn when_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
@@ -244,6 +306,17 @@ fn when_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: b
         if draft.when_open {
             out = out.child(when_picker(s, t, draft, locked, touch, menus));
         }
+    }
+    if let Some(next) = next_words(draft) {
+        out = out.child(
+            row().w_full().px(14.0).pb(10.0).child(
+                text(next)
+                    .key("crew-routine-next")
+                    .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
+                    .color(t.colors.muted_foreground)
+                    .wrap(),
+            ),
+        );
     }
     if let Some((Field::When, why)) = &draft.error {
         out = out.child(row().w_full().px(14.0).pb(10.0).child(error(t, why, touch)));
@@ -346,10 +419,29 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
             }),
         ));
     }
+    let device = device_zone();
+    if !device.is_empty() && draft.when.other_zone(&device).is_some() {
+        out = out.child(
+            Button::new("Use this device's time zone")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .disabled(locked)
+                .build(t)
+                .key("crew-routine-zone")
+                .self_start()
+                .min_h(height)
+                .on_press(move |s: &mut State| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                        draft.when.use_zone(&device);
+                    }
+                }),
+        );
+    }
     if repeat == Repeat::Once {
         let at = DateTimeField::new("crew-routine-at")
             .value(local_time::minute(draft.when.at))
             .label("Date and time")
+            .day_first()
             .touch(touch)
             .open(!locked && s.overlays.is_open(DATE))
             .on_open(|s: &mut State| s.overlays.open(DATE))
@@ -392,7 +484,7 @@ fn what_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
                 .on_edit_menu(edit_message)
                 .on_input_change(|s: &mut State, _| {
                     if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                        draft.clip();
+                        draft.message_changed();
                     }
                 })
                 .on_input_key(|s: &mut State, key, _| {
@@ -427,7 +519,15 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
         _ if draft.turns_on => "Turn it on",
         _ => "Save",
     };
-    let try_it = if draft.saving == Some(Then::Try) { "Starting…" } else { "Try it now" };
+    let edited = !draft.turns_on && !draft.untouched();
+    let try_it = match draft.saving {
+        Some(Then::Try) => "Starting…",
+        // Trying an edit stores it first, on a routine that may be on.
+        _ if edited => "Save and try",
+        _ => "Try it now",
+    };
+    // What is on its way to the host, or stored there already, is not taken back.
+    let leave = if draft.saving.is_some() || draft.stored { "Close" } else { "Cancel" };
     [
         Button::new(try_it)
             .variant(ButtonVariant::Ghost)
@@ -436,7 +536,7 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
             .key("crew-routine-try")
             .min_h(height)
             .on_press(|s: &mut State| s.submit_routine(Then::Try)),
-        Button::new("Cancel")
+        Button::new(leave)
             .variant(ButtonVariant::Secondary)
             .build(t)
             .key("crew-routine-cancel")

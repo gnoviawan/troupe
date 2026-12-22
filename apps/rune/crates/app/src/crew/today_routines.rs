@@ -9,7 +9,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::local_time;
-use super::routine_parts::time;
+use super::routine_parts::{FADE, held, runs_failed, time};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -22,7 +22,13 @@ pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
     if phone {
         out.w_full().pb(16.0)
     } else {
-        out.w(308.0).pr(48.0).pt(140.0)
+        // An expanded "Done today" is longer than a window; it scrolls beside the page.
+        out.w(308.0)
+            .min_h(0.0)
+            .pr(48.0)
+            .pt(140.0)
+            .pb(24.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
     }
 }
 
@@ -70,7 +76,7 @@ fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: S
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
                 .color(c.secondary_foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(FADE)
                 .grow(1.0)
                 .min_w(0.0),
         )
@@ -84,7 +90,7 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         .crew_ui
         .routines
         .list
-        .coming_up(now, COMING_UP)
+        .coming_up(now, COMING_UP, |member, at| held(s, member, at))
         .into_iter()
         .filter_map(|(at, routine)| {
             let m = member(s, &routine.member_id)?;
@@ -95,7 +101,9 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
         .collect();
     if rows.is_empty() {
-        return out.child(quiet(t, "Nothing scheduled yet.", phone));
+        let paused = !s.crew_ui.routines.list.coming_up(now, 1, |_, _| false).is_empty();
+        let words = if paused { "Nothing runs while your crew is paused." } else { "Nothing scheduled yet." };
+        return out.child(quiet(t, words, phone));
     }
     out.children(rows)
 }
@@ -103,10 +111,13 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let ui = &s.crew_ui.routines;
     let now = crate::ids::now_ms();
-    let runs = ui.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
+    let read = ui.runs(&RunsOf::Today);
+    let runs = read.map_or(&[][..], |runs| runs.rows.as_slice());
     let done = done_since(runs, crate::ids::day_start(now) as i64);
     let mut out = section(t, "crew-today-done", "Done today", done.len(), phone);
-    if done.is_empty() {
+    if read.is_some_and(|runs| runs.failed) {
+        out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
+    } else if done.is_empty() {
         return out.child(quiet(t, "Nothing yet. What your crew finishes shows up here.", phone));
     }
     let shown = if ui.done_all { done.len() } else { DONE };

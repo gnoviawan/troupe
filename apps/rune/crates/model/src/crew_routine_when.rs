@@ -19,6 +19,21 @@ pub const WEEKDAYS: [&str; 7] = [
     "Saturday",
 ];
 
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// The order the picker lists weekdays in: Monday first.
 pub const WEEK: [u8; 7] = [1, 2, 3, 4, 5, 6, 0];
 
@@ -205,8 +220,47 @@ impl When {
         serde_json::to_value(schedule).map_err(|_| "Choose when it runs.")
     }
 
+    /// The next `n` slots of an interval, counted the way the host does: the anchor itself,
+    /// then every step after it. A new one counts from `anchor`. Empty for any other mode.
+    #[must_use]
+    pub fn next_every(&self, anchor: i64, now: i64, n: usize) -> Vec<i64> {
+        if self.repeat != Repeat::Every || self.every == 0 {
+            return Vec::new();
+        }
+        let unit = if self.every_hours { HOUR_MS } else { MINUTE_MS };
+        let Ok(step) = i64::try_from(u64::from(self.every) * unit) else { return Vec::new() };
+        let anchor = self.anchor.unwrap_or(anchor);
+        let first = if now < anchor { anchor } else { anchor + ((now - anchor) / step + 1) * step };
+        (0..).map_while(|k: i64| first.checked_add(k.checked_mul(step)?)).take(n).collect()
+    }
+
+    /// The zone a stored clock time runs in, when it is not `device`'s.
+    #[must_use]
+    pub fn other_zone(&self, device: &str) -> Option<&str> {
+        let clock = matches!(self.repeat, Repeat::Day | Repeat::Weekdays | Repeat::Week | Repeat::Month);
+        self.zone.as_deref().filter(|own| clock && *own != device)
+    }
+
+    /// Run at the same clock time in `zone` instead.
+    pub fn use_zone(&mut self, zone: &str) {
+        self.zone = Some(zone.to_owned());
+    }
+
+    /// A schedule outside the picker, where its parts still read as a sentence.
+    fn custom_words(&self) -> Option<String> {
+        match serde_json::from_value::<Schedule>(self.kept.clone()?).ok()? {
+            Schedule::Cron { expr, .. } => cron_words(&expr),
+            Schedule::Every { every_ms, .. } if every_ms > 0 && every_ms.is_multiple_of(1_000) => {
+                Some(format!("Every {} seconds", every_ms / 1_000))
+            }
+            _ => None,
+        }
+    }
+
     /// The schedule in plain words, or None for one only the host can describe. `at` prints a
-    /// moment ("12 Dec at 08:00"). A cron in another zone than this device's names it.
+    /// moment ("12 Dec at 08:00"). A cron in another zone than this device's names it, and so
+    /// does every cron while this device's zone is unknown (an empty `zone`): the host then
+    /// runs a new one in UTC.
     #[must_use]
     pub fn words(&self, zone: &str, at: impl Fn(i64) -> String) -> Option<String> {
         let time = format!("{:02}:{:02}", self.hour, self.minute);
@@ -234,9 +288,10 @@ impl When {
                 });
             }
             Repeat::Once => return Some(format!("Once, {}", at(self.at))),
-            Repeat::Custom => return None,
+            Repeat::Custom => self.custom_words()?,
         };
-        Some(match self.zone.as_deref().filter(|own| *own != zone) {
+        let own = self.zone.as_deref().or(zone.is_empty().then_some("UTC"));
+        Some(match own.filter(|own| *own != zone) {
             Some(own) => format!("{words} ({own})"),
             None => words,
         })
@@ -305,6 +360,97 @@ fn day_number(text: &str) -> Option<u8> {
             .position(|day| day[..3].eq_ignore_ascii_case(&text))
             .and_then(|at| u8::try_from(at).ok())
     })
+}
+
+/// A cron the picker has no mode for, in words: a stretch of the day, a few times a day, or
+/// some months. None for one that would need more than a line.
+fn cron_words(expr: &str) -> Option<String> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    let [minute, hour, dom, month, dow] = fields.as_slice() else {
+        return None;
+    };
+    let mut days = match (*dom, *dow) {
+        ("*", "*") => String::new(),
+        ("*", dow) => {
+            let days = day_list(dow)?;
+            if days.len() == 7 {
+                String::new()
+            } else if days == BTreeSet::from([1, 2, 3, 4, 5]) {
+                " on weekdays".to_owned()
+            } else {
+                let names: Vec<String> = WEEK
+                    .iter()
+                    .filter(|day| days.contains(*day))
+                    .map(|day| format!("{}s", WEEKDAYS[usize::from(*day)]))
+                    .collect();
+                format!(" on {}", and_list(&names)?)
+            }
+        }
+        (dom, "*") => {
+            let dates: Vec<String> = spans(dom, 1, 31)?.into_iter().map(ordinal).collect();
+            format!(" on the {}", and_list(&dates)?)
+        }
+        // Cron runs on either of the two, which no short sentence says.
+        _ => return None,
+    };
+    if *month != "*" {
+        let months: Vec<String> =
+            spans(month, 1, 12)?.into_iter().map(|m| MONTHS[usize::from(m) - 1].to_owned()).collect();
+        days.push_str(&format!(" in {}", and_list(&months)?));
+    }
+    let step = |text: &str, of: u8| {
+        if text == "*" {
+            return Some(1);
+        }
+        number(text.strip_prefix("*/")?, 1, of - 1).filter(|n| of.is_multiple_of(*n))
+    };
+    let hours = hour.split_once('-').map(|(from, to)| (number(from, 0, 23), number(to, 0, 23)));
+    let times = if let Some(every) = step(*minute, 60) {
+        let lead = if every == 1 { "Every minute".to_owned() } else { format!("Every {every} minutes") };
+        let (from, to) = match hours {
+            _ if *hour == "*" => return Some(format!("{lead}{days}")),
+            Some((from, to)) => (from?, to?),
+            None => {
+                let only = number(hour, 0, 23)?;
+                (only, only)
+            }
+        };
+        if from > to {
+            return None;
+        }
+        format!("{lead} from {from:02}:00 to {to:02}:{:02}", 60 - every)
+    } else {
+        let minute = number(minute, 0, 59)?;
+        match (hours, step(*hour, 24)) {
+            (_, Some(1)) if minute == 0 => "Every hour".to_owned(),
+            (_, Some(1)) => format!("Every hour at {minute} past"),
+            (_, Some(every)) => format!("Every {every} hours from 00:{minute:02}"),
+            (Some((Some(from), Some(to))), None) if from < to => {
+                format!("Every hour from {from:02}:{minute:02} to {to:02}:{minute:02}")
+            }
+            _ => {
+                let hours = spans(hour, 0, 23).filter(|hours| hours.len() <= 6)?;
+                let times: Vec<String> = hours.iter().map(|h| format!("{h:02}:{minute:02}")).collect();
+                let lead = if *dom == "*" && *dow == "*" { "Every day at" } else { "At" };
+                format!("{lead} {}", and_list(&times)?)
+            }
+        }
+    };
+    Some(format!("{times}{days}"))
+}
+
+/// A cron field of plain numbers and ranges: `1,4-6`.
+fn spans(text: &str, low: u8, high: u8) -> Option<BTreeSet<u8>> {
+    let mut out = BTreeSet::new();
+    for part in text.split(',') {
+        let (from, to) = part.split_once('-').unwrap_or((part, part));
+        let (from, to) = (number(from, low, high)?, number(to, low, high)?);
+        if from > to {
+            return None;
+        }
+        out.extend(from..=to);
+    }
+    Some(out)
 }
 
 fn join(set: &BTreeSet<u8>) -> String {

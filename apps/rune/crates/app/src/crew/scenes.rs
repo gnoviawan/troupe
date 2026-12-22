@@ -163,6 +163,7 @@ pub fn about_scene(s: &mut State) {
 }
 pub fn let_go_scene(s: &mut State) {
     about_scene(s);
+    super::routine_scenes::some_routines(s);
     s.crew_ui.let_go = Some("mia".into());
 }
 /// The member is replying: the transcript ends in the working row.

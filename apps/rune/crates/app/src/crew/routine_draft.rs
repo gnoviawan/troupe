@@ -2,7 +2,7 @@
 //! text fields it reads from, and the payload it saves.
 
 use model::crew_routine_when::{self as when, Repeat, When};
-use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, Missed, clip_bytes, name_from};
+use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, clip_bytes, name_from};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
@@ -11,6 +11,7 @@ use super::routines::Then;
 /// Where an error is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
+    Name,
     When,
     What,
     /// Above the buttons.
@@ -24,12 +25,45 @@ impl Field {
         let about = |words: &[&str]| words.iter().any(|word| message.contains(word));
         if about(&["schedule", "cron", "timezone", "every_ms", "when", "trigger"]) {
             Field::When
+        } else if message.starts_with("name ") {
+            Field::Name
         } else if about(&["message", "name", "template"]) {
             Field::What
         } else {
             Field::Form
         }
     }
+}
+
+/// What the dialog says when the host's routine changed under it.
+pub(super) const CHANGED: &str = "This routine just changed. This is the newest version. Check it, then try again.";
+
+/// The parts of a routine a person can change here, as the host has them.
+struct Stored {
+    when: When,
+    name: String,
+    message: String,
+    missed: Missed,
+}
+
+impl Stored {
+    fn of(routine: &CrewRoutine, since: i64) -> Stored {
+        Stored {
+            when: with_moment(When::parse(&routine.when), since),
+            name: routine.name.clone(),
+            message: routine.message.clone(),
+            missed: routine.missed,
+        }
+    }
+}
+
+/// "Once" starts an hour ahead, on a whole hour, until a person picks a moment.
+fn with_moment(mut when: When, since: i64) -> When {
+    const HOUR: i64 = 3_600_000;
+    if when.at == 0 {
+        when.at = (since / HOUR + 2) * HOUR;
+    }
+    when
 }
 
 pub(crate) struct Draft {
@@ -39,13 +73,16 @@ pub(crate) struct Draft {
     pub revision: i64,
     /// Nobody has approved the stored revision yet.
     pub proposed: bool,
-    /// The main button turns the routine on, rather than saving an edit to one that exists.
+    /// The main button turns the routine on, rather than saving an edit to one that is on.
     pub turns_on: bool,
     /// Opened empty, rather than on a routine the host has.
     pub fresh: bool,
+    /// On at the host, as its last frame said.
     enabled: bool,
-    name: String,
-    /// The sentence this device sent the member, to quote.
+    pub name: TextEdit,
+    /// The name is a person's or the host's. Until then it follows the message.
+    pub named: bool,
+    /// The sentence this device sent the member and got this routine for, to quote.
     pub sentence: Option<String>,
     /// Started by something arriving: the picker does not apply.
     pub event: bool,
@@ -61,12 +98,19 @@ pub(crate) struct Draft {
     pub when_open: bool,
     /// It ran once from here.
     pub tried: bool,
+    /// Something was stored from here, so closing takes nothing back.
+    pub stored: bool,
+    /// What the request on the wire is for, and its fingerprint: only its own answer settles
+    /// this dialog.
     pub saving: Option<Then>,
+    pub sent: u64,
     pub error: Option<(Field, String)>,
-    /// The host has a newer revision; the next list brings it.
-    pub conflict: bool,
-    /// What the host has, to tell an edit from a look.
-    opened: Option<(When, String, Missed)>,
+    /// What the host has at `revision`, to tell an edit from a look.
+    opened: Option<Stored>,
+    /// The host's next slots for the stored schedule. None while it is off and none are known.
+    upcoming: Option<Vec<i64>>,
+    /// A frame listed the routine, so one without it means it was deleted.
+    listed: bool,
     /// When the dialog opened: a new interval counts from here, so a retry sends the same save.
     since: i64,
 }
@@ -81,7 +125,8 @@ impl Draft {
             turns_on: true,
             fresh: true,
             enabled: false,
-            name: String::new(),
+            name: TextEdit::default(),
+            named: false,
             sentence: None,
             event: false,
             when_label: String::new(),
@@ -93,21 +138,25 @@ impl Draft {
             missed: Missed::default(),
             when_open: false,
             tried: false,
+            stored: false,
             saving: None,
+            sent: 0,
             error: None,
-            conflict: false,
             opened: None,
+            upcoming: None,
+            listed: false,
             since: now,
         };
-        draft.show(When::default());
+        draft.show(with_moment(When::default(), now));
         draft
     }
 
     pub fn of(routine: &CrewRoutine, sentence: Option<String>, now: i64) -> Draft {
         let mut draft = Draft::new(&routine.member_id, now);
         draft.routine = Some(routine.id.clone());
-        draft.turns_on = routine.proposed;
+        draft.turns_on = false;
         draft.fresh = false;
+        draft.listed = true;
         draft.sentence = sentence;
         draft.load(routine);
         draft
@@ -115,55 +164,148 @@ impl Draft {
 
     /// Take the stored routine as it stands.
     fn load(&mut self, routine: &CrewRoutine) {
+        let stored = Stored::of(routine, self.since);
+        self.slots(routine, self.opened.as_ref().is_some_and(|old| old.when == stored.when));
+        self.stand(routine);
         self.revision = routine.revision;
-        self.proposed = routine.proposed;
-        self.enabled = routine.enabled;
-        self.name = routine.name.clone();
         self.event = routine.is_event();
         self.when_label = routine.when_label.clone();
-        self.message = TextEdit::new(&routine.message);
-        self.missed = routine.missed;
-        let when = When::parse(&routine.when);
-        self.opened = Some((when.clone(), routine.message.clone(), routine.missed));
-        self.show(when);
+        self.name = TextEdit::new(&stored.name);
+        self.named = true;
+        self.message = TextEdit::new(&stored.message);
+        self.missed = stored.missed;
+        self.show(stored.when.clone());
+        self.opened = Some(stored);
     }
 
-    fn show(&mut self, mut when: When) {
-        // "Once" starts an hour ahead, on a whole hour, until a person picks a moment.
-        if when.at == 0 {
-            const HOUR: i64 = 3_600_000;
-            when.at = (self.since / HOUR + 2) * HOUR;
-            if let Some((opened, _, _)) = &mut self.opened {
-                opened.at = when.at;
-            }
+    /// Whether it is on and approved. Neither raises the revision, so every frame says.
+    fn stand(&mut self, routine: &CrewRoutine) {
+        self.enabled = routine.enabled;
+        self.proposed = routine.proposed;
+        if routine.proposed || routine.spent() {
+            self.turns_on = true;
+        } else if routine.enabled {
+            self.turns_on = false;
         }
+    }
+
+    /// The host lists slots only while a routine is on. Off with the `same` schedule, the ones
+    /// it last sent still hold.
+    fn slots(&mut self, routine: &CrewRoutine, same: bool) {
+        if routine.enabled {
+            self.upcoming = Some(routine.upcoming.clone());
+        } else if !same {
+            self.upcoming = None;
+        }
+    }
+
+    fn show(&mut self, when: When) {
         self.time = TextEdit::new(&format!("{:02}:{:02}", when.hour, when.minute));
         self.dates = TextEdit::new(&when::dates_text(&when.dates));
         self.every = TextEdit::new(&when.every.to_string());
         self.when = when;
     }
 
-    /// The host's routine changed under the dialog. A look follows it; an edit keeps its text,
-    /// and after a refused save it takes the newer revision as its base.
+    /// A frame about the routine this dialog is open on. Whether it is on or approved always
+    /// follows the host. A newer revision replaces what nobody touched here, keeps what was
+    /// typed, and says so, so the next press is about what is on screen.
     pub fn follow(&mut self, routine: &CrewRoutine) {
-        if self.saving.is_some() || routine.revision == self.revision && !self.conflict {
+        self.listed = true;
+        if routine.revision < self.revision {
             return;
         }
-        if self.untouched() {
-            self.load(routine);
-        } else if self.conflict {
-            self.revision = routine.revision;
-            self.proposed = routine.proposed;
+        self.stand(routine);
+        if routine.revision == self.revision {
+            self.slots(routine, true);
+        } else if self.saving.is_none() {
+            self.merge(routine);
         }
-        self.conflict = false;
+    }
+
+    fn merge(&mut self, routine: &CrewRoutine) {
+        let Some(old) = self.opened.take() else { return self.load(routine) };
+        let new = Stored::of(routine, self.since);
+        self.slots(routine, old.when == new.when);
+        let mut kept = false;
+        let mut clashes = Vec::new();
+        // Whether a part typed here stays, noting it when the host's changed as well.
+        let mut keeps = |name: &'static str, typed: bool, changed: bool| {
+            kept |= typed;
+            if typed && changed {
+                clashes.push(name);
+            }
+            typed
+        };
+        if !keeps("name", self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
+            self.name = TextEdit::new(&new.name);
+        }
+        let picked = self.picked().ok();
+        let typed = picked.as_ref() != Some(&old.when);
+        if !keeps("time", typed, new.when != old.when && picked.as_ref() != Some(&new.when)) {
+            self.event = routine.is_event();
+            self.when_label = routine.when_label.clone();
+            self.show(new.when.clone());
+        }
+        let typed = self.message.text != old.message;
+        if !keeps("message", typed, new.message != old.message && new.message != self.message.text) {
+            self.message = TextEdit::new(&new.message);
+        }
+        let typed = self.missed != old.missed;
+        if !keeps("asleep setting", typed, new.missed != old.missed && new.missed != self.missed) {
+            self.missed = new.missed;
+        }
+        self.revision = routine.revision;
+        self.opened = Some(new);
+        self.tried = false;
+        let words = if !clashes.is_empty() {
+            format!(
+                "This routine just changed, and so did the same {} here. Yours is still here. Check it, then try again.",
+                clashes.join(", ")
+            )
+        } else if kept {
+            "This routine just changed. The newest version is here with your edit in it. Check it, then try again."
+                .to_owned()
+        } else {
+            CHANGED.to_owned()
+        };
+        self.error = Some((Field::Form, words));
+    }
+
+    /// The host refused a stale revision; the newer one is on its way.
+    pub fn stale(&mut self) {
+        self.error = Some((Field::Form, "This routine just changed. Getting the newest version…".to_owned()));
     }
 
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
         self.saving = None;
-        self.tried = true;
+        self.stored = true;
+        self.listed = false;
         self.load(routine);
+    }
+
+    /// The host no longer lists the routine a frame listed before.
+    pub fn deleted(&self) -> bool {
+        self.routine.is_some() && self.listed && self.saving.is_none()
+    }
+
+    /// Its routine was deleted: what is on screen can still be turned on, as a new one.
+    pub fn start_over(&mut self) {
+        self.routine = None;
+        self.revision = 0;
+        self.opened = None;
+        self.upcoming = None;
+        self.proposed = false;
+        self.enabled = false;
+        self.turns_on = true;
+        self.fresh = true;
+        self.tried = false;
+        self.stored = false;
+        self.sentence = None;
+        self.saving = None;
+        let words = "This routine was deleted. What it said is still here: turn it on to keep it as a new routine.";
+        self.error = Some((Field::Form, words.to_owned()));
     }
 
     /// The picker with the text fields read into it.
@@ -194,24 +336,65 @@ impl Draft {
 
     /// Nothing differs from what the host has.
     pub fn untouched(&self) -> bool {
-        let Some((when, message, missed)) = &self.opened else { return false };
-        self.message.text == *message && self.missed == *missed && self.picked().is_ok_and(|picked| picked == *when)
+        let Some(stored) = &self.opened else { return false };
+        self.name.text == stored.name
+            && self.message.text == stored.message
+            && self.missed == stored.missed
+            && self.picked().is_ok_and(|picked| picked == stored.when)
     }
 
-    /// Keep the message within the host's cap.
-    pub fn clip(&mut self) {
+    /// The slots ahead of the schedule on screen, or None where only the host could count them.
+    pub fn next(&self, now: i64) -> Option<Vec<i64>> {
+        let picked = self.picked().ok()?;
+        match picked.repeat {
+            Repeat::Once => None,
+            Repeat::Every => Some(picked.next_every(self.since, now, 2)),
+            _ => {
+                self.opened.as_ref().filter(|stored| stored.when == picked)?;
+                let ahead = self.upcoming.as_ref()?.iter().copied().filter(|at| *at > now);
+                Some(ahead.take(if picked.repeat == Repeat::Custom { 3 } else { 2 }).collect())
+            }
+        }
+    }
+
+    /// Keep the message within the host's cap, and a name nobody typed in step with it.
+    pub fn message_changed(&mut self) {
         let clipped = clip_bytes(&self.message.text, MAX_MESSAGE_BYTES);
         if clipped.len() != self.message.text.len() {
             let clipped = clipped.to_owned();
             self.message.amend_text(clipped);
         }
+        if !self.named {
+            self.name = TextEdit::new(&name_from(&self.message.text));
+        }
     }
 
-    /// The `crew_routine_save` payload, or the field to fix first.
+    /// A person typed in the name: one line, within the host's cap.
+    pub fn name_changed(&mut self) {
+        self.named = true;
+        let fits: String = self
+            .name
+            .text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(MAX_NAME_CHARS)
+            .collect();
+        if fits != self.name.text {
+            self.name.amend_text(fits);
+        }
+    }
+
+    /// The `crew_routine_save` payload, or the field to fix first. `enabled` is sent only when
+    /// this press decides it: left out, the host keeps what it has.
     pub fn payload(&self, then: Then, zone: &str, now: i64) -> Result<Value, (Field, String)> {
-        let enabled = if self.turns_on { then == Then::Close } else { self.enabled };
+        let enabled = match (&self.routine, then) {
+            (None, _) => Some(then == Then::Close),
+            (Some(_), Then::Close) if self.turns_on => Some(true),
+            _ => None,
+        };
         // The host takes a moment that has passed for a routine that stays off.
-        let now = if enabled { now } else { i64::MIN };
+        let runs = enabled.unwrap_or(self.enabled && !self.proposed);
+        let now = if runs { now } else { i64::MIN };
         let when = self
             .picked()
             .and_then(|picked| picked.compile(zone, now, self.since))
@@ -220,15 +403,20 @@ impl Draft {
         if message.is_empty() {
             return Err((Field::What, "Say what to do.".to_owned()));
         }
-        let name = if self.name.is_empty() { name_from(message) } else { self.name.clone() };
+        let name = if self.named { self.name.text.trim().to_owned() } else { name_from(message) };
+        if name.is_empty() {
+            return Err((Field::Name, "Give it a name.".to_owned()));
+        }
         let mut out = json!({
             "memberId": self.member,
             "name": name,
             "message": message,
             "when": when,
             "missed": self.missed.wire(),
-            "enabled": enabled,
         });
+        if let Some(enabled) = enabled {
+            out["enabled"] = json!(enabled);
+        }
         if let Some(id) = &self.routine {
             out["routineId"] = json!(id);
             out["baseRevision"] = json!(self.revision);

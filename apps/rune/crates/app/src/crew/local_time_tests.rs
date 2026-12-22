@@ -24,5 +24,15 @@ fn slots_and_endings_name_their_day() {
     assert_eq!(ended(now - DAY, now), "Yesterday");
     assert_eq!(ended(now - 3 * DAY, now), "14 Dec");
     assert_eq!(weekday_date(now), "Thu 17 Dec");
-    assert_eq!(date_at(now), "17 Dec at 12:00");
+    assert_eq!(date_at_from(now, now), "17 Dec at 12:00");
+    assert!(is_tomorrow(now + DAY, now) && !is_tomorrow(now, now));
+}
+
+#[test]
+fn another_year_is_named() {
+    let now = noon();
+    let later = moment_ms(Minute { year: 2027, month: 12, day: 17, hour: 8, minute: 0 }).expect("a real minute");
+    assert_eq!(date_at_from(later, now), "17 Dec 2027 at 08:00");
+    assert_eq!(slot(later, now), "17 Dec 2027 08:00");
+    assert_eq!(ended(now, later), "17 Dec 2026");
 }

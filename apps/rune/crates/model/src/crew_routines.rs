@@ -325,15 +325,16 @@ impl Routines {
         (self.status == Status::Ready).then(|| self.of(member).len())
     }
 
-    /// The next `n` slots across the crew, soonest first.
+    /// The next `n` slots across the crew, soonest first. The host skips a slot of a `held`
+    /// member, but still lists it.
     #[must_use]
-    pub fn coming_up(&self, now: i64, n: usize) -> Vec<(i64, &CrewRoutine)> {
+    pub fn coming_up(&self, now: i64, n: usize, held: impl Fn(&str, i64) -> bool) -> Vec<(i64, &CrewRoutine)> {
         let mut out: Vec<_> = self
             .all
             .iter()
             .filter(|r| r.enabled && !r.proposed)
             .flat_map(|r| r.upcoming.iter().map(move |at| (*at, r)))
-            .filter(|(at, _)| *at > now)
+            .filter(|(at, r)| *at > now && !held(&r.member_id, *at))
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
         out.truncate(n);

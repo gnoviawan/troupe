@@ -1,4 +1,4 @@
-use super::{Minute, add_months, field_text, month_cells};
+use super::{Minute, add_months, day_first_text, field_text, month_cells};
 
 #[test]
 fn the_closed_field_matches_the_en_us_datetime_local_text() {
@@ -26,6 +26,13 @@ fn the_closed_field_matches_the_en_us_datetime_local_text() {
         }),
         "12/08/2026, 12:00 PM"
     );
+}
+
+#[test]
+fn a_day_first_field_uses_a_24_hour_clock() {
+    let night = Minute { year: 2026, month: 12, day: 8, hour: 22, minute: 3 };
+    assert_eq!(day_first_text(night), "8 Dec 2026, 22:03");
+    assert_eq!(day_first_text(Minute { hour: 0, ..night }), "8 Dec 2026, 00:03");
 }
 
 #[test]

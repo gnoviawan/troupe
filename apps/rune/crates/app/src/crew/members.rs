@@ -135,6 +135,7 @@ impl State {
     }
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
+        let before = self.crew.members.clone();
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
@@ -142,6 +143,7 @@ impl State {
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
+        self.drop_gone_routines(&before);
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }

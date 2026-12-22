@@ -44,9 +44,12 @@ fn other_spellings_of_a_plain_cron_are_plain() {
 #[test]
 fn a_schedule_the_picker_cannot_say_is_kept_as_it_came() {
     for stored in [
-        cron("*/10 8-18 * * *"),
-        cron("0 8 * 1 *"),
         cron("0 8 1 * 1"),
+        cron("*/7 * * * *"),
+        cron("0 */5 * * *"),
+        cron("0 8 */2 * *"),
+        cron("5,50 8 * * *"),
+        cron("0 18-8 * * *"),
         cron("0 0 8 * * *"),
         json!({"kind": "every", "every_ms": 1_500, "anchor_ms": 0}),
         json!({"kind": "app_items", "server": "mail"}),
@@ -56,6 +59,41 @@ fn a_schedule_the_picker_cannot_say_is_kept_as_it_came() {
         assert_eq!(words(&stored), None);
         assert_eq!(when.compile(ZONE, 0, 0), Ok(stored));
     }
+}
+
+#[test]
+fn a_schedule_outside_the_picker_still_reads_as_words() {
+    for (expr, said) in [
+        ("0 8-17 * * 1-5", "Every hour from 08:00 to 17:00 on weekdays"),
+        ("*/10 8-18 * * *", "Every 10 minutes from 08:00 to 18:50"),
+        ("* 9 * * *", "Every minute from 09:00 to 09:59"),
+        ("*/15 * * * 6,0", "Every 15 minutes on Saturdays and Sundays"),
+        ("30 * * * *", "Every hour at 30 past"),
+        ("0 */6 * * *", "Every 6 hours from 00:00"),
+        ("0 8,12,17 * * *", "Every day at 08:00, 12:00 and 17:00"),
+        ("0 8,12 * * 1", "At 08:00 and 12:00 on Mondays"),
+        ("0 8 * 1 *", "Every day at 08:00 in January"),
+        ("0 8 1 1,7 *", "At 08:00 on the 1st in January and July"),
+    ] {
+        let stored = cron(expr);
+        let when = When::parse(&stored);
+        assert_eq!(when.repeat, Repeat::Custom, "{expr}");
+        assert_eq!(words(&stored).as_deref(), Some(said));
+        assert_eq!(when.compile(ZONE, 0, 0), Ok(stored));
+    }
+    let seconds = json!({"kind": "every", "every_ms": 90_000, "anchor_ms": 0});
+    assert_eq!(words(&seconds).as_deref(), Some("Every 90 seconds"));
+}
+
+#[test]
+fn an_interval_counts_from_its_anchor_as_the_host_does() {
+    let hour = 3_600_000;
+    let when = When::parse(&json!({"kind": "every", "every_ms": 6 * hour, "anchor_ms": 100 * hour}));
+    assert_eq!(when.next_every(0, hour, 2), [100 * hour, 106 * hour], "the first run is the anchor");
+    assert_eq!(when.next_every(0, 100 * hour, 2), [106 * hour, 112 * hour]);
+    let new = When { repeat: Repeat::Every, every: 30, ..When::default() };
+    assert_eq!(new.next_every(hour, hour, 1), [hour + 1_800_000]);
+    assert!(When::default().next_every(0, 0, 2).is_empty());
 }
 
 #[test]
@@ -69,6 +107,19 @@ fn a_new_schedule_takes_this_devices_zone_and_start() {
 fn a_schedule_in_another_zone_names_it() {
     let when = When::parse(&cron("0 8 * * *"));
     assert_eq!(when.words("Europe/Paris", |_| String::new()).as_deref(), Some("Every day at 08:00 (Asia/Jakarta)"));
+    assert_eq!(when.other_zone(ZONE), None);
+    let mut moved = when.clone();
+    assert_eq!(moved.other_zone("Europe/Paris"), Some(ZONE));
+    moved.use_zone("Europe/Paris");
+    assert_eq!(moved.words("Europe/Paris", |_| String::new()).as_deref(), Some("Every day at 08:00"));
+    assert_ne!(moved, when, "a new zone is a change");
+}
+
+#[test]
+fn a_device_with_no_zone_says_utc() {
+    let new = When::default();
+    assert_eq!(new.words("", |_| String::new()).as_deref(), Some("Every day at 08:00 (UTC)"));
+    assert_eq!(new.words(ZONE, |_| String::new()).as_deref(), Some("Every day at 08:00"));
 }
 
 #[test]

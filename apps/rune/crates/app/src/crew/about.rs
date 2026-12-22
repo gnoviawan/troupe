@@ -347,16 +347,7 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(8.0)
                 .children(
-                    s.crew_ui
-                        .routines
-                        .list
-                        .count(id)
-                        .filter(|n| *n > 0)
-                        .map(|n| match n {
-                            1 => "Their routine stops.".to_owned(),
-                            n => format!("Their {n} routines stop."),
-                        })
-                        .map(|words| line(&i::CALENDAR_X, words)),
+                    super::routine_parts::stops_words(s, id).map(|words| line(&i::CALENDAR_X, words)),
                 )
                 .child(line(
                     &i::PAUSE,

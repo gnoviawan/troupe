@@ -94,14 +94,31 @@ fn date(at: Minute) -> String {
     format!("{} {month}", at.day)
 }
 
+/// [`date`], with the year when it is not the one `now` is in.
+fn dated(at: Minute, now: i64) -> String {
+    match local(now) {
+        Some((today, _)) if today.year == at.year => date(at),
+        _ => format!("{} {}", date(at), at.year),
+    }
+}
+
 /// "Thu 10 Dec".
 pub(super) fn weekday_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, day)| format!("{} {}", DAYS[day % 7], date(at)))
 }
 
-/// "12 Dec at 08:00".
+/// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
 pub(super) fn date_at(ms: i64) -> String {
-    local(ms).map_or_else(String::new, |(at, _)| format!("{} at {}", date(at), clock(ms)))
+    date_at_from(ms, crate::ids::now_ms() as i64)
+}
+
+fn date_at_from(ms: i64, now: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| format!("{} at {}", dated(at, now), clock(ms)))
+}
+
+/// Whether `ms` falls on the day after `now`.
+pub(super) fn is_tomorrow(ms: i64, now: i64) -> bool {
+    days_from(ms, now) == 1
 }
 
 /// A slot ahead: "Today 15:00", "Tomorrow 08:00", "Fri 08:00".
@@ -111,7 +128,7 @@ pub(super) fn slot(ms: i64, now: i64) -> String {
         (0, _) => format!("Today {time}"),
         (1, _) => format!("Tomorrow {time}"),
         (2..=6, Some((_, day))) => format!("{} {time}", DAYS[day % 7]),
-        (_, Some((at, _))) => format!("{} {time}", date(at)),
+        (_, Some((at, _))) => format!("{} {time}", dated(at, now)),
         (_, None) => time,
     }
 }
@@ -121,7 +138,7 @@ pub(super) fn ended(ms: i64, now: i64) -> String {
     match (days_from(ms, now), local(ms)) {
         (0, _) | (_, None) => clock(ms),
         (-1, _) => "Yesterday".to_owned(),
-        (_, Some((at, _))) => date(at),
+        (_, Some((at, _))) => dated(at, now),
     }
 }
 

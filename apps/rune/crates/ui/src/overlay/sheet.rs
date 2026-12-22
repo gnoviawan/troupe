@@ -5,7 +5,7 @@
 //! `MobileSheet`; this is the shell it is built on. It slides in from its edge by its own size
 //! (`OverlayMotion::Sheet`) while the scrim fades.
 
-use rune::{Edge, El, col, row, text};
+use rune::{Edge, El, col, el, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
@@ -56,6 +56,7 @@ pub struct Sheet {
     open: bool,
     close: Option<Close>,
     pane: Option<f32>,
+    page: Option<(f32, f32)>,
 }
 
 impl Sheet {
@@ -70,6 +71,7 @@ impl Sheet {
             open: false,
             close: None,
             pane: None,
+            page: None,
         }
     }
     pub fn side(mut self, s: SheetSide) -> Self {
@@ -101,6 +103,13 @@ impl Sheet {
     /// that draw their padding and hairlines themselves. The page behind stays half visible.
     pub fn pane(mut self, width: f32) -> Self {
         self.pane = Some(width);
+        self
+    }
+
+    /// Where the page's content starts, from the window's left and top edges. A [`Sheet::pane`]
+    /// then dims only that, at half, and leaves the rail and the page's title bar as they are.
+    pub fn page(mut self, left: f32, top: f32) -> Self {
+        self.page = Some((left, top));
         self
     }
 
@@ -152,7 +161,14 @@ impl Sheet {
             }
             let slide = OverlayMotion::Sheet { edge: Edge::Trailing };
             let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
-            layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.5)));
+            let key = format!("{}-scrim", self.key);
+            layer.push(match self.page {
+                Some((left, top)) => {
+                    let dim = el().key(key).pin(Some(left), Some(top), Some(0.0), Some(0.0));
+                    animate(dim.fill(c.background.alpha(0.5)).a11y_hidden(), OverlayMotion::Scrim, t)
+                }
+                None => scrim_animated(t, key, c.overlay.alpha(0.5)),
+            });
             layer.push(
                 row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(panel),
             );

@@ -105,10 +105,17 @@ pub fn routines_proposal_scene(s: &mut State) {
 fn proposed() -> Vec<Value> {
     let mut all = rows();
     let mut friday = routine("friday", "mia", "Weekly sales summary", "0 17 * * 5", 0);
+    friday["upcoming"] = json!([next_friday()]);
     friday["message"] = json!("Total sales Monday to Friday, the best 3 beans, and the unpaid invoices.");
     propose(&mut friday);
     all.push(friday);
     all
+}
+
+/// The next Friday at 17:00 that is not today.
+fn next_friday() -> i64 {
+    let day = (1..8).find(|day| super::local_time::weekday_date(today(day * DAY + 12 * HOUR)).starts_with("Fri"));
+    today(day.unwrap_or(1) * DAY + 17 * HOUR)
 }
 
 fn propose(routine: &mut Value) {
@@ -166,6 +173,41 @@ pub fn dialog_late_scene(s: &mut State) {
     s.crew_routine_reply(Act::Approve(Then::Close), 0, Err(refused));
 }
 
+/// A routine Mia suggests on her own, on a schedule the picker has no mode for.
+pub fn dialog_custom_scene(s: &mut State) {
+    tab(s);
+    let name = "Check the shop inbox for wholesale orders and flag the urgent ones";
+    let mut hourly = routine("hourly", "mia", name, "0 8-17 * * 1-5", 0);
+    hourly["upcoming"] = json!([today(DAY + 8 * HOUR), today(DAY + 9 * HOUR), today(DAY + 10 * HOUR)]);
+    propose(&mut hourly);
+    show(s, vec![hourly]);
+    s.edit_routine("hourly");
+}
+
+/// An edit whose routine changed on another device meanwhile.
+pub fn dialog_changed_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.message = rune::TextEdit::new("Sort the new emails. Leave the newsletters unread.");
+    }
+    let mut all = rows();
+    all[0]["revision"] = json!(2);
+    all[0]["name"] = json!("Inbox sweep");
+    all[0]["message"] = json!("Sort the new emails and archive the newsletters.");
+    show(s, all);
+}
+
+/// A paused member's routines, with the runs the host would not list.
+pub fn routines_paused_scene(s: &mut State) {
+    tab(s);
+    show(s, rows());
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.paused = true;
+    }
+    s.crew_ui.routines.fail(RunsOf::Member("mia".into()));
+}
+
 pub fn routines_unsupported_scene(s: &mut State) {
     tab(s);
     s.crew_routine_reply(
@@ -217,8 +259,25 @@ pub fn about_phone_scene(s: &mut State) {
     show(s, rows());
 }
 
+/// "Done today" with every run shown: longer than the window.
+pub fn today_all_scene(s: &mut State) {
+    today_columns_scene(s);
+    let done: Vec<Value> = (0..30)
+        .map(|n| run(&format!("d{n}"), ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("Mia sorted 42 emails")))
+        .collect();
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": done }));
+    s.crew_ui.routines.done_all = true;
+}
+
+/// A few routines on the host, for a scene of another page.
+pub(super) fn some_routines(s: &mut State) {
+    show(s, rows());
+}
+
 pub fn today_columns_scene(s: &mut State) {
     members_scene(s);
+    // A paused member has nothing coming up.
+    s.crew.members.iter_mut().for_each(|m| m.paused = false);
     s.crew.open_page(CrewPage::Today);
     let mut all = rows();
     all.push(routine("promo", "leo", "Weekend promo post", "0 10 * * *", today(DAY + 10 * HOUR)));

@@ -16,7 +16,7 @@ use super::section_meta;
 use crate::State;
 use crate::crew::about_state::AboutTab;
 use crate::crew::local_time;
-use crate::crew::routine_parts::{routine_line, short_line, time};
+use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time};
 use crate::crew::routines::{AskNote, RunsOf};
 
 /// Overlay key of a row's menu.
@@ -33,7 +33,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             "CalendarClock",
             UNSUPPORTED,
             "Update the server this client connects to, then try again.",
-            None,
+            Some(try_again(t)),
         )),
         Status::Error(message) => body.push(empty_state(
             t,
@@ -41,18 +41,11 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             "AlertTriangle",
             "Could not read the routines",
             message,
-            Some(
-                Button::new("Try again")
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
-                    .build(t)
-                    .key("crew-routines-retry")
-                    .min_h(32.0)
-                    .on_press(|s: &mut State| s.retry_routines()),
-            ),
+            Some(try_again(t)),
         )),
         Status::Loading => body.push(card(t, "crew-routines-loading", vec![quiet(t, "Loading the routines…", phone)])),
         Status::Ready => {
+            body.extend(paused_note(s, t, m, phone));
             body.push(rows(s, t, m, phone, true));
             body.push(ask(s, t, m, phone));
             row_menu(s, t, layer);
@@ -63,12 +56,16 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         "crew-routines",
         "Routines",
         &count,
-        &format!("{} starts work on their own at these times.", m.name),
+        &format!("{} starts work on their own at these times, even when Troupe is closed on your phone.", m.name),
         body,
     )];
     if list.status == Status::Ready
-        && let Some(runs) = s.crew_ui.routines.runs(&RunsOf::Member(m.id.clone())).filter(|r| !r.rows.is_empty())
+        && let Some(runs) = s.crew_ui.routines.runs(&RunsOf::Member(m.id.clone()))
+        && (runs.failed || !runs.rows.is_empty())
     {
+        let failed = runs
+            .failed
+            .then(|| runs_failed(t, "crew-routine-runs-failed", RunsOf::Member(m.id.clone()), phone));
         let rows = runs.rows.iter().map(|run| run_row(t, m, run, phone));
         out.push(section_meta(
             t,
@@ -76,7 +73,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
             "Recent runs",
             "",
             "",
-            vec![col().key("crew-routine-runs-list").w_full().children(rows)],
+            vec![col().key("crew-routine-runs-list").w_full().children(failed).children(rows)],
         ));
     }
     out
@@ -98,6 +95,16 @@ pub(super) fn phone_list(s: &State, t: &'static Tokens, m: &CrewMemberView) -> O
             .child(row().w_full().px(4.0).child(title))
             .child(rows(s, t, m, true, false)),
     )
+}
+
+fn try_again(t: &'static Tokens) -> El {
+    Button::new("Try again")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .build(t)
+        .key("crew-routines-retry")
+        .min_h(32.0)
+        .on_press(|s: &mut State| s.retry_routines())
 }
 
 fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
@@ -148,7 +155,7 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
                 .font(sans(name_size, if phone { 400.0 } else { 500.0 }, if phone { 24.0 } else { 16.0 }))
                 .color(c.foreground)
                 .single_line()
-                .truncate(),
+                .truncate_fade_width(FADE),
         )
         .child(
             text(line)
@@ -156,7 +163,7 @@ fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &Crew
                 .font(sans(line_size, 400.0, if phone { 18.0 } else { 16.0 }))
                 .color(ink)
                 .single_line()
-                .truncate(),
+                .truncate_fade_width(FADE),
         );
     let open_id = id.clone();
     let mut out = row()
@@ -300,6 +307,17 @@ fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         }
         Some(AskNote::Failed(why)) => (why.clone(), c.destructive),
     };
+    // The member may answer with a question instead of a routine: that is in the chat.
+    let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
+        let member = m.id.clone();
+        Button::new("Open chat")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .build(t)
+            .key("crew-routine-ask-open")
+            .min_h(if phone { 44.0 } else { 28.0 })
+            .on_press(move |s: &mut State| s.open_crew_member(&member))
+    });
     let foot = row()
         .w_full()
         .min_h(36.0)
@@ -318,6 +336,7 @@ fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
                 .grow(1.0)
                 .min_w(180.0),
         )
+        .children(chat)
         .child(
             Button::new("Set it up yourself")
                 .variant(ButtonVariant::Ghost)
@@ -362,7 +381,7 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
                 .color(c.secondary_foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(FADE)
                 .grow(1.0)
                 .min_w(0.0),
         )

@@ -11,14 +11,16 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::local_time;
-use super::routine_parts::{MISSED_LABELS, choices, last_failure, missed_at, picker, time, when_words};
+use super::routine_parts::{
+    MISSED_LABELS, choices, last_failure, missed_at, paused_note, picker, runs_failed, time, when_words,
+};
 use super::routines::RunsOf;
 use crate::State;
 
 const WIDTH: f32 = 420.0;
 const MISSED: &str = "crew-routine-panel-missed";
 
-fn close(s: &mut State) {
+pub(super) fn close(s: &mut State) {
     s.crew_ui.routines.panel = None;
     s.crew_ui.routines.delete = None;
     s.close(MISSED);
@@ -30,8 +32,15 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let Some(member) = s.crew.members.iter().find(|m| m.id == routine.member_id) else { return };
     let touch = phone.is_some();
     let delete = routine.id.clone();
+    let rail = if s.layout.record.rail_expanded {
+        s.layout.record.rail_width as f32
+    } else {
+        ui::shell::COLLAPSED_RAIL
+    };
     Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
+        // The design dims the page's content, not the rail or the title bar.
+        .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, member, touch))
         .child(asleep(s, t, routine, touch, menus))
         .child(last_runs(s, t, routine, member, touch))
@@ -130,6 +139,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
                 )
                 .child(toggle),
         )
+        .children(paused_note(s, t, m, touch))
         .child(
             text(routine.message.clone())
                 .key("crew-routine-panel-message")
@@ -201,6 +211,8 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
 
 fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, menus: &mut Vec<El>) -> El {
     let id = routine.id.clone();
+    // A one-time routine whose moment is gone cannot be saved as it is: "Pick a new time" can.
+    let locked = s.routines_locked() || routine.spent() || s.crew_ui.routines.setting(&id);
     choices(
         s,
         t,
@@ -219,7 +231,7 @@ fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, men
             "If this computer is asleep",
             routine.missed.label(),
             s.overlays.is_open(MISSED),
-            s.routines_locked(),
+            locked,
             touch,
         )
         .self_start()
@@ -240,7 +252,9 @@ fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMembe
         Some(runs) if !runs.rows.is_empty() => {
             out.children(runs.rows.iter().map(|run| run_row(s, t, m, run, touch)))
         }
-        Some(runs) if runs.failed => out.child(heading(t, "Could not read the runs.", touch)),
+        Some(runs) if runs.failed => {
+            out.child(runs_failed(t, "crew-routine-panel-runs-failed", RunsOf::Routine(routine.id.clone()), touch))
+        }
         Some(runs) if runs.loaded => out.child(heading(t, "It hasn't run yet.", touch)),
         _ => out.child(heading(t, "Loading…", touch)),
     }

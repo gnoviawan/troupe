@@ -9,10 +9,14 @@ use theme::icons as i;
 use ui::base::diff_stat_counts::tabular;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::local_time;
 use super::routines::RunsOf;
 use crate::State;
+
+/// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
+pub(super) const FADE: f32 = 2.0;
 
 /// The design's `sel`: a value in a 28 px outlined box that opens a menu. `key` anchors it.
 pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, open: bool, locked: bool, phone: bool) -> El {
@@ -38,7 +42,7 @@ pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, ope
                 .font(sans(size, 500.0, 16.0))
                 .color(c.foreground)
                 .single_line()
-                .truncate()
+                .truncate_fade_width(FADE)
                 .shrink()
                 .min_w(0.0),
         )
@@ -92,9 +96,85 @@ pub(super) fn time(t: &Tokens, words: String, phone: bool) -> El {
         .single_line()
 }
 
+/// This device's zone, or nothing when it cannot be read: a clock time then names its own.
+pub(super) fn device_zone() -> String {
+    crate::chat_strips::device_timezone().unwrap_or_default()
+}
+
 /// When a routine runs, in words.
 pub(super) fn when_words(routine: &CrewRoutine) -> String {
-    routine.when_words(&crate::chat_strips::user_timezone(), local_time::date_at)
+    routine.when_words(&device_zone(), local_time::date_at)
+}
+
+/// Whether the host will skip what is due at `at`: the member, or the whole crew, is paused.
+pub(super) fn held(s: &State, member: &str, at: i64) -> bool {
+    s.crew.members.iter().any(|m| m.id == member && m.paused)
+        || u64::try_from(at).is_ok_and(|at| s.crew.paused_at(at))
+}
+
+/// Why nothing runs right now, over the routines of a paused member.
+pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
+    let words = if m.paused {
+        format!("{} is paused. Their routines don't run until you resume them.", m.name)
+    } else if held(s, &m.id, crate::ids::now_ms() as i64) {
+        "Your crew is paused. Routines don't run until you resume it.".to_owned()
+    } else {
+        return None;
+    };
+    Some(
+        text(words)
+            .key("crew-routine-paused-note")
+            .role("status")
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+            .color(t.colors.warning)
+            .wrap(),
+    )
+}
+
+/// The host refused to list runs: say so, with the way to ask again.
+pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool) -> El {
+    row()
+        .key(key.to_owned())
+        .role("status")
+        .w_full()
+        .min_h(if phone { 44.0 } else { 36.0 })
+        .gap(8.0)
+        .items_center()
+        .child(
+            text("Could not read the runs.")
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                .color(t.colors.muted_foreground)
+                .wrap()
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(
+            Button::new("Try again")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .key(format!("{key}-retry"))
+                .min_h(if phone { 44.0 } else { 28.0 })
+                .on_press(move |s: &mut State| s.retry_runs(&of)),
+        )
+}
+
+/// What stops when a member leaves: how many routines, and the next thing that won't happen.
+pub(super) fn stops_words(s: &State, member: &str) -> Option<String> {
+    let list = &s.crew_ui.routines.list;
+    let count = list.count(member).filter(|n| *n > 0)?;
+    let stops = if count == 1 { "Their routine stops.".to_owned() } else { format!("Their {count} routines stop.") };
+    let now = crate::ids::now_ms() as i64;
+    let tomorrow = |r: &&CrewRoutine| {
+        let due = |at: &i64| local_time::is_tomorrow(*at, now) && !held(s, member, *at);
+        r.enabled && !r.proposed && r.upcoming.iter().any(due)
+    };
+    let missed: Vec<&str> = list.of(member).into_iter().filter(tomorrow).map(|r| r.name.as_str()).collect();
+    Some(match missed.as_slice() {
+        [] => stops,
+        [one] => format!("{stops} {one} won't run tomorrow."),
+        [first, rest @ ..] => format!("{stops} {first} and {} more won't run tomorrow.", rest.len()),
+    })
 }
 
 /// The line under a routine's name: when, then what happened last.
