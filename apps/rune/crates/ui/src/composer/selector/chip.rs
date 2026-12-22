@@ -35,18 +35,18 @@ pub fn selector_chip<S: 'static>(
         Some(data) => agent_glyph_or_bot(t, spec.agent_icons, data, size, c.muted_foreground),
         None => icon(&i::BOT, size).color(c.muted_foreground).a11y_hidden(),
     };
-    let ink = if spec.armed {
-        c.foreground
-    } else {
-        c.muted_foreground
+    // The chip says when the account needs a look; the panel and the sheet hold the rest.
+    let label = match &spec.account {
+        Some(a) if a.dot != ChipDot::Ok => format!("{}. {}", spec.pill_aria, a.aria),
+        _ => spec.pill_aria.clone(),
     };
-
+    let account_dot = spec.account.as_ref().and_then(|a| chip_dot(t, a));
     let trigger = if spec.phone_sheet {
         let on = hooks.act.clone();
         let mut pill = row()
             .key(format!("{}-agent", spec.key))
             .role("button")
-            .label(spec.pill_aria.clone())
+            .label(label)
             .h(44.0)
             .my(-4.0)
             .pl(4.0)
@@ -62,7 +62,7 @@ pub fn selector_chip<S: 'static>(
                 // The phone text floor: `text-sm` reads 15/24 on a touch phone.
                 text(spec.pill_label.clone())
                     .font(TEXT_TOUCH)
-                    .color(ink)
+                    .color(c.foreground)
                     .single_line()
                     .truncate()
                     .min_w(0.0),
@@ -77,6 +77,10 @@ pub fn selector_chip<S: 'static>(
                     .single_line(),
             );
         }
+        pill = pill.children(account_dot);
+        if !spec.armed {
+            pill = pill.child(chevron(c.muted_foreground));
+        }
         if !spec.disabled {
             pill = pill.on_press(move |s: &mut S, tx: &mut Tx| {
                 on(s, SelectorAct::OpenSheet, tx);
@@ -86,11 +90,6 @@ pub fn selector_chip<S: 'static>(
     } else {
         let on = hooks.act.clone();
         let next_open = !spec.open;
-        let account = spec.account.as_ref();
-        let label = match account {
-            Some(a) if a.dot != ChipDot::Ok => format!("{}. {}", spec.pill_aria, a.aria),
-            _ => spec.pill_aria.clone(),
-        };
         let mut pill = chip(t, format!("{}-agent", spec.key), label, spec.open)
             .min_w(0.0)
             .max_w(240.0)
@@ -115,7 +114,7 @@ pub fn selector_chip<S: 'static>(
                     .single_line(),
             );
         }
-        pill = pill.children(account.and_then(|a| chip_dot(t, a)));
+        pill = pill.children(account_dot);
         if !spec.armed {
             pill = pill.child(chevron(c.muted_foreground));
         }

@@ -449,7 +449,6 @@ impl State {
             }
             _ => None,
         };
-        let account = if phone { None } else { self.account_chip_views(host, place).into_iter().next() };
         Some(SelectorSpec {
             key: host.key(),
             open: draft.agent_open,
@@ -464,7 +463,7 @@ impl State {
             armed_name: pill.armed_name,
             current_config_id: ctx.current.clone(),
             opens_below: place == Place::Start,
-            account,
+            account: self.account_view(host),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             // `shouldShowSessionUsage`: the ring's own rule.

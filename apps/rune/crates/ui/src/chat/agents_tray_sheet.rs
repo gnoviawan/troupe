@@ -128,10 +128,9 @@ fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Comman
     card_row(format!("agents-sheet-command-{id}"), name, Vec::new(), open, None)
 }
 
-/// A card of rows (`GROUP_CLASS`): `muted`, a 12 radius, ringed by the popover edge.
+/// A card of rows (`GROUP_CLASS`).
 fn group(t: &Tokens, rows: Vec<El>) -> El {
-    let c = &t.colors;
-    col().w_full().radius(12.0).fill(c.muted).clip_rounded(12.0).box_shadow(super::agents_tray_parts::ring(0.5, c.popover_edge)).children(rows)
+    crate::mobile::sheet_card(t, col().children(rows))
 }
 
 fn label(t: &Tokens, words: &str) -> El {

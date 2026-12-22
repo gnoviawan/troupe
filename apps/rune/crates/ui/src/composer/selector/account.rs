@@ -12,7 +12,7 @@ use super::rows::{ROW_PX, divider};
 use super::{SelectorAct, SelectorHooks};
 use crate::Spinner;
 use crate::base::button::GHOST_PRESS;
-use crate::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, dot, tone_ink};
+use crate::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, dot};
 use crate::type_::{LABEL_SECTION, TEXT_XS};
 
 /// The key of the row that opens the list.
@@ -27,6 +27,26 @@ fn item_key(key: &str, id: Option<&str>) -> String {
 /// The dot of an account that needs a look, for the model chip; none while all is well.
 pub(super) fn chip_dot(t: &Tokens, view: &AccountChipView) -> Option<El> {
     (view.dot != ChipDot::Ok).then(|| dot(t, view.dot).key("account-dot"))
+}
+
+/// The account's status: its dot, or a spinner while it changes.
+pub(super) fn status(t: &Tokens, view: &AccountChipView) -> El {
+    let c = &t.colors;
+    if view.switching { Spinner::new().size(14.0).decorative().build(c.muted_foreground, false) } else { dot(t, view.dot) }
+}
+
+/// The mark of an account picked for this chat only.
+pub(super) fn pin(t: &Tokens) -> El {
+    icon(&i::PIN, 12.0).color(t.colors.muted_foreground).a11y_hidden()
+}
+
+/// A calm reading is muted; one near its limit takes its tone.
+pub(super) fn reading_ink(t: &Tokens, tone: UsageTone) -> rune::Color {
+    match tone {
+        UsageTone::Normal => t.colors.muted_foreground,
+        UsageTone::Warning => t.colors.warning,
+        UsageTone::Critical => t.colors.destructive,
+    }
 }
 
 fn plain_row(t: &Tokens, h: f32) -> El {
@@ -45,17 +65,16 @@ fn plain_row(t: &Tokens, h: f32) -> El {
 /// The account and its usage: `5h 86% · Wk 81%`, each reading in its own tone.
 pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, disabled: bool, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
-    let lead = if view.switching { Spinner::new().size(14.0).decorative().build(c.muted_foreground, false) } else { dot(t, view.dot) };
     let mut name = row().gap(6.0).items_center().min_w(0.0).child(text(view.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0));
     if view.chat_only {
-        name = name.child(icon(&i::PIN, 12.0).color(c.muted_foreground).a11y_hidden());
+        name = name.child(pin(t));
     }
     let mut usage = row().min_w(0.0);
-    if view.dot == ChipDot::SignedOut {
-        usage = usage.child(text("Signed out").font(TEXT_XS).color(c.muted_foreground).single_line());
+    if let Some(reason) = view.not_ready {
+        usage = usage.child(text(reason).font(TEXT_XS).color(c.muted_foreground).single_line());
     } else {
         for (n, r) in view.readings.iter().enumerate() {
-            let ink = if r.tone == UsageTone::Normal { c.muted_foreground } else { tone_ink(t, r.tone) };
+            let ink = reading_ink(t, r.tone);
             let sep = if n > 0 { " · " } else { "" };
             usage = usage.child(
                 text(format!("{sep}{} {}%", r.short, r.percent)).key(format!("reading-{n}")).font(TEXT_XS.features("'tnum' 1")).color(ink).single_line(),
@@ -70,7 +89,7 @@ pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &Acco
         .expanded(false)
         .focusable(!off)
         .disabled(off)
-        .child(row().w(16.0).center().child(lead))
+        .child(row().w(16.0).center().child(status(t, view)))
         .child(col().grow(1.0).min_w(0.0).child(name).child(usage))
         .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden());
     if !off {

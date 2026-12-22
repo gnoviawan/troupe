@@ -89,7 +89,6 @@ pub(super) fn hooks() -> Hooks<State> {
         pick_agent: Rc::new(|_, _, _| {}),
         switch: Rc::new(|_, _, _| {}),
         selector: super::selector::hooks(),
-        account: Rc::new(|_, _, _| {}),
         attachment: Rc::new(|_, _| {}),
         queue: Rc::new(|_, _, _| {}),
         control: Rc::new(|_, _| {}),
@@ -189,7 +188,6 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         agent_open: false,
         switch: None,
         selector,
-        accounts: Vec::new(),
         foot: match name {
             "launcher, quick" => Foot::Quick,
             _ if start || name == "phone launcher" => Foot::Launcher { branch: Some("dev".into()), workspace: Some(launcher::workspace(name)) },

@@ -221,7 +221,7 @@ fn toggle(id: &str, label: &str) -> ChoiceSection {
 
 /// The account of the sample chat; near its limit and pinned to the chat with `warning`.
 pub fn account(warning: bool) -> AccountChipView {
-    let reading = |short: &str, percent, tone| ChipReading { short: short.to_owned(), percent, tone };
+    let reading = |short: &str, percent, tone| ChipReading { short: short.to_owned(), label: if short == "5h" { "5-hour" } else { "Weekly" }.to_owned(), percent, tone };
     let row = |id: Option<&str>, title: &str, detail: &str| AccountRow {
         id: id.map(str::to_owned),
         title: title.to_owned(),
@@ -239,6 +239,7 @@ pub fn account(warning: bool) -> AccountChipView {
             vec![reading("5h", 42, UsageTone::Normal)]
         },
         dot: if warning { ChipDot::Warning } else { ChipDot::Ok },
+        not_ready: None,
         aria: if warning { "Claude account: Personal, this chat only. 5h 86%, Wk 81%" } else { "Claude account: Work. 5h 42%" }.to_owned(),
         switching: false,
         open: false,

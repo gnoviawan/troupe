@@ -122,9 +122,9 @@ fn a_claude_chat_shows_the_account_it_runs_with_its_five_hour_use() {
     crate::tests::tap(&mut rt, CHIP);
     let label = chip_label(&rt, ACCOUNT).expect("the model panel shows the chat's Claude account");
     assert_eq!(label, "Claude account: Personal, 5-hour 42% used. Change account");
-    let views = rt.state.account_chip_views(&Host::Chat(CHAT.into()), ui::composer::view::Place::Chat);
+    let view = rt.state.account_view(&Host::Chat(CHAT.into())).expect("an account");
     let rows: Vec<(Option<&str>, &str, bool, bool)> =
-        views[0].rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
+        view.rows.iter().map(|r| (r.id.as_deref(), r.detail.as_str(), r.checked, r.disabled)).collect();
     assert_eq!(
         rows,
         [
@@ -256,9 +256,9 @@ fn the_launcher_picks_the_projects_account_and_restarts_its_open_chats() {
         true
     });
     settle(&mut rt);
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].heading, "Account for this project");
-    assert_eq!((views[0].rows[0].title.as_str(), views[0].rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.heading, "Account for this project");
+    assert_eq!((view.rows[0].title.as_str(), view.rows[0].detail.as_str()), ("Follow default", "Uses Personal"));
     rt.update_if(|s, _| {
         s.account_chip_act(&launcher, "claude", ui::composer::account_chip::AccountAct::Choose(Some("work".into())));
         true
@@ -298,10 +298,10 @@ fn the_antigravity_chip_lists_each_accounts_tier() {
         json!({ "usage": [{ "accountId": "g1", "status": "ok", "planType": "Google AI Pro", "checkedAt": 0, "message": null,
             "windows": [{ "kind": "model", "label": "Gemini 3 Pro", "modelId": "g3", "percent": 40, "resetsAt": null }] }] }),
     );
-    let views = rt.state.account_chip_views(&launcher, ui::composer::view::Place::Start);
-    assert_eq!(views[0].provider, "antigravity");
-    assert_eq!(views[0].rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
-    assert_eq!(views[0].readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
+    let view = rt.state.account_view(&launcher).expect("an account");
+    assert_eq!(view.provider, "antigravity");
+    assert_eq!(view.rows[1].detail, "Google AI Pro · Gemini 3 Pro 40%", "the tier and the most used model");
+    assert_eq!(view.readings.iter().map(|r| (r.short.as_str(), r.percent)).collect::<Vec<_>>(), [("Gemini 3 Pro", 40)]);
 }
 
 /// The reopen of a restarted chat, answered until it resumes on `agent`.

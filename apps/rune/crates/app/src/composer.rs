@@ -1180,12 +1180,6 @@ impl State {
                 s.composer_switch(&switch_host, act, tx)
             }),
             selector,
-            account: {
-                let account_host = host.clone();
-                Rc::new(move |s: &mut State, provider: &'static str, act| {
-                    s.account_chip_act(&account_host, provider, act)
-                })
-            },
             attachment: Rc::new(move |s: &mut State, act| s.composer_attachment(&rm_host, act)),
         }
     }
