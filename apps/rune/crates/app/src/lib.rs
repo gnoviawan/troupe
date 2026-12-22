@@ -373,6 +373,8 @@ mod palette_launch;
 mod phone;
 mod phone_editors;
 mod phone_files;
+mod phone_header;
+mod phone_header_sheets;
 mod phone_recents;
 mod phone_terminal_sheet;
 mod phone_terminals;
