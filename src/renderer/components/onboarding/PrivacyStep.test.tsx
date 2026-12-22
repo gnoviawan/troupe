@@ -135,6 +135,40 @@ describe('PrivacyStep', () => {
     expect(unsavedOnboardingAnswers.read()).toBeNull()
   })
 
+  it('stays when the host ignores a grant, and Try again sends it with the source again', async () => {
+    const counted = { ...FRESH, usage: 'undecided', consent_count: 0 }
+    const denied = { ...FRESH, usage: 'denied', errors: 'denied', noticed_at_ms: 1 }
+    mocks.get.mockResolvedValue({ success: true, data: counted })
+    // The host took this refusal, but its reply was lost.
+    mocks.set.mockResolvedValueOnce({ success: false, error: 'lost', code: 'NETWORK' })
+    mocks.set.mockResolvedValueOnce({ success: true, data: { ...denied, consent_count: 2 } })
+    mocks.set.mockResolvedValueOnce({
+      success: true,
+      data: { ...denied, usage: 'granted', consent_count: 3 }
+    })
+    const onNext = await renderLoaded()
+    const usage = screen.getByRole('switch', { name: 'Share usage stats' })
+    fireEvent.click(usage)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('alert')
+
+    fireEvent.click(usage)
+    pickSource('YouTube')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled())
+    expect(mocks.set).toHaveBeenCalledTimes(2)
+    expect(onNext).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save the change. Try again.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(onNext).toHaveBeenCalledWith('completed'))
+    const grant = { noticed: true, usage: 'granted', errors: 'denied', heard_from: 'youtube' }
+    expect(mocks.set.mock.calls.slice(1)).toEqual([
+      [{ ...grant, consent_count: 0 }],
+      [{ ...grant, consent_count: 2 }]
+    ])
+  })
+
   it('Continue without saving moves on and leaves the latest answers for the notice', async () => {
     mocks.set.mockResolvedValue({ success: false, error: 'no', code: 'TELEMETRY_UNAVAILABLE' })
     const onNext = await renderLoaded()

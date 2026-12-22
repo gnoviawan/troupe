@@ -632,6 +632,34 @@ fn the_consent_count_goes_with_a_grant_and_never_with_a_refusal() {
 }
 
 #[test]
+fn an_ignored_grant_keeps_the_step_open_and_try_again_sends_the_source_again() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    answer(&mut rt.state, Ok(counted("undecided", 0)));
+    redraw(&mut rt);
+    pick_source(&mut rt, "option2");
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-continue");
+    answer(&mut rt.state, Err(HttpError::Network("the reply was lost".into())));
+    redraw(&mut rt);
+
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    let sent = |count: u64| json!({ "noticed": true, "usage": "granted", "errors": "denied", "consent_count": count, "heard_from": "youtube" });
+    rt.state.privacy_step_save();
+    assert_eq!(saves(&rt.state).last(), Some(&sent(0)));
+    answer(&mut rt.state, Ok(counted("denied", 2)));
+    redraw(&mut rt);
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP, "the host ignored the grant");
+    assert!(present(&rt, "privacy-save-error"));
+
+    rt.state.privacy_step_save();
+    assert_eq!(saves(&rt.state).last(), Some(&sent(2)));
+    answer(&mut rt.state, Ok(counted("granted", 3)));
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(steps(&rt.state), [json!({ "step": "privacy", "outcome": "completed" })]);
+}
+
+#[test]
 fn a_refusal_read_while_a_grant_waits_does_not_move_its_count() {
     let mut s = on_a_counting_host();
     s.privacy_page_opened();

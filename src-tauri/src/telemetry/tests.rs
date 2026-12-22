@@ -283,6 +283,27 @@ fn the_onboarding_answer_is_sent_once_even_after_a_restart() {
 }
 
 #[test]
+fn the_onboarding_answer_waits_when_its_grant_is_older_than_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    let refused = telemetry
+        .update(&onboarding_answers(Choice::Denied))
+        .unwrap();
+    let grant = |consent_count| ConsentChange {
+        consent_count: Some(consent_count),
+        ..onboarding_answers(Choice::Granted)
+    };
+
+    telemetry.update(&grant(acted_on)).unwrap();
+    assert!(!queued_names(&telemetry).contains(&"acquisition_answered"));
+    assert!(!telemetry.state.lock().acquisition_answered);
+
+    telemetry.update(&grant(refused.consent_count)).unwrap();
+    assert!(queued_names(&telemetry).contains(&"acquisition_answered"));
+}
+
+#[test]
 fn the_onboarding_answer_is_not_stored() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open_without_off_switch(dir.path());

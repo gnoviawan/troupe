@@ -197,6 +197,12 @@ impl Change {
         self.refuses(field) == Some(false) || (field == Field::Usage && self.noticed == Some(true) && self.usage.is_none())
     }
 
+    /// Whether the host kept a refusal in `reply` although this change grants that field.
+    #[must_use]
+    pub fn ignored_in(&self, reply: &View) -> bool {
+        Field::ALL.into_iter().any(|field| self.refuses(field) == Some(false) && reply.refuses(field))
+    }
+
     /// `withCount`: a grant tells the host which count it acted on, so the host can ignore it
     /// after a newer refusal. This client's own saves in between do not make it older.
     #[must_use]

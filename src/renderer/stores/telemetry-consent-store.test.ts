@@ -521,6 +521,21 @@ describe('useTelemetryConsentStore', () => {
       expect(host.state.usage).toBe('denied')
     })
 
+    it('turns a grant the host ignored into a failure, and the next press works', async () => {
+      const host = await readView({ ...COUNTED, usage: 'denied' })
+      host.changeElsewhere({ usage: 'granted' })
+      host.changeElsewhere({ usage: 'denied' })
+      const { change } = useTelemetryConsentStore.getState()
+      const first = change({ usage: 'granted' })
+      await host.serve(1)
+      expect(await first).toMatchObject({ success: false, code: 'TELEMETRY_STALE_GRANT' })
+      expect(useTelemetryConsentStore.getState().view).toEqual(host.state)
+
+      const second = change({ usage: 'granted' })
+      await host.serve(2)
+      expect(await second).toMatchObject({ success: true, data: { usage: 'granted' } })
+    })
+
     it('moves on with this client, so off and on again in a hurry ends on', async () => {
       const host = await readView(COUNTED)
       const { change } = useTelemetryConsentStore.getState()

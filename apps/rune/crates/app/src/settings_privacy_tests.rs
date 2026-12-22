@@ -61,7 +61,9 @@ fn the_page_reads_consent_from_the_host_and_saves_each_change() {
     answer(&mut rt, Ok(view(Value::Null, Value::Null)));
     tap(&mut rt, "telemetry-errors-switch");
     assert_eq!(last_save(&rt), Some(json!({ "errors": "granted", "noticed": true })));
-    answer(&mut rt, Ok(view(Value::Null, Value::Null)));
+    let mut granted = view(Value::Null, Value::Null);
+    granted["errors"] = json!("granted");
+    answer(&mut rt, Ok(granted));
     tap(&mut rt, "telemetry-anonymous-switch");
     assert_eq!(last_save(&rt), Some(json!({ "anonymous": false })));
     answer(&mut rt, Ok(view(Value::Null, Value::Null)));
