@@ -37,11 +37,11 @@ fn code() -> impl Strategy<Value = i32> {
     ]
 }
 
-/// Text no redaction pattern matches: no `:`, `=`, `-`, `_`, `.`, `/` or `@`, and only three
-/// capitals. `é` and `日` take two and three bytes, so a cap by bytes and a cap by characters
-/// differ.
+/// Text no redaction pattern matches: no `:`, `=`, `-`, `_`, `.`, `/` or `@`, only two capitals,
+/// and no `b` or `B`, so it never spells `basic` or `bearer` in front of a token. `é` and `日`
+/// take two and three bytes, so a cap by bytes and a cap by characters differ.
 fn plain(max: usize) -> impl Strategy<Value = String> {
-    proptest::string::string_regex(&format!("[a-z0-9 ,!?ABCé日]{{0,{max}}}")).expect("pattern")
+    proptest::string::string_regex(&format!("[ac-z0-9 ,!?ACé日]{{0,{max}}}")).expect("pattern")
 }
 
 fn message() -> impl Strategy<Value = String> {
