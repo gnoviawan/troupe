@@ -127,16 +127,27 @@ pub fn server_mark(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> E
             .a11y_hidden()
             .pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
-    let c = &t.colors;
-    let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
     row()
         .w(size)
         .h(size)
         .center()
         .radius(4.0)
-        .fill(c.muted)
+        .fill(t.colors.muted)
         .a11y_hidden()
-        .child(text(initial).font(sans(12.0, 600.0, size)).color(c.muted_foreground))
+        .child(letter(t, name, size))
+}
+
+fn letter(t: &Tokens, name: &str, line: f32) -> El {
+    let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
+    text(initial).font(sans(12.0, 600.0, line)).color(t.colors.muted_foreground)
+}
+
+const TILE: f32 = 20.0;
+
+/// A server's mark in the menu: its logo or letter on a small tile, so every row starts alike.
+fn server_tile(t: &Tokens, name: &str, icon: Option<&Image>) -> El {
+    let mark = server_logo(t, name, icon, 14.0).unwrap_or_else(|| letter(t, name, 16.0).color(t.colors.foreground));
+    row().size(TILE, TILE).center().radius(6.0).fill(t.colors.muted).border(0.5, t.colors.border).child(mark)
 }
 
 /// Brand logo or resolved icon, and none when the row would be a letter tile.
@@ -168,22 +179,23 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
     };
     let mut menu = Menu::new(key.clone())
         .name("Connectors")
-        .width(288.0)
+        .width(320.0)
+        .panel()
         .max_height(416.0)
         .placement(Placement::TopEnd)
         .label(format!("MCP servers · {on_count} on"));
     if model.rows.is_empty() {
-        menu = menu.label("No connectors yet");
+        menu = menu.note("No connectors yet");
     }
     for r in &model.rows {
         menu = menu.item(
             MenuItem::new(r.name.clone())
-                .leading(server_mark(t, &r.name, r.icon.as_ref(), 16.0))
+                .leading(server_tile(t, &r.name, r.icon.as_ref()))
                 .switch(r.on)
                 .on_select(act(ConnectorsAct::Toggle(r.id.clone(), !r.on))),
         );
         if r.needs_sign_in {
-            menu = menu.item(MenuItem::new("Needs sign-in").shortcut("Sign in").on_select(act(ConnectorsAct::Manage)));
+            menu = menu.item(MenuItem::new("Needs sign-in").inset(TILE).shortcut("Sign in").on_select(act(ConnectorsAct::Manage)));
         }
     }
     menu = menu.separator().item(
@@ -193,7 +205,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
     );
     match &model.footnote {
         Footnote::None => {}
-        Footnote::NextChat => menu = menu.label("Changes apply to the next chat you start."),
+        Footnote::NextChat => menu = menu.note("Changes apply to the next chat you start."),
         Footnote::ReloadChat { blocked } => {
             let mut reload = MenuItem::new("Reload this chat")
                 .icon(theme::icons::named("RefreshCw").expect("bundled icon"))
@@ -201,7 +213,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
             if let Some(reason) = blocked {
                 reload = reload.help(reason.clone());
             }
-            menu = menu.label("This chat still uses the previous servers.").item(reload.on_select(act(ConnectorsAct::Reload)));
+            menu = menu.note("This chat still uses the previous servers.").item(reload.on_select(act(ConnectorsAct::Reload)));
         }
     }
     menu.open(model.open).on_close(act(ConnectorsAct::Open(false))).build(t, layer, trigger)

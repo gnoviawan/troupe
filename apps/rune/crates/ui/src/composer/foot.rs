@@ -204,7 +204,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
         let trigger = trigger(t, format!("{key}-{name}"), lead, words, aria, open, phone).on_press(pick(WorkspaceAct::Open((!open).then_some(kind))));
         items
             .into_iter()
-            .fold(Menu::new(format!("{key}-{name}-menu")).picker().name(aria), Menu::item)
+            .fold(Menu::new(format!("{key}-{name}-menu")).panel().name(aria), Menu::item)
             .width(width)
             .max_height(MENU_MAX_H)
             .placement(if phone { Placement::TopStart } else { Placement::BottomStart })

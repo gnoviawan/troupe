@@ -74,7 +74,8 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     };
     let mut tools = Menu::new(format!("{}-tools", spec.key))
         .label("Ask the agent to use")
-        .width(256.0)
+        .width(300.0)
+        .placement(Placement::RightEnd)
         .open(spec.tools_open)
         // Resting on another row of the add menu closes it.
         .on_close({
@@ -92,7 +93,8 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     let close = hooks.add_menu.clone();
     Menu::new(format!("{}-add-menu", spec.key))
         .name("Add to chat")
-        .width(224.0)
+        .width(256.0)
+        .panel()
         .placement(Placement::TopStart)
         .item(
             MenuItem::new("Add files or photos")
@@ -100,7 +102,7 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
                 .on_select_tx(pick("attach")),
         )
         .item(MenuItem::new("Mention").icon(&i::AT_SIGN).shortcut("@").on_select_tx(pick("@")))
-        .item(MenuItem::new("Slash commands").icon(&i::TERMINAL).shortcut("/").on_select_tx(pick("/")))
+        .item(MenuItem::new("Slash commands").icon(&super::glyphs::SLASH).shortcut("/").on_select_tx(pick("/")))
         .separator()
         .item(
             MenuItem::new("Troupe tools")

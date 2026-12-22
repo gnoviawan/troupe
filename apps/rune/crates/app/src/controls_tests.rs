@@ -59,7 +59,7 @@ fn the_mode_chip_switches_the_chat_mode_through_the_model() {
     let mut rt = chat_with_options();
     assert!(present(&rt, "composer-chat-chat-1-mode"), "the chat shows its mode chip");
     tap(&mut rt, "composer-chat-chat-1-mode");
-    tap(&mut rt, "composer-chat-chat-1-mode-acceptEdits");
+    tap(&mut rt, "composer-chat-chat-1-mode-item3");
     assert_eq!(
         sent(&rt.state, WsRequestType::SetMode),
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "acceptEdits" })]

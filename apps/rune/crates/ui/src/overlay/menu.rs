@@ -16,6 +16,9 @@
 //! so the pointer can cross rows on its way into the open submenu; inside the submenu, or
 //! outside the menu, the submenu stays open until another parent row is hovered.
 //!
+//! [`Menu::panel`] gives a menu the composer's panel look: the model panel's insets and corners,
+//! quiet glyphs, dividers inset to the text, and 44 px rows where a row has a second line.
+//!
 //! Left closes an open submenu, as Radix's `SubContent` does: on one of its rows, focus goes
 //! back to the row that opened it; on that row itself, focus stays there.
 
@@ -101,15 +104,32 @@ pub const MENU_HIGHLIGHT: f32 = 0.06;
 /// The fill under a picked row ([`MenuItem::picked`]), which the highlight lays over.
 pub const MENU_PICKED: f32 = 0.1;
 
-/// How a menu's rows are drawn: for a finger, and as a picker's ([`Menu::picker`]).
+/// A panel's edge, and a row's inset inside it: text starts 16 px in.
+pub(crate) const PANEL_PAD: f32 = 6.0;
+pub(crate) const PANEL_ROW_PX: f32 = 10.0;
+pub(crate) const PANEL_ROW_RADIUS: f32 = 6.0;
+/// A panel row with a second line.
+pub(crate) const PANEL_ROW_TALL: f32 = 44.0;
+
+pub(crate) fn panel_label(t: &Tokens, label: String) -> El {
+    row().h(28.0).px(PANEL_ROW_PX).items_center().child(text(label).font(LABEL_SECTION).color(t.colors.muted_foreground).single_line().truncate().min_w(0.0))
+}
+
+pub(crate) fn panel_divider(t: &Tokens) -> El {
+    el().mx(PANEL_ROW_PX).my(4.0).h(0.5).fill(t.colors.border).role("separator")
+}
+
+/// How a menu draws its rows: for a finger, and in the panel look.
 #[derive(Clone, Copy)]
 struct Look {
     touch: bool,
-    picker: bool,
+    panel: bool,
 }
 
 pub enum MenuEntry {
     Label(String),
+    /// A line of prose, which wraps.
+    Note(String),
     Item(Box<MenuItem>),
     Separator,
     /// Content of the menu's own (a segmented control, a caption): drawn as given.
@@ -129,6 +149,8 @@ pub struct MenuItem {
     picked: Option<bool>,
     switch: Option<bool>,
     destructive: bool,
+    caution: bool,
+    inset: f32,
     disabled: bool,
     submenu: Option<Box<Menu>>,
     /// Binds the row's pick. The flags: the row opens a submenu, so Right picks it too; and
@@ -152,6 +174,8 @@ impl MenuItem {
             picked: None,
             switch: None,
             destructive: false,
+            caution: false,
+            inset: 0.0,
             disabled: false,
             submenu: None,
             select: None,
@@ -213,6 +237,16 @@ impl MenuItem {
         self.destructive = true;
         self
     }
+    /// A choice to make with care, such as a mode that never asks: warning ink on its name and glyph.
+    pub fn caution(mut self) -> Self {
+        self.caution = true;
+        self
+    }
+    /// Starts the label past an empty leading `width`, in line with the row above.
+    pub fn inset(mut self, width: f32) -> Self {
+        self.inset = width;
+        self
+    }
     pub fn disabled(mut self, d: bool) -> Self {
         self.disabled = d;
         self
@@ -257,12 +291,22 @@ impl MenuItem {
         self
     }
 
-    /// `siblings`: how to close the parent's other open submenus.
-    fn build(self, t: &Tokens, key: String, look: Look, layer: &mut Vec<El>, siblings: &[Dismiss]) -> El {
+    /// `menu`: the key of the menu's surface. `siblings`: how to close its other open submenus.
+    fn build(self, t: &Tokens, key: String, look: Look, layer: &mut Vec<El>, (menu, siblings): (&str, &[Dismiss])) -> El {
         let c = &t.colors;
-        let Look { touch, picker } = look;
-        let (height, inset, radius, icon_gap) = if picker { (28.0, 10.0, 6.0, 10.0) } else { (32.0, 8.0, 8.0, 8.0) };
-        let ink = if self.destructive { c.destructive } else { c.foreground };
+        let Look { touch, panel } = look;
+        let ink = if self.destructive {
+            c.destructive
+        } else if self.caution {
+            c.warning
+        } else {
+            c.foreground
+        };
+        let glyph_ink = if panel && !self.destructive && !self.caution { c.muted_foreground } else { ink };
+        // A panel row that is off fades its name only: the reason beside or under it stays legible.
+        let fade = panel && self.disabled;
+        let (ink, glyph_ink) = if fade { (ink.alpha(0.5), glyph_ink.alpha(0.5)) } else { (ink, glyph_ink) };
+        let (px, gap) = if panel { (PANEL_ROW_PX, 10.0) } else { (8.0, 8.0) };
         let role = if self.picked.is_some() {
             "menuitemradio"
         } else if self.checked.is_some() || self.switch.is_some() {
@@ -281,13 +325,25 @@ impl MenuItem {
             .key(key.clone())
             .role(role)
             .label(name)
-            .min_h(if touch { crate::pointer::TOUCH_TARGET } else { height })
+            .min_h(if touch {
+                crate::pointer::TOUCH_TARGET
+            } else if panel && self.description.is_some() {
+                PANEL_ROW_TALL
+            } else {
+                32.0
+            })
             .pt(6.0)
             .pb(6.0)
-            .pr(inset)
-            .pl(if lane { 32.0 } else { inset })
+            .pr(px)
+            .pl(if lane {
+                32.0
+            } else if self.inset > 0.0 {
+                px + self.inset + gap
+            } else {
+                px
+            })
             .items_center()
-            .radius(radius)
+            .radius(if panel { PANEL_ROW_RADIUS } else { 8.0 })
             .focus_highlight(if self.destructive { c.destructive.alpha(0.1) } else { c.foreground.alpha(MENU_HIGHLIGHT) })
             .press(if self.destructive { c.destructive.alpha(0.06) } else { c.foreground.alpha(0.04) })
             .focusable(!self.disabled)
@@ -311,21 +367,15 @@ impl MenuItem {
                     .child(icon(tick, 14.0).color(ink).opacity(if on { 1.0 } else { 0.0 })),
             );
         }
-        // A picker's row that is off fades its name only: the reason beside or under it stays legible.
-        let dim = |ink: rune::Color| if picker && self.disabled { ink.alpha(0.5) } else { ink };
-        // A described row tops its glyph to the label line (`self-start pt-0.5`).
-        let described = self.description.is_some();
         if let Some(leading) = self.leading {
-            e = e.child(leading.key("icon").mr(icon_gap).a11y_hidden());
+            e = e.child(leading.key("icon").mr(gap).a11y_hidden());
         } else if let Some(glyph) = self.icon {
-            let glyph_ink = if picker && !self.destructive { dim(c.muted_foreground) } else { ink };
-            let glyph = icon(glyph, 14.0).key("icon").mr(icon_gap).color(glyph_ink).a11y_hidden();
-            e = e.child(if described { glyph.self_start().mt(1.0) } else { glyph });
+            e = e.child(icon(glyph, 14.0).key("icon").mr(gap).color(glyph_ink).a11y_hidden());
         }
         // The label is content-sized, not a zero-basis grow item, so a menu sized to its rows
         // grows to the whole label; a fixed-width menu cuts it with "…" inside its edge. The
         // spacer after it pushes a shortcut to the row's end (`ml-auto`).
-        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(dim(ink)).shrink().truncate();
+        let label = text(self.label).key("label").font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink).shrink().truncate();
         e = match self.description {
             Some(d) => e.description(d.clone()).child(
                 col()
@@ -333,7 +383,7 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(TEXT_XS).color(c.muted_foreground).truncate().a11y_hidden()),
+                    .child(text(d).key("description").font(TEXT_XS).color(c.muted_foreground).wrap().a11y_hidden()),
             ),
             None => e.child(label),
         };
@@ -359,9 +409,14 @@ impl MenuItem {
                     e = e.chain_on_key_handler(back(None));
                 }
                 let mut deeper = Vec::new();
-                let sub = sub.touch(touch);
-                let surface = sub.surface(t, Placement::RightStart, &mut deeper, Some(&key));
-                layer.push(anchor(surface, &key, Placement::RightStart, 4.0));
+                let mut sub = sub.touch(touch);
+                sub.panel |= panel;
+                let (placement, beside) = match sub.placement {
+                    Placement::RightEnd => (Placement::RightEnd, menu.to_owned()),
+                    _ => (Placement::RightStart, key.clone()),
+                };
+                let surface = sub.surface(t, placement, &mut deeper, Some(&key));
+                layer.push(anchor(surface, &beside, placement, 4.0));
                 layer.extend(deeper);
             }
         }
@@ -380,7 +435,7 @@ impl MenuItem {
             }
         }
         if self.disabled {
-            return if picker { e } else { e.opacity(0.5) };
+            return if fade { e } else { e.opacity(0.5) };
         }
         let own_hover = self.hover_open.is_some();
         if let (true, Some(hover)) = (opens, self.hover_open) {
@@ -397,7 +452,6 @@ impl MenuItem {
 /// .build(t, &mut layer, button)` returns the trigger in its anchor (`{key}-trigger`); the
 /// surface is keyed `{key}-menu`. A context menu opens [`Menu::at`] the pressed point.
 pub struct Menu {
-    picker: bool,
     key: String,
     entries: Vec<MenuEntry>,
     open: bool,
@@ -408,6 +462,7 @@ pub struct Menu {
     at: Option<PointerPress>,
     name: Option<String>,
     touch: bool,
+    panel: bool,
     close: Option<Close>,
     /// The same close request, for the parent menu of a submenu (a sibling row closes it).
     dismiss: Option<Dismiss>,
@@ -418,7 +473,6 @@ pub struct Menu {
 impl Menu {
     pub fn new(key: impl Into<String>) -> Menu {
         Menu {
-            picker: false,
             key: key.into(),
             entries: Vec::new(),
             open: false,
@@ -429,6 +483,7 @@ impl Menu {
             at: None,
             name: None,
             touch: false,
+            panel: false,
             close: None,
             dismiss: None,
             back: None,
@@ -442,6 +497,11 @@ impl Menu {
     /// A group label (`label-panel`, 12 px medium muted).
     pub fn label(mut self, l: impl Into<String>) -> Self {
         self.entries.push(MenuEntry::Label(l.into()));
+        self
+    }
+    /// A muted line of prose, such as what a change does. It wraps.
+    pub fn note(mut self, n: impl Into<String>) -> Self {
+        self.entries.push(MenuEntry::Note(n.into()));
         self
     }
     pub fn item(mut self, i: MenuItem) -> Self {
@@ -461,6 +521,8 @@ impl Menu {
         self.open = o;
         self
     }
+    /// Where it opens from its trigger. A submenu opens beside its row, or at
+    /// [`Placement::RightEnd`] beside the whole parent menu with their bottoms in line.
     pub fn placement(mut self, p: Placement) -> Self {
         self.placement = p;
         self
@@ -487,10 +549,9 @@ impl Menu {
         self.touch = touch;
         self
     }
-    /// The rows of the composer's model panel, for a menu that sets a value there: 28 px rows with
-    /// a 6 px radius, 6 px of padding around them, and muted glyphs.
-    pub fn picker(mut self) -> Self {
-        self.picker = true;
+    /// The composer's panel look; its submenus take it too.
+    pub fn panel(mut self) -> Self {
+        self.panel = true;
         self
     }
     /// A context menu: opens at the window point a secondary press (or Shift+F10) gave.
@@ -517,13 +578,14 @@ impl Menu {
         let left = parent.zip(self.back.as_ref()).map(|(parent, back)| back(Some(parent.to_owned())));
         let c = &t.colors;
         let key = self.key;
-        let look = Look { touch: self.touch || crate::pointer::coarse(), picker: self.picker };
+        let look = Look { touch: self.touch || crate::pointer::coarse(), panel: self.panel };
+        let frame_key = format!("{key}-menu");
         let mut frame = col()
-            .key(format!("{key}-menu"))
+            .key(frame_key.clone())
             .role("menu")
             .focus_group()
             .min_w(self.min_width)
-            .padding(if look.picker { 7.0 } else { 5.0 })
+            .padding(if look.panel { PANEL_PAD } else { 5.0 })
             .items_stretch()
             .shrink()
             .min_h(0.0)
@@ -559,13 +621,18 @@ impl Menu {
             .collect();
         for (i, entry) in self.entries.into_iter().enumerate() {
             frame = frame.child(match entry {
+                MenuEntry::Label(l) if look.panel => panel_label(t, l).key(format!("label{i}")),
                 MenuEntry::Label(l) => crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0])
                     .key(format!("label{i}"))
                     .child(text(l).font(LABEL_SECTION).color(c.muted_foreground)),
+                MenuEntry::Note(n) => crate::paint::pad(col(), [4.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX])
+                    .key(format!("note{i}"))
+                    .child(text(n).font(TEXT_XS).color(c.muted_foreground).wrap()),
+                MenuEntry::Separator if look.panel => panel_divider(t).key(format!("sep{i}")),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {
                     let siblings: Vec<Dismiss> = open_subs.iter().filter(|(at, _)| *at != i).map(|(_, d)| d.clone()).collect();
-                    let row = item.build(t, format!("{key}-item{i}"), look, layer, &siblings);
+                    let row = item.build(t, format!("{key}-item{i}"), look, layer, (&frame_key, &siblings));
                     match &left {
                         Some(left) => row.chain_on_key_handler(left.clone()),
                         None => row,

@@ -128,6 +128,7 @@ fn a_choice_that_is_off_says_why_and_takes_no_press() {
     let why = "No worktrees yet";
     let mut rt = draw(Workspace { open: Some(StripMenu::Workspace), existing_reason: Some(why.into()), ..git() });
     assert!(texts(&rt).iter().any(|t| t == why), "{:?}", texts(&rt));
+    assert_eq!(find(&rt, "c-workspace-menu-item1").opacity, 1.0, "only its name fades, so the reason stays legible");
     tap(&mut rt, "c-workspace-menu-item1");
     assert_eq!(rt.state.acts, []);
 }
@@ -182,10 +183,10 @@ fn on_the_phone_a_picker_is_a_44_point_target() {
 fn the_detached_notice_leaves_the_pickers_whole() {
     let detached = || Workspace { mode: Mode::New, detached: true, ..git() };
     let wide = draw(detached());
-    let tight = draw_at(App { w: detached(), branch: None, width: 370.0, phone: false, acts: Vec::new() });
+    let tight = draw_at(App { w: detached(), branch: None, width: 380.0, phone: false, acts: Vec::new() });
     for key in ["c-workspace", "c-base"] {
         assert_eq!(find(&tight, key).rect[2], find(&wide, key).rect[2], "{key}");
     }
     let notice = find(&tight, "c-detached").rect;
-    assert!(notice[2] >= 116.0 && notice[0] + notice[2] <= 370.0, "{notice:?}");
+    assert!(notice[2] >= 116.0 && notice[0] + notice[2] <= 380.0, "{notice:?}");
 }

@@ -1,5 +1,5 @@
 //! The composer's own controls in the row under the card: the shell every chip there shares, the
-//! mode chip with its menu (`ModeMenuList`) and the context ring with its card
+//! mode chip and the context ring with its card
 //! (`ContextUsageDetails`).
 
 use std::rc::Rc;
@@ -115,18 +115,8 @@ pub(super) fn chevron(ink: rune::Color) -> El {
     icon(&i::CHEVRON_DOWN, 14.0).color(ink).a11y_hidden()
 }
 
-fn group_label(risk: Risk, agent: Option<&str>) -> String {
-    match risk {
-        Risk::Ask => "Ask first".into(),
-        Risk::Act => agent.map_or_else(|| "Let the agent act".into(), |a| format!("Let {a} act")),
-        Risk::Danger => "Use with care".into(),
-        Risk::Other => "Other modes".into(),
-    }
-}
-
-/// The current mode's glyph and label with its menu (`ModeMenuList`), which groups the modes by
-/// risk, each with its glyph, name and description, the picked one tinted. A mode that asks for
-/// nothing is a warning pill.
+/// The current mode's glyph and label with its menu. A mode that asks for nothing is a warning
+/// pill.
 pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
@@ -153,71 +143,7 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, pla
             chip = chip.h(24.0);
         }
     }
-    let groups = [Risk::Ask, Risk::Act, Risk::Danger, Risk::Other];
-    let present: Vec<Risk> = groups.into_iter().filter(|r| view.modes.iter().any(|m| mode_kind(&m.id).0 == *r)).collect();
-    let mut list = col().key(format!("{key}-mode-menu")).w_full().role("menu").label("Mode");
-    for (n, group) in present.iter().enumerate() {
-        if *group == Risk::Danger && n > 0 {
-            list = list.child(el().h(0.5).mx(4.0).my(4.0).fill(c.border));
-        }
-        if present.len() > 1 && *group != Risk::Danger {
-            list = list.child(
-                text(group_label(*group, view.agent_name.as_deref()))
-                    .font(TEXT_XS_MEDIUM)
-                    .color(c.muted_foreground)
-                    .px(8.0)
-                    .pt(6.0)
-                    .pb(4.0),
-            );
-        }
-        for mode in view.modes.iter().filter(|m| mode_kind(&m.id).0 == *group) {
-            let (_, glyph) = mode_kind(&mode.id);
-            let picked = mode.id == view.current;
-            let description = match (group, mode.description.as_deref().map(str::trim).filter(|d| !d.is_empty())) {
-                (Risk::Danger, None) => Some("Use with care.".to_owned()),
-                (Risk::Danger, Some(d)) => {
-                    Some(format!("{d}{} Use with care.", if d.ends_with(['.', '!', '?']) { "" } else { "." }))
-                }
-                (_, d) => d.map(str::to_owned),
-            };
-            let mut words = col().grow(1.0).min_w(0.0).child(
-                text(mode.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate(),
-            );
-            if let Some(d) = description {
-                words = words.child(text(d).font(TEXT_XS).color(c.muted_foreground).wrap());
-            }
-            let (pick, id) = (on.clone(), mode.id.clone());
-            let mut item = row()
-                .key(format!("{key}-mode-{}", mode.id))
-                .role("menuitemradio")
-                .label(mode.name.clone())
-                .w_full()
-                .gap(8.0)
-                .px(8.0)
-                .py(6.0)
-                .items_start()
-                .radius(6.0)
-                .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-                .focusable(true)
-                .child(icon(glyph, 16.0).color(if *group == Risk::Danger { c.warning } else { c.muted_foreground }))
-                .child(words)
-                .on_press(move |s: &mut S| pick(s, ControlAct::Mode(id.clone())));
-            if picked {
-                item = item.fill(c.foreground.alpha(0.1));
-            }
-            list = list.child(item);
-        }
-    }
-    let close = on.clone();
-    Popover::new(format!("{key}-mode-popover"), chip)
-        .label("Mode")
-        .child(list)
-        .open(view.open)
-        .placement(placement)
-        .width(300.0)
-        .padding(4.0)
-        .on_close(move |s: &mut S| close(s, ControlAct::ModeMenu(false)))
-        .build(t, layer)
+    super::mode_menu::mode_menu(t, key, view, placement, on, layer, chip)
 }
 
 /// `formatTokenCount`: whole tokens under a thousand, else one decimal with K or M.
