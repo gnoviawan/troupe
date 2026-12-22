@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
+import dev.usetroupe.android.ui.HandoffMapping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -102,7 +103,7 @@ class AppSessions(
         workspaces[hostId]?.let { return it.first }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
         val link = ManagerHostLink(manager, hostId)
-        val domain = HostDomain(link, child, hostId, cacheFor(hostId))
+        val domain = HostDomain(link, child, hostId, cacheFor(hostId), handoff = HandoffMapping)
         val workspace = DomainWorkspace(hostId, domain, link)
         workspaces[hostId] = workspace to child
         if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }

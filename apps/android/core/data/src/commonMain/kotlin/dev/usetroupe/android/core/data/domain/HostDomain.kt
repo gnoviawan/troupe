@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
+ * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -31,6 +32,7 @@ class HostDomain(
     pageSize: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
     clock: () -> Long = ::epochMillis,
     idFactory: () -> String = ::randomUuid,
+    handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -54,6 +56,18 @@ class HostDomain(
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
+    )
+
+    val switches: AgentSwitches = AgentSwitches(
+        link = link,
+        agents = agents,
+        picker = picker,
+        actions = actions,
+        chats = chats,
+        transcripts = transcript,
+        scope = scope,
+        handoff = handoff,
+        idFactory = idFactory,
     )
 
     init {

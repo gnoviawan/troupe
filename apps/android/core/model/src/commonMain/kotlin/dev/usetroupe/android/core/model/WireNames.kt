@@ -38,6 +38,7 @@ value class WsRequestType(val value: String) {
         val ListAcpCatalog = WsRequestType("list_acp_catalog")
         val GetAcpAgentOverlay = WsRequestType("get_acp_agent_overlay")
         val SpawnAgent = WsRequestType("spawn_agent")
+        val KillAgent = WsRequestType("kill_agent")
         val CreateSession = WsRequestType("create_session")
         val LoadSession = WsRequestType("load_session")
         val ResumeSession = WsRequestType("resume_session")

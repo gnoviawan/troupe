@@ -1,0 +1,64 @@
+# S2: pick another agent while a turn runs. The pick arms (a running turn is the one block that
+# clears on its own), but the send is refused with the busy reason and the draft stays. After
+# Stop, the same send switches the chat. Its own chat, seeded with a [REPLY:n] turn only. The
+# long turn runs well past the sheet steps and is stopped by the flow; the handoff summary quotes
+# its [DURATION:n], but the seeded [REPLY:n] comes first and the fake acts on that one.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A40%5D%20S2%20busy%20source
+      OUTPUT: source
+- extendedWaitUntil:
+    visible: "(?s).*S2 busy source, .*"
+    timeout: 30000
+- tapOn: "(?s).*S2 busy source, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(?s).*Replied to: .REPLY:40. S2 busy source.*"
+    timeout: 30000
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:120] S2 long"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- runFlow:
+    file: common/open-agent-sheet.yaml
+    env:
+      AGENT: Fake Longrun
+      TILE: Fake Second
+- tapOn: "Fake Second"
+- extendedWaitUntil:
+    visible: "→ Fake Second"
+    timeout: 10000
+- takeScreenshot: switch-busy-armed
+- tapOn: "Message"
+- inputText: "[REPLY:40] S2 after busy"
+- tapOn: "Queue message|Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Could not switch agent: the agent is still working on a turn.*"
+    timeout: 10000
+- assertVisible: "\\[REPLY:40\\] S2 after busy"
+- assertVisible: "→ Fake Second"
+- takeScreenshot: switch-busy-refused
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    visible:
+      text: "Send message"
+      enabled: true
+    timeout: 30000
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "Replied to: # Conversation handoff"
+    timeout: 60000
+- assertVisible: "\\[REPLY:40\\] S2 after busy"
+- takeScreenshot: switch-busy-chat
+- scrollUntilVisible:
+    element: "Handoff: Fake Longrun to Fake Second"
+    direction: UP
+    timeout: 20000
+- takeScreenshot: switch-busy-divider
