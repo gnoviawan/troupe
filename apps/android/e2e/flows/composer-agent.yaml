@@ -1,7 +1,7 @@
 # C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. The user's own agents
 # come first and every other agent on the host waits behind More agents; the current one opens its
 # models, Effort is a segment, Mode opens its own list.
-# Then the mic, when the emulator has a speech recognizer: refusing the microphone shows the
+# Then the mic, with the microphone revoked: refusing the system prompt shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
 # effort for a chat made on another device; the phone reads all of them from the history page.
@@ -71,21 +71,35 @@ appId: ${APP_ID}
     timeout: 5000
 - assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
 - takeScreenshot: pill-plan-high
-# Voice: refuse the microphone, then the banner offers Allow (H3).
+# Voice: refuse the microphone, then the banner offers Allow (H3). launchApp grants every
+# permission by default (common/workspace.yaml), so relaunch with the microphone revoked, and
+# come back to the chat whether the app reopens it or lands on Home.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+    permissions:
+      android.permission.RECORD_AUDIO: deny
+- extendedWaitUntil:
+    visible: "Send message|(?s).*C2 agent sheet, .*"
+    timeout: 30000
 - runFlow:
     when:
-      visible: "Dictate"
+      notVisible: "Send message"
     commands:
-      - tapOn: "Dictate"
-      - runFlow:
-          when:
-            visible:
-              id: "com.android.permissioncontroller:id/permission_deny_button"
-          commands:
-            - tapOn:
-                id: "com.android.permissioncontroller:id/permission_deny_button"
+      - tapOn: "(?s).*C2 agent sheet, .*"
       - extendedWaitUntil:
-          visible: "Troupe needs the microphone to dictate."
-          timeout: 10000
-      - assertVisible: "Allow"
-      - takeScreenshot: h3-mic-blocked
+          visible: "Send message"
+          timeout: 30000
+# The CI emulator has Google's recognizer, so the mic is there; the system asks first.
+- tapOn: "Dictate"
+- extendedWaitUntil:
+    visible:
+      id: "com.android.permissioncontroller:id/permission_deny_button"
+    timeout: 10000
+- tapOn:
+    id: "com.android.permissioncontroller:id/permission_deny_button"
+- extendedWaitUntil:
+    visible: "Troupe needs the microphone to dictate."
+    timeout: 10000
+- assertVisible: "Allow"
+- takeScreenshot: h3-mic-blocked
