@@ -1,0 +1,17 @@
+# Opens the open chat's agent sheet from the composer pill and waits for TILE in it. The pill
+# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent. When more agents are Ready
+# than the tiles hold, TILE is behind More.
+appId: ${APP_ID}
+---
+- tapOn: "(?s).+\\. ${AGENT}"
+- extendedWaitUntil:
+    visible: "${TILE}|More agents"
+    timeout: 10000
+- runFlow:
+    when:
+      notVisible: "${TILE}"
+    commands:
+      - tapOn: "More agents"
+      - scrollUntilVisible:
+          element: "${TILE}"
+          timeout: 10000

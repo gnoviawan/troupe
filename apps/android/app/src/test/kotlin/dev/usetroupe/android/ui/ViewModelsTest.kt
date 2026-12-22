@@ -12,6 +12,13 @@ import dev.usetroupe.android.core.data.domain.OfflineMessage
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.SwitchMarker
+import dev.usetroupe.android.core.data.domain.SwitchAttempt
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchStep
+import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.model.BackgroundCommand
@@ -999,13 +1006,157 @@ class ViewModelsTest {
     }
 
     @Test
-    fun anOpenChatOffersNoOtherAgentToSwitchTo() = runTest(main.dispatcher) {
+    fun anOpenChatListsEveryAgentToSwitchTo() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
-        assertEquals(listOf(Fixtures.claude.configId), vm.composer.value.picker.agents.map { it.id })
+        assertEquals(listOf(Fixtures.claude.configId, Fixtures.codex.configId), vm.composer.value.picker.agents.map { it.id })
+    }
+
+    private fun TestScope.switchingChat(ws: FakeWorkspace): Pair<ChatViewModel, MutableList<ChatNav>> {
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        val navs = mutableListOf<ChatNav>()
+        backgroundScope.launch { vm.composer.collect {} }
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.show("c2")
+        runCurrent()
+        return vm to navs
+    }
+
+    private fun ChatViewModel.pick(agentId: String) {
+        onComposer(ComposerEvent.Picker(ModelPickerEvent.Open))
+        onComposer(ComposerEvent.Picker(ModelPickerEvent.PickAgent(agentId)))
+    }
+
+    @Test
+    fun pickingAnotherAgentArmsThePillForTheNextMessage() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.codex, Fixtures.gemini))
+        val (vm, _) = switchingChat(ws)
+
+        vm.pick(Fixtures.codex.configId)
+        runCurrent()
+        assertEquals("an agent that is not installed only browses", SwitchState.Idle, ws.switchFlow("c2").value)
+
+        vm.pick(Fixtures.gemini.configId)
+        runCurrent()
+        val composer = vm.composer.value
+        assertEquals("→ Gemini CLI", composer.picker.label)
+        assertEquals(ChatViewModel.ARMED_HINT, composer.picker.effortLabel)
+        assertEquals("Message Gemini CLI…", composer.placeholder)
+        assertFalse("arming closes the sheet", composer.picker.sheetOpen)
+
+        vm.pick(Fixtures.claude.configId)
+        runCurrent()
+        assertEquals("the chat's own agent cancels", SwitchState.Idle, ws.switchFlow("c2").value)
+        assertEquals("Message Claude Code…", vm.composer.value.placeholder)
+    }
+
+    @Test
+    fun aSendWhileArmedSwitchesWithoutReopeningAndContinuesInTheNewChat() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini))
+        val (vm, navs) = switchingChat(ws)
+        vm.pick(Fixtures.gemini.configId)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Carry on")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+
+        assertEquals(listOf("c2" to "Carry on"), ws.switchSends.map { it.first to it.second.text })
+        assertTrue("no reopen of the old agent and no plain send", ws.submitted.isEmpty())
+        assertNull(ws.agentFor(SessionId("c2")))
+        assertEquals(listOf<ChatNav>(ChatNav.Continue("c-switched")), navs)
+    }
+
+    @Test
+    fun aSwitchRefusedWhileATurnRunsKeepsItArmedAndPutsTheDraftBack() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini))
+        val (vm, navs) = switchingChat(ws)
+        ws.chats.value = ws.chats.value.map { if (it.id.value == "c2") it.copy(busy = true) else it }
+        runCurrent()
+        vm.pick(Fixtures.gemini.configId)
+        runCurrent()
+        assertEquals("a running turn does not block arming", "→ Gemini CLI", vm.composer.value.picker.label)
+
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("After the turn")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals(ChatViewModel.switchRefusal(dev.usetroupe.android.core.data.domain.SwitchBlock.TurnRunning), notice.message)
+        assertEquals("After the turn", vm.composer.value.draft.text)
+        assertEquals("→ Gemini CLI", vm.composer.value.picker.label)
+        assertTrue(navs.isEmpty())
+    }
+
+    @Test
+    fun aBlockOtherThanATurnRefusesThePickWithThePwaReason() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini))
+        val (vm, _) = switchingChat(ws)
+        (ws.prompt(SessionId("c2")) as MutableStateFlow<PromptState>).value = PromptState(queued = listOf(QueuedPrompt("q1", "later", 1)))
+        runCurrent()
+
+        vm.pick(Fixtures.gemini.configId)
+        runCurrent()
+
+        assertEquals(SwitchState.Idle, ws.switchFlow("c2").value)
+        assertEquals(
+            "Could not switch agent: queued prompts are waiting — let them send before switching",
+            (vm.composer.value.notice as ComposerNotice.TurnError).message,
+        )
+    }
+
+    @Test
+    fun aRolledBackSwitchPutsTheDraftBackWithTheReason() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini)).apply {
+            switchResult = { SwitchOutcome.RolledBack(it, SwitchStep.Session, "npx not found") }
+        }
+        val (vm, navs) = switchingChat(ws)
+        vm.pick(Fixtures.gemini.configId)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Try the other one")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+
+        assertEquals("Could not switch agent: npx not found", (vm.composer.value.notice as ComposerNotice.TurnError).message)
+        assertEquals("Try the other one", vm.composer.value.draft.text)
+        assertEquals("Message Claude Code…", vm.composer.value.placeholder)
+        assertTrue(navs.isEmpty())
+    }
+
+    @Test
+    fun aMarkerThatWasNotSavedWarnsOnTheNewChat() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini)).apply {
+            switchResult = { SwitchOutcome.Switched(it, SessionId("c-switched"), markerSaved = false, handoffError = null) }
+        }
+        val (vm, navs) = switchingChat(ws)
+        vm.pick(Fixtures.gemini.configId)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Go")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        vm.show((navs.single() as ChatNav.Continue).chatId)
+        runCurrent()
+
+        assertEquals(ChatViewModel.MARKER_NOT_SAVED, (vm.composer.value.notice as ComposerNotice.TurnError).message)
+    }
+
+    @Test
+    fun aRunningSwitchShowsTheSendInFlightAndIgnoresAnotherSend() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini))
+        val (vm, _) = switchingChat(ws)
+        val target = SwitchTarget(Fixtures.gemini.configId, Fixtures.gemini.name)
+        ws.switchFlow("c2").value = SwitchState.Running(
+            target,
+            SwitchAttempt(CommandId("s"), CommandId("c"), CommandId("r"), CommandId("k"), dev.usetroupe.android.core.model.TurnId("h")),
+            SwitchStep.Session,
+        )
+        runCurrent()
+        assertTrue(vm.composer.value.sending)
+
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("again")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertTrue(ws.switchSends.isEmpty())
+        assertTrue(ws.submitted.isEmpty())
     }
 
     @Test

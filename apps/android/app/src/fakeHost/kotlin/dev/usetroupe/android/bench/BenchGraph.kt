@@ -23,6 +23,7 @@ import dev.usetroupe.android.session.DomainWorkspace
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import dev.usetroupe.android.ui.HandoffMapping
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +48,7 @@ internal class BenchGraph : AppGraph {
     private val link = BenchHostLink()
     private val workspace = DomainWorkspace(
         hostId = BenchFixture.HOST_ID,
-        domain = HostDomain(link, scope, BenchFixture.HOST_ID),
+        domain = HostDomain(link, scope, BenchFixture.HOST_ID, handoff = HandoffMapping),
         link = link,
     )
 

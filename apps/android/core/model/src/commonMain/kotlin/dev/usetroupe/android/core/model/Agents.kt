@@ -113,6 +113,13 @@ data class SpawnAgentPayload(
     val sessionId: SessionId? = null,
 )
 
+/**
+ * `kill_agent` request (`src-tauri/src/web/ws/agents.rs` `KillAgentPayload`, the name in
+ * `crates/troupe-protocol/src/ws/names.rs`): ends one agent process. Reply `{}`.
+ */
+@Serializable
+data class KillAgentPayload(val agentId: AgentId)
+
 /** `spawn_agent` reply, authoritative over `agent_spawned` (`src-tauri/src/acp/manager/mod.rs` `SpawnOutcome`). */
 @Serializable
 data class SpawnOutcome(
