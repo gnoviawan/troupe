@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::privacy::{Answers, Change, Choice, ROUTE, StepOutcome, View};
+use model::privacy::{Answers, Change, Choice, Field, LastWords, ROUTE, StepOutcome, View};
 use model::settings::policy::Failure;
 use model::setup::{self, Decision, PRIVACY_STEP};
 use serde_json::{Value, json};
@@ -39,8 +39,8 @@ pub enum Purpose {
     /// An empty change, before the notice opens: a device that may only view is refused.
     MaySave,
     Resync,
-    /// The last answers again, after a stalled save landed late and undid them.
-    LastChoice,
+    /// The answers a stalled save granted over a newer refusal, refused again.
+    RefuseAgain,
     PageChange,
     Step(Answers),
     RecordNotice { with_usage: bool },
@@ -48,6 +48,7 @@ pub enum Purpose {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Asked {
+    at: u64,
     change: Option<Change>,
     purpose: Purpose,
 }
@@ -55,8 +56,10 @@ struct Asked {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Out {
     seq: u64,
+    /// When it was asked for: it may have waited behind other requests.
+    asked: u64,
     sent_at: f64,
-    saves: bool,
+    change: Option<Change>,
     purpose: Purpose,
 }
 
@@ -101,9 +104,12 @@ pub struct PrivacyUi {
     out: Option<Out>,
     pub(crate) issued: u64,
     applied: u64,
-    last_choice: Change,
-    stalled_saves: Vec<u64>,
-    late_save_landed: bool,
+    asks: u64,
+    last_words: LastWords,
+    /// Requests that gave up waiting. Their answers may still come.
+    stalled: Vec<Out>,
+    /// Fields that a save granted after its stall and no save has set since.
+    late_grants: Vec<Field>,
     #[cfg(test)]
     pub sent: Vec<HttpRequest>,
 }
@@ -130,6 +136,17 @@ impl PrivacyUi {
             return Answers::ALL_OFF;
         }
         self.step.edited.unwrap_or_else(|| self.view.as_ref().map_or(Answers::ALL_OFF, View::answers))
+    }
+
+    /// Notes a save that reached the host. Returns what a late one granted over a newer refusal.
+    fn saved(&mut self, change: &Change, asked: u64, late: bool) -> Vec<Field> {
+        self.late_grants.retain(|field| change.refuses(*field).is_none());
+        if !late {
+            return Vec::new();
+        }
+        let granted: Vec<Field> = Field::ALL.into_iter().filter(|field| change.refuses(*field) == Some(false)).collect();
+        self.late_grants.extend(&granted);
+        granted.into_iter().filter(|field| self.last_words.refused_after(asked, *field)).collect()
     }
 
     fn noticed(&self) -> bool {
@@ -164,10 +181,12 @@ impl State {
 
     fn privacy_ask(&mut self, change: Option<Change>, purpose: Purpose) {
         let p = &mut self.session.privacy;
-        if let Some(change) = change {
-            p.last_choice = p.last_choice.then(change);
+        p.asks += 1;
+        let at = p.asks;
+        if let Some(change) = &change {
+            p.last_words.hear_change(at, change);
         }
-        p.waiting.push_back(Asked { change, purpose });
+        p.waiting.push_back(Asked { at, change, purpose });
         self.privacy_send_next();
     }
 
@@ -177,10 +196,10 @@ impl State {
         if p.out.is_some() {
             return;
         }
-        let Some(Asked { change, purpose }) = p.waiting.pop_front() else { return };
+        let Some(Asked { at, change, purpose }) = p.waiting.pop_front() else { return };
         p.issued += 1;
         let seq = p.issued;
-        p.out = Some(Out { seq, sent_at: now, saves: change.is_some(), purpose });
+        p.out = Some(Out { seq, asked: at, sent_at: now, change, purpose });
         let request = match change {
             None => HttpRequest::get(ROUTE),
             Some(change) => HttpRequest {
@@ -209,20 +228,20 @@ impl State {
         });
         let p = &mut self.session.privacy;
         let answered = p.out.filter(|out| out.seq == seq);
-        let late_save = p.stalled_saves.contains(&seq);
-        p.stalled_saves.retain(|stalled| *stalled != seq);
+        let late = p.stalled.iter().position(|out| out.seq == seq).map(|i| p.stalled.remove(i));
         let mut again = false;
-        let mut undone = false;
+        let mut undone = Vec::new();
         let outcome = reply.map(|view| {
-            if late_save || answered.is_some_and(|out| out.saves) {
-                p.late_save_landed = late_save;
-            }
-            undone = late_save && !p.last_choice.holds_in(&view);
+            let Some(request) = answered.or(late) else { return };
             if seq > p.applied {
                 p.applied = seq;
+                p.last_words.hear_view(request.asked, p.view.as_ref(), &view);
                 p.view = Some(view);
             } else {
                 again = true;
+            }
+            if let Some(change) = request.change {
+                undone = p.saved(&change, request.asked, late.is_some());
             }
         });
         if let Some(out) = answered {
@@ -232,15 +251,15 @@ impl State {
         if again {
             self.privacy_ask(None, Purpose::Resync);
         }
-        if undone {
-            self.privacy_send_last_choice();
-        }
+        self.privacy_refuse_again(&undone);
         self.privacy_send_next();
     }
 
-    fn privacy_send_last_choice(&mut self) {
-        let choice = self.session.privacy.last_choice;
-        self.privacy_ask(Some(choice), Purpose::LastChoice);
+    /// Never sends a grant again: that could undo a refusal this client has not seen.
+    fn privacy_refuse_again(&mut self, fields: &[Field]) {
+        if !fields.is_empty() {
+            self.privacy_ask(Some(Change::refusing(fields)), Purpose::RefuseAgain);
+        }
     }
 
     fn privacy_settled(&mut self, purpose: Purpose, outcome: Result<(), String>) {
@@ -250,7 +269,7 @@ impl State {
         let p = &mut self.session.privacy;
         let needs_notice = p.view.as_ref().is_some_and(View::needs_notice);
         match purpose {
-            Purpose::Resync | Purpose::LastChoice => {}
+            Purpose::Resync | Purpose::RefuseAgain => {}
             Purpose::Show => p.error = outcome.err().map(|_| "error.load"),
             Purpose::CheckNotice => {
                 if outcome.is_ok() && needs_notice {
@@ -310,9 +329,7 @@ impl State {
             && now - out.sent_at >= STALLED_SECS
         {
             self.session.privacy.out = None;
-            if out.saves {
-                self.session.privacy.stalled_saves.push(out.seq);
-            }
+            self.session.privacy.stalled.push(out);
             self.privacy_settled(out.purpose, Err("TELEMETRY_STALLED".to_owned()));
             self.privacy_send_next();
             changed = true;
@@ -353,8 +370,9 @@ impl State {
             return Some(now + SEEN_TICK_SECS);
         }
         p.notice.seen_recorded = true;
-        let answers = p.notice_answers();
-        self.privacy_record(answers, false);
+        p.notice.not_saved = false;
+        let change = p.unsaved_pending().map_or(Change { noticed: Some(true), ..Change::default() }, Answers::refusals);
+        self.privacy_ask(Some(change), Purpose::RecordNotice { with_usage: false });
         None
     }
 
@@ -449,10 +467,11 @@ impl State {
         let p = &mut self.session.privacy;
         let answers = p.step_answers();
         p.unsaved = Some(answers);
-        p.last_choice = p.last_choice.then(answers.change());
-        if p.late_save_landed && p.view.as_ref().is_some_and(|view| !p.last_choice.holds_in(view)) {
-            self.privacy_send_last_choice();
-        }
+        let change = answers.change();
+        p.asks += 1;
+        p.last_words.hear_change(p.asks, &change);
+        let undone: Vec<Field> = p.late_grants.iter().copied().filter(|field| change.refuses(*field) == Some(true)).collect();
+        self.privacy_refuse_again(&undone);
     }
 
     pub(crate) fn leave_onboarding_step(&mut self, outcome: StepOutcome) {

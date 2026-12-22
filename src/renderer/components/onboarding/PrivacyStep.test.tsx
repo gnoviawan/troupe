@@ -134,11 +134,7 @@ describe('PrivacyStep', () => {
       })
 
       expect(mocks.set).toHaveBeenCalledTimes(2)
-      expect(mocks.set).toHaveBeenLastCalledWith({
-        noticed: true,
-        usage: 'denied',
-        errors: 'denied'
-      })
+      expect(mocks.set).toHaveBeenLastCalledWith({ usage: 'denied' })
     } finally {
       vi.useRealTimers()
     }

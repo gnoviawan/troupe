@@ -18,8 +18,8 @@ import {
   answersChange,
   DEFAULT_PRIVACY_ANSWERS,
   needsNotice,
-  type PrivacyAnswers,
   recordedAnswers,
+  refusedAnswers,
   unsavedOnboardingAnswers
 } from '@/lib/telemetry-api'
 import { cn } from '@/lib/utils'
@@ -119,9 +119,10 @@ function PrivacyNotice(): React.JSX.Element {
   const isMobileShell = useMobileWebShell()
   useNativeWebviewOcclusion(true, 'docked')
 
-  const record = useCallback((next: PrivacyAnswers) => {
+  const record = useCallback((onboardingAnswers: TelemetryConsentChange) => {
     setRecordFailed(false)
-    void saveNotice(seedPending.current ? answersChange(next) : { noticed: true }).then((saved) => {
+    const change = seedPending.current ? onboardingAnswers : { noticed: true }
+    void saveNotice(change).then((saved) => {
       if (!saved) setRecordFailed(true)
     })
   }, [])
@@ -133,7 +134,7 @@ function PrivacyNotice(): React.JSX.Element {
       const pressed = useTelemetryConsentStore.getState().noticePress !== null
       if (!noticed.current && !pressed && seenMs < NOTICE_SEEN_AFTER_MS) return
       window.clearInterval(timer)
-      if (!noticed.current && !pressed) record(latest.current)
+      if (!noticed.current && !pressed) record(refusedAnswers(latest.current))
     }, SEEN_TICK_MS)
     return () => window.clearInterval(timer)
   }, [record])
@@ -141,7 +142,7 @@ function PrivacyNotice(): React.JSX.Element {
   const close = (reason: string): void => {
     if (!noticedNow) {
       if (press) saveUsagePress(press.usage)
-      else record(answers)
+      else record(answersChange(answers))
     }
     const usage = !noticedNow && press ? press.usage : answers.usage
     log('info', `${reason}: usage=${usage ? 'on' : 'off'}`)

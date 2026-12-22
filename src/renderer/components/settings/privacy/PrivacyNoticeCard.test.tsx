@@ -105,6 +105,16 @@ describe('PrivacyNoticeCard', () => {
     expect(mocks.set).toHaveBeenCalledTimes(1)
   })
 
+  it('seen without a press, saves the refusals onboarding could not save and no grant', async () => {
+    unsavedOnboardingAnswers.keep({ usage: false, errors: true })
+    vi.useFakeTimers()
+    drawToasts()
+    renderWithToaster()
+    await advanceCommittingEachStep()
+    await advanceCommittingEachStep(NOTICE_SEEN_AFTER_MS + 1000)
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+  })
+
   it('does not count time while the window is hidden', async () => {
     vi.useFakeTimers()
     drawToasts()

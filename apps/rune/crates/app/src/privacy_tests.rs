@@ -2,7 +2,7 @@
 //! `telemetry-consent-store.ts`, `PrivacyStep.tsx` and `PrivacyNoticeCard.tsx`.
 
 use client::http::HttpError;
-use model::privacy::{Change, Choice};
+use model::privacy::{Answers, Change, Choice};
 use model::setup::{Decision, PRIVACY_STEP, PROJECT_STEP};
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -246,8 +246,7 @@ fn turning_usage_off_wins_over_a_stalled_save_that_lands_after_the_step() {
     assert_eq!(saves(&rt.state).len(), 1, "it went on without a save");
 
     rt.state.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
-    let off = json!({ "noticed": true, "usage": "denied", "errors": "denied" });
-    assert_eq!(saves(&rt.state).last(), Some(&off));
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "usage": "denied" })));
     answer(&mut rt.state, Ok(answered_view("denied")));
     assert_eq!(saves(&rt.state).len(), 2, "once is enough");
 }
@@ -260,7 +259,7 @@ fn turning_usage_off_wins_over_a_stalled_save_that_lands_on_the_step() {
     assert_eq!(saves(&rt.state).len(), 1, "the switch is not an answer until the user goes on");
     redraw(&mut rt);
     tap(&mut rt, "onboarding-privacy-continue");
-    assert_eq!(saves(&rt.state).last(), Some(&json!({ "noticed": true, "usage": "denied", "errors": "denied" })));
+    assert_eq!(saves(&rt.state).last(), Some(&json!({ "usage": "denied" })));
 }
 
 #[test]
@@ -276,6 +275,114 @@ fn a_newer_save_wins_over_a_stalled_one_that_lands_after_it() {
     answer(&mut s, Ok(answered_view("granted")));
     assert_eq!(saves(&s).len(), 3);
     assert_eq!(saves(&s).last(), Some(&json!({ "usage": "denied" })));
+}
+
+#[test]
+fn a_late_id_reset_does_not_turn_usage_back_on_after_another_device_turned_it_off() {
+    let mut s = connected();
+    let grant = Change { usage: Some(Choice::Granted), noticed: Some(true), ..Default::default() };
+    s.privacy_change(grant);
+    answer(&mut s, Ok(answered_view("granted")));
+    s.privacy_page_opened();
+    answer(&mut s, Ok(answered_view("denied")));
+
+    s.privacy_change(Change { reset_install_id: Some(true), ..Default::default() });
+    let reset = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_fetched(PrivacyFetch::Consent(reset), Ok(answered_view("denied")));
+    assert_eq!(saves(&s), [json!({ "noticed": true, "usage": "granted" }), json!({ "reset_install_id": true })]);
+}
+
+#[test]
+fn a_late_save_does_not_repeat_a_grant_that_failed() {
+    let mut s = connected();
+    s.privacy_page_opened();
+    answer(&mut s, Ok(answered_view("denied")));
+    s.privacy_change(Change { usage: Some(Choice::Granted), ..Default::default() });
+    answer(&mut s, Err(HttpError::Network("down".into())));
+
+    s.privacy_change(Change { anonymous: Some(false), ..Default::default() });
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("denied")));
+    assert_eq!(saves(&s), [json!({ "usage": "granted" }), json!({ "anonymous": false })]);
+}
+
+#[test]
+fn a_late_grant_is_refused_again_after_another_device_refused_it() {
+    let mut s = connected();
+    s.privacy_page_opened();
+    answer(&mut s, Ok(answered_view("granted")));
+    s.privacy_change(Change { usage: Some(Choice::Granted), errors: Some(Choice::Granted), ..Default::default() });
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_page_opened();
+    answer(&mut s, Ok(answered_view("denied")));
+
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    answer(&mut s, Ok(answered_view("granted")));
+    assert_eq!(saves(&s), [json!({ "usage": "granted", "errors": "granted" }), json!({ "usage": "denied" })]);
+}
+
+#[test]
+fn a_late_grant_is_refused_again_when_the_newer_refusal_failed() {
+    let mut s = connected();
+    let usage = |usage| Change { usage: Some(usage), ..Default::default() };
+    s.privacy_change(usage(Choice::Granted));
+    let stalled = s.session.privacy.issued;
+    s.privacy_change(usage(Choice::Denied));
+    s.privacy_tick(s.now + STALLED_SECS);
+    answer(&mut s, Err(HttpError::Network("down".into())));
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    assert_eq!(saves(&s).len(), 3);
+    assert_eq!(saves(&s).last(), Some(&json!({ "usage": "denied" })));
+}
+
+#[test]
+fn a_late_refusal_stands_because_a_grant_is_never_sent_again() {
+    let mut s = connected();
+    let usage = |usage| Change { usage: Some(usage), ..Default::default() };
+    s.privacy_change(usage(Choice::Denied));
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_change(usage(Choice::Granted));
+    answer(&mut s, Ok(answered_view("granted")));
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("denied")));
+    answer(&mut s, Ok(answered_view("denied")));
+    assert_eq!(saves(&s), [json!({ "usage": "denied" }), json!({ "usage": "granted" })]);
+    assert!(s.session.privacy.view.as_ref().is_some_and(|v| v.usage == Choice::Denied));
+}
+
+#[test]
+fn a_notice_seen_without_a_press_saves_no_grant_from_onboarding() {
+    let mut rt = noticed_workspace((1280.0, 900.0));
+    rt.state.session.privacy.unsaved = Some(Answers { usage: false, errors: true });
+    rt.state.privacy_tick(10.0);
+    rt.state.privacy_tick(10.0 + SEEN_SECS);
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied" })]);
+}
+
+fn bottom(rt: &Runtime<State>, key: &str) -> f32 {
+    let rect = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    rect[1] + rect[3]
+}
+
+#[test]
+fn continue_can_be_reached_in_a_laptop_window() {
+    let (width, window) = (1440.0, 900.0);
+    let mut rt = on_privacy_step((width, window));
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    if bottom(&rt, "onboarding-privacy-continue") > window {
+        // A negative delta scrolls the content up.
+        rt.wheel(width / 2.0, window / 2.0, -2000.0);
+        rt.settle_all();
+        redraw(&mut rt);
+    }
+    let at = bottom(&rt, "onboarding-privacy-continue");
+    assert!(at <= window, "Continue ends at {at}, below the window");
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state).len(), 1);
 }
 
 fn height(rt: &Runtime<State>, key: &str) -> f32 {
