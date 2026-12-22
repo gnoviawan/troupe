@@ -88,6 +88,7 @@ internal fun CopyAction(
     enabled: Boolean = true,
     size: Dp = 24.dp,
     glyph: Dp = 14.dp,
+    label: String = "Copy",
 ) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
@@ -113,7 +114,7 @@ internal fun CopyAction(
     ) { isCopied ->
         IconAction(
             icon = if (isCopied) TroupeIcons.Check else TroupeIcons.Copy,
-            label = if (isCopied) "Copied" else "Copy",
+            label = if (isCopied) "Copied" else label,
             onClick = {
                 onCopy()
                 copied = true

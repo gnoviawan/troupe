@@ -109,7 +109,7 @@ internal fun CodeBlockView(block: MdCodeBlock, modifier: Modifier = Modifier) {
                     glyph = 16.dp,
                 )
             }
-            CopyAction(enabled = !streaming, onCopy = { actions.onCopy(block.code) }, size = 36.dp, glyph = 16.dp)
+            CopyAction(enabled = !streaming, onCopy = { actions.onCopy(block.code) }, size = 36.dp, glyph = 16.dp, label = "Copy code")
         }
         Box(
             Modifier
