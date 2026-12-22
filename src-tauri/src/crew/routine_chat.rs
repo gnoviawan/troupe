@@ -230,11 +230,14 @@ pub async fn ask(
     Ok(started.chat.0)
 }
 
+/// An [`AgentResolver`] that is kept.
+type OwnedResolver = Box<dyn Fn(&str) -> Option<AgentConfig> + Send + Sync>;
+
 /// The host's [`MemberChats`]: the installed crew's home chats.
 pub struct HostMemberChats {
     acp: Arc<AcpManager>,
     relay: Arc<WsRelaySink>,
-    resolve: Box<dyn Fn(&str) -> Option<AgentConfig> + Send + Sync>,
+    resolve: OwnedResolver,
 }
 
 impl HostMemberChats {
