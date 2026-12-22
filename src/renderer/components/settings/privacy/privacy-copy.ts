@@ -13,7 +13,7 @@ export const PRIVACY_COPY = {
   'neverSent.items': 'Code|Prompts|File paths|Project names|Your name or email',
   'answers.usage.label': 'Share usage stats',
   'answers.usage.description':
-    'Which features and agents you use, and the days you use it. Tied to a random install ID that is not your account.',
+    'Which features and agents you use, and the days you use it. Tied to a random install ID. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
   'answers.errors.label': 'Send error reports',
   'answers.errors.description': ERROR_REPORTS,
   'onboarding.title': 'Help make Troupe better',
@@ -33,12 +33,11 @@ export const PRIVACY_COPY = {
   'anonymous.description': PING,
   'usage.label': 'Usage stats',
   'usage.description':
-    'Which features and agents you use, how long the app takes to start, and the days you use it. Tied to the install ID below, which is not your account.',
+    'Which features and agents you use, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
   'errors.label': 'Error reports',
   'errors.description': ERROR_REPORTS,
   'install.title': 'This install',
-  'install.description':
-    'A random ID made on this host. It is not your Connect account or your host ID.',
+  'install.description': 'A random ID made on this host. It is not your host ID.',
   'install.label': 'Install ID',
   'install.reset': 'Reset ID',
   'footnote.before': 'Set',

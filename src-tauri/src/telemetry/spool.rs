@@ -57,10 +57,25 @@ fn prune(dir: &Path, max: usize) {
     for path in &files[..excess] {
         let _ = std::fs::remove_file(path);
     }
-    remove_orphan_tmp(dir);
+    remove_tmp(dir, ORPHAN_TMP_AGE);
 }
 
-fn remove_orphan_tmp(dir: &Path) {
+/// Cuts every waiting batch down to the events `keep` admits and deletes
+/// half-written ones. Crash records are left to `crash::clear`.
+pub fn retain(dir: &Path, keep: impl Fn(&str) -> bool) {
+    for path in pending(dir) {
+        let kept = std::fs::read(&path)
+            .ok()
+            .and_then(|body| consented(&body, &keep));
+        super::remove_or_warn(&path);
+        if let Some(Err(error)) = kept.map(|body| write(dir, &body)) {
+            tracing::warn!(target: "telemetry", %error, "could not rewrite a spooled batch");
+        }
+    }
+    remove_tmp(dir, std::time::Duration::ZERO);
+}
+
+fn remove_tmp(dir: &Path, min_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -72,7 +87,7 @@ fn remove_orphan_tmp(dir: &Path) {
                 .and_then(|meta| meta.modified())
                 .ok()
                 .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age >= ORPHAN_TMP_AGE);
+                .is_some_and(|age| age >= min_age);
         if orphaned {
             let _ = std::fs::remove_file(&path);
         }
@@ -107,7 +122,7 @@ fn consented(body: &[u8], keep: &impl Fn(&str) -> bool) -> Option<Vec<u8>> {
 /// batch spooled before a tier was turned off never sends that tier.
 pub async fn drain(dir: &Path, transport: &Transport, keep: impl Fn(&str) -> bool) -> Drained {
     let mut drained = Drained::default();
-    remove_orphan_tmp(dir);
+    remove_tmp(dir, ORPHAN_TMP_AGE);
     for path in pending(dir) {
         let Ok(body) = std::fs::read(&path) else {
             continue;

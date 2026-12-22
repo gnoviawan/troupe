@@ -93,6 +93,13 @@ impl TelemetryState {
         }
     }
 
+    /// The new ID starts without the old one's milestones and active day.
+    pub fn reset_install_id(&mut self) {
+        self.install_id = InstallId::mint();
+        self.reached = Some(Reached::default());
+        self.last_active_day = None;
+    }
+
     pub fn answer(&mut self, usage: bool, errors: bool, now_ms: i64) {
         self.noticed_at_ms.get_or_insert(now_ms);
         self.usage = Choice::answered(usage);
@@ -111,6 +118,7 @@ impl Choice {
 }
 
 pub const STATE_FILE: &str = "state.json";
+const CORRUPT_PREFIX: &str = "state.json.corrupt-";
 
 pub fn telemetry_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("telemetry")
@@ -162,7 +170,7 @@ pub fn load_or_create(dir: &Path) -> Loaded {
     }
     let state = recover(&text);
     let millis = chrono::Utc::now().timestamp_millis();
-    let kept = dir.join(format!("{STATE_FILE}.corrupt-{millis}"));
+    let kept = dir.join(format!("{CORRUPT_PREFIX}{millis}"));
     let kept_note = match std::fs::rename(&path, &kept) {
         Ok(()) => kept.display().to_string(),
         Err(error) => format!("not kept: {error}"),
@@ -179,6 +187,22 @@ pub fn load_or_create(dir: &Path) -> Loaded {
     Loaded {
         state,
         writable: true,
+    }
+}
+
+/// Deletes the copies [`load_or_create`] kept of files that did not parse.
+pub fn remove_corrupt_copies(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(CORRUPT_PREFIX)
+        {
+            super::remove_or_warn(&entry.path());
+        }
     }
 }
 

@@ -145,7 +145,8 @@ pub struct ConsentChange {
     /// `true` records that the one-time notice was shown.
     #[serde(default)]
     pub noticed: Option<bool>,
-    /// `true` replaces the install id with a fresh random one.
+    /// `true` replaces the install id with a fresh random one and deletes
+    /// whatever still carries the old one.
     #[serde(default)]
     pub reset_install_id: Option<bool>,
 }
@@ -257,6 +258,12 @@ fn day_boundary_delay() -> chrono::Duration {
 
 fn start_of_utc_day(day: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(day * 86_400, 0).unwrap_or_default()
+}
+
+fn remove_or_warn(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::warn!(target: "telemetry", path = %path.display(), %error, "could not delete a telemetry file");
+    }
 }
 
 /// Whether a queued or spooled event may still leave after a consent change.
@@ -433,11 +440,15 @@ impl Telemetry {
         if change.noticed == Some(true) && next.noticed_at_ms.is_none() {
             next.noticed_at_ms = Some(Utc::now().timestamp_millis());
         }
-        if change.reset_install_id == Some(true) {
-            next.install_id = state::InstallId::mint();
+        let reset = change.reset_install_id == Some(true);
+        if reset {
+            next.reset_install_id();
         }
         state::save(&self.dir, &next)?;
         *state = next.clone();
+        if reset {
+            self.forget_old_install_id();
+        }
         drop(state);
         tracing::info!(
             target: "telemetry",
@@ -445,14 +456,15 @@ impl Telemetry {
             usage = ?next.usage,
             errors = ?next.errors,
             noticed = next.noticed_at_ms.is_some(),
-            install_id_reset = change.reset_install_id == Some(true),
+            install_id_reset = reset,
             "consent changed"
         );
         let mut pending = self.pending.lock();
         let mut dropped_ping = false;
         let mut dropped_once = Vec::new();
         pending.queue.retain(|queued| {
-            let keep = may_still_leave(queued.event.spec(), &next, &env);
+            let keep = queued.is_current(next.install_id)
+                && may_still_leave(queued.event.spec(), &next, &env);
             dropped_ping |= !keep && matches!(queued.event, TelemetryEvent::DailyPing(_));
             if !keep {
                 dropped_once.extend(Once::of(queued));
@@ -462,6 +474,9 @@ impl Telemetry {
         pending
             .once_queued
             .retain(|once| !dropped_once.contains(once));
+        if reset {
+            pending.once_queued = pending.queue.iter().filter_map(Once::of).collect();
+        }
         if dropped_ping {
             pending.ping_queued_for = None;
         }
@@ -478,6 +493,24 @@ impl Telemetry {
             crash::clear(&self.spool_dir());
         }
         Ok(self.view())
+    }
+
+    /// Called with the state lock held, so [`Self::spool_unsent`] cannot write
+    /// the old ID back after this.
+    fn forget_old_install_id(&self) {
+        let spool_dir = self.spool_dir();
+        spool::retain(&spool_dir, |name| {
+            catalog::CATALOG
+                .iter()
+                .any(|spec| spec.name == name && spec.tier == Tier::Anonymous)
+        });
+        crash::clear(&spool_dir);
+        state::remove_corrupt_copies(&self.dir);
+        let mut tally = self.tally.lock();
+        *tally = Tally::default();
+        if let Err(error) = heartbeat::save(&self.dir, &tally) {
+            tracing::warn!(target: "telemetry", %error, "could not write heartbeat.json");
+        }
     }
 
     pub async fn run(self: Arc<Self>) {
@@ -577,8 +610,8 @@ impl Telemetry {
             let ok = match transport.post(&body).await {
                 SendOutcome::Delivered => true,
                 SendOutcome::Retry(reason) => {
-                    match spool::write(&self.spool_dir(), &body) {
-                        Ok(_) => {
+                    match self.spool_unsent(&batch) {
+                        Ok(()) => {
                             tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled")
                         }
                         Err(error) => {
@@ -598,6 +631,20 @@ impl Telemetry {
             }
             flushed = Flushed::Delivered;
         }
+    }
+
+    /// Leaves out events whose install ID was reset while they were in flight.
+    fn spool_unsent(&self, batch: &[Queued]) -> std::io::Result<()> {
+        let state = self.state.lock();
+        let current: Vec<Queued> = batch
+            .iter()
+            .filter(|queued| queued.is_current(state.install_id))
+            .cloned()
+            .collect();
+        if current.is_empty() {
+            return Ok(());
+        }
+        spool::write(&self.spool_dir(), &sender::batch_body(&current)).map(drop)
     }
 
     fn tick_heartbeat(&self, now: DateTime<Utc>) {
@@ -627,11 +674,15 @@ impl Telemetry {
             .iter()
             .find(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
             .map(|queued| utc_day(queued.timestamp));
-        let once: Vec<Once> = batch.iter().filter_map(Once::of).collect();
+        let mut state = self.state.lock();
+        let once: Vec<Once> = batch
+            .iter()
+            .filter(|queued| queued.is_current(state.install_id))
+            .filter_map(Once::of)
+            .collect();
         if ping_day.is_none() && once.is_empty() {
             return;
         }
-        let mut state = self.state.lock();
         if ping_day.is_some() {
             state.last_ping_day = ping_day;
         }

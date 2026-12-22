@@ -712,6 +712,114 @@ fn reset_install_id_mints_a_new_id_and_persists_it() {
     assert_eq!(open_without_off_switch(dir.path()).view().install_id, after);
 }
 
+fn files_holding(dir: &Path, needle: &str) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            if path.is_dir() {
+                files_holding(&path, needle)
+            } else {
+                usize::from(std::fs::read_to_string(&path).unwrap().contains(needle))
+            }
+        })
+        .sum()
+}
+
+fn reset_install_id(telemetry: &Telemetry) {
+    telemetry
+        .update(&ConsentChange {
+            reset_install_id: Some(true),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_reset_deletes_everything_that_carries_the_old_id_and_starts_its_history_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    grant_errors(&telemetry);
+    let old = telemetry.view().install_id;
+    let record_usage = || {
+        record_activation(&telemetry);
+        telemetry.record(TelemetryEvent::ActiveDay);
+    };
+    record_usage();
+    let sent = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&sent);
+    telemetry.count(Tick::TerminalOpened);
+    telemetry.tick_heartbeat(Utc::now());
+    telemetry.queue_daily_ping(Utc::now());
+    telemetry.record(TelemetryEvent::InstallOwnerObserved(
+        OwnerHash::parse(&"0123456789abcdef".repeat(4)).unwrap(),
+    ));
+    let unsent = telemetry.pending.lock().queue.clone();
+    telemetry.spool_unsent(&unsent).unwrap();
+    super::crash::record(&telemetry, &a_panic());
+    std::fs::write(
+        dir.path().join("state.json.corrupt-1"),
+        format!(r#"{{"install_id":"{old}","#),
+    )
+    .unwrap();
+    assert_eq!(
+        files_holding(dir.path(), &old),
+        4,
+        "state.json, a spooled batch, a crash record and a corrupt copy"
+    );
+
+    reset_install_id(&telemetry);
+
+    assert_eq!(files_holding(dir.path(), &old), 0);
+    assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
+    let spooled = super::spool::pending(&dir.path().join("spool"));
+    let [batch] = spooled.as_slice() else {
+        panic!("one spooled batch, got {spooled:?}");
+    };
+    let batch: serde_json::Value = serde_json::from_slice(&std::fs::read(batch).unwrap()).unwrap();
+    assert_eq!(batch["batch"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["batch"][0]["event"], "daily_ping");
+    assert_eq!(telemetry.tally.lock().terminals, 0);
+    assert_eq!(heartbeat::load(dir.path()).terminals, 0);
+    record_usage();
+    assert_eq!(
+        queued_names(&telemetry),
+        vec![
+            "daily_ping",
+            "install_first_seen",
+            "first_chat",
+            "first_turn",
+            "active_day"
+        ],
+        "the new ID has its own milestones"
+    );
+}
+
+#[test]
+fn a_batch_in_flight_during_a_reset_neither_brings_the_old_id_back_nor_marks_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    let old = telemetry.view().install_id;
+    telemetry.record(TelemetryEvent::FirstChat);
+    let in_flight = std::mem::take(&mut telemetry.pending.lock().queue);
+
+    reset_install_id(&telemetry);
+    telemetry.record(TelemetryEvent::FirstChat);
+    telemetry.spool_unsent(&in_flight).unwrap();
+    telemetry.mark_sent(&in_flight);
+    telemetry.record(TelemetryEvent::FirstChat);
+
+    assert_eq!(files_holding(dir.path(), &old), 0);
+    assert_eq!(queued_names(&telemetry), vec!["first_chat"]);
+    let new_batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&new_batch);
+    telemetry.record(TelemetryEvent::FirstChat);
+    assert!(
+        queued_names(&telemetry).is_empty(),
+        "sent once under the new ID"
+    );
+}
+
 #[test]
 fn a_server_prints_the_notice_on_every_start_until_an_app_records_it() {
     let dir = tempfile::tempdir().unwrap();
