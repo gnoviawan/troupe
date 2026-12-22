@@ -46,20 +46,14 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "Agent prompt"
           timeout: 10000
-      # New chat's agent chip opens the agent sheet. With more agents than its row holds, the
-      # fake agent sits in the full list behind "More agents".
+      # New chat's agent chip opens the agent sheet, which lists every agent on the host.
       - tapOn:
           text: "Agent .*, change agent"
           below: "Agent prompt"
-      - runFlow:
-          when:
-            visible: "More agents"
-          commands:
-            - tapOn: "More agents"
-            - tapOn: "Search agents.*"
-            - inputText: "Fake"
-            - hideKeyboard
-      - tapOn: "(?s)Fake Longrun.*"
+      - scrollUntilVisible:
+          element: "Fake Longrun"
+          timeout: 15000
+      - tapOn: "Fake Longrun"
       - pressKey: back
       - extendedWaitUntil:
           notVisible: "Model"

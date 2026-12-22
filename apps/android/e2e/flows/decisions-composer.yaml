@@ -50,7 +50,7 @@ appId: ${APP_ID}
 - assertNotVisible: "Which test suite should run?"
 - takeScreenshot: question-answered
 # The turn still runs: a typed message goes to the queue, and Stop stays next to Queue.
-- assertVisible: "Add to the queue…"
+- assertVisible: "Steer or queue a message"
 - tapOn: "Message"
 - inputText: "U04 queued follow-up"
 - assertVisible: "Queue message"

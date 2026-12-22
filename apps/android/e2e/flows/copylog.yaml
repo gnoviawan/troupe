@@ -27,5 +27,5 @@ appId: ${APP_ID}
 - tapOn: "Select all"
 - pressKey: Backspace
 # The keyboard's clipboard chip keeps the copied text, so the empty composer is checked.
-- assertVisible: "Message .*…"
+- assertVisible: "Ask anything…"
 - hideKeyboard

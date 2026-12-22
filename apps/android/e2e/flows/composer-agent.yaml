@@ -1,0 +1,73 @@
+# C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. It lists every agent
+# on the host, the current one opens its models, Effort is a segment, Mode opens its own list.
+# Then the mic, when the emulator has a speech recognizer: refusing the microphone shows the
+# warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
+# offers two modes, a model and an effort option.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A8%5D%20C2%20agent%20sheet&subdir=composer-row-e2e
+      OUTPUT: chat
+- extendedWaitUntil:
+    visible: "(?s).*C2 agent sheet, .*"
+    timeout: 30000
+- tapOn: "(?s).*C2 agent sheet, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Send message"
+    timeout: 30000
+- assertVisible: "Ask anything…"
+- takeScreenshot: composer-idle
+# The pill's spoken label ends with the agent's name.
+- tapOn: "(?s).*\\. Fake Longrun"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 10000
+- assertVisible: "Fake Longrun"
+- takeScreenshot: b1-agent-sheet
+- tapOn: "High"
+- waitForAnimationToEnd
+- takeScreenshot: b1-effort-high
+# Mode: the row names the current mode and opens the list the host sent.
+- tapOn: "Ask first"
+- extendedWaitUntil:
+    visible: "Plan"
+    timeout: 10000
+- takeScreenshot: b3-mode-sheet
+- tapOn: "Plan"
+- waitForAnimationToEnd
+# Models: the current agent's row opens them, with search.
+- tapOn: "Fake Longrun"
+- extendedWaitUntil:
+    visible: "Search models"
+    timeout: 10000
+- takeScreenshot: b2-model-sheet
+- pressKey: back
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
+- assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
+- takeScreenshot: pill-plan-high
+# Voice: refuse the microphone, then the banner offers Allow (H3).
+- runFlow:
+    when:
+      visible: "Dictate"
+    commands:
+      - tapOn: "Dictate"
+      - runFlow:
+          when:
+            visible:
+              id: "com.android.permissioncontroller:id/permission_deny_button"
+          commands:
+            - tapOn:
+                id: "com.android.permissioncontroller:id/permission_deny_button"
+      - extendedWaitUntil:
+          visible: "Troupe needs the microphone to dictate."
+          timeout: 10000
+      - assertVisible: "Allow"
+      - takeScreenshot: h3-mic-blocked
