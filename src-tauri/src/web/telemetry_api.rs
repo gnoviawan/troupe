@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
@@ -37,7 +38,7 @@ fn caller<T>(
     parts: &Parts,
     peer: SocketAddr,
     write: bool,
-) -> Result<std::sync::Arc<Telemetry>, Box<Json<IpcBody<T>>>> {
+) -> Result<Arc<Telemetry>, Box<Json<IpcBody<T>>>> {
     let admitted = parts.extensions.get::<BearerVerified>().is_some()
         || (!state.token_gated
             && crate::web::capabilities::transport_peer(parts, peer)
@@ -134,6 +135,13 @@ async fn post_chats_opened(
         Ok(telemetry) => telemetry,
         Err(refused) => return *refused,
     };
+    take_chats_opened(telemetry, report)
+}
+
+fn take_chats_opened(
+    telemetry: Arc<Telemetry>,
+    report: Result<Json<ChatsOpenedReport>, JsonRejection>,
+) -> Json<IpcBody<()>> {
     let Ok(Json(report)) = report else {
         return Json(IpcBody::err(
             "malformed chat open times",

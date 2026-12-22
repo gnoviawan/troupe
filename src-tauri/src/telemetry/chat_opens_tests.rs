@@ -6,9 +6,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
 use super::catalog::{catalog_json, Os};
-use super::chat_opens::{
-    ChatOpens, ChatsOpenedReport, BUCKETS, FILE, MAX_BUILDS, MAX_CHAT_OPENS, MAX_PER_BUCKET,
-};
+use super::chat_opens::{ChatOpens, ChatsOpenedReport, BUCKETS, FILE, MAX_BUILDS, MAX_CHAT_OPENS};
 use super::client::ClientKind;
 use super::daily::{self, DailyTotals};
 use super::program::Program;
@@ -227,15 +225,13 @@ fn a_flood_of_opens_stops_at_the_cap() {
     let stored = daily::load::<ChatOpens>(dir.path());
     assert_eq!(stored.days[0].usage.opens[1], MAX_CHAT_OPENS as u32);
 
-    for _ in 0..MAX_PER_BUCKET {
+    for _ in 0..30 {
         telemetry.count_chat_opens(&flood, monday());
     }
     telemetry.queue_daily_totals(tuesday());
     let sent = counts(&take_queue(&telemetry));
-    assert_eq!(
-        sent[0].1,
-        vec![0, u64::from(MAX_PER_BUCKET), 0, 0, 0, 0, 0, 0]
-    );
+    let documented = 1_000;
+    assert_eq!(sent[0].1, vec![0, documented, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]

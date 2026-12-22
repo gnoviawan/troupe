@@ -29,6 +29,8 @@ mod crash_tests;
 #[cfg(test)]
 mod debug_image_tests;
 #[cfg(test)]
+mod daily_tests;
+#[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
 mod exception_tests;

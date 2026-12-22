@@ -143,11 +143,19 @@ fn path<T: DailyTotals>(dir: &Path) -> PathBuf {
     dir.join(T::FILE)
 }
 
+/// A file that cannot be read counts as unsaved, so the next save replaces or
+/// deletes it. Otherwise an opt-out would leave it on disk.
 pub fn load<T: DailyTotals>(dir: &Path) -> DayLog<T> {
-    std::fs::read(path::<T>(dir))
-        .ok()
+    let read = match std::fs::read(path::<T>(dir)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return DayLog::default(),
+        read => read,
+    };
+    read.ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_else(|| DayLog {
+            unsaved: true,
+            ..DayLog::default()
+        })
 }
 
 fn save<T: DailyTotals>(dir: &Path, log: &DayLog<T>) -> std::io::Result<()> {

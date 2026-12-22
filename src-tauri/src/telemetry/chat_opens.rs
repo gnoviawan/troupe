@@ -32,8 +32,8 @@ pub const BUCKETS: [&str; EDGES_MS.len() + 1] = [
     "opens_5000ms_up",
 ];
 
-/// More than a person opens in a day. It keeps a client that reports in a loop
-/// from outweighing every other install.
+/// More than a person opens in a day. It limits how much one install can weigh:
+/// a client that reports in a loop still counts like many installs.
 pub const MAX_PER_BUCKET: u32 = 1_000;
 
 /// How many builds of one client a day keeps apart, more than one install
