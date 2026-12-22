@@ -242,7 +242,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
         edit: (!words.is_empty()).then(|| words.to_owned()),
         retry: false,
     });
-    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Tinted).align(BubbleAlign::End).selectable(true);
+    let bubble = crate::Bubble::new(shown).spans(spans).links(links).chips(chips).variant(BubbleVariant::Muted).align(BubbleAlign::End).selectable(true);
     let on_link = ctx.hooks.on_link.clone();
     let bubble = bubble.build_with_links(ctx.t, move |s: &mut S, url: &str, tx: &mut rune::Tx| {
         if tx.button() != rune::PointerButton::Middle {
@@ -336,7 +336,7 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
         .child(super::thought::thinking_status(t, &label, a.active, TEXT_XS_MEDIUM, ink));
     let tools = ctx.tools(s);
     let calls: Vec<&model::acp::types::Object> = a.items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
-    if let Some((_, added, removed)) = tool_call::summarize(&calls, 0).filter(|(_, a, r)| a + r > 0) {
+    if let Some((_, added, removed)) = tool_call::summarize(&calls, 0, tool_call::is_running).filter(|(_, a, r)| a + r > 0) {
         header = header.child(super::diff::stat(t, added, removed, false, TEXT_XS));
     }
     if a.attention && !a.active {
@@ -502,7 +502,10 @@ fn work_run<S: 'static>(ctx: &Ctx<S>, s: &S, items: &[&Item], live: bool) -> El 
     let tools = ctx.tools(s);
     let calls: Vec<&model::acp::types::Object> = items.iter().filter_map(|i| if let Item::Tool(n) = i { tools.get(*n) } else { None }).collect();
     let thoughts = items.len() - calls.len();
-    let Some((label, added, removed)) = tool_call::summarize(&calls, thoughts).filter(|_| !calls.is_empty()) else {
+    let commands = (ctx.lenses.acp)(s).sessions.get(&ctx.session).map(super::background::commands).unwrap_or_default();
+    // A command left in the background runs on after its call completes.
+    let running = |tool: &model::acp::types::Object| tool_call::is_running(tool) || commands.iter().any(|c| c.running && c.tool_call_id == tool_id(tool));
+    let Some((label, added, removed)) = tool_call::summarize(&calls, thoughts, running).filter(|_| !calls.is_empty()) else {
         return col().w_full().children(steps_of(ctx, s, items, live));
     };
     let failed = calls.iter().any(|t| t.get("status").and_then(serde_json::Value::as_str) == Some("failed"));

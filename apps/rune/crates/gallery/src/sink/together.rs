@@ -22,7 +22,7 @@ pub fn section(c: &Ctx) -> El {
     let room = 560.0;
     let user = Message::new(MessageAlign::End).body(
         Bubble::new("Add a health check to the API server and log the port on startup.")
-            .variant(BubbleVariant::Tinted)
+            .variant(BubbleVariant::Muted)
             .align(BubbleAlign::End)
             .max_w(room)
             .build(t),
