@@ -65,15 +65,16 @@ internal object TranscriptFollow {
 
     /**
      * What the older-history banner shows (`OlderHistoryBanner.tsx:23-44`), or null. With older
-     * pages left it offers "Load more" (v2 G3) while the reader is away from the live edge, or
-     * always when the list is too short to scroll and so can never reach the top by scrolling.
+     * pages left, a list too short to scroll offers "Load more" (v2 G3): it can never reach the
+     * top by scrolling, so [shouldLoadOlder] never fires. A list that scrolls loads at the top by
+     * itself, and draws no pill over the rows a swipe there must scroll.
      */
     fun banner(history: OlderHistory, atLiveEdge: Boolean, scrollable: Boolean = true): OlderBanner? = when (history.phase) {
         OlderHistoryPhase.Loading -> OlderBanner.Loading
         OlderHistoryPhase.Error -> OlderBanner.Error
         OlderHistoryPhase.Idle -> when {
             history.atHead -> if (!atLiveEdge) OlderBanner.StartOfChat else null
-            !atLiveEdge || !scrollable -> OlderBanner.LoadMore
+            !scrollable -> OlderBanner.LoadMore
             else -> null
         }
     }
