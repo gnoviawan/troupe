@@ -1129,7 +1129,7 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
 `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
-`draftTruncated`, nullable `alwaysAsks`, `state`, and nullable
+nullable `alwaysAsks`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -1142,7 +1142,8 @@ words, `name=value` pairs with secret-like names and the word after
 uses this redacted title. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
-newest first. The separate schema 1 `crew-requests.json` ledger uses atomic
+newest first. The separate schema 1 `crew-requests.json` ledger is readable by
+its owner only (Unix mode `0600`), uses atomic
 replacement and prunes old resolved entries; boot expires pending responders.
 The ledger is history only and never gates a permission card: when a write
 fails the entry is kept in memory, still published to watchers, and the card is
@@ -1154,31 +1155,49 @@ right after the write. Turn cancellation, completion and driver shutdown
 also expire exactly the drained request ids.
 Preview contains only argument shapes and sizes (never free text values), drops
 obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
-JSON, or empty when the call reported no input: trailing fields that do not fit
-are replaced by one `{"…": "N more fields"}` entry.
+JSON, or empty when the call reported no input. An object lists at most 12
+fields; the ones left out there, or to keep the size limit, are counted by one
+trailing `{"…": "N more fields"}` entry (`"1 more field"` for one).
 
-`draft` is the message a message-like tool is about to send: the first nonblank
-text field named `text`, `body`, `message`, `content`, `reply`, `caption` or
-`comment`, in that order, at the top level of the input and then one level deep.
-It is redacted word by word with the same rules as a non-command `title`, keeps
-its line breaks, and is cut at 4096 UTF-8 bytes on a character boundary, with
-`draftTruncated: true` when it was cut. It is `null` for kinds `execute`,
-`delete`, `edit` and `move` (file writes) and `switch_mode`, for an unknown kind,
-for the built-in shell and file tools, and for `content` beside a `path` or
-`file_path` field. A client that seeds an editor from it must expect
-`[redacted]` in the text and a cut end.
-`draft` is user-visible content. It is stored in the ledger like `title`, and is
-sent only in the `requests` scope of the crew watch and in the replies that
-return `{requests}`, both of which need View access. It is never logged. Push
-notifications keep honoring `hide_content` and never include it.
+`draft` is the exact message a member's tool is about to send, or `null`. It is
+never redacted and never cut, so a client may seed an editor with it as it is.
+It is set only when all of these hold; when the host is unsure it is `null`:
+
+- The request belongs to a member (`memberId`; this includes the member's
+  sub-agents) and is `pending`. Other chats and auto-allowed calls have none.
+- The tool's kind is `other` or `fetch`, and its name says it sends a message:
+  a word such as `send`, `reply`, `post`, or `add`/`create` with `comment` or
+  `message`. Names that also delete, write files, run commands, type, fill a
+  form, or read or update something are excluded, and so are tools of browser,
+  terminal and file apps. Agents report `other` for every MCP tool, so the kind
+  alone says nothing. An agent that reports no tool name gets no drafts.
+- The permission request itself carries the input. Text from earlier streamed
+  updates of the call is never used, because it can be partial.
+- The input has a nonblank text field named `text`, `body`, `message`, `content`,
+  `reply`, `caption` or `comment`, in that order, at the top level and then one
+  level deep. Text beside a file path (`path`, `file`, `filename`, `filepath`,
+  `uri`) counts only for a comment or review tool, and `content` never does.
+- The text is at most 8192 UTF-8 bytes (the edit limit) and a check finds nothing
+  in it that looks like a credential.
+- All pending drafts together stay within 64 KiB as JSON; a request that would
+  go over it has none.
+
+`draft` lives in host memory only. It is never written to the ledger, is dropped
+when the request is answered or expires, and is gone after a restart. It is sent
+only in the `requests` scope of the crew watch and in the replies that return
+`{requests}`, both of which need View access. It is never logged, and push
+notifications never include it.
 
 `alwaysAsks` is the `crew_always_asks` id of the guard that sent the request to
 the user, or `null` when no guard fired (including requests without a member,
 which the guard does not check). When several guards fire, the first of
 `delete`, `payments`, `mass_messaging`, `unassigned_app` and `unverified` is
-named. `unverified` covers a missing tool, input, title or kind, a mode switch,
-and a request without an allow-once option. `public_posting` is never set.
-Hosts older than these fields omit `draft`, `draftTruncated` and `alwaysAsks`.
+named. `unassigned_app` means the host knows the app and the member was not
+given it. When the host cannot tell (the app is not in its registry, an assigned
+entry is gone or cannot be started, or the names do not match) it is
+`unverified`, which also covers a missing tool, input, title or kind, a mode
+switch, and a request without an allow-once option. `public_posting` is never set.
+Hosts older than these fields omit `draft` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
@@ -1201,7 +1220,9 @@ the reply is `CREW_FOLLOW_UP_NOT_DELIVERED` and the request records
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
-Deletes, unassigned MCP apps, payment tools or titles (tool name or original,
+Deletes (kind `delete`, or a tool name with a word such as `delete`, `remove`,
+`trash`, `purge` or `destroy`; whole words, so `undelete` and
+`removed_items_list` do not count), unassigned MCP apps, payment tools or titles (tool name or original,
 unredacted title containing pay, payment, payout, refund, charge, invoice,
 checkout, subscription, transfer, purchase, billing or send_money), more than
 ten recipients, missing tool, input, title or kind, mode switches, and missing

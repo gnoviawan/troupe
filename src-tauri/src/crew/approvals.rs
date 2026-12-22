@@ -2,9 +2,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::draft::{may_draft, Draft, DraftText};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
+use super::tool_name::deletes;
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -57,8 +57,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results, a shape preview and a redacted, bounded draft,
-/// never raw arguments.
+/// Cache only guard results and a redacted preview, never raw arguments or
+/// message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -66,21 +66,11 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
-    pub draft: Option<Draft>,
 }
 
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
-        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), draft: raw.and_then(Draft::from_raw) }
-    }
-
-    /// The draft a request of this kind and tool may show, and whether it was cut.
-    #[must_use]
-    pub fn draft_for(&self, kind: Option<&str>, tool_name: Option<&str>) -> (Option<DraftText>, bool) {
-        match &self.draft {
-            Some(draft) if may_draft(kind, tool_name) => (Some(draft.text.clone()), draft.truncated),
-            _ => (None, false),
-        }
+        Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw) }
     }
 }
 
@@ -148,9 +138,9 @@ pub fn redact_title(title: &str, tool_name: Option<&str>, kind: Option<&str>) ->
     } else {
         let mut previous = "";
         title.split_whitespace().map(|word| {
-            let redacted = redact_after(previous, word);
+            let scheme = previous.trim_end_matches(':').to_ascii_lowercase();
             previous = word;
-            redacted
+            if matches!(scheme.as_str(), "bearer" | "basic" | "token") { "[redacted]".to_string() } else { redact_word(word) }
         }).collect::<Vec<_>>().join(" ")
     };
     let mut chars = text.chars();
@@ -188,26 +178,24 @@ fn command_words(command: &str) -> String {
     text
 }
 
-pub(super) fn secret_name(name: &str) -> bool {
+fn secret_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ["token", "secret", "password", "passwd", "key", "auth", "credential", "signature", "session"].iter().any(|s| name.contains(s))
 }
 
+/// How well-known credentials start.
+pub(super) const TOKEN_PREFIXES: [&str; 22] = [
+    "sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xox", "glpat-", "AKIA", "ASIA",
+    "AIza", "eyJ", "SG.", "ya29.", "npm_", "hf_", "whsec_", "shpat_",
+];
+
 fn looks_like_token(word: &str) -> bool {
     let word = word.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'));
-    const PREFIXES: [&str; 14] = ["sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "xox", "glpat-", "AKIA", "AIza", "eyJ"];
-    if word.len() >= 12 && PREFIXES.iter().any(|prefix| word.starts_with(prefix)) { return true; }
+    if word.len() >= 12 && TOKEN_PREFIXES.iter().any(|prefix| word.starts_with(prefix)) { return true; }
     word.len() >= 24
         && word.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '='))
         && word.chars().any(|c| c.is_ascii_digit())
         && word.chars().any(|c| c.is_ascii_alphabetic())
-}
-
-/// `word` as it may be stored, given the word before it: whatever follows an
-/// auth scheme is a credential.
-pub(super) fn redact_after(previous: &str, word: &str) -> String {
-    let scheme = previous.trim_end_matches(':').to_ascii_lowercase();
-    if matches!(scheme.as_str(), "bearer" | "basic" | "token") { "[redacted]".into() } else { redact_word(word) }
 }
 
 fn redact_word(word: &str) -> String {
@@ -231,20 +219,49 @@ fn redact_word(word: &str) -> String {
     if looks_like_token(word) { "[redacted]".into() } else { word.into() }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum App {
+    /// The tool belongs to no app, or to one the member was given.
+    Fine,
+    /// The host knows the app and the member was not given it.
+    NotGiven,
+    /// The host cannot tell which app this is, or whether it was given.
+    Unknown,
+}
+
+/// Whether the member was given the app behind `tool_name`. Everything but
+/// [`App::Fine`] asks the user; the difference is only what the user is told.
+fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[crate::automation::mcp::McpServerEntry]) -> App {
+    let Some(name) = name else {
+        return if tool_name.starts_with("mcp__") { App::Unknown } else { App::Fine };
+    };
+    let given: Vec<_> = member.mcp_servers.iter().map(|id| crate::automation::mcp::find_server(registry, id)).collect();
+    if given.iter().flatten().any(|server| server.name == name && server.acp_server().is_some()) { return App::Fine; }
+    // Agents rewrite names: `My Mail` is exposed as `My_Mail`.
+    let same = |server: &crate::automation::mcp::McpServerEntry| exposed_name(&server.name) == exposed_name(name);
+    // An assigned app that is gone from the registry could be this one.
+    let unsure = given.iter().any(|server| server.is_none_or(same));
+    if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
+}
+
+fn exposed_name(name: &str) -> String {
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
 /// The [`always_asks`] id of the guard that sends this request to the user,
 /// or `None` when host policy may answer it. A specific category wins over
 /// `unverified`, which covers what the host cannot judge or allow only once.
 #[must_use]
 pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Option<&'static str> {
     let tool_name = request.tool_name.as_deref().unwrap_or_default();
-    if request.kind.as_deref() == Some("delete") { return Some("delete"); }
+    // An app's delete tool reports kind `other`; only its name tells.
+    if request.kind.as_deref() == Some("delete") || deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
-    let assigned = request.mcp_server.as_ref().map_or(!tool_name.starts_with("mcp__"), |name| member.mcp_servers.iter().any(|id| {
-        crate::automation::mcp::find_server(registry, id).is_some_and(|server| server.name == *name && server.acp_server().is_some())
-    }));
-    if !assigned { return Some("unassigned_app"); }
-    let unverified = !context.known || request.title.trim().is_empty() || tool_name.trim().is_empty()
+    let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
+    if app == App::NotGiven { return Some("unassigned_app"); }
+    let unverified = app == App::Unknown
+        || !context.known || request.title.trim().is_empty() || tool_name.trim().is_empty()
         || matches!(request.kind.as_deref(), None | Some("switch_mode")) || request.option("allow_once").is_none();
     unverified.then_some("unverified")
 }

@@ -1,12 +1,13 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
-//! text kept is the redacted title and the redacted, bounded message draft.
+//! text kept is the redacted title. A pending request also holds the member's
+//! draft, in memory only.
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::draft::DraftText;
+use super::draft::{DraftText, MAX_DRAFT_BYTES};
 use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
@@ -57,11 +58,10 @@ pub struct ApprovalRequest {
     pub mcp_server: Option<String>,
     pub options: Vec<Value>,
     pub preview: String,
-    /// The redacted message a message-like tool is about to send.
-    #[serde(default)]
+    /// The exact message a member's tool is about to send, while the request
+    /// is pending. Never saved: [`RequestStore::view`] adds it for clients.
+    #[serde(skip)]
     pub draft: Option<DraftText>,
-    #[serde(default)]
-    pub draft_truncated: bool,
     /// The `crew_always_asks` id of the guard that sent this to the user.
     #[serde(default)]
     pub always_asks: Option<String>,
@@ -72,6 +72,23 @@ pub struct ApprovalRequest {
 }
 
 impl ApprovalRequest {
+    /// Take the draft from the request's own input, for a member's request
+    /// that is about to wait for the user. Streamed updates of a call may
+    /// carry partial input, so their text is never used.
+    pub fn attach_draft(&mut self, raw: Option<&Value>) {
+        let waits = self.member_id.is_some() && self.state == RequestState::Pending;
+        self.draft = raw.filter(|_| waits)
+            .and_then(|raw| DraftText::for_call(self.kind.as_deref(), self.tool_name.as_deref(), raw));
+    }
+
+    /// The request as clients see it.
+    fn view(&self) -> Value {
+        let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
+        let draft = self.draft.as_ref().filter(|_| self.state == RequestState::Pending);
+        view["draft"] = json!(draft.map(DraftText::as_str));
+        view
+    }
+
     fn resolved_at(&self) -> u64 {
         self.resolved_at.unwrap_or_else(|| self.answer.as_ref().map_or(self.created_at, |answer| answer.at))
     }
@@ -98,6 +115,21 @@ pub struct RequestStore {
 }
 
 const LEDGER_VERSION: u32 = 1;
+
+/// Most draft text all pending requests hold together, as JSON. Every change
+/// sends every pending request to every watcher.
+const MAX_PENDING_DRAFT_BYTES: usize = 8 * MAX_DRAFT_BYTES;
+
+/// Add an entry, without its draft when the pending ones hold enough text.
+fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
+    let held = ledger.requests.iter().filter_map(|r| r.draft.as_ref())
+        .map(DraftText::wire_bytes).fold(0, usize::saturating_add);
+    if request.draft.as_ref().is_some_and(|draft| held.saturating_add(draft.wire_bytes()) > MAX_PENDING_DRAFT_BYTES) {
+        log::info!("[crew-approvals] draft left out; pending drafts are at their size limit");
+        request.draft = None;
+    }
+    ledger.requests.push(request);
+}
 
 fn empty() -> Ledger {
     Ledger { version: LEDGER_VERSION, requests: vec![] }
@@ -133,8 +165,27 @@ fn load(path: &Path) -> Ledger {
     }
 }
 
-/// Keep all pending and the newest 500 resolved entries for at most seven days.
+/// Ledgers of earlier builds were created readable by other users.
+fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o077 != 0);
+        if shared && std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).is_err() {
+            log::warn!("[crew-approvals] ledger permissions could not be tightened");
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Keep all pending and the newest 500 resolved entries for at most seven
+/// days. A resolved entry loses its draft.
 fn prune(ledger: &mut Ledger) {
+    for request in &mut ledger.requests {
+        if request.state != RequestState::Pending { request.draft = None; }
+    }
     let mut resolved = 0;
     let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
     ledger.requests.sort_by_key(ApprovalRequest::resolved_at);
@@ -150,6 +201,7 @@ fn prune(ledger: &mut Ledger) {
 impl RequestStore {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("crew-requests.json");
+        make_private(&path);
         let mut ledger = load(&path);
         let mut expired = 0;
         for entry in &mut ledger.requests {
@@ -177,12 +229,14 @@ impl RequestStore {
         let ledger = self.ledger.lock();
         let pending = ledger.requests.iter().filter(|r| r.state == RequestState::Pending);
         let resolved = ledger.requests.iter().rev().filter(|r| r.state != RequestState::Pending).take(50);
-        json!({"requests": pending.chain(resolved).collect::<Vec<_>>()})
+        json!({"requests": pending.chain(resolved).map(ApprovalRequest::view).collect::<Vec<_>>()})
     }
 
+    /// The pending entry, without its draft: a caller may outlive the wait.
     pub fn pending(&self, id: &str) -> Result<ApprovalRequest, CrewError> {
         self.ledger.lock().requests.iter().find(|r| r.request_id == id && r.state == RequestState::Pending)
-            .cloned().ok_or_else(|| CrewError::Invalid("unknown or non-pending requestId".into()))
+            .map(|r| ApprovalRequest { draft: None, ..r.clone() })
+            .ok_or_else(|| CrewError::Invalid("unknown or non-pending requestId".into()))
     }
 
     pub fn expire(&self, ids: &[String]) -> Result<(), CrewError> {
@@ -214,13 +268,13 @@ impl RequestStore {
         let id = request.request_id.clone();
         let live = request.clone();
         let result = self.change(|ledger| {
-            ledger.requests.push(request);
+            push(ledger, request);
             Ok(())
         });
         if result.is_err() {
             // A landed-but-unsynced write already holds the entry.
             self.apply_live(|ledger| {
-                if !ledger.requests.iter().any(|r| r.request_id == id) { ledger.requests.push(live); }
+                if !ledger.requests.iter().any(|r| r.request_id == id) { push(ledger, live); }
             });
         }
         result
@@ -298,7 +352,7 @@ impl RequestStore {
         change(&mut next)?;
         prune(&mut next);
         let bytes = serde_json::to_vec(&next).map_err(|_| CrewError::Io("encoding approvals failed".into()))?;
-        let durable = match atomic_file::replace_tracked(&self.path, &bytes) {
+        let durable = match atomic_file::replace_private_tracked(&self.path, &bytes) {
             Ok(()) => true,
             Err(error) if error.landed => {
                 log::warn!("[crew-approvals] replacement visible but sync failed");
@@ -318,11 +372,17 @@ impl RequestStore {
 
 /// Longest stored preview, in UTF-8 bytes.
 const MAX_PREVIEW_BYTES: usize = 2048;
+/// Most fields a preview lists of one object.
+const MAX_PREVIEW_FIELDS: usize = 12;
+
+fn more_fields(count: usize) -> Value {
+    json!({"…": format!("{count} more field{}", if count == 1 { "" } else { "s" })})
+}
 
 /// Shape-only preview: arbitrary string values may contain credentials, even
 /// under innocuous keys. Keep field structure and sizes, never their contents.
-/// Always valid JSON (empty without input): trailing fields that do not fit
-/// are replaced by one `{"…": "N more fields"}` entry.
+/// Always valid JSON (empty without input): fields left out of an object are
+/// counted by one trailing `{"…": "N more fields"}` entry.
 pub fn preview(raw: Option<&Value>) -> String {
     fn shown(key: &str) -> bool {
         let key = key.to_ascii_lowercase();
@@ -331,8 +391,13 @@ pub fn preview(raw: Option<&Value>) -> String {
     fn summarize(v: &Value, depth: usize) -> Value {
         if depth > 3 { return json!("[nested]"); }
         match v {
-            Value::Object(map) => Value::Array(map.iter().filter(|(k, _)| shown(k))
-                .take(12).map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect()),
+            Value::Object(map) => {
+                let mut fields: Vec<Value> = map.iter().filter(|(k, _)| shown(k)).take(MAX_PREVIEW_FIELDS)
+                    .map(|(k, v)| json!({"fieldBytes": k.len(), "value": summarize(v, depth + 1)})).collect();
+                let more = map.keys().filter(|key| shown(key)).count() - fields.len();
+                if more > 0 { fields.push(more_fields(more)); }
+                Value::Array(fields)
+            }
             Value::Array(values) => json!({"items": values.len()}),
             Value::String(s) => json!(format!("[text: {} bytes]", s.len())),
             _ => json!("[scalar]"),
@@ -349,7 +414,7 @@ pub fn preview(raw: Option<&Value>) -> String {
         fields.pop();
         let more = total.saturating_sub(fields.len());
         let mut cut = fields.clone();
-        cut.push(json!({"…": format!("{more} more field{}", if more == 1 { "" } else { "s" })}));
+        cut.push(more_fields(more));
         let text = Value::Array(cut).to_string();
         if text.len() <= MAX_PREVIEW_BYTES || fields.is_empty() { return text; }
     }

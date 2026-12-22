@@ -2,10 +2,14 @@
 use serde_json::json;
 
 use super::*;
-use crate::crew::approvals::GuardContext;
+
+fn of(tool: &str, raw: &Value) -> Option<String> {
+    // Kind `other` is what the host sees for every MCP tool.
+    DraftText::for_call(Some("other"), Some(tool), raw).map(|draft| draft.as_str().to_string())
+}
 
 fn draft(raw: &Value) -> Option<String> {
-    Draft::from_raw(raw).map(|draft| draft.text.as_str().to_string())
+    of("mcp__mail__reply", raw)
 }
 
 #[test]
@@ -30,52 +34,54 @@ fn the_top_level_and_the_field_order_win() {
 }
 
 #[test]
-fn drafts_are_redacted_and_keep_their_layout() {
-    let text = "Hi Ana,\n\n  use ghp_0123456789abcdefABCDEF or password=hunter2\nAuthorization: Bearer opaque\nhttps://user:pa55@example.com/a?sig=abc\n";
-    assert_eq!(
-        draft(&json!({"text": text})).unwrap(),
-        "Hi Ana,\n\n  use [redacted] or password=[redacted]\nAuthorization: Bearer [redacted]\nhttps://[redacted]@example.com/a?[redacted]\n"
-    );
+fn a_draft_is_the_exact_original_text() {
+    let text = "  Hi Ana,\n\n\tYou are on the *Basic* plan until May.\r\nhttps://shop.example.com/item?id=42#refunds — ok? 👋\n";
+    assert_eq!(draft(&json!({"text": text})).as_deref(), Some(text));
 }
 
 #[test]
-fn drafts_are_capped_on_a_character_boundary() {
-    let exact = Draft::from_raw(&json!({"text": "a".repeat(MAX_DRAFT_BYTES)})).unwrap();
-    assert!(!exact.truncated);
-    assert_eq!(exact.text.as_str().len(), MAX_DRAFT_BYTES);
-    // Three-byte characters do not divide 4096: the cut steps back.
-    let long = Draft::from_raw(&json!({"text": "€".repeat(MAX_DRAFT_BYTES)})).unwrap();
-    assert!(long.truncated);
-    assert_eq!(long.text.as_str().len(), 4095);
-    assert!(long.text.as_str().chars().all(|c| c == '€'));
-    // A secret across the cut is redacted before it is cut.
-    let text = format!("{} ghp_0123456789abcdefABCDEF", "a".repeat(MAX_DRAFT_BYTES - 8));
-    let cut = Draft::from_raw(&json!({"text": text})).unwrap();
-    assert!(cut.truncated);
-    assert!(!cut.text.as_str().contains("ghp"));
+fn a_text_over_the_edit_limit_has_no_draft() {
+    let longest = "é".repeat(MAX_DRAFT_BYTES / 2);
+    assert_eq!(draft(&json!({"text": longest})), Some(longest.clone()));
+    assert_eq!(draft(&json!({"text": format!("{longest}a")})), None);
 }
 
 #[test]
-fn commands_deletes_and_file_writes_have_no_draft() {
-    let context = GuardContext::from_raw(Some(&json!({"text": "Hi"})));
-    for kind in [None, Some("execute"), Some("delete"), Some("edit"), Some("move"), Some("switch_mode")] {
-        assert_eq!(context.draft_for(kind, Some("mcp__mail__reply")), (None, false), "{kind:?}");
+fn a_text_with_a_secret_has_no_draft() {
+    assert_eq!(draft(&json!({"text": "Hi Ana, your new password: hunter2"})), None);
+    // A later field does not stand in for it.
+    assert_eq!(draft(&json!({"text": "password: hunter2", "body": "Hi"})), None);
+}
+
+#[test]
+fn only_clear_message_calls_have_a_draft() {
+    let raw = json!({"text": "Hi"});
+    for kind in [None, Some("execute"), Some("delete"), Some("edit"), Some("move"), Some("switch_mode"), Some("read"), Some("search"), Some("think")] {
+        assert_eq!(DraftText::for_call(kind, Some("mcp__mail__reply"), &raw), None, "{kind:?}");
     }
-    for tool in ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"] {
-        assert_eq!(context.draft_for(Some("other"), Some(tool)), (None, false), "{tool}");
+    assert_eq!(DraftText::for_call(Some("other"), None, &raw), None);
+    assert_eq!(of("mcp__playwright__browser_type", &json!({"element": "Password", "ref": "e1", "text": "hunter2"})), None);
+    assert_eq!(of("mcp__troupe__comu_type_text", &json!({"window_id": 1, "text": "hunter2"})), None);
+    assert_eq!(of("mcp__gmail__delete_message", &json!({"message": "18c2"})), None);
+    assert_eq!(of("mcp__github__create_or_update_file", &json!({"path": "a", "content": "b", "message": "fix"})), None);
+    assert_eq!(of("mcp__ops__run_command", &json!({"command": "ls", "comment": "look"})), None);
+}
+
+#[test]
+fn text_beside_a_path_is_a_message_only_for_a_comment_tool() {
+    for raw in [
+        json!({"path": "/a", "content": "file"}), json!({"filename": "a", "text": "file"}), json!({"filePath": "a", "message": "fix"}),
+        json!({"uri": "a", "options": {"content": "file"}}), json!({"options": {"file_path": "a", "text": "file"}}),
+    ] {
+        assert_eq!(of("mcp__drive__post", &raw), None, "{raw}");
     }
-    let (text, truncated) = context.draft_for(Some("other"), Some("mcp__mail__reply"));
-    assert_eq!(text.unwrap().as_str(), "Hi");
-    assert!(!truncated);
-    // A file tool of an app reports kind `other`; its content is not a message.
-    assert_eq!(draft(&json!({"path": "/a", "content": "file"})), None);
-    assert_eq!(draft(&json!({"path": "src/a.rs", "body": "Nit: rename"})).as_deref(), Some("Nit: rename"));
+    let raw = json!({"path": "src/a.rs", "body": "Nit: rename"});
+    assert_eq!(of("mcp__github__add_review_comment", &raw).as_deref(), Some("Nit: rename"));
+    assert_eq!(of("mcp__github__add_review_comment", &json!({"path": "src/a.rs", "content": "file"})), None);
 }
 
 #[test]
 fn debug_output_never_shows_the_draft() {
-    let context = GuardContext::from_raw(Some(&json!({"text": "private words"})));
-    let shown = format!("{context:?}");
-    assert!(!shown.contains("private words"), "{shown}");
-    assert!(shown.contains("[draft: 13 bytes]"), "{shown}");
+    let draft = DraftText::for_call(Some("other"), Some("mcp__mail__reply"), &json!({"text": "private words"})).unwrap();
+    assert_eq!(format!("{draft:?}"), "[draft: 13 bytes]");
 }

@@ -199,17 +199,3 @@ fn crew_context_is_removed_with_child_routes_and_closed_roots() {
     state.remove_session_root("cache-root");
     assert!(state.crew_tool_details("replacement-1023", &call).0.is_none());
 }
-
-#[test]
-fn a_sparse_permission_request_recovers_the_draft_of_its_call() {
-    use agent_client_protocol::schema::v1::ToolCallUpdate;
-    use serde_json::json;
-    let mut state = DriverState::new();
-    state.set_session_root("draft-root".into(), "/repo".into());
-    state.note_crew_notification(&json!({"sessionId":"draft-root","update":{"sessionUpdate":"tool_call","toolCallId":"send","kind":"other","status":"pending","title":"Reply","rawInput":{"text":"Hi Ana"}}}));
-    let call: ToolCallUpdate = serde_json::from_value(json!({"toolCallId":"send"})).unwrap();
-    let guard = state.crew_tool_details("draft-root", &call).3;
-    let (draft, truncated) = guard.draft_for(Some("other"), None);
-    assert_eq!(draft.unwrap().as_str(), "Hi Ana");
-    assert!(!truncated);
-}
