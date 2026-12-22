@@ -478,6 +478,14 @@ impl State {
             crate::crew::routines::RoutinesUi::default()
         };
         routines.relink();
+        // Half-typed edits, switches and the last ledger stay while the link comes back.
+        let (mut approvals, mut approval) = if kept {
+            (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
+        } else {
+            Default::default()
+        };
+        approvals.relink();
+        approval.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
@@ -485,6 +493,8 @@ impl State {
             role,
             memory,
             routines,
+            approvals,
+            approval,
             ..Default::default()
         };
         self.session.sync.pre_auth_device = Some(Vec::new());
@@ -512,6 +522,7 @@ impl State {
                 scope: String::new(),
             });
         }
+        self.crew_requests_watch();
         self.call(
             WsRequestType::StoreRead,
             json!({ "key": self.device_key(shell_layout::KEY) }),
@@ -997,13 +1008,11 @@ impl State {
                 }
             }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
-            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state }
-                if scope == model::crew_routines::SCOPE =>
-            {
-                self.crew_routines_watched(&state);
-            }
-            Output::WatchState { watch: WsWatchName::Crew, state, .. }
-            | Output::WatchDelta { watch: WsWatchName::Crew, delta: state, .. } => self.crew_watched(state),
+            | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
+                model::crew_routines::SCOPE => self.crew_routines_watched(&state),
+                crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
+                _ => self.crew_watched(state),
+            },
             Output::WatchState {
                 watch: WsWatchName::Projects,
                 state,
@@ -1094,10 +1103,12 @@ impl State {
                 if watch == WsWatchName::Fs {
                     self.fs_ended(&scope);
                 }
-                if watch == WsWatchName::Crew && scope == model::crew_routines::SCOPE {
-                    self.crew_routines_refused(&error);
-                } else if watch == WsWatchName::Crew {
-                    self.crew_watch_failed(&error);
+                if watch == WsWatchName::Crew {
+                    match scope.as_str() {
+                        model::crew_routines::SCOPE => self.crew_routines_refused(&error),
+                        crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
+                        _ => self.crew_watch_failed(&error),
+                    }
                 }
             }
             Output::Authenticated(reply) => {

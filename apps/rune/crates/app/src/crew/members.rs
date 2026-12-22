@@ -50,11 +50,16 @@ pub struct Ui {
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
     pub mutation_pending: bool,
+    /// How wide the desktop main pane is this frame, for a page that splits only with room.
+    pub(crate) pane_width: std::cell::Cell<f32>,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
     /// Taps on the hire preview; each new one plays the loved reaction.
     pub face_taps: u32,
+    /// The approval request ledger and what this host supports (B9).
+    pub approvals: model::crew_requests::Approvals,
+    pub approval: super::approvals::CardUi,
 }
 
 pub struct Editor {
@@ -120,6 +125,7 @@ pub(crate) enum Call {
     MemoryRemove(String, u64),
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
+    Approval(super::approvals::ApprovalCall),
 }
 
 impl State {
@@ -136,6 +142,10 @@ impl State {
 
     pub(crate) fn crew_watched(&mut self, value: Value) {
         let before = self.crew.members.clone();
+        // B10: a device that may view but not approve.
+        if let Some(can) = value.get("canApprove").and_then(Value::as_bool) {
+            self.crew_ui.approvals.view_only = !can;
+        }
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
@@ -428,6 +438,10 @@ impl State {
             }
             Call::MemoryRemove(id, call) => {
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+                return;
+            }
+            Call::Approval(approval) => {
+                self.crew_approval_reply(approval.clone(), result);
                 return;
             }
             _ => {}

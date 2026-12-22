@@ -133,12 +133,11 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
                 let limit = if stopped.is_none() && s.at_usage_limit(id) { limit_dock(s, t, id, phone, true) } else { None };
                 let at_limit = limit.is_some();
                 let notice = stopped.or(limit).or_else(|| crate::chat_view::error_notice(s, t, id));
-                let permission = s
-                    .session.chat
-                    .acp
-                    .pending_permissions
-                    .values()
-                    .find(|p| &p.session_id == id)
+                let pending = s.session.chat.acp.pending_permissions.values().find(|p| &p.session_id == id);
+                // A Crew member's chat draws the request in its transcript (mockup 14) when the
+                // host's ledger has it and the card can answer it.
+                let permission = pending
+                    .filter(|p| member.is_none() || !s.crew_covers_permission(id, &p.request_id))
                     .map(|p| {
                         // `askingOrchestratedSubagent`: an orchestrated child's request names it.
                         let child = s.session.chat.acp.asking_subagent(id, &p.agent_id);
@@ -170,7 +169,12 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         spec.fold = view::Fold::Off;
         spec.foot = view::Foot::Member { name: member.name.clone() };
         if ordinary && spec.suggestion.is_none() {
-            spec.placeholder = format!("Message {}", member.name);
+            let asks = matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
+            spec.placeholder = if asks {
+                format!("Or tell {} what to change…", member.name)
+            } else {
+                format!("Message {}", member.name)
+            };
         }
     }
     // A field that takes no input offers nothing (`enabled: !disabled`).

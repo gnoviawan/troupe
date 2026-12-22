@@ -66,7 +66,17 @@ fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El
 }
 
 fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
+    let mut board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
+    // A chat whose request shows in "Waiting on you" is not listed twice.
+    let waiting: std::collections::BTreeSet<&str> = s
+        .crew_ui
+        .approvals
+        .pending()
+        .map(|r| r.session_id.as_str())
+        .collect();
+    board.needs_you.retain(|r| !waiting.contains(r.session_id.as_str()));
+    let waiting_group = super::approval_card::today_group(s, t, phone);
+    let things = board.needs_you.len() + s.crew_ui.approvals.pending_count();
     let pad = if phone { 16.0 } else { 72.0 };
     let title_size = 22.0;
     let body_size = if phone { 15.0 } else { 14.0 };
@@ -79,17 +89,21 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .pt(if phone { 16.0 } else { 36.0 })
         .gap(20.0);
     body = body.child(
-        text(if board.needs_you.is_empty() {
+        text(if things == 0 {
             "Your crew is settling in".to_owned()
         } else {
-            model::crew::needs_you_title(board.needs_you.len())
+            model::crew::needs_you_title(things)
         })
         .font(sans(title_size, 500.0, 28.0))
         .color(t.colors.foreground)
         .role("heading"),
     );
 
-    if s.crew.members.is_empty() && board.needs_you.is_empty() && board.working.is_empty() {
+    if s.crew.members.is_empty()
+        && board.needs_you.is_empty()
+        && board.working.is_empty()
+        && waiting_group.is_none()
+    {
         return col()
             .key("crew-today")
             .grow(1.0)
@@ -109,6 +123,10 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     body = body.child(team_prompt(s, t, phone));
     if let Some(reason) = &s.crew.unavailable {
         body = body.child(super::member_view::unavailable(t, reason, phone));
+    }
+    let has_waiting = waiting_group.is_some();
+    if let Some(group) = waiting_group {
+        body = body.child(group);
     }
     if !board.needs_you.is_empty() {
         body = body.child(section(
@@ -130,7 +148,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             body_size,
         ));
     }
-    if board.needs_you.is_empty() && board.working.is_empty() {
+    if board.needs_you.is_empty() && board.working.is_empty() && !has_waiting {
         body = body.child(
             text("Nothing needs you right now.")
                 .font(sans(body_size, 400.0, 20.0))

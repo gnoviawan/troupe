@@ -26,6 +26,7 @@ pub mod connect;
 pub mod consent_arm;
 pub mod crew;
 pub mod crew_face;
+pub mod crew_requests;
 pub mod crew_routine_when;
 pub mod crew_routines;
 pub mod device_changes;
