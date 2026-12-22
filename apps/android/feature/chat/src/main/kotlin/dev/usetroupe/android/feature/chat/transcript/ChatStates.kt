@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -94,7 +95,7 @@ internal fun ChatEmptyState(hero: EmptyHero, modifier: Modifier = Modifier) {
 
 /**
  * The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`).
- * Restoring fades in after 150ms over 200ms so a fast load never flashes it. Failed and Gone are
+ * Restoring is the history skeleton (v2 `I5`). Failed and Gone are
  * the mockup's `c-chat-error`; the header keeps the chat's title, and the shell reads [ChatPhase]
  * for its "Couldn't open" status word.
  */
@@ -109,43 +110,7 @@ internal fun ChatPhaseScreen(
     val colors = TroupeTheme.colors
     when (phase) {
         ChatPhase.Ready -> Unit
-        ChatPhase.Restoring -> {
-            val reduced = TroupeTheme.reducedMotion
-            val alpha = remember { Animatable(if (reduced) 1f else 0f) }
-            LaunchedEffect(Unit) {
-                if (!reduced) {
-                    kotlinx.coroutines.delay(150)
-                    alpha.animateTo(1f, tween(200))
-                }
-            }
-            val pulse = if (reduced) {
-                1f
-            } else {
-                rememberInfiniteTransition(label = "pulse").animateFloat(
-                    initialValue = 1f,
-                    targetValue = 0.5f,
-                    animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse),
-                    label = "pulse-alpha",
-                ).value
-            }
-            Column(
-                modifier
-                    .fillMaxSize()
-                    .background(colors.background)
-                    .graphicsLayer { this.alpha = alpha.value }
-                    .semantics { contentDescription = "Restoring chat" },
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.size(64.dp).graphicsLayer { this.alpha = pulse }, contentAlignment = Alignment.Center) {
-                    TroupeMark(52.dp, colors.foreground)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Restoring chat", style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium), color = colors.foreground.copy(alpha = 0.9f))
-                    Text("Loading your conversation…", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
-                }
-            }
-        }
+        ChatPhase.Restoring -> HistorySkeleton(modifier)
         is ChatPhase.RestoreFailed, ChatPhase.SessionGone -> {
             val copy = chatErrorCopy(phase, hostName, hasDraft = newChatDraft != null) ?: return
             ChatErrorScreen(
@@ -156,6 +121,71 @@ internal fun ChatPhaseScreen(
                 onSecondary = { onEvent(TranscriptEvent.NewChat(newChatDraft)) },
                 onCopyDetails = { onEvent(TranscriptEvent.Copy(it)) },
                 modifier = modifier,
+            )
+        }
+    }
+}
+
+/** One skeleton bar: [widthFraction] of the row, a user bubble when [bubble] (v2 `.skel`). */
+private data class SkeletonBar(val widthFraction: Float, val bubble: Boolean = false, val gapAbove: Dp = 12.dp)
+
+/** v2 `I5`: a prompt, a three-line reply, a second prompt and a two-line reply. */
+private val SkeletonBars = listOf(
+    SkeletonBar(0.60f, bubble = true, gapAbove = 0.dp),
+    SkeletonBar(0.92f),
+    SkeletonBar(0.80f),
+    SkeletonBar(0.40f),
+    SkeletonBar(0.70f, bubble = true, gapAbove = 20.dp),
+    SkeletonBar(0.88f),
+    SkeletonBar(0.64f),
+)
+
+/**
+ * The history skeleton (v2 `I5`): bars in the shapes of messages at `foreground` 7%, bottom
+ * aligned like a transcript, so the header and the composer stay usable while the chat loads.
+ * It fades in after 150ms over 200ms so a fast load never flashes it, and breathes unless motion
+ * is reduced.
+ */
+@Composable
+internal fun HistorySkeleton(modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val reduced = TroupeTheme.reducedMotion
+    val alpha = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduced) {
+            kotlinx.coroutines.delay(150)
+            alpha.animateTo(1f, tween(200))
+        }
+    }
+    val pulse = if (reduced) {
+        1f
+    } else {
+        rememberInfiniteTransition(label = "skeleton").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.6f,
+            animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "skeleton-alpha",
+        ).value
+    }
+    val fill = colors.foreground.copy(alpha = 0.07f)
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .testTag("history-skeleton")
+            .graphicsLayer { this.alpha = alpha.value * pulse }
+            .semantics { contentDescription = "Loading history" }
+            .padding(start = 20.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        SkeletonBars.forEach { bar ->
+            Box(
+                Modifier
+                    .padding(top = bar.gapAbove)
+                    .fillMaxWidth(bar.widthFraction)
+                    .align(if (bar.bubble) Alignment.End else Alignment.Start)
+                    .height(if (bar.bubble) 40.dp else 14.dp)
+                    .background(fill, RoundedCornerShape(if (bar.bubble) 18.dp else 8.dp)),
             )
         }
     }

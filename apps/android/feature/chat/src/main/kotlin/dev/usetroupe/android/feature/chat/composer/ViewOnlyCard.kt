@@ -132,7 +132,7 @@ internal fun ViewOnlyComposer(card: ViewOnlyCard, onEvent: (ComposerEvent) -> Un
         copy.action?.let { label ->
             DecisionButton(
                 label = label,
-                primary = copy.actionPrimary,
+                style = if (copy.actionPrimary) ComposerButtonStyle.Primary else ComposerButtonStyle.Secondary,
                 enabled = copy.actionEnabled,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { onEvent(ComposerEvent.AskToMakeChanges) },

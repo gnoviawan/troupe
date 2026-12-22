@@ -14,17 +14,19 @@ class DecisionsComposerTest {
     private val other = PermissionChoice("x", "Explain", PermissionKind.Other)
 
     @Test
-    fun allowOnceIsTheOneBluePrimaryAndRejectSitsBesideIt() {
+    fun allowOnceIsPrimaryAlwaysIsSecondaryAndRejectIsTheGhost() {
         val layout = decisionLayout(listOf(reject, always, once, other))
         assertEquals(once, layout.primary)
+        assertEquals(always, layout.always)
         assertEquals(RejectAction("r", "Reject"), layout.reject)
-        assertEquals(listOf(always, other), layout.quiet)
+        assertEquals(listOf(other), layout.quiet)
     }
 
     @Test
     fun withoutAllowOnceTheFirstAllowLeadsAndAnExtraRejectGoesQuiet() {
         val layout = decisionLayout(listOf(rejectAlways, reject, always))
         assertEquals(always, layout.primary)
+        assertNull(layout.always)
         assertEquals("r", layout.reject.optionId)
         assertEquals(listOf(rejectAlways), layout.quiet)
     }
@@ -32,7 +34,7 @@ class DecisionsComposerTest {
     @Test
     fun noRejectOptionMeansRejectCancelsTheRequest() {
         val layout = decisionLayout(listOf(once))
-        assertEquals(RejectAction(null, "Reject"), layout.reject)
+        assertEquals(RejectAction(null, "Deny"), layout.reject)
         assertTrue(layout.quiet.isEmpty())
         val none = decisionLayout(emptyList())
         assertNull(none.primary)
@@ -50,9 +52,9 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun theCardNamesWhoIsPaused() {
-        assertEquals("Claude Code is paused until you choose.", pausedLine(ComposerFakes.approval.permission!!))
-        assertEquals("Codex sub-agent is paused until you choose.", pausedLine(ComposerFakes.composerPermissionSubagent.permission!!))
+    fun onlyASubagentRequestSaysWhoAsks() {
+        assertNull(askingLine(ComposerFakes.approval.permission!!))
+        assertEquals("Codex sub-agent asks", askingLine(ComposerFakes.composerPermissionSubagent.permission!!))
     }
 
     @Test
