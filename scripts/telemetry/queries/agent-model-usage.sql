@@ -8,7 +8,7 @@ SELECT
   sum(input) AS input_tokens,
   sum(output) AS output_tokens,
   sum(cache) AS cache_tokens,
-  if(turns > 0, round(100 * sumIf(turns_in_row, reported) / turns, 1), NULL) AS turns_with_tokens_pct
+  if(turns > 0, round(100 * sum(if(reported, turns_in_row, 0)) / turns, 1), NULL) AS turns_with_tokens_pct
 FROM (
   SELECT
     distinct_id AS install,

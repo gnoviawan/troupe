@@ -258,11 +258,7 @@ async function apply(project: PostHogProject, plan: readonly Change[]): Promise<
       const saved = await (id === undefined
         ? project.request<Tagged>('POST', PATHS[kind], body)
         : project.request<Tagged>('PATCH', `${PATHS[kind]}${id}/`, body))
-      if (
-        id === undefined &&
-        kind !== 'alert' &&
-        !saved.tags?.some((t) => t === tagOf(kind, key))
-      ) {
+      if (id === undefined && kind !== 'alert' && !saved.tags?.includes(tagOf(kind, key))) {
         throw new Error(
           `PostHog did not keep the tag on ${kind} ${key} (#${saved.id}). A rerun would create it twice, so delete it by hand first.`
         )
