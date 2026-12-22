@@ -88,6 +88,7 @@ pub mod project_icon_api;
 pub mod project_secrets_api;
 pub mod project_registry;
 pub mod release_notes_api;
+pub mod telemetry_api;
 #[cfg(test)]
 mod release_notes_api_tests;
 pub mod projects_api;

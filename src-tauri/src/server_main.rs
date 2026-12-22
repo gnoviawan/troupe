@@ -768,6 +768,17 @@ fn main() -> ExitCode {
         if !launch.desktop {
             spawn_periodic_update_loop(&data_paths.state_dir);
         }
+        let telemetry = termul_manager_lib::telemetry::start(
+            &data_paths.state_dir,
+            if launch.desktop {
+                termul_manager_lib::telemetry::catalog::Surface::Desktop
+            } else {
+                termul_manager_lib::telemetry::catalog::Surface::Server
+            },
+            server_config_file::telemetry_config(&data_paths.state_dir)
+                .is_some_and(|config| !config.enabled),
+        );
+        tokio::spawn(telemetry.run());
         match serve(
             acp,
             pty,

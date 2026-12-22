@@ -46,6 +46,7 @@ export interface ServerSetupAnswers {
   allowRemoteWrites: boolean
   updateChannel: ServerUpdateChannel | null
   updateIntervalSecs: number
+  telemetry?: { enabled: boolean }
 }
 
 /** `GET /health` gains `setupRequired` (server HealthBody). */
