@@ -34,6 +34,7 @@ value class WsRequestType(val value: String) {
         val StopSubagent = WsRequestType("stop_subagent")
         val RespondPermission = WsRequestType("respond_permission")
         val AnswerQuestion = WsRequestType("answer_question")
+        val RespondElicitation = WsRequestType("respond_elicitation")
         val StoreRead = WsRequestType("store_read")
         val ListAcpCatalog = WsRequestType("list_acp_catalog")
         val GetAcpAgentOverlay = WsRequestType("get_acp_agent_overlay")
@@ -95,6 +96,7 @@ value class WsEventType(val value: String) {
         val PermissionResolved = WsEventType("permission_resolved")
         val QuestionRequest = WsEventType("question_request")
         val QuestionCancelled = WsEventType("question_cancelled")
+        val ElicitationRequest = WsEventType("elicitation_request")
         val ModelsUpdate = WsEventType("models_update")
         val ModeUpdate = WsEventType("mode_update")
         val ConfigOptionsUpdate = WsEventType("config_options_update")
@@ -428,5 +430,38 @@ value class BackgroundCommandState(val value: String) {
     companion object {
         val Running = BackgroundCommandState("running")
         val Ended = BackgroundCommandState("ended")
+    }
+}
+
+/** How an `elicitation_request` asks (`src-tauri/src/acp/events.rs` `ElicitationRequestEvent.mode`). */
+@JvmInline
+@Serializable
+value class ElicitationMode(val value: String) {
+    override fun toString(): String = value
+
+    companion object {
+        /** Fill in [SessionEvent.ElicitationRequested.fields]. */
+        val Form = ElicitationMode("form")
+
+        /** Open [SessionEvent.ElicitationRequested.url], which the host checked is safe to open remotely. */
+        val Url = ElicitationMode("url")
+    }
+}
+
+/** The input one elicitation form field takes (`src-tauri/src/acp/events.rs` `ElicitationField.kind`). */
+@JvmInline
+@Serializable
+value class ElicitationFieldKind(val value: String) {
+    override fun toString(): String = value
+
+    companion object {
+        val Text = ElicitationFieldKind("string")
+        val Number = ElicitationFieldKind("number")
+        val Integer = ElicitationFieldKind("integer")
+        val Bool = ElicitationFieldKind("boolean")
+        val Choice = ElicitationFieldKind("enum")
+
+        /** A multi-select whose answer goes back as a string array. */
+        val MultiChoice = ElicitationFieldKind("multi-enum")
     }
 }

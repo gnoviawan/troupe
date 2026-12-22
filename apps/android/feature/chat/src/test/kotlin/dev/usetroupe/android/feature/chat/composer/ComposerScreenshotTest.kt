@@ -74,7 +74,6 @@ class ComposerScreenshotTest {
 
     @Test fun questionMulti() = composer("composer_question_multistep", ComposerFakes.composerQuestionMulti)
 
-    @Test fun questionMinimized() = composer("composer_question_minimized", ComposerFakes.composerQuestionMinimized)
 
     @Test fun addSheet() = composer("composer_add_sheet", ComposerFakes.composerAddSheet)
 

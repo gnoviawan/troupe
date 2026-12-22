@@ -72,11 +72,17 @@ fun PermissionChoice.needsConfirm(): Boolean = kind == PermissionKind.AllowAlway
 fun askingLine(request: PermissionRequest): String? = request.subagent?.let { "${it.name} sub-agent asks" }
 
 private const val REJECT = "Deny"
+private const val BROWSER_ALLOW = "Allow"
+private const val BROWSER_DENY = "Not now"
+private const val BROWSER_WHY = "The agent can see and click in this browser while the chat runs. You can close it any time."
 
 /** Taps within 400ms of a request appearing are ignored on a phone (`PermissionPrompt.tsx:33`, `:82-97`). */
 const val PERMISSION_ACTIVATION_GUARD_MS = 400L
 
-fun permissionTapAllowed(shownAtMs: Long, nowMs: Long): Boolean = nowMs - shownAtMs >= PERMISSION_ACTIVATION_GUARD_MS
+/** The host refuses a browser-ticket answer sooner than 750ms after the card shows (`acp/host_ticket.rs:35`). */
+const val BROWSER_TICKET_GUARD_MS = 750L
+
+fun permissionTapAllowed(shownAtMs: Long, nowMs: Long, guardMs: Long = PERMISSION_ACTIVATION_GUARD_MS): Boolean = nowMs - shownAtMs >= guardMs
 
 internal val DecisionCardShape = RoundedCornerShape(18.dp)
 
@@ -93,7 +99,8 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
     val layout = remember(request.options) { decisionLayout(request.options) }
     val shownAt = remember(request.requestId) { SystemClock.uptimeMillis() }
     fun guarded(event: ComposerEvent) {
-        if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis())) onEvent(event)
+        val guardMs = if (request.tool == DecisionTool.Browser) BROWSER_TICKET_GUARD_MS else PERMISSION_ACTIVATION_GUARD_MS
+        if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis(), guardMs)) onEvent(event)
     }
     fun answer(option: PermissionChoice) = guarded(
         if (option.needsConfirm()) {
@@ -120,17 +127,26 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
         askingLine(request)?.let {
             Text(it, style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp), color = colors.mutedForeground, modifier = Modifier.padding(top = 4.dp))
         }
-        Text(
-            request.toolTitle,
-            style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
-            color = colors.secondaryForeground,
-            modifier = Modifier
-                .padding(top = 10.dp, bottom = 12.dp)
-                .fillMaxWidth()
-                .testTag("decision-command")
-                .background(colors.muted, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        )
+        if (request.tool == DecisionTool.Browser) {
+            Text(
+                BROWSER_WHY,
+                style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                color = colors.mutedForeground,
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+            )
+        } else {
+            Text(
+                request.toolTitle,
+                style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                color = colors.secondaryForeground,
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 12.dp)
+                    .fillMaxWidth()
+                    .testTag("decision-command")
+                    .background(colors.muted, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
         if (request.options.isEmpty()) {
             Text(
                 "The agent gave no choices. Deny keeps this action blocked.",
@@ -139,20 +155,33 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
                 modifier = Modifier.padding(bottom = 10.dp),
             )
         }
-        Row(
-            Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" },
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            layout.primary?.let { option ->
-                DecisionButton(option.name, ComposerButtonStyle.Primary, Modifier.weight(1.3f)) { answer(option) }
+        if (request.tool == DecisionTool.Browser) {
+            // v2 `D4`: consent asks first, so Allow is the primary and Not now the secondary.
+            Row(Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                layout.primary?.let { option ->
+                    DecisionButton(BROWSER_ALLOW, ComposerButtonStyle.Primary, Modifier.weight(1f)) { answer(option) }
+                }
+                DecisionButton(BROWSER_DENY, ComposerButtonStyle.Secondary, Modifier.weight(1f)) {
+                    guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId))
+                }
             }
-            layout.always?.let { option ->
-                DecisionButton(option.name, ComposerButtonStyle.Secondary, Modifier.weight(1f)) { answer(option) }
-            }
-            // `1.3fr 1fr auto`: Deny takes its label's width, or the row when it stands alone.
-            val rejectWidth = if (layout.primary == null && layout.always == null) Modifier.weight(1f) else Modifier
-            DecisionButton(layout.reject.label, ComposerButtonStyle.Ghost, rejectWidth.widthIn(min = 72.dp)) {
-                guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId))
+            layout.always?.let { option -> QuietOption(option.name) { answer(option) } }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                layout.primary?.let { option ->
+                    DecisionButton(option.name, ComposerButtonStyle.Primary, Modifier.weight(1.3f)) { answer(option) }
+                }
+                layout.always?.let { option ->
+                    DecisionButton(option.name, ComposerButtonStyle.Secondary, Modifier.weight(1f)) { answer(option) }
+                }
+                // `1.3fr 1fr auto`: Deny takes its label's width, or the row when it stands alone.
+                val rejectWidth = if (layout.primary == null && layout.always == null) Modifier.weight(1f) else Modifier
+                DecisionButton(layout.reject.label, ComposerButtonStyle.Ghost, rejectWidth.widthIn(min = 72.dp)) {
+                    guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId))
+                }
             }
         }
         layout.quiet.forEach { option -> QuietOption(option.name) { answer(option) } }

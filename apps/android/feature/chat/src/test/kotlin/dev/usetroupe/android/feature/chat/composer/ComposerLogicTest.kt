@@ -79,11 +79,11 @@ class ComposerLogicTest {
         assertEquals("2 selected", questionStatus(q))
         val last = q.reduce(QuestionEvent.Next)
         assertEquals(2, last.index)
-        assertEquals("Send answers", questionPrimaryLabel(last))
+        assertEquals("Answer", questionPrimaryLabel(last))
         val skipped = last.reduce(QuestionEvent.Skip)
         assertEquals(2, skipped.index)
         assertEquals("1 skipped", questionStatus(skipped))
-        assertEquals("Send answer", questionPrimaryLabel(ComposerFakes.questionSingle))
+        assertEquals("Answer", questionPrimaryLabel(ComposerFakes.questionSingle))
         // Next does nothing until the step is answered.
         val unanswered = q.copy(index = 2)
         assertEquals(2, unanswered.reduce(QuestionEvent.Next).index)

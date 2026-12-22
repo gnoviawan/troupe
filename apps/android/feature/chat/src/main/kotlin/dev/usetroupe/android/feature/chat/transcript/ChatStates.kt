@@ -63,6 +63,7 @@ import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
 
 /** The hero question (`chat-start.tsx:100`, `ChatEmptyState.tsx:34`). */
 internal fun heroQuestion(hero: EmptyHero): String = when {
@@ -190,6 +191,60 @@ internal fun HistorySkeleton(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** v2 `I6`: what the offline chat says; [hostName] blank reads "Your computer". */
+internal fun offlineTitle(hostName: String): String = "${hostName.ifBlank { "Your computer" }} is offline"
+
+const val OFFLINE_BODY = "The chat and its history live on that computer. Turn it on or check Troupe Connect."
+
+/** The composer's placeholder under [ChatOfflineState]. */
+const val OFFLINE_PLACEHOLDER = "Can't send while offline"
+
+/**
+ * The chat's computer is offline (v2 `I6`): centred, a 44dp `card` tile with the monitor glyph,
+ * "<computer> is offline", where the chat lives, and Try again. The header and the composer stay
+ * in place around it.
+ */
+@Composable
+fun ChatOfflineState(hostName: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    Column(
+        modifier.fillMaxSize().testTag("chat-offline").padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .troupeShadow(TroupeTheme.shadows.control, OfflineTileShape, fill = colors.card),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(TroupeIcons.Monitor, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(20.dp))
+        }
+        Text(
+            offlineTitle(hostName),
+            style = TroupeTheme.typography.body.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.foreground,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            OFFLINE_BODY,
+            style = TroupeTheme.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            color = colors.mutedForeground,
+            textAlign = TextAlign.Center,
+        )
+        TroupeButton(
+            text = "Try again",
+            onClick = onRetry,
+            variant = TroupeButtonVariant.Secondary,
+            size = TroupeButtonSize.Touch,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+private val OfflineTileShape = RoundedCornerShape(12.dp)
 
 /** What the error screen says for one phase. [details] is the raw error behind "Show details". */
 internal data class ChatErrorCopy(

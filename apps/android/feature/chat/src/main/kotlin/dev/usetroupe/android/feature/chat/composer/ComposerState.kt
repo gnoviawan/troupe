@@ -223,6 +223,9 @@ enum class DecisionTool(val question: String) {
     Move("Move this file?"),
     Fetch("Open this page?"),
     Other("Allow this action?"),
+
+    /** The host's browser ticket (`acp/host_ticket.rs`): v2 `D4` browser consent. */
+    Browser("Open a browser on this computer?"),
 }
 
 @Immutable
@@ -237,17 +240,22 @@ enum class PermissionKind { AllowOnce, AllowAlways, RejectOnce, RejectAlways, Ot
 /** The band at the top of the card: one notice at a time (`ComposerDock`). */
 @Immutable
 sealed interface ComposerNotice {
-    /** `ChatErrorNotice`: the last turn failed. */
+    /** `ChatErrorNotice`: the last turn failed (v2 `I1`), or hit a usage limit (v2 `I3`). */
     @Immutable
     data class TurnError(
         val message: String,
-        val title: String = "The last turn did not finish.",
+        val title: String = "The agent stopped with an error",
         val code: String? = null,
         val data: String? = null,
         val retryLabel: String = "Retry",
         val detailsOpen: Boolean = false,
+        /** `agent_error.providerCode` (`acp/events.rs` `AgentErrorEvent`). */
+        val providerCode: String? = null,
     ) : ComposerNotice {
         val hasDetails: Boolean get() = code != null || data != null
+
+        /** The provider's quota or session limit stopped the turn (`provider_quota_exceeded`, `provider_session_limit`). */
+        val limitReached: Boolean get() = providerCode == "provider_quota_exceeded" || providerCode == "provider_session_limit"
     }
 
     /** `ChatStoppedNotice`: the chat is closed. */
@@ -265,7 +273,6 @@ data class AgentQuestion(
     val requestId: String,
     val steps: List<QuestionStep>,
     val index: Int = 0,
-    val minimized: Boolean = false,
     val submitting: Boolean = false,
 )
 
@@ -347,10 +354,14 @@ data class ComposerUiState(
     val viewOnly: ViewOnlyCard? = null,
     /** What the `+` sheet and the `@` and `/` menus offer. */
     val assist: ComposerAssist = ComposerAssist(),
+    /** The link is reconnecting: the connection banner shows and sends wait for it (v2 `I2`). */
+    val reconnecting: Boolean = false,
 ) {
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
+        reconnecting -> RECONNECTING_PLACEHOLDER
         permission != null -> DECIDING_PLACEHOLDER
+        question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName…"
     }
@@ -362,7 +373,9 @@ data class ComposerUiState(
     companion object {
         const val PLACEHOLDER = "Ask anything…"
         const val QUEUE_PLACEHOLDER = "Add to the queue…"
-        const val DECIDING_PLACEHOLDER = "Or tell it what to do instead…"
+        const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
+        const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
+        const val RECONNECTING_PLACEHOLDER = "Messages send when back online"
     }
 }
 

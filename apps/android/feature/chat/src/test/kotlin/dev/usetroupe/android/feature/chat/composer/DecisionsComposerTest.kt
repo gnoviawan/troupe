@@ -61,7 +61,7 @@ class DecisionsComposerTest {
     fun placeholderSaysWhatASendWillDo() {
         assertEquals("Message Claude Code…", ComposerFakes.working.copy(busy = false).placeholder)
         assertEquals("Add to the queue…", ComposerFakes.working.placeholder)
-        assertEquals("Or tell it what to do instead…", ComposerFakes.approval.placeholder)
+        assertEquals("Or tell it what to do instead", ComposerFakes.approval.placeholder)
     }
 
     @Test
@@ -92,11 +92,10 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun questionHeaderAndHiddenBar() {
+    fun theStepperShowsOnlyForSeveralQuestions() {
         val q = ComposerFakes.question.question!!
-        assertEquals("Question 1 of 2", questionHeader(q))
-        assertEquals("Question", questionHeader(ComposerFakes.questionSingle))
-        assertEquals("1 question waiting", questionWaiting(q))
+        assertEquals("1 of 2", questionStepLabel(q))
+        assertNull(questionStepLabel(ComposerFakes.questionSingle))
     }
 
     @Test

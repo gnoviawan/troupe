@@ -33,7 +33,6 @@ sealed interface QuestionEvent {
     data class Pick(val value: String) : QuestionEvent
     data class OtherTextChanged(val text: String) : QuestionEvent
     data class Page(val index: Int) : QuestionEvent
-    data class Minimize(val minimized: Boolean) : QuestionEvent
     data object Skip : QuestionEvent
     data object Next : QuestionEvent
     data object Submit : QuestionEvent
@@ -135,7 +134,6 @@ fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {
         is QuestionEvent.Pick -> withStep(step.pick(event.value))
         is QuestionEvent.OtherTextChanged -> withStep(step.typeOther(event.text))
         is QuestionEvent.Page -> copy(index = event.index.coerceIn(0, steps.lastIndex))
-        is QuestionEvent.Minimize -> copy(minimized = event.minimized)
         QuestionEvent.Skip -> {
             val skipped = withStep(step.copy(selected = emptySet(), otherText = "", skipped = true))
             if (index < steps.lastIndex) skipped.copy(index = index + 1) else skipped

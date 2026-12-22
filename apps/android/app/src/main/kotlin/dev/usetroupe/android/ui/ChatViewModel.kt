@@ -32,6 +32,7 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
+import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.chat.composer.reduce
@@ -557,7 +558,18 @@ class ChatViewModel(
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         when (event) {
-            ComposerEvent.Send -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
+            ComposerEvent.Send -> {
+                // A waiting question that takes free text: the draft is the answer in your own words (v2 `D2`).
+                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.text)
+                when {
+                    ownWords == null -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
+                    ownWords.submit -> {
+                        local.update { it.copy(draft = ComposerDraft()) }
+                        onQuestion(ws, id, ownWords.question, QuestionEvent.Submit)
+                    }
+                    else -> local.update { it.copy(draft = ComposerDraft(), question = ownWords.question) }
+                }
+            }
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
             // Steer: with a turn running, put this prompt at the head of the queue and stop the turn;
             // the queue sends its head when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).

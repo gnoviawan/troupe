@@ -50,7 +50,9 @@ import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
 import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.work.BackTopBar
@@ -70,6 +72,9 @@ import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.ComputersScreen
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
+import dev.usetroupe.android.feature.hosts.OfflineHostEvent
+import dev.usetroupe.android.feature.hosts.OfflineHostUiState
+import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
 import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
@@ -461,7 +466,8 @@ fun TroupeApp(
             },
         )
         if (gate == Gate.Shell) {
-            ShellCover(vms, covering = top?.inWorkspace == true)
+            // An open chat shows its own offline state (v2 `I6`) under its header, so the cover skips it.
+            ShellCover(vms, covering = top?.inWorkspace == true, chatOnTop = top is Route.Chat)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
             ShellOverlays(state = shell, onEvent = onShell)
         }
@@ -473,14 +479,14 @@ fun TroupeApp(
  * the shell's screens, but not the sheets and toasts above them.
  */
 @Composable
-private fun ShellCover(vms: AppViewModels, covering: Boolean) {
+private fun ShellCover(vms: AppViewModels, covering: Boolean, chatOnTop: Boolean) {
     val cover by vms.hosts.cover.collectAsStateWithLifecycle()
     if (!covering) return
     when (val c = cover) {
         HostCover.None -> Unit
         is HostCover.Pending -> DevicePendingScreen(c.state, vms.hosts::onPending)
         is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, vms.hosts::onPolicyOff)
-        is HostCover.Offline -> OfflineHostScreen(c.state, vms.hosts::onOffline)
+        is HostCover.Offline -> if (!chatOnTop || c.chatOffline() == null) OfflineHostScreen(c.state, vms.hosts::onOffline)
     }
     // Switch computer on a cover: the picker over it, since the cover hides the shell's sheet.
     val coverPicker by vms.hosts.coverPicker.collectAsStateWithLifecycle()
@@ -582,15 +588,35 @@ internal fun initials(login: String?): String? =
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val status by vms.chat.status.collectAsStateWithLifecycle()
+    val cover by vms.hosts.cover.collectAsStateWithLifecycle()
     // The transcript's actions sheet draws over the top bar too.
     TranscriptOverlayBox {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
             ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status)
             LinkStrip(vms)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                ChatPane(vms.chat)
+                val offline = cover.chatOffline()
+                if (offline != null) {
+                    OfflineChatPane(vms.chat, offline.hostName) { vms.hosts.onOffline(OfflineHostEvent.Retry) }
+                } else {
+                    ChatPane(vms.chat)
+                }
             }
         }
+    }
+}
+
+/** An unreachable computer the open chat explains itself (v2 `I6`); pairing and refusals keep the cover. */
+private fun HostCover.chatOffline(): OfflineHostUiState? =
+    (this as? HostCover.Offline)?.state?.takeIf { it.why is OfflineWhy.Offline || it.why is OfflineWhy.CantReach }
+
+/** The chat's computer is offline (v2 `I6`): the empty state with Try again over a composer that cannot send. */
+@Composable
+private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -> Unit) {
+    val composer by chat.composer.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        ChatOfflineState(hostName, onRetry, Modifier.weight(1f))
+        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {})
     }
 }
 
@@ -640,7 +666,7 @@ private fun ChatPane(chat: ChatViewModel) {
                     composer = {
                         Column(Modifier.fillMaxWidth()) {
                             strip()
-                            ChatComposer(composer, chat::onComposer)
+                            ChatComposer(composer.copy(reconnecting = banner.transport != null), chat::onComposer)
                         }
                     },
                 )

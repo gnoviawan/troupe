@@ -156,7 +156,6 @@ object ComposerFakes {
 
     val composerQuestion = composerBusy.copy(question = questionSingle)
     val composerQuestionMulti = composerBusy.copy(question = questionMultiStep)
-    val composerQuestionMinimized = composerBusy.copy(question = questionSingle.copy(minimized = true))
 
     val composerAddSheet = composerEmpty.copy(sheet = ComposerSheet.Add)
 
@@ -246,7 +245,6 @@ object ComposerFakes {
         ),
     )
 
-    val questionHidden = question.copy(question = question.question?.copy(minimized = true))
 
     /** `c-queue`: two queued, a draft typed, Stop beside Queue. */
     val queued = mockupChat.copy(

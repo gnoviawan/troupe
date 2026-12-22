@@ -180,7 +180,7 @@ object ChatMapping {
         requestId = card.requestId,
         toolTitle = card.title.ifBlank { card.toolCallId ?: "this action" },
         options = card.options.map { PermissionChoice(it.optionId, it.name, permissionKind(it.kind)) },
-        tool = decisionTool(card.kind),
+        tool = if (card.isHostTicket) DecisionTool.Browser else decisionTool(card.kind),
         agentName = agentName,
     )
 
@@ -235,7 +235,12 @@ object ChatMapping {
     fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {
         val turnError = model?.lastError?.takeIf { model.runState == RunState.Failed }
         if (turnError != null) {
-            return ComposerNotice.TurnError(message = turnError.message, code = turnError.code?.toString(), data = turnError.providerCode)
+            return ComposerNotice.TurnError(
+                message = turnError.message,
+                code = turnError.code?.toString(),
+                data = turnError.providerCode,
+                providerCode = turnError.providerCode,
+            )
         }
         val sendError = prompt.lastError ?: return null
         return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)

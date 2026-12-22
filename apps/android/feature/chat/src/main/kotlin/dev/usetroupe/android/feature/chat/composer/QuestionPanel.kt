@@ -61,6 +61,22 @@ fun questionPrimaryLabel(question: AgentQuestion): String =
 fun questionStepLabel(question: AgentQuestion): String? =
     if (question.steps.size > 1) "${question.index + 1} of ${question.steps.size}" else null
 
+/**
+ * The composer's Send while a question waits: [text] becomes the current step's own-words answer.
+ * Null when the step takes no free text (the Send then goes out as a message). [submit] is true on
+ * the last step, so the answers go to the host; otherwise the card moves to the next step.
+ */
+fun AgentQuestion.answerInOwnWords(text: String): OwnWordsAnswer? {
+    val step = steps.getOrNull(index) ?: return null
+    if (!step.allowFreeText || text.isBlank() || submitting) return null
+    val typed = reduce(QuestionEvent.OtherTextChanged(text.trim()))
+    val last = index >= steps.lastIndex
+    return OwnWordsAnswer(if (last) typed else typed.reduce(QuestionEvent.Next), submit = last)
+}
+
+/** What [answerInOwnWords] leaves: the question with the typed answer, and whether to submit it. */
+data class OwnWordsAnswer(val question: AgentQuestion, val submit: Boolean)
+
 /** The footer's status line: `{n} selected` on a multi step, `{n} skipped` on the last step. */
 fun questionStatus(question: AgentQuestion): String? {
     val step = question.steps.getOrNull(question.index) ?: return null
