@@ -148,16 +148,14 @@ internal fun PickerChip(
     }
 }
 
-private val PillShape = RoundedCornerShape(10.dp)
-
 /**
- * The chat's model pill under the composer, as the web client's phone pill
- * (`agent-model-selector/mobile/MobileModelPill.tsx`, labels from `AgentModelSelector.tsx:235-294`):
- * a borderless 36dp ghost chip, radius 10, 4dp left and 6dp right, gap 6; the agent's glyph at
- * 14dp, the label in 14/20 `muted-foreground` (truncates), the effort after it only when a model
- * is known, then a 12dp chevron, or a spinner while [ModelPickerState.pending]. The label is the
- * model's name, else the status or the agent's name ([ModelPickerState.label]). Pressed fill
- * `foreground` at 6%; the hit area is 48dp tall.
+ * The chat's model pill under the composer (approved chat spec v2, `mockup-chat-v2` `.cmp .tl.pill`;
+ * labels as the web client's `AgentModelSelector.tsx:235-294`): a 36dp chip, radius 17, 8dp sides,
+ * gap 6, a 0.5dp edge ring; the agent's logo at 16dp, the model in `secondary-foreground`, then
+ * `· {effort}` in `muted-foreground` only when a model is known, the mode's icon at 15dp only when
+ * the mode is not Ask first (`warning` for a bypass mode), and a 14dp chevron, or a spinner while
+ * [ModelPickerState.pending]. The label is the model's name, else the agent's
+ * ([ModelPickerState.label]). Pressed fill `foreground` at 6%; the hit area is 48dp tall.
  */
 @Composable
 internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -170,7 +168,8 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
         tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "pill",
     )
-    val ink = if (enabled) colors.mutedForeground else colors.disabledForeground
+    val ink = if (enabled) colors.secondaryForeground else colors.disabledForeground
+    val quiet = if (enabled) colors.mutedForeground else colors.disabledForeground
     val text = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
     Row(
         modifier
@@ -182,19 +181,30 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
         Row(
             Modifier
                 .height(36.dp)
-                .background(bg, PillShape)
-                .padding(start = 4.dp, end = 6.dp),
+                .background(bg, ChipShape)
+                .border(TroupeHairline.Thin, colors.popoverEdge, ChipShape)
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AgentGlyph(logo = picker.logo, size = 14.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
+            AgentGlyph(logo = picker.logo, size = 16.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
             Text(picker.label, style = text, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             val effort = picker.effortLabel?.takeIf { picker.modelName != null }
-            if (effort != null) Text(effort, style = text, color = ink, maxLines = 1)
+            if (effort != null) Text("\u00B7 $effort", style = text, color = quiet, maxLines = 1)
+            val mode = picker.modeId?.takeIf { it != "default" }
+            if (mode != null) {
+                val danger = modeRisk(mode) == ModeRisk.Danger
+                Icon(
+                    modeIcon(mode),
+                    contentDescription = null,
+                    tint = if (danger && enabled) colors.warning else quiet,
+                    modifier = Modifier.size(15.dp).testTag("pill-mode"),
+                )
+            }
             if (picker.pending) {
                 TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
             } else {
-                Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = ink, modifier = Modifier.size(12.dp))
+                Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = quiet, modifier = Modifier.size(14.dp))
             }
         }
     }
