@@ -1192,7 +1192,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.explorer_name_blur(focused.as_deref());
         changed |= state.session.editors.frontmatter_blur(focused.as_deref());
     }
-    changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.drain_attachments();
     // A web picker answered this poll: the prompt takes focus back now that the browser has
