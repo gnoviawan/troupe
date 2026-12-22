@@ -17,6 +17,9 @@ import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.AgentSkill
+import dev.usetroupe.android.core.data.workspace.GitCommitContext
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
@@ -46,7 +49,7 @@ import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
-import dev.usetroupe.android.feature.projects.shell.ChatStatusWord
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.hosts.TransportState
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
@@ -75,6 +78,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
@@ -106,7 +111,8 @@ sealed interface ChatNav {
 /**
  * The subagent screen: the main chat's transcript and work surface over the subagent's part of the
  * chat (mockup `d-subagent-detail`). [agentName] is the parent agent, who wrote its prompt.
- * [canStop] offers Stop in the read-only bar that stands in for the composer.
+ * [canStop] offers Stop in the read-only bar that stands in for the composer. [agentLogo] is the
+ * agent that runs the subagent, for its header.
  */
 data class SubagentScreenState(
     val title: String,
@@ -117,6 +123,7 @@ data class SubagentScreenState(
     val running: Boolean = false,
     val canStop: Boolean = false,
     val stopping: Boolean = false,
+    val agentLogo: AgentLogoSpec? = null,
 )
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
@@ -260,8 +267,23 @@ class ChatViewModel(
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
-    /** The status word in the chat's top bar: a failed restore, else a decision waiting on the user. */
-    val status: StateFlow<ChatStatusWord?> = combine(transcript, composer) { t, c -> headerStatus(t.phase, c) }
+    /**
+     * The top bar's branch (`describeProjectSubtitle`): a worktree chat's own, else the project
+     * folder's from `/git/commit-context`, asked again after each turn ends. Null shows the project alone.
+     */
+    val branch: StateFlow<String?> = inputs
+        .map { i -> i.workspace?.let { ws -> branchSource(i.chat)?.let { ws to it } } }
+        .distinctUntilChanged()
+        .flatMapLatest<Pair<HostWorkspace, BranchSource>?, String?> { target ->
+            val (ws, source) = target ?: return@flatMapLatest flowOf(null)
+            when (source) {
+                is BranchSource.Named -> flowOf(source.label)
+                is BranchSource.Folder -> inputs.map { it.chat?.turnEnd }
+                    .distinctUntilChanged()
+                    .mapLatest { folderBranch(ws.files.commitContext(source.cwd)) }
+                    .onStart { emit(null) }
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
@@ -294,6 +316,8 @@ class ChatViewModel(
             background = WorkMapping.backgroundCommandsFor(liveAgent, id?.let { i.workspace?.backgroundCommands(it) }, i.model?.backgroundCommands),
             agentName = agentEntry(i)?.name,
             projection = p.projection,
+            entries = i.entries,
+            agentLogo = agentEntry(i)?.let(ChatMapping::logo),
         ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
@@ -311,6 +335,11 @@ class ChatViewModel(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionBannerUiState())
+
+    /** The top bar's status after the place; the reconnect word waits out the banner's grace. */
+    val status: StateFlow<ChatHeaderStatus?> = combine(transcript, composer, banner) { t, c, b ->
+        headerStatus(t.phase, c, reconnecting = b.transport != null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
      * The subagent dispatched by [dispatchId], as a chat of its own ([SubagentLens]). It has no
@@ -330,6 +359,7 @@ class ChatViewModel(
         }
         val parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat"
         val agentName = agentEntry(i)?.name
+        val chatLogo = agentEntry(i)?.let(ChatMapping::logo)
         val canControl = agentLive && (link as? LinkState.Connected)?.write == true
         val work = WorkMapping.work(
             model = lens?.model,
@@ -342,6 +372,8 @@ class ChatViewModel(
             agentName = agentName,
             parent = parentTitle,
             projection = projection,
+            entries = i.entries,
+            agentLogo = chatLogo,
         ).copy(canReply = false)
         val dispatch = p.projection?.calls?.firstOrNull { it.toolCallId == dispatchId }
         val transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
@@ -358,6 +390,7 @@ class ChatViewModel(
             running = status == SubagentStatus.Running,
             canStop = canControl && status == SubagentStatus.Running && dispatch?.subagent?.canStop == true,
             stopping = dispatchId in w.stopping,
+            agentLogo = dispatch?.let { WorkMapping.subagentLogo(it, i.entries, chatLogo) },
         )
     }.flowOn(compute)
 
@@ -766,12 +799,51 @@ class ChatViewModel(
         )
     }
 
+    /** Where the top bar's branch comes from. */
+    sealed interface BranchSource {
+        /** Known from the chat record: a worktree's branch or folder. */
+        data class Named(val label: String) : BranchSource
+
+        /** The project folder's checkout, asked of the host. */
+        data class Folder(val cwd: String) : BranchSource
+    }
+
     companion object {
-        fun headerStatus(phase: ChatPhase, composer: ComposerUiState): ChatStatusWord? = when {
-            phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatStatusWord.CouldntOpen
-            composer.viewOnly == null && (composer.permission != null || composer.question != null) -> ChatStatusWord.WaitingForYou
+        /**
+         * The top bar's status (mockup `header()`). A dropped link makes the rest stale, so it
+         * comes first; a decision waiting on the user beats a running turn, as on Home's rows. A
+         * view-only device cannot answer, so it never says Needs you.
+         */
+        fun headerStatus(phase: ChatPhase, composer: ComposerUiState, reconnecting: Boolean = false): ChatHeaderStatus? = when {
+            reconnecting -> ChatHeaderStatus.Reconnecting
+            phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
+            composer.viewOnly == null && (composer.permission != null || composer.question != null) -> ChatHeaderStatus.NeedsYou
+            composer.busy -> ChatHeaderStatus.Working
+            composer.notice is ComposerNotice.TurnError -> ChatHeaderStatus.Failed
+            composer.notice is ComposerNotice.Stopped -> ChatHeaderStatus.Stopped
             else -> null
         }
+
+        /**
+         * The branch's source for [chat] (`useChatIsolationContext`): a worktree chat names its
+         * recorded branch, else its folder; a project-folder chat asks the host. A quick or
+         * projectless chat shows no branch.
+         */
+        fun branchSource(chat: ChatSummary?): BranchSource? {
+            if (chat == null || chat.quick || chat.projectId == null) return null
+            val worktreeBranch = chat.worktreeBranch?.takeIf { it.isNotBlank() }
+            val worktreeFolder = chat.worktreePath?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
+            (worktreeBranch ?: worktreeFolder)?.let { return BranchSource.Named(it) }
+            return chat.cwd.takeIf { it.isNotBlank() }?.let { BranchSource.Folder(it) }
+        }
+
+        /** The folder's branch: its name, "Detached HEAD" on a repo with no branch, null without git or on failure. */
+        fun folderBranch(result: WorkspaceResult<GitCommitContext>): String? {
+            val context = (result as? WorkspaceResult.Ok)?.value ?: return null
+            return context.branch?.takeIf { it.isNotBlank() } ?: DETACHED_HEAD.takeIf { context.hasHead }
+        }
+
+        const val DETACHED_HEAD = "Detached HEAD"
 
         const val RECONNECT_GRACE_MS = 1_000L
         const val VIEW_ONLY = "Messages are off on this phone"

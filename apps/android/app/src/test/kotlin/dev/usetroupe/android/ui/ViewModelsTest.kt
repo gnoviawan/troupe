@@ -315,7 +315,9 @@ class ViewModelsTest {
         runCurrent()
         assertEquals(0, vm.state.value.attentionCount)
         assertEquals("Add dark mode to settings", vm.state.value.title)
-        assertEquals("Claude Code \u00B7 troupe-web", vm.state.value.subtitle)
+        assertEquals("troupe-web", vm.state.value.place)
+        assertEquals("Claude Code", vm.state.value.agentName)
+        assertEquals("claude-acp", vm.state.value.agentLogo?.templateId)
     }
 
     @Test

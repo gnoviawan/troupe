@@ -8,12 +8,14 @@ import dev.usetroupe.android.feature.projects.shell.RowStatus
 
 /**
  * A subagent in the Work sheet as Home's chat row (mockup `d-subagents`: "one row component for
- * chats and subagents"): its title, a status word and what it does or found, and how long it ran.
+ * chats and subagents"): the logo of the agent that runs it, its title, a status word and what it
+ * does or found, and how long it ran.
  */
 object SubagentRows {
     fun row(state: SubagentRowState): ChatRowUi = ChatRowUi(
         id = state.toolCallId,
         title = state.title,
+        agentLogo = state.agentLogo,
         status = when (state.status) {
             SubagentStatus.Running -> if (state.waiting) RowStatus.NeedsYou else RowStatus.Working
             SubagentStatus.Failed -> RowStatus.Failed

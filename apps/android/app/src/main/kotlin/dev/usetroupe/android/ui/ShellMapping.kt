@@ -120,19 +120,19 @@ object ShellMapping {
         else -> onScreen.displayTitle
     }
 
-    /** The chat top bar's second line: `agent · project`, `agent · Quick chat`, or the place alone. */
-    fun subtitle(state: ProjectsState, onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): String {
-        val place = when {
-            onScreen == null -> state.activeProject?.name ?: HomeChat.NO_PROJECT
-            onScreen.quick -> ShellTitles.QUICK_CHAT
-            else -> state.projects.firstOrNull { it.id == onScreen.projectId }?.name ?: HomeChat.NO_PROJECT
-        }
-        return listOfNotNull(agentName(onScreen, entries), place).joinToString(" \u00B7 ")
+    /**
+     * Where the chat runs, the start of the top bar's second line (`describeProjectSubtitle`): its
+     * project, "Quick chat", or "No project". The chat's branch follows it ([ChatViewModel.branch]).
+     */
+    fun place(state: ProjectsState, onScreen: ChatSummary?): String = when {
+        onScreen == null -> state.activeProject?.name ?: HomeChat.NO_PROJECT
+        onScreen.quick -> ShellTitles.QUICK_CHAT
+        else -> state.projects.firstOrNull { it.id == onScreen.projectId }?.name ?: HomeChat.NO_PROJECT
     }
 
-    /** The chat's agent as the catalog names it. */
-    fun agentName(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): String? =
-        onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id }?.name }
+    /** The chat's agent as the catalog lists it. */
+    fun agent(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): ComposerAgentEntry? =
+        onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id } }
 
     /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
     fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {

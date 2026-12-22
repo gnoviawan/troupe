@@ -1,11 +1,13 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PlanEntry
@@ -273,6 +275,25 @@ object WorkMapping {
     fun subagentId(meta: JsonElement?): String? = subagentRecord(meta)?.string("id")
 
     /**
+     * The logo a subagent's avatar wears (`SubagentAvatar`, `SubagentGlyph`): an orchestrated run
+     * names its own agent (`record.agent`: `configId`, else the live `agentId`), matched to the
+     * catalog; a subagent the chat's agent runs natively wears [chatLogo]. Null draws the Bot.
+     */
+    fun subagentLogo(call: WorkToolCall, entries: List<ComposerAgentEntry>, chatLogo: AgentLogoSpec?): AgentLogoSpec? {
+        val agent = subagentRecord(call.meta)?.get("agent") as? JsonObject ?: return chatLogo
+        val keys = listOfNotNull(agent.string("configId"), agent.string("agentId"))
+        val entry = keys.firstNotNullOfOrNull { key -> entries.firstOrNull { it.configId == key || it.id == key } }
+        return entry?.let(ChatMapping::logo)
+    }
+
+    /** [subagentLogo] for every subagent dispatch in [calls], by tool call id. */
+    fun subagentLogos(calls: List<WorkToolCall>, entries: List<ComposerAgentEntry>, chatLogo: AgentLogoSpec?): Map<String, AgentLogoSpec> =
+        calls.mapNotNull { call ->
+            if (call.subagent == null) return@mapNotNull null
+            subagentLogo(call, entries, chatLogo)?.let { call.toolCallId to it }
+        }.toMap()
+
+    /**
      * The host's record (`_meta["termul/subagent"]`) as the rows read it, with the detail line
      * `subagentDetail` derives (`subagent-strip.ts:335-364`): while running, the newest child call
      * or the newest line of text; once settled, the error or the first line of the result.
@@ -451,6 +472,7 @@ object WorkMapping {
         canControl: Boolean,
         nowMs: Long,
         stopping: Set<String> = emptySet(),
+        logos: Map<String, AgentLogoSpec> = emptyMap(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
         val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
@@ -459,7 +481,7 @@ object WorkMapping {
             val parent = parentTurn(call, active, lastUserSeq)
             val status = subagentStatus(call, parent, agentLive)
             if (parent == ParentTurn.Superseded && status != SubagentStatus.Running) return@mapNotNull null
-            val row = subagentRowState(call, status, nowMs)
+            val row = subagentRowState(call, status, nowMs, logos[call.toolCallId])
             row.copy(canStop = row.canStop && canControl, stopping = call.toolCallId in stopping)
         }
     }
@@ -591,16 +613,20 @@ object WorkMapping {
         agentName: String? = null,
         parent: String? = null,
         projection: WorkProjection? = model?.let(::project),
+        entries: List<ComposerAgentEntry> = emptyList(),
+        agentLogo: AgentLogoSpec? = null,
     ): ChatWorkUiState {
         if (model == null || projection == null) {
             return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, agentName = agentName, parent = parent)
         }
         val files = changedFiles(projection.calls, chat?.cwd.orEmpty()).map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
         val calls = projection.calls.associateBy { it.toolCallId }
+        val logos = subagentLogos(projection.calls, entries, agentLogo)
         return ChatWorkUiState(
             plan = plan(model),
             status = stripStatus(model, projection),
-            subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping),
+            subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping, logos),
+            subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
                 val call = calls[command.toolCallId]
                 BackgroundRow(command, output = call?.let(::commandOutput).orEmpty(), exitCode = call?.terminalExitCode)

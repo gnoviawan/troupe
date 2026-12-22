@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.BackgroundCommand
 
 /**
@@ -19,6 +20,8 @@ data class ChatWorkUiState(
     val status: StripStatus = StripStatus.Idle,
     /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
     val subagents: List<SubagentRowState> = emptyList(),
+    /** Each subagent's agent logo by dispatch tool call id; a missing one draws the generic Bot. */
+    val subagentLogos: Map<String, AgentLogoSpec> = emptyMap(),
     /** Background subagents the agent waits on (`useBackgroundWait`). */
     val waitingBackground: Int = 0,
     val background: List<BackgroundRow> = emptyList(),
@@ -64,6 +67,8 @@ data class SubagentRowState(
     /** The phone sheet shows a Stop square (`canStop`, `use-stop-subagent.ts:27-28`). */
     val canStop: Boolean = false,
     val stopping: Boolean = false,
+    /** The logo of the agent that runs it; null draws the generic Bot. */
+    val agentLogo: AgentLogoSpec? = null,
 )
 
 /** Git's file states (`GIT_STATUS_LABELS`, `components/git/git-status-badge.tsx:5-12`). */
@@ -132,6 +137,7 @@ data class WorkEnvironment(
     val backgroundByToolCall: Map<String, BackgroundCommand> = emptyMap(),
     val agentName: String? = null,
     val canReply: Boolean = true,
+    val subagentLogos: Map<String, AgentLogoSpec> = emptyMap(),
     val onEvent: (WorkEvent) -> Unit = {},
 )
 
@@ -150,11 +156,12 @@ fun ChatWorkUiState.environment(onEvent: (WorkEvent) -> Unit): WorkEnvironment =
     backgroundByToolCall = background.associate { it.command.toolCallId to it.command },
     agentName = agentName,
     canReply = canReply,
+    subagentLogos = subagentLogos,
     onEvent = onEvent,
 )
 
 /** A transcript subagent's row state from its dispatch call (`SubagentRow.tsx:244-328`). */
-fun subagentRowState(call: WorkToolCall, status: SubagentStatus, nowMs: Long): SubagentRowState {
+fun subagentRowState(call: WorkToolCall, status: SubagentStatus, nowMs: Long, agentLogo: AgentLogoSpec? = null): SubagentRowState {
     val record = call.subagent
     return SubagentRowState(
         toolCallId = call.toolCallId,
@@ -165,5 +172,6 @@ fun subagentRowState(call: WorkToolCall, status: SubagentStatus, nowMs: Long): S
         detailFailed = record?.detailFailed == true || status == SubagentStatus.Failed,
         elapsedMs = subagentDurationMs(call, status, nowMs),
         canStop = status == SubagentStatus.Running && record?.canStop == true,
+        agentLogo = agentLogo,
     )
 }
