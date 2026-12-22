@@ -84,3 +84,22 @@ fn cpu_refusal() -> Option<rune::render::cpu_boot::NeedsGpu> {
 fn the_cpu_canvas_draws_the_beam() {
     assert_eq!(cpu_refusal(), None, "a running turn's composer must not stall the web's CPU canvas");
 }
+
+/// The side, in device pixels, of the picture the sweep is drawn from.
+fn raster_side(scale: f32) -> f32 {
+    let mut rt = rune::Runtime::new((), tray, (800.0, 400.0), rune::Env::new(true, scale));
+    rt.frame(0.0);
+    rt.frame(0.05);
+    // The sweep is the only thing drawn wider than the window.
+    let sweep = rt.instances.iter().find(|i| i.rect[2] >= 1600.0 * scale).expect("the sweep is drawn");
+    // A turning icon's quad carries one texel of border on each side.
+    sweep.uv[2] - 2.0
+}
+
+#[test]
+fn the_sweep_is_rasterized_small() {
+    // Each wedge costs the whole picture on the CPU, so a full-size one (1600 px) stalls the page
+    // for seconds on the frame a running chat opens.
+    assert_eq!(raster_side(1.0), 200.0);
+    assert_eq!(raster_side(2.0), 400.0);
+}
