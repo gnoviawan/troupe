@@ -3,7 +3,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { availableColors } from '@/lib/colors'
 import { mockProject } from '@/lib/test-utils/store'
+import type { ProjectColor } from '@/types/project'
 import { ProjectIcon, projectMonogram } from './ProjectIcon'
 
 describe('ProjectIcon', () => {
@@ -17,8 +19,8 @@ describe('ProjectIcon', () => {
     expect(tile.className).toContain('project-avatar')
     expect(tile.hasAttribute('data-has-image')).toBe(true)
     expect(tile.getAttribute('data-project-color')).toBe('green')
-    // The backing + ring group the tile clips once.
-    expect(tile.querySelector('.project-avatar-media')).not.toBeNull()
+    // An image tile never takes the project color.
+    expect(tile.hasAttribute('data-tinted')).toBe(false)
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('data:image/svg+xml;base64,QUJD')
     expect(img?.className).toContain('project-avatar-image')
@@ -26,19 +28,28 @@ describe('ProjectIcon', () => {
     expect(img?.getAttribute('alt')).toBe('')
   })
 
-  it('renders the sheen-and-ring monogram tile when no icon is resolved', () => {
+  it('tints the monogram tile with a picked color when no icon is resolved', () => {
     const project = mockProject({ name: 'termul', color: 'purple' })
     const { container } = render(<ProjectIcon project={project} size={16} />)
     expect(container.querySelector('img')).toBeNull()
     const tile = container.firstElementChild as HTMLElement
     expect(tile.textContent).toBe('T')
-    // `.project-avatar` paints the sheen gradient and the 0.5px inset ring;
-    // the color picks the fill/ring token pair.
+    // `.project-avatar` paints the glaze and the rim; the color picks the fill.
     expect(tile.className).toContain('project-avatar')
     expect(tile.getAttribute('data-project-color')).toBe('purple')
+    expect(tile.hasAttribute('data-tinted')).toBe(true)
     expect(tile.hasAttribute('data-has-image')).toBe(false)
     // Decorative glyph inside rows that already carry the name.
     expect(tile.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  // `amber` stands for a name outside ProjectColor: the GitHub clone picks some.
+  it.each(['blue', 'gray', 'amber'])('leaves the monogram tile neutral for %s', (color) => {
+    const project = mockProject({ name: 'termul', color: color as ProjectColor })
+    const { container } = render(<ProjectIcon project={project} size={16} />)
+    const tile = container.firstElementChild as HTMLElement
+    expect(tile.textContent).toBe('T')
+    expect(tile.hasAttribute('data-tinted')).toBe(false)
   })
 
   it('keeps a fixed square and sizes the letter to the tile (11 px on 16 px)', () => {
@@ -70,21 +81,15 @@ describe('ProjectIcon', () => {
   })
 })
 
-describe('.project-avatar image backing (index.css)', () => {
+describe('.project-avatar (index.css)', () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'index.css'), 'utf8')
 
-  it('puts an icon on the neutral muted surface, never the project colour, under the ring', () => {
-    // Every block a pseudo-element's own rule (or a shared one) declares.
-    const rules = (pseudo: string): string =>
-      [...css.matchAll(new RegExp(`\\.project-avatar-media::${pseudo}\\s*\\{([^}]*)\\}`, 'g'))]
-        .map((m) => m[1])
-        .join('\n')
-    const backing = rules('before')
-    expect(backing).toContain('background: oklch(var(--muted))')
-    expect(backing).not.toContain('--avatar-fill')
-    // The 0.5px ring stays drawn over the image.
-    const ring = rules('after')
-    expect(ring).toContain('inset 0 0 0 0.5px oklch(var(--avatar-ring))')
+  it('takes the project color only on a tinted tile, and has a fill for each picked color', () => {
+    const colored = [...css.matchAll(/^\s*(\.project-avatar\S*\[data-project-color="(\w+)"\])/gm)]
+    expect(colored.map((m) => m[2]).sort()).toEqual(
+      availableColors.filter((color) => color !== 'blue' && color !== 'gray').sort()
+    )
+    for (const [, selector] of colored) expect(selector).toContain('[data-tinted]')
   })
 })
 

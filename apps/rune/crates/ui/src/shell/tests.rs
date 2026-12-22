@@ -138,16 +138,15 @@ fn a_picked_worktree_row_keeps_the_project_name_before_the_branch() {
 }
 
 #[test]
-fn the_project_avatar_takes_its_fill_and_ring_from_the_colour_and_falls_back_to_gray() {
-    let t = theme::tokens("termul", true);
-    assert_eq!(project_avatar_colors(t, "blue"), (t.colors.project_avatar_blue, t.colors.project_avatar_blue_ring));
-    assert_eq!(project_avatar_colors(t, "teal"), (t.colors.project_avatar_gray, t.colors.project_avatar_gray_ring));
-    // Dark themes: a deep fill under a brighter ring.
-    let (fill, ring) = project_avatar_colors(t, "green");
-    assert!(fill.luminance() < ring.luminance(), "dark fill {fill:?} under a bright ring {ring:?}");
-    let light = theme::tokens("termul-light", false);
-    let (fill, ring) = project_avatar_colors(light, "green");
-    assert!(fill.luminance() > ring.luminance(), "light: the ring is a little darker than the fill");
+fn only_a_picked_colour_tints_the_project_tile() {
+    for (theme, dark) in [("termul", true), ("termul-light", false)] {
+        let t = theme::tokens(theme, dark);
+        assert_eq!(project_avatar_fill(t, "green"), Some(t.colors.project_avatar_green));
+        // Blue is what every project starts with; `amber` is a name the palette does not have.
+        for color in ["blue", "gray", "amber", ""] {
+            assert_eq!(project_avatar_fill(t, color), None, "{theme}/{color}: stays neutral");
+        }
+    }
 }
 
 #[test]
