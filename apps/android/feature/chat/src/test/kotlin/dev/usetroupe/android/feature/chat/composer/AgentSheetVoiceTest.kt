@@ -45,6 +45,14 @@ class AgentSheetVoiceTest {
     }
 
     @Test
+    fun anArmedSwitchReadsArrowAgentThenNextMessageInPlaceOfTheEffort() {
+        show(PickerFakes.armed)
+        composeRule.onAllNodesWithText("\u2192 Codex", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("\u00B7 next message", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("\u00B7 High", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
     fun theMoreListShowsTheMissingAgentUnderItsGroup() {
         show(PickerFakes.agentPickerMore)
         composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertExists()

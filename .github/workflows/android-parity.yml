@@ -68,6 +68,10 @@ jobs:
           for svg in "$web"/*.svg; do cmp "$svg" "$android/$(basename "$svg")"; done
           [ "$(ls "$web"/*.svg | wc -l)" -eq "$(ls "$android"/*.svg | wc -l)" ]
 
+      - name: Android handoff vectors match the PWA builder
+        # HandoffSummaryParityTest pins the Kotlin port to these; a PWA change must regenerate them.
+        run: bun apps/android/tools/handoff-vectors/gen.ts --check
+
       - name: Build the web client
         run: bun run build:web
 

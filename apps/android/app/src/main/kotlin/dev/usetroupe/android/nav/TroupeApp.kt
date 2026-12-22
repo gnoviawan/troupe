@@ -237,6 +237,8 @@ fun TroupeApp(
                     is ChatNav.OpenDiff ->
                         tabs = tabs.edit(Tab.Chats) { BackStack.openDiff(it, Route.Diff(nav.chatId, nav.path, nav.subagentId)) }
                     ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
+                    // The switched chat's new session replaces it on screen, so Back skips the old one.
+                    is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.openChat(it, nav.chatId) }
                 }
             }
         }
