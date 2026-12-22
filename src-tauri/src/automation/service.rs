@@ -312,6 +312,11 @@ impl AutomationService {
                 "a chat node works only in a crew member's routine".to_string(),
             ));
         }
+        if scope::ops_watch_app(ops) {
+            return Err(ServiceError::InvalidInput(
+                "an app event starts only a crew member's routine".to_string(),
+            ));
+        }
         graph::apply_ops(&current, ops).map_err(ServiceError::InvalidOps)
     }
 
@@ -786,7 +791,9 @@ fn mcp_issues(
         Lookup::Failed(failure) => {
             let reason = match failure {
                 McpFailure::Unavailable(reason) => reason,
-                McpFailure::AuthRequired | McpFailure::UnknownTool => "no tool list".to_string(),
+                McpFailure::AuthRequired | McpFailure::UnknownTool | McpFailure::NotReadOnly => {
+                    "no tool list".to_string()
+                }
             };
             return vec![issue(
                 IssueCode::McpServerUnavailable,
@@ -814,7 +821,7 @@ fn mcp_issues(
 /// A `required` input property with no argument, an argument the schema
 /// does not declare while it sets `additionalProperties: false`, and a
 /// literal argument that fits none of its property's declared types.
-fn argument_issues(tool: &ToolSchema, arguments: &[NamedTemplate]) -> Vec<String> {
+pub(super) fn argument_issues(tool: &ToolSchema, arguments: &[NamedTemplate]) -> Vec<String> {
     let given = |name: &str| arguments.iter().any(|a| a.name == name);
     let schema = &tool.input_schema;
     let mut problems: Vec<String> = schema["required"]

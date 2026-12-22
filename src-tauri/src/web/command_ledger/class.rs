@@ -418,7 +418,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
         "crew_routine_save" => &["memberId", "routineId", "baseRevision"],
         "crew_routine_approve" => &["routineId", "revision", "enabled"],
-        "crew_routine_run_now" => &["routineId"],
+        "crew_routine_run_now" => &["routineId", "revision"],
         "crew_routine_ask" => &["memberId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
         "device_set_can_approve" => &["deviceId", "canApprove"],

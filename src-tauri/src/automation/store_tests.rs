@@ -40,6 +40,7 @@ fn run(a: &Automation, id: &str, trigger: RunTrigger) -> Run {
         conversation_id: None,
         worktree_id: None,
         parked: None,
+        event: None,
     }
 }
 
@@ -61,7 +62,7 @@ fn migrates_once_and_reopens_with_data() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use super::model::{
     WAIT_MAX_MS,
 };
 use super::template::{self, ParsedTemplate, Reference};
-use super::{schedule, schema, scope};
+use super::{events, schedule, schema, scope};
 
 /// Every rule the contract lists, except the agent registry lookup, which
 /// needs the service. Empty means the automation can be approved.
@@ -32,6 +32,7 @@ pub fn validate(automation: &Automation) -> Vec<Issue> {
     }
     check_agent_tools(graph, &mut issues);
     scope::check(automation, &mut issues);
+    events::check(automation, &mut issues);
     issues
 }
 
