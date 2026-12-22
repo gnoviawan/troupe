@@ -270,6 +270,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         window: cx.layout_size("overlay-root").map_or((1280.0, 900.0), |[w, h]| (w, h)),
         layer: RefCell::new(Vec::new()),
     };
+    cx.help_look(ui::overlay::help_look(c.t));
     history::sync(s.overlays.depth());
     let root = row().key("gallery-root").w_full().h_full().fill(c.t.colors.background);
     if s.sink || s.review {

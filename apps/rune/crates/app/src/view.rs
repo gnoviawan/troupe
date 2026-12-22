@@ -135,6 +135,7 @@ pub(crate) fn pointer_look<S>(t: &'static Tokens, cx: &mut Cx<S>) {
     cx.press_cursor(Cursor::Pointer);
     cx.disabled_cursor(Cursor::Default);
     cx.focus_ring(2.0, 0.0, t.colors.focus_ring);
+    cx.help_look(ui::overlay::help_look(t));
 }
 
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.

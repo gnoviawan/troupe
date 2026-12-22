@@ -51,7 +51,7 @@ mod reach_tests;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, Curve, Edge, El, OverlayTarget, Side, Transition, Vec2, el};
+use rune::{Align, Anim, Color, Curve, Edge, El, HelpLook, OverlayTarget, Side, Transition, Vec2, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
@@ -68,6 +68,7 @@ pub use text_menu::FieldMenu;
 pub use toast::{Hold, Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;
+use crate::type_::TEXT_XS;
 
 /// Where a surface built deep inside a clipped pane mounts (`El::portal`): over the whole window's
 /// content and under what [`root`]'s layer holds.
@@ -275,9 +276,22 @@ pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
     }
 }
 
-/// The popover surface (`bg-popover border shadow-md`) at `radius`.
+/// The popover surface at `radius`: a 0.5 edge and a shadow without a line of its own.
 pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
-    shadows(e.radius(radius).fill(t.colors.popover).border(1.0, t.colors.border), &t.shadows.elevation_md)
+    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &t.shadows.rail_hover_panel_shadow)
+}
+
+/// Every tooltip: a small popover, 28 high on one line.
+pub fn help_look(t: &Tokens) -> HelpLook {
+    let c = &t.colors;
+    HelpLook::system(true)
+        .fill(c.popover)
+        .ink(c.popover_foreground)
+        .ring(0.5, c.popover_edge)
+        .radius(8.0)
+        .padding(8.0, 6.0)
+        .font(TEXT_XS)
+        .shadows(t.shadows.rail_hover_panel_shadow.iter().copied())
 }
 
 /// A close request in the two places a surface takes it: as its modal's dismissal (Escape and
