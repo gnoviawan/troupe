@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import type { ToolCall } from '@/lib/acp-api'
 import { logFrontendError } from '@/lib/log-api'
-import type { ChatMessage } from '@/stores/acp-store/types'
 import {
   countSubagents,
   lastUserBoundary,
@@ -11,8 +10,12 @@ import {
   selectCurrentTurnSubagents,
   subagentParentTurn,
   subagentStatus,
+  type TurnBoundary,
   withRunningBackground
 } from './subagent-strip'
+
+/** What the turn rules read of a chat message: the latest user message is the boundary. */
+export type BoundaryMessage = TurnBoundary & { role: string; subagentUpdate?: unknown }
 
 export interface CurrentTurnSubagents {
   /** The current turn's subagents, then older-turn ones still running in the background. */
@@ -29,7 +32,7 @@ export interface CurrentTurnSubagents {
 /** The pill's subagents and their statuses; none runs once the chat's agent is gone (`agentLive`). */
 export function useCurrentTurnSubagents(
   toolCalls: readonly ToolCall[],
-  messages: readonly ChatMessage[],
+  messages: readonly BoundaryMessage[],
   turnActive: boolean,
   agentLive: boolean
 ): CurrentTurnSubagents {

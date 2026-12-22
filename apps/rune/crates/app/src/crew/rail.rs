@@ -52,31 +52,32 @@ pub fn body(
         header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
     };
     let side = if phone { 44.0 } else { 28.0 };
+    let cell = if phone { 44.0 } else { 32.0 };
     let mut nav = col()
         .w_full()
         .pt(8.0)
         .px(if collapsed && !phone { 0.0 } else { 8.0 })
         .gap(1.0);
     let mut today = nav_item(
-        s,
+        phone,
         t,
-        glyph("Home"),
+        &i::SUN,
         "Today",
         matches!(s.crew.crew_page, CrewPage::Today),
         collapsed && !phone,
         CrewPage::Today,
     );
-    let waiting = model::crew::needs_you(&s.rail.live.activity, |_| true);
+    let waiting = super::today::things_waiting(s);
     if waiting > 0 && !(collapsed && !phone) {
-        today = today.child(count_pill(t, waiting, "crew-nav-Today-count"));
+        today = today.child(count_pill(t, waiting, "crew-nav-Today-count", phone));
     }
     nav = nav.child(today);
     for (label, page, glyph_name) in [
-        ("Schedule", CrewPage::Schedule, "Calendar"),
+        ("Schedule", CrewPage::Schedule, "CalendarClock"),
         ("Activity", CrewPage::Activity, "History"),
     ] {
         nav = nav.child(nav_item(
-            s,
+            phone,
             t,
             glyph(glyph_name),
             label,
@@ -85,31 +86,27 @@ pub fn body(
             page,
         ));
     }
-    nav = nav.child(
-        row()
-            .w_full()
-            .items_center()
-            .pt(20.0)
-            .child(shell::section_header(t, "Groups", None).grow(1.0))
-            .child(
-                shell::rail_button(t, &i::PLUS, "New group", side, 14.0, false)
-                    .disabled(true)
-                    .focusable(false)
-                    .opacity(0.4)
-                    .help("Group creation is coming soon"),
-            ),
-    );
+    nav = nav.child(section(
+        t,
+        "Groups",
+        shell::rail_button(t, &i::PLUS, "New group", side, 14.0, false)
+            .disabled(true)
+            .focusable(false)
+            .opacity(0.4)
+            .help("Group creation is coming soon"),
+        phone,
+    ));
     if s.crew.groups.is_empty() {
-        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone));
+        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone, phone));
     } else {
         for group in &s.crew.groups {
             let id = group.id.clone();
             let selected =
                 matches!(&s.crew.crew_page, CrewPage::Group { id: open } if open == &group.id);
             nav = nav.child(nav_item(
-                s,
+                phone,
                 t,
-                glyph("User"),
+                &i::USERS,
                 &group.name,
                 selected,
                 collapsed && !phone,
@@ -117,23 +114,16 @@ pub fn body(
             ));
         }
     }
-    nav = nav.child(
-        row()
-            .w_full()
-            .items_center()
-            .child(shell::section_header(t, "Crew", None).grow(1.0))
-            .child(hire_help(s, {
-                let blocked = s.crew.hire_blocked().is_some();
-                let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, false)
-                    .key("crew-hire-add")
-                    .disabled(blocked);
-                if blocked {
-                    add.focusable(false).opacity(0.4)
-                } else {
-                    add.on_press(|s: &mut State| s.edit_crew_member(None))
-                }
-            })),
-    );
+    let blocked = s.crew.hire_blocked().is_some();
+    let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, false)
+        .key("crew-hire-add")
+        .disabled(blocked);
+    let add = if blocked {
+        add.focusable(false).opacity(0.4)
+    } else {
+        add.on_press(|s: &mut State| s.edit_crew_member(None))
+    };
+    nav = nav.child(section(t, "Crew", hire_help(s, add), phone));
     if s.crew.members.is_empty() {
         nav = nav.child(hire_row(s, t, collapsed && !phone, phone));
     } else {
@@ -156,7 +146,7 @@ pub fn body(
     }
     let settings_on = matches!(s.crew.crew_page, CrewPage::Settings);
     let footer = nav_item(
-        s,
+        phone,
         t,
         &i::SLIDERS,
         "Settings",
@@ -175,7 +165,7 @@ pub fn body(
             col()
                 .w_full()
                 .px(if collapsed && !phone { 0.0 } else { 8.0 })
-                .pb(10.0)
+                .pb(if collapsed && !phone { 10.0 } else { 8.0 })
                 .child(if collapsed && !phone {
                     footer
                 } else {
@@ -184,12 +174,12 @@ pub fn body(
                         .items_center()
                         .gap(4.0)
                         .child(
-                            shell::rail_button(t, &i::SLIDERS, "Settings", side, 14.0, settings_on)
+                            shell::rail_button(t, &i::SLIDERS, "Settings", cell, 14.0, settings_on)
                                 .key("crew-settings")
                                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Settings)),
                         )
                         .child(
-                            shell::rail_button(t, &i::HELP_CIRCLE, "Help", side, 14.0, false)
+                            shell::rail_button(t, &i::HELP_CIRCLE, "Help", cell, 14.0, false)
                                 .disabled(true)
                                 .focusable(false)
                                 .opacity(0.4)
@@ -202,17 +192,41 @@ pub fn body(
                                     .to_owned(),
                             )
                             .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                            .color(t.colors.foreground)
+                            .color(t.colors.secondary_foreground)
+                            .single_line()
+                            .truncate()
                             .grow(1.0)
+                            .min_w(0.0)
                             .align(rune::Align::End)
-                            .pr(4.0),
+                            .pr(8.0),
                         )
                 }),
         )
 }
 
+/// A rail section's label and its action: the label sits 18 px from the rail's edge and the
+/// action's glyph lines up with the badges below it (mockup `.rsec`).
+fn section(t: &'static Tokens, title: &str, action: El, phone: bool) -> El {
+    let size = if phone { 15.0 } else { 12.0 };
+    row()
+        .w_full()
+        .h(if phone { 56.0 } else { 40.0 })
+        .pt(12.0)
+        .pl(10.0)
+        .pr(2.0)
+        .items_center()
+        .child(
+            text(title.to_owned())
+                .font(sans(size, 500.0, 20.0))
+                .color(t.colors.muted_foreground)
+                .role("heading")
+                .grow(1.0),
+        )
+        .child(action)
+}
+
 fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
-    let mark = mark_button(s, t, layer);
+    let mark = mark_button(s, t, layer, true);
     row()
         .key("crew-phone-rail-head")
         .w_full()
@@ -244,7 +258,7 @@ fn header_with_mark(
     workspace: &str,
 ) -> El {
     let clear = !collapsed && lights > 0.0;
-    let mark = mark_button(s, t, layer);
+    let mark = mark_button(s, t, layer, false);
     let mut header = row().key("rail-header").w_full().h(TOP_ROW).items_center();
     if clear {
         header = header.child(
@@ -263,26 +277,7 @@ fn header_with_mark(
             .child(mark),
     );
     if !collapsed {
-        header = header.child(
-            row()
-                .key("workspace-switch-name")
-                .role("button")
-                .label("Switch workspace")
-                .focusable(true)
-                .h(28.0)
-                .px(4.0)
-                .gap(4.0)
-                .items_center()
-                .radius(6.0)
-                .hover(t.colors.row_hover)
-                .child(
-                    text(workspace.to_owned())
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(t.colors.foreground),
-                )
-                .child(icon(&i::CHEVRON_DOWN, 12.0).color(t.colors.muted_foreground))
-                .on_press(|s: &mut State| s.overlays.open(SWITCH_MENU)),
-        );
+        header = header.child(switch_name(t, workspace, false));
     }
     match (collapsed, toggle) {
         (false, Some(toggle)) => header
@@ -292,13 +287,42 @@ fn header_with_mark(
     }
 }
 
-fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+/// The workspace's name beside the mark, which opens the same menu.
+pub(super) fn switch_name(t: &Tokens, workspace: &str, phone: bool) -> El {
+    let (size, line) = if phone { (16.0, 24.0) } else { (12.0, 16.0) };
+    let chevron = if phone {
+        &i::CHEVRON_DOWN
+    } else {
+        &i::CHEVRONS_UP_DOWN
+    };
+    row()
+        .key("workspace-switch-name")
+        .role("button")
+        .label("Switch workspace")
+        .focusable(true)
+        .h(if phone { 44.0 } else { 28.0 })
+        .px(4.0)
+        .gap(if phone { 8.0 } else { 6.0 })
+        .items_center()
+        .radius(8.0)
+        .hover(t.colors.row_hover)
+        .child(
+            text(workspace.to_owned())
+                .font(sans(size, 500.0, line))
+                .color(t.colors.foreground),
+        )
+        .child(icon(chevron, 14.0).color(t.colors.muted_foreground))
+        .on_press(|s: &mut State| s.overlays.open(SWITCH_MENU))
+}
+
+pub(super) fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>, phone: bool) -> El {
+    let side = if phone { 44.0 } else { 28.0 };
     let open = s.overlays.is_open(SWITCH_MENU);
     let trigger = row()
         .key("workspace-switch-mark")
         .role("button")
         .label("Switch workspace")
-        .size(28.0, 28.0)
+        .size(side, side)
         .center()
         .radius(6.0)
         .hover(t.colors.row_hover)
@@ -346,7 +370,7 @@ fn switch_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>, trigger: El, 
 }
 
 fn nav_item(
-    _s: &State,
+    phone: bool,
     t: &'static Tokens,
     glyph: &'static rune::Icon,
     label: &str,
@@ -354,12 +378,44 @@ fn nav_item(
     collapsed: bool,
     page: CrewPage,
 ) -> El {
-    let mut row =
-        shell::nav_row(t, glyph, label, collapsed, false).key(format!("crew-nav-{label}"));
+    let mut row = if phone {
+        phone_nav_row(t, glyph, label)
+    } else {
+        shell::nav_row(t, glyph, label, collapsed, false)
+    }
+    .key(format!("crew-nav-{label}"));
     if selected {
         row = row.fill(t.colors.foreground.alpha(0.10));
     }
     row.on_press(move |s: &mut State| s.open_crew_page(page.clone()))
+}
+
+/// `shell::nav_row` at the phone's 44 px touch row and 15 px text floor.
+fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
+    row()
+        .role("button")
+        .label(label.to_owned())
+        .w_full()
+        .h(44.0)
+        .px(12.0)
+        .gap(12.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.colors.row_hover)
+        .focusable(true)
+        .child(
+            icon(glyph, 18.0)
+                .color(t.colors.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            text(label.to_owned())
+                .font(sans(15.0, 500.0, 24.0))
+                .color(t.colors.secondary_foreground)
+                .single_line()
+                .truncate()
+                .grow(1.0),
+        )
 }
 
 pub(super) fn member_row(
@@ -376,8 +432,8 @@ pub(super) fn member_row(
         .role("button")
         .label(member.name.clone())
         .h(if phone { 64.0 } else { 44.0 })
-        .px(if collapsed { 0.0 } else { 8.0 })
-        .gap(8.0)
+        .px(if collapsed { 0.0 } else { 12.0 })
+        .gap(9.0)
         .items_center()
         .radius(8.0)
         .hover(t.colors.row_hover)
@@ -441,21 +497,16 @@ fn member_badge(
                 .color(t.colors.muted_foreground),
         );
     }
-    let chat = member.chat_id.as_deref()?;
-    let waiting = usize::from(
-        s.rail
-            .live
-            .activity
-            .get(chat)
-            .is_some_and(|record| model::chat_activity::chat_needs_you(Some(record), None)),
-    );
+    let waiting = member_waiting(s, member);
     if waiting > 0 {
         return Some(count_pill(
             t,
             waiting,
             &format!("crew-member-{}-count", member.id),
+            phone,
         ));
     }
+    let chat = member.chat_id.as_deref()?;
     s.rail
         .live
         .activity
@@ -471,21 +522,40 @@ fn member_badge(
         })
 }
 
+/// This member's share of [`super::today::things_waiting`]: their requests, plus their home
+/// chat when it needs the user for something else.
+fn member_waiting(s: &State, member: &model::crew::CrewMemberView) -> usize {
+    let approvals = &s.crew_ui.approvals;
+    let asked = approvals
+        .pending()
+        .filter(|r| s.crew_approval_member(r).is_some_and(|m| m.id == member.id))
+        .count();
+    let chat = member.chat_id.as_deref().is_some_and(|chat| {
+        !approvals.pending().any(|r| r.session_id == chat)
+            && s.rail
+                .live
+                .activity
+                .get(chat)
+                .is_some_and(|record| model::chat_activity::chat_needs_you(Some(record), None))
+    });
+    asked + usize::from(chat)
+}
+
 /// The amber "● n" pill the design puts beside Today and a member who needs you.
-fn count_pill(t: &Tokens, count: usize, key: &str) -> El {
+pub(super) fn count_pill(t: &Tokens, count: usize, key: &str, phone: bool) -> El {
     row()
         .key(key.to_owned())
         .label(model::crew::needs_you_title(count))
-        .h(18.0)
-        .px(6.0)
+        .h(if phone { 24.0 } else { 18.0 })
+        .px(if phone { 8.0 } else { 6.0 })
         .gap(4.0)
         .items_center()
-        .radius(9.0)
-        .fill(t.colors.warning.alpha(0.16))
-        .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
+        .radius(6.0)
+        .fill(t.colors.warning.alpha(0.10))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(t.colors.warning))
         .child(
             text(count.to_string())
-                .font(sans(11.0, 600.0, 14.0))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0))
                 .color(t.colors.warning),
         )
 }
@@ -500,15 +570,25 @@ pub(super) fn hire_help(s: &State, hire: El) -> El {
 
 /// The empty Members row opens the hire sheet, as "+" does.
 fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
-    let row = zero_row(t, "Hire someone", collapsed);
     if collapsed {
-        return row;
+        return el().h(8.0);
     }
-    let row = row
-        .h(if phone { 44.0 } else { 32.0 })
+    let row = row()
+        .key("crew-zero-Hire someone")
         .role("button")
         .label("Hire a teammate")
-        .radius(8.0);
+        .w_full()
+        .h(if phone { 44.0 } else { 36.0 })
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .child(
+            icon(&i::USER_PLUS, if phone { 18.0 } else { 14.0 })
+                .color(t.colors.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(zero_text(t, "Hire someone", phone));
     if s.crew.hire_blocked().is_some() {
         return hire_help(s, row);
     }
@@ -517,19 +597,21 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
         .on_press(|s: &mut State| s.edit_crew_member(None))
 }
 
-fn zero_row(t: &Tokens, label: &str, collapsed: bool) -> El {
+fn zero_row(t: &Tokens, label: &str, collapsed: bool, phone: bool) -> El {
     if collapsed {
         return el().h(8.0);
     }
     row()
         .key(format!("crew-zero-{label}"))
         .w_full()
-        .h(32.0)
+        .h(if phone { 44.0 } else { 32.0 })
         .px(12.0)
         .items_center()
-        .child(
-            text(label.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.muted_foreground),
-        )
+        .child(zero_text(t, label, phone))
+}
+
+fn zero_text(t: &Tokens, label: &str, phone: bool) -> El {
+    text(label.to_owned())
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
 }

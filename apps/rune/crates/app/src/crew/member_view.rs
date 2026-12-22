@@ -131,7 +131,11 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
     let mut head = row()
         .key("crew-member-head")
         .w_full()
-        .min_h(if phone { 52.0 } else { ui::shell::TOP_ROW })
+        .min_h(if phone {
+            ui::mobile::HEADER
+        } else {
+            ui::shell::TOP_ROW
+        })
         .px(if phone { 8.0 } else { 16.0 })
         .gap(8.0)
         .items_center()
@@ -147,31 +151,37 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
         );
     }
-    head = head
-        .child(avatar(s, m, 20.0, ui::crew_face::Motion::Ambient))
-        .child(
-            text(m.name.clone())
-                .font(sans(small, 500.0, 16.0))
-                .color(t.colors.foreground)
-                .single_line()
-                .truncate()
-                .min_w(0.0),
-        );
-    if !phone {
-        head = head.child(
-            text(format!(
-                "{}{}",
-                m.job,
-                if m.paused { " · Paused" } else { "" }
-            ))
-            .font(sans(small, 400.0, 16.0))
-            .color(t.colors.muted_foreground)
-            .single_line()
-            .truncate()
-            .min_w(0.0),
-        );
-    }
-    head = head.child(el().grow(1.0).h_full().window_drag());
+    head = head.child(avatar(
+        s,
+        m,
+        if phone { 28.0 } else { 20.0 },
+        ui::crew_face::Motion::Ambient,
+    ));
+    let line = if phone { 18.0 } else { 16.0 };
+    let name = text(m.name.clone())
+        .font(sans(small, 500.0, line))
+        .color(t.colors.foreground)
+        .single_line()
+        .truncate()
+        .min_w(0.0);
+    let job = text(format!(
+        "{}{}",
+        m.job,
+        if m.paused { " · Paused" } else { "" }
+    ))
+    .font(sans(small, 400.0, line))
+    .color(t.colors.muted_foreground)
+    .single_line()
+    .truncate()
+    .min_w(0.0);
+    // A phone stacks the job under the name.
+    head = if phone {
+        head.child(col().grow(1.0).min_w(0.0).child(name).child(job))
+    } else {
+        head.child(name)
+            .child(job)
+            .child(el().grow(1.0).h_full().window_drag())
+    };
     let modes = ui::Segmented::new(
         "Transcript detail",
         &["Simple", "Detailed"],
@@ -260,6 +270,9 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
             .min_h(if phone { 44.0 } else { 32.0 })
     };
     out = out.child(header(s, t, m, phone));
+    if phone {
+        out = out.child(banner(s, t, true));
+    }
     match &s.crew.member_chat {
         MemberChat::Open { member_id, chat_id } if member_id == id => {
             let tab = super::today::chat_tab(chat_id);

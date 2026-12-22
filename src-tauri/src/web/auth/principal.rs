@@ -103,6 +103,9 @@ pub struct RemoteAuth {
     pub(crate) device_cancellations: Mutex<Vec<DeviceSocketCancellation>>,
     /// In-memory state of requests to make changes (codes, cooldowns).
     pub(crate) change_requests: Mutex<super::change_requests::ChangeRequests>,
+    /// Push-answer token issuer/verifier for this host. Shared by the push
+    /// dispatcher and the unauthenticated answer endpoint.
+    pub(crate) push_answers: crate::web::push::answer_token::AnswerAuthority,
 }
 
 /// The computer's one name when nothing better is saved: the Connect name,
@@ -147,13 +150,14 @@ impl RemoteAuth {
         Ok(Arc::new(Self {
             push: Mutex::new(crate::web::push::subscriptions::Subscriptions::default()),
             dir: normalized_dir,
-            storage_dir: dir,
+            storage_dir: dir.clone(),
             host: RwLock::new(host),
             registry: RwLock::new(registry),
             pairing: Mutex::new(super::pairing::PairingStore::new()),
             trust_sockets: Mutex::new(Vec::new()),
             device_cancellations: Mutex::new(Vec::new()),
             change_requests: Mutex::new(super::change_requests::ChangeRequests::default()),
+            push_answers: crate::web::push::answer_token::AnswerAuthority::new(dir),
         }))
     }
 

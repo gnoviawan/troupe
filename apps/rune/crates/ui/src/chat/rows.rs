@@ -360,22 +360,6 @@ fn activity<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity) -> El {
             .transition(turn::fold_body(still))
             .children(steps(ctx, s, key, a, units, still));
         frame = frame.child(body);
-    } else {
-        // Subagents stay in the transcript when the turn folds: its groups, in launch order,
-        // under its header, once the steps have folded away (`stepsFolded`).
-        let groups: Vec<El> = layout(&a.items, |n| is_dispatch(tools, n))
-            .into_iter()
-            .filter_map(|slot| match slot {
-                Slot::Group(group) => Some(subagent_group(ctx, s, a, &group)),
-                _ => None,
-            })
-            .collect();
-        if !groups.is_empty() {
-            let (transition, delay) = turn::after_fold(still);
-            frame = frame.child(
-                col().key(format!("turn-subagents-{key}")).w_full().min_w(0.0).pl(16.0).transition(transition).enter_delay(delay).children(groups),
-            );
-        }
     }
     frame
 }
@@ -438,14 +422,10 @@ pub(super) fn layout(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Sl
     out
 }
 
-fn subagent_group<S: 'static>(ctx: &Ctx<S>, s: &S, a: &Activity, calls: &[usize]) -> El {
-    let tools = ctx.tools(s);
-    let group: Vec<&model::acp::types::Object> = calls.iter().filter_map(|n| tools.get(*n)).collect();
-    super::subagents::group(ctx.t, s, &ctx.session, &group, a.parent_turn, ctx.lenses)
-}
-
 /// The turn's steps as `TurnSteps` counts them: `layout`'s slots, with a run of thoughts alone
-/// (which draws bare) split into its thoughts.
+/// (which draws bare) split into its thoughts. Subagent dispatches are not steps: their rows live
+/// in the agents tray above the composer, so the transcript draws none of them and "Show N
+/// earlier steps" does not count them.
 pub(super) fn units(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Slot<'_>> {
     let mut out = Vec::new();
     for slot in layout(items, dispatch) {
@@ -453,6 +433,7 @@ pub(super) fn units(items: &[Item], dispatch: impl Fn(usize) -> bool) -> Vec<Slo
             Slot::Run(members) if !members.iter().any(|m| matches!(m, Item::Tool(_))) => {
                 out.extend(members.into_iter().map(|m| Slot::Run(vec![m])));
             }
+            Slot::Group(_) => {}
             slot => out.push(slot),
         }
     }
@@ -488,10 +469,7 @@ fn steps<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, a: &Activity, units: Vec<Sl
                     _ => work_run(ctx, s, &items, live),
                 }
             }
-            Slot::Group(calls) => {
-                let id = ctx.tools(s).get(calls[0]).map_or("", tool_id).to_owned();
-                reveal(&id, subagent_group(ctx, s, a, &calls))
-            }
+            Slot::Group(_) => unreachable!("`units` leaves subagent dispatches to the agents tray"),
             Slot::Step(item) => step(ctx, s, item, a.active, false),
         });
     }
@@ -660,6 +638,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         mcp_server,
         mcp_image,
         clips,
+        ring: reader.ring_of(&key, now),
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)
 }

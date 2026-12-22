@@ -103,12 +103,10 @@ pub struct ChatUi {
     /// File links being checked on the host, by request: the link as written and its probe.
     pub(crate) file_links: std::collections::BTreeMap<u64, (String, model::file_links::Probe)>,
     pub(crate) next_file_link: u64,
-    /// The chat whose Background status panel is open.
-    pub background_open: Option<String>,
-    /// The chat whose Subagents status panel is open.
-    pub subagents_open: Option<String>,
+    /// The chat whose agents sheet is open (the phone's agents tray).
+    pub agents_sheet: Option<String>,
     /// The phone Stop asking before it stops a subagent (`SubagentRowStop`).
-    pub subagent_stop_ask: Option<ui::chat::subagents_pill::StopAsk>,
+    pub subagent_stop_ask: Option<ui::chat::agents_tray::StopAsk>,
     /// What the drawn chats' running subagent timers showed at the last poll
     /// (`subagent_tick`).
     pub(crate) subagent_clock: Vec<u64>,
@@ -118,10 +116,8 @@ pub struct ChatUi {
     /// Where each chat that showed its start screen stands in the first-send morph
     /// (`chat-start-morph.tsx`).
     pub(crate) start_morph: std::cell::RefCell<BTreeMap<String, crate::chat_start::Morph>>,
-    /// The Changes panels: which is open, Discard all, the seen dots.
-    pub changes: crate::chat_changes::ChatChanges,
     /// The transcript's selection that "Add to context" would add.
-    pub selection: crate::chat_changes::ChatSelection,
+    pub selection: crate::chat_selection::ChatSelection,
     /// Thread notes read and edited for visible chats.
     pub notes: crate::notes::NotesUi,
     /// Resumes, the reload confirm and the reconnect graces.

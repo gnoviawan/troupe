@@ -1,6 +1,7 @@
 //! Crew desktop frame (rail | main) and the phone frame whose rail is the existing drawer.
 
-use rune::{El, col, row, text};
+use model::crew::CrewPage;
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
 use ui::overlay::ModalSurface;
@@ -69,79 +70,174 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, lights: f32, layer: &mut Vec
     vec![nav, shell_row]
 }
 
-/// Phone Crew: header, Today or chat, and the rail as the drawer.
+/// Phone Crew: one header, the page, the tab bar, and the rail as the drawer. A chat and the
+/// hire form take the whole screen: they have a way back in the header and no tab bar.
 pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) -> El {
     let _ = window;
-    let title = phone_title(s);
-    let header = row()
-        .key("crew-phone-header")
-        .w_full()
-        .h(mobile::HEADER)
-        .items_center()
-        .px(8.0)
-        .gap(4.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        .child(
-            mobile::icon_button(
-                t,
-                theme::icons::named("Menu").unwrap_or(&theme::icons::SLIDERS),
-                "Open Crew",
-            )
-            .key("crew-phone-menu")
-            .on_press(|s: &mut State| s.open_drawer()),
-        )
-        .child(
-            text(title)
-                .font(sans(16.0, 500.0, 24.0))
-                .color(t.colors.foreground)
-                .grow(1.0)
-                .single_line()
-                .truncate(),
-        );
+    let chat = in_chat(s);
+    let header = phone_header(s, t, layer);
+    // A page with its own header draws the banner under it.
+    let banner = header.is_some().then(|| super::member_view::banner(s, t, true));
     let mut frame = col()
         .key("crew-phone")
         .w_full()
         .h_full()
-        .child(header)
-        .child(super::member_view::banner(s, t, true))
-        .child(today::main_pane(s, t, true, layer))
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .px(16.0)
-                .py(8.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
-                .child(
-                    ui::Button::new("Today")
-                        .variant(ui::ButtonVariant::Ghost)
-                        .build(t)
-                        .min_h(44.0)
-                        .on_press(|s: &mut State| s.open_crew_page(model::crew::CrewPage::Today)),
-                )
-                .child(
-                    ui::Button::new("Crew")
-                        .variant(ui::ButtonVariant::Ghost)
-                        .build(t)
-                        .min_h(44.0)
-                        .on_press(|s: &mut State| s.open_drawer()),
-                )
-                .child(
-                    ui::Button::new("Schedule")
-                        .variant(ui::ButtonVariant::Ghost)
-                        .build(t)
-                        .min_h(44.0)
-                        .on_press(|s: &mut State| {
-                            s.open_crew_page(model::crew::CrewPage::Schedule)
-                        }),
-                ),
-        );
+        .children(header)
+        .children(banner)
+        .child(today::main_pane(s, t, true, layer));
+    if !chat && !hiring(s) {
+        frame = frame.child(phone_tabs(s, t));
+    }
     if s.overlays.is_open(crate::DRAWER) {
         frame = frame.child(phone_drawer(s, t, layer));
     }
     super::editor::layer(s, t, true, layer);
     frame
+}
+
+fn hiring(s: &State) -> bool {
+    s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none())
+}
+
+/// The open member, when the crew still has them.
+fn open_member(s: &State) -> Option<&model::crew::CrewMemberView> {
+    let CrewPage::Member { id } = &s.crew.crew_page else {
+        return None;
+    };
+    s.crew.members.iter().find(|m| &m.id == id)
+}
+
+/// A conversation is on screen, and not a member's About page.
+fn in_chat(s: &State) -> bool {
+    match &s.crew.crew_page {
+        CrewPage::Chat { .. } => true,
+        CrewPage::Member { .. } => !(s.crew_ui.about && open_member(s).is_some()),
+        _ => false,
+    }
+}
+
+/// The phone's header, or none where the page draws its own (a member's chat and About).
+fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+    if hiring(s) {
+        let close = mobile::icon_button(t, &theme::icons::X, "Close")
+            .key("crew-phone-hire-close")
+            .on_press(|s: &mut State| {
+                if s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
+                    super::editor::close_editor(s);
+                }
+            });
+        return Some(phone_bar(t, "Hire someone", Some(close), false));
+    }
+    if open_member(s).is_some() {
+        return None;
+    }
+    if in_chat(s) {
+        let back = mobile::icon_button(t, &theme::icons::CHEVRON_LEFT, "Back to Today")
+            .key("crew-phone-back")
+            .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today));
+        return Some(phone_bar(t, &phone_title(s), Some(back), true));
+    }
+    if s.crew.crew_page != CrewPage::Today {
+        return Some(phone_bar(t, &phone_title(s), None, true));
+    }
+    // The drawer over this page has the workspace menu while it is open.
+    let mark = if s.overlays.is_open(crate::DRAWER) {
+        el().size(TOUCH, TOUCH)
+    } else {
+        rail::mark_button(s, t, layer, true)
+    };
+    let waiting = today::things_waiting(s);
+    Some(
+        row()
+            .key("crew-phone-header")
+            .w_full()
+            .h(mobile::HEADER)
+            .items_center()
+            .pl(8.0)
+            .pr(16.0)
+            .child(mark)
+            .child(rail::switch_name(t, "Crew", true))
+            .child(el().grow(1.0))
+            .children(
+                (waiting > 0).then(|| rail::count_pill(t, waiting, "crew-phone-count", true)),
+            ),
+    )
+}
+
+fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
+    row()
+        .key("crew-phone-header")
+        .w_full()
+        .h(mobile::HEADER)
+        .items_center()
+        .pl(if lead.is_some() { 8.0 } else { 16.0 })
+        .pr(16.0)
+        .gap(4.0)
+        .border_sides([0.0, 0.0, if line { 1.0 } else { 0.0 }, 0.0], t.colors.border)
+        .children(lead)
+        .child(
+            text(title.to_owned())
+                .font(sans(16.0, 500.0, 24.0))
+                .color(t.colors.foreground)
+                .grow(1.0)
+                .min_w(0.0)
+                .single_line()
+                .truncate(),
+        )
+}
+
+/// Today, Crew and Schedule. Crew opens the member list, which is the drawer, so it is also the
+/// current tab on every page reached from there.
+fn phone_tabs(s: &State, t: &'static Tokens) -> El {
+    let page = &s.crew.crew_page;
+    let today = *page == CrewPage::Today;
+    let schedule = *page == CrewPage::Schedule;
+    let tab = |label: &str, glyph: &'static rune::Icon, on: bool| {
+        let ink = if on {
+            t.colors.foreground
+        } else {
+            t.colors.muted_foreground
+        };
+        col()
+            .key(format!("crew-phone-tab-{label}"))
+            .role("tab")
+            .label(label.to_owned())
+            .focus_selected(on)
+            .a11y_selected(on)
+            .focusable(true)
+            .w(80.0)
+            .gap(4.0)
+            .items_center()
+            .radius(8.0)
+            .child(icon(glyph, 24.0).color(ink).a11y_hidden())
+            .child(
+                text(label.to_owned())
+                    .font(sans(15.0, 400.0, 20.0))
+                    .color(ink),
+            )
+    };
+    row()
+        .key("crew-phone-tabs")
+        .role("tablist")
+        .label("Crew")
+        .focus_group()
+        .w_full()
+        .items_center()
+        .justify_around()
+        .py(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
+        .child(
+            tab("Today", &theme::icons::SUN, today)
+                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
+        )
+        .child(
+            tab("Crew", &theme::icons::USERS, !today && !schedule)
+                .on_press(|s: &mut State| s.open_drawer()),
+        )
+        .child(
+            tab("Schedule", &theme::icons::CALENDAR_CLOCK, schedule)
+                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Schedule)),
+        )
 }
 
 fn phone_drawer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {

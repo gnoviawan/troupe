@@ -77,6 +77,17 @@ export function SubagentElapsed({
   return <span className={cn(TIME_CLASS, className)}>{formatSubagentElapsed(ms)}</span>
 }
 
+/** A subagent's elapsed time as text (the same number {@link SubagentElapsed} shows); undefined until known. */
+export function useSubagentElapsedText(
+  toolCall: ToolCall,
+  status: SubagentStatus
+): string | undefined {
+  const current = useNow(status === 'running')
+  const observed = useObservedSettle(status)
+  const ms = subagentDurationMs(toolCall, status, current, observed)
+  return ms === undefined ? undefined : formatSubagentElapsed(ms)
+}
+
 /** First start to last end across a group; ticking while any member runs. */
 export function SubagentSpanElapsed({
   members,

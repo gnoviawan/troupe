@@ -124,6 +124,7 @@ fn redeem_once_recovers_same_key_and_credential_then_authenticates() {
     assert_eq!(device.platform, "ios");
     assert_eq!(device.approval, Approval::Approved);
     assert_eq!(device.access, Access::FullControl);
+    assert!(device.may_approve(), "a full-control pairing starts with approval answers on");
     let credential = reply.credential.clone().unwrap();
     assert_eq!(credential.len(), 43);
     assert!(auth_with_credential(dir.path(), &credential, &key, &device.id));
@@ -165,6 +166,7 @@ fn challenge_new_fails_closed_capping_full_control_grants_to_view_only() {
     let payload = signed_payload(&challenge.payload(), &grant.code, &key, true);
     let (device, _) = challenge.authenticate(&payload).unwrap();
     assert_eq!(device.access, Access::ViewOnly);
+    assert!(!device.may_approve(), "the capability never escapes the view-only cap");
 }
 
 #[test]
@@ -446,6 +448,7 @@ fn pending_device_cap_is_literal() {
             public_spki: KEY.into(),
             credential_hash: "hash".into(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
             legacy_device_id: None,

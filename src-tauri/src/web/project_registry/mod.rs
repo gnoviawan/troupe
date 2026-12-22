@@ -266,6 +266,15 @@ impl ProjectRegistry {
         }
     }
 
+    /// Every registered project folder, archived ones included, for masking
+    /// them in error reports. `None` while the registry is locked: the panic
+    /// hook calls this and must never wait.
+    #[must_use]
+    pub fn try_project_paths(&self) -> Option<Vec<String>> {
+        let g = self.inner.try_lock()?;
+        Some(g.projects.iter().filter_map(|p| p.path.clone()).collect())
+    }
+
     /// `true` once the one-shot import of the renderer's old project list ran.
     #[must_use]
     pub fn is_imported(&self) -> bool {

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo 777.
+Progress on rows that aren't skipped: no property 3, partial 65, tested 22, todo 773.
 
 ## Rows
 
@@ -407,7 +407,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
 | `663064240` | 2026-10-31 | #1602 | claude-accounts | needs Rune check | todo |  |  | fix(claude-accounts): switch accounts on a rejected turn and restart reopening chats (#1602) |
-| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | todo |  |  | fix(acp): bound agent stdout line length before buffering (#1598) |
+| `215da3eac` | 2026-10-31 | #1598 | acp | in scope | tested | For any agent stdout (text, CR, LF, CRLF, invalid UTF-8) read through buffers of 1 to 8 bytes, the bounded reader yields exactly what futures' AsyncBufReadExt::lines yields while every line is within the cap, and a line over the cap ends the stream with one InvalidData error after exactly the lines before it, nothing of the long line yielded (differential against lines(), in a harness of the production code and in CI). Wiring it into the agent connection is one call, not separately tested | `under_the_cap_the_reader_splits_lines_like_async_lines`, `a_line_over_the_cap_ends_the_stream_after_the_lines_before_it` in `src-tauri/src/acp/agent_process/bounded_lines_props_tests.rs` | fix(acp): bound agent stdout line length before buffering (#1598) |
 | `e90a25b23` | 2026-10-30 | #1576 | linux | in scope | todo |  |  | fix(linux): install bundled ripgrep outside /usr/bin (#1576) |
 | `41f057c7e` | 2026-10-29 | #1562 | chat | needs Rune check | todo |  |  | fix(chat): keep the Add to context button opaque on hover (#1562) |
 | `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | todo |  |  | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |
@@ -456,7 +456,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `82ee05784` | 2026-10-17 | #1353 | acp | needs Rune check | todo |  |  | fix(acp): tag the slash-command seq with its log epoch instead of a recovery flag (#1332) (#1353) |
 | `4eaa848b6` | 2026-10-17 | #1341 | git | in scope | todo |  |  | fix(git): run git inside WSL for projects on WSL paths (#1341) |
 | `dfbb7a982` | 2026-10-17 | #1346 | chat | needs Rune check | todo |  |  | fix(chat): keep repeated messages on scroll-back and size splice bands from the source (#1346) |
-| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | todo |  |  | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
+| `3ebfea47a` | 2026-10-17 | #1327 | acp | in scope | partial | The reopened chat's last-turn error comes from the newest turn boundary only: a prompt_complete with stopReason error, timeout or crashed reports it with the error object's string message, integer code and string providerCode, and a later user_prompt or agent_switch clears it, over random logs mixing other record types and wrongly typed fields (tested in a harness of the production code and in CI). Recording the error in the terminator (events.rs, turn.rs) and the renderer side: not covered | `the_newest_turn_boundary_decides_the_error_banner`, `a_later_prompt_or_switch_clears_a_failure` in `src-tauri/src/acp/session_payload/last_turn_error_props_tests.rs` | fix(acp): restore the last turn's error banner when a failed chat is reopened (#1327) |
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
@@ -628,7 +628,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `26eeca34b` | 2026-10-04 | #836 | server | in scope | todo |  |  | fix(server): dispatch note\_session\_registered through the EventSink trait (#836) |
 | `fd43c8566` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): terminate replay on durable holes, fan out agent chunks, derive turn state (#836 #846 #847 #838 #844c) |
 | `c84bcc790` | 2026-10-04 | #844 | web | needs Rune check | todo |  |  | fix(web): generation-gate catalog cache invalidation; restore type imports (#844) |
-| `106879a57` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): CodeRabbit fixes for state-dir precedence and question grace (#839, #841) |
+| `106879a57` | 2026-10-04 |  | server | in scope | partial | Over every combination of XDG_STATE_HOME and HOME (unset, empty, absolute, relative), with no --state-dir or path override: without a relative value the state dir is absolute and the sessions dir and projects file sit in it (or are both absent); a relative XDG_STATE_HOME never places sessions or projects, nor a relative HOME the sessions dir (tested under the config env lock, in a harness of the production code and in CI). The state dir still takes a relative value, and the projects file a relative HOME: #3296, kept as an ignored test | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them`, ignored `the_default_paths_share_one_root_with_relative_values` (#3296) in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): CodeRabbit fixes for state-dir precedence and question grace (#839, #841) |
 | `15c996f1a` | 2026-10-04 | #837 | server,web | in scope | todo |  |  | fix(server,web): CodeRabbit fixes for the agent reaper and adoption reuse (#837) |
 | `61fab083d` | 2026-10-04 | #837 | server | in scope | todo |  |  | fix(server): redact session id in cross-agent reopen rejection log (#837) |
 | `00982e795` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): mobile touch polish, updater + remote-access gating, notification doc (#843, #859) |
@@ -691,7 +691,7 @@ Progress on rows that aren't skipped: no property 3, partial 62, tested 21, todo
 | `1293b19f3` | 2026-09-16 | #704 | server | in scope | todo |  |  | fix(server): protocol hygiene bundle (binary close, store caps, agent identity, delete session) (#704) |
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
-| `f569475d5` | 2026-09-16 | #697 | server | in scope | todo |  |  | fix(server): persist project registry across restarts by default (#697) |
+| `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
 | `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |

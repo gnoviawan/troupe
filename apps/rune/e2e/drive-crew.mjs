@@ -583,10 +583,14 @@ async function run() {
 
   await step('resize to a 390×844 phone window and show the member list drawer', async () => {
     await resizeWindow(390, 844)
-    await poll('the phone Crew chrome', { key: 'crew-phone-menu' }, 15_000)
-    await clickKey('crew-phone-menu')
+    // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
+    await poll('the phone member chat', { key: 'crew-member-back' }, 15_000)
+    await clickKey('crew-member-back')
+    await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+    const today = await snapSettled('phone-today')
+    await clickKey('crew-phone-tab-Crew')
     await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
-    return await snap('phone-member-list')
+    return `${today}, ${await snapSettled('phone-member-list')}`
   })
 
   await step('open the member chat at phone width', async () => {
@@ -595,11 +599,14 @@ async function run() {
     // is what shows the click opened it.
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await waitForComposerReady()
-    return await snap('phone-member-chat')
+    return await snapSettled('phone-member-chat')
   })
 
   await step('open Settings → Approvals at phone width', async () => {
-    await clickKey('crew-phone-menu')
+    await clickKey('crew-member-back')
+    await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+    await clickKey('crew-phone-tab-Crew')
+    await poll('the drawer footer', { key: 'crew-settings' }, 10_000)
     await clickKey('crew-settings')
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)

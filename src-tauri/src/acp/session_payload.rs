@@ -1164,4 +1164,6 @@ pub(crate) fn is_interrupted_marker(record: &PersistedEventRecord) -> bool {
 }
 
 #[cfg(test)]
+mod last_turn_error_props_tests;
+#[cfg(test)]
 mod tests;

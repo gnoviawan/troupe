@@ -18,6 +18,7 @@
     "scripts/validate-pr-body.ts",
     "scripts/rebrand/*.ts",
     "scripts/termul-dev-redirect/*.ts",
+    "scripts/telemetry/*.ts",
     "scripts/canvas-eval/checks.ts",
     "scripts/canvas-eval/snapshot.ts",
     "scripts/canvas-eval/upstream.ts"
