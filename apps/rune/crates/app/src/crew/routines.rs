@@ -14,6 +14,7 @@ use ui::overlay::ToastKind;
 
 use super::about_state::{AboutTab, MemoryStatus, memory_failure};
 use super::members::Call;
+use super::routine_ask::AskNote;
 use super::routine_draft::{CHANGED, Draft, Field};
 use crate::State;
 use crate::ids::now_ms;
@@ -21,6 +22,8 @@ use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
 const RETRY_MS: f64 = 10.0 * 60_000.0;
+/// The most runs the host lists at once.
+pub(super) const WEEK_RUNS: usize = 100;
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
@@ -33,6 +36,8 @@ pub(crate) enum RunsOf {
     Member(String),
     Routine(String),
     Today,
+    /// Everyone's, for Schedule and Activity.
+    Week,
 }
 
 impl RunsOf {
@@ -41,6 +46,7 @@ impl RunsOf {
             RunsOf::Member(id) => json!({"memberId": id, "limit": 10}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": 10}),
             RunsOf::Today => json!({"limit": 50}),
+            RunsOf::Week => json!({"limit": WEEK_RUNS}),
         }
     }
 }
@@ -73,6 +79,8 @@ pub(crate) enum Act {
     Refresh,
     Runs(RunsOf),
     Save(Then),
+    /// A save for another member, in place of this proposal.
+    Move(Then, String),
     Approve(Then),
     Enable(String),
     /// The panel's asleep setting.
@@ -84,14 +92,6 @@ pub(crate) enum Act {
     Ask(String),
 }
 
-/// What the sentence box says under itself after a send.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum AskNote {
-    Sending,
-    Sent,
-    Failed(String),
-}
-
 #[derive(Default)]
 pub(crate) struct RoutinesUi {
     pub list: Routines,
@@ -100,10 +100,10 @@ pub(crate) struct RoutinesUi {
     runs: BTreeMap<RunsOf, Runs>,
     /// The sentence box's text, and the member it belongs to.
     pub ask: TextEdit,
-    ask_member: Option<String>,
+    pub(super) ask_member: Option<String>,
     pub ask_note: Option<AskNote>,
     /// The sentence each member was last sent and when, until a proposal answers it.
-    asked: BTreeMap<String, (String, f64)>,
+    pub(super) asked: BTreeMap<String, (String, f64)>,
     /// The sentence each proposed routine answers, to quote over it.
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
@@ -207,7 +207,7 @@ fn unknown_read(error: &WsError) -> bool {
         || matches!(memory_failure(error), MemoryStatus::Unsupported)
 }
 
-fn words(error: &WsError) -> String {
+pub(super) fn words(error: &WsError) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "forbidden" => CANNOT_CHANGE.to_owned(),
@@ -246,15 +246,17 @@ impl State {
             || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly)
     }
 
-    /// Today, About and the panel read routines while they are on screen. Never at boot.
+    /// Today, Schedule, Activity, About and the panel read routines while they are on screen.
+    /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
         if self.session.status != client::link::Status::Live || !self.in_crew() || !self.crew.loaded {
             return false;
         }
         let about = self.about_member_id();
         let today = self.crew.crew_page == CrewPage::Today;
+        let week = matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
         let panel = self.crew_ui.routines.panel.clone();
-        if about.is_none() && !today && panel.is_none() {
+        if about.is_none() && !today && !week && panel.is_none() {
             return false;
         }
         let mut changed = self.watch_routines();
@@ -263,6 +265,9 @@ impl State {
         }
         if today {
             changed |= self.read_runs(RunsOf::Today);
+        }
+        if week {
+            changed |= self.read_runs(RunsOf::Week);
         }
         if let Some(id) = about.filter(|_| self.crew_ui.about_tab == AboutTab::Routines) {
             changed |= self.read_runs(RunsOf::Member(id));
@@ -404,22 +409,35 @@ impl State {
         ui.follow_dialog();
         // The first proposal after a sentence is the answer to it. One that came of anything
         // else, such as a mail the member read, is the member's own idea.
+        let mut answer = None;
         for (member, id) in &proposals {
             if let Some((sentence, at)) = ui.asked.remove(member)
                 && now_ms() - at < ANSWER_MS
             {
                 ui.sentences.insert(id.clone(), sentence);
+                answer = Some(id.clone());
             }
         }
-        let Some(open) = self.about_member_id() else { return };
-        if self.crew_ui.about_tab != AboutTab::Routines || self.crew_ui.routines.dialog.is_some() {
+        if self.crew_ui.routines.dialog.is_some() {
             return;
         }
-        if let Some((_, id)) = proposals.into_iter().find(|(member, _)| *member == open) {
+        let open = match self.about_member_id() {
+            Some(open) if self.crew_ui.about_tab == AboutTab::Routines => {
+                proposals.into_iter().find(|(member, _)| *member == open).map(|(_, id)| id)
+            }
+            // Everyone's page opens only what was asked for from here.
+            None if self.on_schedule() && self.crew_ui.routines.panel.is_none() => answer,
+            _ => None,
+        };
+        if let Some(id) = open {
             log::info!("[crew.routines] a proposal arrived; opening it");
             self.crew_ui.routines.ask_note = None;
             self.edit_routine(&id);
         }
+    }
+
+    pub(crate) fn on_schedule(&self) -> bool {
+        self.in_crew() && self.crew.crew_page == CrewPage::Schedule
     }
 
     /// Open the dialog for a routine that exists: a proposal to check, or an edit.
@@ -456,7 +474,8 @@ impl State {
     fn show_changed(&mut self, id: &str) {
         let ui = &self.crew_ui.routines;
         let member = ui.list.get(id).map(|r| r.member_id.clone());
-        if ui.dialog.is_none() && ui.panel.is_none() && member.is_some() && self.about_member_id() == member {
+        let listed = member.is_some() && (self.about_member_id() == member || self.on_schedule());
+        if ui.dialog.is_none() && ui.panel.is_none() && listed {
             self.open_routine(id);
         }
     }
@@ -471,31 +490,6 @@ impl State {
             }
             None => {}
         }
-    }
-
-    /// The sentence box belongs to one member: another member starts with an empty one.
-    pub(crate) fn hold_ask_for(&mut self, member: &str) {
-        let ui = &mut self.crew_ui.routines;
-        if ui.ask_member.as_deref() != Some(member) {
-            ui.ask_member = Some(member.to_owned());
-            ui.ask = TextEdit::default();
-            ui.ask_note = None;
-        }
-    }
-
-    pub(crate) fn ask_for_routine(&mut self, member: &str) {
-        let text = self.crew_ui.routines.ask.text.trim().to_owned();
-        if text.is_empty() || self.routines_locked() || self.crew_ui.routines.ask_note == Some(AskNote::Sending) {
-            return;
-        }
-        self.crew.last_member = Some(member.to_owned());
-        self.persist_crew();
-        self.crew_ui.routines.ask_note = Some(AskNote::Sending);
-        self.routine_command(
-            "crew_routine_ask",
-            json!({"memberId": member, "text": text}),
-            Act::Ask(member.to_owned()),
-        );
     }
 
     /// Send the dialog. What the host already has is turned on by approving the revision on
@@ -525,8 +519,12 @@ impl State {
             }
             return;
         }
+        let act = match draft.replaces() {
+            Some(old) => Act::Move(then, old.clone()),
+            None => Act::Save(then),
+        };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
-            Ok(payload) => self.send_draft("crew_routine_save", payload, Act::Save(then), then),
+            Ok(payload) => self.send_draft("crew_routine_save", payload, act, then),
             Err(error) => draft.error = Some(error),
         }
     }
@@ -611,7 +609,7 @@ impl State {
     /// after a dropped link reuses its command id, so the host runs it once. An approval always
     /// gets a new id: twice does no harm, while the host's replayed answer could say "on" for a
     /// routine turned off since. Answers the fingerprint its reply comes back with.
-    fn routine_command(&mut self, kind: &'static str, payload: Value, act: Act) -> u64 {
+    pub(super) fn routine_command(&mut self, kind: &'static str, payload: Value, act: Act) -> u64 {
         // A switch or a setting settles on its own: the dialog may send the very same change.
         let own = matches!(act, Act::Enable(_) | Act::Missed(_));
         let print = fingerprint(kind, &payload) ^ u64::from(own);
@@ -658,6 +656,13 @@ impl State {
         }
         match act {
             Act::Save(then) | Act::Approve(then) => self.routine_saved(then, tag, result),
+            Act::Move(then, old) => {
+                let saved = result.is_ok();
+                self.routine_saved(then, tag, result);
+                if saved {
+                    self.routine_command("crew_routine_delete", json!({"routineId": old}), Act::Delete(old));
+                }
+            }
             Act::Enable(id) => {
                 self.crew_ui.routines.switching.remove(&id);
                 if !(matches!(&result, Err(e) if past(e)) && self.pick_new_time(&id)) {
@@ -808,7 +813,7 @@ impl State {
                 draft.saving = None;
                 if conflict {
                     draft.stale();
-                } else if e.code == "not_found" && draft.routine.is_some() {
+                } else if e.code == "not_found" && draft.routine.is_some() && draft.replaces().is_none() {
                     draft.start_over();
                 } else if past(&e) {
                     draft.when_open = true;
@@ -825,25 +830,5 @@ impl State {
                 }
             }
         }
-    }
-
-    fn asked(&mut self, member: &str, result: Result<Option<Value>, WsError>) {
-        let name = self.crew.members.iter().find(|m| m.id == member).map_or(member, |m| m.name.as_str());
-        let note = match &result {
-            Ok(_) => AskNote::Sent,
-            Err(e) if e.code == "CREW_MEMBER_BUSY" => {
-                AskNote::Failed(format!("{name} is busy. Try again in a minute."))
-            }
-            Err(e) => AskNote::Failed(words(e)),
-        };
-        let ui = &mut self.crew_ui.routines;
-        if ui.ask_member.as_deref() != Some(member) {
-            return;
-        }
-        if result.is_ok() {
-            let sentence = std::mem::take(&mut ui.ask).text.trim().to_owned();
-            ui.asked.insert(member.to_owned(), (sentence, now_ms()));
-        }
-        ui.ask_note = Some(note);
     }
 }

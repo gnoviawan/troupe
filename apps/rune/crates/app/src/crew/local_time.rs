@@ -78,7 +78,7 @@ pub(super) fn moment_ms(at: Minute) -> Option<i64> {
 }
 
 /// Whole local days from `now` to `ms`: 0 today, 1 tomorrow, -1 yesterday.
-fn days_from(ms: i64, now: i64) -> i64 {
+pub(super) fn days_from(ms: i64, now: i64) -> i64 {
     let start = |at: i64| crate::ids::day_start(at as f64);
     ((start(ms) - start(now)) / DAY_MS).round() as i64
 }
@@ -105,6 +105,16 @@ fn dated(at: Minute, now: i64) -> String {
 /// "Thu 10 Dec".
 pub(super) fn weekday_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, day)| format!("{} {}", DAYS[day % 7], date(at)))
+}
+
+/// "Saturday".
+pub(super) fn weekday(ms: i64) -> &'static str {
+    local(ms).map_or("", |(_, day)| model::crew_routine_when::WEEKDAYS[day % 7])
+}
+
+/// "19 Dec".
+pub(super) fn day_date(ms: i64) -> String {
+    local(ms).map_or_else(String::new, |(at, _)| date(at))
 }
 
 /// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.

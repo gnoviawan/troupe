@@ -297,6 +297,38 @@ impl When {
             None => words,
         })
     }
+
+    /// How often, in a word or two, for a row that already shows the time. None for a schedule
+    /// only the host can describe.
+    #[must_use]
+    pub fn cadence(&self) -> Option<String> {
+        Some(match self.repeat {
+            Repeat::Day => "Daily".to_owned(),
+            Repeat::Weekdays => "Weekdays".to_owned(),
+            Repeat::Week => "Weekly".to_owned(),
+            Repeat::Month => "Monthly".to_owned(),
+            Repeat::Once => "Once".to_owned(),
+            Repeat::Every => return self.words("", |_| String::new()),
+            Repeat::Custom => return None,
+        })
+    }
+
+    /// Which days, short enough for the time column of a routine that is off: "1st, 15th".
+    #[must_use]
+    pub fn brief(&self) -> String {
+        let few = |parts: Vec<String>, many: &str| {
+            if parts.len() > 2 { format!("{} {many}", parts.len()) } else { parts.join(", ") }
+        };
+        match self.repeat {
+            Repeat::Week => {
+                let days = WEEK.iter().filter(|day| self.days.contains(*day));
+                few(days.map(|day| WEEKDAYS[usize::from(*day)][..3].to_owned()).collect(), "days")
+            }
+            Repeat::Month => few(self.dates.iter().map(|d| ordinal(*d)).collect(), "dates"),
+            Repeat::Every => "Often".to_owned(),
+            _ => self.cadence().unwrap_or_else(|| "Custom".to_owned()),
+        }
+    }
 }
 
 /// `HH:MM` or `H:MM` on a 24-hour clock.

@@ -9,7 +9,8 @@ use troupe_protocol::ws::{WsError, WsWatchName};
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::routine_draft::{Draft, Field};
-use crate::crew::routines::{AskNote, Then};
+use crate::crew::routine_ask::AskNote;
+use crate::crew::routines::Then;
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -17,7 +18,7 @@ use crate::{State, crew};
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 
-fn routine(id: &str) -> Value {
+pub(crate) fn routine(id: &str) -> Value {
     json!({
         "id": id, "memberId": "mia", "name": "Morning sweep", "message": "Sort the new emails.",
         "when": {"kind": "cron", "expr": "0 8 * * *", "timezone": crate::chat_strips::user_timezone()},
@@ -38,7 +39,7 @@ fn past(mut routine: Value) -> Value {
 /// The host's answer when one like that is turned on.
 const PASSED: (&str, &str) = ("VALIDATION_ERROR", "the time of this routine has passed; pick a new time");
 
-fn proposal(id: &str) -> Value {
+pub(crate) fn proposal(id: &str) -> Value {
     let mut out = routine(id);
     out["proposed"] = json!(true);
     out["armed"] = json!(false);
@@ -56,7 +57,7 @@ fn tab() -> State {
     s
 }
 
-fn frame(s: &mut State, routines: &[Value]) {
+pub(crate) fn frame(s: &mut State, routines: &[Value]) {
     s.apply(Output::WatchDelta {
         watch: WsWatchName::Crew,
         scope: "routines".into(),
@@ -72,7 +73,7 @@ fn with(routines: &[Value]) -> State {
 }
 
 /// `(call, payload, command id)` of every request of one kind.
-fn calls(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
+pub(crate) fn calls(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
     s.session
         .sync
         .sent
@@ -86,7 +87,7 @@ fn calls(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
         .collect()
 }
 
-fn answer(s: &mut State, kind: &str, result: Result<Value, (&str, &str)>) {
+pub(crate) fn answer(s: &mut State, kind: &str, result: Result<Value, (&str, &str)>) {
     let call = calls(s, kind).last().expect("a request on the wire").0;
     let result = result.map(Some).map_err(|(code, message)| WsError {
         code: code.into(),
@@ -96,7 +97,7 @@ fn answer(s: &mut State, kind: &str, result: Result<Value, (&str, &str)>) {
     s.apply(Output::Reply { call, result });
 }
 
-fn watches(s: &State) -> usize {
+pub(crate) fn watches(s: &State) -> usize {
     s.session
         .sync
         .sent
@@ -105,7 +106,7 @@ fn watches(s: &State) -> usize {
         .count()
 }
 
-fn set_message(s: &mut State, words: &str) {
+pub(crate) fn set_message(s: &mut State, words: &str) {
     s.crew_ui.routines.dialog.as_mut().expect("the dialog").message = TextEdit::new(words);
 }
 

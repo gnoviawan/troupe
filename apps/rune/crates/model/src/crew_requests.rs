@@ -243,6 +243,15 @@ impl ApprovalRequest {
         contains_word(tool, &SEND_WORDS) || contains_word(&self.title, &SEND_WORDS)
     }
 
+    /// It was answered with one of its allow options.
+    #[must_use]
+    pub fn allowed(&self) -> bool {
+        let picked = self.answer.as_ref().and_then(|a| a.option_id.as_deref());
+        self.options
+            .iter()
+            .any(|o| Some(o.option_id.as_str()) == picked && matches!(o.kind.as_str(), "allow_once" | "allow_always"))
+    }
+
     fn drafted(&self) -> Option<&str> {
         self.draft.as_deref().filter(|d| !d.trim().is_empty())
     }
@@ -486,10 +495,6 @@ impl Approvals {
     pub fn result_line(&self, r: &ApprovalRequest) -> String {
         let sends = r.sends();
         let answer = r.answer.as_ref();
-        let picked_kind = answer
-            .and_then(|a| a.option_id.as_deref())
-            .and_then(|id| r.options.iter().find(|o| o.option_id == id))
-            .map(|o| o.kind.as_str());
         let base = match r.state {
             RequestState::AutoAllowed => match self.saved_rules.iter().find(|rule| rule.matches(r)) {
                 Some(rule) => format!("Allowed by rule {}", rule.label),
@@ -502,9 +507,7 @@ impl Approvals {
                 _ => "Edited",
             }
             .to_owned(),
-            _ if matches!(picked_kind, Some("allow_once" | "allow_always")) => {
-                (if sends { "Sent" } else { "Allowed" }).to_owned()
-            }
+            _ if r.allowed() => (if sends { "Sent" } else { "Allowed" }).to_owned(),
             _ => (if sends { "Didn't send" } else { "Didn't allow" }).to_owned(),
         };
         match answer.and_then(|a| a.device_name.as_deref()).filter(|n| !n.is_empty()) {

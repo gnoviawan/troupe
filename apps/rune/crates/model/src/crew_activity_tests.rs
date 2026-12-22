@@ -1,0 +1,119 @@
+use serde_json::json;
+
+use super::*;
+
+const NOW: i64 = 30 * 24 * 3_600_000;
+const HOUR: i64 = 3_600_000;
+
+fn request(id: &str, member: &str, state: &str, at: i64) -> ApprovalRequest {
+    serde_json::from_value(json!({
+        "requestId": id, "memberId": member, "state": state, "createdAt": at, "title": "Send the reply to Pak Budi",
+        "options": [
+            {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+        ],
+        "answer": {"optionId": "yes", "at": at},
+        "resolvedAt": if state == "pending" { None } else { Some(at) },
+    }))
+    .expect("a request")
+}
+
+fn run(id: &str, member: &str, status: &str, at: i64) -> RoutineRun {
+    serde_json::from_value(json!({
+        "runId": id, "routineId": "sweep", "memberId": member, "routineName": "Morning sweep", "status": status,
+        "scheduledFor": at, "startedAt": at, "finishedAt": at,
+    }))
+    .expect("a run")
+}
+
+fn id<'a>(row: &Row<'a>) -> &'a str {
+    match row.what {
+        What::Waiting(r) | What::Auto(r) | What::Answered(r) => &r.request_id,
+        What::Failed(run) | What::Done(run) => &run.run_id,
+    }
+}
+
+fn ids<'a>(rows: &[Row<'a>]) -> Vec<&'a str> {
+    rows.iter().map(id).collect()
+}
+
+fn both() -> (Vec<ApprovalRequest>, Vec<RoutineRun>) {
+    let requests = vec![
+        request("waits", "mia", "pending", NOW - 4 * HOUR),
+        request("auto", "leo", "auto_allowed", NOW - 2 * HOUR),
+        request("answered", "mia", "answered", NOW - 6 * HOUR),
+        request("expired", "mia", "expired", NOW - HOUR),
+    ];
+    let runs = vec![
+        run("failed", "leo", "failed", NOW - 3 * HOUR),
+        run("done", "mia", "succeeded", NOW - 5 * HOUR),
+        run("skipped", "mia", "skipped", NOW - HOUR),
+        run("running", "mia", "running", NOW),
+    ];
+    (requests, runs)
+}
+
+fn all<'a>(requests: &'a [ApprovalRequest], runs: &'a [RoutineRun], member: Option<&str>) -> Vec<Row<'a>> {
+    // The test's requests outlive the closure's borrow, so the owner is looked up by id.
+    feed(requests, runs, NOW, member, |r| {
+        requests.iter().find(|x| x.request_id == r.request_id).and_then(|x| x.member_id.as_deref())
+    })
+}
+
+#[test]
+fn requests_and_runs_make_one_list_newest_first() {
+    let (requests, runs) = both();
+    let rows = all(&requests, &runs, None);
+    assert_eq!(ids(&rows), ["auto", "failed", "waits", "done", "answered"]);
+}
+
+#[test]
+fn each_segment_lists_and_counts_its_own_rows() {
+    let (requests, runs) = both();
+    let rows = all(&requests, &runs, None);
+    let listed = |filter| ids(&shown(&rows, filter));
+    assert_eq!(listed(Filter::All).len(), 5);
+    assert_eq!(listed(Filter::NeedsYou), ["waits"]);
+    assert_eq!(listed(Filter::Sent), ["auto"]);
+    assert_eq!(listed(Filter::Failed), ["failed"]);
+    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [5, 1, 1, 1]);
+}
+
+#[test]
+fn one_member_keeps_only_their_rows() {
+    let (requests, runs) = both();
+    assert_eq!(ids(&all(&requests, &runs, Some("leo"))), ["auto", "failed"]);
+}
+
+#[test]
+fn the_feed_ends_after_seven_days_but_what_waits_stays() {
+    let old = NOW - KEEP_MS - 1;
+    let requests = [request("waits", "mia", "pending", old), request("answered", "mia", "answered", old)];
+    let runs = [run("old", "mia", "succeeded", old), run("edge", "mia", "succeeded", NOW - KEEP_MS)];
+    assert_eq!(ids(&all(&requests, &runs, None)), ["edge", "waits"]);
+}
+
+#[test]
+fn a_long_feed_shows_its_newest_200_rows() {
+    let runs: Vec<RoutineRun> = (0..250).map(|n| run(&format!("r{n}"), "mia", "succeeded", NOW - n)).collect();
+    let rows = all(&[], &runs, None);
+    let listed = shown(&rows, Filter::All);
+    assert_eq!((listed.len(), id(&listed[0]), id(&listed[199])), (MAX_ROWS, "r0", "r199"));
+}
+
+#[test]
+fn a_row_says_who_did_what() {
+    let mut r = request("r", "leo", "pending", NOW);
+    assert_eq!(What::Waiting(&r).title("Leo"), "Leo wants to send the reply to Pak Budi");
+    assert_eq!(What::Auto(&r).title("Leo"), "Leo was allowed to send the reply to Pak Budi");
+    assert_eq!(What::Answered(&r).title("Leo"), "You allowed Leo to send the reply to Pak Budi");
+    r.answer.as_mut().expect("an answer").option_id = Some("no".into());
+    assert_eq!(What::Answered(&r).title("Leo"), "You didn't allow Leo to send the reply to Pak Budi");
+    r.title = "wants to post the promo".into();
+    assert_eq!(What::Waiting(&r).title("Leo"), "Leo wants to post the promo");
+    r.title = "Pak Budi asked why the order is late.".into();
+    assert_eq!(What::Waiting(&r).title("Leo"), "Leo asks: Pak Budi asked why the order is late.");
+    let failed = run("f", "leo", "failed", NOW);
+    assert_eq!(What::Failed(&failed).title("Leo"), "Morning sweep stopped");
+    assert_eq!(What::Done(&failed).title("Leo"), "Leo · Morning sweep");
+}

@@ -24,6 +24,7 @@ fn slots_and_endings_name_their_day() {
     assert_eq!(ended(now - DAY, now), "Yesterday");
     assert_eq!(ended(now - 3 * DAY, now), "14 Dec");
     assert_eq!(weekday_date(now), "Thu 17 Dec");
+    assert_eq!((weekday(now), day_date(now).as_str()), ("Thursday", "17 Dec"));
     assert_eq!(date_at_from(now, now), "17 Dec at 12:00");
     assert!(is_tomorrow(now + DAY, now) && !is_tomorrow(now, now));
 }

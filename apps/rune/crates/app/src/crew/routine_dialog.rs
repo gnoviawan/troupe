@@ -1,7 +1,7 @@
 //! The routine dialog (mockup 34): check what a member set up, write a new routine, or edit
 //! one. A centred dialog on a desktop window and a bottom sheet on a phone.
 
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, CrewPage};
 use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
 use model::crew_routines::{MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed};
 use rune::{El, TextEdit, col, row, text};
@@ -18,6 +18,8 @@ use super::routine_parts::{FADE, MISSED_LABELS, choices, device_zone, missed_at,
 use super::routines::Then;
 use crate::State;
 
+/// Overlay key of the member menu.
+const WHO: &str = "crew-routine-who";
 const REPEAT: &str = "crew-routine-repeat";
 const UNIT: &str = "crew-routine-unit";
 const MISSED: &str = "crew-routine-missed";
@@ -28,7 +30,7 @@ const NEAR_CAP: usize = MAX_MESSAGE_BYTES - 1024;
 /// Close the dialog and every menu it can open. A save on the wire still lands.
 pub(super) fn close(s: &mut State) {
     s.crew_ui.routines.dialog = None;
-    for menu in [REPEAT, UNIT, MISSED, DATE] {
+    for menu in [WHO, REPEAT, UNIT, MISSED, DATE] {
         s.close(menu);
     }
 }
@@ -78,6 +80,7 @@ fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool)
     let size = if touch { 15.0 } else { 12.0 };
     let stored = draft.routine.as_ref().and_then(|id| s.crew_ui.routines.list.get(id));
     let (lead, rest) = match stored {
+        _ if draft.replaces().is_some() => ("New routine".to_owned(), format!("for {}", m.name)),
         // Only a routine that answers this person's own sentence is from what they wrote.
         _ if draft.proposed && draft.sentence.is_some() => {
             (m.name.clone(), "set this up from what you wrote".to_owned())
@@ -115,9 +118,7 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
         );
     }
     let locked = s.routines_locked() || draft.saving.is_some();
-    let who = line(t, "Who", touch)
-        .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
-        .child(value(t, &m.name, touch));
+    let who = who_row(s, t, draft, m, locked, touch, menus);
     let then = line(t, "Then", touch).child(value(t, &format!("Posts in {}'s chat", m.name), touch));
     let missed = line(t, "If this computer is asleep", touch).child(
         picker(
@@ -175,6 +176,29 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
         );
     }
     out
+}
+
+/// Who it is for. Schedule is everyone's page, so there another member can be picked until the
+/// routine is turned on; a member's own tab is about them.
+fn who_row(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
+    let out = line(t, "Who", touch).child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still));
+    if s.crew.crew_page != CrewPage::Schedule || !draft.can_move() || s.crew.members.len() < 2 {
+        return out.child(value(t, &m.name, touch));
+    }
+    let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
+    let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
+    let picked = ids.iter().position(|id| *id == m.id);
+    choices(s, t, WHO, "crew-routine-who-pick", "Who", &names, picked, menus, move |s, n| {
+        if let Some(draft) = &mut s.crew_ui.routines.dialog {
+            draft.member = ids[n].clone();
+            draft.error = None;
+            draft.tried = false;
+        }
+    });
+    out.child(
+        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch)
+            .on_press(|s: &mut State| s.overlays.open(WHO)),
+    )
 }
 
 /// One row of the card: its title on the left, with room for a control.

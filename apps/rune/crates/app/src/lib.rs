@@ -191,6 +191,8 @@ mod crew_code_rail_tests;
 mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_routines_tests;
+#[cfg(test)]
+mod crew_schedule_tests;
 mod device_trust;
 mod device_trust_access;
 mod device_trust_allow;
@@ -1468,6 +1470,12 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
             ("crew-routine-marker-detailed", crew::marker_detailed_scene),
+            ("crew-schedule", crew::schedule_scene),
+            ("crew-schedule-all", crew::schedule_all_scene),
+            ("crew-schedule-empty", crew::schedule_empty_scene),
+            ("crew-activity", crew::activity_scene),
+            ("crew-activity-needs-you", crew::activity_needs_you_scene),
+            ("crew-activity-failed", crew::activity_failed_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-edit", crew::approval_edit_scene),

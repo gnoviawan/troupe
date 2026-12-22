@@ -34,6 +34,15 @@ fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
 }
 
 #[derive(Default)]
+pub(crate) struct Feeds {
+    /// Schedule lists every routine instead of the week.
+    pub all_routines: bool,
+    pub filter: model::crew_activity::Filter,
+    /// Activity keeps one member's rows.
+    pub member: Option<String>,
+}
+
+#[derive(Default)]
 pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
@@ -49,6 +58,8 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    /// What Schedule and Activity show of the week.
+    pub(crate) feeds: Feeds,
     pub mutation_pending: bool,
     /// How wide the desktop main pane is this frame, for a page that splits only with room.
     pub(crate) pane_width: std::cell::Cell<f32>,

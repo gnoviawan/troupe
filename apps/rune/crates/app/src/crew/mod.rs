@@ -3,6 +3,7 @@
 //! chat with a synthetic `Tab::AgentChat` so the Code tabs stay untouched.
 
 mod about;
+mod activity;
 pub(crate) mod approvals;
 mod approval_card;
 mod approval_scenes;
@@ -17,6 +18,7 @@ mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod rail;
+pub(crate) mod routine_ask;
 mod routine_dialog;
 pub(crate) mod routine_draft;
 mod routine_panel;
@@ -30,6 +32,12 @@ pub use routine_scenes::{
     today_columns_scene,
 };
 pub(crate) mod routines;
+mod schedule;
+mod schedule_scenes;
+pub use schedule_scenes::{
+    activity_failed_scene, activity_needs_you_scene, activity_scene, schedule_all_scene, schedule_empty_scene,
+    schedule_scene,
+};
 mod scenes;
 pub use scenes::{
     about_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
@@ -117,6 +125,9 @@ impl State {
     /// Put a Crew page on screen without closing what the user has open.
     pub(crate) fn show_crew_page(&mut self, page: CrewPage) {
         let close_about = !matches!(page, CrewPage::Member { .. });
+        if page == CrewPage::Schedule && self.crew.crew_page != CrewPage::Schedule {
+            self.enter_schedule();
+        }
         self.save_about_role();
         log::info!("[crew] open page {page:?}");
         if let CrewPage::Settings = page {

@@ -152,3 +152,23 @@ fn times_and_dates_read_as_typed() {
         assert_eq!(parse_dates(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn a_schedule_has_a_short_form_for_the_week_view() {
+    let of = |when: &Value| {
+        let when = When::parse(when);
+        (when.cadence(), when.brief())
+    };
+    for (stored, cadence, brief) in [
+        (cron("0 8 * * *"), "Daily", "Daily"),
+        (cron("0 17 * * 5"), "Weekly", "Fri"),
+        (cron("0 17 * * 0,1"), "Weekly", "Mon, Sun"),
+        (cron("0 17 * * 1,3,5"), "Weekly", "3 days"),
+        (cron("0 9 1,15 * *"), "Monthly", "1st, 15th"),
+        (json!({"kind": "every", "every_ms": 1_800_000, "anchor_ms": 7}), "Every 30 minutes", "Often"),
+        (json!({"kind": "at", "at": 5_000}), "Once", "Once"),
+    ] {
+        assert_eq!(of(&stored), (Some(cadence.to_owned()), brief.to_owned()));
+    }
+    assert_eq!(of(&json!({"kind": "app_items"})), (None, "Custom".to_owned()));
+}

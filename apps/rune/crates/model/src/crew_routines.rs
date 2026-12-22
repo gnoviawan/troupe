@@ -307,6 +307,12 @@ impl Routines {
         self.all.retain(|r| r.id != id);
     }
 
+    /// Everyone's, in the host's order.
+    #[must_use]
+    pub fn all(&self) -> &[CrewRoutine] {
+        &self.all
+    }
+
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&CrewRoutine> {
         self.all.iter().find(|r| r.id == id)

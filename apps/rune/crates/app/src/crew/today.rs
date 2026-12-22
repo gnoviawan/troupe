@@ -34,18 +34,8 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
             &format!("Group {id}"),
             "No group conversations yet.",
         ),
-        CrewPage::Schedule => placeholder(
-            t,
-            phone,
-            "Schedule",
-            "Nothing scheduled yet. Routines will appear here when available.",
-        ),
-        CrewPage::Activity => placeholder(
-            t,
-            phone,
-            "Activity",
-            "Nothing finished yet. What your crew finishes shows up here.",
-        ),
+        CrewPage::Schedule => super::schedule::page(s, t, phone, layer),
+        CrewPage::Activity => super::activity::page(s, t, phone, layer),
         CrewPage::Today => today_pane(s, t, phone),
     }
 }
@@ -355,7 +345,7 @@ fn placeholder(t: &'static Tokens, phone: bool, title: &str, copy: &str) -> El {
         )
 }
 
-fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {
+pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {
     let mut bar = row()
         .key("crew-top")
         .w_full()

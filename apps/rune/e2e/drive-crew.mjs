@@ -594,19 +594,26 @@ async function run() {
     return shot
   })
 
-  await step('see the routine on Today, then switch it off', async () => {
+  await step('see the routine on Today, Schedule and Activity, then switch it off', async () => {
     if (!routines) return skipped(NO_ROUTINES)
     // Paused routines have no next slot, so Today comes before the switch.
     await clickKey('crew-nav-Today')
     await poll('a Coming up row', { keyPrefix: 'crew-today-slot-' }, 15_000)
     const today = await snapSettled('today-coming-up')
+    // A routine turned off has no slot either, so the week comes before the switch too.
+    await clickKey('crew-nav-Schedule')
+    await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
+    const week = await snapSettled('schedule-week')
+    await clickKey('crew-nav-Activity')
+    await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
+    const feed = await snapSettled('activity-feed')
     await clickKey('crew-member-ana')
     await waitForComposerReady()
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
     await clickElement(await poll('the switch', { keyPrefix: 'crew-routine-switch-' }, 10_000))
     await poll('the paused line', { contains: '· Paused' }, 15_000)
-    return `${today}, ${await snapSettled('routine-paused')}`
+    return `${today}, ${week}, ${feed}, ${await snapSettled('routine-paused')}`
   })
 
   await step('return to the Job tab', async () => {

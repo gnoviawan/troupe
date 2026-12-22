@@ -11,7 +11,7 @@ mod abilities;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]
-mod routines;
+pub(super) mod routines;
 
 use crate::State;
 use model::crew::{CrewMemberView, MemberChat};

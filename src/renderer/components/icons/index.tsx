@@ -144,6 +144,7 @@ import {
   ScissorsIcon,
   Search01Icon,
   SearchList01Icon,
+  Sent02Icon,
   ServerIcon,
   Settings01Icon,
   ShieldAlertIcon,
@@ -361,6 +362,7 @@ export const Ruler = hugeIcon('Ruler', RulerIcon)
 export const Smartphone = hugeIcon('Smartphone', SmartPhone01Icon)
 export const Tablet = hugeIcon('Tablet', Tablet01Icon)
 export const Scissors = hugeIcon('Scissors', ScissorsIcon)
+export const Send = hugeIcon('Send', Sent02Icon)
 export const Server = hugeIcon('Server', ServerIcon)
 export const ShieldAlert = hugeIcon('ShieldAlert', ShieldAlertIcon)
 export const ShieldCheck = hugeIcon('ShieldCheck', ShieldCheckIcon)

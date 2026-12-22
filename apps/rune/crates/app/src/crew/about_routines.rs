@@ -2,22 +2,22 @@
 //! them for another, and what ran lately. The phone's About page shows the list on its own (68).
 
 use model::crew::CrewMemberView;
-use model::crew_routines::{CrewRoutine, MAX_ASK_BYTES, RoutineRun, RunStatus, Status, UNSUPPORTED, clip_bytes};
+use model::crew_routines::{CrewRoutine, RoutineRun, RunStatus, Status, UNSUPPORTED};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::overlay::{FieldMenu, Menu, MenuItem};
-use ui::paint::shadows;
+use ui::overlay::{Menu, MenuItem};
 use ui::settings::{card, empty_state};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::section_meta;
 use crate::State;
 use crate::crew::about_state::AboutTab;
 use crate::crew::local_time;
-use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time};
-use crate::crew::routines::{AskNote, RunsOf};
+use crate::crew::routine_ask::ask;
+use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time, try_again};
+use crate::crew::routines::RunsOf;
 
 /// Overlay key of a row's menu.
 const ROW_MENU: &str = "crew-routine-menu";
@@ -47,7 +47,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         Status::Ready => {
             body.extend(paused_note(s, t, m, phone));
             body.push(rows(s, t, m, phone, true));
-            body.push(ask(s, t, m, phone));
+            body.push(ask(s, t, m, phone, None));
             row_menu(s, t, layer);
         }
     }
@@ -97,16 +97,6 @@ pub(super) fn phone_list(s: &State, t: &'static Tokens, m: &CrewMemberView) -> O
     )
 }
 
-fn try_again(t: &'static Tokens) -> El {
-    Button::new("Try again")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-routines-retry")
-        .min_h(32.0)
-        .on_press(|s: &mut State| s.retry_routines())
-}
-
 fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
     row().w_full().min_h(52.0).px(14.0).py(8.0).items_center().child(
         text(words.to_owned())
@@ -126,7 +116,7 @@ fn rows(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, full: bo
 }
 
 /// `full` adds the icon and the menu; the phone's short list is words and a switch.
-fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, phone: bool, full: bool) -> El {
+pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, phone: bool, full: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.routines;
     let locked = s.routines_locked();
@@ -243,118 +233,6 @@ fn row_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             s.crew_ui.routines.delete = Some(delete.clone());
         }))
         .overlay(t, layer, &format!("crew-routine-more-{id}"));
-}
-
-/// The sentence box: a raised one-line field over a foot that says what happens to it.
-fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
-    let c = &t.colors;
-    let ui = &s.crew_ui.routines;
-    let sending = ui.ask_note == Some(AskNote::Sending);
-    let locked = s.routines_locked() || sending;
-    let size = if phone { 15.0 } else { 14.0 };
-    let (submit, send, new) = (m.id.clone(), m.id.clone(), m.id.clone());
-    let field = Input::new(&ui.ask)
-        .label(format!("Tell {} what to do and when", m.name))
-        .placeholder("Every Friday at 17:00, send me a summary of the week")
-        .coarse(phone)
-        .disabled(locked)
-        .build(t)
-        .key("crew-routine-ask")
-        .grow(1.0)
-        .min_w(0.0)
-        .px(0.0)
-        .fill(c.popover.alpha(0.0))
-        .border(0.0, c.border)
-        .hover_border(c.popover.alpha(0.0))
-        .focus_within_ring(0.0, 0.0, c.focus_ring)
-        .on_edit_menu(|s: &mut State| &mut s.crew_ui.routines.ask)
-        .on_input_change(|s: &mut State, _| {
-            let ask = &mut s.crew_ui.routines.ask;
-            let clipped = clip_bytes(&ask.text, MAX_ASK_BYTES);
-            if clipped.len() != ask.text.len() {
-                let clipped = clipped.to_owned();
-                ask.amend_text(clipped);
-            }
-        })
-        .on_submit(move |s: &mut State, _tx: &mut rune::Tx| s.ask_for_routine(&submit));
-    let card = shadows(
-        row()
-            .key("crew-routine-ask-card")
-            .w_full()
-            .pl(16.0)
-            .pr(10.0)
-            .py(10.0)
-            .gap(8.0)
-            .items_center()
-            .radius(20.0)
-            .fill(c.popover)
-            .child(field)
-            .child(
-                Button::icon_only(&i::ARROW_UP, format!("Send to {}", m.name), ButtonSize::IconSm)
-                    .variant(ButtonVariant::Composer)
-                    .disabled(locked || ui.ask.text.trim().is_empty())
-                    .build(t)
-                    .key("crew-routine-ask-send")
-                    .on_press(move |s: &mut State| s.ask_for_routine(&send)),
-            ),
-        &t.shadows.shadow_control,
-    );
-    let (foot, ink) = match &ui.ask_note {
-        None => (format!("Say when and what. {} sets it up and shows it to you first.", m.name), c.muted_foreground),
-        Some(AskNote::Sending) => (format!("Sending to {}…", m.name), c.muted_foreground),
-        Some(AskNote::Sent) => {
-            (format!("Sent to {}. You'll check it here before it's on.", m.name), c.muted_foreground)
-        }
-        Some(AskNote::Failed(why)) => (why.clone(), c.destructive),
-    };
-    // The member may answer with a question instead of a routine: that is in the chat.
-    let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
-        let member = m.id.clone();
-        Button::new("Open chat")
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .build(t)
-            .key("crew-routine-ask-open")
-            .min_h(if phone { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| s.open_crew_member(&member))
-    });
-    let foot = row()
-        .w_full()
-        .min_h(36.0)
-        .pl(16.0)
-        .pr(8.0)
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(
-            text(foot)
-                .key("crew-routine-ask-note")
-                .role("status")
-                .font(sans(size - 2.0, 400.0, 18.0))
-                .color(ink)
-                .wrap()
-                .grow(1.0)
-                .min_w(180.0),
-        )
-        .children(chat)
-        .child(
-            Button::new("Set it up yourself")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .disabled(s.routines_locked())
-                .build(t)
-                .key("crew-routine-new")
-                .min_h(if phone { 44.0 } else { 28.0 })
-                .on_press(move |s: &mut State| s.new_routine(&new)),
-        );
-    col()
-        .key("crew-routine-ask-box")
-        .w_full()
-        .radius(20.0)
-        .border(0.5, c.border)
-        .fill(c.muted)
-        .child(card)
-        .child(foot)
 }
 
 fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool) -> El {

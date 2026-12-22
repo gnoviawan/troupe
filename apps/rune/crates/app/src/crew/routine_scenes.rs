@@ -20,11 +20,11 @@ fn now() -> i64 {
 }
 
 /// Local midnight today plus `ms`.
-fn today(ms: i64) -> i64 {
+pub(super) fn today(ms: i64) -> i64 {
     crate::ids::day_start(crate::ids::now_ms()) as i64 + ms
 }
 
-fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
+pub(super) fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
     json!({
         "id": id, "memberId": member, "name": name, "revision": 1, "enabled": true, "proposed": false,
         "message": "Sort the new emails. Put anything from a customer under Customers, and tell me what needs an answer.",
@@ -36,7 +36,7 @@ fn routine(id: &str, member: &str, name: &str, cron: &str, next: i64) -> Value {
     })
 }
 
-fn run(id: &str, routine: (&str, &str), member: &str, status: &str, at: i64, summary: Value) -> Value {
+pub(super) fn run(id: &str, routine: (&str, &str), member: &str, status: &str, at: i64, summary: Value) -> Value {
     let mut out = json!({
         "runId": id, "routineId": routine.0, "routineName": routine.1, "memberId": member, "trigger": "scheduled",
         "scheduledFor": at, "startedAt": at, "status": status, "chatId": format!("crew-{member}"),
@@ -65,7 +65,7 @@ fn rows() -> Vec<Value> {
     vec![sweep, emails, chase]
 }
 
-fn show(s: &mut State, routines: Vec<Value>) {
+pub(super) fn show(s: &mut State, routines: Vec<Value>) {
     s.crew_routines_watched(&json!({ "routines": routines }));
 }
 
@@ -118,7 +118,7 @@ fn next_friday() -> i64 {
     today(day.unwrap_or(1) * DAY + 17 * HOUR)
 }
 
-fn propose(routine: &mut Value) {
+pub(super) fn propose(routine: &mut Value) {
     routine["proposed"] = json!(true);
     routine["armed"] = json!(false);
     routine["proposedBy"] = json!("Mia");

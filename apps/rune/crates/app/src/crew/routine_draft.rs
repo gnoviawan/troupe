@@ -68,6 +68,8 @@ fn with_moment(mut when: When, since: i64) -> When {
 
 pub(crate) struct Draft {
     pub member: String,
+    /// The member the host has the routine under.
+    home: String,
     /// The routine it edits. None until a new one is first saved.
     pub routine: Option<String>,
     pub revision: i64,
@@ -119,6 +121,7 @@ impl Draft {
     pub fn new(member: &str, now: i64) -> Draft {
         let mut draft = Draft {
             member: member.to_owned(),
+            home: member.to_owned(),
             routine: None,
             revision: 0,
             proposed: false,
@@ -281,6 +284,7 @@ impl Draft {
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
+        self.home = routine.member_id.clone();
         self.saving = None;
         self.stored = true;
         self.listed = false;
@@ -341,10 +345,22 @@ impl Draft {
         self.routine.is_some() && !self.proposed && !self.enabled
     }
 
+    /// Whether another member can be picked: nobody has turned the routine on yet.
+    pub fn can_move(&self) -> bool {
+        self.routine.is_none() || self.proposed
+    }
+
+    /// The proposal that a save for another member takes the place of. The host never moves a
+    /// routine between members, so that save makes a new one.
+    pub fn replaces(&self) -> Option<&String> {
+        self.routine.as_ref().filter(|_| self.member != self.home)
+    }
+
     /// Nothing differs from what the host has.
     pub fn untouched(&self) -> bool {
         let Some(stored) = &self.opened else { return false };
-        self.name.text == stored.name
+        self.replaces().is_none()
+            && self.name.text == stored.name
             && self.message.text == stored.message
             && self.missed == stored.missed
             && self.picked().is_ok_and(|picked| picked == stored.when)
@@ -397,7 +413,8 @@ impl Draft {
     /// The `crew_routine_save` payload, or the field to fix first. `enabled` is sent only when
     /// this press decides it: left out, the host keeps what it has.
     pub fn payload(&self, then: Then, zone: &str, now: i64) -> Result<Value, (Field, String)> {
-        let enabled = match (&self.routine, then) {
+        let stored = self.routine.as_ref().filter(|_| self.replaces().is_none());
+        let enabled = match (stored, then) {
             (None, _) => Some(then == Then::Close),
             (Some(_), Then::Close) if self.turns_on => Some(true),
             _ => None,
@@ -427,7 +444,7 @@ impl Draft {
         if let Some(enabled) = enabled {
             out["enabled"] = json!(enabled);
         }
-        if let Some(id) = &self.routine {
+        if let Some(id) = stored {
             out["routineId"] = json!(id);
             out["baseRevision"] = json!(self.revision);
         }

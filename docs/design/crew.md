@@ -15,6 +15,14 @@ Mode lives in Rune's client-local device record `crew/workspace`. It is not stor
 
 Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
 
+## Schedule and Activity
+
+**Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a failed run always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal.
+
+**Activity** joins the approval ledger and the routine runs of the last seven days, newest first, at most 200 rows. The host lists at most 100 runs at once, and the page says so when it reaches that. A host without the ledger shows runs only, and one without routines shows requests only.
+
+Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`.
+
 ## Shortcuts
 
 Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.
