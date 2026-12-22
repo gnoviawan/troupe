@@ -41,7 +41,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `a slash inside a word, a caret after a space or no caret opens nothing`() {
+    fun `a slash inside a word or a caret after a space or no caret opens nothing`() {
         assertNull(findSlashTrigger("/review the diff", 9))
         assertNull(findSlashTrigger("/review ", 8))
         assertNull(findSlashTrigger("open src/app", 12))
@@ -96,7 +96,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `file hits become mentions joined to the root, files then folders, ignored last`() {
+    fun `file hits become mentions joined to the root with files then folders and ignored last`() {
         val hits = listOf(
             FileNameHit("node_modules/x/login.ts", isDirectory = false, ignored = true),
             FileNameHit("src/routes/login", isDirectory = true, ignored = false),
@@ -122,9 +122,9 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `the bold letters are the query's run, else its letters in order`() {
+    fun `the bold letters are the query run or else its letters in order`() {
         assertEquals(listOf(0, 1, 2, 3, 4), matchedIndices("login.css", "Login"))
-        assertEquals(listOf(0, 3, 6), matchedIndices("login.css", "lis"))
+        assertEquals(listOf(0, 3, 7), matchedIndices("login.css", "lis"))
         assertEquals(emptyList(), matchedIndices("login.css", "zz"))
         assertEquals(emptyList(), matchedIndices("login.css", " "))
     }
