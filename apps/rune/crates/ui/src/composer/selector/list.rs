@@ -74,13 +74,16 @@ fn heading(spec: &SelectorSpec<'_>) -> (String, Option<&'static str>) {
     let next = if spec.empty_chat { "starts this chat" } else { "from your next message" };
     let when = match &p.view {
         PanelView::Search { count, .. } => return (if *count == 1 { "1 match".to_owned() } else { format!("{count} matches") }, None),
-        PanelView::Favorites { .. } => return ("Favorites".to_owned(), Some("model and effort in one click")),
+        PanelView::Favorites { .. } => return ("Favorites".to_owned(), Some("from every provider")),
         PanelView::More { .. } => return ("Add provider".to_owned(), None),
         PanelView::Other { .. } => Some(next),
         PanelView::Effective { .. } if spec.armed => Some(next),
         PanelView::Current { .. } => Some("keeps this agent"),
         _ => None,
     };
+    if p.view_id.is_none() {
+        return ("Models".to_owned(), None);
+    }
     (name_of(p, p.view_id.as_deref()), when)
 }
 
@@ -141,10 +144,19 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
     match &p.view {
         PanelView::Search { count: 0, .. } => only(message(t, "No models or providers match.", Some("Try another name."), Lead::None, phone)),
         PanelView::Favorites { favorites } if favorites.is_empty() => {
-            only(message(t, "No favorites yet.", Some("Star a model to keep it here with the effort you use it at."), Lead::None, phone))
+            // A favorite is a row once its provider has listed the model.
+            let (title, detail) = if spec.starred_ids.is_empty() {
+                ("No favorites yet.", "Star a model to keep it here.")
+            } else {
+                ("Your favorites are not available yet.", "They show once their providers list their models.")
+            };
+            only(message(t, title, Some(detail), Lead::None, phone))
         }
         PanelView::Install { tab, entry, installing, install_blocked, can_install } => {
             only(install(t, key, tab, entry_disable_reason(entry), *installing, *install_blocked, *can_install, phone, hooks))
+        }
+        PanelView::Effective { catalog: None, .. } if p.effective_id.is_none() => {
+            only(message(t, "No provider yet.", Some("Add one to pick its models."), Lead::None, phone))
         }
         PanelView::Effective { catalog: None, .. } => only(message(t, "This agent gives no model choice.", spec.capabilities.as_deref(), Lead::None, phone)),
         PanelView::Current { catalog: None } => {
@@ -242,7 +254,7 @@ fn section_heading<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, sect
         return Some(heading.children(glyph).child(section_label(t, scale, label.clone())));
     };
     let count = section.rows.len();
-    let (on, act) = (hooks.act.clone(), SelectorAct::ToggleSection(section.key.clone()));
+    let (on, act) = (hooks.act.clone(), SelectorAct::ToggleSection { key: section.key.clone(), open: !open });
     let mut heading = heading
         .key(format!("{}-family-{label}", spec.key))
         .role("button")

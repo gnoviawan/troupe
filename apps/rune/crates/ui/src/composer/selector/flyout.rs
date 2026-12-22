@@ -6,7 +6,8 @@ use rune::{El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, row, text
 use theme::Tokens;
 
 use super::rows::{PANEL_PAD, ROW_PX};
-use super::{SelectorAct, SelectorHooks};
+use super::{MODE_OPTION, SelectorAct, SelectorHooks};
+use crate::composer::controls::{Risk, mode_kind};
 use crate::overlay::Placement;
 use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
@@ -218,8 +219,14 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
         let off = disabled || choice.unavailable;
         let me = menu.choice_key(&choice.value);
         let name = if choice.unavailable { format!("{} — {REJECTED_TITLE}", choice.name) } else { choice.name.clone() };
+        // A finger has no hover help, so there the description is a second line.
+        let description = choice.description.as_ref().filter(|_| !choice.unavailable);
+        let detail = description.filter(|_| touch).map(|d| text(d.clone()).font(words).color(c.muted_foreground).wrap_anywhere().a11y_hidden());
+        let risky = menu.option_id == MODE_OPTION && mode_kind(&choice.value).0 == Risk::Danger;
+        let ink = if risky { c.warning } else { c.foreground };
         let mut item = row()
             .key(me.clone())
+            .py(if detail.is_some() { 4.0 } else { 0.0 })
             .role("menuitemradio")
             .label(name)
             .checked(selected)
@@ -231,8 +238,8 @@ fn choice_list<S: 'static>(t: &'static Tokens, menu: &ChoiceMenu<'_>, disabled: 
             .radius(6.0)
             .focusable(!off)
             .disabled(off)
-            .child(text(choice.name.clone()).font(words).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0));
-        if let Some(d) = choice.description.as_ref().filter(|_| !choice.unavailable) {
+            .child(col().grow(1.0).min_w(0.0).child(text(choice.name.clone()).font(words).color(ink).single_line().truncate()).children(detail));
+        if let Some(d) = description.filter(|_| !touch) {
             item = item.help(d.clone());
         }
         if selected {

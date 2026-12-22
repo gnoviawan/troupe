@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use model::selector::{AgentTab, row_accessible_name, row_tooltip};
-use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, el, icon, row, text};
+use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -150,7 +150,8 @@ pub(super) struct ModelRow {
     pub pick: SelectorAct,
 }
 
-/// A model on one line, and its star. The star of a model that is neither in use nor a favorite
+/// A model on one line, and its star. A finger has no hover help, so there the description is a
+/// second line. The star of a model that is neither in use nor a favorite
 /// shows under the pointer.
 pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, args: ModelRow, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
@@ -162,6 +163,11 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
     if description.is_none() {
         words = words.help_when_truncated(name.clone());
     }
+    let lines = if scale.touch { description } else { None };
+    if let Some(d) = lines {
+        words = col().grow(1.0).shrink().min_w(0.0).child(words.grow(0.0)).child(text(d.to_owned()).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
+    }
+    let height = if lines.is_some() && scale.phone { 56.0 } else { scale.row() };
     let mut main = row()
         .key(format!("{}-btn", args.key))
         .role("button")
@@ -170,7 +176,7 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .h(scale.row())
+        .h(height)
         .pl(ROW_PX)
         .pr(8.0)
         .gap(ROW_PX)
@@ -180,7 +186,7 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
         .disabled(disabled)
         .children(glyph)
         .child(words);
-    if description.is_some() {
+    if description.is_some() && !scale.touch {
         main = main.help(row_tooltip(&name, None, description));
     }
     if !disabled {
@@ -190,7 +196,7 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
     let mut out = row()
         .key(args.key.clone())
         .w_full()
-        .min_h(scale.row())
+        .min_h(height)
         .items_center()
         .radius(6.0)
         .hover(c.foreground.alpha(if args.selected { 0.0 } else { 0.06 }))

@@ -164,13 +164,14 @@ pub(super) fn busy<S: 'static>(t: &Tokens, key: &str, agent_name: &str, target: 
     } else {
         "This chat is busy. Wait for the queued prompts or the open request to finish.".to_owned()
     };
-    let question = words(question, t.colors.foreground, phone).role("status").grow(1.0);
+    // The strip has one height, and the question keeps to it.
+    let question = words(question, t.colors.foreground, phone).max_lines(if can_cancel { 2 } else { 3 }).role("status");
     let wait = button(t, "Wait", ButtonVariant::Secondary, format!("{key}-busy-wait"), SelectorAct::Wait, phone, hooks);
     let out = if can_cancel {
         let stop = button(t, "Cancel turn and switch", ButtonVariant::Default, format!("{key}-busy-cancel"), SelectorAct::CancelTurnAndSwitch, phone, hooks);
-        col().w_full().gap(8.0).child(question).child(row().w_full().gap(8.0).justify_end().child(wait).child(stop))
+        col().w_full().gap(4.0).child(question).child(row().w_full().gap(8.0).justify_end().child(wait).child(stop))
     } else {
-        row().w_full().gap(12.0).items_center().child(question).child(wait)
+        row().w_full().gap(12.0).items_center().child(question.grow(1.0)).child(wait)
     };
     out.key(format!("{key}-busy"))
 }

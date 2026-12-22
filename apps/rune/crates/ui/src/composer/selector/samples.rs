@@ -465,7 +465,6 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         open_flyout: None,
         options_open: ui.options_open,
         setup,
-        confirm_model: ui.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
         other_sign_in: (sample == S::SignIn).then(|| sign_in(sample, fields)),
         badges: [(CURSOR.to_owned(), "Needs Node".to_owned())].into_iter().collect(),
         not_set_up: [OPENCODE.to_owned()].into_iter().collect(),

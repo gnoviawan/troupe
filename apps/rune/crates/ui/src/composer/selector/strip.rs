@@ -82,9 +82,9 @@ pub(super) fn strip<S: 'static>(
     let key = &spec.key;
     let scale = Scale::of(spec);
     let height = if scale.touch { 106.0 } else { 80.0 };
-    let frame = col().key(format!("{key}-selector-strip")).w_full().min_h(height).px(PX).pt(6.0).pb(8.0).gap(4.0);
+    let frame = col().key(format!("{key}-selector-strip")).w_full().h(height).min_h(height).px(PX);
     if let Some(target) = asked(spec) {
-        return frame.justify_center().child(busy(t, key, &spec.current_agent_name, &target, spec.turn_busy, scale.phone, hooks));
+        return frame.py(4.0).justify_center().child(busy(t, key, &spec.current_agent_name, &target, spec.turn_busy, scale.phone, hooks));
     }
 
     let has_more = options.has_more(foot);
@@ -135,7 +135,7 @@ pub(super) fn strip<S: 'static>(
             row().key(format!("{key}-no-effort")).w_full().h(scale.row()).items_center().child(text(none).font(scale.words()).color(c.muted_foreground).single_line().truncate())
         }
     };
-    frame.child(line).child(effort)
+    frame.pt(6.0).pb(8.0).gap(4.0).child(line).child(effort)
 }
 
 /// Opens the options the strip has no room for in the list's place, and closes them.

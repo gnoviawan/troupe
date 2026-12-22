@@ -206,6 +206,8 @@ fn more_options_hold_the_mode_and_a_mode_that_asks_for_nothing_warns() {
     press(&mut rt, "opt-mode");
     assert_eq!(rt.state.acts, [SelectorAct::ToggleFlyout(Some("mode".into()))]);
     let mut rt = with(|s| (s.more, s.flyout) = (true, Some("mode".into())));
+    let risky = at(&rt, "opt-flyout-mode-mode-bypassPermissions").path;
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&risky) && e.text_color == Some(c.warning)), "before it is picked, too");
     press(&mut rt, "opt-flyout-mode-mode-default");
     assert_eq!(rt.state.acts, [SelectorAct::SetOption { option_id: MODE_OPTION.into(), value: "default".into() }]);
 }
@@ -229,4 +231,12 @@ fn the_search_field_shows_its_edge() {
     let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
     let field = at(&sheet(Sample::ManyModels, 390.0), "selector-search-band");
     assert_eq!((field.border_color, field.rect[3]), (Some(c.field_border), 44.0));
+}
+
+#[test]
+fn a_finger_reads_a_models_description_under_its_name() {
+    let rt = sheet(Sample::Main, 390.0);
+    let row = at(&rt, "model-Opus 4.5").rect;
+    let words = shown(&rt, "Most capable for hard work").expect("the description").rect;
+    assert!(words[1] > row[1] && words[1] + words[3] <= row[1] + row[3], "{words:?} in {row:?}");
 }

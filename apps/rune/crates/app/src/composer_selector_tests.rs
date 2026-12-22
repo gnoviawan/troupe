@@ -1332,7 +1332,16 @@ fn the_search_field_drives_the_rows_the_providers_and_the_effort() {
     let view = |rt: &rune::Runtime<crate::State>| rt.state.selector_projection(&host, &rt.state.selector_ctx(&host)).view;
     assert!(matches!(view(&rt), model::selector::PanelView::Favorites { .. }));
     search_key(&mut rt, &host, NavKey::NextProvider);
+    assert_eq!(focused(&rt), Some(format!("{key}-tab-agent-1")), "the launcher starts the agent it opens, so the keys only reach it");
+    key_in(&mut rt, rune::Key::Enter);
     assert!(matches!(view(&rt), model::selector::PanelView::Effective { .. }));
+
+    // With the options over the list its rows take no key.
+    rt.update(|s, tx| s.selector_act(&host, SelectorAct::ShowOptions(true), tx));
+    search_key(&mut rt, &host, NavKey::Down);
+    search_key(&mut rt, &host, NavKey::Enter);
+    assert!(rt.state.draft(&host).is_some_and(|d| d.agent_open && d.selector.highlight.is_none()));
+    search_key(&mut rt, &host, NavKey::Escape);
 
     search_key(&mut rt, &host, NavKey::Down);
     search_key(&mut rt, &host, NavKey::Enter);

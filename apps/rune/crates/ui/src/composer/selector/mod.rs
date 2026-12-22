@@ -130,8 +130,6 @@ pub struct SelectorSpec<'a> {
     pub options_open: bool,
     /// When set, replaces the list body with `PanelAgentSetup`.
     pub setup: Option<SetupView<'a>>,
-    /// The model a busy chat asks about before it switches to it.
-    pub confirm_model: Option<String>,
     /// The sign-in of the viewed agent whose models could not load, when it asks for one.
     pub other_sign_in: Option<SignInView<'a>>,
     /// Per-config status badge (`"Not set up"`, `"Install"`, `"Update"`, etc.).
@@ -188,7 +186,7 @@ pub enum SelectorAct {
     /// "Add provider".
     ShowMore,
     /// A press on the heading of a list section that folds.
-    ToggleSection(String),
+    ToggleSection { key: String, open: bool },
     /// "More options" opened or closed.
     ShowOptions(bool),
     OpenSetup(String),

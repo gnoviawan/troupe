@@ -283,8 +283,12 @@ impl State {
                 if act == SelectorAct::ShowMore { draft.selector.show_more() } else { draft.selector.show_favorites() }
                 self.selector_focus_search(host, tx);
             }
-            SelectorAct::ToggleSection(key) => self.draft_mut(host).selector.toggle_section(key),
+            SelectorAct::ToggleSection { key, open } => self.draft_mut(host).selector.fold_section(key, open),
             SelectorAct::ShowOptions(open) => {
+                // The options take the place of a setup too.
+                if open && self.draft(host).is_some_and(|d| d.selector.setup_config_id.is_some()) {
+                    self.selector_act(host, SelectorAct::SetupBack, tx);
+                }
                 let ui = &mut self.draft_mut(host).selector;
                 ui.open_flyout = None;
                 ui.options_open = open;
@@ -304,7 +308,13 @@ impl State {
                 model_id,
                 values,
             } => {
+                let before = self.selector_projection(host, &self.selector_ctx(host));
+                self.draft_mut(host).selector.hold_sections(&before);
                 self.selector_pick(host, config_id.as_deref(), &model_id, values, tx);
+                // Enter in a search goes on from the row that was pressed.
+                let after = self.selector_projection(host, &self.selector_ctx(host));
+                self.draft_mut(host).selector.highlight = after.row_of(config_id.as_deref(), &model_id).filter(|_| after.searching);
+                self.selector_focus_search(host, tx);
             }
             SelectorAct::ToggleFavorite {
                 config_id,
@@ -472,8 +482,8 @@ impl State {
         draft.selector_search = fresh_search();
     }
 
-    /// After a press in the rail the search takes the keys again, so the arrows move in the list
-    /// it opened. Not for a finger: the search would raise its keyboard.
+    /// After a press in the rail or on a model the search takes the keys again, so the arrows go
+    /// on in the list. Not for a finger: the search would raise its keyboard.
     fn selector_focus_search(&self, host: &Host, tx: &mut Tx) {
         if self.draft(host).is_some_and(|d| d.agent_open) && !ui::pointer::coarse() {
             tx.focus(format!("{}-selector-search", host.key()), false);
@@ -488,6 +498,17 @@ impl State {
 
     /// A key of the search field (`onSearchKeyDown`).
     fn selector_key(&mut self, host: &Host, key: NavKey, tx: &mut Tx) {
+        // The accounts cover the list: Escape goes back to it, and its rows take no key.
+        if self.account_view(host).is_some_and(|account| account.open) {
+            match key {
+                NavKey::Escape => {
+                    self.session.composer.account_chips.open = None;
+                    return;
+                }
+                NavKey::Enter | NavKey::Down | NavKey::Up => return,
+                _ => {}
+            }
+        }
         let ctx = self.selector_ctx(host);
         let projection = self.selector_projection(host, &ctx);
         let edit = option_sections(&ctx).0;
@@ -497,6 +518,13 @@ impl State {
                 let projection = self.selector_projection(host, &ctx);
                 reveal_highlight(&host.key(), &projection, tx);
             }
+            KeyStep::Provider(sel::RailStop::Favorites) => self.selector_act(host, SelectorAct::ShowFavorites, tx),
+            KeyStep::Provider(sel::RailStop::Agent(id)) => match host {
+                Host::Chat(_) => self.selector_act(host, SelectorAct::SelectTab(id), tx),
+                // The launcher takes and starts the agent it opens, so the keys only reach its
+                // tile, and Enter there opens it.
+                Host::Launcher(_) => tx.focus(format!("{}-tab-{id}", host.key()), true),
+            },
             KeyStep::Act(act, words) => {
                 self.selector_act(host, act, tx);
                 tx.announce(words, rune::LiveRegion::Polite);
@@ -1335,6 +1363,8 @@ pub(crate) enum KeyStep {
     None,
     /// The highlight moved.
     Moved,
+    /// The rail's stop before or after the open one.
+    Provider(sel::RailStop),
     /// A press on something else in the panel, and what a reader hears of it.
     Act(SelectorAct, String),
     Pick(Box<sel::ListRow>),
@@ -1352,18 +1382,13 @@ pub(crate) fn key_step(ui: &mut sel::PanelUiState, projection: &PanelProjection,
             EscapeOutcome::ClearedQuery => KeyStep::Cleared,
             _ => KeyStep::None,
         },
+        // The rows are out of sight.
+        NavKey::Down | NavKey::Up | NavKey::Enter if ui.list_covered() => KeyStep::None,
         NavKey::Down | NavKey::Up => {
             ui.step_highlight(projection, key == NavKey::Down);
             KeyStep::Moved
         }
-        NavKey::NextProvider | NavKey::PreviousProvider => match projection.rail_step(key == NavKey::NextProvider) {
-            Some(sel::RailStop::Favorites) => KeyStep::Act(SelectorAct::ShowFavorites, "Favorites".to_owned()),
-            Some(sel::RailStop::Agent(id)) => {
-                let name = tab_in(projection, &id).map(|tab| tab.name).unwrap_or_default();
-                KeyStep::Act(SelectorAct::SelectTab(id), name)
-            }
-            None => KeyStep::None,
-        },
+        NavKey::NextProvider | NavKey::PreviousProvider => projection.rail_step(key == NavKey::NextProvider).map_or(KeyStep::None, KeyStep::Provider),
         NavKey::LessEffort | NavKey::MoreEffort => match sel::step_effort(edit, key == NavKey::MoreEffort) {
             Some((option_id, level)) => {
                 KeyStep::Act(SelectorAct::SetOption { option_id: option_id.to_owned(), value: level.value.clone() }, format!("Effort {}", level.name))

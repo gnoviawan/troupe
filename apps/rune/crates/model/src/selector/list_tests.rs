@@ -1,6 +1,6 @@
 //! The open list's rows: families, headings, the highlight and the rail's steps.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
@@ -107,16 +107,31 @@ fn a_short_list_has_no_headings_and_a_long_one_has_a_heading_for_each_family() {
 }
 
 #[test]
-fn a_family_folds_on_its_heading_and_the_one_in_use_starts_open() {
+fn a_family_folds_on_its_heading_and_no_pick_folds_or_opens_it() {
     let mut ui = PanelUiState::default();
     let fusion = |p: &PanelProjection| p.list.last().map(|s| (s.key.clone(), s.open)).expect("Fusion");
-    let (key, open) = fusion(&panel(&ui, &long_list(), "Fusion 7"));
-    assert_eq!(open, Some(true));
-    ui.toggle_section(key.clone());
+    let (key, open) = fusion(&panel(&ui, &long_list(), "Auto"));
+    assert_eq!(open, Some(false));
+    ui.fold_section(key.clone(), true);
+    for active in ["Auto", "Fusion 7"] {
+        assert_eq!(fusion(&panel(&ui, &long_list(), active)).1, Some(true), "{active}");
+    }
+    ui.fold_section(key, false);
     assert_eq!(fusion(&panel(&ui, &long_list(), "Fusion 7")).1, Some(false));
-    assert_eq!(fusion(&panel(&ui, &long_list(), "Auto")).1, Some(true), "a press opens the one that starts folded");
-    ui.toggle_section(key);
-    assert_eq!(fusion(&panel(&ui, &long_list(), "Auto")).1, Some(false));
+
+    let mut ui = PanelUiState::default();
+    let before = panel(&ui, &long_list(), "Fusion 7");
+    assert_eq!(fusion(&before).1, Some(true), "the family in use starts open");
+    ui.hold_sections(&before);
+    assert_eq!(fusion(&panel(&ui, &long_list(), "Auto")).1, Some(true), "and stays open after a pick elsewhere");
+}
+
+#[test]
+fn a_model_is_found_on_its_agent() {
+    let mut ui = PanelUiState::default();
+    ui.set_query("5".to_owned());
+    let p = panel(&ui, &[model("GPT-5"), model("Opus 5")], "Opus 5");
+    assert_eq!((p.row_of(None, "Opus 5"), p.row_of(Some(CODEX), "GPT-5"), p.row_of(Some(CODEX), "Opus 5")), (Some(1), Some(2), None));
 }
 
 #[test]
