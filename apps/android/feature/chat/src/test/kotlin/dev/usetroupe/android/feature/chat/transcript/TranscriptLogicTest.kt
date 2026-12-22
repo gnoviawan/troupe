@@ -88,8 +88,8 @@ class TranscriptLogicTest {
         // A list that scrolls loads older pages itself at the top: no pill over the rows it scrolls.
         assertNull(TranscriptFollow.banner(history, atLiveEdge = false))
         assertNull(TranscriptFollow.banner(history, atLiveEdge = true))
-        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = true, scrollable = false))
-        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = false, scrollable = false))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = true, fits = true))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = false, fits = true))
     }
 
     @Test

@@ -25,6 +25,19 @@ internal object TranscriptFollow {
 
     fun showJump(pinned: Boolean, distancePx: Int, thresholdPx: Int): Boolean = !pinned && distancePx > thresholdPx
 
+    /**
+     * Every row is laid out and together they fit the viewport below the list's own [baseTopPx]
+     * padding: the list cannot scroll for its content, so it can never reach its top by scrolling.
+     * Space the "Load more" pill adds on top is left out, so showing it does not change the answer.
+     */
+    fun contentFits(info: LazyListLayoutInfo, baseTopPx: Int): Boolean {
+        val visible = info.visibleItemsInfo
+        if (visible.size < info.totalItemsCount) return false
+        if (visible.isEmpty()) return true
+        val extent = visible.last().offset + visible.last().size - visible.first().offset
+        return extent <= info.viewportSize.height - baseTopPx - info.afterContentPadding
+    }
+
     /** A user scroll toward newer content that ends within the threshold pins again. */
     fun repins(towardNewer: Boolean, distancePx: Int, thresholdPx: Int): Boolean = towardNewer && distancePx <= thresholdPx
 
@@ -65,16 +78,16 @@ internal object TranscriptFollow {
 
     /**
      * What the older-history banner shows (`OlderHistoryBanner.tsx:23-44`), or null. With older
-     * pages left, a list too short to scroll offers "Load more" (v2 G3): it can never reach the
-     * top by scrolling, so [shouldLoadOlder] never fires. A list that scrolls loads at the top by
-     * itself, and draws no pill over the rows a swipe there must scroll.
+     * pages left, a list whose rows [fits] the screen offers "Load more" (v2 G3): it can never
+     * reach the top by scrolling, so [shouldLoadOlder] never fires. A longer list loads at the top
+     * by itself, and draws no pill over the rows a swipe there must scroll.
      */
-    fun banner(history: OlderHistory, atLiveEdge: Boolean, scrollable: Boolean = true): OlderBanner? = when (history.phase) {
+    fun banner(history: OlderHistory, atLiveEdge: Boolean, fits: Boolean = false): OlderBanner? = when (history.phase) {
         OlderHistoryPhase.Loading -> OlderBanner.Loading
         OlderHistoryPhase.Error -> OlderBanner.Error
         OlderHistoryPhase.Idle -> when {
             history.atHead -> if (!atLiveEdge) OlderBanner.StartOfChat else null
-            !scrollable -> OlderBanner.LoadMore
+            fits -> OlderBanner.LoadMore
             else -> null
         }
     }

@@ -211,10 +211,20 @@ internal fun TranscriptList(
     }
     val unread = if (follow.pinned) 0 else TranscriptFollow.unread(rows.size, follow.rowsWhenUnpinned)
 
+    val baseTopPx = with(density) { ListTop.roundToPx() }
+    val fits by remember(listState, baseTopPx) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo, baseTopPx) } }
+    val banner = TranscriptFollow.banner(state.olderHistory, atLiveEdge = follow.pinned, fits = fits)
+
     Box(modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(start = ChatGutter, end = ChatGutter, top = 24.dp, bottom = 24.dp),
+            // "Load more" sits in the flow above the first row (v2 G3), so it covers none of them.
+            contentPadding = PaddingValues(
+                start = ChatGutter,
+                end = ChatGutter,
+                top = if (banner == OlderBanner.LoadMore) LoadMoreTop else ListTop,
+                bottom = 24.dp,
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 // No live region: the shell announces turn events itself (`aria-live="off"` on the phone).
@@ -230,12 +240,11 @@ internal fun TranscriptList(
         }
         EdgeFade(Modifier.align(Alignment.TopCenter), top = true, color = colors.terminalBg)
         EdgeFade(Modifier.align(Alignment.BottomCenter), top = false, color = colors.terminalBg)
-        val scrollable = listState.canScrollForward || listState.canScrollBackward
-        TranscriptFollow.banner(state.olderHistory, atLiveEdge = follow.pinned, scrollable = scrollable)?.let { banner ->
-            if (banner == OlderBanner.LoadMore) {
+        banner?.let { shown ->
+            if (shown == OlderBanner.LoadMore) {
                 LoadMoreBanner(onLoad = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
             } else {
-                OlderHistoryBanner(banner, onRetry = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
+                OlderHistoryBanner(shown, onRetry = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
             }
         }
         JumpToLatest(
@@ -299,6 +308,10 @@ internal fun OlderHistoryBanner(banner: OlderBanner, onRetry: () -> Unit, modifi
         }
     }
 }
+
+/** The list's top padding; with "Load more" shown, the pill's 16dp inset, 44dp and an 8dp gap. */
+private val ListTop = 24.dp
+private val LoadMoreTop = 68.dp
 
 /**
  * v2 G3 "Older messages · Load more": the history glyph and muted 14/20 words with "Load more"

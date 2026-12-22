@@ -244,6 +244,8 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
                             ),
                             if (header) colors.mutedForeground else colors.foreground,
                             colors,
+                            // The cell's full width, so an end or centre alignment has room to act.
+                            modifier = Modifier.fillMaxWidth(),
                             softWrap = false,
                         )
                     }
