@@ -135,6 +135,15 @@ fn a_trailing_element_stays_inside_and_the_label_gives_way() {
 }
 
 #[test]
+fn an_icon_only_wait_swaps_the_glyph_for_the_spinner_in_place() {
+    let icons = |rt: &Runtime<S>| rt.elements().len();
+    let idle = run(|| Button::icon_only(&theme::icons::ARROW_UP, "Send", ButtonSize::IconSm).loading(false));
+    let busy = run(|| Button::icon_only(&theme::icons::ARROW_UP, "Send", ButtonSize::IconSm).loading(true));
+    assert_eq!(info(&idle).rect, info(&busy).rect, "the button keeps its size");
+    assert_eq!(icons(&idle), icons(&busy), "one mark at a time");
+}
+
+#[test]
 fn a_wrapping_button_grows_instead_of_leaving_its_container() {
     fn narrow(_: &(), _: &mut Cx<()>) -> El {
         let t = theme::tokens("termul", true);

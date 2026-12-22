@@ -2,11 +2,11 @@
 //! variant; `default` is the filled one, and `composer` is the same fill reserved for send, stop
 //! and launch.
 
-use rune::{Color, El, Icon, el, icon, row, text};
+use rune::{Color, El, Icon, Transition, el, icon, row, text};
 use theme::Tokens;
 
 use super::spinner::Spinner;
-use crate::motion::quick;
+use crate::motion::{quick, reduced_motion};
 use crate::paint::shadows;
 use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS_MEDIUM};
@@ -17,6 +17,8 @@ pub const PRESS_SCALE: f32 = 0.97;
 pub const ICON_XS_HIT: f32 = 40.0;
 /// The leading slot a glyph or spinner takes (`[&_svg]:size-4`).
 const SLOT: f32 = 16.0;
+/// The spinner in place of an icon-only button's glyph.
+const ICON_SPINNER: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -307,7 +309,8 @@ impl Button {
     }
     /// A button that may wait: it always keeps a 16 px leading slot, empty at rest and a spinner
     /// in the ink while `on`, so starting and ending the wait never changes its width. The slot
-    /// stands in for [`Self::leading`] while the spinner shows.
+    /// stands in for [`Self::leading`] while the spinner shows. On an icon-only button the glyph
+    /// and the spinner share the glyph's place and cross-fade.
     pub fn loading(mut self, on: bool) -> Self {
         self.loading = Some(on);
         self
@@ -375,7 +378,7 @@ impl Button {
         self
     }
 
-    pub fn build(self, t: &Tokens) -> El {
+    pub fn build(mut self, t: &Tokens) -> El {
         let mut look = look(t, self.variant, self.disabled);
         let primary = matches!(self.variant, ButtonVariant::Default | ButtonVariant::Composer);
         let live = !self.disabled;
@@ -500,6 +503,19 @@ impl Button {
             Some(c) if live => el.color(look.ink).group_color(c),
             _ => el.color(look.ink),
         };
+        if let (false, Some(_), Some(i)) = (self.show_label, self.loading, self.icon) {
+            let glyph = self.glyph.unwrap_or(SLOT);
+            let mark = if spinning {
+                Spinner::new().size(ICON_SPINNER).decorative().build(t.colors.muted_foreground, false)
+            } else {
+                ink(icon(i, glyph))
+            };
+            let swap = if reduced_motion() { Transition::opacity() } else { Transition::scale(0.9) };
+            let mark = row().center().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key(if spinning { "waits" } else { "rests" }).child(mark);
+            v = v.child(el().w(glyph).h(glyph).child(mark.transition(swap).transition_motion(quick(t), quick(t))));
+            self.loading = None;
+            self.icon = None;
+        }
         match (self.loading, self.leading) {
             (Some(_), lead) => {
                 let slot = row().w(SLOT).h(SLOT).center().a11y_hidden();
