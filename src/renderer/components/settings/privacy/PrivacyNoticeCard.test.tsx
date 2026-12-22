@@ -4,7 +4,7 @@ import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { unsavedOnboardingAnswers } from '@/lib/telemetry-api'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
-import { useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
+import { STALLED_REQUEST_MS, useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
 import { fakeTelemetryHost } from '@/test-utils/fake-telemetry-host'
 import { NOTICE_SEEN_AFTER_MS, PrivacyNoticeCard } from './PrivacyNoticeCard'
 
@@ -64,7 +64,7 @@ async function advanceCommittingEachStep(ms = 0): Promise<void> {
 }
 
 beforeEach(() => {
-  useTelemetryConsentStore.setState({ view: null })
+  useTelemetryConsentStore.setState({ view: null, noticePress: null })
   vi.clearAllMocks()
   unsavedOnboardingAnswers.clear()
   mocks.tauri.mockReturnValue(true)
@@ -187,6 +187,79 @@ describe('PrivacyNoticeCard', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the change.')
     expect(screen.getByRole('switch', { name: 'Share usage stats' })).toBeChecked()
     expect(screen.getByTestId('privacy-notice')).toBeInTheDocument()
+  })
+
+  const FAILED = { success: false, error: 'no', code: 'TELEMETRY_SAVE_FAILED' }
+
+  async function switchOff(): Promise<void> {
+    fireEvent.click(screen.getByRole('switch', { name: 'Share usage stats' }))
+    await advanceCommittingEachStep()
+  }
+
+  it('never records itself after a switch-off that failed', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    mocks.set.mockResolvedValueOnce(FAILED)
+    renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    await advanceCommittingEachStep(NOTICE_SEEN_AFTER_MS * 3)
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save the change.')
+  })
+
+  it('never records itself while a switch-off hangs', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    let settle: (result: unknown) => void = () => {}
+    mocks.set.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve
+      })
+    )
+    renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    await advanceCommittingEachStep(STALLED_REQUEST_MS + NOTICE_SEEN_AFTER_MS * 3)
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+    expect(screen.getByTestId('privacy-notice')).toBeInTheDocument()
+    settle(FAILED)
+    await advanceCommittingEachStep()
+  })
+
+  it('still does not record itself when it comes back after a failed switch-off', async () => {
+    vi.useFakeTimers()
+    drawToasts()
+    mocks.set.mockResolvedValueOnce(FAILED)
+    const first = renderWithToaster()
+    await advanceCommittingEachStep()
+    await switchOff()
+    first.unmount()
+    renderWithToaster()
+    await advanceCommittingEachStep(NOTICE_SEEN_AFTER_MS * 3)
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save the change.')
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: 'denied' }]])
+  })
+
+  it.each(['Got it', 'Privacy settings'])('%s saves a switch-off that failed', async (button) => {
+    mocks.set.mockResolvedValueOnce(FAILED)
+    renderWithToaster()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Share usage stats' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    await waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(2))
+    expect(mocks.set).toHaveBeenLastCalledWith({ noticed: true, usage: 'denied' })
+  })
+
+  it.each([
+    [true, 'denied'],
+    [false, 'granted']
+  ])('a switch press from usage %s saves no error reports answer from onboarding', async (usage, saved) => {
+    unsavedOnboardingAnswers.keep({ usage, errors: true })
+    renderWithToaster()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Share usage stats' }))
+    await waitFor(() => expect(mocks.set).toHaveBeenCalledTimes(1))
+    expect(mocks.set.mock.calls).toEqual([[{ noticed: true, usage: saved }]])
   })
 
   it('stays hidden when the host already showed its notice', async () => {
