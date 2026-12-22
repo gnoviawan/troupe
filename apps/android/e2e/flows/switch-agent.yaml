@@ -24,10 +24,14 @@ appId: ${APP_ID}
     file: common/send.yaml
     env:
       PROMPT: "[REPLY:40] S2 after switch"
-# The second agent answers the handoff: its reply quotes the prompt, the draft last.
+# The second agent answers the handoff. Its reply quotes the prompt it got, which the transcript
+# draws as markdown paragraphs: the handoff header, the preamble naming the first agent, the
+# summary, a rule, then the draft. So the header and the preamble each get their own node.
 - extendedWaitUntil:
-    visible: "(?s).*Replied to: .*S2 after switch.*"
+    visible: "Replied to: # Conversation handoff"
     timeout: 60000
+- assertVisible: "You are taking over a conversation previously handled by Fake Longrun\\. .*"
+- assertVisible: "\\[REPLY:40\\] S2 after switch"
 - assertNotVisible: "→ Fake Second"
 - takeScreenshot: switch-agent-chat
 # The divider names both agents, above the new turn.

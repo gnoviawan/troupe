@@ -1,6 +1,8 @@
 # S2: pick another agent while a turn runs. The pick arms (a running turn is the one block that
 # clears on its own), but the send is refused with the busy reason and the draft stays. After
-# Stop, the same send switches the chat. Its own chat, seeded with a [REPLY:n] turn only.
+# Stop, the same send switches the chat. Its own chat, seeded with a [REPLY:n] turn only. The
+# long turn runs well past the sheet steps and is stopped by the flow; the handoff summary quotes
+# its [DURATION:n], but the seeded [REPLY:n] comes first and the fake acts on that one.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -20,7 +22,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[DURATION:30] S2 long"
+      PROMPT: "[DURATION:120] S2 long"
 - extendedWaitUntil:
     visible: "Cancel turn"
     timeout: 30000
@@ -36,7 +38,7 @@ appId: ${APP_ID}
 - takeScreenshot: switch-busy-armed
 - tapOn: "Message"
 - inputText: "[REPLY:40] S2 after busy"
-- tapOn: "Queue message"
+- tapOn: "Queue message|Send message"
 - extendedWaitUntil:
     visible: "(?s).*Could not switch agent: the agent is still working on a turn.*"
     timeout: 10000
@@ -51,8 +53,9 @@ appId: ${APP_ID}
     timeout: 30000
 - tapOn: "Send message"
 - extendedWaitUntil:
-    visible: "(?s).*Replied to: .*S2 after busy.*"
+    visible: "Replied to: # Conversation handoff"
     timeout: 60000
+- assertVisible: "\\[REPLY:40\\] S2 after busy"
 - takeScreenshot: switch-busy-chat
 - scrollUntilVisible:
     element: "Handoff: Fake Longrun to Fake Second"
