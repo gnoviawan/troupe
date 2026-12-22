@@ -105,7 +105,13 @@ fun NewChatLauncherScreen(
             }
             Column(Modifier.fillMaxWidth().widthIn(max = 680.dp).padding(composerRootPadding(DockGutter, top = 6.dp))) {
                 state.menu?.let { menu ->
-                    InlineMenuPanel(menu, state.assist, onAssist = { onEvent(LauncherEvent.Assist(it)) }, modifier = Modifier.padding(bottom = 8.dp))
+                    InlineMenuPanel(
+                        menu,
+                        state.assist,
+                        onAssist = { onEvent(LauncherEvent.Assist(it)) },
+                        onPicker = { onEvent(LauncherEvent.Picker(it)) },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                 }
                 ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }
@@ -487,6 +493,7 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
         visible = state.sheet == LauncherSheet.Add,
         enabled = state.enabled,
         assist = state.assist,
+        attached = state.draft.attachments.mapTo(HashSet()) { it.id },
         onDismiss = close,
         onPick = { source ->
             close()

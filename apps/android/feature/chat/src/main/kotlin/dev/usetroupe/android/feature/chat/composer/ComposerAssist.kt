@@ -195,7 +195,7 @@ private fun matchesAny(filter: String, vararg fields: String?): Boolean {
 
 /** The system pickers behind the sheet's tiles. */
 enum class AttachSource(val label: String) {
-    Photo("Photo"),
+    Photo("Photos"),
     Camera("Camera"),
     File("File"),
 }
