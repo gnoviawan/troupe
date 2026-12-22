@@ -438,7 +438,7 @@ jobs:
         run: |
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           mkdir -p crew-scenes
-          for scene in crew-shell crew-today-first crew-members crew-member-simple crew-member-detailed crew-member-working crew-stopped crew-pause-all crew-paused crew-hire crew-about crew-let-go crew-switch code-crew-expanded code-crew-collapsed crew-faces-idle crew-faces-working crew-faces-done; do
+          for scene in crew-shell crew-today-first crew-members crew-member-simple crew-member-detailed crew-member-working crew-stopped crew-pause-all crew-paused crew-hire crew-about crew-let-go crew-switch code-crew-expanded code-crew-collapsed crew-faces-idle crew-faces-working crew-faces-done crew-today-waiting crew-approval-chat crew-approval-edit crew-approval-shape crew-approval-payment; do
             for size in 1440x900 390x844; do
               VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --snap "crew-scenes/$scene-$size.png"
             done
