@@ -7,7 +7,9 @@
 #   host can't preview it);
 # - an image tile opens the full-screen viewer with Close, Save and Share;
 # - a long press on the reply opens its menu: Copy, Retry from here, Select text.
-# Pass screenshots: reply, reply-media, copied, lightbox, menu.
+# The list follows the live edge, so the reply lands scrolled to its end (images, link card); the
+# flow checks that end first, then scrolls up to the heading and back down.
+# Pass screenshots: reply-media, reply, copied, lightbox, menu.
 appId: ${APP_ID}
 ---
 - runFlow: common/paired.yaml
@@ -18,24 +20,33 @@ appId: ${APP_ID}
     env:
       PROMPT: "[READ] C4 reading"
 - extendedWaitUntil:
-    visible: "(?s).*short screens lose the form.*"
+    visible: "Checked against:"
     timeout: 30000
 - hideKeyboard
-- assertVisible: "Footer fix"
+- assertVisible: "(?s).*example\\.com.*"
+- assertVisible: "Footer before"
+- takeScreenshot: reply-media
+- scrollUntilVisible:
+    element: "Footer fix"
+    direction: UP
+- assertVisible: "(?s).*short screens lose the form.*"
 - assertVisible: "login.css"
 - takeScreenshot: reply
+- scrollUntilVisible:
+    element: "Copy code"
+    direction: DOWN
 - tapOn: "Copy code"
 - extendedWaitUntil:
     visible: "Copied"
     timeout: 5000
 - takeScreenshot: copied
 - scrollUntilVisible:
-    element: "(?s).*example\\.com.*"
+    element: "38.9 s"
     direction: DOWN
 - assertVisible: "visual"
-- assertVisible: "38.9 s"
-- assertVisible: "Footer before"
-- takeScreenshot: reply-media
+- scrollUntilVisible:
+    element: "Footer before"
+    direction: DOWN
 - tapOn: "Footer before"
 - extendedWaitUntil:
     visible: "Close"
@@ -48,7 +59,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "1 of 4"
     timeout: 10000
-- longPressOn: "(?s).*short screens lose the form.*"
+- scrollUntilVisible:
+    element: "Checked against:"
+    direction: DOWN
+- longPressOn: "Checked against:"
 - extendedWaitUntil:
     visible: "Select text"
     timeout: 10000
