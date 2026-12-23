@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 73, tested 25, todo 762.
+Progress on rows that aren't skipped: no property 3, partial 74, tested 25, todo 761.
 
 ## Rows
 
@@ -688,7 +688,7 @@ Progress on rows that aren't skipped: no property 3, partial 73, tested 25, todo
 | `0be5793b6` | 2026-09-16 | #710 | server | in scope | todo |  |  | fix(server): seed observer session in delete\_session broadcast test (#710) |
 | `85fad2046` | 2026-09-16 | #699 | renderer | needs Rune check | todo |  |  | fix(renderer): load chat history after WS history-mode handshake (#699) |
 | `e3e1be735` | 2026-09-16 | #700 | renderer | needs Rune check | todo |  |  | fix(renderer): failed-session lifecycle with working retry and no corpse tabs (#700) |
-| `1293b19f3` | 2026-09-16 | #704 | server | in scope | todo |  |  | fix(server): protocol hygiene bundle (binary close, store caps, agent identity, delete session) (#704) |
+| `1293b19f3` | 2026-09-16 | #704 | server | in scope | partial | The terminal snapshot a client reads on attach follows a model over random seeds, events of every kind and removes on two terminals: a spawn-time seed fills only an absent cwd, so a tracked cwd wins in either order and a seed before any event is kept; each event sets its own field, a lifecycle event leaves the snapshot alone, an exit marks it exited, remove clears it; a subscriber receives every event in order (tested in a harness of the production code and in CI). The rest of the bundle (binary-frame close, store key and value caps, agent summaries, the resume replay marker, delete_session): example tests only | `the_snapshot_follows_seeds_events_and_removes` in `src-tauri/src/trackers/terminal_events/snapshot_props_tests.rs` | fix(server): protocol hygiene bundle (binary close, store caps, agent identity, delete session) (#704) |
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
