@@ -657,11 +657,11 @@ async function run() {
     await poll('2 hand-offs', { key: 'crew-group-hops-value', text: '2' }, 10_000)
     await clickKey('crew-group-hops-dec')
     await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
-    // Leaving and coming back shows what the host kept.
+    // The number outlives the page. It can still be on its way to the host.
     await clickKey('crew-nav-Today')
     await clickKey('crew-group-shop-team')
     await clickKey('crew-group-about')
-    await poll('the saved hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
     return about
   })
 

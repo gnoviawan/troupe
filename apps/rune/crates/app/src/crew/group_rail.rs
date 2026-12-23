@@ -71,7 +71,7 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
 fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bool, phone: bool) -> El {
     let mut out = line(t, &group.name, collapsed, phone)
         .key(format!("crew-group-{}", group.id))
-        .child(faces(s, group, 24.0));
+        .child(faces(s, group, 24.0, if phone { t.colors.background } else { t.colors.rail_ground }));
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
     }
@@ -140,7 +140,7 @@ fn archived_group(s: &State, t: &'static Tokens, group: &CrewGroupView, touch: b
         .py(8.0)
         .gap(12.0)
         .items_center()
-        .child(faces(s, group, 28.0))
+        .child(faces(s, group, 28.0, c.card))
         .child(
             col()
                 .grow(1.0)
@@ -158,7 +158,7 @@ fn archived_group(s: &State, t: &'static Tokens, group: &CrewGroupView, touch: b
             Button::new("Bring back")
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Xs)
-                .disabled(s.groups_locked().is_some())
+                .disabled(s.groups_locked().is_some() || s.group_deleting(&id))
                 .build(t)
                 .label(format!("Bring back {}", group.name))
                 .key(format!("crew-group-restore-{id}"))

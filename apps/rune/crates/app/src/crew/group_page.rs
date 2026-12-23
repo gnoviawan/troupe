@@ -79,7 +79,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool) -> 
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
         );
     }
-    head = head.child(super::group_faces::faces(s, group, if phone { 32.0 } else { 24.0 }));
+    head = head.child(super::group_faces::faces(s, group, if phone { 32.0 } else { 24.0 }, c.background));
     // A phone stacks who is in it under the name.
     head = if phone {
         head.child(col().grow(1.0).min_w(0.0).child(name).child(who))

@@ -31,7 +31,7 @@ fn font(phone: bool, weight: f32) -> rune::TextStyle {
 pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let locked = s.groups_locked();
-    let off = locked.is_some();
+    let off = locked.is_some() || s.group_deleting(&group.id);
     let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
     let sections = settings::page(width, || {
         vec![
@@ -455,7 +455,7 @@ fn put_away(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool) -> 
     }
     let id = group.id.clone();
     actions = actions.child(
-        button("Delete group…")
+        button(if s.group_deleting(&group.id) { "Deleting…" } else { "Delete group…" })
             .ink(t.colors.destructive)
             .build(t)
             .key("crew-group-delete")

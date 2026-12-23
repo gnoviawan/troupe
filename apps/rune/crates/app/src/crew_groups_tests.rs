@@ -110,7 +110,7 @@ fn boot_asks_nothing_about_groups() {
             _ => None,
         })
         .collect();
-    assert_eq!(crew, [""], "one crew watch, for the whole crew");
+    assert_eq!(crew, ["", "requests"], "the whole crew, then the approval requests");
 }
 
 #[test]
@@ -331,6 +331,32 @@ fn deleting_a_group_asks_first_and_goes_to_today() {
     let saved = view(&rt.state, &json!([]));
     update(&mut rt, |s| answer(s, DELETE, Ok(saved)));
     assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+}
+
+#[test]
+fn a_change_never_follows_a_delete() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap(&mut rt, "crew-group-hops-inc");
+    tap(&mut rt, "crew-group-hops-inc");
+    tap_settled(&mut rt, "crew-group-delete");
+    tap_settled(&mut rt, "confirm");
+    for key in ["crew-group-hops-inc", "crew-group-brief", "crew-group-rename", "crew-group-archive", "crew-group-delete"] {
+        assert!(disabled(&rt, key), "{key}");
+    }
+    // The first save answers after the delete went out. The second press is dropped, not sent.
+    let saved = view(&rt.state, &json!([shop(json!({"hopCap": 4}))]));
+    update(&mut rt, |s| {
+        answer(s, UPSERT, Ok(saved));
+        s.change_group("shop-team", Change::Hops(9));
+    });
+    assert_eq!(calls(&rt.state, UPSERT).len(), 1);
+    assert_eq!(calls(&rt.state, DELETE).len(), 1);
+    // A refused delete gives the group back as the host has it.
+    update(&mut rt, |s| answer(s, DELETE, Err(("STORE_FAILED", "Disk full"))));
+    assert!(!disabled(&rt, "crew-group-hops-inc") && !disabled(&rt, "crew-group-delete"));
+    assert_eq!(rt.state.open_group().map(|g| g.hop_cap), Some(4));
+    update(&mut rt, |s| s.change_group("shop-team", Change::Hops(9)));
+    assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["hopCap"], 9);
 }
 
 #[test]

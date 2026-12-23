@@ -26,48 +26,58 @@ const ASK_FIRST: &str = "ask";
 /// A host-owned group. A field the host leaves out, or sends in another shape, reads as its
 /// default, so one odd group never hides the crew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "BTreeMap<String, Value>")]
 pub struct CrewGroupView {
-    #[serde(default, deserialize_with = "or_default")]
     pub id: String,
-    #[serde(default, deserialize_with = "or_default")]
     pub name: String,
-    #[serde(default, deserialize_with = "strings")]
     pub members: Vec<String>,
     /// Who answers a message that mentions nobody.
-    #[serde(default, deserialize_with = "or_default")]
     pub lead: Option<String>,
     /// What every member of the group is told.
-    #[serde(default, deserialize_with = "or_default")]
     pub brief: String,
     /// How many hand-offs a request may take before the members ask.
-    #[serde(default = "default_hops", deserialize_with = "hops")]
     pub hop_cap: u8,
     /// The host's own word, or none from a host that does not know the setting.
-    #[serde(default, deserialize_with = "or_default", skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub approvals: Option<String>,
-    #[serde(default, deserialize_with = "or_default")]
     pub archived: bool,
+    /// Fields this app does not know, and known ones in a shape it does not. They are written
+    /// last, so an odd field goes back as the host sent it until an edit replaces it.
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
 }
 
-fn or_default<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
+impl From<BTreeMap<String, Value>> for CrewGroupView {
+    fn from(mut raw: BTreeMap<String, Value>) -> Self {
+        let mut group = Self::new(String::new(), String::new(), Vec::new());
+        take(&mut raw, "id", &mut group.id);
+        take(&mut raw, "name", &mut group.name);
+        take(&mut raw, "members", &mut group.members);
+        take(&mut raw, "lead", &mut group.lead);
+        take(&mut raw, "brief", &mut group.brief);
+        take(&mut raw, "approvals", &mut group.approvals);
+        take(&mut raw, "archived", &mut group.archived);
+        take(&mut raw, "hopCap", &mut group.hop_cap);
+        let hops = group.hop_cap;
+        group.hop_cap = hops.clamp(MIN_HOPS, MAX_HOPS);
+        if group.hop_cap != hops {
+            raw.insert("hopCap".to_owned(), hops.into());
+        }
+        if let Some(Value::Array(items)) = raw.get("members") {
+            group.members = items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect();
+        }
+        group.rest = raw;
+        group
+    }
 }
 
-fn strings<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
-    let Value::Array(items) = Value::deserialize(from)? else { return Ok(Vec::new()) };
-    Ok(items.into_iter().filter_map(|item| item.as_str().map(str::to_owned)).collect())
-}
-
-const fn default_hops() -> u8 {
-    DEFAULT_HOPS
-}
-
-fn hops<'de, D: Deserializer<'de>>(from: D) -> Result<u8, D::Error> {
-    let hops = Value::deserialize(from)?.as_u64().and_then(|n| u8::try_from(n).ok());
-    Ok(hops.map_or(DEFAULT_HOPS, |n| n.clamp(MIN_HOPS, MAX_HOPS)))
+/// Move the field at `key` into its place, if it has the shape the place takes.
+fn take<T: DeserializeOwned>(raw: &mut BTreeMap<String, Value>, key: &str, into: &mut T) {
+    let read = raw.get(key).and_then(|value| T::deserialize(value).ok());
+    if let Some(value) = read {
+        *into = value;
+        raw.remove(key);
+    }
 }
 
 /// The view's groups. One without an id cannot be opened or changed, so it is left out.
@@ -120,26 +130,42 @@ impl CrewGroupView {
     /// group, a group with nobody in it, more members than fit. A lead who leaves leads no more.
     pub fn apply(&mut self, change: &Change) {
         match change {
-            Change::Name(name) => self.name.clone_from(name),
+            Change::Name(name) => {
+                self.name.clone_from(name);
+                self.rest.remove("name");
+            }
             Change::Lead(lead) => {
                 if lead.as_ref().is_none_or(|id| self.members.contains(id)) {
                     self.lead.clone_from(lead);
+                    self.rest.remove("lead");
                 }
             }
-            Change::Hops(hops) => self.hop_cap = (*hops).clamp(MIN_HOPS, MAX_HOPS),
+            Change::Hops(hops) => {
+                self.hop_cap = (*hops).clamp(MIN_HOPS, MAX_HOPS);
+                self.rest.remove("hopCap");
+            }
             Change::JustDoIt(on) => {
                 self.approvals = Some(if *on { JUST_DO_IT } else { ASK_FIRST }.to_owned());
+                self.rest.remove("approvals");
             }
-            Change::Archived(on) => self.archived = *on,
-            Change::Brief(brief) => self.brief.clone_from(brief),
+            Change::Archived(on) => {
+                self.archived = *on;
+                self.rest.remove("archived");
+            }
+            Change::Brief(brief) => {
+                self.brief.clone_from(brief);
+                self.rest.remove("brief");
+            }
             Change::Add(id) => {
                 if !self.members.contains(id) && self.members.len() < MAX_MEMBERS {
                     self.members.push(id.clone());
+                    self.rest.remove("members");
                 }
             }
             Change::Remove(id) => {
                 if self.members.len() > 1 {
                     self.members.retain(|member| member != id);
+                    self.rest.remove("members");
                     if self.lead.as_ref() == Some(id) {
                         self.lead = None;
                     }
@@ -217,17 +243,22 @@ pub fn never_asks(member: &CrewMemberView) -> bool {
 
 /// What letting a member go does to each group they are in.
 #[must_use]
-pub fn leaving_words(groups: &[CrewGroupView], id: &str, name: &str) -> Vec<String> {
+pub fn leaving_words(groups: &[CrewGroupView], members: &[CrewMemberView], id: &str, name: &str) -> Vec<String> {
     groups
         .iter()
         .filter(|group| group.members.iter().any(|member| member == id))
         .map(|group| {
-            let leaves = format!("{name} leaves {}.", group.name);
-            if group.lead.as_deref() == Some(id) {
-                format!("{leaves} Nobody leads {} after that.", group.name)
-            } else {
-                leaves
+            let mut words = format!("{name} leaves {}.", group.name);
+            let mut staying = group.members.iter().filter(|member| *member != id);
+            if let (Some(last), None) = (staying.next(), staying.next())
+                && let Some(last) = members.iter().find(|m| m.id == *last)
+            {
+                words.push_str(&format!(" {} stays in it alone.", last.name));
             }
+            if group.lead.as_deref() == Some(id) {
+                words.push_str(&format!(" Nobody leads {} after that.", group.name));
+            }
+            words
         })
         .collect()
 }

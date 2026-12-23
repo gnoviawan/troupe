@@ -2,7 +2,7 @@
 //! commands. The host owns the groups. A change shows at once, and the host's answer or the next
 //! Crew frame settles it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::{CrewPage, WorkspaceMode, clip_bytes};
 use model::crew_groups::{
@@ -159,6 +159,9 @@ pub(crate) struct GroupsUi {
     /// goes after it, so quick presses never send a group without the press before.
     sending: Vec<(String, Change)>,
     waiting: Vec<(String, Change)>,
+    /// Groups whose delete the host has not answered. The host adds a group it is sent and does
+    /// not have, so a change after the delete would bring one back.
+    deleting: BTreeSet<String>,
     /// The last command and its id, until the host answers it.
     unanswered: Option<(&'static str, Value, String)>,
     /// The host refused a change from this device.
@@ -272,9 +275,13 @@ impl State {
         self.send_group(UPSERT, json!({ "group": group }), GroupCall::Create(id));
     }
 
+    pub(crate) fn group_deleting(&self, id: &str) -> bool {
+        self.crew_ui.groups.deleting.contains(id)
+    }
+
     /// Change one thing about a group.
     pub(crate) fn change_group(&mut self, id: &str, change: Change) {
-        if self.groups_locked().is_some() {
+        if self.groups_locked().is_some() || self.group_deleting(id) {
             return;
         }
         self.crew_ui.groups.waiting.push((id.to_owned(), change));
@@ -302,9 +309,13 @@ impl State {
 
     pub(crate) fn delete_group(&mut self) {
         let Some(id) = self.crew_ui.groups.delete.take() else { return };
-        if self.groups_locked().is_none() {
-            self.send_group(DELETE, json!({ "groupId": id }), GroupCall::Delete(id));
+        if self.groups_locked().is_some() || self.group_deleting(&id) {
+            return;
         }
+        let ui = &mut self.crew_ui.groups;
+        ui.waiting.retain(|(of, _)| *of != id);
+        ui.deleting.insert(id.clone());
+        self.send_group(DELETE, json!({ "groupId": id }), GroupCall::Delete(id));
     }
 
     /// Send one command. The very same command again, while the last one was never answered,
@@ -327,6 +338,9 @@ impl State {
         }
         if call == GroupCall::Change {
             ui.sending.clear();
+        }
+        if let GroupCall::Delete(id) = &call {
+            ui.deleting.remove(id);
         }
         match result {
             Ok(view) => {
@@ -489,7 +503,7 @@ impl State {
 
     /// Archive a group and leave its page, or bring one back.
     pub(crate) fn archive_group(&mut self, id: &str, archived: bool) {
-        if self.groups_locked().is_some() {
+        if self.groups_locked().is_some() || self.group_deleting(id) {
             return;
         }
         self.change_group(id, Change::Archived(archived));

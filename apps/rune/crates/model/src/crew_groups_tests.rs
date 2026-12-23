@@ -81,6 +81,28 @@ fn an_edit_sends_back_the_fields_this_app_does_not_know() {
 }
 
 #[test]
+fn a_field_in_an_odd_shape_goes_back_as_it_came_until_it_is_edited() {
+    let mut odd = group(json!({
+        "id": "g", "name": "Shop", "members": ["nina", {"id": "raka"}], "lead": {"id": "nina"},
+        "brief": ["a", "b"], "hopCap": 99, "approvals": {"mail": "ask"}, "archived": "yes",
+    }));
+    odd.apply(&Change::Name("Front shop".into()));
+    assert_eq!(
+        serde_json::to_value(&odd).unwrap(),
+        json!({
+            "id": "g", "name": "Front shop", "members": ["nina", {"id": "raka"}], "lead": {"id": "nina"},
+            "brief": ["a", "b"], "hopCap": 99, "approvals": {"mail": "ask"}, "archived": "yes",
+        })
+    );
+    odd.apply(&Change::Hops(9));
+    odd.apply(&Change::Brief("One text.".into()));
+    odd.apply(&Change::Add("mia".into()));
+    let sent = serde_json::to_value(&odd).unwrap();
+    assert_eq!((&sent["hopCap"], &sent["brief"]), (&json!(9), &json!("One text.")));
+    assert_eq!(sent["members"], json!(["nina", "mia"]));
+}
+
+#[test]
 fn a_group_id_comes_from_its_name_and_is_numbered_when_taken() {
     let taken = [group(json!({"id": "shop-team"})), group(json!({"id": "shop-team-2"}))];
     assert_eq!(group_id("Shop team", &[]), "shop-team");
@@ -159,13 +181,17 @@ fn letting_a_member_go_names_the_groups_they_leave() {
     other.id = "month-end".into();
     other.name = "Month-end".into();
     other.apply(&Change::Lead(None));
-    let groups = [shop(), other];
+    let mut pair = shop();
+    pair.name = "Launch".into();
+    pair.apply(&Change::Remove("raka".into()));
+    let groups = [shop(), other, pair];
     assert_eq!(
-        leaving_words(&groups, "nina", "Nina"),
+        leaving_words(&groups, &crew(), "nina", "Nina"),
         [
             "Nina leaves Shop team. Nobody leads Shop team after that.",
             "Nina leaves Month-end.",
+            "Nina leaves Launch. Mia stays in it alone. Nobody leads Launch after that.",
         ]
     );
-    assert!(leaving_words(&groups, "leo", "Leo").is_empty());
+    assert!(leaving_words(&groups, &crew(), "leo", "Leo").is_empty());
 }

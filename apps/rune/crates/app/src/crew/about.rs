@@ -366,7 +366,7 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                     super::routine_parts::stops_words(s, id).map(|words| line(&i::CALENDAR_X, words)),
                 )
                 .children(
-                    model::crew_groups::leaving_words(&s.crew.groups, id, name)
+                    model::crew_groups::leaving_words(&s.crew.groups, &s.crew.members, id, name)
                         .into_iter()
                         .map(|words| line(&i::USERS, words)),
                 )
