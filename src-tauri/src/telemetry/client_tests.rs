@@ -150,6 +150,30 @@ fn a_report_from_a_clock_that_was_set_back_is_dropped() {
     assert!(telemetry.record_frontend(&rune_panic(), aged(-20.0)));
 }
 
+#[tokio::test]
+async fn a_crash_a_client_hands_over_does_not_wait_for_the_next_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = granted_for(dir.path(), Duration::hours(1));
+    let woken = || async {
+        let wait = std::time::Duration::from_millis(50);
+        tokio::time::timeout(wait, telemetry.wake.notified())
+            .await
+            .is_ok()
+    };
+    woken().await;
+    let uncaught = FrontendError {
+        client: Some(ClientKind::RuneWeb),
+        source: Some("window.onerror"),
+        message: "boom",
+        ..FrontendError::default()
+    };
+
+    assert!(telemetry.record_frontend(&uncaught, None));
+    assert!(!woken().await, "an error in a page that stays open can wait");
+    assert!(telemetry.record_frontend(&rune_panic(), at(Utc::now())));
+    assert!(woken().await);
+}
+
 #[test]
 fn an_occurrence_needs_a_uuid_and_an_age_in_range() {
     let now = Utc::now();
