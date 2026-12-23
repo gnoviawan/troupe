@@ -44,7 +44,7 @@ pub fn body(
 ) -> El {
     if s.crew.crew_page == CrewPage::Settings {
         let head = phone.then(|| phone_header(s, t, layer));
-        return super::settings_rail::body(t, collapsed && !phone, lights, head);
+        return super::settings_rail::body(s, t, collapsed && !phone, lights, head);
     }
     let header = if phone {
         phone_header(s, t, layer)

@@ -112,7 +112,7 @@ pub fn hiring_scene(s: &mut State) {
 
 /// Everyone hired, on a host with apps, in a browser that can push.
 pub fn apps_step_scene(s: &mut State) {
-    apps_empty_scene(s);
+    first_apps_empty_scene(s);
     let acp = &mut s.session.chat.acp;
     let app = |id: &str, name: &str| json!({ "id": id, "name": name, "url": "https://example.com/mcp", "enabled": true });
     acp.mcp_servers = [app("mail", "Gmail"), app("chat", "WhatsApp Business"), app("sheets", "Google Sheets")]
@@ -124,7 +124,7 @@ pub fn apps_step_scene(s: &mut State) {
     acp.mcp_probe_status.insert("sheets".into(), json!("connected"));
 }
 
-pub fn apps_empty_scene(s: &mut State) {
+pub fn first_apps_empty_scene(s: &mut State) {
     first_run(s);
     s.crew
         .apply_watch(json!({"members": [

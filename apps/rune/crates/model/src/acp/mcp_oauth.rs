@@ -60,7 +60,9 @@ impl State {
         self.log_aborted_flows(fx);
     }
 
-    fn current_flow(&self, id: &str, flow: u64) -> bool {
+    /// Whether `flow` is the sign-in now running for the server: not cancelled, settled or replaced.
+    #[must_use]
+    pub fn current_flow(&self, id: &str, flow: u64) -> bool {
         self.book
             .mcp
             .flows

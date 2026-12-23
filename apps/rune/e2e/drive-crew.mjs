@@ -751,6 +751,42 @@ async function run() {
       throw new Error(`the empty rules line is cut: ${JSON.stringify([line.rect, card.rect])}`)
     return await snapSettled('phone-settings-approvals')
   })
+
+  await step(
+    'open Settings → Apps at phone width, then on a desktop window, and search',
+    async () => {
+      await clickKey('crew-phone-tab-Crew')
+      await clickKey('crew-settings-nav-apps')
+      await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+      await poll('the Apps page', { key: 'crew-apps-page' }, 10_000)
+      const lists = [{ key: 'crew-apps-empty' }, { key: 'crew-apps-grid' }]
+      await pollAny('the installed apps', lists, 15_000)
+      const phone = await snapSettled('phone-settings-apps')
+      // The virtual screen is 1300 wide.
+      await resizeWindow(1280, 900)
+      await poll('the Settings rail', { key: 'crew-settings-nav-apps' }, 10_000)
+      await pollGone('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+      await pollAny('the installed apps on a desktop window', lists, 15_000)
+      const desktop = await snapSettled('settings-apps')
+      // The catalog is what this host holds: a sample, a synced one, or none yet.
+      await clickKey('crew-apps-tab/1')
+      const none = { key: 'crew-apps-no-catalog' }
+      await pollAny('the app catalog', [{ keyPrefix: 'crew-apps-results-' }, none], 20_000)
+      const all = await snapSettled('settings-apps-all')
+      await typeInto('crew-apps-search-input', 'notion')
+      // Both name the search they answer, so the list from before it cannot pass.
+      const answers = [
+        { key: 'crew-apps-results-notion' },
+        { contains: 'No apps match "notion"' },
+        none
+      ]
+      await pollAny('the search results', answers, 15_000)
+      const found = await snapSettled('settings-apps-search')
+      await clickKey('crew-settings-back')
+      await pollGone('the Apps page', { key: 'crew-apps-page' }, 10_000)
+      return `${phone}, ${desktop}, ${all}, ${found}`
+    }
+  )
 }
 
 let failure = null

@@ -4,6 +4,16 @@
 
 mod about;
 mod activity;
+pub(crate) mod apps;
+pub(crate) mod apps_install;
+mod apps_scenes;
+pub use apps_scenes::{
+    all_scene as apps_all_scene, connect_scene as apps_connect_scene, empty_scene as apps_empty_scene,
+    failed_scene as apps_failed_scene, installed_scene as apps_scene, searching_scene as apps_searching_scene,
+    sheet_scene as apps_sheet_scene, sign_in_scene as apps_sign_in_scene, who_scene as apps_who_scene,
+};
+mod apps_view;
+pub(crate) use apps_view::layer as apps_layer;
 pub(crate) mod approvals;
 mod approval_card;
 mod approval_scenes;
@@ -19,7 +29,7 @@ pub(crate) mod first_run;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_ready_scene, apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
+    ai_failed_scene, ai_installing_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
     suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
@@ -152,6 +162,9 @@ impl State {
             self.crew_ui.approval_settings.back = Some(self.crew.crew_page.clone());
         }
         self.crew.open_page(page);
+        if !settings {
+            self.crew_apps_left();
+        }
         if settings {
             self.route = crate::Route::Workspace;
             self.crew_approval_settings_opened();

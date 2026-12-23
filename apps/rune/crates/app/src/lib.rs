@@ -177,6 +177,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_apps_tests;
+#[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
 mod crew_approvals_tests;
@@ -722,6 +724,8 @@ pub struct State {
     /// Code vs Crew, each place, and the authoritative host member view.
     pub crew: model::crew::State,
     pub(crate) crew_ui: crew::members::Ui,
+    /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
+    pub(crate) crew_apps: crew::apps::Ui,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -899,6 +903,7 @@ impl Default for State {
             rail: rail::RailUi::default(),
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
+            crew_apps: crew::apps::Ui::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1336,6 +1341,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
+    changed |= state.crew_apps_tick();
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1508,8 +1514,17 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-first-suggested", crew::suggested_scene),
             ("crew-first-hiring", crew::hiring_scene),
             ("crew-first-apps", crew::apps_step_scene),
-            ("crew-first-apps-empty", crew::apps_empty_scene),
+            ("crew-first-apps-empty", crew::first_apps_empty_scene),
             ("crew-zero", crew::zero_scene),
+            ("crew-apps", crew::apps_scene),
+            ("crew-apps-all", crew::apps_all_scene),
+            ("crew-apps-searching", crew::apps_searching_scene),
+            ("crew-apps-empty", crew::apps_empty_scene),
+            ("crew-apps-failed", crew::apps_failed_scene),
+            ("crew-apps-sheet", crew::apps_sheet_scene),
+            ("crew-apps-connect", crew::apps_connect_scene),
+            ("crew-apps-who", crew::apps_who_scene),
+            ("crew-apps-sign-in", crew::apps_sign_in_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

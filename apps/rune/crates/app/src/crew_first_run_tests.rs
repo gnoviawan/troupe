@@ -482,7 +482,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::suggested_scene, "crew-meet-hire"),
         (crew::hiring_scene, "crew-meet-retry-2"),
         (crew::apps_step_scene, "crew-apps-who-mail"),
-        (crew::apps_empty_scene, "crew-apps-add"),
+        (crew::first_apps_empty_scene, "crew-apps-add"),
         (crew::zero_scene, "crew-zero-send"),
     ];
     for size in [DESKTOP, PHONE] {
