@@ -606,7 +606,13 @@ impl State {
         let failed = matches!(outcome, DispatchOutcome::Failed { .. });
         let busy = matches!(outcome, DispatchOutcome::Busy);
         self.limit_notice_settled(&session_id, &turn_id, failed, busy);
-        self.acp_step(Event::PromptSettled(PromptSettled { session_id, turn_id, outcome }));
+        // An uncertain send may still be answered under the same turn id, so its record stays.
+        let settled = !matches!(outcome, DispatchOutcome::Uncertain { .. });
+        let first = if settled { self.crew_ui.intro.sent.remove(&turn_id) } else { None };
+        self.acp_step(Event::PromptSettled(PromptSettled { session_id, turn_id: turn_id.clone(), outcome }));
+        if let Some(first) = first.filter(|_| failed) {
+            self.first_send_failed(&turn_id, first);
+        }
     }
 
     /// Fires the busy-queue retries and one-shot timers that came due; returns when the next

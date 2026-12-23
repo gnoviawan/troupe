@@ -85,16 +85,32 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .min_h(0.0)
         .px(pad)
         .pt(if phone { 16.0 } else { 36.0 })
-        .gap(20.0);
+        .gap(if phone { 20.0 } else { 28.0 });
+    let now = crate::ids::now_ms();
+    let mut day = super::local_time::long_day(now as i64);
+    if model::crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64) {
+        day.push_str(" · first day");
+    }
     body = body.child(
-        text(if things == 0 {
-            "Your crew is settling in".to_owned()
-        } else {
-            model::crew::needs_you_title(things)
-        })
-        .font(sans(title_size, 500.0, 28.0))
-        .color(t.colors.foreground)
-        .role("heading"),
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text(if things == 0 {
+                    "Your crew is settling in".to_owned()
+                } else {
+                    model::crew::needs_you_title(things)
+                })
+                .font(sans(title_size, 500.0, 28.0))
+                .color(t.colors.foreground)
+                .role("heading"),
+            )
+            .child(
+                text(day)
+                    .key("crew-today-date")
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                    .color(t.colors.muted_foreground),
+            ),
     );
 
     if s.crew.members.is_empty()
@@ -118,7 +134,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             );
     }
 
-    body = body.child(team_prompt(s, t, phone));
+    body = body.child(super::intro::today_ask(s, t, phone));
     if let Some(reason) = &s.crew.unavailable {
         body = body.child(super::member_view::unavailable(t, reason, phone));
     }
@@ -146,13 +162,15 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             body_size,
         ));
     }
-    if board.needs_you.is_empty() && board.working.is_empty() && !has_waiting {
+    let hello = super::intro::hello_list(s, t, phone);
+    if board.needs_you.is_empty() && board.working.is_empty() && !has_waiting && hello.is_none() {
         body = body.child(
             text("Nothing needs you right now.")
                 .font(sans(body_size, 400.0, 20.0))
                 .color(t.colors.muted_foreground),
         );
     }
+    body = body.children(hello).children(super::intro::or_try(s, t, phone));
     col()
         .key("crew-today")
         .grow(1.0)
@@ -405,42 +423,5 @@ fn today_bar(s: &State, t: &'static Tokens) -> El {
                 .build(t)
                 .key("crew-pause-all-open")
                 .on_press(|s: &mut State| s.crew_ui.pause_all = true),
-        )
-}
-
-fn team_prompt(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let coordinator = s
-        .crew
-        .members
-        .iter()
-        .find(|m| m.job.to_lowercase().contains("chief of staff"));
-    let id = coordinator.map(|m| m.id.clone());
-    col()
-        .w_full()
-        .radius(20.0)
-        .fill(t.colors.card)
-        .px(16.0)
-        .py(16.0)
-        .gap(12.0)
-        .child(
-            text("Ask your crew to do something")
-                .font(sans(16.0, 400.0, 24.0))
-                .color(t.colors.muted_foreground),
-        )
-        .child(
-            ui::Button::new(if id.is_some() {
-                "Message your chief of staff"
-            } else {
-                "Pick a teammate in Crew to get started"
-            })
-            .variant(ui::ButtonVariant::Ghost)
-            .disabled(id.is_none())
-            .build(t)
-            .min_h(if phone { 44.0 } else { 32.0 })
-            .on_press(move |s: &mut State| {
-                if let Some(id) = &id {
-                    s.open_crew_member(id);
-                }
-            }),
         )
 }

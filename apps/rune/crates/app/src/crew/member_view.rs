@@ -164,16 +164,22 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         .single_line()
         .truncate()
         .min_w(0.0);
-    let job = text(format!(
-        "{}{}",
-        m.job,
-        if m.paused { " · Paused" } else { "" }
-    ))
-    .font(sans(small, 400.0, line))
-    .color(t.colors.muted_foreground)
-    .single_line()
-    .truncate()
-    .min_w(0.0);
+    let now = crate::ids::now_ms() as u64;
+    let state = if m.paused {
+        "Paused"
+    } else if !s.crew.paused_at(now) && model::crew_intro::is_new(m, &s.rail.live.activity, now) {
+        "new"
+    } else {
+        ""
+    };
+    let words: Vec<&str> = [m.job.as_str(), state].into_iter().filter(|w| !w.is_empty()).collect();
+    let job = text(words.join(" · "))
+        .key("crew-member-job")
+        .font(sans(small, 400.0, line))
+        .color(t.colors.muted_foreground)
+        .single_line()
+        .truncate()
+        .min_w(0.0);
     // A phone stacks the job under the name.
     head = if phone {
         head.child(col().grow(1.0).min_w(0.0).child(name).child(job))

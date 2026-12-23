@@ -1,0 +1,116 @@
+//! Snapshot scenes for hiring, a member's first chat and the crew's first day.
+
+use model::crew::{CrewPage, MemberChat};
+use serde_json::{Value, json};
+
+use super::scenes::{hire_scene, members_scene};
+use crate::State;
+use crate::ids::now_ms;
+
+const MINUTE: f64 = 60_000.0;
+
+fn hosts_apps(s: &mut State, apps: Value) {
+    let acp = &mut s.session.chat.acp;
+    acp.mcp_servers = serde_json::from_value(apps).expect("scene apps");
+    acp.mcp_servers_loaded = true;
+    acp.mcp_read_pending = false;
+}
+
+/// `--scene crew-hire-apps`: one app needs a sign-in, one is connected and picked.
+pub fn hire_apps_scene(s: &mut State) {
+    hire_scene(s);
+    hosts_apps(s, json!([
+        {"id": "instagram", "name": "Instagram", "type": "http", "url": "https://example.com/instagram", "enabled": true},
+        {"id": "drive", "name": "Google Drive", "type": "http", "url": "https://example.com/drive", "enabled": true}
+    ]));
+    let status = &mut s.session.chat.acp.mcp_probe_status;
+    status.insert("instagram".into(), json!("authRequired"));
+    status.insert("drive".into(), json!("connected"));
+    if let Some(e) = &mut s.crew_ui.editor {
+        e.apps = vec!["drive".into()];
+    }
+}
+
+/// `--scene crew-hire-no-apps`.
+pub fn hire_no_apps_scene(s: &mut State) {
+    hire_scene(s);
+    hosts_apps(s, json!([]));
+}
+
+/// `--scene crew-hire-no-agent`: nothing is installed for a teammate to run on.
+pub fn hire_no_agent_scene(s: &mut State) {
+    members_scene(s);
+    s.session.composer.agents.clear();
+    s.edit_crew_member(None);
+    s.crew_job("Researcher");
+    hosts_apps(s, json!([]));
+}
+
+/// `--scene crew-first-chat`: Sari was hired five minutes ago and waits on her one question.
+pub fn first_chat_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let hired = now_ms() - 5.0 * MINUTE;
+    s.crew
+        .apply_watch(json!({"members": [
+            {"id": "sari", "name": "Sari", "avatar": "face2:1.3.0.0.4", "title": "Writer",
+             "brain": {"agentId": "assistant"}, "chatId": "crew-sari", "createdAt": hired as u64},
+            {"id": "leo", "name": "Leo", "avatar": "leo", "title": "Inbox",
+             "brain": {"agentId": "assistant"}, "createdAt": hired as u64}
+        ]}))
+        .expect("scene crew");
+    s.crew.open_page(CrewPage::Member { id: "sari".into() });
+    s.crew.member_chat = MemberChat::Open { member_id: "sari".into(), chat_id: "crew-sari".into() };
+    let chat = &mut s.session.chat;
+    chat.loaded.insert("crew-sari".into());
+    let session = json!({
+        "id": "crew-sari", "agentId": "assistant", "status": "active", "title": null,
+        "activeTurn": true, "openTurnId": "turn-1"
+    });
+    chat.acp.sessions.insert("crew-sari".into(), serde_json::from_value(session).expect("scene session"));
+    let messages = json!([
+        {"id": "turn:hired", "role": "user", "streaming": false, "timestamp": hired,
+         "blocks": [{"type": "text", "text": model::crew_intro::marker("Writer")}]},
+        {"id": "hello", "role": "agent", "streaming": false, "timestamp": hired + 4_000.0,
+         "blocks": [{"type": "text", "text": "Hi, I'm Sari. I write your captions, product pages and the newsletter."}]}
+    ]);
+    chat.acp.messages.insert("crew-sari".into(), serde_json::from_value(messages).expect("scene messages"));
+    let question = json!({
+        "questionId": "q-sari", "agentId": "assistant", "sessionId": "crew-sari",
+        "question": "What should I write first?",
+        "options": [
+            {"value": "caption", "label": "A caption for the next post"},
+            {"value": "page", "label": "A product page"},
+            {"value": "newsletter", "label": "This week's newsletter"}
+        ],
+        "allowFreeText": true
+    });
+    chat.acp
+        .pending_questions
+        .insert("q-sari".into(), serde_json::from_value(question).expect("scene question"));
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions": {"crew-sari": {"busy": true, "needsYou": true}}}))
+        .expect("scene activity");
+}
+
+/// `--scene crew-today-first-day`: everyone is new, one already asks something.
+pub fn today_first_day_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let hired = (now_ms() - 30.0 * MINUTE) as u64;
+    s.crew
+        .apply_watch(json!({"members": [
+            {"id": "nina", "name": "Nina", "avatar": "face2:0.0.1.1.1", "title": "Chief of staff", "createdAt": hired},
+            {"id": "leo", "name": "Leo", "avatar": "leo", "title": "Inbox", "chatId": "crew-leo", "createdAt": hired},
+            {"id": "raka", "name": "Raka", "avatar": "face2:2.1.0.1.3", "title": "Instagram", "createdAt": hired},
+            {"id": "bima", "name": "Bima", "avatar": "face2:3.2.1.0.2", "title": "Bookkeeping", "createdAt": hired}
+        ]}))
+        .expect("scene crew");
+    s.rail
+        .live
+        .activity
+        .replace(json!({"sessions": {"crew-leo": {"busy": true, "needsYou": true}}}))
+        .expect("scene activity");
+}
