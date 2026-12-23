@@ -2,15 +2,17 @@
 //! its member is free, run in that member's home chat, and ended with what
 //! the member said there.
 //!
-//! Nothing polls. The queue is looked at when a turn is queued, a member's
-//! chat gets free, the crew changes or a pause passes; a slow round catches
-//! the rest.
+//! The queue stays closed until the turns a stopped host left running have
+//! ended in the store. Then nothing polls: it is looked at when a turn is
+//! queued, a member's chat gets free, the crew changes or a pause passes; a
+//! slow round catches the rest.
 //!
 //! Lock order: the crew's writer lock, then `active`, then the store. The
 //! watch hub reads both the crew and the store, so nothing is sent while
 //! `active` is held.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -50,10 +52,18 @@ struct Active {
 }
 
 /// What became of one try at a turn.
+#[derive(Clone)]
 enum Outcome {
     Ended(End),
     /// The chat never got it.
     Wait(Waiting),
+}
+
+/// A try that is over.
+struct Tried {
+    turn: String,
+    outcome: Outcome,
+    at: i64,
 }
 
 pub struct RoomsEngine {
@@ -63,35 +73,29 @@ pub struct RoomsEngine {
     store: RoomStore,
     sink: Arc<RoomsSink>,
     resolve: OwnedResolver,
+    /// The turns a stopped host left running have ended.
+    open: AtomicBool,
     /// The queue may have a turn to start.
     due: Arc<Notify>,
     /// By member id.
     active: Mutex<HashMap<String, Active>>,
+    /// The ends that could not be saved. Each round tries again.
+    unsaved: Mutex<Vec<Tried>>,
     /// The groups of the last crew change, to see which ones went.
     groups: Mutex<HashSet<String>>,
 }
 
 impl RoomsEngine {
-    /// Ends what a host that is gone left running and starts on the queue.
-    /// With a crew that is kept as found nothing starts and nothing is lost.
-    pub(crate) fn start(
+    /// An engine that takes messages. Its turns run after
+    /// [`Self::start_queue`].
+    pub(crate) fn new(
         store: RoomStore,
         crew: Arc<CrewStore>,
         acp: Arc<AcpManager>,
         relay: Arc<WsRelaySink>,
         sink: Arc<RoomsSink>,
         resolve: OwnedResolver,
-        runtime: &tokio::runtime::Handle,
     ) -> Arc<Self> {
-        let mut ready = crew.writable().is_ok();
-        match store.fail_running("host_stopped", now()) {
-            Ok(0) => {}
-            Ok(cut_off) => log::info!("[crew-rooms] {cut_off} turns were cut off by a restart"),
-            Err(error) => {
-                log::error!("[crew-rooms] the queue stays closed: {error}");
-                ready = false;
-            }
-        }
         let engine = Arc::new(Self {
             groups: Mutex::new(group_ids(&crew.state())),
             acp,
@@ -100,8 +104,10 @@ impl RoomsEngine {
             store,
             sink,
             resolve,
+            open: AtomicBool::new(false),
             due: Arc::default(),
             active: Mutex::default(),
+            unsaved: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -110,13 +116,36 @@ impl RoomsEngine {
                 engine.crew_changed(view);
             }
         });
-        if ready {
-            runtime.spawn(keep_starting(
-                Arc::downgrade(&engine),
-                Arc::clone(&engine.due),
-            ));
-        }
+        engine.open();
         engine
+    }
+
+    /// Starts due turns from here on. With a crew that is kept as found
+    /// nothing starts and nothing is lost.
+    pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
+        if self.crew.writable().is_ok() {
+            runtime.spawn(keep_starting(Arc::downgrade(self), Arc::clone(&self.due)));
+        }
+    }
+
+    /// Ends the turns a stopped host left running, which opens the queue.
+    /// Nothing starts before that, so none of them is this host's.
+    fn open(&self) -> bool {
+        if self.is_open() {
+            return true;
+        }
+        let cut_off = self.end_open(Scope::All, |turn| {
+            (turn.state == TurnState::Running).then_some(End::Failed("host_stopped"))
+        });
+        match cut_off {
+            Ok(_) => self.open.store(true, Ordering::Release),
+            Err(error) => log::error!("[crew-rooms] the queue stays closed: {error}"),
+        }
+        self.is_open()
+    }
+
+    fn is_open(&self) -> bool {
+        self.open.load(Ordering::Acquire)
     }
 
     #[must_use]
@@ -135,14 +164,25 @@ impl RoomsEngine {
 
     /// Posts a person's message and queues a turn for everyone it is for:
     /// those it mentions, or else who leads the group. Answers the message
-    /// and its turns.
+    /// and its turns, also when `command` posted them before.
     pub fn send(
         &self,
         group_id: &str,
         text: &str,
         mentions: &[String],
+        command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
+        // Before any refusal: the group may have changed since.
+        if let Some(command) = command {
+            let sent = self.store.sent(group_id, command)?;
+            if !sent.is_empty() {
+                return Ok(sent);
+            }
+        }
         self.crew.writable()?;
+        if !self.is_open() {
+            return Err(RoomError::Unavailable);
+        }
         let crew = self.crew.state();
         let group = crew
             .group(group_id)
@@ -187,7 +227,7 @@ impl RoomsEngine {
 
         let entries = self
             .store
-            .post(group_id, text, &mentioned, targets, now())?;
+            .post(group_id, text, &mentioned, targets, command, now())?;
         self.keep_only_in_a_group(group_id)?;
         for entry in &entries {
             if let Entry::Turn(turn) = entry {
@@ -201,9 +241,18 @@ impl RoomsEngine {
         Ok(entries)
     }
 
-    /// Queues the work of a turn that failed or was stopped again.
-    pub fn retry(&self, id: &str) -> Result<Turn, RoomError> {
+    /// Queues the work of a turn that failed or was stopped again. Answers the
+    /// new turn, also when `command` queued it before.
+    pub fn retry(&self, id: &str, command: Option<&str>) -> Result<Turn, RoomError> {
+        if let Some(command) = command {
+            if let Some(retried) = self.store.retried(id, command)? {
+                return Ok(retried);
+            }
+        }
         self.crew.writable()?;
+        if !self.is_open() {
+            return Err(RoomError::Unavailable);
+        }
         let turn = self.store.turn(id)?.ok_or(RoomError::TurnNotFound)?;
         if !matches!(turn.state, TurnState::Failed | TurnState::Stopped) {
             return Err(RoomError::TurnState(
@@ -224,7 +273,7 @@ impl RoomsEngine {
                 ));
             }
         }
-        let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?);
+        let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?, command);
         let queued = self.store.queue(&again, now())?;
         if let Some(group_id) = &turn.group_id {
             self.keep_only_in_a_group(group_id)?;
@@ -342,9 +391,10 @@ impl RoomsEngine {
     /// Starts every queued turn that can start now. Answers how long the
     /// queue may be left alone; `None` until something wakes it.
     fn start_due(self: &Arc<Self>) -> Option<Duration> {
-        if self.is_shutting_down() {
+        if self.is_shutting_down() || !self.open() {
             return Some(ROUND);
         }
+        self.save_again();
         let queued = match self.store.queued() {
             Ok(queued) => queued,
             Err(error) => {
@@ -352,7 +402,7 @@ impl RoomsEngine {
                 return Some(ROUND);
             }
         };
-        if queued.is_empty() && self.active.lock().is_empty() {
+        if queued.is_empty() && self.active.lock().is_empty() && self.unsaved.lock().is_empty() {
             return None;
         }
         let crew = self.crew.state();
@@ -379,12 +429,13 @@ impl RoomsEngine {
         let Some(member) = hired(crew, turn) else {
             return self.give_up(turn, "member_gone");
         };
-        if turn
-            .group_id
-            .as_ref()
-            .is_some_and(|id| crew.group(id).is_none())
-        {
-            return self.give_up(turn, "group_deleted");
+        if let Some(id) = &turn.group_id {
+            let Some(group) = crew.group(id) else {
+                return self.give_up(turn, "group_deleted");
+            };
+            if !group.members.contains(&member.id) {
+                return self.give_up(turn, "not_in_group");
+            }
         }
         if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
             return self.give_up(turn, "waited_too_long");
@@ -443,17 +494,38 @@ impl RoomsEngine {
             Outcome::Wait(Waiting::Busy) => self.sink.times_freed() != freed,
             Outcome::Wait(Waiting::Paused) => !is_paused(&self.crew.state(), &turn.member_id),
         };
-        let changed = {
+        let tried = Tried {
+            turn: turn.id,
+            outcome,
+            at: now(),
+        };
+        let saved = {
             let mut active = self.active.lock();
             active.remove(&turn.member_id);
-            match outcome {
-                Outcome::Ended(end) => self.store.finish(&turn.id, TurnState::Running, end, now()),
-                Outcome::Wait(waiting) => self.store.requeue(&turn.id, waiting),
-            }
+            self.save(&tried)
         };
-        match changed {
+        let saved = self.settle(tried, saved);
+        if look_again || !saved {
+            self.wake();
+        }
+    }
+
+    fn save(&self, tried: &Tried) -> rusqlite::Result<Option<Turn>> {
+        match tried.outcome.clone() {
+            Outcome::Ended(end) => {
+                self.store
+                    .finish(&tried.turn, TurnState::Running, end, tried.at)
+            }
+            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting),
+        }
+    }
+
+    /// Tells the watchers what was saved, or keeps what was not for the next
+    /// round. Answers whether it was saved.
+    fn settle(&self, tried: Tried, saved: rusqlite::Result<Option<Turn>>) -> bool {
+        match saved {
             // Stopped meanwhile, or its group was deleted.
-            Ok(None) => {}
+            Ok(None) => true,
             Ok(Some(turn)) => {
                 let what = match turn.state {
                     TurnState::Queued => "waits",
@@ -461,14 +533,24 @@ impl RoomsEngine {
                 };
                 log_turn(what, &turn);
                 self.send_changes(&[turn]);
+                true
             }
-            Err(error) => log::error!(
-                "[crew-rooms] the end of turn {} was not saved: {error}",
-                turn.id
-            ),
+            Err(error) => {
+                log::error!(
+                    "[crew-rooms] the end of turn {} was not saved: {error}",
+                    tried.turn
+                );
+                self.unsaved.lock().push(tried);
+                false
+            }
         }
-        if look_again {
-            self.wake();
+    }
+
+    fn save_again(&self) {
+        let unsaved = std::mem::take(&mut *self.unsaved.lock());
+        for tried in unsaved {
+            let saved = self.save(&tried);
+            self.settle(tried, saved);
         }
     }
 
@@ -553,6 +635,8 @@ impl RoomsEngine {
             StartError::Paused => Outcome::Wait(Waiting::Paused),
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),
+            // The agent went down with the host.
+            StartError::Unavailable(_) if self.is_shutting_down() => failed("host_stopped"),
             StartError::Unavailable(reason) => failed(reason),
         })
     }

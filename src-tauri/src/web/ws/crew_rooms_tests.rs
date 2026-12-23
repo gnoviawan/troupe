@@ -41,15 +41,15 @@ fn host_with(name: &str, turns: Vec<FakeTurn>) -> Host {
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone(), sink.clone()]));
     acp.install_scripted_agent(crate::acp::AgentId(format!("{name}-agent")), &chat, turns);
-    let engine = RoomsEngine::start(
+    let engine = RoomsEngine::new(
         RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap(),
         Arc::clone(&crew),
         Arc::clone(&acp),
         Arc::clone(&relay),
         sink,
         Box::new(|_| None),
-        &tokio::runtime::Handle::current(),
     );
+    engine.start_queue(&tokio::runtime::Handle::current());
     let registry = Arc::new(ProjectRegistry::new());
     let (tx, out) = test_outbound();
     let subs = Arc::new(Subscriptions::default());
@@ -64,6 +64,14 @@ fn host_with(name: &str, turns: Vec<FakeTurn>) -> Host {
 
 fn host(name: &str) -> Host {
     host_with(name, vec![])
+}
+
+/// The same host with an empty command ledger, as after a restart.
+fn without_ledger(env: &HandlerEnv) -> HandlerEnv {
+    let (tx, _out) = test_outbound();
+    let relay = Arc::new(WsRelaySink::new());
+    let subs = Arc::new(Subscriptions::default());
+    test_env(&env.acp, &relay, &env.registry, &tx, &subs)
 }
 
 /// Sends `request` as a client does; `command` is its command id.
@@ -142,10 +150,13 @@ async fn a_message_is_posted_once_answered_and_paged() {
     assert_eq!(turn, &expected);
 
     // The same command again answers the same entries and posts nothing.
-    let again = ok(env, "crew_group_send", Some("send-1"), message).await;
+    let again = ok(env, "crew_group_send", Some("send-1"), message.clone()).await;
     assert_eq!(again, sent);
     let done = ended(env, "rm-send-group", &turn["id"]).await;
     assert_eq!(done["state"], "done");
+    let later = without_ledger(env);
+    let again = ok(&later, "crew_group_send", Some("send-1"), message).await;
+    assert_eq!(again["entries"], json!([entries[0], done]));
     assert_eq!(done["chatId"], "rm-send-chat");
 
     let newest = json!({ "groupId": "rm-send-group", "limit": 1 });
@@ -174,11 +185,14 @@ async fn a_stopped_turn_is_tried_again() {
     let stopped = ok(env, "crew_turn_stop", None, json!({ "turnId": turn })).await;
     assert_eq!(stopped, json!({ "stopped": 0 }));
     let retry = json!({ "turnId": turn });
-    let again = ok(env, "crew_turn_retry", Some("retry-1"), retry).await;
+    let again = ok(env, "crew_turn_retry", Some("retry-1"), retry.clone()).await;
     assert_eq!(again["turn"]["kind"], "turn");
     assert_eq!(&again["turn"]["retryOf"], turn);
     let done = ended(env, "rm-stop-group", &again["turn"]["id"]).await;
     assert_eq!(done["state"], "done");
+    let later = without_ledger(env);
+    let again = ok(&later, "crew_turn_retry", Some("retry-1"), retry).await;
+    assert_eq!(again["turn"], done);
     let done = json!({ "turnId": done["id"] });
     assert_eq!(
         code(env, "crew_turn_retry", Some("retry-2"), done).await,

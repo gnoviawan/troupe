@@ -339,6 +339,7 @@ pub async fn serve(
             }
         }
     };
+    crate::crew::rooms::start_queue(&tokio::runtime::Handle::current());
 
     let host_allow = if web_auth.is_some() {
         host_allow::HostAllowList::any()

@@ -29,15 +29,14 @@ use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
 
-/// Opens the transcripts in `data_dir` and starts on their queue, for the
-/// installed crew. `sink` is one of the sinks `acp` was made with. When the
+/// Opens the transcripts in `data_dir` for the installed crew. Their queue
+/// waits for [`start_queue`]. `sink` is one of the sinks `acp` was made with. When the
 /// store does not open the rest of Crew works without groups.
 pub fn install(
     data_dir: &Path,
     acp: Arc<AcpManager>,
     relay: Arc<WsRelaySink>,
     sink: Arc<RoomsSink>,
-    runtime: &tokio::runtime::Handle,
 ) {
     let Some(crew) = super::installed() else {
         log::error!("[crew-rooms] no crew to open the groups of");
@@ -55,9 +54,18 @@ pub fn install(
         }
     };
     let resolve = Box::new(super::post::host_agent);
-    let engine = RoomsEngine::start(store, crew, acp, relay, sink, resolve, runtime);
+    let engine = RoomsEngine::new(store, crew, acp, relay, sink, resolve);
     if INSTALLED.set(engine).is_err() {
         log::warn!("[crew-rooms] already installed");
+    }
+}
+
+/// Starts on the queue of the installed transcripts. Call it once the
+/// automation service is installed or known to be unavailable: a member's
+/// chat reads its apps from that service when it opens.
+pub fn start_queue(runtime: &tokio::runtime::Handle) {
+    if let Some(engine) = installed() {
+        engine.start_queue(runtime);
     }
 }
 

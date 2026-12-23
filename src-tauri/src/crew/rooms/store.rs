@@ -5,6 +5,10 @@
 //! Each change of a turn's state names the state it starts from, so two
 //! callers that race end it once. `rev` comes from one counter for the whole
 //! store: a higher one is a later change, of any row.
+//!
+//! A message and a retry keep the id of the command that made them. The
+//! command ledger forgets it when the host restarts; a client that sends the
+//! command again then gets what is stored here, not a second copy.
 
 use std::path::Path;
 
@@ -64,8 +68,10 @@ CREATE TABLE entry (
     created_at INTEGER NOT NULL,
     started_at INTEGER,
     finished_at INTEGER,
-    start_rev INTEGER NOT NULL DEFAULT 0
+    start_rev INTEGER NOT NULL DEFAULT 0,
+    command_id TEXT
 );
+CREATE UNIQUE INDEX idx_entry_command ON entry(command_id);
 CREATE INDEX idx_entry_group ON entry(group_id, seq);
 CREATE INDEX idx_entry_group_rev ON entry(group_id, rev);
 CREATE INDEX idx_entry_member ON entry(member_id, state);
@@ -130,28 +136,37 @@ impl RoomStore {
         Ok(Self { db: Mutex::new(db) })
     }
 
-    /// Stores a person's message and one queued turn per target, in order.
+    /// Stores a person's message and one queued turn per target, in order, or
+    /// answers what `command` already stored in the group.
     pub fn post(
         &self,
         group: &str,
         text: &str,
         mentions: &[String],
         targets: Vec<Target>,
+        command: Option<&str>,
         now: i64,
     ) -> Result<Vec<Entry>> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
+        if let Some(command) = command {
+            let sent = read_sent(&tx, group, command)?;
+            if !sent.is_empty() {
+                return Ok(sent);
+            }
+        }
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at)
-             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6)",
+            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7)",
             params![
                 id,
                 next_rev(&tx)?,
                 group,
                 text,
                 Value::from(mentions.to_vec()).to_string(),
-                now
+                now,
+                command
             ],
         )?;
         let mut ids = vec![id.clone()];
@@ -168,10 +183,26 @@ impl RoomStore {
         Ok(entries)
     }
 
-    /// Queues one turn.
+    /// The message `command` posted in `group` and the turns it queued. Empty
+    /// when it posted none.
+    pub fn sent(&self, group: &str, command: &str) -> Result<Vec<Entry>> {
+        read_sent(&self.db.lock(), group, command)
+    }
+
+    /// The turn `command` queued to try `turn` again.
+    pub fn retried(&self, turn: &str, command: &str) -> Result<Option<Turn>> {
+        read_retried(&self.db.lock(), turn, command)
+    }
+
+    /// Queues one turn, or answers the retry its command already queued.
     pub fn queue(&self, turn: &NewTurn, now: i64) -> Result<Turn> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
+        if let (Some(tried), Some(command)) = (&turn.retry_of, &turn.command_id) {
+            if let Some(retried) = read_retried(&tx, tried, command)? {
+                return Ok(retried);
+            }
+        }
         let id = insert_turn(&tx, turn, now)?;
         if let Some(group) = &turn.group_id {
             prune(&tx, group)?;
@@ -342,19 +373,6 @@ impl RoomStore {
         )
     }
 
-    /// Ends the turns a host that is gone left running, and answers how many.
-    pub fn fail_running(&self, reason: &'static str, now: i64) -> Result<usize> {
-        let cut_off: Vec<Turn> = self
-            .open_turns(Scope::All)?
-            .into_iter()
-            .filter(|turn| turn.state == TurnState::Running)
-            .collect();
-        for turn in &cut_off {
-            self.finish(&turn.id, TurnState::Running, End::Failed(reason), now)?;
-        }
-        Ok(cut_off.len())
-    }
-
     pub fn delete_group(&self, group: &str) -> Result<usize> {
         self.db
             .lock()
@@ -470,9 +488,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     tx.execute(
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
-             hop_cap, title, ask, state, retry_of, created_at)
+             hop_cap, title, ask, state, retry_of, command_id, created_at)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18)",
+             'queued', ?17, ?18, ?19)",
         params![
             id,
             next_rev(tx)?,
@@ -491,6 +509,7 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
             turn.title,
             turn.ask,
             turn.retry_of,
+            turn.command_id,
             now
         ],
     )?;
@@ -529,6 +548,28 @@ fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
     }
     entries.sort_by_key(Entry::seq);
     Ok(entries)
+}
+
+fn read_sent(db: &Connection, group: &str, command: &str) -> Result<Vec<Entry>> {
+    let mut query = db.prepare_cached(
+        "SELECT * FROM entry WHERE request_id = (
+             SELECT id FROM entry WHERE command_id = ?1 AND kind = 'message' AND group_id = ?2)
+         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL))
+         ORDER BY seq",
+    )?;
+    let entries = query
+        .query_map(params![command, group], read_entry)?
+        .collect();
+    entries
+}
+
+fn read_retried(db: &Connection, turn: &str, command: &str) -> Result<Option<Turn>> {
+    db.query_row(
+        "SELECT * FROM entry WHERE command_id = ?1 AND kind = 'turn' AND retry_of = ?2",
+        params![command, turn],
+        read_turn_row,
+    )
+    .optional()
 }
 
 fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {

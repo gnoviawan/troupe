@@ -182,6 +182,8 @@ pub struct NewTurn {
     pub title: Option<String>,
     pub ask: Option<String>,
     pub retry_of: Option<String>,
+    /// The command of the client that asked for it.
+    pub command_id: Option<String>,
 }
 
 impl NewTurn {
@@ -202,12 +204,13 @@ impl NewTurn {
             title: None,
             ask: None,
             retry_of: None,
+            command_id: None,
         }
     }
 
-    /// The same work as `turn` again.
+    /// The same work as `turn` again, asked for by `command`.
     #[must_use]
-    pub fn again(turn: &Turn, target: Target) -> Self {
+    pub fn again(turn: &Turn, target: Target, command: Option<&str>) -> Self {
         Self {
             group_id: turn.group_id.clone(),
             request_id: turn.request_id.clone(),
@@ -222,6 +225,7 @@ impl NewTurn {
             title: turn.title.clone(),
             ask: turn.ask.clone(),
             retry_of: Some(turn.id.clone()),
+            command_id: command.map(str::to_string),
         }
     }
 }
@@ -238,6 +242,8 @@ pub enum End {
 /// Why the host refused a group request.
 #[derive(Debug)]
 pub enum RoomError {
+    /// The conversations did not open, or not completely yet.
+    Unavailable,
     Crew(CrewError),
     Invalid(String),
     TurnNotFound,
@@ -253,6 +259,7 @@ impl RoomError {
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Unavailable => "CREW_ROOMS_UNAVAILABLE",
             Self::Crew(error) => error.code(),
             Self::Invalid(_) => "VALIDATION_ERROR",
             Self::TurnNotFound => "not_found",
@@ -267,6 +274,9 @@ impl RoomError {
 impl std::fmt::Display for RoomError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Unavailable => {
+                f.write_str("group conversations are not available on this host right now")
+            }
             Self::Crew(error) => write!(f, "{error}"),
             Self::Invalid(message) => f.write_str(message),
             Self::TurnNotFound => f.write_str("turn not found"),

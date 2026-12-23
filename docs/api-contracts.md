@@ -1376,7 +1376,9 @@ turn.
 
 `crew_group_messages` needs View access, the others Write. The two commands need an
 envelope `command_id` and replay through the command ledger with their reply;
-clients should send one with `crew_turn_stop` too:
+clients should send one with `crew_turn_stop` too. The same command sent again after a
+host restart does nothing twice either: it answers the stored message with its turns, or
+the stored new turn, in the state they have by then:
 
 ```json
 {
@@ -1432,8 +1434,8 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 - `memberName` is the name when the turn was made. `text` is the reply once the turn
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
-- `reason` of a failed turn: `member_gone`, `group_deleted`, `waited_too_long`,
-  `still_working`, `turn_failed`, `host_stopped`, `agent_not_installed`,
+- `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
+  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn` or `crew_unavailable`.
 - `fromTurnId`, `fromMemberId`, `fromMemberName`, `fromChatTurnId`, `title`, `ask`,
@@ -1459,7 +1461,10 @@ How it runs:
   every turn it led to. Cancelling in the member's own chat stops the turn in the group.
 - **Retry** makes a new turn with `retryOf`. The member must still be in the group.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
-  is not sent again by itself. Queued turns go on.
+  is not sent again by itself. So is one whose agent was still starting. Queued turns
+  go on.
+- **Taking a member out of the group** fails its queued turns with `not_in_group`. A turn
+  that already runs goes on, and its reply is posted.
 - **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
@@ -1468,7 +1473,9 @@ How it runs:
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
 that is not `failed` or `stopped`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
-`CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations).
+`CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message or
+a retry, it could not yet save the end of the turns that a restart cut off; it tries again
+every 30 seconds).
 
 `watch {watch:"crew", scope:"groups"}` sends every group as its initial state and as each
 replacement delta:

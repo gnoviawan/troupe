@@ -24,7 +24,7 @@ fn target(member: &str) -> Target {
 fn post(store: &RoomStore, text: &str, members: &[&str], at: i64) -> Vec<String> {
     let targets = members.iter().map(|id| target(id)).collect();
     store
-        .post(GROUP, text, &[], targets, at)
+        .post(GROUP, text, &[], targets, None, at)
         .unwrap()
         .iter()
         .map(|entry| entry.id().to_string())
@@ -87,6 +87,36 @@ fn a_transcript_survives_a_reopen_and_every_change_has_a_newer_rev() {
     assert_eq!(kept.text.as_deref(), Some("Done."));
     assert_eq!(kept.member_name, "ANA");
     assert_eq!((kept.started_at, kept.finished_at), (Some(5), Some(9)));
+}
+
+#[test]
+fn a_command_sent_again_after_a_reopen_stores_nothing_new() {
+    let (store, dir) = store();
+    let send = |store: &RoomStore| {
+        let targets = vec![target("ana")];
+        let sent = store.post(GROUP, "Go", &[], targets, Some("send-1"), 1);
+        sent.unwrap()
+    };
+    let sent = send(&store);
+    let first = store.turn(sent[1].id()).unwrap().unwrap();
+    store
+        .finish(&first.id, TurnState::Queued, End::Stopped, 2)
+        .unwrap();
+    let again = NewTurn::again(&first, target("ana"), Some("retry-1"));
+    let retried = store.queue(&again, 3).unwrap();
+    assert_eq!(retried.retry_of.as_ref(), Some(&first.id));
+    drop(store);
+
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    let resent = send(&store);
+    assert_eq!(resent.len(), 2);
+    assert_eq!(resent[0], sent[0]);
+    assert_eq!(resent[1].id(), first.id, "as it is now, without the retry");
+    assert_eq!(store.queue(&again, 4).unwrap(), retried);
+    let page = store.page(GROUP, None, 10).unwrap();
+    assert_eq!(page.entries.len(), 3);
+    assert!(store.sent("other", "send-1").unwrap().is_empty());
+    assert!(store.sent(GROUP, "retry-1").unwrap().is_empty());
 }
 
 #[test]

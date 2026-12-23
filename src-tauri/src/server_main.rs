@@ -746,7 +746,6 @@ fn main() -> ExitCode {
             Arc::clone(&acp),
             Arc::clone(&ws_relay),
             crew_rooms,
-            &tokio::runtime::Handle::current(),
         );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and

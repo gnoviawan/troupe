@@ -8,8 +8,6 @@ use crate::crew::rooms::model::{Entry, RoomError, DEFAULT_PAGE, MAX_PAGE};
 use crate::crew::rooms::RoomsEngine;
 use crate::crew::CrewError;
 
-const UNAVAILABLE_CODE: &str = "CREW_ROOMS_UNAVAILABLE";
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MessagesPayload {
@@ -41,16 +39,16 @@ struct RetryPayload {
 
 /// The reply when the transcripts did not open on this host.
 pub(super) fn unavailable(id: String) -> WsReply {
-    WsReply::err_with_code(
-        id,
-        UNAVAILABLE_CODE,
-        "group conversations are not available on this host",
-    )
+    let error = RoomError::Unavailable;
+    WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
 /// `crew_group_messages`, `crew_group_send`, `crew_turn_stop` and
-/// `crew_turn_retry`.
-pub(super) fn handle_crew_rooms(id: String, request: &str, payload: &Value) -> WsReply {
+/// `crew_turn_retry`. What a command stored keeps its id, so a resend after a
+/// restart does nothing twice.
+pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
+    let (payload, command) = (&request.payload, request.command_id.as_deref());
+    let request = request.type_.as_str();
     let Some(crew) = crate::crew::installed() else {
         return WsReply::err(
             id,
@@ -63,9 +61,9 @@ pub(super) fn handle_crew_rooms(id: String, request: &str, payload: &Value) -> W
     };
     let answer = match request {
         "crew_group_messages" => messages(&crew, &rooms, payload),
-        "crew_group_send" => send(&rooms, payload),
+        "crew_group_send" => send(&rooms, payload, command),
         "crew_turn_stop" => stop(&rooms, payload),
-        "crew_turn_retry" => retry(&rooms, payload),
+        "crew_turn_retry" => retry(&rooms, payload, command),
         _ => {
             return WsReply::err(
                 id,
@@ -110,9 +108,9 @@ fn messages(
     Ok(json!({ "entries": page.entries, "hasMore": page.has_more }))
 }
 
-fn send(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
     let parsed: SendPayload = parse(payload, "groupId, text, mentions")?;
-    let entries = rooms.send(&parsed.group_id, &parsed.text, &parsed.mentions)?;
+    let entries = rooms.send(&parsed.group_id, &parsed.text, &parsed.mentions, command)?;
     Ok(json!({ "entries": entries }))
 }
 
@@ -130,9 +128,9 @@ fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
     Ok(json!({ "stopped": stopped }))
 }
 
-fn retry(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+fn retry(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
     let parsed: RetryPayload = parse(payload, "turnId")?;
-    let turn = Entry::Turn(Box::new(rooms.retry(&parsed.turn_id)?));
+    let turn = Entry::Turn(Box::new(rooms.retry(&parsed.turn_id, command)?));
     Ok(json!({ "turn": turn }))
 }
 

@@ -67,6 +67,15 @@ fn start(
     crew: Arc<CrewStore>,
     persistence: Option<Arc<SessionPersistence>>,
 ) -> Host {
+    start_with(dir, crew, persistence, Box::new(|_| None))
+}
+
+fn start_with(
+    dir: tempfile::TempDir,
+    crew: Arc<CrewStore>,
+    persistence: Option<Arc<SessionPersistence>>,
+    resolve: OwnedResolver,
+) -> Host {
     let sink = RoomsSink::new();
     let (relay, acp) = match persistence {
         Some(persistence) => {
@@ -81,15 +90,15 @@ fn start(
         }
     };
     let acp = Arc::new(acp);
-    let engine = RoomsEngine::start(
+    let engine = RoomsEngine::new(
         RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap(),
         Arc::clone(&crew),
         Arc::clone(&acp),
         Arc::clone(&relay),
         sink,
-        Box::new(|_| None),
-        &tokio::runtime::Handle::current(),
+        resolve,
     );
+    engine.start_queue(&tokio::runtime::Handle::current());
     Host {
         engine,
         crew,
@@ -103,6 +112,21 @@ fn host(members: &[&str], lead: Option<&str>) -> Host {
     let dir = tempfile::tempdir().unwrap();
     let crew = crew(dir.path(), members, lead);
     start(dir, crew, None)
+}
+
+/// Lets no change of a saved turn through, as a full disk does.
+fn fill_disk(dir: &std::path::Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(dir.join(DB_FILE_NAME)).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER disk_full BEFORE UPDATE ON entry
+         BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )
+    .unwrap();
+    db
+}
+
+fn free_disk(db: &rusqlite::Connection) {
+    db.execute_batch("DROP TRIGGER disk_full").unwrap();
 }
 
 /// A turn that runs until it is released or cancelled.
@@ -122,7 +146,7 @@ impl Host {
     fn send(&self, text: &str, mentions: &[&str]) -> Vec<Turn> {
         let mentions: Vec<String> = mentions.iter().map(|id| (*id).to_string()).collect();
         self.engine
-            .send(GROUP, text, &mentions)
+            .send(GROUP, text, &mentions, None)
             .unwrap()
             .into_iter()
             .filter_map(|entry| match entry {
@@ -134,7 +158,10 @@ impl Host {
 
     fn refusal(&self, text: &str, mentions: &[&str]) -> &'static str {
         let mentions: Vec<String> = mentions.iter().map(|id| (*id).to_string()).collect();
-        self.engine.send(GROUP, text, &mentions).unwrap_err().code()
+        self.engine
+            .send(GROUP, text, &mentions, None)
+            .unwrap_err()
+            .code()
     }
 
     fn turn(&self, id: &str) -> Turn {
@@ -261,7 +288,7 @@ async fn a_message_nobody_may_answer_is_refused_and_not_kept() {
     assert_eq!(host.refusal(" \n", &["ana"]), "VALIDATION_ERROR");
     let long = "a".repeat(MAX_MESSAGE_BYTES + 1);
     assert_eq!(host.refusal(&long, &["ana"]), "VALIDATION_ERROR");
-    let unknown = host.engine.send("nowhere", "Hi", &[]).unwrap_err();
+    let unknown = host.engine.send("nowhere", "Hi", &[], None).unwrap_err();
     assert_eq!(unknown.code(), "not_found");
     let mut archived = group(&members, Some("ana"));
     archived.archived = true;
@@ -477,17 +504,17 @@ async fn a_failed_turn_can_be_tried_again_and_a_done_one_cannot() {
     assert_eq!(failed.state, TurnState::Failed);
     assert_eq!(failed.reason.as_deref(), Some("turn_failed"));
 
-    let again = host.engine.retry(&turn.id).unwrap();
+    let again = host.engine.retry(&turn.id, None).unwrap();
     assert_eq!(again.retry_of.as_ref(), Some(&turn.id));
     assert_eq!(again.request_id, turn.request_id);
     let again = host.ended(&again.id).await;
     assert_eq!(again.state, TurnState::Done);
     assert_eq!(times(&ana, "Try this"), 2);
-    let refused = host.engine.retry(&again.id).unwrap_err();
+    let refused = host.engine.retry(&again.id, None).unwrap_err();
     assert_eq!(refused.code(), "CREW_TURN_STATE");
 
     host.crew.upsert_group(group(&[], None)).unwrap();
-    let refused = host.engine.retry(&turn.id).unwrap_err();
+    let refused = host.engine.retry(&turn.id, None).unwrap_err();
     assert_eq!(refused.code(), "VALIDATION_ERROR");
 }
 
@@ -499,7 +526,7 @@ async fn a_restart_ends_what_ran_and_goes_on_with_what_waited() {
     let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
     let mut ids = Vec::new();
     for text in ["Cut off", "Still waiting"] {
-        let entries = store.post(GROUP, text, &[], vec![ana.clone()], now());
+        let entries = store.post(GROUP, text, &[], vec![ana.clone()], None, now());
         ids.push(entries.unwrap()[1].id().to_string());
     }
     store.claim(&ids[0], now()).unwrap().unwrap();
@@ -513,6 +540,115 @@ async fn a_restart_ends_what_ran_and_goes_on_with_what_waited() {
     assert_eq!(host.ended(&ids[1]).await.state, TurnState::Done);
     assert_eq!(times(&prompts, "Group · Launch\n\nCut off"), 0);
     assert!(host.dir.path().join(DB_FILE_NAME).exists());
+}
+
+/// The group changed since, so a new command like it would be refused.
+#[tokio::test]
+async fn a_command_sent_again_answers_what_it_stored() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![FakeTurn::Fail("no".to_string())]);
+    let ids = |entries: Vec<Entry>| -> Vec<String> {
+        entries.iter().map(|entry| entry.id().to_string()).collect()
+    };
+    let send = || host.engine.send(GROUP, "Go", &[], Some("send-1")).unwrap();
+    let sent = ids(send());
+    host.ended(&sent[1]).await;
+    let retry = || host.engine.retry(&sent[1], Some("retry-1")).unwrap();
+    let again = retry();
+    host.ended(&again.id).await;
+    let mut archived = group(&["ana"], Some("ana"));
+    archived.archived = true;
+    host.crew.upsert_group(archived).unwrap();
+
+    assert_eq!(ids(send()), sent, "the message and its first turn");
+    assert_eq!(retry().id, again.id);
+    let page = host.engine.store.page(GROUP, None, 10).unwrap();
+    assert_eq!(page.entries.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_taken_until_the_turns_of_the_last_host_have_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let ana = target(&crew.state(), "ana").unwrap();
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    let entries = store.post(GROUP, "Cut off", &[], vec![ana], None, now());
+    let id = entries.unwrap()[1].id().to_string();
+    store.claim(&id, now()).unwrap().unwrap();
+    drop(store);
+    let disk = fill_disk(dir.path());
+
+    let host = start(dir, crew, None);
+    host.agent("ana", vec![]);
+    tokio::time::sleep(ROUND / 2).await;
+    assert_eq!(host.refusal("Hi", &[]), "CREW_ROOMS_UNAVAILABLE");
+    let refused = host.engine.retry(&id, None).unwrap_err();
+    assert_eq!(refused.code(), "CREW_ROOMS_UNAVAILABLE");
+
+    free_disk(&disk);
+    tokio::time::sleep(ROUND * 2).await;
+    assert_eq!(host.turn(&id).reason.as_deref(), Some("host_stopped"));
+    let turn = host.send("Hi", &[]).remove(0);
+    assert_eq!(host.ended(&turn.id).await.state, TurnState::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_end_that_could_not_be_saved_is_saved_later() {
+    let host = host(&["ana"], Some("ana"));
+    let (running, release, runs) = hold();
+    host.agent("ana", vec![running]);
+    let turn = host.send("Go", &[]).remove(0);
+    runs.await.unwrap();
+    let disk = fill_disk(host.dir.path());
+    release.send(()).unwrap();
+    tokio::time::sleep(ROUND / 2).await;
+    assert_eq!(host.turn(&turn.id).state, TurnState::Running);
+
+    free_disk(&disk);
+    tokio::time::sleep(ROUND * 2).await;
+    assert_eq!(host.turn(&turn.id).state, TurnState::Done);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_whose_agent_goes_down_with_the_host_was_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let persistence = SessionPersistence::open(dir.path().join("sessions"))
+        .await
+        .unwrap();
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let going_down = Arc::clone(&persistence);
+    // Asked for while the member's chat opens.
+    let resolve: OwnedResolver = Box::new(move |_| {
+        going_down.begin_process_shutdown();
+        None
+    });
+    let host = start_with(dir, crew, Some(persistence), resolve);
+
+    let turn = host.send("Go", &[]).remove(0);
+    let turn = host.ended(&turn.id).await;
+    assert_eq!(turn.state, TurnState::Failed);
+    assert_eq!(turn.reason.as_deref(), Some("host_stopped"));
+}
+
+#[tokio::test]
+async fn a_member_taken_out_of_the_group_only_ends_what_it_has_begun() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (running, release, runs) = hold();
+    let ana = host.agent("ana", vec![running]);
+    let one = host.send("One", &[]).remove(0);
+    runs.await.unwrap();
+    let two = host.send("Two", &[]).remove(0);
+
+    host.crew
+        .upsert_group(group(&["ben"], Some("ben")))
+        .unwrap();
+    let two = host.ended(&two.id).await;
+    assert_eq!(two.state, TurnState::Failed);
+    assert_eq!(two.reason.as_deref(), Some("not_in_group"));
+    assert_eq!(host.turn(&one.id).state, TurnState::Running);
+    release.send(()).unwrap();
+    assert_eq!(host.ended(&one.id).await.state, TurnState::Done);
+    assert_eq!(times(&ana, "Group · Launch\n\nTwo"), 0);
 }
 
 #[tokio::test]
@@ -565,6 +701,7 @@ async fn a_turn_that_waited_a_day_fails() {
         "Yesterday",
         &[],
         vec![target(&host.crew.state(), "ana").unwrap()],
+        None,
         now() - MAX_WAIT_MS - 1000,
     );
     let id = entries.unwrap()[1].id().to_string();
