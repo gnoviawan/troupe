@@ -1517,8 +1517,8 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 - `canContinue` is true on a `cap` turn until somebody continues.
 - `groupId` is `null` for work handed over outside a group.
 
-While a `running` turn waits for an answer, `question` is the oldest question of its chat
-that nobody answered yet:
+While a `running` turn waits for an answer, `question` is the oldest question of its work
+that nobody answered yet (one left in the chat from other work is not shown):
 
 ```json
 {
@@ -1530,10 +1530,15 @@ that nobody answered yet:
 
 - Answer it with `answer_question {agentId, questionId, values}` (Write access), as in the
   member's chat. A value is the `value` of an option, or its `label` when it has no `value`.
+- It is at most 4096 bytes of text and 20 options, with 256 bytes for each `label`, `value`
+  and `description`. An option with a longer `label` or `value` is left out. When something
+  is missing, `truncated` is `true` and the member's chat shows the rest.
 - It goes back to `null` when it is answered anywhere, withdrawn, or the turn ends; the next
   waiting question then takes its place. Each change is a delta of the group's watch.
 - A form or a link an agent asks for and the MCP install card are not shown here. The
   `needsYou` flag of the turn's `chatId` in `chat_activity` says that its chat waits.
+  Use the flag as well for a question a member asks after its turn is `done`, when a
+  sub-agent reported and it went on.
 - An approval is not part of the turn either: it is the entry of `crew_requests` whose
   `turnId` is the turn's `chatTurnId`.
 
@@ -1555,7 +1560,8 @@ that nobody answered yet:
   saved title when there is one, without secrets. Use `kind` for wording of your own.
 - `status` is `pending`, `in_progress`, `completed` or `failed`. `kind` and `finishedAt` are
   left out when they are not known. A call the turn left open keeps its last status.
-- What a sub-agent did and writes of the plan are left out.
+- What a sub-agent did and writes of the plan are left out. The steps after an account move
+  and after a sub-agent reported belong to the turn too.
 - A running turn has the steps saved so far; read it again to follow them. The list is empty
   when the chat never got the turn or is gone. An unknown turn is `not_found`.
 
@@ -1792,10 +1798,21 @@ JSON, or empty when the call reported no input. An object lists at most 12
 fields; the ones left out there, or to keep the size limit, are counted by one
 trailing `{"…": "N more fields"}` entry (`"1 more field"` for one).
 
-`turnId` is the turn the chat was on when its agent asked. In a group's turn and in a
+`turnId` is the turn that began the work the agent asked in. In a group's turn and in a
 hand-off it is `crew-<turn id>`, the turn's `chatTurnId`, so a client can show the request
-in the group. A request of a `subagent_start` child has the turn of the chat it works for.
-It is left out for a request outside a turn and by older hosts.
+in the group. It stays that turn:
+
+- when the host goes on with the work in a turn of another name, after a sub-agent reported
+  or after an account move;
+- for what the agent still does in its chat after the turn ended, until other work begins there;
+- for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
+  chat does by then. One that gets more to do from a turn that has it ask counts for that
+  turn from then on, and so does a `subagent_start` one that was done, from any turn;
+- in the turn that delivers an edited draft (`crew_request_edit`).
+
+`permission_request` keeps the id of the turn the chat runs. When the host restarted since
+the work began, `turnId` names the turn that goes on with it, which is no group's.
+It is left out when the host knows of no turn, and by older hosts.
 
 `draft` is the exact message a member's tool is about to send, or `null`. It is
 never redacted and never cut, so a client may seed an editor with it as it is.
@@ -1871,23 +1888,31 @@ semicolon-separated entries. Kind `other` is auto-allowed only by a rule whose
 member's sub-agent children (native or `subagent_start`): the member is resolved
 through the child's chat, its parent session and its root chat.
 
-A group's `approvals: "ask"` holds for its turns and for the sub-agents its members
-start there: a member with `allowAll` then asks too. A saved rule still allows what it
-matches. `allowAll` on a group changes nothing, so a member that asks still asks. When
-the host cannot read what the group says, the member asks. An edited draft goes to the
-member as the user's own message, outside the group's turn. A sub-agent that still
-works after the turn it was started in follows the turn its chat is on by then.
-The host judges only what an agent asks about: a member whose agent runs in a mode that
-never asks is not held back by its group.
+A group's `approvals: "ask"` holds for all work its turns begin (see `turnId`): a member
+with `allowAll` then asks too, also after an account move, once the turn is over, and in
+the sub-agents it started there, while the user talks to the member about something else.
+It asks as well when the host does not know what began the work, when it cannot read what
+the group says, and when the request behind an edited draft is gone. A saved rule still
+allows what it matches. `allowAll` on a group changes nothing, so a member that asks still
+asks. Three limits:
+
+- The host judges only what an agent asks about: a member whose agent runs in a mode that
+  never asks is not held back by its group.
+- What the agent does in its own chat counts for the newest work there. A background command
+  a group's turn left running follows the user's own turn once the user writes to the member.
+- Outside a group nobody asks for others: a member that asks can hand work to a teammate on
+  `allowAll`, which then acts without asking. `canAsk` of the member says whom it may ask.
 
 Two of the host's own MCP tools, `crew_hand_off` and `crew_routine_propose`, are allowed
 once without the user, before the guard, and leave no entry in `crew_requests`. Each
 checks the member itself, and the work it starts is judged again. This needs an
-allow-once option and a call whose server and tool the agent's adapter reports, as the
-tool name `mcp__troupe__<tool>` in `_meta.claudeCode.toolName` or as `{server, tool}` input
-of a call marked `_meta.is_mcp_tool_call`; a title is never enough. Any other agent asks
-for them as for every tool. While an enabled MCP server of the user has the name
-`troupe`, they ask as well.
+allow-once option and a call the host can place at its own server, which only Claude's
+adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
+`mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
+client gave the session. One of that name from the user's own Claude settings has another
+source and asks. On every other agent, Codex among them, a member asks for the two tools as
+for every tool. The name `troupe` is the host's: a server a client or the user's list gives
+under it is left out of the session.
 
 A call is a delete when its kind is `delete`, or its tool name says so: a verb
 such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,
