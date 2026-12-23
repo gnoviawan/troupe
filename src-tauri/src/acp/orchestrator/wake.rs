@@ -396,7 +396,20 @@ impl OrchestratorEngine {
             let turn_id = taken.turn_id.clone();
             // On disk before the prompt goes out: the next boot sends the
             // same notices under the same id.
-            self.note_wake_turn(&owed_ends(&taken.notices), &turn_id);
+            if let Err(error) = self.note_wake_turn(&owed_ends(&taken.notices), &turn_id) {
+                log::warn!(
+                    "[orchestrator] the wake of chat {} waits until its turn is saved: {error}",
+                    crate::logging::redact_session_id(&root)
+                );
+                self.wake.restore_failed_delivery(
+                    &root,
+                    &turn_id,
+                    taken.notices,
+                    taken.streak_epoch,
+                );
+                self.schedule_retry(root);
+                return;
+            }
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
             let record_content = vec![ContentBlock::Text(

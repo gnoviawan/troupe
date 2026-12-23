@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use rusqlite::{Params, Row, Statement};
+use rusqlite::{Params, Row, Statement, ToSql};
 use serde::de::DeserializeOwned;
 
 use super::{StoreError, StoreResult};
@@ -24,6 +24,40 @@ impl Unreadable {
         params: impl Params,
         read: impl Fn(&Row<'_>) -> rusqlite::Result<StoreResult<T>>,
     ) -> StoreResult<Vec<T>> {
+        Ok(self.read_rows(stmt, params, read)?.0)
+    }
+
+    /// The first `limit` rows that `read` can read, for a `stmt` that ends in
+    /// `LIMIT :limit`. Rows that are left out make room for the next ones.
+    pub(super) fn page<T>(
+        &self,
+        limit: usize,
+        stmt: &mut Statement<'_>,
+        params: &[(&str, &dyn ToSql)],
+        read: impl Fn(&Row<'_>) -> rusqlite::Result<StoreResult<T>>,
+    ) -> StoreResult<Vec<T>> {
+        let mut asked = limit;
+        loop {
+            let rows = i64::try_from(asked).unwrap_or(i64::MAX);
+            let mut params = params.to_vec();
+            params.push((":limit", &rows));
+            let (mut found, left_out) = self.read_rows(stmt, params.as_slice(), &read)?;
+            if found.len() >= limit || found.len() + left_out < asked {
+                found.truncate(limit);
+                return Ok(found);
+            }
+            asked = asked.saturating_mul(2);
+        }
+    }
+
+    /// The rows `read` can read, and how many it cannot.
+    fn read_rows<T>(
+        &self,
+        stmt: &mut Statement<'_>,
+        params: impl Params,
+        read: impl Fn(&Row<'_>) -> rusqlite::Result<StoreResult<T>>,
+    ) -> StoreResult<(Vec<T>, usize)> {
+        let mut left_out = 0;
         let mut rows = stmt.query(params)?;
         let mut found = Vec::new();
         while let Some(row) = rows.next()? {
@@ -34,10 +68,11 @@ impl Unreadable {
                     if !self.leaves_out(&id, &error) {
                         return Err(error);
                     }
+                    left_out += 1;
                 }
             }
         }
-        Ok(found)
+        Ok((found, left_out))
     }
 
     /// Whether `error` is about what the row `id` holds, so only that row is

@@ -14,6 +14,7 @@ use crate::acp::manager::FakeTurn;
 use crate::acp::{AgentId, SessionPersistence, SessionRegistration};
 use crate::crew::requests::RequestState;
 use crate::crew::{post, test_member, MemberId};
+use crate::web::sink::EventSink;
 
 const TEXT: &str = "Hello Mia, the invoice is attached.";
 const FILE: &str = "crew-requests.json";
@@ -138,6 +139,18 @@ fn rewrite(dir: &Path, change: impl FnOnce(&mut Value)) {
     std::fs::write(dir.join(FILE), file.to_string()).unwrap();
 }
 
+/// The chats whose waiting turns were told to look again.
+#[derive(Default)]
+struct Freed(parking_lot::Mutex<Vec<String>>);
+
+impl EventSink for Freed {
+    fn emit(&self, _event: &crate::web::sink::AcpEvent) {}
+
+    fn note_turn_claim_released(&self, session_id: &str) {
+        self.0.lock().push(session_id.to_string());
+    }
+}
+
 async fn until_delivered(store: &CrewStore) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while follow_up(store) != "delivered" {
@@ -234,7 +247,8 @@ async fn a_text_whose_chat_never_opens_is_given_up_at_its_deadline() {
     let store = Arc::new(CrewStore::open(dir.path()));
     assert_eq!(follow_up(&store), "queued");
     let relay = Arc::new(WsRelaySink::new());
-    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let freed = Arc::new(Freed::default());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone(), freed.clone()]));
     resume_queued(&acp, &relay, &store, &tokio::runtime::Handle::current());
     tokio::time::timeout(Duration::from_secs(10), async {
         while follow_up(&store) != "not_delivered" {
@@ -244,6 +258,30 @@ async fn a_text_whose_chat_never_opens_is_given_up_at_its_deadline() {
     .await
     .expect("the edit is given up");
     assert!(!on_disk(dir.path()).contains(TEXT));
+    // A group's turn that waited for the edit does not wait for its round.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while *freed.0.lock() != ["closed-edit-chat"] {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the crew's queue is told");
+}
+
+#[tokio::test]
+async fn an_edit_whose_time_ended_while_the_host_slept_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat = "slept-chat";
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let sent = acp.install_approval_test_agent(AgentId("slept-agent".into()), chat);
+    let store = CrewStore::open(dir.path());
+    answer_with_an_edit(&store, "slept-edit", chat, TEXT);
+    let (mut entry, text) = store.requests.next_edit(chat).unwrap();
+    entry.answer.as_mut().unwrap().at -= MAX_EDIT_AGE_MS;
+    let outcome = deliver(&acp, &relay, &store, &entry, &text).await;
+    assert_eq!(outcome, Some(FollowUp::NotDelivered));
+    assert!(sent.lock().is_empty());
 }
 
 #[tokio::test]
@@ -464,4 +502,24 @@ fn a_set_aside_ledger_copy_loses_its_edited_text_after_a_day() {
     drop(CrewStore::open(dir.path()));
     assert!(!old.exists() && !old_moved.exists());
     assert!(recent.exists() && without_text.exists());
+
+    // Nor does a copy stay for as long as the host runs.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), &with_text).unwrap();
+    let store = CrewStore::open(dir.path());
+    let copies = || {
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains(".corrupt-"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(copies().len(), 1);
+    store.requests.drop_old_copies();
+    assert_eq!(copies().len(), 1, "its edits could still be sent");
+    let day_ago = std::time::SystemTime::now() - Duration::from_millis(MAX_EDIT_AGE_MS);
+    let file = std::fs::File::options().write(true).open(&copies()[0]);
+    file.unwrap().set_modified(day_ago).unwrap();
+    store.requests.drop_old_copies();
+    assert!(copies().is_empty());
 }

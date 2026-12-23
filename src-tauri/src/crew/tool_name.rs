@@ -239,11 +239,15 @@ const NETWORKS: [&str; 16] = [
 /// Networks whose name is also an ordinary word: `create_medium_task`. In a
 /// tool's name they count as the network only when they lead it.
 const ORDINARY_NETWORKS: [&str; 3] = ["x", "threads", "medium"];
+/// Apps whose `threads` are mail and chat threads, not the network.
+const THREAD_APPS: [&str; 9] = [
+    "slack", "discord", "teams", "mattermost", "zulip", "gmail", "outlook", "mail", "email",
+];
 /// Apps that post to networks. Their names mean something else in a tool's name.
 const SCHEDULERS: [&str; 2] = ["buffer", "hootsuite"];
 /// Verbs that publish whatever they make on a network: `upload_video`.
-const NETWORK_MAKERS: [&str; 8] = [
-    "create", "creation", "upload", "submit", "share", "compose", "schedule", "crosspost",
+const NETWORK_MAKERS: [&str; 9] = [
+    "create", "creation", "upload", "submit", "share", "compose", "schedule", "crosspost", "insert",
 ];
 /// Things a network keeps between the user and someone, or to the user.
 const PRIVATE_ON_NETWORK: [&str; 7] = ["conversation", "chat", "inbox", "folder", "account", "token", "session"];
@@ -275,21 +279,43 @@ pub(super) fn posts_publicly(tool_name: &str) -> bool {
     names_a_post(server, tool)
 }
 
-/// The word that `action` is, when it is nothing but one that makes a post
-/// (`create`). Where it makes it is then in the name of the tool: see
-/// [`posts_as`].
-pub(super) fn bare_post_verb(action: &str) -> Option<&'static str> {
-    match word_parts(action).as_slice() {
-        [word] => POST_MAKERS.into_iter().find(|maker| maker == word),
-        _ => None,
+/// Whether `tool_name` publishes when its arguments ask for `action`. A lone
+/// verb acts on what the tool's name says: `mcp__x__manage` with `post`
+/// publishes, `mcp__x__manage_drafts` with `create` does not. A longer action
+/// is also read as a tool of the same app: `mcp__youtube__manage` with
+/// `upload_video`.
+pub(super) fn posts_as(action: &str, tool_name: &str) -> bool {
+    let (server, tool) = split(tool_name);
+    let target = word_parts(tool);
+    // The network may only be in the tool's name: `mcp__gateway__medium_api`.
+    let app = if on_network(&word_parts(server), &target) { tool_name } else { server };
+    let with_tool = || names_a_post(app, &format!("{action} {tool}"));
+    let words = word_parts(action);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        // `publish` counts whatever it publishes, but for messages to someone.
+        ["publish" | "publishes" | "publishing"] => {
+            let acts_on = |things: &[&str]| target.iter().any(|word| holds(things, word));
+            !acts_on(&["comment", "reply", "message", "dm"]) || acts_on(&POSTS) || any_of(&target, &["and", "or"])
+        }
+        [verb] if POST_MAKERS.contains(verb) || NETWORK_MAKERS.contains(verb) => with_tool(),
+        // `update_post` says what it acts on. Before `manage_posts` its own
+        // `post` would read as the verb.
+        _ => posts_publicly(action) || names_a_post(app, action)
+            || (!words.iter().any(|word| holds(&POSTS, word)) && with_tool()),
     }
 }
 
-/// Whether `tool_name` publishes when its action is `verb`: `mcp__x__manage`
-/// with `post` does, `mcp__x__manage_drafts` with `create` does not.
-pub(super) fn posts_as(verb: &str, tool_name: &str) -> bool {
-    let (server, tool) = split(tool_name);
-    names_a_post(server, &format!("{verb} {tool}"))
+/// Whether `word` names a public network in a tool of the app `app`.
+fn is_network(app: &[String], word: &str) -> bool {
+    NETWORKS.contains(&word) && (word != "threads" || !any_of(app, &THREAD_APPS))
+}
+
+/// Whether a tool of the app `app`, with the words `tool` in its name, works
+/// on a public network.
+fn on_network(app: &[String], tool: &[String]) -> bool {
+    any_of(app, &SCHEDULERS) || app.iter().any(|word| is_network(app, word))
+        || tool.iter().enumerate().any(|(at, word)| is_network(app, word) && (at == 0 || !ORDINARY_NETWORKS.contains(&word.as_str())))
 }
 
 fn names_a_post(server: &str, tool: &str) -> bool {
@@ -306,16 +332,13 @@ fn names_a_post(server: &str, tool: &str) -> bool {
         .any(|(at, word)| holds(things, word) && words[..at].iter().any(|before| makers.contains(before)));
     if made(&POSTS, &POST_MAKERS) || made(&SHARED, &["post", "share"]) { return true; }
     let app = word_parts(server);
-    let on_app = any_of(&app, &NETWORKS) || any_of(&app, &SCHEDULERS);
     // `tweet_text`, `linkedin_share`: the verb leads, after the network's name.
-    match words.iter().find(|word| !NETWORKS.contains(word)) {
+    match words.iter().find(|word| !is_network(&app, word)) {
         Some(&("tweet" | "retweet" | "repost" | "crosspost" | "toot")) => return true,
-        Some(&("post" | "share")) if on_app || any_of(&parts, &NETWORKS) => return true,
+        Some(&("post" | "share")) if on_network(&app, &parts) || words.iter().any(|word| is_network(&app, word)) => return true,
         _ => {}
     }
-    let on_network = on_app || words.iter().enumerate()
-        .any(|(at, word)| NETWORKS.contains(word) && (at == 0 || !ORDINARY_NETWORKS.contains(word)));
-    on_network && !has(about, &PRIVATE_ON_NETWORK) && words.iter().any(|word| NETWORK_MAKERS.contains(word))
+    on_network(&app, &parts) && !has(about, &PRIVATE_ON_NETWORK) && words.iter().any(|word| NETWORK_MAKERS.contains(word))
 }
 
 #[cfg(test)]

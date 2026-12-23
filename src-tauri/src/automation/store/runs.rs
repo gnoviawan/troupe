@@ -1,6 +1,6 @@
 //! Run and step ledger: insert, settle exactly once, reconcile, prune.
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 
 use super::events::release;
 use super::readable::{from_i64, from_wire, read_automation};
@@ -134,15 +134,13 @@ impl AutomationStore {
     pub fn list_runs(&self, automation_id: &AutomationId, limit: usize) -> StoreResult<Vec<Run>> {
         let db = self.conn()?;
         let mut stmt = db.prepare(&format!(
-            "{SELECT_RUN} WHERE r.automation_id = ?1
-             ORDER BY r.status = 'running' DESC, r.started_at DESC, r.rowid DESC LIMIT ?2"
+            "{SELECT_RUN} WHERE r.automation_id = :automation
+             ORDER BY r.status = 'running' DESC, r.started_at DESC, r.rowid DESC LIMIT :limit"
         ))?;
-        self.unreadable.collect(
+        self.unreadable.page(
+            limit,
             &mut stmt,
-            params![
-                automation_id.as_str(),
-                i64::try_from(limit).unwrap_or(i64::MAX)
-            ],
+            named_params! { ":automation": automation_id.as_str() },
             read_run,
         )
     }
@@ -157,24 +155,24 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
              FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
-             WHERE substr(a.project_id, 1, ?1) = ?2
-               AND (?3 IS NULL OR a.project_id = ?3)
-               AND (?4 IS NULL OR a.id = ?4)
-               AND (?5 IS NULL OR q.started_at < ?5
-                    OR (q.started_at = ?5 AND q.id < ?6))
-             ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
+             WHERE substr(a.project_id, 1, :prefix_length) = :prefix
+               AND (:scope IS NULL OR a.project_id = :scope)
+               AND (:automation IS NULL OR a.id = :automation)
+               AND (:before IS NULL OR q.started_at < :before
+                    OR (q.started_at = :before AND q.id < :before_run))
+             ORDER BY q.started_at DESC, q.id DESC LIMIT :limit"
         ))?;
-        self.unreadable.collect(
+        self.unreadable.page(
+            limit,
             &mut stmt,
-            params![
-                MEMBER_PREFIX.len() as i64,
-                MEMBER_PREFIX,
-                filter.project_id,
-                filter.automation_id.map(AutomationId::as_str),
-                filter.before,
-                filter.before_run.map(RunId::as_str),
-                i64::try_from(limit).unwrap_or(i64::MAX),
-            ],
+            named_params! {
+                ":prefix_length": MEMBER_PREFIX.len() as i64,
+                ":prefix": MEMBER_PREFIX,
+                ":scope": filter.project_id,
+                ":automation": filter.automation_id.map(AutomationId::as_str),
+                ":before": filter.before,
+                ":before_run": filter.before_run.map(RunId::as_str),
+            },
             |row| {
                 let project_id: String = row.get("scope_key")?;
                 let name: String = row.get("automation_name")?;

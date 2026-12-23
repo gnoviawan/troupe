@@ -144,27 +144,40 @@ impl OrchestratorEngine {
 
     /// The parent chats know the outcome of `ends` (run id, ended at).
     pub(super) fn clear_owed_wakes(&self, ends: &[(String, u64)]) {
-        self.change_owed(|entry, owed| is_one_of(ends, entry, owed), None);
+        self.forget_owed(|entry, owed| is_one_of(ends, entry, owed));
     }
 
-    /// The owed wakes of `ends` go out in the turn `turn_id`.
-    pub(super) fn note_wake_turn(&self, ends: &[(String, u64)], turn_id: &str) {
-        self.change_owed(|entry, owed| is_one_of(ends, entry, owed), Some(turn_id));
+    /// Save that the owed wakes of `ends` go out in the turn `turn_id`. An
+    /// error means a crash could send them again under another id. A ledger
+    /// that is never written owes the next boot nothing, so there is none.
+    pub(super) fn note_wake_turn(
+        &self,
+        ends: &[(String, u64)],
+        turn_id: &str,
+    ) -> Result<(), String> {
+        let staged = self
+            .durable
+            .stage_owed(|entry, owed| is_one_of(ends, entry, owed), Some(turn_id));
+        match staged {
+            Some(write) if !self.durable.is_read_only() => self.durable.commit(write),
+            _ => Ok(()),
+        }
     }
 
     /// A closed chat is told nothing more.
     pub(super) fn forget_owed_wakes_of(&self, root: &str) {
-        self.change_owed(|entry, _| entry.root_chat_id == root, None);
+        self.forget_owed(|entry, _| entry.root_chat_id == root);
     }
 
     /// The parent read `run`'s outcome with a tool: no wake reports it.
     pub(super) fn outcome_read(&self, root: &str, run: &RunId) {
         self.wake.acknowledge(root, run);
-        self.change_owed(|entry, _| entry.run_id == run.0, None);
+        self.forget_owed(|entry, _| entry.run_id == run.0);
     }
 
-    fn change_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool, sent_in: Option<&str>) {
-        if let Some(write) = self.durable.stage_owed(pick, sent_in) {
+    /// Nothing is owed any more for the wakes `pick` names.
+    fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
+        if let Some(write) = self.durable.stage_owed(pick, None) {
             self.durable.commit_logged(write);
         }
     }
@@ -349,17 +362,17 @@ impl OrchestratorEngine {
             let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted());
             entry.and_then(|entry| {
                 let result = entry.result.clone();
-                PendingEnd::begin(entry, end, now_millis(), result)
+                let (pending, mut record) = PendingEnd::begin(entry, end, now_millis(), result)?;
+                if wakes_parent(entry, &pending.end) {
+                    record.owed_wake = Some(OwedWake::new(pending.at_ms));
+                }
+                Some((pending, record))
             })
         };
-        let Some((pending, mut record)) = begun else {
+        let Some((pending, record)) = begun else {
             return;
         };
-        let owed = record
-            .parent_run_id
-            .is_none()
-            .then(|| OwedWake::new(pending.at_ms));
-        record.owed_wake = owed.clone();
+        let owed = record.owed_wake.clone();
         let warning = self.save_ends(vec![record]).await;
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
@@ -369,9 +382,7 @@ impl OrchestratorEngine {
             let Some(entry) = ledger.runs.get(run) else {
                 return;
             };
-            let notice = entry
-                .parent_run
-                .is_none()
+            let notice = wakes_parent(entry, &pending.end)
                 .then(|| settled_notice(entry, applied.summary.clone(), owed));
             let staged = (entry.root.clone(), entry.record(), notice);
             applied.wake();
@@ -392,6 +403,9 @@ impl OrchestratorEngine {
         }
         if let Some(notice) = notice {
             self.enqueue_and_deliver(root, notice);
+        } else {
+            // The chat closed while the end was being saved.
+            self.clear_owed_wakes(&[(run.0.clone(), pending.at_ms)]);
         }
     }
 }

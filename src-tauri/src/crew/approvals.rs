@@ -1,10 +1,12 @@
 //! Host-owned Crew approval rules and the fixed must-ask boundary.
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, bare_post_verb, deletes, deletes_as, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{setup_asks_less, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -58,8 +60,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results and a redacted preview, never raw arguments or
-/// message text.
+/// Cache only guard results, the short names of actions and a redacted
+/// preview, never raw arguments or message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -69,13 +71,13 @@ pub struct GuardContext {
     pub preview: String,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
-    /// The arguments name a public post, as in `{tool_slug: "TWITTER_CREATE_POST"}`.
-    names_post: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
     delete_verbs: Vec<&'static str>,
-    /// Words that make a post and are a whole action, as in `{action: "create"}`.
-    post_verbs: Vec<&'static str>,
+    /// What the arguments ask the tool to do, as in `{action: "create"}` or
+    /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
+    /// judged with the tool's name.
+    actions: BTreeSet<String>,
 }
 
 impl GuardContext {
@@ -109,8 +111,7 @@ impl GuardContext {
 
     fn note_action(&mut self, action: &str, longest: usize) {
         if action.len() > 128 || action.split_whitespace().count() > longest { return; }
-        self.names_post |= posts_publicly(action);
-        if let Some(verb) = bare_post_verb(action).filter(|verb| !self.post_verbs.contains(verb)) { self.post_verbs.push(verb); }
+        self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
             Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
             Some(_) => {}
@@ -123,7 +124,7 @@ impl GuardContext {
     }
 
     fn posts(&self, tool_name: &str) -> bool {
-        self.names_post || self.post_verbs.iter().any(|verb| posts_as(verb, tool_name))
+        self.actions.iter().any(|action| posts_as(action, tool_name))
     }
 }
 

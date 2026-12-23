@@ -122,7 +122,7 @@ fn only_tools_with_an_audience_post_publicly() {
         "YOUTUBE_UPLOAD_VIDEO", "TIKTOK_UPLOAD_VIDEO", "FACEBOOK_UPLOAD_VIDEO", "mcp__instagram__upload_photo",
         "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE", "WORDPRESS_CREATE_PAGE", "mcp__medium__create_article", "MEDIUM_CREATE_ARTICLE",
         "mcp__x__create_thread", "mcp__threads__create_thread", "mcp__reddit__submit", "mcp__reddit__create_submission",
-        "mcp__bluesky__create_record", "mcp__mastodon__create_status", "mcp__mastodon__toot", "mcp__buffer__create_update",
+        "mcp__bluesky__create_record", "mcp__youtube__videos_insert", "mcp__mastodon__create_status", "mcp__mastodon__toot", "mcp__buffer__create_update",
         // `publish` wins over what it publishes, and a detail of the post is not the post.
         "mcp__webflow__collections_items_publish_items", "publish_template", "create_post_with_tags", "create_post_in_category",
         "create_post_from_draft",
@@ -153,21 +153,33 @@ fn only_tools_with_an_audience_post_publicly() {
 }
 
 #[test]
-fn a_bare_action_posts_where_the_tool_is_on_a_network() {
-    for (verb, name) in [
+fn an_action_in_the_arguments_is_judged_with_the_tools_name() {
+    for (action, name) in [
         ("post", "mcp__twitter__manage"), ("create", "mcp__x__tweets"), ("create", "manage_posts"), ("share", "mcp__linkedin__content"),
-        ("upload", "mcp__youtube__videos"), ("create", "linkedin_api"),
+        ("upload", "mcp__youtube__videos"), ("create", "linkedin_api"), ("post", "mcp__forum__manage_threads"),
+        // The network is only in the tool's name, also where that is an ordinary word.
+        ("create", "mcp__gateway__medium_api"), ("create_article", "mcp__gateway__medium_api"),
+        ("upload_video", "mcp__gateway__youtube_api_request"),
+        // An action of several words is a tool of the same app.
+        ("upload_video", "mcp__youtube__manage"), ("Upload Video", "mcp__youtube__manage"), ("videos.insert", "mcp__youtube__request"),
+        ("create_article", "mcp__linkedin__manage"), ("submit_link", "mcp__reddit__manage"), ("create_new", "manage_posts"),
+        // It says all there is to know.
+        ("TWITTER_CREATE_POST", "run_tool"), ("tweet", ""), ("publish_page", "mcp__cms__request"),
+        ("publish", "mcp__cms__request"), ("publish", "mcp__x__manage_drafts"), ("publish", "manage_posts_and_comments"),
     ] {
-        assert_eq!(bare_post_verb(verb), Some(verb));
         assert!(!posts_publicly(name), "the name alone says nothing: {name}");
-        assert!(posts_as(verb, name), "must ask: {verb} {name}");
+        assert!(posts_as(action, name), "must ask: {action} {name}");
     }
-    for (verb, name) in [
+    for (action, name) in [
         ("create", "mcp__x__manage_drafts"), ("send", "mcp__twitter__messages"), ("create", "mcp__calendar__manage_event"),
         ("create", "mcp__notion__pages"), ("post", "mcp__slack__conversations"), ("create", "mcp__linkedin__get_posts"),
+        ("list", "mcp__youtube__manage"), ("list_videos", "mcp__youtube__manage"), ("create_draft", "mcp__youtube__manage"),
+        ("create_comment", "mcp__youtube__manage"), ("send_message", "mcp__twitter__manage"), ("update_post", "manage_posts"),
+        ("upload_file", "mcp__drive__manage"), ("GMAIL_SEND_EMAIL", "run_tool"), ("create document", ""), ("", "mcp__x__manage"),
+        // Messages to someone, and threads that are not the network.
+        ("publish", "manage_comments"), ("publish", "mcp__chat__messages"), ("post", "mcp__slack__manage_threads"),
+        ("create", "mcp__slack__threads"), ("create_thread", "mcp__gmail__threads"),
     ] {
-        assert!(!posts_as(verb, name), "must not ask: {verb} {name}");
+        assert!(!posts_as(action, name), "must not ask: {action} {name}");
     }
-    assert_eq!(bare_post_verb("create document"), None);
-    assert_eq!(bare_post_verb("list"), None);
 }

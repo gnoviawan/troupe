@@ -116,6 +116,12 @@ fn a_public_post_asks_past_a_rule_and_allow_everything() {
     let ask = |input: Value| fired_guard(&store.state().members[0], &managed, &GuardContext::from_raw(Some(&input)), &registry());
     assert_eq!(ask(json!({"action": "post", "text": "We are live"})), Some("public_posting"));
     assert_ne!(ask(json!({"action": "read"})), Some("public_posting"));
+    for (tool, action) in [("mcp__youtube__manage", "upload_video"), ("mcp__gateway__medium_api", "create")] {
+        let mut named = request(); named.tool_name = Some(tool.into());
+        let context = GuardContext::from_raw(Some(&json!({"action": action, "title": "We are live"})));
+        assert_eq!(store.approve_request(&mut named, &context, &registry()).unwrap(), None);
+        assert_eq!(named.always_asks.as_deref(), Some("public_posting"), "{tool} {action}");
+    }
     assert_ne!(ask(json!({"text": "post"})), Some("public_posting"), "text is not an action");
 }
 
@@ -338,6 +344,7 @@ fn corrupt_or_newer_ledgers_are_backed_up_and_the_store_stays_writable() {
         std::fs::write(dir.path().join("crew-requests.json"), bytes).unwrap();
         let store = RequestStore::open(dir.path());
         assert_eq!(backups(dir.path(), "corrupt"), 1);
+        assert!(!dir.path().join("crew-requests.json").exists(), "only the copy has it");
         store.insert(request()).unwrap();
         let reopened = RequestStore::open(dir.path());
         assert_eq!(reopened.view()["requests"][0]["requestId"], "permission-one");

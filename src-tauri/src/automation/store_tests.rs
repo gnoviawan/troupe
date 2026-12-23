@@ -896,6 +896,15 @@ fn a_run_this_build_cannot_read_stops_no_other_run() {
     assert_eq!(of_automation.len(), 2);
     let of_members = store.list_member_runs(&RunFilter::default(), 50).unwrap();
     assert_eq!(of_members.len(), 2);
+    // Those left out take no place on a page, wherever they stand.
+    for limit in 0..4 {
+        let page = store.list_runs(&a.id, limit).unwrap();
+        assert_eq!(page, of_automation[..limit.min(2)]);
+        let page = store
+            .list_member_runs(&RunFilter::default(), limit)
+            .unwrap();
+        assert_eq!(page, of_members[..limit.min(2)]);
+    }
 
     // Neither the unreadable run nor its step was changed.
     store.raw_sql("UPDATE automation_run SET trigger = 'manual';");

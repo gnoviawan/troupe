@@ -2906,12 +2906,13 @@ impl AcpManager {
             }
         }
         persistence.delete_session(session_id).await?;
+        // At once: a queued edit must not go out while the rest is cleaned up.
+        if let Some(crew) = crate::crew::installed() {
+            crew.requests.chat_deleted(session_id);
+        }
         // A deleted chat's interrupted subagent runs are never resumed.
         if let Some(engine) = crate::acp::orchestrator::installed() {
             engine.chat_deleted(session_id).await;
-        }
-        if let Some(crew) = crate::crew::installed() {
-            crew.requests.chat_deleted(session_id);
         }
         Ok(())
     }

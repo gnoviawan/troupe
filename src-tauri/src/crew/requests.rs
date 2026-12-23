@@ -140,7 +140,7 @@ pub struct RequestStore {
 const LEDGER_VERSION: u32 = 1;
 
 /// How long after its answer an edit may still be sent.
-const MAX_EDIT_AGE_MS: u64 = 24 * 60 * 60 * 1000;
+pub(super) const MAX_EDIT_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Most draft text all pending requests hold together, as JSON. Every change
 /// sends every pending request to every watcher.
@@ -182,6 +182,8 @@ fn load(path: &Path) -> Ledger {
         Ok(ledger) if ledger.version == LEDGER_VERSION => ledger,
         _ => {
             if atomic_file::backup_corrupt(path, &bytes).is_ok() {
+                // Left in place, an edited text in it would outlast the copy.
+                if std::fs::remove_file(path).is_err() { log::warn!("[crew-approvals] the backed up ledger could not be removed"); }
                 log::warn!("[crew-approvals] corrupt or unknown-version ledger backed up; starting fresh");
             } else {
                 log::warn!("[crew-approvals] corrupt or unknown-version ledger could not be backed up; starting fresh");
@@ -192,7 +194,8 @@ fn load(path: &Path) -> Ledger {
 }
 
 /// Remove set-aside copies of the ledger that may still hold the text of an
-/// edit, once no edit in them could be sent any more. The other copies stay.
+/// edit, once no edit in them could be sent any more. The other copies stay,
+/// but not one that cannot be read: it may hold such a text.
 fn drop_old_copies(dir: &Path, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for path in entries.flatten().map(|entry| entry.path()) {
@@ -202,8 +205,8 @@ fn drop_old_copies(dir: &Path, now: SystemTime) {
         let age = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()
             .and_then(|written| now.duration_since(written).ok());
         if age.is_none_or(|age| age.as_millis() < u128::from(MAX_EDIT_AGE_MS)) { continue; }
-        let holds_edits = std::fs::read(&path)
-            .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("\"edits\""));
+        let holds_edits = std::fs::read(&path).ok()
+            .is_none_or(|bytes| String::from_utf8_lossy(&bytes).contains("\"edits\""));
         if !holds_edits { continue; }
         match std::fs::remove_file(&path) {
             Ok(()) => log::info!("[crew-approvals] removed an old ledger copy that held edited text"),
@@ -287,6 +290,11 @@ impl RequestStore {
             log::info!("[crew-approvals] boot: expired {expired} requests, gave up {lost} edited follow-ups");
         }
         store
+    }
+
+    /// See [`drop_old_copies`].
+    pub(super) fn drop_old_copies(&self) {
+        if let Some(dir) = self.path.parent() { drop_old_copies(dir, SystemTime::now()); }
     }
 
     pub fn on_change(&self, listener: impl Fn(&Value) + Send + Sync + 'static) {

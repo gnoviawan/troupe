@@ -142,9 +142,15 @@ impl CrewHomes {
         }
     }
 
-    /// Add `entry` as a line at the end of the file, after whatever the
-    /// member put there meanwhile.
-    fn append_memory(&self, id: &MemberId, entry: &str) -> Result<(), CrewError> {
+    /// Add `entry` at the end of the file, after whatever the member put there
+    /// meanwhile. It is a line of its own unless that had no line end.
+    /// `read` runs between the read and the write, for tests.
+    fn append_memory(
+        &self,
+        id: &MemberId,
+        entry: &str,
+        read: impl FnOnce(),
+    ) -> Result<(), CrewError> {
         let path = self.memory_path(id).map_err(memory_error)?;
         let is_new = !path.try_exists().map_err(memory_error)?;
         let mut file = open_to_append(&path).map_err(memory_error)?;
@@ -165,6 +171,7 @@ impl CrewHomes {
                 limit: MAX_MEMORY_BYTES,
             });
         }
+        read();
         // One write, so a line of the member is never split.
         file.write_all(line.as_bytes())
             .and_then(|()| file.sync_all())
@@ -219,12 +226,13 @@ impl CrewStore {
     }
 
     /// Append one note or remove the matching line, preserving every other
-    /// byte, also what the member writes at the same moment.
+    /// byte. An add also keeps what the member writes at the same moment; a
+    /// remove replaces the file and starts over when it sees such a change.
     pub fn change_memory(&self, id: &str, change: MemoryChange<'_>) -> Result<MemoryView, CrewError> {
         let _writer = self.writer.lock();
         let id = self.memory_member(id, true)?;
         let contents = match change {
-            MemoryChange::Add(text) => self.add_note(&id, text)?,
+            MemoryChange::Add(text) => self.add_note(&id, text, || {})?,
             MemoryChange::Remove(note) => self.remove_note(&id, note, || {})?,
         };
         log::info!("[crew] memory changed for {id}");
@@ -232,8 +240,13 @@ impl CrewStore {
         Ok(view(&contents))
     }
 
-    /// Answers the file after the add.
-    fn add_note(&self, id: &MemberId, text: &str) -> Result<RoleText, CrewError> {
+    /// Answers the file after the add. `read` is that of `append_memory`.
+    fn add_note(
+        &self,
+        id: &MemberId,
+        text: &str,
+        mut read: impl FnMut(),
+    ) -> Result<RoleText, CrewError> {
         let text = text.trim();
         if text
             .chars()
@@ -253,14 +266,23 @@ impl CrewStore {
             uuid::Uuid::new_v4(),
             super::store::now_ms() / 1000
         );
-        for _ in 0..MAX_TRIES {
-            self.homes().append_memory(id, &entry)?;
-            // An editor that saves by renaming can have replaced the file
-            // that was open for the append.
+        for _ in 0..2 * MAX_TRIES {
             let contents = self.homes().read_memory(id).map_err(memory_error)?;
-            if contents.text.contains(&entry) {
+            let Some(at) = contents.text.find(&entry) else {
+                // Also when an editor that saves by renaming replaced the
+                // file that was open for the append.
+                self.homes().append_memory(id, &entry, &mut read)?;
+                continue;
+            };
+            if at == 0 || contents.text[..at].ends_with('\n') {
                 return Ok(contents);
             }
+            // The member's last line had no end when the note was written.
+            let glued = self.homes().memory_bytes(id).map_err(memory_error)?;
+            let split = editable(glued.clone())?.replacen(&entry, &format!("\n{entry}"), 1);
+            self.homes()
+                .replace_memory(id, &glued, &split)
+                .map_err(memory_error)?;
         }
         Err(kept_changing())
     }

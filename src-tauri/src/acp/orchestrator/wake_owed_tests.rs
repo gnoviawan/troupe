@@ -172,6 +172,49 @@ async fn an_outcome_the_parent_read_or_a_closed_chat_owes_no_wake() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_closes_while_a_failed_end_is_saved_is_owed_no_wake() {
+    let h = WakeHarness::with_turns(vec![]);
+    write_ledger(&h, vec![old_entry(RUN, "Overnight run", "running")]);
+    let engine = restarted(&h, None);
+    let saving = engine.durable.save_gate.write().await;
+    let failing = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { engine.fail_interrupted(&run(), None, REASON).await })
+    };
+    let is_ending = |entry: &ChildRun| entry.durability.ending.is_some();
+    while !engine.ledger.lock().runs.get(&run()).is_some_and(is_ending) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    engine.chat_closed(CHAT).await;
+    drop(saving);
+    failing.await.unwrap();
+    assert_eq!(stored(&h).state, LedgerState::Failed);
+    assert!(!is_owed(&h, RUN));
+    assert_eq!(engine.wake.pending_count(CHAT), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_whose_turn_cannot_be_saved_waits() {
+    let h = WakeHarness::with_turns(vec![]);
+    died_before_the_wake(&h).await;
+    let saved = std::fs::read(ledger_file(&h)).unwrap();
+    let engine = restarted(&h, Some(Arc::clone(&h.relay)));
+    // No write lands on a folder in the ledger's place.
+    std::fs::remove_file(ledger_file(&h)).unwrap();
+    std::fs::create_dir_all(ledger_file(&h).join("blocker")).unwrap();
+    for _ in 0..20 {
+        engine.on_prompt_resolved(CHAT);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(h.recorded_wakes().await.is_empty());
+
+    std::fs::remove_dir_all(ledger_file(&h)).unwrap();
+    std::fs::write(ledger_file(&h), saved).unwrap();
+    until_told(&h, &engine).await;
+    assert_eq!(h.wait_for_wakes(1).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_run_in_an_old_ledger_wakes_nobody() {
     let h = WakeHarness::with_turns(vec![]);
     write_ledger(&h, vec![old_entry(RUN, "Overnight run", "failed")]);

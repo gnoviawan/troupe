@@ -14,7 +14,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio::runtime::Handle;
 
-use super::requests::{ApprovalRequest, FollowUp};
+use super::requests::{ApprovalRequest, FollowUp, MAX_EDIT_AGE_MS};
 use super::store::now_ms;
 use super::CrewStore;
 use crate::acp::{AcpManager, SessionId};
@@ -36,7 +36,8 @@ pub fn queue_edit(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<C
 }
 
 /// Boot: send each edit the last host still had queued, once its chat has a
-/// live agent again. It opens no chat itself.
+/// live agent again. It opens no chat itself. Ledger copies that this start
+/// set aside are looked at again when their edits are too old to send.
 pub fn resume_queued(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewStore>, handle: &Handle) {
     let history = acp.persistence();
     for session in store.requests.chats_with_queued_edits() {
@@ -47,6 +48,11 @@ pub fn resume_queued(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Ar
             send_edits(acp, relay, store, &session, handle);
         }
     }
+    let store = Arc::clone(store);
+    handle.spawn(async move {
+        tokio::time::sleep(Duration::from_millis(MAX_EDIT_AGE_MS + 60_000)).await;
+        store.requests.drop_old_copies();
+    });
 }
 
 /// Send the queued edits of chat `session`, unless a task already does.
@@ -61,7 +67,14 @@ fn send_edits(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewS
             }
             store.requests.set_follow_up(&entry.request_id, outcome);
         }
+        chat_freed(&acp, &session);
     });
+}
+
+/// No edit holds up the crew's turns in chat `session` any more: its queue
+/// looks again now, not at its next round.
+fn chat_freed(acp: &AcpManager, session: &str) {
+    for sink in acp.sinks() { sink.note_turn_claim_released(session); }
 }
 
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
@@ -73,8 +86,14 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
     let deadline = entry.edit_deadline().unwrap_or(0);
     let mut refused = false;
     let mut delay = RETRY;
-    while store.requests.is_edit_queued(&entry.request_id) {
-        if let Some(agent_id) = crate::acp::chat_turn::live_owner(acp, &session_id).await {
+    loop {
+        let owner = crate::acp::chat_turn::live_owner(acp, &session_id).await;
+        // Right before the edit goes out: meanwhile its chat may be deleted,
+        // or its time over, as after the host slept.
+        if !store.requests.is_edit_queued(&entry.request_id) { return None; }
+        let left = deadline.saturating_sub(now_ms());
+        if left == 0 { return Some(FollowUp::NotDelivered); }
+        if let Some(agent_id) = owner {
             let request = PromptTurnRequest {
                 agent_id, session_id: session_id.clone(),
                 content: blocks.clone(), record_content: blocks.clone(),
@@ -98,16 +117,14 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Err(error) => {
                     refused = true;
                     store.requests.edit_refused(&entry.session_id);
+                    chat_freed(acp, &entry.session_id);
                     log::warn!("[crew-approvals] edited follow-up refused ({}); it is tried again", error.kind());
                 }
             }
         }
-        let left = deadline.saturating_sub(now_ms());
-        if left == 0 { return Some(FollowUp::NotDelivered); }
         tokio::time::sleep(delay.min(Duration::from_millis(left))).await;
         delay = (delay * 2).min(MAX_RETRY);
     }
-    None
 }
 
 #[cfg(test)]

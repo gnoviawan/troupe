@@ -229,6 +229,31 @@ fn an_add_keeps_every_line_the_member_writes_meanwhile() {
 }
 
 #[test]
+fn a_note_added_after_an_unfinished_line_is_a_line_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let id = MemberId::parse("ana").unwrap();
+    let path = memory_path(&store, "ana");
+    std::fs::write(&path, "- first\n").unwrap();
+    let mut adds = 0;
+    let added = store.add_note(&id, "from the host", || {
+        adds += 1;
+        append_as_member(&path, "- unfinished");
+    });
+    let notes = view(&added.unwrap()).notes;
+    assert_eq!(adds, 1);
+    let texts: Vec<_> = notes.iter().map(|note| note.text.as_str()).collect();
+    assert_eq!(texts, ["- first", "- unfinished", "from the host"]);
+    store
+        .change_memory("ana", MemoryChange::Remove(&notes[2].id))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "- first\n- unfinished\n"
+    );
+}
+
+#[test]
 fn a_remove_starts_over_when_the_member_writes_a_line_and_gives_up_after_three() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_store_with_member(&dir, "ana");

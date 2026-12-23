@@ -262,6 +262,16 @@ fn pruning_keeps_seven_days_or_the_newest_five_hundred() {
     assert!(!runs.contains_key("old-0099"), "the oldest went");
     assert!(runs.contains_key("old-0100"), "the newest 500 stayed");
 
+    // An old run whose parent chat was not told yet stays until it was.
+    let mut owed = entry("owed", LedgerState::Failed, 0);
+    owed.owed_wake = Some(OwedWake::new(0));
+    runs.insert("owed".to_string(), owed);
+    prune(&mut runs, now);
+    assert!(runs.contains_key("owed"));
+    runs.get_mut("owed").unwrap().owed_wake = None;
+    prune(&mut runs, now);
+    assert!(!runs.contains_key("owed"));
+
     // 600 finished runs within seven days: all stay.
     let mut runs = BTreeMap::new();
     for index in 0..600u64 {

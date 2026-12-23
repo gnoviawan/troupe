@@ -601,11 +601,11 @@ impl RunLedgerStore {
 
 /// Drop finished runs older than [`KEEP_FINISHED_MS`], keeping at least the
 /// newest [`KEEP_FINISHED_MIN`]. Running and interrupted runs are never
-/// dropped.
+/// dropped, nor is one whose parent chat was not told yet.
 pub(crate) fn prune(runs: &mut BTreeMap<String, LedgerEntry>, now_ms: u64) {
     let mut finished: Vec<(u64, String)> = runs
         .values()
-        .filter(|entry| entry.state.is_finished())
+        .filter(|entry| entry.state.is_finished() && entry.owed_wake.is_none())
         .map(|entry| {
             (
                 entry.ended_at.unwrap_or(entry.started_at),
