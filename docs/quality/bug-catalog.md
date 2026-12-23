@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 76, tested 25, todo 759.
+Progress on rows that aren't skipped: no property 3, partial 77, tested 25, todo 758.
 
 ## Rows
 
@@ -758,7 +758,7 @@ Progress on rows that aren't skipped: no property 3, partial 76, tested 25, todo
 | `3e14073ea` | 2026-08-03 | #531 | acp | needs Rune check | todo |  |  | fix(acp): align skill chip caret with transparent textarea padding (#531) |
 | `1e1d1f96f` | 2026-08-03 | #524 | - | needs Rune check | todo |  |  | fix: format turn duration as h/m/s and collapse needs-attention turns (#524) |
 | `0cfe1c3a8` | 2026-08-02 | #523 | - | needs Rune check | todo |  |  | fix: unify chat composer slash/chip parity across launcher and chatbox (#523) |
-| `6ec7f80fa` | 2026-08-02 | #520 | acp | in scope | todo |  |  | fix(acp): replace total turn timeout with idle deadline + 3h hard cap (#520) |
+| `6ec7f80fa` | 2026-08-02 | #520 | acp | in scope | partial | race_turn ends a turn as a model of its rules dictates on a paused clock, over random completion times and answers, activity pings, user cancels, idle limits and hard caps: the earliest of completion, cancel, activity and deadline acts; activity moves the idle deadline; a cancel returns what the prompt answers within the grace, else Cancelled; a deadline calls the cancel hook once and returns a typed idle or hard timeout unless the prompt answers within the grace with anything but Cancelled (tested in a harness of the production code and in CI). Reading the limits from settings and env, the caller's cancel hook and the renderer setting: example tests only | `a_turn_ends_as_its_deadlines_and_events_dictate` in `src-tauri/src/acp/manager/race_turn_props_tests.rs` | fix(acp): replace total turn timeout with idle deadline + 3h hard cap (#520) |
 | `9cb47fe1e` | 2026-08-02 | #521 | - | needs Rune check | todo |  |  | fix: align skill chips with caret and stop duplicate launch bubbles (#521) |
 | `29804fce8` | 2026-08-02 | #518 | acp | needs Rune check | todo |  |  | fix(acp): stream chat text with opacity fadeIn instead of blur (#518) |
 | `802d29064` | 2026-08-02 | #515 | acp | in scope | todo |  |  | fix(acp): resume sessions from backend watermark on refresh so running work survives reload (#515) |
