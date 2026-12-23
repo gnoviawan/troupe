@@ -162,8 +162,7 @@ impl State {
             .get(&key)
             .and_then(|error| error.get("definite"))
             .is_some_and(js::truthy);
-        // Nothing else clears a list-only start's error, and its search asks once per opening.
-        if silent && definite && !list_only {
+        if silent && definite {
             return;
         }
         self.prepare_chat_errors.remove(&key);
@@ -190,6 +189,11 @@ impl State {
             },
         );
         self.ensure_live_agent(&config_id, &cwd, options, Caller::Prepare(id), fx);
+    }
+
+    /// Whether the session is asked for by [`Self::list_agent_models`].
+    pub(crate) fn lists_models_only(&self, by: &CreateCaller) -> bool {
+        matches!(by, CreateCaller::Prepare(id) if self.book.warm.tasks.get(id).is_some_and(|task| task.list_only))
     }
 
     fn prepare_current(&self, id: PrepareId) -> bool {
@@ -234,7 +238,7 @@ impl State {
         let task = self.book.warm.tasks.get_mut(&id).expect("found above");
         task.agent_id = agent_id.clone();
         let PrepareRequest(_, _, servers, project_id, _) = task.request.clone();
-        let (servers, project_id) = if task.list_only { (Some(Vec::new()), None) } else { (servers, project_id) };
+        let servers = if task.list_only { Some(Vec::new()) } else { servers };
         let options = CreateOptions {
             ephemeral: true,
             backend_ephemeral: true,
@@ -315,6 +319,11 @@ impl State {
             return;
         }
         let task = &self.book.warm.tasks[&id];
+        // The start for a model list is no launcher's: its error would stop the next search, and
+        // count as a chat's sign-in failure.
+        if task.list_only {
+            return;
+        }
         let PrepareRequest(config_id, _, _, _, options) = &task.request;
         let command = self
             .agent_configs

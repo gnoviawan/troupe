@@ -1140,6 +1140,35 @@ fn an_agent_opened_while_a_search_lists_its_models_keeps_its_own_session() {
 }
 
 #[test]
+fn a_failed_model_list_stops_only_a_process_nobody_else_uses() {
+    for shared in [false, true] {
+        let (mut s, host) = searching("o");
+        with_mcp_server(&mut s);
+        if shared {
+            s.selector_refresh_prepare(&host, "agent-2");
+            s.flush_chat();
+        }
+        for (call, _) in store_calls_of(&s, WsRequestType::SpawnAgent) {
+            s.apply(Output::Reply { call, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
+            s.flush_chat();
+        }
+        let (for_list, for_chat): (Vec<_>, Vec<_>) =
+            store_calls_of(&s, WsRequestType::CreateSession).into_iter().partition(|(_, asked)| asked["mcpServers"] == json!([]));
+        assert_eq!((for_list.len(), for_chat.len()), (1, usize::from(shared)));
+        for (call, _) in for_chat {
+            s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": "for-chat" }))) });
+            s.flush_chat();
+        }
+        let error = WsError { code: "internal".into(), message: "connection closed".into(), details: None };
+        s.apply(Output::Reply { call: for_list[0].0, result: Err(error) });
+        s.flush_chat();
+        assert_eq!(store_calls_of(&s, WsRequestType::KillAgent).len(), usize::from(!shared), "shared: {shared}");
+        assert_eq!(s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, shared);
+        assert!(s.session.chat.acp.prepare_chat_errors.is_empty(), "a search's failure is no chat's");
+    }
+}
+
+#[test]
 fn taking_a_favorite_out_keeps_the_highlight_on_its_model() {
     let (mut s, host) = searching("");
     let saved = |id: &str| json!({ "models": { "currentModelId": id, "availableModels": [{ "modelId": id, "name": id }] }, "updatedAt": crate::ids::now_ms() });
