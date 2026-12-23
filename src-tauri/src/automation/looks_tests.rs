@@ -8,8 +8,8 @@ use super::engine::MemberChats;
 use super::events::{AppItems, EventTrigger};
 use super::initiative::{
     holding, Answer, Day, Draft, Facts, Hire, HoldReason, Holding, Hours, Idea, IdeaState, Level,
-    Settings, SettingsChange, IDEA_LIFETIME_MS, MAX_LOOKS_PER_MEMBER, REPEAT_WINDOW_MS,
-    RESTORE_WINDOW_MS,
+    Settings, SettingsChange, StartOutcome, IDEA_LIFETIME_MS, MAX_LOOKS_PER_MEMBER,
+    REPEAT_WINDOW_MS, RESTORE_WINDOW_MS,
 };
 use super::mcp::test_support::{registry, server, tool, FakeMcp};
 use super::mcp::ToolSchema;
@@ -24,8 +24,8 @@ use super::test_support::{
 use crate::crew::model::MemberId;
 
 /// 2027-01-15 08:00 UTC, a Friday.
-const T0: i64 = 1_800_000_000_000;
-const MINUTE: i64 = 60_000;
+pub(super) const T0: i64 = 1_800_000_000_000;
+pub(super) const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
@@ -41,16 +41,20 @@ fn hired(at: i64) -> Hire {
     }
 }
 
-fn ana() -> Hire {
+pub(super) fn ana() -> Hire {
     hired(T0)
 }
 
-struct Host {
-    te: TestEngine,
-    service: AutomationService,
+pub(super) struct Host {
+    pub(super) te: TestEngine,
+    pub(super) service: AutomationService,
 }
 
 fn host() -> Host {
+    host_with(AutomationStore::open_in_memory().unwrap())
+}
+
+pub(super) fn host_with(store: AutomationStore) -> Host {
     let app = FakeMcp::new();
     let schema = json!({ "type": "object", "properties": { "in": { "type": "string" } } });
     let reads = |name: &str, read_only: bool| ToolSchema {
@@ -63,7 +67,7 @@ fn host() -> Host {
     );
     let chats: Arc<dyn MemberChats> = FakeChats::delivering();
     let te = test_engine_with_apps(
-        Arc::new(AutomationStore::open_in_memory().unwrap()),
+        Arc::new(store),
         chats,
         registry(vec![server("srv-mail", "Mail")]),
         app,
@@ -73,7 +77,7 @@ fn host() -> Host {
     Host { te, service }
 }
 
-fn source() -> AppItems {
+pub(super) fn source() -> AppItems {
     serde_json::from_value(json!({
         "server_id": "srv-mail", "tool": "search_mail",
         "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": 1_800_000
@@ -82,14 +86,14 @@ fn source() -> AppItems {
 }
 
 /// Another list of the same app.
-fn vip() -> AppItems {
+pub(super) fn vip() -> AppItems {
     AppItems {
         arguments: serde_json::from_value(json!([{ "name": "in", "value": "vip" }])).unwrap(),
         ..source()
     }
 }
 
-fn draft(title: &str, topic: &str) -> Draft {
+pub(super) fn draft(title: &str, topic: &str) -> Draft {
     Draft {
         title: title.to_string(),
         text: format!("Do {title}"),
@@ -98,7 +102,7 @@ fn draft(title: &str, topic: &str) -> Draft {
     }
 }
 
-fn change(look: &Automation) -> Option<RoutineRef> {
+pub(super) fn change(look: &Automation) -> Option<RoutineRef> {
     Some(RoutineRef {
         id: look.id.clone(),
         base_revision: look.revision,
@@ -106,11 +110,11 @@ fn change(look: &Automation) -> Option<RoutineRef> {
 }
 
 impl Host {
-    fn store(&self) -> &AutomationStore {
+    pub(super) fn store(&self) -> &AutomationStore {
         &self.te.store
     }
 
-    async fn look(&self, hire: &Hire) -> Automation {
+    pub(super) async fn look(&self, hire: &Hire) -> Automation {
         self.service
             .save_look(hire, None, None, source())
             .await
@@ -118,12 +122,12 @@ impl Host {
     }
 
     /// A look of a member that may suggest.
-    async fn looking(&self, hire: &Hire) -> Automation {
+    pub(super) async fn looking(&self, hire: &Hire) -> Automation {
         self.service.set_initiative(hire, 0, suggesting()).unwrap();
         self.look(hire).await
     }
 
-    fn run_of(&self, look: &Automation) -> RunId {
+    pub(super) fn run_of(&self, look: &Automation) -> RunId {
         let now = self.te.engine.now_ms();
         let run = look_run(look, now);
         self.store().insert_run(&run).unwrap();
@@ -131,7 +135,7 @@ impl Host {
     }
 
     /// Ends a run of `look` with `drafts`; answers the titles it kept.
-    fn think(&self, hire: &Hire, look: &Automation, drafts: Vec<Draft>) -> Vec<String> {
+    pub(super) fn think(&self, hire: &Hire, look: &Automation, drafts: Vec<Draft>) -> Vec<String> {
         let run = self.run_of(look);
         let now = self.te.engine.now_ms();
         let before = self.ideas(hire).len();
@@ -151,13 +155,13 @@ impl Host {
     }
 
     /// One waiting idea with the topic `mail`.
-    async fn idea(&self) -> Idea {
+    pub(super) async fn idea(&self) -> Idea {
         let look = self.looking(&ana()).await;
         self.think(&ana(), &look, vec![draft("Answer Sam", "mail")]);
         self.ideas(&ana()).remove(0)
     }
 
-    fn ideas(&self, hire: &Hire) -> Vec<Idea> {
+    pub(super) fn ideas(&self, hire: &Hire) -> Vec<Idea> {
         self.store().ideas(hire, 0, 100).unwrap()
     }
 
@@ -166,7 +170,7 @@ impl Host {
     }
 }
 
-fn closed(refused: Result<Idea, IdeaRefusal>) -> IdeaState {
+pub(super) fn closed(refused: Result<Idea, IdeaRefusal>) -> IdeaState {
     match refused {
         Err(IdeaRefusal::Closed(state)) => state,
         other => panic!("expected a closed idea, got {other:?}"),
@@ -230,7 +234,7 @@ async fn a_look_keeps_only_the_ideas_that_pass_the_rules() {
             draft(" \u{202e} ", "mail"),
             draft("No topic", "\n"),
             Draft {
-                text: "Answer\nSam\u{200b}\u{7} now".to_string(),
+                text: "Answer\nSam\u{7} now".to_string(),
                 ..draft("  Answer\tSam ", " Mail ")
             },
         ],
@@ -376,16 +380,20 @@ async fn only_one_start_gets_an_idea() {
     );
 
     // The host stopped before it could note the chat.
-    assert_eq!(host.store().reset_starting().unwrap(), 1);
+    let starting = host.store().starting_ideas().unwrap();
+    assert_eq!(starting.len(), 1);
+    host.service
+        .end_start(&idea.id, StartOutcome::NotSent)
+        .unwrap();
     assert_eq!(host.state(&idea.id), IdeaState::New);
     host.service.claim_idea(&idea.id, None).unwrap();
     let started = host
         .service
-        .end_start(&idea.id, Some("chat-ana".to_string()))
+        .end_start(&idea.id, StartOutcome::Sent("chat-ana".to_string()))
         .unwrap();
     assert_eq!(started.state, IdeaState::Started);
     assert_eq!(started.body.chat_id.as_deref(), Some("chat-ana"));
-    assert_eq!(host.store().reset_starting().unwrap(), 0);
+    assert!(host.store().starting_ideas().unwrap().is_empty());
     for answer in [Answer::Dismiss, Answer::Mute, Answer::Restore] {
         assert_eq!(
             closed(host.service.answer_idea(&idea.id, answer)),
@@ -718,6 +726,7 @@ fn the_first_reason_that_holds_is_shown() {
     let mut facts = Facts {
         now_ms: T0,
         looks_on: false,
+        agent_unsupported: true,
         paused: true,
         paused_until: Some(T0 + 1),
         looks_today: 12,
@@ -727,8 +736,9 @@ fn the_first_reason_that_holds_is_shown() {
         plan_used: Some(80.0),
     };
     let mut reasons = Vec::new();
-    let steps: [fn(&mut Facts); 6] = [
+    let steps: [fn(&mut Facts); 7] = [
         |facts| facts.looks_on = true,
+        |facts| facts.agent_unsupported = false,
         |facts| facts.paused = false,
         |facts| facts.failed_on = Some(T0 - DAY),
         |facts| facts.looks_today = 11,
@@ -744,6 +754,7 @@ fn the_first_reason_that_holds_is_shown() {
         reasons,
         [
             (HoldReason::NoLooks, None),
+            (HoldReason::AgentNotSupported, None),
             (HoldReason::Paused, Some(T0 + 1)),
             (HoldReason::Failing, midnight),
             (HoldReason::DailyLimit, midnight),

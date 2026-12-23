@@ -15,7 +15,7 @@ use crate::acp::config::AgentConfig;
 use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
 use crate::automation::events::{AppItems, RunEvent};
 use crate::automation::initiative::{
-    Answer, Draft, Hire, HoldReason, Holding, IdeaState, Level, SettingsChange,
+    Answer, Draft, Hire, HoldReason, Holding, IdeaState, Level, PlanReading, SettingsChange,
 };
 use crate::automation::looks::{LookOutcome, MemberInitiative};
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
@@ -29,25 +29,25 @@ use crate::automation::test_support::{
 use crate::crew::model::MemberId;
 
 /// 2027-01-15 08:00 UTC, a Friday.
-const T0: i64 = 1_800_000_000_000;
-const HOUR: i64 = 60 * 60 * 1000;
-const EVERY: i64 = HOUR / 2;
+pub(super) const T0: i64 = 1_800_000_000_000;
+pub(super) const HOUR: i64 = 60 * 60 * 1000;
+pub(super) const EVERY: i64 = HOUR / 2;
 
-struct Host {
-    te: TestEngine,
-    service: AutomationService,
-    chats: Arc<FakeChats>,
-    app: Arc<FakeMcp>,
+pub(super) struct Host {
+    pub(super) te: TestEngine,
+    pub(super) service: AutomationService,
+    pub(super) chats: Arc<FakeChats>,
+    pub(super) app: Arc<FakeMcp>,
 }
 
-fn ana() -> Hire {
+pub(super) fn ana() -> Hire {
     Hire {
         member: MemberId::parse("ana").unwrap(),
         at: 0,
     }
 }
 
-fn host() -> Host {
+pub(super) fn host() -> Host {
     let app = FakeMcp::new();
     app.lists(
         "Mail",
@@ -77,7 +77,7 @@ fn host() -> Host {
     }
 }
 
-fn source() -> AppItems {
+pub(super) fn source() -> AppItems {
     serde_json::from_value(json!({
         "server_id": "srv-mail", "tool": "search_mail",
         "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": EVERY
@@ -86,7 +86,7 @@ fn source() -> AppItems {
 }
 
 /// Another list of the same app.
-fn vip() -> AppItems {
+pub(super) fn vip() -> AppItems {
     AppItems {
         arguments: serde_json::from_value(json!([{ "name": "in", "value": "vip" }])).unwrap(),
         ..source()
@@ -103,7 +103,7 @@ fn draft(title: &str) -> Draft {
 }
 
 impl Host {
-    fn inbox(&self, ids: &[&str]) {
+    pub(super) fn inbox(&self, ids: &[&str]) {
         self.inbox_of(ids.iter().map(|id| json!({ "id": id })).collect());
     }
 
@@ -125,7 +125,7 @@ impl Host {
             .unwrap()
     }
 
-    fn set(&self, change: SettingsChange) {
+    pub(super) fn set(&self, change: SettingsChange) {
         let revision = self.te.store.initiative(&ana()).unwrap().revision;
         self.service
             .set_initiative(&ana(), revision, change)
@@ -133,7 +133,7 @@ impl Host {
     }
 
     /// A member that looks at an inbox that holds `a`, which it has seen.
-    async fn looking(&self) -> Automation {
+    pub(super) async fn looking(&self) -> Automation {
         self.inbox(&["a"]);
         let look = self.look(source()).await;
         self.set(suggesting());
@@ -142,18 +142,18 @@ impl Host {
         look
     }
 
-    fn tick(&self, n: i64) {
+    pub(super) fn tick(&self, n: i64) {
         self.te.clock.set(T0 + n * EVERY);
         self.te.engine.tick();
     }
 
     /// The tick at the `n`th check, and everything it led to.
-    async fn check(&self, n: i64) {
+    pub(super) async fn check(&self, n: i64) {
         self.tick(n);
         self.until(|| self.te.engine.tasks.is_empty()).await;
     }
 
-    async fn until(&self, done: impl Fn() -> bool) {
+    pub(super) async fn until(&self, done: impl Fn() -> bool) {
         for _ in 0..3_000 {
             if done() {
                 return;
@@ -163,19 +163,19 @@ impl Host {
         panic!("it never came to that");
     }
 
-    fn calls(&self) -> usize {
+    pub(super) fn calls(&self) -> usize {
         self.app.calls.lock().len()
     }
 
     /// Oldest first.
-    fn runs(&self, look: &Automation) -> Vec<Run> {
+    pub(super) fn runs(&self, look: &Automation) -> Vec<Run> {
         let mut runs = self.te.store.list_runs(&look.id, 100).unwrap();
         runs.sort_by_key(|run| run.started_at);
         runs
     }
 
     /// Leaves an idea for each title, the way a look that thought does.
-    fn leave(&self, look: &Automation, titles: &[&str]) {
+    pub(super) fn leave(&self, look: &Automation, titles: &[&str]) {
         let now = self.te.engine.now_ms();
         let run = look_run(look, now);
         self.te.store.insert_run(&run).unwrap();
@@ -188,17 +188,17 @@ impl Host {
         assert_eq!(kept, titles.len());
     }
 
-    fn view(&self) -> MemberInitiative {
+    pub(super) fn view(&self) -> MemberInitiative {
         self.service.member_initiative(&ana(), None).unwrap()
     }
 
-    fn holding(&self) -> Option<HoldReason> {
+    pub(super) fn holding(&self) -> Option<HoldReason> {
         self.view().holding.map(|held| held.reason)
     }
 }
 
 /// The ids of the items a run got.
-fn items(run: &Run) -> Vec<&str> {
+pub(super) fn items(run: &Run) -> Vec<&str> {
     let event = run.event.as_ref().unwrap();
     event
         .items
@@ -207,7 +207,7 @@ fn items(run: &Run) -> Vec<&str> {
         .collect()
 }
 
-fn ended(run: &Run) -> (RunStatus, Option<&str>) {
+pub(super) fn ended(run: &Run) -> (RunStatus, Option<&str>) {
     (run.status, run.stop_reason.as_deref())
 }
 
@@ -256,6 +256,14 @@ async fn a_look_of_an_earlier_hire_asks_nothing() {
     host.check(2).await;
     assert_eq!(host.calls(), 1);
     assert!(host.runs(&look).is_empty());
+}
+
+/// What a plan read at the `n`th check says.
+pub(super) fn reading(percent: f64, n: i64) -> PlanReading {
+    PlanReading {
+        percent,
+        at: T0 + n * EVERY,
+    }
 }
 
 /// Closes a gate on a member that would look, and opens it again.
@@ -316,8 +324,8 @@ async fn each_gate_alone_keeps_the_app_from_being_asked() {
         },
         Gate {
             reason: HoldReason::PlanLimit,
-            shut: |host, _| *host.chats.plan.lock() = Some(80.0),
-            open: |host| *host.chats.plan.lock() = Some(79.9),
+            shut: |host, _| *host.chats.plan.lock() = Some(reading(80.0, 1)),
+            open: |host| *host.chats.plan.lock() = Some(reading(79.9, 2)),
             plan_reads: 1,
         },
     ];
@@ -378,6 +386,7 @@ async fn a_plan_that_cannot_be_read_holds_nothing_back() {
 async fn failed_looks_give_their_items_back_and_three_in_a_row_wait_for_tomorrow() {
     let host = host();
     let look = host.looking().await;
+    *host.chats.agent.lock() = Some(nowhere());
     host.inbox(&["b", "a"]);
     for n in 1..=3 {
         host.check(n).await;
@@ -387,7 +396,7 @@ async fn failed_looks_give_their_items_back_and_three_in_a_row_wait_for_tomorrow
         assert_eq!(items(last), ["b"]);
         assert_eq!(
             ended(last),
-            (RunStatus::Failed, Some("agent_not_installed"))
+            (RunStatus::Failed, Some("agent_did_not_start"))
         );
     }
     host.check(4).await;
@@ -403,13 +412,33 @@ async fn failed_looks_give_their_items_back_and_three_in_a_row_wait_for_tomorrow
     );
     assert_eq!(view.last_looks[0].outcome, LookOutcome::Failed);
 
-    host.check(33).await;
-    assert_eq!(host.runs(&look).len(), 4, "the next day it tries again");
+    for n in 33..=36 {
+        host.check(n).await;
+    }
+    assert_eq!(
+        host.runs(&look).len(),
+        6,
+        "the next day it tries three times again"
+    );
+}
+
+#[tokio::test]
+async fn a_look_that_did_not_think_takes_nothing_from_the_day() {
+    let host = host();
+    let look = host.looking().await;
+    host.inbox(&["b", "a"]);
+    host.check(1).await;
+    assert_eq!(
+        ended(&host.runs(&look)[0]),
+        (RunStatus::Failed, Some("agent_not_installed"))
+    );
+    assert_eq!(host.view().looks_today, 0);
 }
 
 #[tokio::test]
 async fn the_days_limit_counts_looks_of_every_app() {
     let host = host();
+    *host.chats.agent.lock() = Some(nowhere());
     host.inbox(&["a"]);
     let looks = [host.look(source()).await, host.look(vip()).await];
     host.set(SettingsChange {
@@ -433,20 +462,21 @@ async fn the_days_limit_counts_looks_of_every_app() {
     );
 }
 
-/// An agent that cannot start.
-fn nowhere() -> AgentConfig {
+/// An agent looks may think with, that cannot start.
+pub(super) fn nowhere() -> AgentConfig {
     AgentConfig {
         config_id: Some("mock".to_string()),
         name: "Mock".to_string(),
-        command: "/nonexistent/agent".to_string(),
+        command: "/nonexistent/claude-agent-acp".to_string(),
         args: Vec::new(),
         env: Default::default(),
         allow_terminal: false,
     }
 }
 
-/// Logs what it is given, asks for a tool, waits a moment, and answers what
-/// `reply.txt` says; `hang` never answers.
+/// Logs what it is given, waits a moment, and answers what `reply.txt` says.
+/// `hang` never answers, `ask` asks for a tool first, `act` uses one without
+/// asking.
 const THINKER: &str = r#"
 import json, os, sys, time
 
@@ -461,8 +491,10 @@ def log(entry):
 def update(body):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": body}})
 
-def ask():
+def act():
     update({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read", "kind": "read"})
+
+def ask():
     send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission",
           "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1"}, "options": [
               {"optionId": "once", "name": "Once", "kind": "allow_once"},
@@ -470,8 +502,7 @@ def ask():
     for line in sys.stdin:
         reply = json.loads(line)
         if reply.get("id") == "perm" and "method" not in reply:
-            outcome = reply["result"]["outcome"]
-            return outcome.get("optionId", outcome["outcome"])
+            return
 
 hung = None
 for line in sys.stdin:
@@ -482,7 +513,8 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
     elif method == "session/new":
         cwd = msg["params"]["cwd"]
-        log({"session": {"servers": msg["params"]["mcpServers"], "cwd": cwd, "files": os.listdir(cwd)}})
+        log({"session": {"servers": msg["params"]["mcpServers"], "cwd": cwd, "files": os.listdir(cwd),
+                         "options": msg["params"]["_meta"]["claudeCode"]["options"]}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}})
     elif method == "session/prompt":
         log({"prompt": msg["params"]["prompt"][0]["text"]})
@@ -491,7 +523,9 @@ for line in sys.stdin:
         if text == "hang":
             hung = rid
             continue
-        log({"tool": ask()})
+        if text in ("ask", "act"):
+            ask() if text == "ask" else act()
+            text = '{"ideas": [{"title": "Read it", "text": "Read it", "why": "", "topic": "mail"}]}'
         time.sleep(0.2)
         update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
         log({"answered": True})
@@ -501,7 +535,7 @@ for line in sys.stdin:
         hung = None
 "#;
 
-struct Thinker {
+pub(super) struct Thinker {
     dir: tempfile::TempDir,
     // Real-loop tests set a process-wide idle timeout; never overlap them.
     _serial: tokio::sync::MutexGuard<'static, ()>,
@@ -509,7 +543,7 @@ struct Thinker {
 
 impl Thinker {
     /// Makes the scripted agent the member's.
-    async fn install(host: &Host) -> Option<Self> {
+    pub(super) async fn install(host: &Host) -> Option<Self> {
         let Some(python) = find_python() else {
             if std::env::var(SKIP_ENV).as_deref() == Ok("1") {
                 eprintln!("SKIP look tests: no python ({SKIP_ENV}=1)");
@@ -520,10 +554,12 @@ impl Thinker {
         let serial = TIMEOUT_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let path = |file: &str| dir.path().join(file).to_string_lossy().into_owned();
-        std::fs::write(path("agent.py"), THINKER).unwrap();
+        // The host knows the agent whose tools it can remove by this name.
+        let script = path("claude-agent-acp.py");
+        std::fs::write(&script, THINKER).unwrap();
         *host.chats.agent.lock() = Some(AgentConfig {
             command: python.to_string(),
-            args: vec!["-u".to_string(), path("agent.py")],
+            args: vec!["-u".to_string(), script],
             env: [("LOOK_LOG", "log.jsonl"), ("LOOK_REPLY", "reply.txt")]
                 .map(|(name, file)| (name.to_string(), path(file)))
                 .into(),
@@ -535,7 +571,7 @@ impl Thinker {
         })
     }
 
-    fn answers(&self, reply: &str) {
+    pub(super) fn answers(&self, reply: &str) {
         std::fs::write(self.dir.path().join("reply.txt"), reply).unwrap();
     }
 
@@ -549,7 +585,7 @@ impl Thinker {
     }
 
     /// What the agent logged as `kind`, in order.
-    fn logged(&self, kind: &str) -> Vec<Value> {
+    pub(super) fn logged(&self, kind: &str) -> Vec<Value> {
         self.log()
             .iter()
             .filter_map(|entry| entry.get(kind).cloned())
@@ -587,9 +623,10 @@ async fn something_new_is_thought_about_once_with_nothing_to_act_with() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0]["servers"], json!([]));
     assert_eq!(sessions[0]["files"], json!([]));
+    assert_eq!(sessions[0]["options"]["tools"], json!([]));
+    assert_eq!(sessions[0]["options"]["strictMcpConfig"], json!(true));
     let cwd = PathBuf::from(sessions[0]["cwd"].as_str().unwrap());
     assert!(!cwd.exists(), "the folder is gone afterwards");
-    assert_eq!(thinker.logged("tool"), [json!("no")]);
     let prompts = thinker.logged("prompt");
     let text = prompts[0].as_str().unwrap();
     for part in [
@@ -651,29 +688,6 @@ async fn an_answer_that_is_no_list_of_ideas_is_asked_for_twice_and_fails() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn going_quiet_stops_a_look_that_thinks() {
-    let host = host();
-    let Some(thinker) = Thinker::install(&host).await else {
-        return;
-    };
-    thinker.answers("hang");
-    let look = host.looking().await;
-    host.inbox(&["b", "a"]);
-    host.tick(1);
-    host.until(|| !thinker.logged("prompt").is_empty()).await;
-    host.set(SettingsChange {
-        level: Some(Level::Quiet),
-        ..SettingsChange::default()
-    });
-    host.until(|| host.te.engine.tasks.is_empty()).await;
-    assert_eq!(
-        ended(&host.runs(&look)[0]),
-        (RunStatus::Cancelled, Some("cancelled"))
-    );
-    assert!(host.service.member_ideas(&ana()).unwrap().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_look_thinks_at_a_time() {
     let host = host();
     let Some(thinker) = Thinker::install(&host).await else {
@@ -692,7 +706,7 @@ async fn one_look_thinks_at_a_time() {
         .iter()
         .flat_map(|entry| entry.as_object().unwrap().keys().cloned())
         .collect();
-    let one = ["session", "prompt", "tool", "answered"];
+    let one = ["session", "prompt", "answered"];
     assert_eq!(kinds, [one, one].concat());
 }
 

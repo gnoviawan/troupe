@@ -771,6 +771,8 @@ mod chat_tests;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
+mod look_stop_tests;
+#[cfg(test)]
 mod look_tests;
 #[cfg(test)]
 mod mcp_tests;

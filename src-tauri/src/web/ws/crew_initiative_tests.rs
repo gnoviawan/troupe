@@ -12,15 +12,16 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::acp::manager::FakeTurn;
+use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
 use crate::automation::engine::MemberChats;
-use crate::automation::initiative::Draft;
+use crate::automation::initiative::{Draft, StartOutcome};
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
 use crate::automation::mcp::ToolSchema;
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{
     look_run, no_history, test_engine_with_apps, test_install, FakeChats, TestEngine,
 };
-use crate::crew::initiative::INITIATIVE_SCOPE;
+use crate::crew::initiative::{find_turn, INITIATIVE_SCOPE};
 use crate::crew::model::Initiative;
 use crate::crew::routine_watch::forward_changes;
 use crate::web::capabilities::{ws_requirement, Requirement};
@@ -473,24 +474,81 @@ async fn an_idea_starts_once_in_the_members_chat() {
 }
 
 #[tokio::test]
-async fn a_start_after_a_crash_finds_the_turn_that_ran() {
+async fn a_start_after_a_crash_finds_the_turn_that_ran_and_shows_what_it_sent() {
     let host = host("in-crash");
     let (idea, prompts) = host.ready("in-crash").await;
     // The agent took the turn, and the host stopped before it stored that.
-    host.service.claim_idea(&idea, None).unwrap();
+    let sent = Some("Answer Sam in Dutch".to_string());
+    host.service.claim_idea(&idea, sent).unwrap();
     let PromptAdmission::Running(turn) = host.prompt("in-crash", &format!("idea-{idea}")).await
     else {
         panic!("a new turn runs");
     };
     complete_prompt_turn(&host.env.acp, turn).await.unwrap();
-    host.te.store.reset_starting().unwrap();
+    // The next host could not read the chat.
+    host.service
+        .end_start(&idea, StartOutcome::Unknown)
+        .unwrap();
     assert_eq!(host.state(&idea), IdeaState::New);
 
-    let start = json!({ "ideaId": idea });
+    let start = json!({ "ideaId": idea, "text": "Answer Sam in French" });
     let started = host.ok("crew_idea_start", Some("in-crash-1"), start).await;
     assert_eq!(started["chatId"], "in-crash-chat");
     assert_eq!(host.state(&idea), IdeaState::Started);
     assert_eq!(prompts.lock().len(), 1, "the turn did not run again");
+    let shown = &host.view("in-crash").await["ideas"][0];
+    assert_eq!(shown["text"], "Answer Sam in Dutch");
+}
+
+#[tokio::test]
+async fn a_turn_the_agent_took_is_found_in_the_chat_before_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = SessionPersistence::open(dir.path().join("sessions"))
+        .await
+        .unwrap();
+    history
+        .register_session(SessionRegistration {
+            session_id: "in-find-chat".to_string(),
+            cwd: dir.path().to_path_buf(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::with_persistence(64, history.clone()));
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    acp.install_approval_test_agent(AgentId("in-find-agent".to_string()), "in-find-chat");
+    let content = vec![ContentBlock::Text(TextContent::new("hello"))];
+    let request = PromptTurnRequest {
+        agent_id: AgentId("in-find-agent".to_string()),
+        session_id: SessionId("in-find-chat".to_string()),
+        content: content.clone(),
+        record_content: content,
+        turn_id: Some("idea-1".to_string()),
+        origin: TurnOrigin::User,
+    };
+    let Ok(PromptAdmission::Running(_turn)) = accept_prompt_turn(&acp, &relay, request).await
+    else {
+        panic!("a new turn runs");
+    };
+
+    let find = |chat: Option<&str>, turn: &str| {
+        find_turn(
+            Some(history.clone()),
+            chat.map(str::to_string),
+            turn.to_string(),
+        )
+    };
+    assert_eq!(
+        find(Some("in-find-chat"), "idea-1").await,
+        StartOutcome::Found("in-find-chat".to_string())
+    );
+    for (chat, turn) in [
+        (Some("in-find-chat"), "idea-2"),
+        (Some("another"), "idea-1"),
+        (None, "idea-1"),
+    ] {
+        assert_eq!(find(chat, turn).await, StartOutcome::NotSent, "{chat:?}");
+    }
 }
 
 #[tokio::test]

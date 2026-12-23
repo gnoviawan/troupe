@@ -128,7 +128,7 @@ pub(super) fn stop_paused(service: &AutomationService, crew: &CrewState) {
 
 /// Whether `chat` holds the turn `turn_id`. The host records a turn when the
 /// agent accepts it, so one that a crash cut short is found too.
-pub(super) async fn find_turn(
+pub(crate) async fn find_turn(
     history: Option<Arc<SessionPersistence>>,
     chat: Option<String>,
     turn_id: String,
