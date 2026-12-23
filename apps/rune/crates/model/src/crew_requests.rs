@@ -74,6 +74,10 @@ pub struct ApprovalRequest {
     pub created_at: u64,
     #[serde(default)]
     pub tool_call_id: String,
+    /// The chat's turn that asked. For work in a group or a hand-off it is that turn's
+    /// `chatTurnId`. None from an older host.
+    #[serde(default)]
+    pub turn_id: Option<String>,
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]

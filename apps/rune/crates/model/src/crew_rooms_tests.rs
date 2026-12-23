@@ -1,0 +1,287 @@
+use serde_json::{Value, json};
+
+use super::*;
+
+fn turn(id: &str, seq: i64, over: Value) -> Value {
+    let mut value = json!({
+        "kind": "turn", "id": id, "seq": seq, "rev": seq, "groupId": "shop-team", "requestId": "m1",
+        "memberId": "nina", "memberName": "Nina", "fromTurnId": null, "fromMemberId": null, "fromMemberName": null,
+        "cause": "message", "hop": 0, "hopCap": 0, "title": null, "ask": null, "text": null, "truncated": false,
+        "state": "running", "waiting": null, "reason": null, "question": null, "canContinue": false, "retryOf": null,
+        "chatId": "crew-nina", "chatTurnId": format!("crew-{id}"), "fromChatTurnId": null,
+        "createdAt": 1000 + seq, "startedAt": 1000 + seq, "finishedAt": null,
+    });
+    for (key, new) in over.as_object().expect("fields") {
+        value[key] = new.clone();
+    }
+    value
+}
+
+fn handoff(id: &str, seq: i64, from: &str, asker: &str, to: &str, over: Value) -> Value {
+    let mut value = turn(id, seq, json!({
+        "cause": "handoff", "fromTurnId": from, "fromMemberId": asker.to_lowercase(), "fromMemberName": asker,
+        "memberId": to.to_lowercase(), "memberName": to, "hop": 1, "hopCap": 3, "title": format!("{to} works"),
+    }));
+    for (key, new) in over.as_object().expect("fields") {
+        value[key] = new.clone();
+    }
+    value
+}
+
+fn message(id: &str, seq: i64) -> Value {
+    json!({"kind": "message", "id": id, "seq": seq, "rev": seq, "groupId": "shop-team", "at": 1000 + seq, "text": "Hi", "mentions": []})
+}
+
+fn room(entries: &[Value]) -> Room {
+    let mut room = Room::default();
+    room.newest(&json!({"groupId": "shop-team", "entries": entries, "hasMore": false}));
+    room
+}
+
+/// "m:id", "t:id" and "c:cap" in reading order.
+fn shown(reading: &Reading<'_>) -> Vec<String> {
+    reading
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Message(m) => format!("m:{}", m.id),
+            Item::Turn(t) => format!("t:{}", t.id),
+            Item::Chain { cap, .. } => format!("c:{}", cap.id),
+        })
+        .collect()
+}
+
+fn plan(reading: &Reading<'_>, id: &str) -> Vec<String> {
+    reading.plan(id).map(|t| t.id.clone()).collect()
+}
+
+fn simple(room: &Room) -> Reading<'_> {
+    room.read(false, &BTreeSet::new(), |_| false)
+}
+
+#[test]
+fn a_newer_copy_wins_and_an_older_one_never_does() {
+    let mut room = room(&[message("m1", 1), turn("t1", 2, json!({"rev": 5}))]);
+    room.changed(&json!({"entries": [turn("t1", 2, json!({"rev": 7, "state": "done", "text": "Done"}))]}));
+    assert_eq!(room.turn("t1").and_then(Turn::said), Some("Done"));
+    // The send's own reply, late.
+    room.changed(&json!({"entries": [turn("t1", 2, json!({"rev": 3, "state": "queued"}))]}));
+    assert_eq!(room.turn("t1").map(|t| t.state), Some(TurnState::Done));
+}
+
+#[test]
+fn an_older_page_joins_before_what_is_here() {
+    let mut room = Room::default();
+    room.newest(&json!({"entries": [message("m3", 30), message("m4", 40)], "hasMore": true}));
+    assert_eq!(room.oldest_seq(), Some(30));
+    room.older(&json!({"entries": [message("m1", 10), message("m2", 20)], "hasMore": false}));
+    assert!(!room.has_more);
+    assert_eq!(shown(&simple(&room)), ["m:m1", "m:m2", "m:m3", "m:m4"]);
+    // A reconnect sends the newest page again: what joins it stays.
+    room.newest(&json!({"entries": [message("m2", 20), message("m3", 30), message("m4", 40)], "hasMore": true}));
+    assert_eq!(shown(&simple(&room)).len(), 4);
+    assert!(!room.has_more, "the first page is here already");
+}
+
+#[test]
+fn a_page_that_does_not_join_starts_over() {
+    let mut room = room(&[message("m1", 1), message("m2", 2)]);
+    room.newest(&json!({"entries": [message("m8", 80)], "hasMore": true}));
+    assert_eq!(shown(&simple(&room)), ["m:m8"]);
+    assert!(room.has_more);
+}
+
+#[test]
+fn older_work_that_was_still_running_is_read_again() {
+    let mut room = room(&[turn("t1", 1, json!({})), message("m2", 2)]);
+    room.newest(&json!({"entries": [message("m2", 2)], "hasMore": true}));
+    assert_eq!(shown(&simple(&room)), ["m:m2"], "it may have ended meanwhile");
+    assert!(room.has_more);
+}
+
+#[test]
+fn a_bubble_stays_where_it_is_when_its_text_arrives() {
+    let mut room = room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"startedAt": 2000})),
+        turn("t2", 3, json!({"memberId": "raka", "startedAt": 1900})),
+        message("m2", 4),
+    ]);
+    let before = shown(&simple(&room));
+    assert_eq!(before, ["m:m1", "m:m2", "t:t2", "t:t1"], "turns sit where they started");
+    room.changed(&json!({"entries": [turn("t2", 3, json!({"rev": 9, "startedAt": 1900, "finishedAt": 9000, "state": "done", "text": "Here"}))]}));
+    assert_eq!(shown(&simple(&room)), before);
+}
+
+#[test]
+fn a_waiting_turn_comes_last_until_it_starts() {
+    let queued = json!({"state": "queued", "waiting": "busy", "startedAt": null});
+    let room = room(&[turn("t1", 1, queued), message("m2", 5)]);
+    assert_eq!(shown(&simple(&room)), ["m:m2", "t:t1"]);
+}
+
+#[test]
+fn a_hand_off_is_a_row_until_it_says_something() {
+    let mut room = room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"state": "done", "text": "I split it."})),
+        handoff("h2", 4, "t1", "Nina", "Raka", json!({"state": "queued", "startedAt": null})),
+        handoff("h1", 3, "t1", "Nina", "Bima", json!({})),
+        handoff("h3", 5, "t1", "Nina", "Leo", json!({"state": "refused", "reason": "not_in_group", "startedAt": null})),
+    ]);
+    let reading = simple(&room);
+    assert_eq!(shown(&reading), ["m:m1", "t:t1"]);
+    assert_eq!(plan(&reading, "t1"), ["h1", "h2"], "in the order they were asked, without the refused one");
+    assert_eq!(reading.asked("t1").count(), 3);
+    let detailed = room.read(true, &BTreeSet::new(), |_| false);
+    assert_eq!(shown(&detailed), ["m:m1", "t:t1", "t:h1"], "Detailed follows the work as it runs");
+    room.changed(&json!({"entries": [handoff("h1", 3, "t1", "Nina", "Bima", json!({"rev": 9, "state": "done", "text": "14 kg"}))]}));
+    let reading = simple(&room);
+    assert_eq!(shown(&reading), ["m:m1", "t:t1", "t:h1"]);
+    assert_eq!(plan(&reading, "t1"), ["h1", "h2"]);
+}
+
+#[test]
+fn a_hand_off_that_needs_the_user_shows_by_itself() {
+    let room = room(&[turn("t1", 2, json!({})), handoff("h1", 3, "t1", "Nina", "Raka", json!({}))]);
+    let reading = room.read(false, &BTreeSet::new(), |t| t.id == "h1");
+    assert_eq!(shown(&reading), ["t:t1", "t:h1"]);
+    // One whose asker is on an older page has no row to be in.
+    let room = self::room(&[handoff("h1", 3, "t1", "Nina", "Raka", json!({}))]);
+    assert_eq!(shown(&simple(&room)), ["t:h1"]);
+}
+
+#[test]
+fn a_replies_turn_with_nothing_to_say_is_not_there() {
+    let replies = |over: Value| {
+        let mut value = json!({"cause": "replies", "fromTurnId": "t1"});
+        for (key, new) in over.as_object().expect("fields") {
+            value[key] = new.clone();
+        }
+        room(&[turn("r1", 6, value)])
+    };
+    assert!(simple(&replies(json!({"state": "done"}))).items.is_empty());
+    assert!(simple(&replies(json!({"state": "done", "text": "  "}))).items.is_empty());
+    assert_eq!(shown(&simple(&replies(json!({"state": "done", "text": "All set."})))), ["t:r1"]);
+    assert_eq!(shown(&simple(&replies(json!({"state": "failed"})))), ["t:r1"]);
+}
+
+#[test]
+fn a_retry_takes_the_place_of_what_failed() {
+    let failed = handoff("h1", 3, "t1", "Nina", "Raka", json!({"state": "failed", "reason": "turn_failed"}));
+    let again = handoff("h2", 4, "t1", "Nina", "Raka", json!({"retryOf": "h1"}));
+    let room = room(&[turn("t1", 2, json!({"state": "done", "text": "Split"})), failed, again]);
+    assert_eq!(plan(&simple(&room), "t1"), ["h2"]);
+    let room = self::room(&[
+        turn("t1", 2, json!({"state": "failed", "reason": "turn_failed"})),
+        turn("t2", 3, json!({"retryOf": "t1"})),
+    ]);
+    assert_eq!(shown(&simple(&room)), ["t:t2"]);
+}
+
+fn looped() -> Room {
+    room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"memberId": "mia", "memberName": "Mia", "state": "done", "text": "@Raka the price?"})),
+        handoff("h1", 3, "t1", "Mia", "Raka", json!({"hop": 1, "state": "done", "text": "Ask Bima"})),
+        handoff("h2", 4, "h1", "Raka", "Bima", json!({"hop": 2, "state": "done", "text": "Ask Raka"})),
+        handoff("h3", 5, "h2", "Bima", "Raka", json!({"hop": 3, "state": "stopped"})),
+        handoff("h4", 6, "h3", "Raka", "Mia", json!({"hop": 4, "state": "refused", "reason": "hop_cap", "startedAt": null})),
+        turn("c1", 7, json!({"cause": "cap", "state": "done", "text": "I stopped them.", "canContinue": true})),
+    ])
+}
+
+#[test]
+fn a_chain_that_hit_the_limit_is_one_line() {
+    let room = looped();
+    let reading = simple(&room);
+    assert_eq!(shown(&reading), ["m:m1", "t:t1", "c:c1", "t:c1"]);
+    let Item::Chain { turns, open, .. } = &reading.items[2] else { panic!("the chain") };
+    let words: Vec<String> = turns.iter().map(|t| crate::crew_room_words::asked_words(t)).collect();
+    assert_eq!(words, ["Mia asked Raka", "Raka asked Bima", "Bima asked Raka"]);
+    assert!(!open);
+    assert!(plan(&reading, "t1").is_empty(), "the line stands for its row");
+    let opened = room.read(false, &BTreeSet::from(["c1".to_owned()]), |_| false);
+    assert_eq!(shown(&opened), ["m:m1", "t:t1", "c:c1", "t:h1", "t:h2", "t:c1"]);
+    assert_eq!(plan(&opened, "h2"), ["h3"], "the one that never answered is a row again");
+    let detailed = room.read(true, &BTreeSet::new(), |_| false);
+    assert!(shown(&detailed).iter().all(|item| !item.starts_with("c:")));
+}
+
+#[test]
+fn asking_again_after_the_replies_is_one_chain_too() {
+    let room = room(&[
+        turn("t1", 2, json!({"state": "done", "text": "Raka?"})),
+        handoff("h1", 3, "t1", "Nina", "Raka", json!({"state": "done", "text": "No idea"})),
+        turn("r1", 4, json!({"cause": "replies", "fromTurnId": "t1", "state": "done"})),
+        handoff("h2", 5, "r1", "Nina", "Raka", json!({"hop": 2, "state": "done", "text": "Still not"})),
+        turn("c1", 9, json!({"cause": "cap"})),
+    ]);
+    let chain: Vec<&str> = room.chain(room.turn("c1").expect("the cap")).iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(chain, ["h1", "h2"]);
+}
+
+#[test]
+fn a_single_hand_off_is_no_chain_and_a_circle_ends() {
+    let room = room(&[
+        handoff("h1", 3, "t1", "Nina", "Raka", json!({})),
+        turn("c1", 9, json!({"cause": "cap"})),
+    ]);
+    assert!(room.chain(room.turn("c1").expect("the cap")).is_empty());
+    let room = self::room(&[
+        handoff("h1", 3, "h2", "Nina", "Raka", json!({})),
+        handoff("h2", 4, "h1", "Raka", "Nina", json!({"hop": 2})),
+        turn("c1", 9, json!({"cause": "cap"})),
+    ]);
+    assert_eq!(room.chain(room.turn("c1").expect("the cap")).len(), 2);
+}
+
+#[test]
+fn values_from_a_newer_host_are_safe() {
+    let room = room(&[
+        json!({"kind": "poll", "id": "p1", "seq": 1}),
+        json!({"kind": "turn"}),
+        json!(7),
+        turn("t1", 2, json!({"state": "thinking", "cause": "magic", "waiting": "moon", "reason": "odd", "question": {"soon": true}})),
+    ]);
+    let t = room.turn("t1").expect("the turn");
+    assert_eq!((t.state, t.cause, t.waiting), (TurnState::Other, Cause::Other, Some(Waiting::Other)));
+    assert_eq!(t.question, None);
+    assert_eq!(shown(&simple(&room)), ["t:t1"]);
+    assert_eq!(room.turns().count(), 1);
+}
+
+#[test]
+fn a_question_reads_with_its_choices() {
+    let question = json!({
+        "questionId": "q1", "agentId": "a1", "text": "Which price?", "multiSelect": false, "allowFreeText": true,
+        "options": [{"label": "Rp 116.000", "description": "20% off"}, {"label": "Yes", "value": "y"}],
+    });
+    let room = room(&[turn("t1", 2, json!({"question": question}))]);
+    let question = room.turn("t1").and_then(|t| t.question.as_ref()).expect("the question");
+    let answers: Vec<&str> = question.options.iter().map(Choice::answer).collect();
+    assert_eq!(answers, ["Rp 116.000", "y"]);
+    assert!(question.allow_free_text);
+}
+
+#[test]
+fn stop_is_for_the_newest_request_that_still_works() {
+    let room = room(&[
+        turn("t1", 1, json!({"requestId": "m1"})),
+        turn("t2", 2, json!({"requestId": "m2", "state": "queued", "startedAt": null})),
+        turn("t3", 3, json!({"requestId": "m3", "state": "done"})),
+    ]);
+    assert_eq!(room.running_request(), Some("m2"));
+    assert_eq!(self::room(&[message("m1", 1)]).running_request(), None);
+}
+
+#[test]
+fn scopes_steps_and_activity_read_back() {
+    assert_eq!(scope_group(&scope("shop-team")), Some("shop-team"));
+    assert_eq!(scope_group(GROUPS_SCOPE), None);
+    let steps = parse_steps(&json!({"steps": [{"id": "a", "title": "Read the sheet", "status": "completed", "startedAt": 5, "finishedAt": 905}, 3]}));
+    assert_eq!((steps.len(), steps[0].took_ms(), steps[0].open()), (1, Some(900), false));
+    assert!(parse_steps(&json!({})).is_empty());
+    let busy = parse_activity(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 0}], "handoffsRev": 0}));
+    assert_eq!(busy, [Activity { group_id: "shop-team".into(), running: 2 }]);
+}
