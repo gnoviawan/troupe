@@ -8,7 +8,7 @@ use super::client::{ClientKind, Occurrence};
 use super::exception::FrontendError;
 use super::program::ClientBuild;
 use super::state::{self, Choice};
-use super::tests::{open_without_off_switch, queued_names, queued_properties};
+use super::tests::{open_without_off_switch, queued_names, queued_properties, sender_woken};
 use super::{ConsentChange, Telemetry};
 
 fn errors(choice: Choice) -> ConsentChange {
@@ -154,25 +154,22 @@ fn a_report_from_a_clock_that_was_set_back_is_dropped() {
 async fn an_error_does_not_wait_for_the_next_batch() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = granted_for(dir.path(), Duration::hours(1));
-    let woken = || async {
-        let wait = std::time::Duration::from_millis(50);
-        tokio::time::timeout(wait, telemetry.wake.notified())
-            .await
-            .is_ok()
-    };
     let uncaught = FrontendError {
         client: Some(ClientKind::RuneWeb),
         source: Some("window.onerror"),
         message: "boom",
         ..FrontendError::default()
     };
-    woken().await;
+    sender_woken(&telemetry).await;
 
-    assert!(!woken().await);
+    assert!(!sender_woken(&telemetry).await);
     assert!(telemetry.record_frontend(&rune_panic(), at(Utc::now())));
-    assert!(woken().await, "a crash that a client handed over");
+    assert!(
+        sender_woken(&telemetry).await,
+        "a crash that a client handed over"
+    );
     assert!(telemetry.record_frontend(&uncaught, None));
-    assert!(woken().await, "an error in a page");
+    assert!(sender_woken(&telemetry).await, "an error in a page");
 }
 
 #[test]
