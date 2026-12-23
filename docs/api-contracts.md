@@ -1605,7 +1605,8 @@ Members hand work to each other:
   Nothing waits, so two members can ask each other.
 - **Refused calls** answer `{code, message}`. In a chat that is no member's:
   `not_a_member_chat`. With no running turn: `no_turn`. An unknown target, the member
-  itself or bad text: `VALIDATION_ERROR`. These store nothing. The checks after them store
+  itself or bad text: `VALIDATION_ERROR`. Work of a group from which the new turn would
+  leave the group: `group_work`, see below. These store nothing. The checks after them store
   a `refused` turn with the code as its `reason`, at most 5 per asking turn: `not_in_group`
   (in a group, anyone may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
@@ -1631,6 +1632,13 @@ Members hand work to each other:
   its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
   When the host does not know that turn any more, because it restarted since, a hand-off is
   refused with `no_turn`.
+- **A group's work stays in the group.** A hand-off is refused with `group_work` when the
+  turn is for a group but does not go on directly with that group's turn: the host started it
+  after a group's sub-agent reported and the chat did other work meanwhile, or it hands over
+  an edited draft of a group's turn. When the host cannot tell whose draft it was, the code is
+  `no_turn`. While a sub-agent of a group's turn runs inside the member's own agent, turns of
+  the chat outside that group are refused too, because the host cannot tell which of the two
+  calls the tool.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
   the group's lead, or to the member with the request's first turn. It tells the user what
@@ -1807,7 +1815,9 @@ in the group. It stays that turn:
 - for what the agent still does in its chat after the turn ended, until other work begins there;
 - for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
   chat does by then. One that gets more to do from a turn that has it ask counts for that
-  turn from then on, and so does a `subagent_start` one that was done, from any turn;
+  turn from then on, and so does a `subagent_start` one that was done, from any turn. When
+  the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
+  that approves everything;
 - in the turn that delivers an edited draft (`crew_request_edit`).
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since

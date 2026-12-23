@@ -18,6 +18,7 @@ use super::engine::RoomsEngine;
 use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
+use crate::acp::work_turn::WorkTurn;
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -162,6 +163,9 @@ pub struct RoomsSink {
     /// How many times a member's chat got free.
     freed: AtomicU64,
     engine: OnceLock<Weak<RoomsEngine>>,
+    /// What the running sub-agents inside the members' own agents work for,
+    /// by chat. One that ended is dropped.
+    helpers: Mutex<HashMap<String, Vec<Weak<WorkTurn>>>>,
 }
 
 impl RoomsSink {
@@ -217,11 +221,30 @@ impl RoomsSink {
     /// that goes on with work when the host does not know which
     /// ([`goes_on`]).
     pub(super) fn works_for(&self, chat: &str) -> Option<String> {
+        self.work_of_member(chat)
+            .or_else(|| self.running_turn(chat))
+    }
+
+    /// [`Self::works_for`] when `chat` is a member's.
+    pub(super) fn work_of_member(&self, chat: &str) -> Option<String> {
         let chats = self.chats.lock();
-        match chats.works.get(chat) {
-            Some(work) => Some(work.asks_as.as_ref().unwrap_or(&work.root).clone()),
-            None => chats.running.get(chat).cloned().flatten(),
-        }
+        let work = chats.works.get(chat)?;
+        Some(work.asks_as.as_ref().unwrap_or(&work.root).clone())
+    }
+
+    /// A sub-agent in `chat` works for `work` until that is dropped.
+    pub(super) fn helper_works(&self, chat: &str, work: &Arc<WorkTurn>) {
+        let mut helpers = self.helpers.lock();
+        let of_chat = helpers.entry(chat.to_string()).or_default();
+        of_chat.retain(|work| work.strong_count() > 0);
+        of_chat.push(Arc::downgrade(work));
+    }
+
+    /// The turns the running sub-agents inside the agent of `chat` work for.
+    pub(super) fn helpers_of(&self, chat: &str) -> Vec<String> {
+        let helpers = self.helpers.lock();
+        let works = helpers.get(chat).into_iter().flatten();
+        works.filter_map(|work| work.upgrade()?.get()).collect()
     }
 
     /// The first turn of what `chat` works on now, also while it is moved.

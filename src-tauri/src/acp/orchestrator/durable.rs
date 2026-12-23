@@ -337,6 +337,7 @@ pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotic
             agent_name: entry.identity.name.clone(),
             agent_id: entry.identity.agent_id.clone(),
             config_id: entry.identity.config_id.clone(),
+            work: entry.work.clone(),
         },
         state: summary.state,
         result: summary.result,

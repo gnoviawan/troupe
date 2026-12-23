@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::crew::rooms::{asks_first, chat_turn_of};
+use crate::crew::rooms::{asks_first, member_turn_of};
 
 /// The chat turn a sub-agent works for. Its run and the route of its session
-/// share it. Empty when the host knows of no turn.
+/// share it. Empty in a chat that is no crew member's.
 #[derive(Debug, Clone, Default)]
 pub struct WorkTurn(Arc<Mutex<Option<String>>>);
 
@@ -21,7 +21,7 @@ impl WorkTurn {
     /// What `chat` works for now.
     #[must_use]
     pub fn of_chat(chat: &str) -> Self {
-        Self::new(chat_turn_of(chat))
+        Self::new(member_turn_of(chat))
     }
 
     #[must_use]

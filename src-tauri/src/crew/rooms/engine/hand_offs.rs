@@ -26,6 +26,8 @@ pub enum HandOffError {
     NoTurn,
     /// The chat's turn goes on with an earlier one, and which one is lost.
     LostTurn,
+    /// It is, or may be, for a group that the new turn would not be in.
+    GroupWork,
     Room(RoomError),
 }
 
@@ -36,6 +38,7 @@ impl HandOffError {
         match self {
             Self::NotAMemberChat => "not_a_member_chat",
             Self::NoTurn | Self::LostTurn => "no_turn",
+            Self::GroupWork => "group_work",
             Self::Room(error) => error.code(),
         }
     }
@@ -53,6 +56,11 @@ impl std::fmt::Display for HandOffError {
             Self::LostTurn => f.write_str(
                 "Troupe no longer knows which work this turn goes on with, so nothing was handed \
                  off; do it yourself or tell the user",
+            ),
+            Self::GroupWork => f.write_str(
+                "this chat still does earlier work of a group, which hands nothing off from this \
+                 turn, so nothing was handed off; do it yourself, or tell the user to ask in the \
+                 group",
             ),
             Self::Room(error) => write!(f, "{error}"),
         }
@@ -129,6 +137,7 @@ impl RoomsEngine {
         let (from, handed) = {
             // A stop of the asking turn from here on finds the hand-off.
             let _active = self.active.lock();
+            self.check_stays_in_group(chat, &root)?;
             if running.stopping || self.sink.running(chat).as_ref() != Some(&running) {
                 return Err(HandOffError::NoTurn);
             }

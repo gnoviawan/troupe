@@ -292,6 +292,26 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let open = room.group_turn();
     assert_eq!(room.acts(&open, host).await, acts_alone(&open));
 
+    // The user lets the member go while both sub-agents still work.
+    room.set_approvals(SubagentApprovals::Ask);
+    crate::crew::installed_for_test()
+        .let_go(MEMBER)
+        .expect("let go");
+    assert_eq!(room.helper_acts(&helper).await, asks(&group));
+    let asked = room.member.asked.0.lock().len();
+    let acp = room.member.acp.clone();
+    let started = acp.start_prompt(
+        &own_helper.0,
+        own_helper.1.clone(),
+        said("edit"),
+        None,
+        None,
+    );
+    let started = started.await.expect("helper turn");
+    let ended = tokio::time::timeout(Duration::from_secs(30), acp.wait_prompt(started)).await;
+    assert_eq!(ended.expect("not asked"), Ok(StopReason::EndTurn));
+    assert_eq!(room.member.asked.0.lock().len(), asked);
+
     for agent in [&room.member.agent, &helper.0, &own_helper.0] {
         let _ = room.member.acp.kill(agent).await;
     }

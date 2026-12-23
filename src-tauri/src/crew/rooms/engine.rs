@@ -25,7 +25,9 @@ mod clean_up;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
-pub(crate) use in_chat::{asks_first, chat_turn_of, wakes_for, work_turn};
+pub(crate) use in_chat::{
+    asks_first, chat_turn_of, helper_works, is_for_a_group, member_turn_of, wakes_for, work_turn,
+};
 mod moves;
 
 use super::model::{

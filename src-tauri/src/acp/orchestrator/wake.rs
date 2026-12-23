@@ -24,6 +24,7 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::subagents::SubagentWorkspace;
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::is_for_a_group;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
@@ -67,6 +68,9 @@ pub(crate) struct WakeRun {
     pub(crate) agent_name: String,
     pub(crate) agent_id: String,
     pub(crate) config_id: Option<String>,
+    /// The chat turn the run worked for. Here also once the ledger dropped
+    /// the run.
+    pub(crate) work: WorkTurn,
 }
 
 /// One sub-agent update waiting to be reported to its root chat.
@@ -103,6 +107,14 @@ impl WakeNotice {
         }
     }
 
+    fn work(&self) -> &WorkTurn {
+        match self {
+            Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
+                &run.work
+            }
+        }
+    }
+
     fn is_settled(&self) -> bool {
         matches!(self, Self::Settled { .. })
     }
@@ -113,6 +125,17 @@ impl WakeNotice {
             Self::Settled { .. } | Self::Message { .. } => None,
         }
     }
+}
+
+/// The turn one of the reported runs worked for whose rule the wake keeps, for
+/// the chat may have done other work since: one that has it ask first, or else
+/// one of a group.
+fn asks_as(notices: &[WakeNotice]) -> Option<String> {
+    let works = || notices.iter().map(WakeNotice::work);
+    let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
+    works()
+        .find_map(WorkTurn::asking)
+        .or_else(|| works().find_map(of_a_group))
 }
 
 /// Exclusive delivery state of one root chat's mailbox. Making `Idle`,
@@ -594,6 +617,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -632,6 +656,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -710,19 +735,6 @@ impl OrchestratorEngine {
         });
     }
 
-    /// The turn one of the reported runs worked for that has the chat ask
-    /// first: the chat may have done other work since.
-    fn asks_as(&self, notices: &[WakeNotice]) -> Option<String> {
-        let works: Vec<_> = {
-            let ledger = self.ledger.lock();
-            let runs = notices
-                .iter()
-                .filter_map(|notice| ledger.runs.get(notice.run_id()));
-            runs.map(|run| run.work.clone()).collect()
-        };
-        works.iter().find_map(WorkTurn::asking)
-    }
-
     async fn try_deliver(self: Arc<Self>, root: String) {
         let Some(relay) = self.relay.clone() else {
             return;
@@ -768,7 +780,7 @@ impl OrchestratorEngine {
             let Some(taken) = self.wake.take_for_delivery(&root, turn_id.clone()) else {
                 return;
             };
-            if let Some(turn) = self.asks_as(&taken.notices) {
+            if let Some(turn) = asks_as(&taken.notices) {
                 crate::crew::rooms::wakes_for(&root, &turn_id, turn);
             }
             let prompt = format_wake_prompt(&taken.notices);

@@ -5,6 +5,8 @@ use super::*;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::sink::EventSink;
 
+#[path = "group_work_tests.rs"]
+mod group_work_tests;
 #[path = "moved_work_tests.rs"]
 mod moved_work_tests;
 

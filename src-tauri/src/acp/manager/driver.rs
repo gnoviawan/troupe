@@ -828,6 +828,7 @@ pub(super) async fn drive_connection(
                     let state = perm_state.lock();
                     (state.subagent_work(session_id.0.as_ref()), state.active_turn_id(&session_string))
                 };
+                let child_asks = child_work.as_deref().is_some_and(crate::crew::rooms::asks_first);
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
                 let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
@@ -870,6 +871,10 @@ pub(super) async fn drive_connection(
                             None
                         }
                     })
+                } else if child_asks {
+                    // Its member was let go since, and a group's work still
+                    // asks, whatever the sub-agent's profile says.
+                    None
                 } else {
                     perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
                 };

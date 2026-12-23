@@ -28,7 +28,9 @@ pub use engine::{HandOffError, RoomsEngine};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 
-pub(crate) use engine::{asks_first, chat_turn_of, wakes_for, work_turn};
+pub(crate) use engine::{
+    asks_first, chat_turn_of, helper_works, is_for_a_group, member_turn_of, wakes_for, work_turn,
+};
 
 use crate::acp::AcpManager;
 use crate::web::WsRelaySink;

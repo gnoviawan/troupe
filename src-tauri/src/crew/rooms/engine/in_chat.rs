@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{RoomError, RoomsEngine, Turn};
+use super::{HandOffError, RoomError, RoomsEngine, Turn};
 use crate::acp::host_mcp::chat_reader::{turn_records, ReadChatError};
 use crate::acp::orchestrator::SubagentApprovals;
+use crate::acp::work_turn::WorkTurn;
 use crate::crew::follow_up::EDIT_TURN;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::model::{turn_of_chat_turn, TurnState};
@@ -17,47 +18,92 @@ use crate::crew::rooms::steps::{steps, Step};
 use crate::crew::rooms::store::cut;
 use crate::crew::CrewStore;
 
+/// Whom the work is for that a chat turn began.
+enum WorkFor {
+    Group(String),
+    /// The user in the member's own chat, or a teammate outside a group.
+    NoGroup,
+    /// The host cannot tell. Then it counts as a group's.
+    Unknown,
+}
+
+fn work_for(rooms: Option<&RoomsEngine>, crew: Option<&CrewStore>, turn_id: &str) -> WorkFor {
+    // An edited draft goes on with the work whose request the user edited.
+    if let Some(request) = turn_id.strip_prefix(EDIT_TURN) {
+        return match crew.and_then(|crew| crew.requests.turn_of(request)) {
+            Some(Some(turn)) => work_for(rooms, crew, &turn),
+            Some(None) => WorkFor::NoGroup,
+            None => WorkFor::Unknown,
+        };
+    }
+    // The first turn of the work is lost.
+    if goes_on(turn_id) {
+        return WorkFor::Unknown;
+    }
+    match (turn_of_chat_turn(turn_id), rooms) {
+        (None, _) => WorkFor::NoGroup,
+        (Some(turn), Some(rooms)) => rooms.turn_for(turn),
+        (Some(_), None) => WorkFor::Unknown,
+    }
+}
+
+fn installed_work_for(turn_id: &str) -> WorkFor {
+    let rooms = installed();
+    let crew = rooms.as_ref().map(|rooms| Arc::clone(&rooms.crew));
+    let crew = crew.or_else(crate::crew::installed);
+    work_for(rooms.as_deref(), crew.as_deref(), turn_id)
+}
+
 /// Whether a member asks in work the chat turn `turn_id` began even when it is
 /// allowed everything: the turn is for a group that has its members ask first,
 /// or the host cannot tell what it is for.
 #[must_use]
 pub fn asks_first(turn_id: &str) -> bool {
-    if let Some(request) = turn_id.strip_prefix(EDIT_TURN) {
-        return edit_asks_first(request);
+    match installed_work_for(turn_id) {
+        WorkFor::NoGroup => false,
+        WorkFor::Unknown => true,
+        WorkFor::Group(group) => installed().is_none_or(|rooms| rooms.group_asks_first(&group)),
     }
-    // The first turn of the work is lost.
-    if goes_on(turn_id) {
-        return true;
-    }
-    turn_of_chat_turn(turn_id)
-        .is_some_and(|turn| installed().is_none_or(|rooms| rooms.turn_asks_first(turn)))
 }
 
-/// An edited draft goes on with the work whose request the user edited.
-fn edit_asks_first(request: &str) -> bool {
-    match crew().and_then(|crew| crew.requests.turn_of(request)) {
-        Some(turn) => turn.is_some_and(|turn| asks_first(&turn)),
-        None => true,
-    }
+/// Whether the work the chat turn `turn_id` began is a group's, or may be.
+#[must_use]
+pub fn is_for_a_group(turn_id: &str) -> bool {
+    !matches!(installed_work_for(turn_id), WorkFor::NoGroup)
 }
 
 /// The turn that began the work `chat` does, or did last when it is idle. One
 /// that goes on with earlier work when the host does not know which.
 #[must_use]
 pub fn chat_turn_of(chat: &str) -> Option<String> {
-    installed()?.sink.works_for(chat).map(before_edit)
+    let rooms = installed()?;
+    rooms.sink.works_for(chat).map(before_edit)
+}
+
+/// [`chat_turn_of`] for a member's chat only: nothing else has a group's rule.
+#[must_use]
+pub fn member_turn_of(chat: &str) -> Option<String> {
+    let rooms = installed()?;
+    rooms.sink.work_of_member(chat).map(before_edit)
 }
 
 /// The turn whose request the user edited when `turn` hands the edit over.
 fn before_edit(turn: String) -> String {
     let request = turn.strip_prefix(EDIT_TURN);
-    let edited = request.and_then(|request| crew()?.requests.turn_of(request)?);
+    let edited = request.and_then(|request| {
+        let rooms = installed().map(|rooms| Arc::clone(&rooms.crew));
+        let crew = rooms.or_else(crate::crew::installed)?;
+        crew.requests.turn_of(request)?
+    });
     edited.unwrap_or(turn)
 }
 
-fn crew() -> Option<Arc<CrewStore>> {
-    let rooms = installed().map(|rooms| Arc::clone(&rooms.crew));
-    rooms.or_else(crate::crew::installed)
+/// A sub-agent inside the own agent of the member of `chat` works for `work`
+/// until that is dropped.
+pub fn helper_works(chat: &str, work: &Arc<WorkTurn>) {
+    if let Some(rooms) = installed() {
+        rooms.sink.helper_works(chat, work);
+    }
 }
 
 /// [`chat_turn_of`] for a chat whose agent says that it runs `active`.
@@ -78,25 +124,57 @@ pub fn wakes_for(chat: &str, wake: &str, asks_as: String) {
 }
 
 impl RoomsEngine {
-    fn turn_asks_first(&self, id: &str) -> bool {
-        let turn = match self.store.turn(id) {
-            Ok(Some(turn)) => turn,
+    fn turn_for(&self, id: &str) -> WorkFor {
+        match self.store.turn(id) {
+            Ok(Some(turn)) => turn.group_id.map_or(WorkFor::NoGroup, WorkFor::Group),
             Ok(None) => {
                 log::warn!("[crew-rooms] turn {id} is not there; its member asks");
-                return true;
+                WorkFor::Unknown
             }
             Err(error) => {
                 log::warn!("[crew-rooms] turn {id} could not be read; its member asks: {error}");
-                return true;
+                WorkFor::Unknown
             }
-        };
-        let Some(group) = turn.group_id else {
-            return false;
-        };
-        self.crew
-            .state()
-            .group(&group)
+        }
+    }
+
+    fn group_asks_first(&self, group: &str) -> bool {
+        let crew = self.crew.state();
+        crew.group(group)
             .is_none_or(|group| group.approvals != SubagentApprovals::AllowAll)
+    }
+
+    /// Refuses a hand-off from `chat` that would leave the group its work is
+    /// for. It is stored below `root`, the first turn of the chat's newest
+    /// work, which is not that work's when the host woke the chat for an
+    /// earlier one or hands an edited draft over.
+    pub(super) fn check_stays_in_group(&self, chat: &str, root: &str) -> Result<(), HandOffError> {
+        let for_whom = |turn: &str| work_for(Some(self), Some(self.crew.as_ref()), turn);
+        let began = self.sink.works_for(chat).ok_or(HandOffError::NoTurn)?;
+        if began != root || root.starts_with(EDIT_TURN) {
+            match for_whom(&began) {
+                WorkFor::NoGroup => {}
+                WorkFor::Group(_) => return Err(HandOffError::GroupWork),
+                WorkFor::Unknown => return Err(HandOffError::LostTurn),
+            }
+        }
+        // A sub-agent inside the member's agent calls the tool as the member,
+        // so one that works for another group may be who asks.
+        let helpers = self.sink.helpers_of(chat);
+        let mut others = helpers.iter().filter(|turn| *turn != root).peekable();
+        if others.peek().is_none() {
+            return Ok(());
+        }
+        let here = for_whom(root);
+        let elsewhere = others.any(|turn| match (for_whom(turn), &here) {
+            (WorkFor::NoGroup, _) => false,
+            (WorkFor::Group(other), WorkFor::Group(here)) => other != *here,
+            _ => true,
+        });
+        if elsewhere {
+            return Err(HandOffError::GroupWork);
+        }
+        Ok(())
     }
 
     /// A question was raised, answered or withdrawn in `chat`: the turn it
