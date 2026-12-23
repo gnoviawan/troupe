@@ -313,9 +313,9 @@ impl AutomationService {
         Ok(())
     }
 
-    /// Makes or changes a look of `hire`. A change stops a run that began
-    /// before it. The app is asked first when the
-    /// look will be on and did not watch the same list before.
+    /// Makes or changes a look of `hire`; a change stops its run. The app is
+    /// asked first when the look will be on and did not watch the same list
+    /// before.
     pub async fn save_look(
         &self,
         hire: &Hire,

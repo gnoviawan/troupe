@@ -2,9 +2,9 @@
 //! about what is new there. The agent thinks with no tools, no MCP servers
 //! and an empty folder, so all it can do is answer. Only an agent the host can
 //! start that way is used, and one that shows a tool call anyway fails the
-//! look. What it answers becomes
-//! ideas a person may start; nothing here starts one. Logs carry ids, counts
-//! and reasons, never what an app, a note or an idea says.
+//! look. What it answers becomes ideas a person may start; nothing here starts
+//! one. Logs carry ids, counts and reasons, never what an app, a note or an
+//! idea says.
 
 use std::io;
 use std::path::PathBuf;
@@ -16,10 +16,9 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::agent::converse;
-use super::chat::{Looker, Notes, MEMBER_GONE};
+use super::chat::{Looker, MemberChats, Notes, MEMBER_GONE};
 use super::nodes::NodeError;
 use super::Engine;
-use crate::acp::config::AgentConfig;
 use crate::acp::manager::is_claude_agent_acp;
 use crate::acp::oneshot::{OneShotError, OneShotRequest, OneShotSession};
 use crate::acp::session::ToolAllowlist;
@@ -59,12 +58,15 @@ pub(super) struct PlanRead {
     reading: Option<PlanReading>,
 }
 
-/// Whether a look may think with `config`. What an app says could steer the
-/// agent, so the host must be able to start it without a single tool. Only
-/// Claude Agent ACP takes the list of its tools from the host; refusing a
-/// tool when asked is no substitute, since an agent may not ask.
-fn starts_without_tools(config: &AgentConfig) -> bool {
-    is_claude_agent_acp(config)
+/// Whether `looker` runs on an agent no look may think with. What an app says
+/// could steer the agent, so the host must be able to start it without a
+/// single tool. Only Claude Agent ACP takes the list of its tools from the
+/// host; refusing a tool when asked is no substitute, since an agent may not
+/// ask. One that is not installed is left to the look, which fails and says so.
+fn unsupported(chats: &dyn MemberChats, looker: &Looker) -> bool {
+    chats
+        .agent(&looker.agent_id)
+        .is_some_and(|config| !is_claude_agent_acp(&config))
 }
 
 /// A member that may look around, and what decides whether it does now.
@@ -107,15 +109,12 @@ impl Engine {
         Some(read.reading.map(|reading| reading.percent))
     }
 
-    /// Whether the agent of `hire` is one no look may think with. One that is
-    /// not installed is left to the look, which fails and says so.
+    /// Whether the agent of `hire` is one no look may think with.
     pub fn agent_unsupported(&self, hire: &Hire) -> bool {
         self.member_chats.as_ref().is_some_and(|chats| {
             chats
                 .looker(&hire.member)
-                .filter(|looker| looker.hire == *hire)
-                .and_then(|looker| chats.agent(&looker.agent_id))
-                .is_some_and(|config| !starts_without_tools(&config))
+                .is_some_and(|looker| looker.hire == *hire && unsupported(&**chats, &looker))
         })
     }
 
@@ -175,9 +174,7 @@ impl Engine {
             facts: Facts {
                 now_ms,
                 looks_on: true,
-                agent_unsupported: chats
-                    .agent(&looker.agent_id)
-                    .is_some_and(|config| !starts_without_tools(&config)),
+                agent_unsupported: unsupported(&**chats, &looker),
                 paused: chats.paused(&member),
                 paused_until: None,
                 looks_today: counted.looks_today,
@@ -320,9 +317,6 @@ impl Engine {
         if let Some(reason) = self.held(&mut standing).await {
             return Err(End::Held(reason));
         }
-        self.store
-            .mark_thought(&run.id, self.now_ms())
-            .map_err(unreadable)?;
         let Standing {
             looker, settings, ..
         } = standing;
@@ -352,6 +346,9 @@ impl Engine {
             fail("no_work_folder")
         })?;
 
+        self.store
+            .mark_thought(&run.id, self.now_ms())
+            .map_err(unreadable)?;
         let deadline = Instant::now() + THINK_TIMEOUT;
         let request = OneShotRequest {
             config,

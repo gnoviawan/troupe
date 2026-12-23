@@ -555,7 +555,7 @@ pub fn topic_key(topic: &str) -> String {
 
 /// `text` on one line, without control characters.
 fn one_line(text: &str) -> String {
-    let words = text.split(|c: char| c.is_whitespace());
+    let words = text.split(char::is_whitespace);
     let shown = words.map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>());
     shown
         .filter(|word| !word.is_empty())

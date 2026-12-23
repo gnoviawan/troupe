@@ -257,10 +257,11 @@ impl MemberChats for HostMemberChats {
     }
 
     fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome> {
-        let crew = super::installed().map(|crew| crew.state());
+        let Some(crew) = super::installed().map(|crew| crew.state()) else {
+            return futures::future::ready(StartOutcome::Unknown).boxed();
+        };
         let chat = crew
-            .as_ref()
-            .and_then(|crew| crew.member(hire.member.as_str()))
+            .member(hire.member.as_str())
             .filter(|member| super::initiative::hire(member).as_ref() == Some(hire))
             .and_then(|member| member.chat_id.clone());
         super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
