@@ -21,6 +21,9 @@ use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 
+#[path = "engine/hand_offs_tests.rs"]
+mod hand_offs_tests;
+
 const GROUP: &str = "launch";
 
 type Prompts = Arc<Mutex<Vec<Vec<ContentBlock>>>>;
@@ -730,9 +733,13 @@ async fn deleting_a_group_stops_its_work_and_drops_its_transcript() {
 
     let page = host.engine.store.page(GROUP, None, 10).unwrap();
     assert!(page.entries.is_empty());
-    let mut deltas = Vec::new();
-    while let Ok(Outbound::Watch(frame)) = frames.try_recv() {
-        deltas.extend(frame.delta_value().cloned());
+    let mut deltas: Vec<Value> = Vec::new();
+    // The list of groups may come a moment later.
+    while !deltas.iter().any(|delta| delta["groups"] == json!([])) {
+        let frame = tokio::time::timeout(ROUND, frames.recv()).await.unwrap();
+        if let Some(Outbound::Watch(frame)) = frame {
+            deltas.extend(frame.delta_value().cloned());
+        }
     }
     let last = |key: &str| deltas.iter().rev().find(|delta| delta.get(key).is_some());
     assert_eq!(

@@ -1,10 +1,10 @@
 //! Group conversations over `/ws` (`crate::crew::rooms`): a page of a
-//! transcript, a person's message, and stopping or repeating a turn. Changes
-//! reach watchers through the `groups` and `group:<id>` scopes of the `crew`
-//! watch.
+//! transcript, a person's message, the hand-offs between members, and
+//! stopping, repeating or continuing a turn. Changes reach watchers through
+//! the `groups` and `group:<id>` scopes of the `crew` watch.
 
 use super::*;
-use crate::crew::rooms::model::{Entry, RoomError, DEFAULT_PAGE, MAX_PAGE};
+use crate::crew::rooms::model::{Entry, RoomError, Turn, DEFAULT_PAGE, MAX_PAGE};
 use crate::crew::rooms::RoomsEngine;
 use crate::crew::CrewError;
 
@@ -33,8 +33,16 @@ struct StopPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RetryPayload {
+struct TurnPayload {
     turn_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HandOffsPayload {
+    member_id: Option<String>,
+    before: Option<i64>,
+    limit: Option<usize>,
 }
 
 /// The reply when the transcripts did not open on this host.
@@ -43,9 +51,10 @@ pub(super) fn unavailable(id: String) -> WsReply {
     WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
-/// `crew_group_messages`, `crew_group_send`, `crew_turn_stop` and
-/// `crew_turn_retry`. What a command stored keeps its id, so a resend after a
-/// restart does nothing twice.
+/// `crew_group_messages`, `crew_group_send`, `crew_turn_stop`,
+/// `crew_turn_retry`, `crew_turn_continue` and `crew_handoffs`. What a
+/// command stored keeps its id, so a resend after a restart does nothing
+/// twice.
 pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let (payload, command) = (&request.payload, request.command_id.as_deref());
     let request = request.type_.as_str();
@@ -63,7 +72,11 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
         "crew_group_messages" => messages(&crew, &rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
         "crew_turn_stop" => stop(&rooms, payload),
-        "crew_turn_retry" => retry(&rooms, payload, command),
+        "crew_turn_retry" => parse(payload, "turnId")
+            .and_then(|turn: TurnPayload| turn_value(rooms.retry(&turn.turn_id, command)?)),
+        "crew_turn_continue" => parse(payload, "turnId")
+            .and_then(|turn: TurnPayload| turn_value(rooms.go_on(&turn.turn_id, command)?)),
+        "crew_handoffs" => hand_offs(&rooms, payload),
         _ => {
             return WsReply::err(
                 id,
@@ -95,17 +108,32 @@ fn messages(
     payload: &Value,
 ) -> Result<Value, RoomError> {
     let parsed: MessagesPayload = parse(payload, "groupId, before?, limit?")?;
-    let limit = parsed.limit.unwrap_or(DEFAULT_PAGE);
-    if !(1..=MAX_PAGE).contains(&limit) {
-        return Err(RoomError::Invalid(format!(
-            "limit must be between 1 and {MAX_PAGE}"
-        )));
-    }
+    let limit = page_limit(parsed.limit)?;
     if crew.state().group(&parsed.group_id).is_none() {
         return Err(CrewError::UnknownGroup(parsed.group_id).into());
     }
     let page = rooms.store().page(&parsed.group_id, parsed.before, limit)?;
     Ok(json!({ "entries": page.entries, "hasMore": page.has_more }))
+}
+
+fn page_limit(asked: Option<usize>) -> Result<usize, RoomError> {
+    let limit = asked.unwrap_or(DEFAULT_PAGE);
+    if !(1..=MAX_PAGE).contains(&limit) {
+        return Err(RoomError::Invalid(format!(
+            "limit must be between 1 and {MAX_PAGE}"
+        )));
+    }
+    Ok(limit)
+}
+
+fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
+    let parsed: HandOffsPayload = parse(payload, "memberId?, before?, limit?")?;
+    let limit = page_limit(parsed.limit)?;
+    let turns = rooms
+        .store()
+        .hand_offs(parsed.member_id.as_deref(), parsed.before, limit)?;
+    let turns: Vec<Entry> = turns.into_iter().map(entry).collect();
+    Ok(json!({ "turns": turns }))
 }
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
@@ -128,10 +156,13 @@ fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
     Ok(json!({ "stopped": stopped }))
 }
 
-fn retry(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
-    let parsed: RetryPayload = parse(payload, "turnId")?;
-    let turn = Entry::Turn(Box::new(rooms.retry(&parsed.turn_id, command)?));
-    Ok(json!({ "turn": turn }))
+/// A turn with its `kind`, as in a transcript.
+fn entry(turn: Turn) -> Entry {
+    Entry::Turn(Box::new(turn))
+}
+
+fn turn_value(turn: Turn) -> Result<Value, RoomError> {
+    Ok(json!({ "turn": entry(turn) }))
 }
 
 #[cfg(test)]

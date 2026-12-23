@@ -31,7 +31,8 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 }
 
 /// The state and every delta of the `groups` scope. A group nobody wrote in
-/// has `lastAt` 0 and no `last`.
+/// has `lastAt` 0 and no `last`. `handoffsRev` changes when a hand-off is
+/// stored or ends.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     let groups: Vec<Value> = crew
@@ -57,7 +58,11 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
             value
         })
         .collect();
-    json!({ "groups": groups, "handoffsRev": 0 })
+    let hand_offs = store.hand_offs_rev().unwrap_or_else(|error| {
+        log::warn!("[crew-rooms] the hand-offs could not be read: {error}");
+        0
+    });
+    json!({ "groups": groups, "handoffsRev": hand_offs })
 }
 
 /// The state of a `group:<id>` scope: the newest entries.

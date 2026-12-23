@@ -3806,6 +3806,35 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_turn_continue",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_continue",
+      "type": "crew_turn_continue",
+      "payload": {
+        "turnId": "turn-7"
+      },
+      "command_id": "cmd-crew_turn_continue"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_handoffs",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_handoffs",
+      "type": "crew_handoffs",
+      "payload": {
+        "memberId": "ben",
+        "before": 1766102800000,
+        "limit": 50
+      }
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_group_messages",
     "_handwritten": true,
@@ -3972,6 +4001,128 @@
           "startedAt": null,
           "finishedAt": null
         }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_continue",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_continue",
+      "ok": true,
+      "payload": {
+        "turn": {
+          "kind": "turn",
+          "id": "turn-8",
+          "seq": 10,
+          "rev": 26,
+          "groupId": "launch",
+          "requestId": "msg-1",
+          "memberId": "ben",
+          "memberName": "Ben",
+          "fromTurnId": "turn-7",
+          "fromMemberId": null,
+          "fromMemberName": null,
+          "cause": "continue",
+          "hop": 3,
+          "hopCap": 6,
+          "title": null,
+          "ask": null,
+          "text": null,
+          "truncated": false,
+          "state": "queued",
+          "waiting": null,
+          "reason": null,
+          "question": null,
+          "canContinue": false,
+          "retryOf": null,
+          "chatId": null,
+          "chatTurnId": null,
+          "fromChatTurnId": "crew-turn-7",
+          "createdAt": 1766102820000,
+          "startedAt": null,
+          "finishedAt": null
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_handoffs",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_handoffs",
+      "ok": true,
+      "payload": {
+        "turns": [
+          {
+            "kind": "turn",
+            "id": "turn-7",
+            "seq": 9,
+            "rev": 24,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "cap",
+            "hop": 3,
+            "hopCap": 3,
+            "title": null,
+            "ask": null,
+            "text": "We cannot agree on the numbers. Which week counts?",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": true,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-7",
+            "fromChatTurnId": null,
+            "createdAt": 1766102700000,
+            "startedAt": 1766102700500,
+            "finishedAt": 1766102760000
+          },
+          {
+            "kind": "turn",
+            "id": "turn-3",
+            "seq": 5,
+            "rev": 11,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "cleo",
+            "memberName": "Cleo",
+            "fromTurnId": "turn-1",
+            "fromMemberId": "ben",
+            "fromMemberName": "Ben",
+            "cause": "handoff",
+            "hop": 1,
+            "hopCap": 3,
+            "title": "Check the numbers",
+            "ask": "Compare the launch numbers with last week.",
+            "text": "They match.",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-cleo",
+            "chatTurnId": "crew-turn-3",
+            "fromChatTurnId": "crew-turn-1",
+            "createdAt": 1766102430000,
+            "startedAt": 1766102430500,
+            "finishedAt": 1766102460000
+          }
+        ]
       }
     }
   },

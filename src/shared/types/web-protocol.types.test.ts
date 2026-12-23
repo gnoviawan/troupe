@@ -237,6 +237,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_group_send',
       'crew_turn_stop',
       'crew_turn_retry',
+      'crew_turn_continue',
+      'crew_handoffs',
       'crew_set_paused',
       'crew_member_open_chat',
       'crew_member_memory',

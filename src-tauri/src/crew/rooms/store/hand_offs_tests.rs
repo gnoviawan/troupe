@@ -1,0 +1,384 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Hand-offs on disk: the limits, who is told how they ended, and requests
+//! that reached a limit and go on.
+
+use super::*;
+use crate::crew::rooms::model::{End, TurnState, Waiting, OWN_HOP_CAP};
+use crate::crew::rooms::store::{DB_FILE_NAME, MIGRATIONS};
+
+const GROUP: &str = "launch";
+
+fn store() -> (RoomStore, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    (store, dir)
+}
+
+fn open(dir: &tempfile::TempDir) -> RoomStore {
+    RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap()
+}
+
+fn target(member: &str) -> Target {
+    Target {
+        member_id: member.to_string(),
+        name: member.to_uppercase(),
+        hire: 1,
+    }
+}
+
+fn run(store: &RoomStore, id: &str) -> Turn {
+    store.claim(id, 5).unwrap().unwrap();
+    store.accepted(id, "a-chat").unwrap().unwrap()
+}
+
+/// A turn of `member` that runs on a person's message.
+fn asker(store: &RoomStore, member: &str) -> Turn {
+    let entries = store.post(GROUP, "Go", &[], vec![target(member)], None, 1);
+    run(store, entries.unwrap()[1].id())
+}
+
+fn hand_off_at(store: &RoomStore, asker: &Turn, to: &str, now: i64) -> HandedOff {
+    let ask = Ask {
+        target: target(to),
+        title: "Check",
+        message: "Please check",
+        chat_turn: "crew-1",
+        barred: None,
+    };
+    store.hand_off(asker, ask, 3, now).unwrap()
+}
+
+fn hand_off(store: &RoomStore, asker: &Turn, to: &str) -> HandedOff {
+    hand_off_at(store, asker, to, 2)
+}
+
+/// A hand-off that is not refused.
+fn asked(store: &RoomStore, asker: &Turn, to: &str) -> Turn {
+    let handed = hand_off(store, asker, to);
+    assert_eq!(handed.refused, None);
+    handed.turn.unwrap()
+}
+
+fn finish(store: &RoomStore, turn: &Turn, end: End) -> Turn {
+    let state = store.turn(&turn.id).unwrap().unwrap().state;
+    store.finish(&turn.id, state, end, 9).unwrap().unwrap()
+}
+
+fn done(store: &RoomStore, turn: &Turn) {
+    finish(store, turn, End::Done(Some("Done.".to_string())));
+}
+
+fn ids(turns: &[Turn]) -> Vec<&str> {
+    turns.iter().map(|turn| turn.id.as_str()).collect()
+}
+
+#[test]
+fn a_turn_hands_off_five_times_and_a_request_twelve() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    assert_eq!(store.hand_offs_left(&ana, 3).unwrap(), 5);
+    let below: Vec<Turn> = (0..5).map(|_| asked(&store, &ana, "ben")).collect();
+    let sixth = hand_off(&store, &ana, "ben");
+    assert_eq!(sixth.refused, Some(Refused::TurnCap));
+    assert!(sixth.dropped.is_empty(), "the request goes on");
+    let row = sixth.turn.unwrap();
+    assert_eq!(row.state, TurnState::Refused);
+    assert_eq!(row.reason.as_deref(), Some("turn_cap"));
+    assert_eq!(row.finished_at, Some(2));
+
+    let first = run(&store, &below[0].id);
+    for _ in 0..5 {
+        asked(&store, &first, "cleo");
+    }
+    let second = run(&store, &below[1].id);
+    assert_eq!(hand_off(&store, &second, "dan").left, 1);
+    assert_eq!(hand_off(&store, &second, "dan").left, 0);
+    let last = hand_off(&store, &second, "dan");
+    assert_eq!(last.refused, Some(Refused::RequestCap));
+    assert_eq!(last.dropped.len(), 3 + 5 + 2, "none of them had started");
+    assert!(last.dropped.iter().all(|t| t.state == TurnState::Stopped));
+
+    assert!(store.caps_due().unwrap().is_empty(), "three still run");
+    for turn in [&ana, &first, &second] {
+        done(&store, turn);
+    }
+    assert!(store.to_tell().unwrap().is_empty(), "the limit is told");
+    let due = store.caps_due().unwrap();
+    assert_eq!(ids(&due), [&ana.id]);
+    let cap = store.queue_cap(&due[0], Some(target("ana")), 10);
+    let cap = cap.unwrap().unwrap();
+    assert!(cap.can_continue);
+    assert_eq!(
+        (cap.cause, cap.hop, cap.from_turn_id.as_ref()),
+        (Cause::Cap, 2, None)
+    );
+    assert!(store.caps_due().unwrap().is_empty());
+    let twice = store.queue_cap(&due[0], Some(target("ana")), 10);
+    assert_eq!(twice.unwrap(), None);
+    let cap = run(&store, &cap.id);
+    assert_eq!(store.reported_by(&cap).unwrap().len(), 12);
+}
+
+#[test]
+fn two_calls_at_once_do_not_both_get_the_last_place() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    for _ in 1..TURN_HAND_OFFS {
+        asked(&store, &ana, "ben");
+    }
+    let refused: Vec<Option<Refused>> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| hand_off(&store, &ana, "ben").refused))
+            .collect();
+        calls.into_iter().map(|call| call.join().unwrap()).collect()
+    });
+    assert!(refused.contains(&None), "{refused:?}");
+    assert!(refused.contains(&Some(Refused::TurnCap)), "{refused:?}");
+}
+
+#[test]
+fn only_so_many_refused_calls_are_kept() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let ask = || Ask {
+        target: target("eve"),
+        title: "Check",
+        message: "Please check",
+        chat_turn: "crew-1",
+        barred: Some(Refused::NotInGroup),
+    };
+    let kept = (0..20)
+        .filter(|_| store.hand_off(&ana, ask(), 3, 2).unwrap().turn.is_some())
+        .count();
+    assert_eq!(kept, KEPT_REFUSALS as usize);
+    assert_eq!(store.hand_offs_left(&ana, 3).unwrap(), 5);
+}
+
+/// Hands on from turn to turn until that is refused. Answers the last turn's
+/// hop.
+fn hand_on(store: &RoomStore, first: &Turn) -> u32 {
+    let mut at = first.clone();
+    loop {
+        let handed = hand_off(store, &at, "ben");
+        done(store, &at);
+        if let Some(refused) = handed.refused {
+            assert_eq!(refused, Refused::HopCap);
+            return at.hop;
+        }
+        at = run(store, &handed.turn.unwrap().id);
+    }
+}
+
+#[test]
+fn a_person_lets_the_members_go_on_once_per_limit() {
+    let (store, dir) = store();
+    let ana = asker(&store, "ana");
+    assert_eq!(hand_on(&store, &ana), 3);
+    let cap = store.queue_cap(&ana, Some(target("ana")), 10);
+    let cap = run(&store, &cap.unwrap().unwrap().id);
+    assert_eq!(store.reported_by(&cap).unwrap().len(), 3);
+    done(&store, &cap);
+
+    let go_on = |store: &RoomStore, command| {
+        store
+            .go_on(&cap, target("ana"), 3, Some(command), 11)
+            .unwrap()
+    };
+    let changed = go_on(&store, "go-1").unwrap();
+    assert_eq!(changed.len(), 2);
+    let more = &changed[0];
+    assert_eq!(
+        (more.cause, more.hop, more.hop_cap),
+        (Cause::Continue, 3, 6)
+    );
+    assert_eq!(changed[1].id, cap.id);
+    assert!(!changed[1].can_continue);
+    assert_eq!(changed[1].state, TurnState::Done);
+    assert_eq!(go_on(&store, "go-2"), None);
+
+    let more = run(&store, &more.id);
+    assert_eq!(hand_on(&store, &more), 6, "three more and no more");
+    assert_eq!(ids(&store.caps_due().unwrap()), [&ana.id]);
+    drop(store);
+    let store = open(&dir);
+    let same = store.went_on(&cap.id, "go-1").unwrap().unwrap();
+    assert_eq!(same.id, more.id);
+    assert_eq!(store.caps_due().unwrap().len(), 1, "a restart keeps it");
+}
+
+#[test]
+fn a_limit_that_was_not_told_yet_can_be_lifted_too() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    hand_on(&store, &ana);
+    let cap = store.queue_cap(&ana, Some(target("ana")), 10);
+    let cap = cap.unwrap().unwrap();
+    let changed = store.go_on(&cap, target("ana"), 3, None, 11);
+    let changed = changed.unwrap().unwrap();
+    assert_eq!(changed[1].state, TurnState::Stopped);
+    assert_eq!(changed[1].finished_at, Some(11));
+    assert!(store.claim(&cap.id, 12).unwrap().is_none());
+}
+
+#[test]
+fn answers_are_told_once_and_all_together() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let (ben, cleo) = (asked(&store, &ana, "ben"), asked(&store, &ana, "cleo"));
+    done(&store, &ana);
+    done(&store, &run(&store, &ben.id));
+    assert!(store.to_tell().unwrap().is_empty(), "cleo still works");
+    finish(&store, &run(&store, &cleo.id), End::Failed("turn_failed"));
+    assert_eq!(ids(&store.to_tell().unwrap()), [&ana.id]);
+
+    let queue = || store.queue_replies(&ana, target("ana"), 10).unwrap();
+    let replies = queue().unwrap();
+    assert_eq!(replies.cause, Cause::Replies);
+    assert_eq!(queue(), None);
+    assert!(store.to_tell().unwrap().is_empty());
+    let claimed = store.claim(&replies.id, 11).unwrap().unwrap();
+    assert_eq!(claimed.hop, 1);
+    let reported = store.reported_by(&claimed).unwrap();
+    assert_eq!(ids(&reported), [&ben.id, &cleo.id]);
+
+    // The chat was busy after all.
+    store.requeue(&replies.id, Waiting::Busy).unwrap().unwrap();
+    assert!(store.reported_by(&claimed).unwrap().is_empty());
+    assert!(store.to_tell().unwrap().is_empty(), "it is still queued");
+    let running = run(&store, &replies.id);
+    let failed = finish(&store, &running, End::Failed("turn_failed"));
+    assert!(store.to_tell().unwrap().is_empty());
+
+    // Trying it again tells the same.
+    let again = NewTurn::again(&failed, target("ana"), None);
+    let again = store.queue(&again, 12).unwrap();
+    let again = run(&store, &again.id);
+    assert_eq!(store.reported_by(&again).unwrap().len(), 2);
+    done(&store, &again);
+
+    // So does an answer that comes from a second try.
+    let retry = NewTurn::again(&cleo, target("cleo"), None);
+    let retry = store.queue(&retry, 13).unwrap();
+    assert_eq!(store.hand_offs_left(&ana, 3).unwrap(), 3, "not counted");
+    done(&store, &run(&store, &retry.id));
+    let second = queue().unwrap();
+    let second = run(&store, &second.id);
+    assert_eq!(ids(&store.reported_by(&second).unwrap()), [&retry.id]);
+}
+
+#[test]
+fn answers_with_nothing_left_to_tell_do_not_run() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let ben = asked(&store, &ana, "ben");
+    done(&store, &ana);
+    done(&store, &run(&store, &ben.id));
+    let replies = store.queue_replies(&ana, target("ana"), 10);
+    let replies = replies.unwrap().unwrap();
+    store.tell_nobody(&ana.id).unwrap();
+    // Told by hand: the queued turn only takes what nobody was told.
+    let claimed = store.claim(&replies.id, 11).unwrap().unwrap();
+    assert_eq!(claimed.state, TurnState::Stopped);
+    assert_eq!(claimed.finished_at, Some(11));
+}
+
+#[test]
+fn a_stopped_turn_is_told_nothing_but_its_asker_is() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let ben = asked(&store, &ana, "ben");
+    let ben = run(&store, &ben.id);
+    let cleo = asked(&store, &ben, "cleo");
+    done(&store, &ana);
+
+    store.forget(Scope::Turn(&ben.id)).unwrap();
+    for turn in [&ben, &cleo] {
+        finish(&store, turn, End::Stopped);
+    }
+    assert_eq!(ids(&store.to_tell().unwrap()), [&ana.id]);
+    store.forget(Scope::Request(&ana.request_id)).unwrap();
+    assert!(store.to_tell().unwrap().is_empty());
+}
+
+#[test]
+fn a_stopped_request_does_not_tell_its_limit() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    hand_on(&store, &ana);
+    assert_eq!(store.caps_due().unwrap().len(), 1);
+    store.forget(Scope::Request(&ana.request_id)).unwrap();
+    assert!(store.caps_due().unwrap().is_empty());
+}
+
+#[test]
+fn hand_offs_are_paged_from_the_newest() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let made: Vec<Turn> = [(1, "ben"), (2, "ben"), (2, "cleo"), (3, "ben")]
+        .into_iter()
+        .map(|(at, to)| hand_off_at(&store, &ana, to, at).turn.unwrap())
+        .collect();
+    let page = |member, before, limit| -> Vec<String> {
+        let turns = store.hand_offs(member, before, limit).unwrap();
+        turns.into_iter().map(|turn| turn.id).collect()
+    };
+    let id = |at: usize| made[at].id.clone();
+    assert_eq!(page(None, None, 1), [id(3)]);
+    let newest = page(None, None, 2);
+    assert_eq!(newest, [id(3), id(2), id(1)], "both of that time");
+    assert_eq!(page(None, Some(2), 2), [id(0)]);
+    assert_eq!(page(Some("cleo"), None, 50), [id(2)]);
+    assert_eq!(page(Some("ana"), None, 50).len(), 4, "she asked");
+
+    let rev = store.hand_offs_rev().unwrap();
+    done(&store, &ana);
+    assert_eq!(store.hand_offs_rev().unwrap(), rev);
+    run(&store, &made[0].id);
+    assert!(store.hand_offs_rev().unwrap() > rev);
+}
+
+#[test]
+fn a_turn_of_the_members_own_chat_is_kept_while_it_asks() {
+    let (store, dir) = store();
+    assert_eq!(store.own_turn("ana-chat", "t-1").unwrap(), None);
+    let own = store
+        .open_own_turn(target("ana"), "ana-chat", "t-1", OWN_HOP_CAP, 4)
+        .unwrap();
+    assert!(own.is_own());
+    assert_eq!(own.request_id, own.id);
+    assert_eq!((own.state, own.started_at), (TurnState::Running, Some(4)));
+    let ben = asked(&store, &own, "ben");
+    assert_eq!((ben.group_id.as_ref(), ben.hop_cap), (None, 3));
+    drop(store);
+
+    let store = open(&dir);
+    assert_eq!(store.own_turn("ana-chat", "t-1").unwrap(), Some(own));
+    assert_eq!(store.own_turn("ben-chat", "t-1").unwrap(), None);
+}
+
+#[test]
+fn a_store_from_before_hand_offs_is_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute_batch(MIGRATIONS[0]).unwrap();
+    db.pragma_update(None, "user_version", 1).unwrap();
+    db.execute(
+        "INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
+         VALUES ('old', 1, 'message', ?1, 'old', 'Hi', 1)",
+        params![GROUP],
+    )
+    .unwrap();
+    drop(db);
+
+    let store = open(&dir);
+    assert_eq!(store.message_text("old").unwrap().as_deref(), Some("Hi"));
+    let ana = asker(&store, "ana");
+    asked(&store, &ana, "ben");
+    assert_eq!(store.delete_group(GROUP).unwrap(), 4);
+    let requests: i64 = store
+        .db
+        .lock()
+        .query_row("SELECT COUNT(*) FROM request", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(requests, 0);
+}
