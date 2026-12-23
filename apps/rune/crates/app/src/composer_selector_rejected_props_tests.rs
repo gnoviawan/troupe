@@ -16,6 +16,7 @@
 //! - at most one save call (its read or its write) is on the wire, and a failed read sends no
 //!   write;
 //! - every refusal is hidden at once, and nothing else is;
+//! - a refusal starts a save unless one is on the wire;
 //! - with no save call on the wire, an unsaved refusal means the last one failed.
 //!
 //! At the end, a new link and a store that works save every refusal.
@@ -270,14 +271,22 @@ impl World {
                     .rejected
                     .sets
                     .insert(call, set);
+                let idle = !self.saving(*config);
                 let code = if *refused { "INVALID_PARAMS" } else { "closed" };
                 self.state.selector_set_settled(call, &Err(error(code)));
                 let new = self.collect(false);
                 if *refused {
                     self.refused[*config].insert(pair);
-                } else {
-                    prop_assert!(new.is_empty(), "an unknown outcome started a save");
                 }
+                // A refusal starts a save unless one is on the wire; an unknown outcome never does.
+                let want: &[Kind] = if *refused && idle { &[Kind::Read] } else { &[] };
+                prop_assert_eq!(
+                    &new[..],
+                    want,
+                    "after a set, refused: {}, idle: {}",
+                    refused,
+                    idle
+                );
             }
             Step::Load(config) => {
                 self.state
@@ -292,6 +301,13 @@ impl World {
             }
         }
         self.check()
+    }
+
+    /// Whether a save call of agent `config` is on the wire.
+    fn saving(&self, config: usize) -> bool {
+        self.wire
+            .iter()
+            .any(|c| c.config == config && c.kind != Kind::Load)
     }
 
     fn check(&self) -> Result<(), TestCaseError> {
@@ -360,7 +376,8 @@ proptest! {
         }
         // A new link and a store that works: everything lands within a few calls.
         world.step(&Step::Reconnect)?;
-        let mut left = 40;
+        // Each agent needs at most the save on the wire and one more, two calls each.
+        let mut left = world.wire.len() + 4 * CONFIGS.len();
         while !world.wire.is_empty() {
             prop_assert!(left > 0, "the saves never settle");
             left -= 1;
