@@ -293,8 +293,9 @@ export function persistSession(
     continuedFrom: existingEntry?.continuedFrom,
     startedBy: existingEntry?.startedBy,
     // A local projection must keep `kind: quick`. Dropping it hides the chat
-    // from the Quick chats list until the next host refetch.
-    kind: session.kind ?? existingEntry?.kind
+    // from the Quick chats list until the next host refetch. The listed kind
+    // wins: an open crew chat is `quick` as a session and `crew` in the list.
+    kind: existingEntry?.kind ?? session.kind
   }
   const nextIndex = [entry, ...state.sessionIndex.filter((e) => e.id !== sessionId)]
   setIndex(nextIndex)

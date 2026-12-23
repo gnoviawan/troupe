@@ -286,8 +286,8 @@ impl State {
         if let Some(id) = self.session.chat_route.pending.clone()
             && self.session.chats.is_loaded
         {
-            // A quick chat shows in the quick chat view and needs no project.
-            let quick = self.session.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
+            // A quick or crew chat shows in the quick chat view and needs no project.
+            let quick = self.session.chats.get(&id).is_some_and(|c| c.is_quick() || c.is_crew());
             if quick || self.session.workspace.ready {
                 self.session.chat_route.pending = None;
                 if self.routed_chat().as_deref() != Some(id.as_str()) {

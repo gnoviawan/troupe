@@ -447,7 +447,7 @@ impl SessionPersistence {
 
     /// Register a chat with no project in a folder the host chose and owns
     /// (a crew member's home), checked by the host as `expected` (a real
-    /// path). It is listed as a quick chat with no quick-chat folder, so
+    /// path). It is stored as a quick chat with no quick-chat folder, so
     /// deleting it never deletes its folder. Refused when the chat's folder
     /// no longer resolves to `expected`, e.g. it was swapped for a link.
     pub async fn register_home_session(

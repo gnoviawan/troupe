@@ -1317,6 +1317,11 @@
       "required": ["method", "path"],
       "type": "object"
     },
+    "ListedChatKind": {
+      "description": "What a listed chat with no project is: a quick chat, or a crew member's\nhome chat, which belongs to Crew and to no list of quick chats.",
+      "enum": ["quick", "crew"],
+      "type": "string"
+    },
     "McpCapabilities": {
       "additionalProperties": true,
       "description": "MCP transports the agent accepts.",
@@ -1383,8 +1388,7 @@
           "type": "boolean"
         },
         "kind": {
-          "const": "quick",
-          "type": "string"
+          "$ref": "#/$defs/ListedChatKind"
         },
         "lastActivityAt": {
           "format": "uint64",

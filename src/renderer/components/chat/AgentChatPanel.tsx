@@ -716,7 +716,7 @@ export function AgentChatPanel({
   // back to the deliberately unguarded `/fs/read` open path.
   const projects = useProjectStore((state) => state.projects)
   const indexQuick = useAcpStore((state) =>
-    state.sessionIndex.some((entry) => entry.id === sessionId && entry.kind === 'quick')
+    state.sessionIndex.some((entry) => entry.id === sessionId && entry.kind !== undefined)
   )
   const quickChat = session?.kind === 'quick' || indexQuick
   const olderReadOnly = useQuickChatStore(

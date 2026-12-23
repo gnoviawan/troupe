@@ -81,6 +81,13 @@ impl Chat {
         self.kind.as_deref() == Some("quick")
     }
 
+    /// A crew member's home chat (`kind: "crew"`). It opens like a quick chat and belongs to
+    /// Crew, so no chat list, search or palette shows it.
+    #[must_use]
+    pub fn is_crew(&self) -> bool {
+        self.kind.as_deref() == Some("crew")
+    }
+
     /// The user chose this title (`titleSource: local_alias`), so it is never a placeholder.
     #[must_use]
     pub fn is_local_alias(&self) -> bool {
@@ -149,8 +156,12 @@ impl PartialEq for Chats {
 
 impl Chats {
     /// Replaces the list with a reply, ordered newest first (ties by id, so a
-    /// reload paints the same order).
+    /// reload paints the same order). The host lists a crew chat with no project, so that an
+    /// older client files it nowhere; here it gets back the sentinel its session has.
     pub fn replace(&mut self, mut list: Vec<Chat>) {
+        for chat in list.iter_mut().filter(|c| c.is_crew() && c.project().is_none()) {
+            chat.project_id = Some(UNASSIGNED_PROJECT.to_owned());
+        }
         list.sort_by(|a, b| {
             b.last_activity_at
                 .total_cmp(&a.last_activity_at)

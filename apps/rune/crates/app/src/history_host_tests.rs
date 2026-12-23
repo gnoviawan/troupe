@@ -110,8 +110,8 @@ fn a_forbidden_reply_that_is_not_a_missing_route_stays_an_error() {
     assert!(s.session.chat.acp.older_failed("sess-deny"));
 }
 
-#[test]
-fn paginated_history_page_never_overwrites_cached_full_transcript() {
+/// `host-alpha` shown as a saved remote computer, whose chats are cached for offline reading.
+fn showing_saved_alpha() -> State {
     let mut s = showing_alpha();
     s.host_switcher.is_local_supervised = false;
     let host = s
@@ -132,6 +132,23 @@ fn paginated_history_page_never_overwrites_cached_full_transcript() {
         )
         .unwrap();
     s.session.remote_host = Some(host);
+    s
+}
+
+#[test]
+fn a_listed_crew_chat_is_not_saved_for_offline_reading() {
+    let mut s = showing_saved_alpha();
+    s.chats_listed(Ok(Some(json!([
+        { "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Notes", "lastActivityAt": 2 },
+        { "sessionId": "ada", "kind": "crew", "title": "Ada", "lastActivityAt": 3 }
+    ]))));
+    let saved: Vec<String> = s.offline_chats.list_host("host-alpha").into_iter().map(|c| c.chat_id).collect();
+    assert_eq!(saved, ["q1"]);
+}
+
+#[test]
+fn paginated_history_page_never_overwrites_cached_full_transcript() {
+    let mut s = showing_saved_alpha();
 
     let full_payload = json!({
         "metadata": {

@@ -30,6 +30,7 @@ describe('no-project-chat', () => {
       sessionIndex: [
         mockSessionIndexEntry({ id: 'q', projectId: '__unassigned__', kind: 'quick' }),
         mockSessionIndexEntry({ id: 'old', projectId: '__unassigned__' }),
+        mockSessionIndexEntry({ id: 'ada', projectId: '', kind: 'crew' }),
         mockSessionIndexEntry({ id: 'p', projectId: 'p1' })
       ]
     })
@@ -39,6 +40,7 @@ describe('no-project-chat', () => {
     const state = useAcpStore.getState()
     expect(noProjectChatKind(state, 'q')).toBe('quick')
     expect(noProjectChatKind(state, 'old')).toBe('older')
+    expect(noProjectChatKind(state, 'ada')).toBe('quick')
     expect(noProjectChatKind(state, 'p')).toBeNull()
     expect(noProjectChatKind(state, 'unknown')).toBeNull()
   })

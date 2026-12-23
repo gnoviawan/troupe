@@ -204,6 +204,19 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     assert_eq!(desktop["modelId"], ws["modelId"]);
     assert_eq!(desktop["modelName"], ws["modelName"]);
 
+    use crate::acp::session_persistence::SessionKind;
+    for (kind, name) in [
+        (SessionKind::Project, serde_json::json!(null)),
+        (SessionKind::Quick, serde_json::json!("quick")),
+        (SessionKind::Crew, serde_json::json!("crew")),
+    ] {
+        entry.kind = kind;
+        let ws = serde_json::to_value(&entry).unwrap();
+        let desktop = serde_json::to_value(host_entry_to_desktop(entry.clone())).unwrap();
+        assert_eq!(ws["kind"], name);
+        assert_eq!(desktop["kind"], name);
+    }
+
     entry.model_id = None;
     entry.model_name = None;
     let ws = serde_json::to_value(&entry).unwrap();

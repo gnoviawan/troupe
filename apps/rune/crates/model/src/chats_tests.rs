@@ -46,6 +46,25 @@ fn a_host_quick_chat_is_quick_by_kind_not_by_a_missing_project() {
 }
 
 #[test]
+fn a_crew_members_chat_is_known_but_in_no_list() {
+    let mut chats = Chats::default();
+    let mut list = reply();
+    list.extend(
+        serde_json::from_value::<Vec<Chat>>(serde_json::json!([
+            { "sessionId": "ada", "kind": "crew", "title": "Ada", "cwd": "/state/crew/members/ada", "lastActivityAt": 40.0 }
+        ]))
+        .unwrap(),
+    );
+    chats.replace(list);
+    assert!(chats.quick().all(|c| c.session_id != "ada"));
+    let ada = chats.get("ada").expect("Crew still finds the chat's row");
+    assert!(ada.is_crew() && !ada.is_quick());
+    assert_eq!(ada.cwd.as_deref(), Some("/state/crew/members/ada"));
+    assert_eq!(ada.project(), None);
+    assert_eq!(ada.project_id.as_deref(), Some("__unassigned__"), "the project its session has, which the composer's account and draft go by");
+}
+
+#[test]
 fn the_unassigned_sentinel_names_no_project() {
     let mut chats = Chats::default();
     chats.replace(reply());
