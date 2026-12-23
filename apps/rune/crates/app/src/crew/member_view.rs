@@ -148,7 +148,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
                 .min_w(44.0)
                 .min_h(44.0)
                 .key("crew-member-back")
-                .on_press(State::leave_crew_page),
+                .on_press(|s: &mut State| s.leave_crew_page()),
         );
     }
     head = head.child(avatar(

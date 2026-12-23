@@ -262,6 +262,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         hired: session
             .and_then(|id| s.crew_home_member(id))
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
+        speaker: crate::crew::member_speaker(s, session),
         scope,
         href_as_written: false,
         body_font: None,

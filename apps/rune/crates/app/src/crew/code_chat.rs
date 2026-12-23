@@ -1,6 +1,8 @@
 //! A teammate's home chat as a Code tab (mockup 55): the card on top that says who this is, and
 //! the small tags that card and the hire page share.
 
+use std::rc::Rc;
+
 use model::crew::{CrewMemberView, CrewPage, MemberChat, WorkspaceMode};
 use model::crew_asks::{Asks, member_asks};
 use rune::{El, col, icon, row, text};
@@ -8,6 +10,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::crew_face::Motion;
+use ui::markdown::Speaker;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -100,6 +103,25 @@ pub(super) fn member_runs(s: &State, t: &'static Tokens, m: &CrewMemberView, pho
 /// The face of the member whose home chat `session` is, for its tab.
 pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
     s.crew_home_member(session).map(|m| super::member_view::avatar(s, m, side, Motion::Still))
+}
+
+/// Over each answer in a member's home chat in Code: face, name and time (mockup 55).
+pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker<State>> {
+    let id = s.crew_home_member(session?)?.id.clone();
+    Some(Rc::new(move |s: &State, t: &'static Tokens, at: Option<f64>, phone: bool| {
+        let c = &t.colors;
+        let size = if phone { 15.0 } else { 12.0 };
+        let m = s.crew.members.iter().find(|m| m.id == id);
+        let name = m.map_or(id.as_str(), |m| m.name.as_str());
+        row()
+            .gap(8.0)
+            .items_center()
+            .children(m.map(|m| super::member_view::avatar(s, m, 20.0, Motion::Still)))
+            .child(text(name.to_owned()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .children(at.map(|at| {
+                text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
+            }))
+    }))
 }
 
 /// Over a member's home chat in Code. None for any other chat, and in the Crew workspace, which

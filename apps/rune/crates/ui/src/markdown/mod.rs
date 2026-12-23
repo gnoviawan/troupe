@@ -170,6 +170,8 @@ pub struct Hooks<S> {
     /// The words of a crew member's "Hired" row, from its host time. A member's chat sets it;
     /// without it the marker reads as the user's message.
     pub hired: Option<Rc<dyn Fn(f64) -> String>>,
+    /// Who answers in the chat, over the first row of each answer. A member's chat sets it.
+    pub speaker: Option<Speaker<S>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// A configured MCP server's icon, by the name a tool call parsed.
@@ -188,6 +190,10 @@ pub struct Hooks<S> {
     /// Members named in a reply. A group's conversation sets it.
     pub mentions: Option<Mentions>,
 }
+
+/// Draws who answers: from the host time the answer began, when it is known, and whether this is
+/// the phone shell.
+pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<f64>, bool) -> El>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {
@@ -238,6 +244,7 @@ impl<S> Clone for Hooks<S> {
             chat_media: self.chat_media.clone(),
             chips: self.chips.clone(),
             hired: self.hired.clone(),
+            speaker: self.speaker.clone(),
             diagrams: self.diagrams.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
@@ -266,6 +273,7 @@ impl<S> Default for Hooks<S> {
             chat_media: None,
             chips: None,
             hired: None,
+            speaker: None,
             diagrams: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),

@@ -429,6 +429,33 @@ fn the_card_says_how_the_member_really_acts() {
 }
 
 #[test]
+fn each_answer_in_a_members_chat_in_code_says_who_and_when() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::code_first_chat_scene(&mut s);
+        let acp = &mut s.session.chat.acp;
+        acp.pending_questions.clear();
+        acp.sessions.get_mut("crew-sari").expect("her chat").active_turn = false;
+        let messages = acp.messages.get_mut("crew-sari").expect("her messages");
+        let hello = messages.last().expect("hello").timestamp;
+        for (id, role, words) in [("more", "agent", "Send me one you like."), ("ask", "user", "The last one."), ("ok", "agent", "On it.")] {
+            let message = json!({"id": id, "role": role, "streaming": false, "timestamp": hello, "blocks": [{"type": "text", "text": words}]});
+            messages.push(serde_json::from_value(message).expect("a message"));
+        }
+        let rt = runtime_with(s, size);
+        let time = |words: &str| words.len() == 5 && words.as_bytes()[2] == b':';
+        let said: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.contains("speaker-"))
+            .filter_map(|e| e.text)
+            .map(|words| if time(&words) { "time".to_owned() } else { words })
+            .collect();
+        assert_eq!(said, ["Sari", "time", "Sari", "time"], "once per answer at {size:?}");
+    }
+}
+
+#[test]
 fn a_members_chat_in_code_names_them_and_lines_up_with_their_card() {
     let mut s = State::default();
     crew::code_first_chat_scene(&mut s);

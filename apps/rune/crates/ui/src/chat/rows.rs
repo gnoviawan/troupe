@@ -58,7 +58,12 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
-    let mut out = col().w_full().child(body.unwrap_or_else(el));
+    let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n));
+    let speaker = speaker.map(|speaker| speaker(s, ctx.t, began_at(ctx, s, &r.kind), ctx.phone));
+    let mut out = col()
+        .w_full()
+        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
+        .child(body.unwrap_or_else(el));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -71,6 +76,28 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     }
     let ink = super::user_chips::note_hue(ctx.t, color);
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
+}
+
+/// Whether row `n` begins what the agent says after the user.
+fn answers_first(rows: &[Row], n: usize) -> bool {
+    let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
+    rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
+        && rows[..n].iter().rev().find(talk).is_none_or(|r| matches!(r.kind, RowKind::User(_)))
+}
+
+/// The host time of a row's first message or tool call.
+fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
+    let message = |index: usize| ctx.messages(s).get(index).map(|m| m.timestamp);
+    match kind {
+        RowKind::Reply { index, .. } => message(*index),
+        RowKind::Activity(activity) => match activity.items.first()? {
+            Item::Message(index) => message(*index),
+            Item::Thoughts(run) => message(*run.first()?),
+            Item::Tool(index) => ctx.tools(s).get(*index)?.get("timestamp")?.as_f64(),
+            Item::Switch(_) => None,
+        },
+        _ => None,
+    }
 }
 
 /// The message a crew hire puts on record in place of the prompt it sends.

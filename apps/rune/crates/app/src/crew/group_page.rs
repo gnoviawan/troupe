@@ -153,7 +153,7 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
                     .min_w(44.0)
                     .min_h(44.0)
                     .key("crew-group-back")
-                    .on_press(State::leave_crew_page),
+                    .on_press(|s: &mut State| s.leave_crew_page()),
             )
             .child(faces)
             .child(name.grow(1.0))

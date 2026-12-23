@@ -22,7 +22,7 @@ pub(crate) mod about_state;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod code_chat;
-pub(crate) use code_chat::{member_card, member_face};
+pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
