@@ -6,8 +6,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::tests::{
-    edge, fixture, http_get, manual, node, output, run_to_end, serve, settled, transform, url,
-    Fixture,
+    approved, edge, fixture, http_get, manual, node, output, run_to_end, serve, settled, transform,
+    url, Fixture,
 };
 use super::OVERLAP_REASON;
 use crate::automation::model::{Automation, RunId, RunStatus, RunTrigger, StepStatus};
@@ -534,6 +534,30 @@ async fn boot_before_the_wait_is_due_keeps_the_run_parked() {
         rows(&f.te.store, &run.id)[1],
         row("pause", None, StepStatus::Waiting)
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automation_of_a_newer_build_does_not_stop_the_others() {
+    let f = fixture().await;
+    let every_10s = || {
+        let graph = json!({
+            "nodes": [node("only", transform(json!([])))],
+            "edges": [edge("trigger", "out", "only")]
+        });
+        let when = json!({ "kind": "every", "every_ms": 10_000, "anchor_ms": 0 });
+        approved(&f.te, graph, json!({ "kind": "schedule", "schedule": when }))
+    };
+    let (newer, a) = (every_10s(), every_10s());
+    f.te.store.raw_sql(&format!(
+        r#"UPDATE automation SET trigger_json = '{{"kind":"phase_of_moon"}}' WHERE id = '{}';"#,
+        newer.id
+    ));
+
+    f.te.clock.set(10_000);
+    f.te.engine.tick();
+
+    assert_eq!(f.te.store.list_runs(&a.id, 50).unwrap().len(), 1);
+    assert_eq!(f.te.store.list_runs(&newer.id, 50).unwrap(), vec![]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
