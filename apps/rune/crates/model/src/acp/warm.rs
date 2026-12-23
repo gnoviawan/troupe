@@ -287,7 +287,9 @@ impl State {
                 PREPARE_SOURCE,
                 format!("Warm session {session_id} on agent {agent_id} started with an outdated launch; preparing it again"),
             ));
-            self.reap_orphan_prepared_session(&session_id, Some(agent_id), fx);
+            // A model list's start stops no process: a chat's own start may hold it too.
+            let then_stop = (!task.list_only).then_some(agent_id);
+            self.reap_orphan_prepared_session(&session_id, then_stop, fx);
             return self.finish_prepare(id, true, fx);
         }
         if task.list_only {

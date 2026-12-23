@@ -300,14 +300,6 @@ impl State {
         }
     }
 
-    /// Whether the agent serves, or is about to serve, more than the one warm start that asks.
-    pub(crate) fn agent_serves_others(&self, agent_id: &str) -> bool {
-        let book = &self.book.ensure;
-        book.pending_chat_agents.contains(agent_id)
-            || book.pending_warm_agents.get(agent_id).is_some_and(|count| *count > 1)
-            || self.sessions.values().any(|session| session.agent_id == agent_id)
-    }
-
     /// `agentHolder`: what the agent serves now. An ephemeral session (a
     /// warm or one-shot one) is not a chat.
     fn agent_holder(&mut self, agent_id: &str) -> Option<Holder> {

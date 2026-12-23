@@ -1140,7 +1140,7 @@ fn an_agent_opened_while_a_search_lists_its_models_keeps_its_own_session() {
 }
 
 #[test]
-fn a_failed_model_list_stops_only_a_process_nobody_else_uses() {
+fn a_model_list_that_fails_stops_no_process_and_leaves_no_error() {
     for shared in [false, true] {
         let (mut s, host) = searching("o");
         with_mcp_server(&mut s);
@@ -1162,7 +1162,7 @@ fn a_failed_model_list_stops_only_a_process_nobody_else_uses() {
         let error = WsError { code: "internal".into(), message: "connection closed".into(), details: None };
         s.apply(Output::Reply { call: for_list[0].0, result: Err(error) });
         s.flush_chat();
-        assert_eq!(store_calls_of(&s, WsRequestType::KillAgent).len(), usize::from(!shared), "shared: {shared}");
+        assert!(store_calls_of(&s, WsRequestType::KillAgent).is_empty(), "shared: {shared}");
         assert_eq!(s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, shared);
         assert!(s.session.chat.acp.prepare_chat_errors.is_empty(), "a search's failure is no chat's");
     }

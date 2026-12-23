@@ -501,7 +501,8 @@ impl State {
         };
         let agent_id = call.agent_id.clone();
         // A start for a model list may share its process with a chat, whose turn a kill would end.
-        let keeps_process = self.lists_models_only(&call.by) && self.agent_serves_others(&agent_id);
+        // The host's idle reaper stops the process when nobody uses it.
+        let keeps_process = self.lists_models_only(&call.by);
         match setup_category(&error, None) {
             SetupCategory::Transport if !keeps_process => {
                 // `evictAgentForTransport`: forget the sign-in, then kill.
