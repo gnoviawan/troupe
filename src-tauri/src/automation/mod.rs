@@ -5,6 +5,8 @@
 //! ([`scope`], [`routines`]).
 
 pub mod agents;
+pub mod app_checks;
+pub mod app_sample;
 pub mod engine;
 pub mod events;
 pub mod graph;
@@ -24,6 +26,10 @@ pub mod template;
 
 #[cfg(test)]
 mod agents_tests;
+#[cfg(test)]
+mod app_checks_tests;
+#[cfg(test)]
+mod app_sample_tests;
 #[cfg(test)]
 mod events_tests;
 #[cfg(test)]

@@ -494,6 +494,12 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_routine_ask" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
+        "crew_app_checks" => {
+            super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
+        }
+        "crew_app_sample" => {
+            super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => {
             let refusal = approve_capability_refusal(&id, env);
