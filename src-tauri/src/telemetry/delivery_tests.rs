@@ -13,8 +13,10 @@ use axum::Router;
 use chrono::Utc;
 use serde_json::{json, Value};
 
+use super::agent_usage::{self, FinishedTurn};
 use super::catalog::{AgentKind, TelemetryEvent};
 use super::heartbeat::{self, Tick};
+use super::model_kind::ModelKind;
 use super::sender::Transport;
 use super::state::{self, Choice};
 use super::tests::{open_without_off_switch, queued_names, sender_woken};
@@ -98,6 +100,18 @@ fn reset_id() -> ConsentChange {
     }
 }
 
+fn queue_yesterdays_turn(telemetry: &Telemetry) {
+    let now = Utc::now();
+    let turn = FinishedTurn {
+        agent: AgentKind::ClaudeAcp,
+        model: ModelKind::ClaudeOpus5_6,
+        tokens: Vec::new(),
+    };
+    assert!(telemetry.count_agent_turn(turn, now - chrono::Duration::days(1)));
+    telemetry.save_agent_usage();
+    telemetry.queue_agent_usage(now);
+}
+
 fn state_on_disk(dir: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(state::state_path(dir)).unwrap()).unwrap()
 }
@@ -117,7 +131,9 @@ async fn a_batch_already_taken_does_not_leave_after_usage_was_turned_off_or_the_
             agent: AgentKind::Custom,
         });
         telemetry.record(TelemetryEvent::FirstChat);
+        queue_yesterdays_turn(&telemetry);
         let taken = std::mem::take(&mut telemetry.pending.lock().queue);
+        assert_eq!(taken.len(), 3);
 
         telemetry.update(&change).unwrap();
         telemetry.pending.lock().queue = taken;
@@ -126,6 +142,24 @@ async fn a_batch_already_taken_does_not_leave_after_usage_was_turned_off_or_the_
         assert_eq!(ingest.names(), Vec::<Vec<String>>::new());
         assert_eq!(state_on_disk(dir.path())["reached"]["first_chat"], false);
     }
+}
+
+#[tokio::test]
+async fn turns_and_tokens_stay_on_disk_until_they_are_delivered_or_spooled() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = with_usage_on(dir.path());
+    let (ingest, transport) = Ingest::start(&telemetry, 500).await;
+    let stored = dir.path().join(agent_usage::FILE);
+    block_the_spool(dir.path());
+    queue_yesterdays_turn(&telemetry);
+    assert_eq!(telemetry.flush(&transport).await, Flushed::Kept);
+    assert!(stored.exists());
+
+    ingest.status.store(200, Ordering::SeqCst);
+    telemetry.queue_agent_usage(Utc::now());
+    assert_eq!(telemetry.flush(&transport).await, Flushed::Delivered);
+    assert_eq!(ingest.names(), vec![vec!["agent_usage_daily"]; 2]);
+    assert!(!stored.exists());
 }
 
 #[tokio::test]
