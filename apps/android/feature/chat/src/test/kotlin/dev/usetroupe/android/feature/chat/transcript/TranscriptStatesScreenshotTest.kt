@@ -161,8 +161,9 @@ class TranscriptStatesScreenshotTest {
  * with the agent's logo, then More. The shell owns the real one.
  */
 @Composable
-private fun StandInChatHeader(title: String, agent: TranscriptAgent?, status: String?) {
+internal fun StandInChatHeader(title: String, agent: TranscriptAgent?, status: String?, warning: Boolean = false) {
     val colors = TroupeTheme.colors
+    val tone = if (warning) colors.warning else colors.destructive
     Row(
         Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -176,8 +177,8 @@ private fun StandInChatHeader(title: String, agent: TranscriptAgent?, status: St
                 Text(agent?.name ?: "Agent", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
                 Text("·", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
                 if (status != null) {
-                    Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-                    Text(status, style = TroupeTheme.typography.caption, color = colors.destructive)
+                    Box(Modifier.size(6.dp).background(tone, TroupeRadii.Full))
+                    Text(status, style = TroupeTheme.typography.caption, color = tone)
                 } else {
                     Text("troupe-web", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
                 }

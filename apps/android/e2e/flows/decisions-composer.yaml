@@ -43,7 +43,7 @@ appId: ${APP_ID}
     timeout: 30000
 - takeScreenshot: question
 - tapOn: "Unit tests"
-- tapOn: "Send answer"
+- tapOn: "Answer"
 - extendedWaitUntil:
     visible: "(?s).*ANSWERED question unit.*"
     timeout: 30000

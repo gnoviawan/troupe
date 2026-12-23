@@ -86,7 +86,8 @@ class DecisionsComposerViewModelTest {
         val layout = decisionLayout(request.options)
         assertEquals("allow-once", layout.primary?.optionId)
         assertEquals("reject-once", layout.reject.optionId)
-        assertEquals(listOf("allow-always"), layout.quiet.map { it.optionId })
+        assertEquals("allow-always", layout.always?.optionId)
+        assertTrue(layout.quiet.isEmpty())
         assertEquals(ChatHeaderStatus.NeedsYou, vm.status.value)
 
         vm.onComposer(ComposerEvent.RespondPermission("req-1", layout.primary!!.optionId))

@@ -5,9 +5,9 @@ appId: ${APP_ID}
 - longPressOn: "(?s).*${MATCH}, .*"
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "(?s).*This action cannot be undone.*"
+    visible: "Delete this chat?"
     timeout: 5000
-- tapOn: "Delete"
+- tapOn: "Delete chat"
 - extendedWaitUntil:
     notVisible: "(?s).*${MATCH}, .*"
     timeout: 15000

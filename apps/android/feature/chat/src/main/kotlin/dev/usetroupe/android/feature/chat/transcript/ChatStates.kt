@@ -23,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -62,6 +64,7 @@ import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.troupeShadow
 
 /** The hero question (`chat-start.tsx:100`, `ChatEmptyState.tsx:34`). */
 internal fun heroQuestion(hero: EmptyHero): String = when {
@@ -94,7 +97,7 @@ internal fun ChatEmptyState(hero: EmptyHero, modifier: Modifier = Modifier) {
 
 /**
  * The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`).
- * Restoring fades in after 150ms over 200ms so a fast load never flashes it. Failed and Gone are
+ * Restoring is the history skeleton (v2 `I5`). Failed and Gone are
  * the mockup's `c-chat-error`; the header keeps the chat's title, and the shell reads [ChatPhase]
  * for its "Couldn't open" status word.
  */
@@ -109,43 +112,7 @@ internal fun ChatPhaseScreen(
     val colors = TroupeTheme.colors
     when (phase) {
         ChatPhase.Ready -> Unit
-        ChatPhase.Restoring -> {
-            val reduced = TroupeTheme.reducedMotion
-            val alpha = remember { Animatable(if (reduced) 1f else 0f) }
-            LaunchedEffect(Unit) {
-                if (!reduced) {
-                    kotlinx.coroutines.delay(150)
-                    alpha.animateTo(1f, tween(200))
-                }
-            }
-            val pulse = if (reduced) {
-                1f
-            } else {
-                rememberInfiniteTransition(label = "pulse").animateFloat(
-                    initialValue = 1f,
-                    targetValue = 0.5f,
-                    animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse),
-                    label = "pulse-alpha",
-                ).value
-            }
-            Column(
-                modifier
-                    .fillMaxSize()
-                    .background(colors.background)
-                    .graphicsLayer { this.alpha = alpha.value }
-                    .semantics { contentDescription = "Restoring chat" },
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.size(64.dp).graphicsLayer { this.alpha = pulse }, contentAlignment = Alignment.Center) {
-                    TroupeMark(52.dp, colors.foreground)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Restoring chat", style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium), color = colors.foreground.copy(alpha = 0.9f))
-                    Text("Loading your conversation…", style = TroupeTheme.typography.caption, color = colors.mutedForeground)
-                }
-            }
-        }
+        ChatPhase.Restoring -> HistorySkeleton(modifier)
         is ChatPhase.RestoreFailed, ChatPhase.SessionGone -> {
             val copy = chatErrorCopy(phase, hostName, hasDraft = newChatDraft != null) ?: return
             ChatErrorScreen(
@@ -160,6 +127,127 @@ internal fun ChatPhaseScreen(
         }
     }
 }
+
+/** One skeleton bar: [widthFraction] of the row, a user bubble when [bubble] (v2 `.skel`). */
+private data class SkeletonBar(val widthFraction: Float, val bubble: Boolean = false, val gapAbove: Dp = 12.dp)
+
+/** v2 `I5`: a prompt, a three-line reply, a second prompt and a two-line reply. */
+private val SkeletonBars = listOf(
+    SkeletonBar(0.60f, bubble = true, gapAbove = 0.dp),
+    SkeletonBar(0.92f),
+    SkeletonBar(0.80f),
+    SkeletonBar(0.40f),
+    SkeletonBar(0.70f, bubble = true, gapAbove = 20.dp),
+    SkeletonBar(0.88f),
+    SkeletonBar(0.64f),
+)
+
+/**
+ * The history skeleton (v2 `I5`): bars in the shapes of messages at `foreground` 7%, bottom
+ * aligned like a transcript, so the header and the composer stay usable while the chat loads.
+ * It fades in after 150ms over 200ms so a fast load never flashes it, and breathes unless motion
+ * is reduced.
+ */
+@Composable
+internal fun HistorySkeleton(modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val reduced = TroupeTheme.reducedMotion
+    val alpha = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduced) {
+            kotlinx.coroutines.delay(150)
+            alpha.animateTo(1f, tween(200))
+        }
+    }
+    // Both animations are read only in the layer block, so a frame redraws the layer and never
+    // recomposes the bars while a chat opens.
+    val pulse: State<Float>? = if (reduced) {
+        null
+    } else {
+        rememberInfiniteTransition(label = "skeleton").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.6f,
+            animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "skeleton-alpha",
+        )
+    }
+    val fill = colors.foreground.copy(alpha = 0.07f)
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .testTag("history-skeleton")
+            .graphicsLayer { this.alpha = alpha.value * (pulse?.value ?: 1f) }
+            .semantics { contentDescription = "Loading history" }
+            .padding(start = 20.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        SkeletonBars.forEach { bar ->
+            Box(
+                Modifier
+                    .padding(top = bar.gapAbove)
+                    .fillMaxWidth(bar.widthFraction)
+                    .align(if (bar.bubble) Alignment.End else Alignment.Start)
+                    .height(if (bar.bubble) 40.dp else 14.dp)
+                    .background(fill, RoundedCornerShape(if (bar.bubble) 18.dp else 8.dp)),
+            )
+        }
+    }
+}
+
+/** v2 `I6`: what the offline chat says; [hostName] blank reads "Your computer". */
+internal fun offlineTitle(hostName: String): String = "${hostName.ifBlank { "Your computer" }} is offline"
+
+const val OFFLINE_BODY = "The chat and its history live on that computer. Turn it on or check Troupe Connect."
+
+/** The composer's placeholder under [ChatOfflineState]. */
+const val OFFLINE_PLACEHOLDER = "Can't send while offline"
+
+/**
+ * The chat's computer is offline (v2 `I6`): centred, a 44dp `card` tile with the monitor glyph,
+ * "<computer> is offline", where the chat lives, and Try again. The header and the composer stay
+ * in place around it.
+ */
+@Composable
+fun ChatOfflineState(hostName: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    Column(
+        modifier.fillMaxSize().testTag("chat-offline").padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .troupeShadow(TroupeTheme.shadows.control, OfflineTileShape, fill = colors.card),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(TroupeIcons.Monitor, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(20.dp))
+        }
+        Text(
+            offlineTitle(hostName),
+            style = TroupeTheme.typography.body.copy(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.foreground,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            OFFLINE_BODY,
+            style = TroupeTheme.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            color = colors.mutedForeground,
+            textAlign = TextAlign.Center,
+        )
+        TroupeButton(
+            text = "Try again",
+            onClick = onRetry,
+            variant = TroupeButtonVariant.Secondary,
+            size = TroupeButtonSize.Touch,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+private val OfflineTileShape = RoundedCornerShape(12.dp)
 
 /** What the error screen says for one phase. [details] is the raw error behind "Show details". */
 internal data class ChatErrorCopy(

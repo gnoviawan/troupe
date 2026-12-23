@@ -440,7 +440,7 @@ class ViewModelsTest {
         vm.setChatOnScreen("c2")
         send(vm, ShellEvent.OpenChatActions("c2"))
         send(vm, ShellEvent.RequestDeleteChat("c2"))
-        assertEquals("Delete \u201CAdd dark mode to settings\u201D? This action cannot be undone.", vm.state.value.confirm?.message)
+        assertEquals("Delete this chat?", vm.state.value.confirm?.title)
         send(vm, ShellEvent.ConfirmDeleteChat)
         runCurrent()
         assertEquals(listOf("c2"), ws.deletes)
@@ -492,9 +492,8 @@ class ViewModelsTest {
         vm.setChatOnScreen("c1")
         runCurrent()
         send(vm, ShellEvent.OpenChatMenu)
-        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
-        assertTrue(sheet.isOpen)
-        assertTrue("the chat's own menu offers Reload", sheet.onScreen)
+        val sheet = vm.state.value.sheet as ShellSheet.ChatMenu
+        assertTrue("the chat's own menu offers Close", sheet.isOpen)
         send(vm, ShellEvent.CloseChat)
         runCurrent()
         assertEquals(listOf("c1"), ws.closes)

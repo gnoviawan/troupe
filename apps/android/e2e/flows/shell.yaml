@@ -104,9 +104,9 @@ appId: ${APP_ID}
     timeout: 10000
 
 # Needs you: the fixture's chat waits on a permission. Its row heads Home and the Chats tab
-# counts it, and the row opens the chat. Ending its turn releases the request, and the chat
-# leaves the section. (The chat does not yet draw a permission card that was pending before it
-# opened, though the host restores it on subscribe: a follow-up for the chat screen.)
+# counts it, and the row opens the chat on its permission card (the host restores the request
+# on subscribe; the log does not carry it). Ending the turn releases the request: the card and
+# Cancel turn go, and the chat leaves the section.
 - extendedWaitUntil:
     visible: "Needs you"
     timeout: 30000
@@ -120,14 +120,17 @@ appId: ${APP_ID}
     visible: "More options"
     timeout: 30000
 - assertNotVisible: "(?s).*switch computer.*"
-- takeScreenshot: needs-you-open
 - extendedWaitUntil:
-    visible: "Cancel turn"
+    visible: "Allow once"
     timeout: 30000
+- assertVisible: "Run this command?"
+- assertVisible: "Cancel turn"
+- takeScreenshot: needs-you-open
 - tapOn: "Cancel turn"
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 30000
+- assertNotVisible: "Allow once"
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "(?s).*U02 needs you, .*"

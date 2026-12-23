@@ -249,6 +249,19 @@ class TerminalViewModel(
         }
     }
 
+    /** A new terminal in [cwd] (the chat menu's Open terminal here), else the project folder; it opens once spawned. */
+    fun openHere(cwd: String?) {
+        // The hub is shared while the Terminal tab is on screen; from a chat, look it up directly.
+        val h = hub.value ?: sessions.activeHostId.value?.takeIf { sessions.links.value.containsKey(it) }?.let(terminals::hub) ?: return
+        val project = shell.value.project?.id ?: return
+        viewModelScope.launch {
+            when (val result = h.spawn(project, lastSize.first, lastSize.second, cwd ?: projectPath())) {
+                is OpenResult.Opened -> _nav.tryEmit(TerminalNav.OpenSession(result.terminal.id))
+                is OpenResult.Failed -> listUi.update { it.copy(toast = result.message) }
+            }
+        }
+    }
+
     private fun spawnNew() {
         val pending = listUi.value.newTerminal ?: return
         if (pending.opening) return

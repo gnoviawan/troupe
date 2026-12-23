@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.usetroupe.android.core.design.TroupePhoneModal
 
 /**
  * Everything the shell draws over a tab: the sheet [ShellUiState.sheet] names, the delete confirm,
@@ -33,19 +32,10 @@ fun BoxScope.ShellOverlays(
             chat = state.chats.firstOrNull { it.id == sheet.chatId },
             onEvent = onEvent,
         )
+        is ShellSheet.ChatMenu -> ChatMenu(sheet, onEvent)
     }
 
-    state.confirm?.let { confirm ->
-        TroupePhoneModal(
-            visible = true,
-            onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
-            title = confirm.title,
-            message = confirm.message,
-            confirmLabel = confirm.confirmLabel,
-            onConfirm = { onEvent(ShellEvent.ConfirmDeleteChat) },
-            destructive = true,
-        )
-    }
+    state.confirm?.let { confirm -> DeleteChatSheet(confirm, onEvent) }
 
     ShellToastHost(state.toast, onEvent)
 

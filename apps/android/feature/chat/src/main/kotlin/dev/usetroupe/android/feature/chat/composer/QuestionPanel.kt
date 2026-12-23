@@ -13,29 +13,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -46,16 +39,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
-import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.troupeShadow
 
 /** A label ending in `(Recommended)` loses the suffix and gains the quiet word (`question-panel.tsx:43-49`). */
 fun splitRecommended(label: String): Pair<String, Boolean> {
@@ -63,21 +53,29 @@ fun splitRecommended(label: String): Pair<String, Boolean> {
     return label.substring(0, match.range.first) to true
 }
 
-/** The answer button: Next until the last step, then Send answer (Send answers for several). */
-fun questionPrimaryLabel(question: AgentQuestion): String {
-    if (question.index < question.steps.lastIndex) return "Next"
-    return if (question.steps.count { it.answered } > 1) "Send answers" else "Send answer"
+/** The one primary (v2 `D2`): Next until the last step, then Answer. */
+fun questionPrimaryLabel(question: AgentQuestion): String =
+    if (question.index < question.steps.lastIndex) "Next" else "Answer"
+
+/** The stepper's words, "1 of 2"; null for a lone question, which has no stepper. */
+fun questionStepLabel(question: AgentQuestion): String? =
+    if (question.steps.size > 1) "${question.index + 1} of ${question.steps.size}" else null
+
+/**
+ * The composer's Send while a question waits: [text] becomes the current step's own-words answer.
+ * Null when the step takes no free text (the Send then goes out as a message). [submit] is true on
+ * the last step, so the answers go to the host; otherwise the card moves to the next step.
+ */
+fun AgentQuestion.answerInOwnWords(text: String): OwnWordsAnswer? {
+    val step = steps.getOrNull(index) ?: return null
+    if (!step.allowFreeText || text.isBlank() || submitting) return null
+    val typed = reduce(QuestionEvent.OtherTextChanged(text.trim()))
+    val last = index >= steps.lastIndex
+    return OwnWordsAnswer(if (last) typed else typed.reduce(QuestionEvent.Next), submit = last)
 }
 
-/** The header line: "Question 2 of 3" on a stepper, "Question" for one. */
-fun questionHeader(question: AgentQuestion): String =
-    if (question.steps.size > 1) "Question ${question.index + 1} of ${question.steps.size}" else "Question"
-
-/** The hidden card's bar: "1 question waiting", "3 questions waiting". */
-fun questionWaiting(question: AgentQuestion): String {
-    val open = question.steps.count { !it.answered }.coerceAtLeast(1)
-    return if (open == 1) "1 question waiting" else "$open questions waiting"
-}
+/** What [answerInOwnWords] leaves: the question with the typed answer, and whether to submit it. */
+data class OwnWordsAnswer(val question: AgentQuestion, val submit: Boolean)
 
 /** The footer's status line: `{n} selected` on a multi step, `{n} skipped` on the last step. */
 fun questionStatus(question: AgentQuestion): String? {
@@ -89,40 +87,35 @@ fun questionStatus(question: AgentQuestion): String? {
 }
 
 /**
- * The question card above the composer (mockup `c-question`): the step line and a hide chevron,
- * the question, numbered options (the pick gets the neutral keycap and a solid number tile, no
- * tick), "Answer in my own words", then "Skip question" far from "Send answer". Hidden, it is a
- * one-line bar. The composer stays usable below it.
+ * The question card (v2 `D2`): a stepper ("1 of 2") with Skip at its end, the question, pick-one
+ * rows that fill `foreground` 10% when picked (no tick, a one-line hint each, "Recommended" as a
+ * quiet word), "Answer in my own words" that hands over to the composer, then Next or Answer as
+ * the one primary. [onOwnWords] focuses the composer; its Send answers the question.
  */
 @Composable
-internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit) {
+internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit, onOwnWords: () -> Unit = {}) {
+    val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
+    val step = question.steps.getOrNull(question.index) ?: return
     Column(
         Modifier
             .fillMaxWidth()
             .testTag("question-card")
             .decisionChrome()
-            .semantics { liveRegion = LiveRegionMode.Polite },
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 14.dp),
     ) {
-        if (question.minimized) MinimizedQuestion(question, onEvent) else ExpandedQuestion(question, onEvent)
-    }
-}
-
-@Composable
-private fun ExpandedQuestion(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    val step = question.steps.getOrNull(question.index) ?: return
-    Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(questionHeader(question), style = type.caption, color = colors.mutedForeground, modifier = Modifier.weight(1f))
-            SmallIconAction(
-                TroupeIcons.ChevronDown,
-                "Hide question",
-                onClick = { onEvent(QuestionEvent.Minimize(true)) },
-                box = 40.dp,
-                iconSize = 20.dp,
-                tint = colors.secondaryForeground,
-            )
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            questionStepLabel(question)?.let { label -> Stepper(question.steps.size, question.index, label) }
+            Spacer(Modifier.weight(1f))
+            ComposerButton(
+                onClick = { onEvent(question.skipEvent()) },
+                style = ComposerButtonStyle.Quiet,
+                height = 40.dp,
+                horizontalPadding = 10.dp,
+                shape = RoundedCornerShape(10.dp),
+                enabled = !question.submitting,
+            ) { ButtonLabel("Skip") }
         }
         val screen = LocalConfiguration.current.screenHeightDp.dp
         val maxBody = min(min(screen * 0.5f, 440.dp), maxOf(160.dp, screen - 220.dp))
@@ -132,10 +125,10 @@ private fun ExpandedQuestion(question: AgentQuestion, onEvent: (QuestionEvent) -
             }
             Text(
                 step.heading,
-                style = type.field.copy(lineHeight = 22.sp),
+                style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
                 fontWeight = FontWeight.Medium,
                 color = colors.foreground,
-                modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 10.dp).semantics { heading() },
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 8.dp).semantics { heading() },
             )
             step.note?.let {
                 Text(it, style = type.row, color = colors.mutedForeground, modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp))
@@ -146,75 +139,69 @@ private fun ExpandedQuestion(question: AgentQuestion, onEvent: (QuestionEvent) -
             if (step.options.isEmpty() && !step.allowFreeText) {
                 Text("The agent gave no options.", style = type.row, color = colors.mutedForeground, modifier = Modifier.padding(6.dp))
             }
-            step.options.forEachIndexed { i, option ->
-                OptionRow(
-                    number = i + 1,
-                    option = option,
-                    selected = option.value in step.selected,
-                    multi = step.multiSelect,
-                    onClick = { onEvent(QuestionEvent.Pick(option.value)) },
-                )
-            }
-            if (step.allowFreeText) {
-                OwnWordsRow(key = question.requestId + question.index, text = step.otherText, onText = { onEvent(QuestionEvent.OtherTextChanged(it)) })
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                step.options.forEach { option ->
+                    OptionRow(
+                        option = option,
+                        selected = option.value in step.selected,
+                        multi = step.multiSelect,
+                        onClick = { onEvent(QuestionEvent.Pick(option.value)) },
+                    )
+                }
+                if (step.allowFreeText) OwnWordsRow(typed = step.otherText, onClick = onOwnWords)
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ComposerButton(
-                onClick = { onEvent(question.skipEvent()) },
-                style = ComposerButtonStyle.Ghost,
-                height = 44.dp,
-                horizontalPadding = 12.dp,
-                shape = RoundedCornerShape(10.dp),
-                enabled = !question.submitting,
-                contentColor = colors.foreground,
-            ) { ButtonLabel("Skip question") }
-            Spacer(Modifier.weight(1f))
-            questionStatus(question)?.let { Text(it, style = type.caption, color = colors.mutedForeground) }
-            val last = question.index >= question.steps.lastIndex
-            ComposerButton(
-                onClick = { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) },
-                style = ComposerButtonStyle.Primary,
-                height = 44.dp,
-                horizontalPadding = 18.dp,
-                shape = RoundedCornerShape(12.dp),
-                enabled = if (last) question.canAnswer() else step.answered && !question.submitting,
-            ) { ButtonLabel(questionPrimaryLabel(question)) }
+        questionStatus(question)?.let {
+            Text(it, style = type.caption, color = colors.mutedForeground, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
         }
+        val last = question.index >= question.steps.lastIndex
+        ComposerButton(
+            onClick = { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) },
+            style = ComposerButtonStyle.Primary,
+            height = 44.dp,
+            horizontalPadding = 18.dp,
+            shape = RoundedCornerShape(12.dp),
+            enabled = if (last) question.canAnswer() else step.answered && !question.submitting,
+            modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp),
+        ) { ButtonLabel(questionPrimaryLabel(question)) }
     }
 }
 
-/** The number tile: 24dp, radius 7; solid `foreground` with `background` ink when picked. */
+/** v2 `.qstep`: one 18x3 dash per step (the current one `foreground`, the rest `border`), then "1 of 2". */
 @Composable
-private fun NumberTile(selected: Boolean, content: @Composable () -> Unit) {
+private fun Stepper(count: Int, index: Int, label: String) {
     val colors = TroupeTheme.colors
-    Box(
-        Modifier
-            .padding(top = 1.dp)
-            .size(24.dp)
-            .background(if (selected) colors.foreground else colors.muted, RoundedCornerShape(7.dp)),
-        contentAlignment = Alignment.Center,
-    ) { content() }
+    Row(
+        Modifier.semantics(mergeDescendants = true) { contentDescription = "Question $label" },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(count) { i ->
+            Box(Modifier.width(18.dp).height(3.dp).background(if (i == index) colors.foreground else colors.border, RoundedCornerShape(2.dp)))
+        }
+        Text(label, style = TroupeTheme.typography.caption.copy(fontSize = 13.sp), color = colors.mutedForeground, modifier = Modifier.padding(start = 2.dp))
+    }
 }
 
-private val OptionShape = RoundedCornerShape(13.dp)
+private val OptionShape = RoundedCornerShape(12.dp)
 
 /**
- * An option: 52dp min, radius 13, padding 9 / 12, gap 12. The pick is the neutral keycap
- * (`keycap-fill`, the keycap shadow and a hairline edge). Multi-select rows end in a tick box.
+ * A pick-one row (v2 `.opt`): 48dp min, radius 12, padding 12. The pick fills `foreground` 10%
+ * and keeps it while pressed; no tick (menus.md). Multi-select rows end in a tick box, as a
+ * checkbox item does.
  */
 @Composable
-private fun OptionRow(number: Int, option: QuestionOption, selected: Boolean, multi: Boolean, onClick: () -> Unit) {
+private fun OptionRow(option: QuestionOption, selected: Boolean, multi: Boolean, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressFill by animateColorAsState(
-        if (pressed && !selected) colors.foreground.copy(alpha = 0.06f) else Color.Transparent,
+    val fill by animateColorAsState(
+        when {
+            selected -> colors.foreground.copy(alpha = 0.10f)
+            pressed -> colors.foreground.copy(alpha = 0.06f)
+            else -> Color.Transparent
+        },
         tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "question-option",
     )
@@ -222,34 +209,19 @@ private fun OptionRow(number: Int, option: QuestionOption, selected: Boolean, mu
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .then(
-                if (selected) {
-                    Modifier
-                        .troupeShadow(TroupeTheme.shadows.keycap, OptionShape, fill = colors.keycapFill)
-                        .border(TroupeHairline.Thin, colors.border, OptionShape)
-                } else {
-                    Modifier.background(pressFill, OptionShape)
-                },
-            )
+            .heightIn(min = 48.dp)
+            .background(fill, OptionShape)
             .clickable(interactionSource = interaction, indication = null, role = if (multi) Role.Checkbox else Role.RadioButton, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        NumberTile(selected) {
-            Text(
-                "$number",
-                style = type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) colors.background else colors.mutedForeground,
-            )
-        }
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp), fontWeight = FontWeight.Medium, color = colors.foreground)
+                Text(label, style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp), color = colors.foreground, modifier = Modifier.weight(1f, fill = false))
                 if (recommended) {
-                    Text("Recommended", style = type.caption.copy(fontSize = 12.sp, lineHeight = 16.sp), color = colors.mutedForeground)
+                    Text("Recommended", style = type.caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground)
                 }
             }
             option.description?.let {
@@ -267,7 +239,6 @@ private fun TickBox(selected: Boolean) {
     val shape = RoundedCornerShape(5.dp)
     Box(
         Modifier
-            .padding(top = 3.dp)
             .size(18.dp)
             .background(if (selected) colors.foreground else Color.Transparent, shape)
             .border(1.5.dp, if (selected) colors.foreground else colors.foreground.copy(alpha = 0.2f), shape),
@@ -277,79 +248,31 @@ private fun TickBox(selected: Boolean) {
     }
 }
 
-/** "Answer in my own words": a full row with a pencil tile that opens a text field in place. */
+/**
+ * "Answer in my own words": a row with a pencil that focuses the composer, whose Send answers.
+ * Once the composer carries an answer the row shows it, picked.
+ */
 @Composable
-private fun OwnWordsRow(key: String, text: String, onText: (String) -> Unit) {
+private fun OwnWordsRow(typed: String, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    var open by rememberSaveable(key) { mutableStateOf(text.isNotEmpty()) }
-    val focus = remember { FocusRequester() }
-    val selected = text.isNotBlank()
+    val answered = typed.isNotBlank()
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .then(
-                if (selected) {
-                    Modifier
-                        .troupeShadow(TroupeTheme.shadows.keycap, OptionShape, fill = colors.keycapFill)
-                        .border(TroupeHairline.Thin, colors.border, OptionShape)
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(interactionSource = null, indication = null, role = Role.Button, enabled = !open) { open = true }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .heightIn(min = 48.dp)
+            .background(if (answered) colors.foreground.copy(alpha = 0.10f) else Color.Transparent, OptionShape)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NumberTile(selected) {
-            Icon(TroupeIcons.Edit, contentDescription = null, tint = if (selected) colors.background else colors.mutedForeground, modifier = Modifier.size(14.dp))
-        }
-        if (!open) {
-            Text("Answer in my own words", style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp), color = colors.secondaryForeground, modifier = Modifier.weight(1f))
-        } else {
-            LaunchedEffect(Unit) { if (text.isEmpty()) focus.requestFocus() }
-            val style = type.field.copy(color = colors.foreground, lineHeight = 21.sp)
-            BasicTextField(
-                value = text,
-                onValueChange = onText,
-                textStyle = style,
-                cursorBrush = SolidColor(colors.foreground),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Your own answer" },
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) Text("Type your answer", style = style.copy(color = colors.mutedForeground))
-                        inner()
-                    }
-                },
-            )
-        }
-    }
-}
-
-/** The hidden card: "1 question waiting" and Answer, one 52dp line. */
-@Composable
-private fun MinimizedQuestion(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(interactionSource = null, indication = null, role = Role.Button) { onEvent(QuestionEvent.Minimize(false)) }
-            .padding(start = 14.dp, end = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(6.dp).background(colors.warning, RoundedCornerShape(3.dp)))
-        Text(questionWaiting(question), style = TroupeTheme.typography.row, fontWeight = FontWeight.Medium, color = colors.foreground, modifier = Modifier.weight(1f))
-        ComposerButton(
-            onClick = { onEvent(QuestionEvent.Minimize(false)) },
-            style = ComposerButtonStyle.Secondary,
-            height = 40.dp,
-            horizontalPadding = 14.dp,
-            shape = RoundedCornerShape(10.dp),
-        ) { ButtonLabel("Answer") }
+        Icon(TroupeIcons.Edit, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        Text(
+            if (answered) typed else "Answer in my own words",
+            style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp),
+            color = if (answered) colors.foreground else colors.secondaryForeground,
+            maxLines = 2,
+        )
     }
 }

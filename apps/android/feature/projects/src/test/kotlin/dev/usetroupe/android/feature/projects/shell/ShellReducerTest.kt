@@ -51,11 +51,34 @@ class ShellReducerTest {
         assertEquals("Imported", row.title)
         assertFalse(row.canRename)
         assertFalse(row.onScreen)
-        val menu = state().reduce(ShellEvent.OpenChatMenu).sheet as ShellSheet.ChatActions
+        val menu = state().reduce(ShellEvent.OpenChatMenu).sheet as ShellSheet.ChatMenu
         assertEquals("open", menu.chatId)
         assertTrue(menu.isOpen)
-        assertTrue(menu.onScreen)
         assertNull("no chat on screen, no menu", state().copy(chatOnScreen = null).reduce(ShellEvent.OpenChatMenu).sheet)
+    }
+
+    @Test
+    fun theChatMenuRenamesInTheActionsSheetAndClosesOnAPick() {
+        val opened = state().reduce(ShellEvent.OpenChatMenu)
+        val renaming = opened.reduce(ShellEvent.StartRenameChat).sheet as ShellSheet.ChatActions
+        assertTrue(renaming.renaming)
+        assertTrue(renaming.onScreen)
+        assertEquals(renaming.title, renaming.renameDraft)
+        assertNull(opened.reduce(ShellEvent.OpenFiles).sheet)
+        assertNull(opened.reduce(ShellEvent.OpenTerminalHere).sheet)
+        assertNull(opened.reduce(ShellEvent.ReloadChat).sheet)
+    }
+
+    @Test
+    fun theChatMenuShowsOnlyWhatTheClientCanDoAndDeleteIsLast() {
+        val full = ShellSheet.ChatMenu("c", "T", canRename = true, canDelete = true, isOpen = true, hasProject = true)
+        assertEquals(
+            listOf("Rename", "Open terminal here", "Open files", "Reload chat", "Copy chat ID", "Close chat", "Delete chat"),
+            chatMenuItems(full).map { it.label },
+        )
+        val viewOnly = full.copy(canRename = false, canDelete = false, isOpen = false, hasProject = false)
+        assertEquals(listOf("Reload chat", "Copy chat ID"), chatMenuItems(viewOnly).map { it.label })
+        assertTrue(chatMenuItems(full).last().destructive)
     }
 
     @Test
@@ -73,7 +96,9 @@ class ShellReducerTest {
     fun deleteAsksFirstAndTheConfirmClosesEitherWay() {
         val asking = state().reduce(ShellEvent.OpenChatActions("open")).reduce(ShellEvent.RequestDeleteChat("open"))
         assertNull(asking.sheet)
-        assertEquals("Delete “Review the shell”? This action cannot be undone.", asking.confirm?.message)
+        assertEquals("Delete this chat?", asking.confirm?.title)
+        assertEquals("Delete chat", asking.confirm?.confirmLabel)
+        assertTrue(asking.confirm!!.message.endsWith("Files the agent changed stay."))
         assertNull(asking.reduce(ShellEvent.CancelDeleteChat).confirm)
         assertNull(asking.reduce(ShellEvent.ConfirmDeleteChat).confirm)
     }

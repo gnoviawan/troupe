@@ -59,6 +59,12 @@ sealed interface ShellNav {
     data object OpenSearch : ShellNav
 
     data class Copy(val text: String) : ShellNav
+
+    /** The chat menu's Open terminal here: a terminal in [cwd], the chat's folder (null: its project's). */
+    data class OpenTerminal(val cwd: String?) : ShellNav
+
+    /** The chat menu's Open files: the Files tab. */
+    data object OpenFiles : ShellNav
 }
 
 private data class WorkspaceData(
@@ -229,6 +235,11 @@ class ShellViewModel(
                 _nav.tryEmit(ShellNav.CloseChat)
             }
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
+            ShellEvent.OpenTerminalHere -> {
+                val cwd = onScreen.value?.let { id -> workspace?.chats?.value?.firstOrNull { it.id.value == id }?.cwd }
+                _nav.tryEmit(ShellNav.OpenTerminal(cwd))
+            }
+            ShellEvent.OpenFiles -> _nav.tryEmit(ShellNav.OpenFiles)
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
             ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
             ShellEvent.OpenSearch -> _nav.tryEmit(ShellNav.OpenSearch)

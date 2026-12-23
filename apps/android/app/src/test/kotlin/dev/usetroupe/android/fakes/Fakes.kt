@@ -16,6 +16,8 @@ import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.ElicitationReply
+import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
@@ -462,6 +464,9 @@ class FakeWorkspace(
     /** `answerQuestion` calls as (question id, values); null values is a cancel. */
     val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
     var questionResult: QuestionResult = QuestionResult.Answered
+    /** `respondElicitation` calls as (request id, reply). */
+    val elicitationReplies = mutableListOf<Pair<String, ElicitationReply>>()
+    var elicitationResult: ElicitationResult = ElicitationResult.Answered
     val read = mutableListOf<String>()
     val subagentStops = mutableListOf<Triple<String, String, String>>()
     var subagentStopResult: SubagentStopResult = SubagentStopResult.Sent
@@ -594,6 +599,11 @@ class FakeWorkspace(
     override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
         questionAnswers += questionId to values
         return questionResult
+    }
+
+    override suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult {
+        elicitationReplies += requestId to reply
+        return elicitationResult
     }
 
     /** The blocks each [newChat] carried, in [newChats]'s order. */

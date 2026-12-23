@@ -1,0 +1,154 @@
+# C5: the "needs you" cards, the chat menu with its delete confirm, and the offline chat.
+# Against the fake agent (tests/e2e/fake-longrun-agent.ts):
+# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always
+#   the secondary and Reject the ghost; the composer offers "Or tell it what to do instead".
+#   The agent writes `[ANSWERED permission allow-once]`.
+# - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary, and
+#   with no free text allowed the card has no "Answer in my own words" row.
+# - `[ASK:elicitation]` sends a form, "Name the branch to test" (D3); Save accepts it and the
+#   agent writes `[ANSWERED elicitation accept]`.
+# - More options opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
+#   and Cancel keeps the chat.
+# - The server stops: after the reconnect escalation the open chat says its computer is
+#   offline (I6). The server starts again and Try again brings the chat back.
+# - `[FAIL]` fails the turn with a provider error (I1): the card names it and offers Retry.
+# Pass screenshots: permission, question, elicitation, failed-turn, chat-menu, delete-confirm,
+# offline, back-online.
+appId: ${APP_ID}
+onFlowComplete:
+  # The server comes back even when a step fails, so later lanes find it up.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: C5-needs-you
+
+# D1: the permission card.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:permission][DURATION:60] C5 permission"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 30000
+- assertVisible: "Always"
+- assertVisible: "Reject"
+- assertVisible: "Or tell it what to do instead"
+- takeScreenshot: permission
+- tapOn: "Allow once"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission allow-once.*"
+    timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+
+# D2: the question card.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:question][DURATION:60] C5 question"
+- extendedWaitUntil:
+    visible: "Which test suite should run?"
+    timeout: 30000
+# `_session/question` leaves allowFreeText unset, so the card offers no "own words" row
+# (AskUserQuestion.tsx does the same); the Roborazzi test covers that row.
+- assertNotVisible: "Answer in my own words"
+- takeScreenshot: question
+- tapOn: "Unit tests"
+- tapOn: "Answer"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED question unit.*"
+    timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+
+# D3: the form. The branch field is required, so Save waits for it.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:elicitation][DURATION:60] C5 form"
+- extendedWaitUntil:
+    visible: "Name the branch to test"
+    timeout: 30000
+- assertVisible: "Skip"
+- tapOn: "branch field"
+- inputText: "main"
+- hideKeyboard
+- takeScreenshot: elicitation
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED elicitation accept.*"
+    timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+
+# I1: a failed turn is a destructive card with the reason, Retry and Details.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[FAIL] C5 failed turn"
+- extendedWaitUntil:
+    visible: "Dismiss error"
+    timeout: 30000
+- assertVisible: "Retry"
+- runFlow:
+    when:
+      visible: "Details"
+    commands:
+      - tapOn: "Details"
+- takeScreenshot: failed-turn
+- tapOn: "Dismiss error"
+- extendedWaitUntil:
+    notVisible: "Dismiss error"
+    timeout: 10000
+
+# J1 and J2: the chat menu lists only items with a host route; delete asks first.
+- tapOn: "More options"
+- extendedWaitUntil:
+    visible: "Rename"
+    timeout: 5000
+- assertVisible: "Reload chat"
+- assertVisible: "Copy chat ID"
+- assertVisible: "Delete chat"
+- takeScreenshot: chat-menu
+- tapOn: "Delete chat"
+- extendedWaitUntil:
+    visible: "Delete this chat?"
+    timeout: 5000
+- takeScreenshot: delete-confirm
+- tapOn: "Cancel"
+- extendedWaitUntil:
+    notVisible: "Delete this chat?"
+    timeout: 5000
+- assertVisible: "More options"
+
+# I6: the computer goes offline under the open chat, then comes back.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- extendedWaitUntil:
+    visible: "(?s).* is offline"
+    timeout: 60000
+- assertVisible: "Try again"
+- takeScreenshot: offline
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/start
+- tapOn: "Try again"
+- extendedWaitUntil:
+    notVisible: "(?s).* is offline"
+    timeout: 60000
+- assertVisible: "More options"
+- takeScreenshot: back-online
+- stopRecording

@@ -14,17 +14,19 @@ class DecisionsComposerTest {
     private val other = PermissionChoice("x", "Explain", PermissionKind.Other)
 
     @Test
-    fun allowOnceIsTheOneBluePrimaryAndRejectSitsBesideIt() {
+    fun allowOnceIsPrimaryAlwaysIsSecondaryAndRejectIsTheGhost() {
         val layout = decisionLayout(listOf(reject, always, once, other))
         assertEquals(once, layout.primary)
+        assertEquals(always, layout.always)
         assertEquals(RejectAction("r", "Reject"), layout.reject)
-        assertEquals(listOf(always, other), layout.quiet)
+        assertEquals(listOf(other), layout.quiet)
     }
 
     @Test
     fun withoutAllowOnceTheFirstAllowLeadsAndAnExtraRejectGoesQuiet() {
         val layout = decisionLayout(listOf(rejectAlways, reject, always))
         assertEquals(always, layout.primary)
+        assertNull(layout.always)
         assertEquals("r", layout.reject.optionId)
         assertEquals(listOf(rejectAlways), layout.quiet)
     }
@@ -32,7 +34,7 @@ class DecisionsComposerTest {
     @Test
     fun noRejectOptionMeansRejectCancelsTheRequest() {
         val layout = decisionLayout(listOf(once))
-        assertEquals(RejectAction(null, "Reject"), layout.reject)
+        assertEquals(RejectAction(null, "Deny"), layout.reject)
         assertTrue(layout.quiet.isEmpty())
         val none = decisionLayout(emptyList())
         assertNull(none.primary)
@@ -50,16 +52,16 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun theCardNamesWhoIsPaused() {
-        assertEquals("Claude Code is paused until you choose.", pausedLine(ComposerFakes.approval.permission!!))
-        assertEquals("Codex sub-agent is paused until you choose.", pausedLine(ComposerFakes.composerPermissionSubagent.permission!!))
+    fun onlyASubagentRequestSaysWhoAsks() {
+        assertNull(askingLine(ComposerFakes.approval.permission!!))
+        assertEquals("Codex sub-agent asks", askingLine(ComposerFakes.composerPermissionSubagent.permission!!))
     }
 
     @Test
     fun placeholderSaysWhatASendWillDo() {
         assertEquals("Ask anything…", ComposerFakes.working.copy(busy = false).placeholder)
         assertEquals("Steer or queue a message", ComposerFakes.working.placeholder)
-        assertEquals("Or tell it what to do instead…", ComposerFakes.approval.placeholder)
+        assertEquals("Or tell it what to do instead", ComposerFakes.approval.placeholder)
     }
 
     @Test
@@ -90,11 +92,10 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun questionHeaderAndHiddenBar() {
+    fun theStepperShowsOnlyForSeveralQuestions() {
         val q = ComposerFakes.question.question!!
-        assertEquals("Question 1 of 2", questionHeader(q))
-        assertEquals("Question", questionHeader(ComposerFakes.questionSingle))
-        assertEquals("1 question waiting", questionWaiting(q))
+        assertEquals("1 of 2", questionStepLabel(q))
+        assertNull(questionStepLabel(ComposerFakes.questionSingle))
     }
 
     @Test
@@ -114,5 +115,48 @@ class DecisionsComposerTest {
         assertFalse(refused.actionPrimary)
         assertNull(viewOnlyCopy(ViewOnlyCard("Studio", ChangesRequest.Unavailable)).action)
         assertEquals("12-34", spacedCode("12-34"))
+    }
+
+    @Test
+    fun aBrowserTicketAllowsForTheChatAndOffersNotNow() {
+        val layout = decisionLayout(ComposerFakes.browserConsent.permission!!.options)
+        assertEquals("allow_session", layout.primary?.optionId)
+        assertEquals("allow_project", layout.always?.optionId)
+        assertEquals("deny", layout.reject.optionId)
+        assertFalse(permissionTapAllowed(shownAtMs = 0, nowMs = 600, guardMs = BROWSER_TICKET_GUARD_MS))
+        assertTrue(permissionTapAllowed(shownAtMs = 0, nowMs = 750, guardMs = BROWSER_TICKET_GUARD_MS))
+    }
+
+    @Test
+    fun ownWordsInTheComposerAnswerTheCurrentStep() {
+        val stepper = ComposerFakes.question.question!!
+        val first = stepper.answerInOwnWords("  Reuse the login footer  ")!!
+        assertFalse("a step before the last moves on", first.submit)
+        assertEquals(1, first.question.index)
+        assertEquals("Reuse the login footer", first.question.steps[0].otherText)
+        assertTrue("typing replaces a single pick", first.question.steps[0].selected.isEmpty())
+        val lone = ComposerFakes.questionSingle.copy(steps = ComposerFakes.questionSingle.steps.map { it.copy(allowFreeText = true) })
+        assertTrue(lone.answerInOwnWords("smoke only")!!.submit)
+        assertNull("no free text: the Send stays a message", ComposerFakes.questionSingle.copy(steps = ComposerFakes.questionSingle.steps.map { it.copy(allowFreeText = false) }).answerInOwnWords("x"))
+        assertNull(stepper.answerInOwnWords("   "))
+    }
+
+    @Test
+    fun thePlaceholderFollowsWhatWaits() {
+        assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
+    }
+
+    @Test
+    fun aProviderLimitIsAWarningWithANewChatElseDestructiveWithDetails() {
+        val limit = turnErrorCopy(ComposerFakes.limitReached.notice as ComposerNotice.TurnError, "Claude Code")
+        assertTrue(limit.limit)
+        assertEquals("Claude Code limit reached", limit.title)
+        assertEquals("New chat", limit.secondary)
+        val failed = turnErrorCopy(ComposerFakes.turnFailed.notice as ComposerNotice.TurnError, "Claude Code")
+        assertFalse(failed.limit)
+        assertEquals("The agent stopped with an error", failed.title)
+        assertEquals("Details", failed.secondary)
+        assertNull(turnErrorCopy(ComposerNotice.TurnError("Boom"), "Claude Code").secondary)
     }
 }

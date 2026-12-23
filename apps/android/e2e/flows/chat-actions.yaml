@@ -120,16 +120,16 @@ appId: ${APP_ID}
 - takeScreenshot: close
 - stopRecording
 
-# Lanes 7, 2 and 10: delete the chat on screen. The confirm says it cannot be undone (the
-# PWA has no undo), the app leaves the chat for Home, the row leaves, and the host lists the
+# Lanes 7, 2 and 10: delete the chat on screen. The confirm sheet says what goes and what
+# stays (v2 J2), the app leaves the chat for Home, the row leaves, and the host lists the
 # chat no more.
 - tapOn: "More options"
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "(?s).*This action cannot be undone.*"
+    visible: "Delete this chat?"
     timeout: 5000
 - takeScreenshot: undo
-- tapOn: "Delete"
+- tapOn: "Delete chat"
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 15000

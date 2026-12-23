@@ -142,6 +142,15 @@ object ShellSamples {
     /** `b-chat-actions.png`: the long-press actions of the working chat. */
     fun chatActions(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenChatActions("c-flaky"))
 
+    /** v2 `J1`: the chat on screen's header menu. */
+    fun chatMenu(): ShellUiState {
+        val onScreen = home().let { it.copy(chatOnScreen = "c-flaky", title = it.chats.first { c -> c.id == "c-flaky" }.titleOrFallback) }
+        return ShellReducer.reduce(onScreen, ShellEvent.OpenChatMenu)
+    }
+
+    /** v2 `J2`: the delete confirm sheet, from the menu. */
+    fun deleteConfirm(): ShellUiState = ShellReducer.reduce(chatMenu(), ShellEvent.RequestDeleteChat("c-flaky"))
+
     /** Terminal, Files or GitHub before its unit lands: the same shell state as Home. */
     fun stubTab(): ShellUiState = home()
 
