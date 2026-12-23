@@ -247,3 +247,5 @@ impl Default for TerminalEventHub {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod snapshot_props_tests;

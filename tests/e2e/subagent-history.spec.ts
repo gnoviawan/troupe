@@ -1,15 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page, test } from 'playwright/test'
-import { chatTab, launchChat, openWorkspace, railChat, selectProject, showAllRailChats } from './ui'
+import {
+  agentsTray,
+  chatTab,
+  expandAgentsTray,
+  launchChat,
+  openWorkspace,
+  railChat,
+  selectProject,
+  showAllRailChats
+} from './ui'
 
 /**
- * Subagents stay in the chat history. The fake agent's `[SUBAGENTS:4]
+ * Subagents stay reachable in the chat history. The fake agent's `[SUBAGENTS:4]
  * [BG_TAIL:8]` announces two subagents in the ACP RFD form, ends the turn
  * after 4 s and reports each one idle 8 s later; `[SUBAGENTS:3]` sends two
  * legacy Claude background `Agent` calls. In both, the turn folds when it
- * ends, and the subagent group must stay in the transcript, live, after a
- * reload and after a reopen from the Rail chat rows, with the panel's steps
- * (work runs and the text between them) restored from the host.
+ * ends, and the agents tray above the composer must keep both subagents, live
+ * and then settled, after a reload and after a reopen from the Rail chat rows,
+ * with the detail's steps (work runs and the text between them) restored from
+ * the host. The message stream no longer shows subagents.
  *
  * Chats live in proj-c, the least contested seeded project (see
  * elicitation.spec.ts).
@@ -37,26 +47,28 @@ function paneOf(page: Page, title: string) {
   return page.locator('[data-pane-content]').filter({ has: chatTab(page, title) })
 }
 
-/** The folded turn shows the group; its first row opens the subagent panel. */
-async function expectGroupAndPanel(page: Page, title: string, text: RegExp): Promise<void> {
+/**
+ * The folded turn shows no subagent card (they live in the tray), and the
+ * tray's first row opens the detail with the steps. Back lands on the open tray.
+ */
+async function expectTrayAndDetail(
+  page: Page,
+  title: string,
+  text: RegExp,
+  summary: RegExp
+): Promise<void> {
   const pane = paneOf(page, title)
   await expect(pane.getByRole('button', { name: /^Worked/ })).toBeVisible()
-  const header = pane.getByRole('button', { name: /^2 subagents:/ }).filter({ visible: true })
-  await expect(header).toHaveCount(1)
-  await expect(header).toBeVisible()
-  // The group folds once every subagent settles, and its rows stay mounted
-  // (clipped, still "visible") while folded. Read the header's expanded state
-  // instead, and retry: the fold can land between the read and the click.
-  const row = pane.locator('[data-subagent-row]').filter({ visible: true }).first()
-  await expect(async () => {
-    if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click()
-    await expect(header).toHaveAttribute('aria-expanded', 'true', { timeout: 2_000 })
-    await row.click({ timeout: 2_000 })
-  }).toPass({ timeout: 15_000 })
+  await expect(pane.getByRole('button', { name: /^2 subagents:/ })).toHaveCount(0)
+  await expect(agentsTray(pane)).toHaveAccessibleName(summary)
+  // Collapsed, the tray's rows are inert and out of reach: open it first.
+  await expandAgentsTray(pane)
+  await pane.locator('[data-subagent-row]').filter({ visible: true }).first().click()
   const steps = page.locator('[data-subagent-panel-body] [data-subagent-steps]')
   await expect(steps.getByText(/^Read [1-9]\d* files?$/).first()).toBeVisible()
   await expect(steps).toContainText(text)
   await page.getByRole('button', { name: 'Back to chat' }).click()
+  await expect(agentsTray(pane)).toHaveAttribute('aria-expanded', 'true')
 }
 
 async function reopenFromHistory(page: Page, title: string): Promise<void> {
@@ -68,27 +80,21 @@ async function reopenFromHistory(page: Page, title: string): Promise<void> {
   await expect(chatTab(page, title)).toBeVisible()
 }
 
-test('RFD subagents stay in the transcript after the turn, a reload and a reopen', async ({
-  page
-}) => {
+test('RFD subagents stay in the tray after the turn, a reload and a reopen', async ({ page }) => {
   const title = uniqueTitle('history rfd')
   await launchChat(page, `${title} [SUBAGENTS:4] [BG_TAIL:8]`)
   const pane = paneOf(page, title)
   await expect(pane.getByText('I am waiting for them.').filter({ visible: true })).toBeVisible()
-  await expect(
-    pane.getByRole('button', { name: /^2 subagents:/ }).filter({ visible: true })
-  ).toHaveCount(1)
-  await expect(pane.getByRole('button', { name: /^Subagents: 2 done/ })).toBeVisible({
-    timeout: 20_000
-  })
-  await expectGroupAndPanel(page, title, /Checked src\//)
+  await expect(agentsTray(pane)).toHaveAccessibleName(/^2 working$/)
+  await expect(agentsTray(pane)).toHaveAccessibleName(/^2 done$/, { timeout: 20_000 })
+  await expectTrayAndDetail(page, title, /Checked src\//, /^2 done$/)
 
   await page.reload()
   await chatTab(page, title).click()
-  await expectGroupAndPanel(page, title, /Checked src\//)
+  await expectTrayAndDetail(page, title, /Checked src\//, /^2 done$/)
 
   await reopenFromHistory(page, title)
-  await expectGroupAndPanel(page, title, /Checked src\//)
+  await expectTrayAndDetail(page, title, /Checked src\//, /^2 done$/)
 })
 
 test('legacy Claude background subagents keep their activity across a reload', async ({ page }) => {
@@ -96,9 +102,9 @@ test('legacy Claude background subagents keep their activity across a reload', a
   await launchChat(page, `${title} [SUBAGENTS:3]`)
   const pane = paneOf(page, title)
   await expect(pane.getByText('Both reviewers finished.').filter({ visible: true })).toBeVisible()
-  await expectGroupAndPanel(page, title, /Checked src\//)
+  await expectTrayAndDetail(page, title, /Checked src\//, /^2 working$/)
 
   await page.reload()
   await chatTab(page, title).click()
-  await expectGroupAndPanel(page, title, /Checked src\//)
+  await expectTrayAndDetail(page, title, /Checked src\//, /^2 working$/)
 })

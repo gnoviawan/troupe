@@ -7,9 +7,10 @@ use rune::{El, Tx, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::base::{Badge, BadgeVariant, Spinner, Switch};
+use ui::chat::prompt_card::{inset, tag};
 use ui::overlay::{Dialog, Select};
 use ui::settings::{Tone, toned_notice};
-use ui::type_::{LABEL_SECTION, MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
+use ui::type_::{LABEL_SECTION, MONO_XS, MONO_XS_RELAXED, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -23,7 +24,7 @@ fn verbatim(t: &Tokens, words: &str, muted: bool) -> El {
         return text("(empty)").font(TEXT_XS).color(t.colors.muted_foreground);
     }
     let ink = if muted { t.colors.muted_foreground } else { t.colors.foreground };
-    text(words.to_owned()).font(MONO_XS).color(ink).wrap()
+    text(words.to_owned()).font(MONO_XS_RELAXED).color(ink).wrap_anywhere()
 }
 
 /// `Section`: a `label-panel` heading over its body.
@@ -40,7 +41,7 @@ fn section(t: &Tokens, key: &str, heading: &str, body: El) -> El {
 }
 
 fn boxed(t: &Tokens, key: &str) -> El {
-    col().key(key.to_owned()).w_full().gap(2.0).px(12.0).py(8.0).radius(8.0).fill(t.colors.muted.alpha(0.4)).border(1.0, t.colors.border.alpha(0.6)).items_stretch()
+    inset(t, 8.0).key(key.to_owned()).gap(2.0).px(12.0).py(6.0).items_stretch()
 }
 
 fn pending(t: &Tokens, key: &str, words: &str) -> El {
@@ -55,7 +56,7 @@ fn pending(t: &Tokens, key: &str, words: &str) -> El {
 /// `McpConsentReview`: the warnings, the launch, the folders, the values and the source.
 pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
     let strs = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
-    let mut out = col().key("consent-review").w_full().gap(16.0).items_stretch();
+    let mut out = col().key("consent-review").w_full().gap(12.0).items_stretch();
     let warnings = strs(&view["warnings"]);
     for (danger, key, tone) in [(true, "danger", Tone::Danger), (false, "caution", Tone::Warning)] {
         let words: Vec<&str> = warnings.iter().filter(|w| rules::is_danger(w) == danger).map(|w| rules::warning_text(w)).collect();
@@ -65,14 +66,14 @@ pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
     }
     let transport = view["transport"].as_str().unwrap_or("stdio");
     if transport == "stdio" {
-        out = out.child(section(t, "command", "Command", verbatim(t, view["command"].as_str().unwrap_or_default(), false)));
+        out = out.child(section(t, "command", "Command", boxed(t, "command-line").child(verbatim(t, view["command"].as_str().unwrap_or_default(), false))));
         let mut args = boxed(t, "argv");
         for (i, arg) in strs(&view["argv"]).iter().enumerate() {
             args = args.child(verbatim(t, arg, false).key(format!("arg-{i}")));
         }
         out = out.child(section(t, "arguments", "Arguments", args));
     } else {
-        out = out.child(section(t, "url", &format!("URL ({transport})"), verbatim(t, view["url"].as_str().unwrap_or_default(), false)));
+        out = out.child(section(t, "url", &format!("URL ({transport})"), boxed(t, "address").child(verbatim(t, view["url"].as_str().unwrap_or_default(), false))));
     }
     let mounts = view["hostMounts"].as_array().cloned().unwrap_or_default();
     if !mounts.is_empty() {
@@ -95,7 +96,7 @@ pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
         for (i, v) in values.iter().enumerate() {
             let mut name = row().key("name").gap(6.0).items_center().flex_wrap().child(verbatim(t, v["name"].as_str().unwrap_or_default(), false));
             if v["isSecret"].as_bool() == Some(true) {
-                name = name.child(Badge::new("secret").variant(BadgeVariant::Secondary).build(t));
+                name = name.child(tag(t, None, "secret", false));
             }
             if v["origin"].as_str() == Some("file") {
                 name = name.child(Badge::new("from file").variant(BadgeVariant::Outline).build(t));
@@ -110,17 +111,17 @@ pub(crate) fn review(t: &'static Tokens, view: &Value, digest: &str) -> El {
     }
     if let Some(p) = view["provenance"].as_object() {
         let fact = |key: &str, label: &str, body: El| row().key(key.to_owned()).w_full().gap(12.0).items_start().child(text(label.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).w(112.0)).child(body.grow(1.0).min_w(0.0));
-        let plain = |words: String| text(words).font(TEXT_XS).color(t.colors.foreground).wrap();
+        let plain = |words: String| text(words).font(TEXT_XS).color(t.colors.foreground).wrap_anywhere();
         let mut facts = col().key("facts").w_full().gap(4.0).items_stretch().child(fact("publisher", "Publisher", plain(rules::namespace_label(&p["namespace"]))));
         if let Some(url) = p.get("repositoryUrl").and_then(Value::as_str).map(str::to_owned) {
-            let link = text(url.clone()).font(TEXT_XS).color(t.colors.foreground).wrap().role("link").focusable(true).on_press(move |s: &mut State, tx: &mut Tx| {
+            let link = text(url.clone()).font(TEXT_XS).color(t.colors.foreground).wrap_anywhere().role("link").focusable(true).on_press(move |s: &mut State, tx: &mut Tx| {
                 if tx.open_url(&url).is_err() {
                     s.toasts.push(s.now, ui::overlay::ToastKind::Error, "Couldn't open the repository link.", None);
                 }
             });
             facts = facts.child(fact("repository", "Repository", link));
         }
-        let mut version = row().key("version-value").gap(6.0).items_center().flex_wrap().child(text(p.get("version").and_then(Value::as_str).unwrap_or_default().to_owned()).font(MONO_XS).color(t.colors.foreground));
+        let mut version = row().key("version-value").gap(6.0).items_center().flex_wrap().child(text(p.get("version").and_then(Value::as_str).unwrap_or_default().to_owned()).font(TEXT_XS).color(t.colors.foreground));
         if p.get("mutableTag").and_then(Value::as_bool) == Some(true) {
             version = version.child(Badge::new("mutable tag").variant(BadgeVariant::Outline).build(t));
         }
@@ -186,6 +187,7 @@ fn field(s: &State, t: &'static Tokens, form: &FormKey, f: &Field, value: &str, 
             let (edit_key, typed_key) = (form.clone(), form.clone());
             let input = Input::new(&edit).placeholder(f.placeholder.clone().unwrap_or_default()).label(f.label.clone()).invalid(error.is_some()).disabled(disabled).build(t);
             let input = if kind == Control::Secret { input.secure() } else { input };
+            let input = if error.is_some() { input.border(1.0, c.destructive).hover_border(c.destructive) } else { input };
             input
                 // Unique, so the text field menu refocuses this field and not another `input`,
                 // even with two install cards showing the same field.
@@ -212,12 +214,14 @@ fn field(s: &State, t: &'static Tokens, form: &FormKey, f: &Field, value: &str, 
 /// `McpInstallForm`: the fields in their groups (Environment, Headers, Arguments, URL).
 pub(crate) fn install_form(s: &State, t: &'static Tokens, form: &FormKey, fields: &[Field], values: &std::collections::BTreeMap<String, String>, errors: &std::collections::BTreeMap<String, String>, disabled: bool, menus: &mut Vec<El>) -> El {
     let mut out = col().key("mcp-install-form").w_full().gap(20.0).items_stretch();
+    // An agent's card asks for a value or two: the group is named only beside another.
+    let lone = matches!(form, FormKey::Card(_)) && rules::FIELD_GROUPS.iter().filter(|(kind, _)| fields.iter().any(|f| f.target.kind == *kind)).count() == 1;
     for (kind, heading) in rules::FIELD_GROUPS {
         let group: Vec<&Field> = fields.iter().filter(|f| f.target.kind == kind).collect();
         if group.is_empty() {
             continue;
         }
-        let mut set = col().key(heading.to_lowercase()).role("group").label(heading).w_full().gap(12.0).items_stretch().child(text(heading).font(LABEL_SECTION).color(t.colors.muted_foreground));
+        let mut set = col().key(heading.to_lowercase()).role("group").label(heading).w_full().gap(12.0).items_stretch().children((!lone).then(|| text(heading).font(LABEL_SECTION).color(t.colors.muted_foreground)));
         for f in group {
             let value = values.get(&f.id).map_or("", String::as_str);
             set = set.child(field(s, t, form, f, value, errors.get(&f.id), disabled, menus));

@@ -18,6 +18,8 @@ What opens?
 | Menu | `MENU_CONTENT_CLASS` | `rounded-xl border bg-popover p-1 shadow-md`, min 128px |
 | Panel (V2) | `OVERLAY_PANEL_SURFACE_CLASS` | radius 10, 0.5px `outline-popover-edge`, `shadow-rail-hover-panel` |
 
+In Rune, every popover draws a 0.5px popover edge and the theme's own `elevation-md` shadow, without the 1px line some themes put in it.
+
 The model picker and the mode menu are both 300px panels (`w-75 p-1`; the picker is 341px when its agent tabs sit in a left rail). A new composer picker uses the same surface and width, so the pickers read as one family.
 
 ## Rows

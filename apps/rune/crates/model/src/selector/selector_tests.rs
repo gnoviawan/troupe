@@ -142,6 +142,42 @@ fn stable_tabs_split_ready_setup_install() {
     assert_eq!(over, vec!["Gemini CLI", "Cursor"]);
 }
 
+/// Ready agents and one to install, each tab 10 wide a letter, with gaps of 2 and a 28 button.
+fn fitted(width: f32, names: &[&str], current: &str, viewed: &str) -> (Vec<String>, Vec<String>) {
+    let configs: Vec<StoredConfig> = names.iter().map(|n| stored(&format!("acp-registry:{n}"), n)).collect();
+    let mut entries: Vec<SupportedEntry> = names.iter().zip(&configs).map(|(n, c)| entry(n, n, AgentStatus::Ready, Some(c.clone()))).collect();
+    entries.push(entry("Zed", "Zed", AgentStatus::InstallRequired, None));
+    let (current, viewed) = (format!("acp-registry:{current}"), format!("acp-registry:{viewed}"));
+    let source = AgentTabSource {
+        current_config_id: Some(&current),
+        armed_config_id: None,
+        view_config_id: Some(&viewed),
+        entries: &entries,
+        agent_configs: &configs,
+    };
+    let tab = |tab: &AgentTab| tab.name.len() as f32 * 10.0;
+    let split = fit_agent_tabs(&source, TabRoom { width, gap: 2.0, more: 28.0, tab: &tab });
+    let names = |tabs: Vec<AgentTab>| tabs.into_iter().map(|t| t.name).collect();
+    (names(split.visible), names(split.overflow))
+}
+
+#[test]
+fn the_tab_row_shows_as_many_whole_tabs_as_fit() {
+    let names = ["Aa", "Bb", "Cccccccccc", "Dd"];
+    // 22 + 22 + 102 + 22 and the button: 196.
+    assert_eq!(fitted(196.0, &names, "Aa", "Aa").0, ["Aa", "Bb", "Cccccccccc", "Dd"]);
+    assert_eq!(fitted(195.0, &names, "Aa", "Aa"), (vec!["Aa".into(), "Bb".into(), "Cccccccccc".into()], vec!["Dd".into(), "Zed".into()]));
+    assert_eq!(fitted(120.0, &names, "Aa", "Aa").0, ["Aa", "Bb", "Dd"], "a long name gives its place to those that fit");
+}
+
+#[test]
+fn the_tab_row_always_shows_the_chats_agent_and_the_viewed_one() {
+    let names = ["Aa", "Bb", "Cccccccccc", "Dd"];
+    assert_eq!(fitted(80.0, &names, "Dd", "Bb").0, ["Bb", "Dd"]);
+    assert_eq!(fitted(60.0, &names, "Dd", "Cccccccccc").0, ["Cccccccccc", "Dd"], "also when they alone are too wide");
+    assert_eq!(fitted(100.0, &names, "Dd", "Zed"), (vec!["Dd".into(), "Zed".into()], vec!["Aa".into(), "Bb".into(), "Cccccccccc".into()]), "and one to install");
+}
+
 #[test]
 fn project_panel_search_and_more() {
     let c_claude = stored("acp-registry:claude-acp", "Claude Code");
@@ -195,6 +231,7 @@ fn project_panel_search_and_more() {
         other_catalog: None,
         other_error: None,
         favorites: &[],
+        tab_room: None,
         stable_tab_capacity: Some(8),
         reserve_more_tab: false,
         update_agent_ids: &updates,
@@ -234,6 +271,7 @@ fn project_panel_search_and_more() {
         other_catalog: None,
         other_error: None,
         favorites: &[],
+        tab_room: None,
         stable_tab_capacity: Some(8),
         reserve_more_tab: false,
         update_agent_ids: &updates,

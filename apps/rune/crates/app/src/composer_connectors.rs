@@ -38,7 +38,7 @@ impl State {
             Host::Chat(id) => Footnote::ReloadChat { blocked: acp.reload_blocked_reason(id).map(str::to_owned) },
         };
         let open = self.draft(host).is_some_and(|d| d.connectors_open);
-        Connectors { rows, footnote, open }
+        Connectors { rows, footnote, open, disabled: false }
     }
 
     /// Read the registry once, for a composer about to show it.

@@ -1,5 +1,5 @@
 use super::IpcResult;
-use crate::telemetry::{ConsentChange, TelemetryView};
+use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 
 const UNAVAILABLE: &str = "TELEMETRY_UNAVAILABLE";
 
@@ -23,4 +23,10 @@ pub fn telemetry_set(change: ConsentChange) -> IpcResult<TelemetryView> {
             "TELEMETRY_SAVE_FAILED",
         ),
     }
+}
+
+#[tauri::command]
+pub fn telemetry_onboarding_step(report: OnboardingStepReport) -> IpcResult<()> {
+    crate::telemetry::record(report.event());
+    IpcResult::success(())
 }
