@@ -338,7 +338,9 @@ pub(super) fn read_capped(path: &Path) -> io::Result<RoleText> {
 
 /// `path` as its last `cap` bytes rather than its start, with the same
 /// regular-file and no-link-open checks as [`read_capped`]. When the cut
-/// starts inside a UTF-8 character, the partial character is dropped.
+/// starts inside a UTF-8 character, the partial character is dropped. Bytes
+/// that are not UTF-8 read as replacement characters, so the text is for
+/// showing only: never write it back.
 pub(super) fn read_capped_tail(path: &Path, cap: usize) -> io::Result<RoleText> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Err(io::Error::other("not a regular file"));
@@ -359,17 +361,43 @@ pub(super) fn read_capped_tail(path: &Path, cap: usize) -> io::Result<RoleText> 
             .unwrap_or(bytes.len());
         bytes.drain(..boundary);
     }
-    let text = String::from_utf8(bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(RoleText { text, truncated })
+}
+
+/// The first `cap` bytes of `path` as they are, with the checks of
+/// [`read_capped`].
+pub(super) fn read_start(path: &Path, cap: usize) -> io::Result<Vec<u8>> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    open_regular(path)?
+        .take(cap as u64)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Open `path` for reading without following a link or waiting on a pipe,
 /// and refuse anything but a regular file: the check before the open can be
 /// raced.
 fn open_regular(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
+    open_checked(path, std::fs::OpenOptions::new().read(true))
+}
+
+/// `path` opened to read it and add to its end, made when missing, with the
+/// checks of [`open_regular`]. Each write goes after what is there by then.
+pub(super) fn open_to_append(path: &Path) -> io::Result<std::fs::File> {
+    open_checked(
+        path,
+        std::fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true),
+    )
+}
+
+fn open_checked(path: &Path, options: &mut std::fs::OpenOptions) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

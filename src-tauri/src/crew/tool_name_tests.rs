@@ -109,3 +109,30 @@ fn only_message_tools_send() {
     assert!(comments("mcp__github__add_issue_comment"));
     assert!(!comments("mcp__review__send_file"));
 }
+
+#[test]
+fn only_tools_with_an_audience_post_publicly() {
+    for name in [
+        "tweet", "mcp__x__post_tweet", "mcp__x__createTweet", "tweet_text", "retweet", "quote_tweet", "mcp__fb__create_post",
+        "publish_post", "share_update", "publish_page", "mcp__cms__publish_site", "mcp__cms__publish", "publish_draft",
+        "create_blog_post", "schedule_post", "submit_reddit_post", "TWITTER_CREATION_OF_A_POST", "LINKEDIN_CREATE_LINKED_IN_POST",
+        "instagram_media_publish", "post_status_update", "post_to_linkedin", "post_to_x", "mcp__linkedin__share",
+        "mcp__twitter__post", "linkedin_post", "createpost", "search_and_create_post",
+    ] {
+        assert!(posts_publicly(name), "must ask: {name}");
+    }
+    for name in [
+        // Messages to someone.
+        "send_message", "mcp__slack__chat_postMessage", "post_message", "mcp__mail__reply", "create_issue_comment",
+        "mcp__twitter__post_message", "publish_comment", "create_post_comment", "send_email", "post_to_channel", "share_file",
+        // Web calls and event buses.
+        "http_post", "post_request", "post_form", "mcp__web__post", "mcp__x__api_get", "publish_event",
+        // Looking, or changing what is already there.
+        "get_post", "list_posts", "search_tweets", "tweet_lookup", "like_tweet", "bookmark_post", "get_publish_status",
+        "update_post", "delete_post", "unpublish_page", "cancel_scheduled_post",
+        // Not live, or something else.
+        "create_draft_post", "create_post_category", "create_story", "create_pull_request", "update_status", "Bash", "Write", "",
+    ] {
+        assert!(!posts_publicly(name), "must not ask: {name}");
+    }
+}

@@ -221,6 +221,60 @@ pub(super) fn comments(tool_name: &str) -> bool {
     any_of(&word_parts(split(tool_name).1), &["comment", "review"])
 }
 
+/// Verbs that make a new post, wherever they stand before the post.
+const POST_MAKERS: [&str; 14] = [
+    "create", "creation", "add", "new", "make", "submit", "schedule", "compose", "upload", "send", "quote",
+    "post", "share", "publish",
+];
+/// Things that are public by nature.
+const POSTS: [&str; 5] = ["post", "tweet", "retweet", "reel", "repost"];
+/// What `post` and `share` publish. After another verb these mean something
+/// else: `create_story` makes a ticket.
+const SHARED: [&str; 3] = ["update", "status", "story"];
+/// Public networks, in a tool's name or as the app's name.
+const NETWORKS: [&str; 13] = [
+    "twitter", "x", "linkedin", "facebook", "instagram", "threads", "tiktok", "reddit", "bluesky", "mastodon",
+    "youtube", "medium", "wordpress",
+];
+/// Post words run together, as in `createpost`.
+const GLUED_POSTS: [&str; 8] = [
+    "createpost", "createtweet", "posttweet", "sendtweet", "submitpost", "publishpost", "publishpage", "sharepost",
+];
+/// Words of a message to someone, a web call, an event bus, a look, or taking
+/// a post back. None of these publish.
+const NOT_PUBLISHED: [&str; 23] = [
+    "comment", "reply", "message", "dm", "request", "http", "webhook", "event", "diagnostic", "undo", "cancel",
+    "stop", "lookup", "detail", "metric", "analytics", "stat", "insight", "like", "favorite", "bookmark",
+    "collection", "unpublish",
+];
+/// Parts of a post, or one that is not live yet. A draft can be published.
+const NOT_LIVE: [&str; 6] = ["draft", "template", "category", "tag", "label", "type"];
+
+/// Whether the tool's name says it publishes to an audience: a post, a page,
+/// a status update. A message to a person, a channel or a thread is not one.
+/// The user cannot turn this question off; `tool_name_tests.rs` says what is
+/// meant.
+pub(super) fn posts_publicly(tool_name: &str) -> bool {
+    let (server, tool) = split(tool_name);
+    let parts = word_parts(tool);
+    let words: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let several = words.iter().any(|word| matches!(*word, "and" | "or" | "then"));
+    if words.iter().any(|word| holds(&NOT_PUBLISHED, word) || (!several && LOOK_WORDS.contains(word))) { return false; }
+    if words.iter().any(|word| matches!(*word, "publish" | "publishes" | "publishing")) { return true; }
+    if words.iter().any(|word| holds(&NOT_LIVE, word)) { return false; }
+    if words.iter().any(|word| GLUED_POSTS.contains(word)) { return true; }
+    let made = |things: &[&str], makers: &[&str]| words.iter().enumerate()
+        .any(|(at, word)| holds(things, word) && words[..at].iter().any(|before| makers.contains(before)));
+    if made(&POSTS, &POST_MAKERS) || made(&SHARED, &["post", "share"]) { return true; }
+    // `tweet_text`, `linkedin_share`: the verb leads, after the network's name.
+    let on_network = any_of(&word_parts(server), &NETWORKS) || any_of(&parts, &NETWORKS);
+    match words.iter().find(|word| !NETWORKS.contains(word)) {
+        Some(&("tweet" | "retweet" | "repost" | "crosspost")) => true,
+        Some(&("post" | "share")) => on_network,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 #[path = "tool_name_tests.rs"]
 mod tests;

@@ -3162,7 +3162,8 @@
       "id": "req-crew_routine_delete",
       "type": "crew_routine_delete",
       "payload": {
-        "routineId": "routine-1"
+        "routineId": "routine-1",
+        "revision": 1
       },
       "command_id": "cmd-crew_routine_delete"
     }

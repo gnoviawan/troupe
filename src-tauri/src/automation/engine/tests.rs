@@ -914,6 +914,23 @@ async fn a_due_slot_while_a_run_is_in_flight_is_recorded_skipped() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_automation_of_a_newer_build_does_not_stop_the_others() {
+    let f = fixture().await;
+    let newer = every_10s(&f.te, single(transform(json!([]))));
+    let a = every_10s(&f.te, single(transform(json!([]))));
+    f.te.store.raw_sql(&format!(
+        r#"UPDATE automation SET trigger_json = '{{"kind":"phase_of_moon"}}' WHERE id = '{}';"#,
+        newer.id
+    ));
+
+    f.te.clock.set(10_000);
+    f.te.engine.tick();
+
+    assert_eq!(runs(&f.te.store, &a.id).len(), 1);
+    assert_eq!(runs(&f.te.store, &newer.id), vec![]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn boot_settles_stranded_runs_and_fires_one_catch_up() {
     let f = fixture().await;
     let a = every_10s(&f.te, single(transform(json!([]))));

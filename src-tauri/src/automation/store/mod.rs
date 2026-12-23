@@ -5,6 +5,7 @@
 //! automation is armed and has a schedule with a future slot.
 
 mod events;
+mod readable;
 mod runs;
 mod secret_names;
 mod suggestions;
@@ -208,6 +209,8 @@ const SCHEDULE_ERROR_RETRY_MS: i64 = 60_000;
 
 pub struct AutomationStore {
     db: Mutex<Connection>,
+    /// Rows this build could not read, so each is logged once per start.
+    unreadable: readable::Unreadable,
 }
 
 impl AutomationStore {
@@ -217,17 +220,29 @@ impl AutomationStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
         log::info!("[Automation] store opened");
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            unreadable: readable::Unreadable::default(),
+        })
     }
 
     pub fn open_in_memory() -> StoreResult<Self> {
         let db = Connection::open_in_memory()?;
         migrate(&db)?;
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            unreadable: readable::Unreadable::default(),
+        })
     }
 
     fn conn(&self) -> StoreResult<MutexGuard<'_, Connection>> {
         self.db.lock().map_err(|_| StoreError::Poisoned)
+    }
+
+    /// Whether `error` is about what the row `id` holds and not about the
+    /// database. Such a row is left as it is, and logged once per start.
+    pub(crate) fn leaves_out(&self, id: &str, error: &StoreError) -> bool {
+        self.unreadable.leaves_out(id, error)
     }
 
     /// Makes every write of `node_id`'s step as `status` fail, the way a full
@@ -244,6 +259,12 @@ impl AutomationStore {
                  WHEN {when} BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
             ))
             .unwrap();
+    }
+
+    /// Runs `sql` on the database, to store what another build would.
+    #[cfg(test)]
+    pub(crate) fn raw_sql(&self, sql: &str) {
+        self.conn().unwrap().execute_batch(sql).unwrap();
     }
 
     /// Makes deleting `id` fail, the way a full disk would.
@@ -345,8 +366,8 @@ impl AutomationStore {
             "SELECT * FROM automation WHERE deleted_at IS NULL AND (?1 IS NULL OR project_id = ?1)
              ORDER BY created_at, id",
         )?;
-        let rows = stmt.query_map(params![project_id], read_automation)?;
-        rows.map(|r| r?).collect()
+        self.unreadable
+            .collect(&mut stmt, params![project_id], read_automation)
     }
 
     /// Every live routine of every member.
@@ -357,11 +378,11 @@ impl AutomationStore {
              WHERE deleted_at IS NULL AND substr(project_id, 1, ?2) = ?1
              ORDER BY created_at, id",
         )?;
-        let rows = stmt.query_map(
+        self.unreadable.collect(
+            &mut stmt,
             params![MEMBER_PREFIX, MEMBER_PREFIX.len() as i64],
             read_automation,
-        )?;
-        rows.map(|r| r?).collect()
+        )
     }
 
     /// Persists the authored fields of `automation` if the stored revision is
@@ -505,6 +526,38 @@ impl AutomationStore {
         Ok(changed == 1)
     }
 
+    /// [`AutomationStore::soft_delete`], but only while the row is still at
+    /// `revision`: the check and the delete are one statement.
+    pub fn soft_delete_at(
+        &self,
+        id: &AutomationId,
+        revision: u64,
+        now_ms: i64,
+    ) -> StoreResult<bool> {
+        let db = self.conn()?;
+        let changed = db.execute(
+            "UPDATE automation SET deleted_at = ?1, enabled = 0, next_run_at = NULL, updated_at = ?1
+             WHERE id = ?2 AND revision = ?3 AND deleted_at IS NULL",
+            params![now_ms, id.as_str(), to_i64(revision)],
+        )?;
+        if changed == 1 {
+            return Ok(true);
+        }
+        let current: Option<i64> = db
+            .query_row(
+                "SELECT revision FROM automation WHERE id = ?1 AND deleted_at IS NULL",
+                params![id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match current {
+            Some(current) => Err(StoreError::RevisionConflict {
+                current: from_i64(current),
+            }),
+            None => Ok(false),
+        }
+    }
+
     /// Enabling clears the schedule error count, so an automation the engine
     /// auto-disabled gets a fresh budget.
     pub fn set_enabled(
@@ -570,6 +623,8 @@ impl AutomationStore {
         Ok(a)
     }
 
+    /// A due row this build cannot read is left out, so it never stops the
+    /// others and stays as it is for a build that can.
     pub fn list_due(&self, now_ms: i64) -> StoreResult<Vec<Automation>> {
         let db = self.conn()?;
         let mut stmt = db.prepare(
@@ -578,8 +633,8 @@ impl AutomationStore {
                AND deleted_at IS NULL AND approved_revision = revision
              ORDER BY next_run_at, id",
         )?;
-        let rows = stmt.query_map(params![now_ms], read_automation)?;
-        rows.map(|r| r?).collect()
+        self.unreadable
+            .collect(&mut stmt, params![now_ms], read_automation)
     }
 
     /// Compare-and-swap on `next_run_at`: only the caller whose `expected`

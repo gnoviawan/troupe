@@ -96,6 +96,24 @@ fn allow_all_is_host_enforced_and_still_meets_guard() {
 }
 
 #[test]
+fn a_public_post_asks_past_a_rule_and_allow_everything() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let mut post = request();
+    post.tool_name = Some("mcp__mail__create_post".into()); post.kind = Some("other".into()); post.title = "Create post".into();
+    store.rule_from_request(&post, None, None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({"text": "We are live"})));
+    assert_eq!(store.approve_request(&mut post, &context, &registry()).unwrap(), None);
+    assert_eq!(post.always_asks.as_deref(), Some("public_posting"));
+    // A generic tool names the post in its arguments.
+    let mut generic = request();
+    let context = GuardContext::from_raw(Some(&json!({"tool_slug": "TWITTER_CREATE_POST"})));
+    assert_eq!(store.approve_request(&mut generic, &context, &registry()).unwrap(), None);
+    assert_eq!(generic.always_asks.as_deref(), Some("public_posting"));
+}
+
+#[test]
 fn boot_expires_pending_and_preserves_device_and_edit_answer() {
     let dir = tempfile::tempdir().unwrap(); let store = RequestStore::open(dir.path());
     let entry = request(); store.insert(entry.clone()).unwrap();

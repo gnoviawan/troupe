@@ -420,8 +420,8 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     assert_eq!(paged, listed(None, None, 20), "no run is lost or repeated");
     assert_eq!(paged.len(), 6);
 
-    host.service.delete_routine(&digest.id).unwrap();
-    host.service.delete_routine(&digest.id).unwrap();
+    host.service.delete_routine(&digest.id, None).unwrap();
+    host.service.delete_routine(&digest.id, None).unwrap();
     let kept = host
         .service
         .routine_runs(None, Some(&digest.id), None, 20)
@@ -639,7 +639,7 @@ fn a_projects_automation_is_no_routine() {
         Err(ServiceError::NotFound(_))
     ));
     assert!(matches!(
-        host.service.delete_routine(&project.id),
+        host.service.delete_routine(&project.id, None),
         Err(ServiceError::NotFound(_))
     ));
     assert!(host.service.routines().unwrap().is_empty());

@@ -136,14 +136,14 @@ impl AutomationStore {
             "{SELECT_RUN} WHERE r.automation_id = ?1
              ORDER BY r.status = 'running' DESC, r.started_at DESC, r.rowid DESC LIMIT ?2"
         ))?;
-        let rows = stmt.query_map(
+        self.unreadable.collect(
+            &mut stmt,
             params![
                 automation_id.as_str(),
                 i64::try_from(limit).unwrap_or(i64::MAX)
             ],
             read_run,
-        )?;
-        rows.map(|r| r?).collect()
+        )
     }
 
     /// Runs of members' routines, newest first.
@@ -163,7 +163,8 @@ impl AutomationStore {
                     OR (q.started_at = ?5 AND q.id < ?6))
              ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
         ))?;
-        let rows = stmt.query_map(
+        self.unreadable.collect(
+            &mut stmt,
             params![
                 MEMBER_PREFIX.len() as i64,
                 MEMBER_PREFIX,
@@ -182,8 +183,7 @@ impl AutomationStore {
                     run,
                 }))
             },
-        )?;
-        rows.map(|r| r?).collect()
+        )
     }
 
     /// Records the chat a run's turn went to.
@@ -268,8 +268,7 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "{SELECT_RUN} WHERE s.node_id IS NOT NULL ORDER BY s.wait_until, r.id"
         ))?;
-        let rows = stmt.query_map([], read_run)?;
-        let runs = rows.map(|r| r?).collect::<StoreResult<Vec<Run>>>()?;
+        let runs = self.unreadable.collect(&mut stmt, [], read_run)?;
         Ok(runs
             .into_iter()
             .filter_map(|run| {
@@ -347,6 +346,8 @@ impl AutomationStore {
         })
     }
 
+    /// Fails on a step this build cannot read: a resumed run without it would
+    /// do that step again.
     pub fn get_steps(&self, run_id: &RunId) -> StoreResult<Vec<Step>> {
         let db = self.conn()?;
         let mut stmt =
@@ -359,7 +360,8 @@ impl AutomationStore {
     /// `failed` (never re-fired) and their running steps fail with them. A
     /// parked run (one with a `waiting` step) is not stranded: it resumes.
     /// The host died, not the automation, so the cadence is left alone and
-    /// the boot catch-up still fires.
+    /// the boot catch-up still fires. A run this build cannot read stays as
+    /// it is.
     pub fn reconcile_stranded(&self, now_ms: i64) -> StoreResult<usize> {
         let db = self.conn()?;
         let ids: Vec<RunId> = {
@@ -370,26 +372,35 @@ impl AutomationStore {
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             rows.map(|r| r.map(RunId::from)).collect::<Result<_, _>>()?
         };
+        let mut settled = 0;
         for id in &ids {
-            db.execute(
+            let tx = db.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE automation_step SET status = 'failed', error = ?1, finished_at = ?2
                  WHERE run_id = ?3 AND status = 'running'",
                 params![STRANDED_REASON, now_ms, id.as_str()],
             )?;
-        }
-        for id in &ids {
-            settle_locked(
-                &db,
+            let outcome = settle_in(
+                &tx,
                 id,
                 SettledStatus::Failed,
                 Some(STRANDED_REASON),
                 None,
                 now_ms,
                 Cadence::Keep,
-            )?;
+            );
+            match outcome {
+                Ok(_) => {
+                    tx.commit()?;
+                    settled += 1;
+                }
+                // Dropping the transaction takes its writes back.
+                Err(error) if self.unreadable.leaves_out(id.as_str(), &error) => {}
+                Err(error) => return Err(error),
+            }
         }
-        log::info!("[Automation] reconciled {} stranded run(s)", ids.len());
-        Ok(ids.len())
+        log::info!("[Automation] reconciled {settled} stranded run(s)");
+        Ok(settled)
     }
 
     /// Deletes finished runs (and their steps) that ended before `cutoff_ms`.

@@ -634,8 +634,10 @@ impl AutomationService {
     }
 
     /// Deletes a routine and cancels its run. One already deleted answers
-    /// like the first time; a project's automation is `not_found`.
-    pub fn delete_routine(&self, id: &AutomationId) -> ServiceResult<()> {
+    /// like the first time; a project's automation is `not_found`. With a
+    /// `revision`, only while the routine is still at it: one a person changed
+    /// or approved since the caller read it stays.
+    pub fn delete_routine(&self, id: &AutomationId, revision: Option<u64>) -> ServiceResult<()> {
         let store = self.engine().store();
         store
             .project_of(id)?
@@ -644,7 +646,7 @@ impl AutomationService {
         let Some(routine) = store.get(id)? else {
             return Ok(());
         };
-        match self.delete_loaded(&routine) {
+        match self.delete_loaded(&routine, revision) {
             Err(ServiceError::NotFound(_)) => Ok(()),
             result => result,
         }
@@ -669,7 +671,7 @@ impl AutomationService {
             u64::try_from(routine.created_at).is_ok_and(|made| made < made_before)
         };
         for routine in routines.iter().filter(ended) {
-            match self.delete_loaded(routine) {
+            match self.delete_loaded(routine, None) {
                 Ok(()) => deleted += 1,
                 // Deleted since the list was read.
                 Err(ServiceError::NotFound(_)) => {}

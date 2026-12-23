@@ -537,6 +537,23 @@ async fn boot_before_the_wait_is_due_keeps_the_run_parked() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parked_run_with_a_step_of_a_newer_build_stays_parked() {
+    let f = fixture().await;
+    let a = manual(&f.te, paused_graph(&f));
+    let run = f.te.engine.start_run(&a, RunTrigger::Manual, 1_000).unwrap();
+    parked(&f.te, &a, &run.id).await;
+    f.te.store
+        .raw_sql("UPDATE automation_step SET status = 'dreaming' WHERE node_id = 'fetch';");
+
+    f.te.clock.set(61_000);
+    f.te.engine.boot();
+
+    let run = f.te.store.get_run(&run.id).unwrap().unwrap();
+    assert_eq!(run.status, RunStatus::Running);
+    assert!(run.parked.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_a_parked_run_settles_it_cancelled() {
     let f = fixture().await;
     let a = manual(&f.te, paused_graph(&f));

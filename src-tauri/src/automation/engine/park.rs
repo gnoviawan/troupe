@@ -106,10 +106,20 @@ impl Engine {
                 return false;
             }
             Err(error) => {
-                log::error!("[Automation] resume of run {} failed: {error}", run.id);
+                if !self.store.leaves_out(run.automation_id.as_str(), &error) {
+                    log::error!("[Automation] resume of run {} failed: {error}", run.id);
+                }
                 return false;
             }
         };
+        // Before the park is claimed: a run whose steps this build cannot read
+        // stays parked instead of failing.
+        if let Err(error) = self.store.get_steps(&run.id) {
+            if !self.store.leaves_out(run.id.as_str(), &error) {
+                log::error!("[Automation] resume of run {} failed: {error}", run.id);
+            }
+            return false;
+        }
         let mut active = self.active.lock();
         // Rechecked under the lock `shutdown` cancels through, so a timer that
         // passed the check in `resume_due` cannot start a run after shutdown.

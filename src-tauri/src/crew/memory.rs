@@ -1,15 +1,20 @@
 //! MEMORY.md notes: bounded reads, lossless edits, and Crew invalidation.
 use std::collections::HashSet;
-use std::io;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::home::{read_capped_tail, CrewHomes, RoleText, MEMORY_FILE};
+use super::home::{
+    open_to_append, read_capped_tail, read_start, CrewHomes, RoleText, MEMORY_FILE,
+};
 use super::{CrewError, CrewStore, MemberId};
 use crate::acp::atomic_file;
 
 pub const MAX_MEMORY_BYTES: usize = 64 * 1024;
+/// How often a change starts over because the member changed the file too.
+const MAX_TRIES: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,26 +105,93 @@ fn view(contents: &RoleText) -> MemoryView {
     }
 }
 
+/// The whole file as text the host may change. Refused when it is over the
+/// cap or not UTF-8: writing it back would lose what was not read.
+fn editable(bytes: Vec<u8>) -> Result<String, CrewError> {
+    if bytes.len() > MAX_MEMORY_BYTES {
+        return Err(CrewError::Invalid(
+            "MEMORY.md exceeds 64 KiB; edit the file before changing notes".into(),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        CrewError::Invalid(
+            "MEMORY.md is not UTF-8 text; save the file as UTF-8 before changing notes".into(),
+        )
+    })
+}
+
 impl CrewHomes {
+    fn memory_path(&self, id: &MemberId) -> io::Result<PathBuf> {
+        Ok(self.removable_home(id)?.join(MEMORY_FILE))
+    }
+
     /// No link following; the home and bounded file read use the role
     /// checks. An oversized file reads as its newest end, so recently
-    /// appended notes still reach the view and the turn block.
+    /// appended notes still reach the view and the turn block. Bytes that are
+    /// not UTF-8 read as replacement characters.
     pub fn read_memory(&self, id: &MemberId) -> io::Result<RoleText> {
-        let path = self.removable_home(id)?.join(MEMORY_FILE);
-        match read_capped_tail(&path, MAX_MEMORY_BYTES) {
+        match read_capped_tail(&self.memory_path(id)?, MAX_MEMORY_BYTES) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(RoleText::default()),
             result => result,
         }
     }
 
-    fn write_memory(&self, id: &MemberId, text: &str) -> io::Result<()> {
-        if text.len() > MAX_MEMORY_BYTES {
-            return Err(io::Error::other("MEMORY.md would exceed 64 KiB"));
+    /// The file as it is, up to one byte over the cap.
+    fn memory_bytes(&self, id: &MemberId) -> io::Result<Vec<u8>> {
+        match read_start(&self.memory_path(id)?, MAX_MEMORY_BYTES + 1) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            result => result,
         }
-        // Refuse existing links/devices before replacing, including broken links.
-        self.read_memory(id)?;
-        let path = self.removable_home(id)?.join(MEMORY_FILE);
-        atomic_file::replace(&path, text.as_bytes())
+    }
+
+    /// Add `entry` as a line at the end of the file, after whatever the
+    /// member put there meanwhile.
+    fn append_memory(&self, id: &MemberId, entry: &str) -> Result<(), CrewError> {
+        let path = self.memory_path(id).map_err(memory_error)?;
+        let is_new = !path.try_exists().map_err(memory_error)?;
+        let mut file = open_to_append(&path).map_err(memory_error)?;
+        let mut bytes = Vec::new();
+        (&file)
+            .take(MAX_MEMORY_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(memory_error)?;
+        let text = editable(bytes)?;
+        let line = if text.is_empty() || text.ends_with('\n') {
+            format!("{entry}\n")
+        } else {
+            format!("\n{entry}\n")
+        };
+        if text.len() + line.len() > MAX_MEMORY_BYTES {
+            return Err(CrewError::TooLarge {
+                what: "MEMORY.md (bytes)".into(),
+                limit: MAX_MEMORY_BYTES,
+            });
+        }
+        // One write, so a line of the member is never split.
+        file.write_all(line.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(memory_error)?;
+        if let Some(home) = path.parent().filter(|_| is_new) {
+            atomic_file::sync_directory(home).map_err(memory_error)?;
+        }
+        Ok(())
+    }
+
+    /// Replace the file with `next` while it still holds `read`. Answers
+    /// `false`, replacing nothing, when it changed.
+    fn replace_memory(&self, id: &MemberId, read: &[u8], next: &str) -> io::Result<bool> {
+        let mut changed = false;
+        let replaced = atomic_file::replace_checked(&self.memory_path(id)?, next.as_bytes(), || {
+            changed = self.memory_bytes(id)? != read;
+            if changed {
+                return Err(io::Error::other("MEMORY.md changed"));
+            }
+            Ok(())
+        });
+        if changed {
+            return Ok(false);
+        }
+        replaced.map(|()| true)
     }
 }
 
@@ -147,74 +219,91 @@ impl CrewStore {
             .map_err(memory_error)
     }
 
-    /// Append one note or remove the matching line, preserving every other byte.
+    /// Append one note or remove the matching line, preserving every other
+    /// byte, also what the member writes at the same moment.
     pub fn change_memory(&self, id: &str, change: MemoryChange<'_>) -> Result<MemoryView, CrewError> {
         let _writer = self.writer.lock();
         let id = self.memory_member(id, true)?;
-        let contents = self.homes().read_memory(&id).map_err(memory_error)?;
-        if contents.truncated {
-            return Err(CrewError::Invalid(
-                "MEMORY.md exceeds 64 KiB; edit the file before changing notes".into(),
-            ));
-        }
-        let text = match change {
-            MemoryChange::Add(text) => {
-                let text = text.trim();
-                if text
-                    .chars()
-                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-                {
-                    return Err(CrewError::Invalid(
-                        "a memory note must be single-line text without control characters".into(),
-                    ));
-                }
-                if !(1..=500).contains(&text.chars().count()) {
-                    return Err(CrewError::Invalid(
-                        "a memory note must be 1..=500 characters".into(),
-                    ));
-                }
-                let mut next = contents.text;
-                if !next.is_empty() && !next.ends_with('\n') {
-                    next.push('\n');
-                }
-                next.push_str(&format!(
-                    "- {text} <!-- crew-note:{} added:{} -->\n",
-                    uuid::Uuid::new_v4(),
-                    super::store::now_ms() / 1000
-                ));
-                next
-            }
-            MemoryChange::Remove(id) => {
-                let entries = note_lines(&contents.text);
-                let mut matching = entries.iter().filter(|(_, note)| note.id == id);
-                let Some((remove_index, _)) = matching.next() else {
-                    return Err(CrewError::Invalid("unknown memory note id".into()));
-                };
-                if matching.next().is_some() {
-                    return Err(CrewError::Invalid("ambiguous memory note id".into()));
-                }
-                let remove_index = *remove_index;
-                contents
-                    .text
-                    .split_inclusive('\n')
-                    .enumerate()
-                    .filter_map(|(index, line)| (index != remove_index).then_some(line))
-                    .collect()
-            }
+        let contents = match change {
+            MemoryChange::Add(text) => self.add_note(&id, text)?,
+            MemoryChange::Remove(note) => self.remove_note(&id, note, || {})?,
         };
-        if text.len() > MAX_MEMORY_BYTES {
-            return Err(CrewError::TooLarge {
-                what: "MEMORY.md (bytes)".into(),
-                limit: MAX_MEMORY_BYTES,
-            });
-        }
-        self.homes().write_memory(&id, &text).map_err(memory_error)?;
         log::info!("[crew] memory changed for {id}");
         self.announce();
-        Ok(view(&RoleText {
-            text,
-            truncated: false,
-        }))
+        Ok(view(&contents))
+    }
+
+    /// Answers the file after the add.
+    fn add_note(&self, id: &MemberId, text: &str) -> Result<RoleText, CrewError> {
+        let text = text.trim();
+        if text
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(CrewError::Invalid(
+                "a memory note must be single-line text without control characters".into(),
+            ));
+        }
+        if !(1..=500).contains(&text.chars().count()) {
+            return Err(CrewError::Invalid(
+                "a memory note must be 1..=500 characters".into(),
+            ));
+        }
+        let entry = format!(
+            "- {text} <!-- crew-note:{} added:{} -->",
+            uuid::Uuid::new_v4(),
+            super::store::now_ms() / 1000
+        );
+        for _ in 0..MAX_TRIES {
+            self.homes().append_memory(id, &entry)?;
+            // An editor that saves by renaming can have replaced the file
+            // that was open for the append.
+            let contents = self.homes().read_memory(id).map_err(memory_error)?;
+            if contents.text.contains(&entry) {
+                return Ok(contents);
+            }
+        }
+        Err(kept_changing())
+    }
+
+    /// Answers the file after the removal. `computed` runs before each try to
+    /// replace the file, so a test can change it there.
+    fn remove_note(
+        &self,
+        id: &MemberId,
+        note_id: &str,
+        mut computed: impl FnMut(),
+    ) -> Result<RoleText, CrewError> {
+        for _ in 0..MAX_TRIES {
+            let read = self.homes().memory_bytes(id).map_err(memory_error)?;
+            let text = editable(read.clone())?;
+            let entries = note_lines(&text);
+            let mut matching = entries.iter().filter(|(_, note)| note.id == note_id);
+            let Some((remove_index, _)) = matching.next() else {
+                return Err(CrewError::Invalid("unknown memory note id".into()));
+            };
+            if matching.next().is_some() {
+                return Err(CrewError::Invalid("ambiguous memory note id".into()));
+            }
+            let next: String = text
+                .split_inclusive('\n')
+                .enumerate()
+                .filter_map(|(index, line)| (index != *remove_index).then_some(line))
+                .collect();
+            computed();
+            if self
+                .homes()
+                .replace_memory(id, &read, &next)
+                .map_err(memory_error)?
+            {
+                return Ok(RoleText {
+                    text: next,
+                    truncated: false,
+                });
+            }
+            log::info!("[crew] MEMORY.md of {id} changed during an edit; reading it again");
+        }
+        Err(kept_changing())
     }
 }
 
@@ -226,6 +315,11 @@ pub enum MemoryChange<'a> {
 fn memory_error(_: io::Error) -> CrewError {
     log::warn!("[crew] memory file operation failed");
     CrewError::Io("MEMORY.md could not be read or written safely".into())
+}
+
+fn kept_changing() -> CrewError {
+    log::warn!("[crew] MEMORY.md kept changing during an edit");
+    CrewError::Io("MEMORY.md kept changing while it was edited; try again".into())
 }
 
 #[cfg(test)]
