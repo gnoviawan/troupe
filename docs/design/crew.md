@@ -55,6 +55,18 @@ The host lists at most 100 runs and 50 resolved requests, Code chats' included. 
 
 On a phone both pages sit under the shell's header and above its tab bar. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`, and for event routines `crew-routines`, `crew-routines-failing` and `crew-routine-sign-in`.
 
+## Ideas and looking around
+
+A member who may suggest leaves ideas, and **Ideas from your crew** on Today lists the ones nobody has answered, under what waits on the user. The words are a model's, so they are drawn whole, wrapped and as plain text: no Markdown, no links, nothing behind "more". Start sends exactly the text on the row, and "Edit before starting" is the only way to send another. The host never runs an idea nobody started.
+
+A row stays where it is. New ideas go below the ones on screen, and what became of an idea takes its row's place for ten seconds: "Leo is on it" with Open, "Put away" with Undo, or "Already answered on another device". A start whose answer the link lost is tried again under the same command id, so the member gets it once. Ideas do not count in the Crew badge; the section shows its own number.
+
+**Looking around** is the last block beside the page, or under the ideas on a phone. It has a line per member who is not Quiet: the last check and whether it found anything, or a moon and why nobody looks now. The host sends nothing when such a reason ends by the clock, so the client ends it at its `until`. A line opens the member's About page. The mockup's "is checking new email" is not drawn: the host does not say that a look is under way.
+
+In the chat a started idea is a marker with its text under it, in Simple and Detailed. The host's turn id (`turn:idea-…`) decides that, never the words, because a person can type them too.
+
+The `initiative` watch starts when Today opens, never at boot, and an older host shows neither block. Snapshot scenes: `crew-ideas`, `crew-ideas-starting`, `crew-ideas-notes`, `crew-ideas-menu`, `crew-ideas-edit`, `crew-ideas-hard`, `crew-looking-around` and `crew-idea-marker`.
+
 ## Apps
 
 Crew Settings → Apps lists the host's MCP servers as apps. **Installed** shows what is in, **All** searches the MCP catalog; there are no categories, because the catalog has none. A card carries one state: On with the members who use the app, Add, Sign in again, or Off. A card shows the catalog's title. The registry keeps that title beside the server's saved name (`google-calendar`), and a server the user renames shows its own name. A card opens a side sheet with the sign-in and a switch per member, which edits that member's `mcpServers`.

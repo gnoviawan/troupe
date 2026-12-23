@@ -92,6 +92,7 @@ import {
   HistoryIcon,
   Home01Icon,
   HourglassIcon,
+  Idea01Icon,
   Image02Icon,
   InboxIcon,
   InformationCircleIcon,
@@ -119,6 +120,7 @@ import {
   MinusIcon,
   MonitorIcon,
   MonitorSmartphoneIcon,
+  Moon02Icon,
   MoreHorizontalIcon,
   MusicNote01Icon,
   NetworkIcon,
@@ -251,6 +253,8 @@ export const User = hugeIcon('User', UserIcon)
 export const UserPlus = hugeIcon('UserPlus', UserPlusIcon)
 export const Users = hugeIcon('Users', UsersIcon)
 export const Sun = hugeIcon('Sun', SunIcon)
+export const Moon = hugeIcon('Moon', Moon02Icon)
+export const Lightbulb = hugeIcon('Lightbulb', Idea01Icon)
 export const X = hugeIcon('X', XIconData)
 export const Plus = hugeIcon('Plus', PlusIcon)
 export const Minus = hugeIcon('Minus', MinusIcon)

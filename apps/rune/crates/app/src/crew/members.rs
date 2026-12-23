@@ -61,6 +61,8 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    /// The crew's ideas and how it looks around for them.
+    pub(crate) initiative: super::initiative::InitiativeUi,
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
@@ -191,6 +193,8 @@ pub(crate) enum Call {
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
+    /// The crew's ideas.
+    Initiative(super::initiative::IdeaCall),
     Approval(super::approvals::ApprovalCall),
     Group(super::groups::GroupCall),
     /// A request about a group's conversation, with a command's fingerprint.
@@ -581,6 +585,10 @@ impl State {
         match &call {
             Call::Routine(act, tag) => {
                 self.crew_routine_reply(act.clone(), *tag, result);
+                return;
+            }
+            Call::Initiative(call) => {
+                self.crew_initiative_reply(call.clone(), result);
                 return;
             }
             Call::Settings(settings) => {

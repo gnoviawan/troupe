@@ -55,6 +55,10 @@ pub fn view(
         }
         let due = item.take_if(|i| i.at < message.timestamp);
         content = content.children(with_item(s, t, member, phone, tool_steps(s, t, session, &steps), due));
+        if let Some(marker) = idea_marker(t, message, phone) {
+            content = content.child(marker);
+            continue;
+        }
         let words = message
             .blocks
             .iter()
@@ -236,6 +240,40 @@ pub(crate) fn hired_words(at: f64) -> String {
     } else {
         format!("Hired {}", super::local_time::day_date(at))
     }
+}
+
+/// An idea the person started: a work row with its title in place of the message the host
+/// posted, and what the member was sent under it in either reading. That text can be the
+/// person's own by then, and it is plain text as on Today.
+fn idea_marker(t: &Tokens, message: &model::acp::types::ChatMessage, phone: bool) -> Option<El> {
+    if message.role != Role::User {
+        return None;
+    }
+    let words = message.blocks.first()?.get("text").and_then(serde_json::Value::as_str)?;
+    let (title, body) = model::crew_initiative::chat_marker(&message.id, words)?;
+    let id = &message.id;
+    let head = text(format!("Idea · {title} · {}", clock(message.timestamp)))
+        .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .wrap()
+        .shrink()
+        .min_w(0.0);
+    let line = row()
+        .w_full()
+        .min_h(20.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(&i::LIGHTBULB, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(head);
+    let body = (!body.is_empty() && body != title).then(|| {
+        text(body.to_owned())
+            .key(format!("crew-idea-marker-body-{id}"))
+            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+            .color(t.colors.foreground)
+            .wrap()
+            .pl(20.0)
+    });
+    Some(col().key(format!("crew-idea-marker-{id}")).w_full().gap(4.0).child(line).children(body))
 }
 
 /// A work row that stands in for a message nobody typed.

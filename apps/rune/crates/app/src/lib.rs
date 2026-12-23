@@ -207,6 +207,8 @@ mod crew_rooms_tests;
 #[cfg(test)]
 mod crew_routine_events_tests;
 #[cfg(test)]
+mod crew_initiative_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1371,6 +1373,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    changed |= state.crew_initiative_tick();
+    state.crew_initiative_wake(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
     changed |= state.crew_intro_tick();
@@ -1536,6 +1540,14 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
             ("crew-routine-marker-detailed", crew::marker_detailed_scene),
+            ("crew-ideas", crew::ideas_scene),
+            ("crew-ideas-starting", crew::ideas_starting_scene),
+            ("crew-ideas-notes", crew::ideas_notes_scene),
+            ("crew-ideas-menu", crew::ideas_menu_scene),
+            ("crew-ideas-edit", crew::ideas_edit_scene),
+            ("crew-ideas-hard", crew::ideas_hard_scene),
+            ("crew-looking-around", crew::looking_around_scene),
+            ("crew-idea-marker", crew::idea_marker_scene),
             ("crew-schedule", crew::schedule_scene),
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),

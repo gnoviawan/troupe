@@ -876,6 +876,34 @@ async function run() {
     return `${rows}, ${panel}, ${edit}`
   })
 
+  await step("start one of the crew's ideas on Today and put another away", async () => {
+    const script = join(import.meta.dirname, 'ideas.ts')
+    const ready = join(out, 'server', 'fixture-ready')
+    const { stdout } = await execFileAsync('bun', [script, 'ana-2', ready], { timeout: 90_000 })
+    const ideas = JSON.parse(stdout.trim().split('\n').at(-1))
+    if (!ideas.supported) return skipped('this host has no crew initiative yet')
+    const turns = await countElements(TURN_END)
+    await clickKey('crew-nav-Today')
+    await poll('the idea', { key: `crew-idea-start-${ideas.start}` }, 20_000)
+    await poll("why Ana doesn't look around", { key: 'crew-looking-ana-2' }, 10_000)
+    const shown = await snapSettled('ideas')
+    await clickKey(`crew-idea-dismiss-${ideas.away}`)
+    await clickKey(`crew-idea-undo-${ideas.away}`)
+    await poll('the idea brought back', { key: `crew-idea-start-${ideas.away}` }, 10_000)
+    await clickKey(`crew-idea-start-${ideas.start}`)
+    await poll('that Ana is on it', { key: `crew-idea-open-${ideas.start}` }, 60_000)
+    const taken = await snapSettled('idea-started')
+    await clickKey(`crew-idea-open-${ideas.start}`)
+    await poll('the idea in the chat', { keyPrefix: 'crew-idea-marker-turn:idea-' }, 20_000)
+    const deadline = Date.now() + 90_000
+    while ((await countElements(TURN_END)) <= turns) {
+      if (Date.now() >= deadline) throw new Error("no reply to Ana's idea")
+      await sleep(250)
+    }
+    await waitForComposerReady()
+    return `${shown}, ${taken}, ${await snapSettled('idea-chat')}`
+  })
+
   await step(
     'resize to a 390×844 phone window, visit its pages and show the member list drawer',
     async () => {
