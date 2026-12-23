@@ -2876,6 +2876,9 @@ impl AcpManager {
         if let Some(engine) = crate::acp::orchestrator::installed() {
             engine.chat_deleted(session_id).await;
         }
+        if let Some(crew) = crate::crew::installed() {
+            crew.requests.chat_deleted(session_id);
+        }
         Ok(())
     }
 

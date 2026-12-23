@@ -190,13 +190,12 @@ async fn a_delete_of_a_routine_approved_meanwhile_is_a_conflict() {
         .service
         .create_routine(&member, hourly("Digest", "hi"))
         .unwrap();
-    let edit = json!({
-        "memberId": "rt-stale-delete", "routineId": proposed.id, "baseRevision": proposed.revision,
-        "name": "Digest", "message": "hello", "enabled": true,
-        "when": { "kind": "cron", "expr": "0 8 * * *", "timezone": "UTC" },
+    let approve = json!({
+        "routineId": proposed.id, "revision": proposed.revision, "enabled": true,
     });
-    let approved = ok(env, "crew_routine_save", Some("stale-1"), edit).await;
+    let approved = ok(env, "crew_routine_approve", Some("stale-1"), approve).await;
     let current = approved["routine"]["revision"].as_u64().unwrap();
+    assert_eq!(approved["routine"]["approvedRevision"], current);
 
     let stale = json!({ "routineId": proposed.id, "revision": proposed.revision });
     let refused = send(env, "crew_routine_delete", None, stale).await;

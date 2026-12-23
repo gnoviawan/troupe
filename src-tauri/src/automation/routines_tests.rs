@@ -359,6 +359,17 @@ async fn a_proposal_runs_only_after_its_approval() {
         .unwrap();
     assert!(approved.armed());
     assert_eq!(approved.next_run_at, Some(HOUR));
+    assert_eq!(approved.revision, proposed.revision + 1);
+    assert!(matches!(
+        host.service
+            .approve_routine(&proposed.id, proposed.revision, false),
+        Err(ServiceError::RevisionConflict { current }) if current == approved.revision
+    ));
+    let off = host
+        .service
+        .approve_routine(&approved.id, approved.revision, false)
+        .unwrap();
+    assert_eq!((off.revision, off.armed()), (approved.revision, false));
     let run = host.service.run_routine_now(&approved.id, None).unwrap();
     assert_eq!(
         (

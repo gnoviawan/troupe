@@ -1,11 +1,11 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft, in memory only.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
@@ -111,11 +111,15 @@ impl ApprovalRequest {
 struct Ledger {
     version: u32,
     requests: Vec<ApprovalRequest>,
-    /// The text of each edit whose follow-up is still queued, by request id,
-    /// so a restart can send it. Never part of [`RequestStore::view`], and
-    /// left out when it may hold a secret.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    /// The text of each edit whose follow-up is still queued, by request id.
+    /// Never part of [`RequestStore::view`]. It is saved so a restart can
+    /// send it, unless it may hold a secret: then it stays in memory only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", serialize_with = "without_secrets")]
     edits: BTreeMap<String, String>,
+}
+
+fn without_secrets<S: Serializer>(edits: &BTreeMap<String, String>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(edits.iter().filter(|(_, text)| !contains_secret(text)))
 }
 
 type Listener = Box<dyn Fn(&Value) + Send + Sync>;
@@ -125,6 +129,9 @@ pub struct RequestStore {
     ledger: Mutex<Ledger>,
     writer: Mutex<()>,
     listeners: Mutex<Vec<Listener>>,
+    /// The chats that have a task sending their queued edits. Locked before
+    /// `ledger`, never while holding it.
+    sending: Mutex<HashSet<String>>,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -196,9 +203,9 @@ fn make_private(path: &Path) {
     let _ = path;
 }
 
-/// Keep all pending and the newest 500 resolved entries for at most seven
-/// days. A resolved entry loses its draft, and an edit its text once its
-/// follow-up is no longer queued.
+/// Keep all pending entries and queued edits, and the newest 500 other
+/// resolved entries for at most seven days. A resolved entry loses its draft,
+/// and an edit its text once its follow-up is no longer queued.
 fn prune(ledger: &mut Ledger) {
     for request in &mut ledger.requests {
         if request.state != RequestState::Pending { request.draft = None; }
@@ -208,7 +215,7 @@ fn prune(ledger: &mut Ledger) {
     ledger.requests.sort_by_key(ApprovalRequest::resolved_at);
     ledger.requests.reverse();
     ledger.requests.retain(|r| {
-        if r.state == RequestState::Pending { return true; }
+        if r.state == RequestState::Pending || r.edit_deadline().is_some() { return true; }
         resolved += 1;
         resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
     });
@@ -247,7 +254,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]) };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashSet::new()) };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -330,11 +337,51 @@ impl RequestStore {
         }
     }
 
-    /// The edits still to be sent, with their text.
-    pub(super) fn queued_edits(&self) -> Vec<(ApprovalRequest, String)> {
+    /// The chats that have an edit still to be sent.
+    pub(super) fn chats_with_queued_edits(&self) -> BTreeSet<String> {
+        self.ledger.lock().requests.iter().filter(|r| r.edit_deadline().is_some())
+            .map(|r| r.session_id.clone()).collect()
+    }
+
+    /// Become the one task that sends the queued edits of chat `session`.
+    /// False while another one is: it takes an edit queued before this call.
+    pub(super) fn claim_edits(&self, session: &str) -> bool {
+        self.sending.lock().insert(session.to_string())
+    }
+
+    /// The edit of chat `session` that was answered first, with its text. The
+    /// claim ends with the last one.
+    pub(super) fn next_edit(&self, session: &str) -> Option<(ApprovalRequest, String)> {
+        let mut sending = self.sending.lock();
         let ledger = self.ledger.lock();
-        ledger.requests.iter().filter(|r| r.edit_deadline().is_some())
-            .filter_map(|r| Some((r.clone(), ledger.edits.get(&r.request_id)?.clone()))).collect()
+        let next = ledger.requests.iter().filter(|r| r.session_id == session)
+            .filter_map(|r| Some((r.edit_deadline()?, r, ledger.edits.get(&r.request_id)?)))
+            .min_by_key(|(deadline, ..)| *deadline)
+            .map(|(_, request, text)| (request.clone(), text.clone()));
+        if next.is_none() { sending.remove(session); }
+        next
+    }
+
+    pub(super) fn is_edit_queued(&self, id: &str) -> bool {
+        self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.edit_deadline().is_some())
+    }
+
+    /// Chat `session` was deleted: its queued edits are given up, and their
+    /// text with them.
+    pub fn chat_deleted(&self, session: &str) {
+        let queued = |r: &ApprovalRequest| r.session_id == session && r.edit_deadline().is_some();
+        let count = self.ledger.lock().requests.iter().filter(|r| queued(r)).count();
+        if count == 0 { return; }
+        let give_up = |ledger: &mut Ledger| {
+            for request in ledger.requests.iter_mut().filter(|r| queued(r)) {
+                if let Some(answer) = &mut request.answer { answer.follow_up = Some(FollowUp::NotDelivered); }
+            }
+        };
+        if self.change(|ledger| { give_up(ledger); Ok(()) }).is_err() {
+            self.apply_live(give_up);
+            log::warn!("[crew-approvals] the edits of a deleted chat could not be removed from the saved ledger");
+        }
+        log::info!("[crew-approvals] gave up {count} edited follow-up(s) of a deleted chat");
     }
 
     /// Note what became of an edit's replacement prompt. Its text is dropped
@@ -352,12 +399,11 @@ impl RequestStore {
     }
 
     /// Record an answer. `edit` is the text that replaces the draft; it is
-    /// saved in the same write that says its follow-up is queued.
+    /// kept in the same write that says its follow-up is queued.
     pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edit: Option<&str>) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
         let edited = edit.is_some();
-        let kept = edit.filter(|text| !contains_secret(text));
-        if edited && kept.is_none() {
+        if edit.is_some_and(contains_secret) {
             log::info!("[crew-approvals] edited text not saved; it may hold a secret");
         }
         let update = |ledger: &mut Ledger| {
@@ -378,7 +424,7 @@ impl RequestStore {
                         answer.follow_up.get_or_insert(FollowUp::Queued);
                     }
                 }
-                if let Some(text) = kept { ledger.edits.insert(id.to_string(), text.to_string()); }
+                if let Some(text) = edit { ledger.edits.insert(id.to_string(), text.to_string()); }
             }
         };
         let result = self.change(|ledger| { update(ledger); Ok(()) });

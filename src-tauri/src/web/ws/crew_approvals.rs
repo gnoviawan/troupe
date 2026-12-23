@@ -91,19 +91,9 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
     if let Some(rule) = rule { return WsReply::ok(id, Some(json!({"rule": rule}))); }
-    let session_id = crate::acp::SessionId(entry.session_id.clone());
-    if crate::acp::chat_turn::live_owner(&env.acp, &session_id).await.is_none() {
-        store.requests.set_follow_up(request_id, crate::crew::requests::FollowUp::NotDelivered);
-        log::warn!("[crew-approvals] edited follow-up has no live chat owner");
-        return WsReply::err_with_code(id, FOLLOW_UP_NOT_DELIVERED, "the tool was rejected, but the chat's agent is not running, so the edited text was not sent");
-    }
-    crate::crew::follow_up::queue_edit(Arc::clone(&env.acp), Arc::clone(&env.relay), Arc::clone(&store), entry, parsed.text.unwrap_or_default());
+    crate::crew::follow_up::queue_edit(&env.acp, &env.relay, &store, &entry.session_id);
     WsReply::ok(id, Some(store.requests.view()))
 }
-
-/// The edit was answered (the tool rejected) but its replacement prompt
-/// could not be sent; the request shows `followUp: "not_delivered"`.
-pub(super) const FOLLOW_UP_NOT_DELIVERED: &str = "CREW_FOLLOW_UP_NOT_DELIVERED";
 
 fn invalid(id: String, message: &str) -> WsReply {
     WsReply::err_with_code(id, "VALIDATION_ERROR", message)

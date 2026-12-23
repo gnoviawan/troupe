@@ -540,18 +540,23 @@ impl AutomationService {
     }
 
     /// A person approves a proposed routine, on or off. On needs a slot
-    /// ahead.
+    /// ahead. Approving raises the revision, so a write or a delete from
+    /// someone who still sees the proposal is a conflict. One already
+    /// approved is only turned on or off and keeps its revision.
     pub fn approve_routine(
         &self,
         id: &AutomationId,
         revision: u64,
         enabled: bool,
     ) -> ServiceResult<Automation> {
-        let next = self.routine(id)?;
+        let mut next = self.routine(id)?;
         if next.revision != revision {
             return Err(ServiceError::RevisionConflict {
                 current: next.revision,
             });
+        }
+        if next.approved_revision != Some(revision) {
+            next.revision = revision + 1;
         }
         let issues = super::graph::validate(&next);
         if !issues.is_empty() {
@@ -564,7 +569,8 @@ impl AutomationService {
             self.engine().now_ms(),
         )?;
         log::info!(
-            "[Automation] routine {id} approved at revision {revision} (enabled: {enabled})"
+            "[Automation] routine {id} approved at revision {} (enabled: {enabled})",
+            saved.revision
         );
         self.changed(&saved);
         Ok(saved)
