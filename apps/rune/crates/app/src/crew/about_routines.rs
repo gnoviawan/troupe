@@ -13,8 +13,8 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::section_meta;
 use crate::State;
-use crate::crew::about_state::AboutTab;
 use crate::crew::local_time;
+use crate::crew::routine_app::{Fix, count_today, failing_line};
 use crate::crew::routine_ask::ask;
 use crate::crew::routine_parts::{FADE, paused_note, routine_line, runs_failed, short_line, time, try_again};
 use crate::crew::routines::RunsOf;
@@ -66,7 +66,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         let failed = runs
             .failed
             .then(|| runs_failed(t, "crew-routine-runs-failed", RunsOf::Member(m.id.clone()), phone));
-        let rows = runs.rows.iter().map(|run| run_row(t, m, run, phone));
+        let rows = runs.rows.iter().map(|run| run_row(s, t, m, run, phone));
         out.push(section_meta(
             t,
             "crew-routine-runs",
@@ -121,6 +121,7 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
     let ui = &s.crew_ui.routines;
     let locked = s.routines_locked();
     let id = routine.id.clone();
+    let count = count_today(s, routine);
     let line = if routine.proposed {
         "Check before it's on".to_owned()
     } else if full {
@@ -130,12 +131,16 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
     };
     let ink = if routine.proposed {
         c.warning
-    } else if routine.unseen_failures > 0 && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
+    } else if routine.unseen_failures > 0 && count.is_none() && (routine.enabled || routine.spent(crate::ids::now_ms() as i64)) {
         c.destructive
     } else {
         c.muted_foreground
     };
     let (name_size, line_size) = if phone { (15.0, 13.0) } else { (12.0, 12.0) };
+    let line = text(line)
+        .key(format!("crew-routine-line-{id}"))
+        .font(sans(line_size, 400.0, if phone { 18.0 } else { 16.0 }))
+        .color(ink);
     let words = col()
         .key("words")
         .grow(1.0)
@@ -147,14 +152,13 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
                 .single_line()
                 .truncate_fade_width(FADE),
         )
-        .child(
-            text(line)
-                .key(format!("crew-routine-line-{id}"))
-                .font(sans(line_size, 400.0, if phone { 18.0 } else { 16.0 }))
-                .color(ink)
-                .single_line()
-                .truncate_fade_width(FADE),
-        );
+        .child(if full && count.is_some() {
+            // The count comes last, after words that can fill a line or two.
+            line.wrap().max_lines(3)
+        } else {
+            line.single_line().truncate_fade_width(FADE)
+        })
+        .children(failing_line(s, t, m, routine, &format!("crew-routine-failing-{id}"), phone));
     let open_id = id.clone();
     let mut out = row()
         .key(format!("crew-routine-{id}"))
@@ -235,7 +239,7 @@ fn row_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .overlay(t, layer, &format!("crew-routine-more-{id}"));
 }
 
-fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool) -> El {
+fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool) -> El {
     let c = &t.colors;
     let id = &run.run_id;
     let (glyph, ink) = match run.status {
@@ -244,7 +248,8 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
         RunStatus::Running => (&i::CIRCLE_DASHED, c.muted_foreground),
         _ => (&i::CIRCLE_MINUS, c.muted_foreground),
     };
-    let fix = run.signed_out_app().is_some();
+    let fix = Fix::of(s, run);
+    let result = run.with_items(run.result(&m.name, local_time::clock));
     let member = m.id.clone();
     let out = row()
         .key(format!("crew-routine-run-{id}"))
@@ -254,7 +259,7 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
         .items_center()
         .child(icon(glyph, 14.0).color(ink).a11y_hidden())
         .child(
-            text(format!("{} · {}", run.routine_name, run.result(&m.name, local_time::clock)))
+            text(format!("{} · {result}", run.routine_name))
                 .key(format!("crew-routine-run-line-{id}"))
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
                 .color(c.secondary_foreground)
@@ -265,22 +270,19 @@ fn run_row(t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, phone: bool
         )
         .child(time(t, local_time::ended(run.at(), crate::ids::now_ms() as i64), phone));
     // A run that never reached the chat has nothing to open.
-    if !fix && run.chat_id.is_none() {
+    if fix.is_none() && run.chat_id.is_none() {
         return out;
     }
     out.child(
-        Button::new(if fix { "Fix" } else { "Open" })
+        Button::new(fix.as_ref().map_or("Open", Fix::label))
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Xs)
             .build(t)
             .key(format!("crew-routine-run-open-{id}"))
             .min_h(if phone { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| {
-                if fix {
-                    s.select_about_tab(AboutTab::Abilities);
-                } else {
-                    s.open_crew_member(&member);
-                }
+            .on_press(move |s: &mut State| match &fix {
+                Some(fix) => fix.run(s),
+                None => s.open_crew_member(&member),
             }),
     )
 }

@@ -116,6 +116,17 @@ fn a_catch_up_run_stands_where_it_began_and_yesterdays_runs_are_not_today() {
 }
 
 #[test]
+fn the_hosts_own_count_goes_before_the_runs_listed_here() {
+    let mut mail = event("mail");
+    mail["eventsToday"] = json!(9);
+    let runs = [run("1", "mail", "succeeded", HOUR, HOUR)];
+    let routines = list(&[mail]);
+    let days = week(&routines, &runs, 9 * HOUR, midnight(0), |_, _| false);
+    let went: Vec<Went> = days.iter().flat_map(|d| &d.slots).map(|s| s.went).collect();
+    assert_eq!(went, [Went::AllDay { done: 9, held: false }], "one row, today only");
+}
+
+#[test]
 fn an_event_routine_is_one_row_today_with_its_count_and_its_failures_beside_it() {
     let runs = [
         run("1", "mail", "succeeded", HOUR, HOUR),

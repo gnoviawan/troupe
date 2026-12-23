@@ -71,12 +71,53 @@ fn a_member_without_a_face_keeps_the_same_face_forever() {
 fn shuffle_always_changes_character_and_colour() {
     let mut face = Face::new(0, 0, 1, 0, 1);
     for seed in 0..300 {
-        let next = face.shuffled(seed);
+        let next = face.shuffled(seed, &[]);
         assert_ne!(next.kind, face.kind);
         assert_ne!(next.tone, face.tone);
         assert_eq!(Face::parse(&next.encode()), Some(next));
         face = next;
     }
+}
+
+#[test]
+fn shuffle_never_lands_on_a_taken_face_while_a_free_one_is_left() {
+    let looks: Vec<Face> = (0..48).map(|n| Face::new(n % 6, n / 6, 0, 0, 0)).collect();
+    let face = Face::new(2, 3, 1, 0, 1);
+    for seed in 0..100 {
+        let next = face.shuffled(seed, &looks[..24]);
+        assert!(next.tone > 3 && next.kind != face.kind, "{next:?} is free and has another character");
+        // One look is left, whether or not it shares the character or the colour.
+        for left in &looks {
+            let taken: Vec<Face> = looks.iter().copied().filter(|f| f != left).collect();
+            let next = face.shuffled(seed, &taken);
+            assert_eq!((next.kind, next.tone), (left.kind, left.tone));
+        }
+    }
+}
+
+#[test]
+fn a_free_face_is_one_nobody_has_while_any_is_left() {
+    let writer = Face::new(1, 3, 0, 0, 4);
+    assert_eq!(writer.free(&[Face::new(0, 0, 0, 0, 0)]), writer, "a face nobody has is kept");
+    let mut crew = vec![writer];
+    for _ in 1..48 {
+        let next = writer.free(&crew);
+        assert!(
+            crew.iter().all(|f| (f.kind, f.tone) != (next.kind, next.tone)),
+            "{next:?} looks like someone else"
+        );
+        crew.push(next);
+    }
+    assert_eq!(crew[1], Face::new(1, 4, 0, 0, 4), "the colour changes first");
+    for _ in 0..50 {
+        let next = writer.free(&crew);
+        assert!(!crew.contains(&next), "every look is taken, so a detail changes");
+        crew.push(next);
+    }
+    let all: Vec<Face> = (0..6 * 8 * 4 * 3 * 6_u32)
+        .map(|n| Face::new((n % 6) as u8, (n / 6 % 8) as u8, (n / 48 % 4) as u8, (n / 192 % 3) as u8, (n / 576) as u8))
+        .collect();
+    assert_eq!(writer.free(&all), writer, "none is left");
 }
 
 #[test]

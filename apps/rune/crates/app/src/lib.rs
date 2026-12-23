@@ -205,6 +205,8 @@ mod crew_groups_tests;
 #[cfg(test)]
 mod crew_rooms_tests;
 #[cfg(test)]
+mod crew_routine_events_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1519,6 +1521,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-routines-proposal", crew::routines_proposal_scene),
             ("crew-routines-unsupported", crew::routines_unsupported_scene),
             ("crew-routines-paused", crew::routines_paused_scene),
+            ("crew-routines-failing", crew::routines_failing_scene),
             ("crew-routine-new", crew::dialog_new_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
             ("crew-routine-late", crew::dialog_late_scene),
@@ -1526,6 +1529,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-routine-changed", crew::dialog_changed_scene),
             ("crew-routine-off", crew::dialog_off_scene),
             ("crew-routine-panel", crew::panel_scene),
+            ("crew-routine-sign-in", crew::panel_sign_in_scene),
             ("crew-routine-once-failed", crew::once_failed_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-routines", crew::today_columns_scene),

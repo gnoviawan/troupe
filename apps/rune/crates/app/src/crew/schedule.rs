@@ -298,7 +298,9 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
             cadence.unwrap_or_else(|| "Later".to_owned())
         }
         Went::Often { done: 0, .. } => "Several times".to_owned(),
-        Went::Often { done, .. } | Went::AllDay { done, .. } => times(done, cut(s)),
+        Went::Often { done, .. } => times(done, cut(s)),
+        // The host counted these itself, so none can be missing.
+        Went::AllDay { done, .. } => times(done, cut(s) && routine.is_none_or(|r| r.events_today.is_none())),
     };
     let at = match slot.went {
         Went::AllDay { .. } => "All day".to_owned(),

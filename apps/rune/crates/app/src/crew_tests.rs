@@ -399,10 +399,44 @@ fn hire_job_prefills_role_title_and_face_and_sends_avatar() {
     s.crew_job("Writer");
     let e = s.crew_ui.editor.as_ref().unwrap();
     assert_eq!(e.title.text, "Writer");
-    assert_eq!(e.face, model::crew_face::Face::new(1, 3, 0, 0, 4));
+    // The Writer's own face is Mia's here, so the new one wears the next colour.
+    assert_eq!(e.face, model::crew_face::Face::new(1, 4, 0, 0, 4));
     assert!(e.role.text.contains("captions"));
     s.save_crew_member(false);
-    assert_eq!(last_upsert(&s)["member"]["avatar"], "face2:1.3.0.0.4");
+    assert_eq!(last_upsert(&s)["member"]["avatar"], "face2:1.4.0.0.4");
+}
+
+#[test]
+fn a_face_the_user_picked_stays_when_they_pick_a_job() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.edit_crew_member(None);
+    // Mia's own face, on purpose.
+    let mia = model::crew_face::Face::new(1, 3, 0, 0, 4);
+    for part in model::crew_face::Part::ALL {
+        s.set_crew_face(part, mia.get(part));
+    }
+    s.crew_job("Researcher");
+    assert_eq!(s.crew_ui.editor.as_ref().unwrap().face, mia);
+}
+
+#[test]
+fn a_hire_gives_up_a_face_someone_took_meanwhile_unless_the_user_picked_it() {
+    for picked in [false, true] {
+        let mut s = State::default();
+        crate::crew::hire_scene(&mut s);
+        s.edit_crew_member(None);
+        s.crew_ui.editor.as_mut().unwrap().name = rune::TextEdit::new("Rani");
+        s.crew_job("Writer");
+        let face = s.crew_ui.editor.as_ref().unwrap().face;
+        if picked {
+            s.set_crew_face(model::crew_face::Part::Kind, face.kind);
+        }
+        s.crew.members[0].rest.insert("avatar".into(), json!(face.encode()));
+        s.save_crew_member(false);
+        let sent = last_upsert(&s)["member"]["avatar"].as_str().and_then(model::crew_face::Face::parse).unwrap();
+        assert_eq!((sent.kind, sent.tone) == (face.kind, face.tone), picked);
+    }
 }
 
 fn last_upsert(s: &State) -> Value {
