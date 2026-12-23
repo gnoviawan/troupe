@@ -1,0 +1,310 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! The transcript on disk: paging, revisions, what a member missed, and the
+//! changes of a turn's state that may happen once.
+
+use super::*;
+
+const GROUP: &str = "launch";
+
+fn store() -> (RoomStore, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    (store, dir)
+}
+
+fn target(member: &str) -> Target {
+    Target {
+        member_id: member.to_string(),
+        name: member.to_uppercase(),
+        hire: 1,
+    }
+}
+
+/// Posts `text` for `members` and answers the message and its turns' ids.
+fn post(store: &RoomStore, text: &str, members: &[&str], at: i64) -> Vec<String> {
+    let targets = members.iter().map(|id| target(id)).collect();
+    store
+        .post(GROUP, text, &[], targets, None, at)
+        .unwrap()
+        .iter()
+        .map(|entry| entry.id().to_string())
+        .collect()
+}
+
+/// Takes the queued turn `id` and gives it to the member's chat.
+fn run(store: &RoomStore, id: &str) -> Turn {
+    let turn = store.claim(id, 5).unwrap().unwrap();
+    store.accepted(id, "a-chat").unwrap().unwrap();
+    turn
+}
+
+fn finish(store: &RoomStore, id: &str, end: End) -> Option<Turn> {
+    store.finish(id, TurnState::Running, end, 9).unwrap()
+}
+
+fn texts(posted: &[Posted]) -> Vec<&str> {
+    posted.iter().map(|posted| posted.text.as_str()).collect()
+}
+
+#[test]
+fn pages_go_back_from_the_newest_entry() {
+    let (store, _dir) = store();
+    for text in ["one", "two", "three"] {
+        post(&store, text, &[], 1);
+    }
+    let text_of = |page: &Page| -> Vec<String> {
+        page.entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Message(message) => message.text.clone(),
+                Entry::Turn(turn) => turn.id.clone(),
+            })
+            .collect()
+    };
+    let newest = store.page(GROUP, None, 2).unwrap();
+    assert_eq!(text_of(&newest), ["two", "three"]);
+    assert!(newest.has_more);
+    let older = store.page(GROUP, Some(newest.entries[0].seq()), 2).unwrap();
+    assert_eq!(text_of(&older), ["one"]);
+    assert!(!older.has_more);
+    assert!(store.page("other", None, 2).unwrap().entries.is_empty());
+}
+
+#[test]
+fn a_transcript_survives_a_reopen_and_every_change_has_a_newer_rev() {
+    let (store, dir) = store();
+    let ids = post(&store, "Go", &["ana"], 1);
+    let queued = store.turn(&ids[1]).unwrap().unwrap();
+    let claimed = run(&store, &ids[1]);
+    assert!(claimed.rev > queued.rev);
+    let done = finish(&store, &ids[1], End::Done(Some("Done.".to_string()))).unwrap();
+    assert!(done.rev > claimed.rev);
+    drop(store);
+
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    let kept = store.turn(&ids[1]).unwrap().unwrap();
+    assert_eq!(kept, done);
+    assert_eq!(kept.text.as_deref(), Some("Done."));
+    assert_eq!(kept.member_name, "ANA");
+    assert_eq!((kept.started_at, kept.finished_at), (Some(5), Some(9)));
+}
+
+#[test]
+fn a_command_sent_again_after_a_reopen_stores_nothing_new() {
+    let (store, dir) = store();
+    let send = |store: &RoomStore| {
+        let targets = vec![target("ana")];
+        let sent = store.post(GROUP, "Go", &[], targets, Some("send-1"), 1);
+        sent.unwrap()
+    };
+    let sent = send(&store);
+    let first = store.turn(sent[1].id()).unwrap().unwrap();
+    store
+        .finish(&first.id, TurnState::Queued, End::Stopped, 2)
+        .unwrap();
+    let again = NewTurn::again(&first, target("ana"), Some("retry-1"));
+    let retried = store.queue(&again, 3).unwrap();
+    assert_eq!(retried.retry_of.as_ref(), Some(&first.id));
+    drop(store);
+
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    let resent = send(&store);
+    assert_eq!(resent.len(), 2);
+    assert_eq!(resent[0], sent[0]);
+    assert_eq!(resent[1].id(), first.id, "as it is now, without the retry");
+    assert_eq!(store.queue(&again, 4).unwrap(), retried);
+    let page = store.page(GROUP, None, 10).unwrap();
+    assert_eq!(page.entries.len(), 3);
+    assert!(store.sent("other", "send-1").unwrap().is_empty());
+    assert!(store.sent(GROUP, "retry-1").unwrap().is_empty());
+}
+
+#[test]
+fn a_turn_is_taken_once_and_ends_once() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana"], 1);
+    let id = &ids[1];
+    assert!(store.claim(id, 2).unwrap().is_some());
+    assert!(store.claim(id, 3).unwrap().is_none());
+    let waits = store.requeue(id, Waiting::Busy).unwrap().unwrap();
+    assert_eq!(waits.state, TurnState::Queued);
+    assert_eq!(waits.waiting, Some(Waiting::Busy));
+    assert_eq!(waits.started_at, None);
+    assert!(store.set_waiting(id, Waiting::Busy).unwrap().is_none());
+
+    assert!(store.claim(id, 4).unwrap().is_some());
+    let stopped = finish(&store, id, End::Stopped).unwrap();
+    assert_eq!(stopped.waiting, None);
+    assert!(finish(&store, id, End::Done(None)).is_none());
+    assert!(store.requeue(id, Waiting::Busy).unwrap().is_none());
+    assert_eq!(store.turn(id).unwrap().unwrap().state, TurnState::Stopped);
+}
+
+#[test]
+fn a_long_reply_is_cut_at_a_character() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana", "ben"], 1);
+    run(&store, &ids[1]);
+    run(&store, &ids[2]);
+    let long = format!("a{}", "é".repeat(MAX_REPLY_BYTES));
+    let cut_off = finish(&store, &ids[1], End::Done(Some(long))).unwrap();
+    assert!(cut_off.truncated);
+    assert_eq!(cut_off.text.unwrap().len(), MAX_REPLY_BYTES - 1);
+    let whole = finish(&store, &ids[2], End::Done(Some("Fine".to_string()))).unwrap();
+    assert!(!whole.truncated);
+}
+
+#[test]
+fn a_persons_turns_come_before_the_hosts() {
+    let (store, _dir) = store();
+    let from_host = NewTurn {
+        cause: Cause::Handoff,
+        ..NewTurn::on_message(GROUP, "a-request", target("ana"))
+    };
+    let host = store.queue(&from_host, 1).unwrap();
+    let first = post(&store, "First", &["ana"], 2).remove(1);
+    let second = post(&store, "Second", &["ana"], 3).remove(1);
+    let order: Vec<String> = store
+        .queued()
+        .unwrap()
+        .into_iter()
+        .map(|turn| turn.id)
+        .collect();
+    assert_eq!(order, [first, second, host.id]);
+}
+
+#[test]
+fn a_member_reads_what_it_missed_since_its_last_turn() {
+    let (store, _dir) = store();
+    post(&store, "Hello all", &[], 1);
+    let ana = post(&store, "Ana, draft it", &["ana"], 2).remove(1);
+    let turn = run(&store, &ana);
+    assert_eq!(texts(&store.recent(&turn, 20).unwrap()), ["Hello all"]);
+    finish(&store, &ana, End::Done(Some("Here it is".to_string())));
+
+    let ben = post(&store, "Ben, check it", &["ben"], 3).remove(1);
+    let turn = run(&store, &ben);
+    let missed = store.recent(&turn, 20).unwrap();
+    assert_eq!(texts(&missed), ["Hello all", "Ana, draft it", "Here it is"]);
+    assert_eq!(missed[0].member, None);
+    assert_eq!(missed[2].member.as_ref().unwrap().name, "ANA");
+    assert_eq!(texts(&store.recent(&turn, 1).unwrap()), ["Here it is"]);
+    finish(&store, &ben, End::Done(Some("Looks good".to_string())));
+
+    let ana = post(&store, "Ana, send it", &["ana"], 4).remove(1);
+    let later = post(&store, "Then rest", &["ana"], 5).remove(1);
+    let turn = run(&store, &ana);
+    assert_eq!(
+        texts(&store.recent(&turn, 20).unwrap()),
+        ["Ben, check it", "Looks good"],
+        "not its own reply, nor a message it answers next"
+    );
+    finish(&store, &ana, End::Stopped);
+    let turn = run(&store, &later);
+    assert!(store.recent(&turn, 20).unwrap().is_empty());
+}
+
+#[test]
+fn a_stop_reaches_every_turn_below_and_no_other() {
+    let (store, _dir) = store();
+    let top = post(&store, "Go", &["ana", "ben"], 1);
+    let below = |from: &str| {
+        let turn = NewTurn {
+            cause: Cause::Handoff,
+            from_turn_id: Some(from.to_string()),
+            ..NewTurn::on_message(GROUP, &top[0], target("cleo"))
+        };
+        store.queue(&turn, 2).unwrap().id
+    };
+    let child = below(&top[1]);
+    let grandchild = below(&child);
+    let ids = |scope| -> Vec<String> {
+        let turns = store.open_turns(scope).unwrap();
+        turns.into_iter().map(|turn| turn.id).collect()
+    };
+    assert_eq!(
+        ids(Scope::Turn(&top[1])),
+        [top[1].clone(), child.clone(), grandchild]
+    );
+    assert_eq!(ids(Scope::Request(&top[0])).len(), 4);
+    store
+        .finish(&child, TurnState::Queued, End::Stopped, 3)
+        .unwrap();
+    assert_eq!(ids(Scope::Group(GROUP)).len(), 3);
+    assert!(store.has_request(&top[0]).unwrap());
+    assert!(!store.has_request("nothing").unwrap());
+}
+
+#[test]
+fn a_summary_shows_the_newest_post_and_who_works() {
+    let (store, _dir) = store();
+    assert_eq!(store.summary(GROUP).unwrap(), Summary::default());
+    let ids = post(&store, "Go", &["ana", "ben"], 1);
+    run(&store, &ids[1]);
+    let summary = store.summary(GROUP).unwrap();
+    assert_eq!(summary.running, 1);
+    assert_eq!(summary.last.unwrap().text, "Go");
+    finish(&store, &ids[1], End::Done(Some("Ready".to_string())));
+    run(&store, &ids[2]);
+    finish(&store, &ids[2], End::Done(None));
+    let summary = store.summary(GROUP).unwrap();
+    assert_eq!(summary.running, 0);
+    let last = summary.last.unwrap();
+    assert_eq!((last.text.as_str(), last.at), ("Ready", 9));
+}
+
+/// Stores `count` old messages nobody answers.
+fn fill(store: &RoomStore, count: i64) {
+    store
+        .db
+        .lock()
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
+             SELECT 'old-' || i, 0, 'message', ?2, 'old-' || i, 'old', 1 FROM n",
+            params![count, GROUP],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_message_is_kept_as_long_as_one_of_its_turns() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Try this", &["ana", "ben"], 1);
+    for id in &ids[1..] {
+        run(&store, id);
+        finish(&store, id, End::Failed("turn_failed"));
+    }
+    fill(&store, MAX_ENTRIES - 3);
+
+    // Two entries over the cap: the message and its first turn are the oldest.
+    post(&store, "New", &["ana"], 2);
+    assert!(store.turn(&ids[1]).unwrap().is_none());
+    assert!(store.turn(&ids[2]).unwrap().is_some());
+    let text = store.message_text(&ids[0]).unwrap();
+    assert_eq!(text.as_deref(), Some("Try this"), "for a retry");
+
+    post(&store, "Newer", &[], 3);
+    assert!(store.entries(&ids).unwrap().is_empty());
+}
+
+#[test]
+fn a_full_transcript_drops_its_oldest_finished_entries() {
+    let (store, _dir) = store();
+    let open = post(&store, "Still open", &["ana"], 1);
+    let held = MAX_ENTRIES;
+    fill(&store, held);
+    let new = post(&store, "New", &[], 2);
+
+    let count = |sql: &str| -> i64 {
+        store
+            .db
+            .lock()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT COUNT(*) FROM entry"), held);
+    assert_eq!(count("SELECT COUNT(*) FROM entry WHERE id = 'old-1'"), 0);
+    let kept = [open, new].concat();
+    assert_eq!(store.entries(&kept).unwrap().len(), 3);
+}

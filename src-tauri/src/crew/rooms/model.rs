@@ -1,0 +1,303 @@
+//! What a group's transcript holds: the messages people write and the turns
+//! its members take. A turn is one piece of work by one member, in that
+//! member's home chat.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::crew::CrewError;
+use crate::web::prompt_turn::TurnOrigin;
+
+/// The most people one message may mention.
+pub const MAX_MENTIONS: usize = 5;
+/// A message, in bytes.
+pub const MAX_MESSAGE_BYTES: usize = 16 * 1024;
+/// As much of a reply as the transcript keeps, in bytes.
+pub const MAX_REPLY_BYTES: usize = 64 * 1024;
+/// Entries one page may hold.
+pub const MAX_PAGE: usize = 100;
+/// Entries a page holds when none is asked for, and a watch starts with.
+pub const DEFAULT_PAGE: usize = 50;
+
+/// The id a turn has in the member's chat.
+#[must_use]
+pub fn chat_turn_id(turn: &str) -> String {
+    format!("crew-{turn}")
+}
+
+/// Why a turn exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cause {
+    /// A person's message in the group.
+    Message,
+    /// Another member asked.
+    Handoff,
+    /// The answers to what this member asked are in.
+    Replies,
+    /// The members reached the hand-off limit.
+    Cap,
+    /// A person let them go on after the limit.
+    Continue,
+}
+
+impl Cause {
+    /// A person's turn runs while the crew is paused, and before the others.
+    #[must_use]
+    pub const fn origin(self) -> TurnOrigin {
+        match self {
+            Self::Message | Self::Continue => TurnOrigin::User,
+            Self::Handoff | Self::Replies | Self::Cap => TurnOrigin::Host,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnState {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Stopped,
+    /// The host turned a hand-off down; it never ran.
+    Refused,
+}
+
+/// Why a queued turn has not started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Waiting {
+    /// The member is on something else.
+    Busy,
+    /// The member or the crew is paused.
+    Paused,
+}
+
+/// One row of a transcript, as clients read it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Entry {
+    Message(Message),
+    Turn(Box<Turn>),
+}
+
+impl Entry {
+    #[must_use]
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Message(message) => &message.id,
+            Self::Turn(turn) => &turn.id,
+        }
+    }
+
+    #[must_use]
+    pub fn seq(&self) -> i64 {
+        match self {
+            Self::Message(message) => message.seq,
+            Self::Turn(turn) => turn.seq,
+        }
+    }
+}
+
+/// What a person wrote in a group. `seq` orders a transcript and never
+/// changes; `rev` rises with every change of a row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub id: String,
+    pub seq: i64,
+    pub rev: i64,
+    pub group_id: String,
+    pub at: i64,
+    pub text: String,
+    pub mentions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    pub id: String,
+    pub seq: i64,
+    pub rev: i64,
+    /// `None` outside a group.
+    pub group_id: Option<String>,
+    /// The message or turn that began it all.
+    pub request_id: String,
+    pub member_id: String,
+    /// The name when the turn was made; it outlives the member.
+    pub member_name: String,
+    pub from_turn_id: Option<String>,
+    pub from_member_id: Option<String>,
+    pub from_member_name: Option<String>,
+    pub cause: Cause,
+    pub hop: u32,
+    pub hop_cap: u32,
+    pub title: Option<String>,
+    pub ask: Option<String>,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub state: TurnState,
+    pub waiting: Option<Waiting>,
+    pub reason: Option<String>,
+    pub question: Option<Value>,
+    pub can_continue: bool,
+    pub retry_of: Option<String>,
+    pub chat_id: Option<String>,
+    /// Set once the member's chat took the turn.
+    pub chat_turn_id: Option<String>,
+    pub from_chat_turn_id: Option<String>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    /// The hire (`createdAt`) of the member the turn was made for.
+    #[serde(skip)]
+    pub hire: i64,
+    /// The store's newest `rev` when the turn last started.
+    #[serde(skip)]
+    pub start_rev: i64,
+}
+
+/// A member a message or a retry is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub member_id: String,
+    pub name: String,
+    pub hire: i64,
+}
+
+/// A turn to queue.
+#[derive(Debug, Clone)]
+pub struct NewTurn {
+    pub group_id: Option<String>,
+    pub request_id: String,
+    pub target: Target,
+    pub from_turn_id: Option<String>,
+    pub from_member_id: Option<String>,
+    pub from_member_name: Option<String>,
+    pub from_chat_turn_id: Option<String>,
+    pub cause: Cause,
+    pub hop: u32,
+    pub hop_cap: u32,
+    pub title: Option<String>,
+    pub ask: Option<String>,
+    pub retry_of: Option<String>,
+    /// The command of the client that asked for it.
+    pub command_id: Option<String>,
+}
+
+impl NewTurn {
+    /// A member's turn on a person's message.
+    #[must_use]
+    pub fn on_message(group: &str, message: &str, target: Target) -> Self {
+        Self {
+            group_id: Some(group.to_string()),
+            request_id: message.to_string(),
+            target,
+            from_turn_id: None,
+            from_member_id: None,
+            from_member_name: None,
+            from_chat_turn_id: None,
+            cause: Cause::Message,
+            hop: 0,
+            hop_cap: 0,
+            title: None,
+            ask: None,
+            retry_of: None,
+            command_id: None,
+        }
+    }
+
+    /// The same work as `turn` again, asked for by `command`.
+    #[must_use]
+    pub fn again(turn: &Turn, target: Target, command: Option<&str>) -> Self {
+        Self {
+            group_id: turn.group_id.clone(),
+            request_id: turn.request_id.clone(),
+            target,
+            from_turn_id: turn.from_turn_id.clone(),
+            from_member_id: turn.from_member_id.clone(),
+            from_member_name: turn.from_member_name.clone(),
+            from_chat_turn_id: turn.from_chat_turn_id.clone(),
+            cause: turn.cause,
+            hop: turn.hop,
+            hop_cap: turn.hop_cap,
+            title: turn.title.clone(),
+            ask: turn.ask.clone(),
+            retry_of: Some(turn.id.clone()),
+            command_id: command.map(str::to_string),
+        }
+    }
+}
+
+/// How a turn ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// With what the member said, if anything.
+    Done(Option<String>),
+    Failed(&'static str),
+    Stopped,
+}
+
+/// Why the host refused a group request.
+#[derive(Debug)]
+pub enum RoomError {
+    /// The conversations did not open, or not completely yet.
+    Unavailable,
+    Crew(CrewError),
+    Invalid(String),
+    TurnNotFound,
+    NeedsMention,
+    Archived,
+    /// The turn's state does not allow it.
+    TurnState(&'static str),
+    Store(rusqlite::Error),
+}
+
+impl RoomError {
+    /// The `/ws` error code.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "CREW_ROOMS_UNAVAILABLE",
+            Self::Crew(error) => error.code(),
+            Self::Invalid(_) => "VALIDATION_ERROR",
+            Self::TurnNotFound => "not_found",
+            Self::NeedsMention => "CREW_GROUP_NEEDS_MENTION",
+            Self::Archived => "CREW_GROUP_ARCHIVED",
+            Self::TurnState(_) => "CREW_TURN_STATE",
+            Self::Store(_) => "CREW_WRITE_FAILED",
+        }
+    }
+}
+
+impl std::fmt::Display for RoomError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => {
+                f.write_str("group conversations are not available on this host right now")
+            }
+            Self::Crew(error) => write!(f, "{error}"),
+            Self::Invalid(message) => f.write_str(message),
+            Self::TurnNotFound => f.write_str("turn not found"),
+            Self::NeedsMention => f.write_str("nobody leads this group; mention who should answer"),
+            Self::Archived => f.write_str("the group is archived"),
+            Self::TurnState(message) => f.write_str(message),
+            Self::Store(_) => f.write_str("the group's conversation could not be read or saved"),
+        }
+    }
+}
+
+impl std::error::Error for RoomError {}
+
+impl From<CrewError> for RoomError {
+    fn from(error: CrewError) -> Self {
+        Self::Crew(error)
+    }
+}
+
+impl From<rusqlite::Error> for RoomError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Store(error)
+    }
+}

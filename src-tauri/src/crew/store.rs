@@ -15,12 +15,13 @@ use super::approvals::asks_less;
 use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
-    validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
-    MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
+    CrewState, MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
     MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
 };
 use super::turns::ChatIndex;
 use crate::acp::atomic_file;
+use crate::acp::orchestrator::SubagentApprovals;
 
 /// The record file, in the data dir.
 pub const FILE_NAME: &str = "crew.json";
@@ -178,15 +179,21 @@ impl CrewStore {
         self.listeners.lock().push(Box::new(listener));
     }
 
+    /// Refused when the record is kept as found and never written.
+    pub(super) fn writable(&self) -> Result<(), CrewError> {
+        match &self.read_only {
+            None => Ok(()),
+            Some(reason) => Err(CrewError::ReadOnly {
+                reason: reason.clone(),
+            }),
+        }
+    }
+
     /// The record to edit, with finished let-go moves cleared. Refused
     /// when the store is read-only. Call with the writer lock held.
     pub(super) fn prepare(&self) -> Result<CrewState, CrewError> {
-        if let Some(reason) = &self.read_only {
-            log::warn!("[crew] a change was refused: the crew is read-only");
-            return Err(CrewError::ReadOnly {
-                reason: reason.clone(),
-            });
-        }
+        self.writable()
+            .inspect_err(|_| log::warn!("[crew] a change was refused: the crew is read-only"))?;
         let mut next = self.state();
         if !next.pending_moves.is_empty() {
             // Re-establish journal durability before retrying any folder move.
@@ -570,11 +577,32 @@ impl CrewStore {
         *last
     }
 
-    /// Add or replace the group with `group.id`.
-    pub fn upsert_group(&self, mut group: CrewGroup) -> Result<CrewView, CrewError> {
+    /// Add or replace the group with the edit's id. What the edit leaves out
+    /// keeps its stored value.
+    pub fn upsert_group(&self, edit: impl Into<CrewGroupEdit>) -> Result<CrewView, CrewError> {
+        self.write_group(edit.into(), true)
+    }
+
+    /// [`Self::upsert_group`] for a device that may not approve: a change
+    /// that lets the group's members ask less is
+    /// [`CrewError::ApproveNotAllowed`], and nothing is saved.
+    pub fn upsert_group_keeping_approvals(
+        &self,
+        edit: CrewGroupEdit,
+    ) -> Result<CrewView, CrewError> {
+        self.write_group(edit, false)
+    }
+
+    fn write_group(&self, edit: CrewGroupEdit, may_approve: bool) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
+        let stored = next.group(&edit.group.id);
+        let asked_before = stored.is_none_or(|group| group.approvals == SubagentApprovals::Ask);
+        let mut group = edit.over(stored);
         validate_group(&mut group, &next)?;
+        if !may_approve && asked_before && group.approvals == SubagentApprovals::AllowAll {
+            return Err(CrewError::ApproveNotAllowed);
+        }
         let full = next.groups.len() >= MAX_GROUPS;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,

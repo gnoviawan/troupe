@@ -1564,13 +1564,26 @@ pub(super) async fn run_command_loop(
                 reply,
             } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
 
-            AcpCommand::CancelPrompt { session_id, reply } => {
+            AcpCommand::CancelPrompt {
+                session_id,
+                turn_id,
+                reply,
+            } => {
                 // Signal the active turn to wind down (bounding its wait) and
                 // resolve any pending permissions for this session as cancelled.
+                // No prompt starts before this arm is done: this loop starts them.
                 let pending = {
                     let mut state = driver_state.lock();
-                    state.signal_cancel(&session_id.0);
-                    state.drain_session(&session_id.0)
+                    if turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id {
+                        None
+                    } else {
+                        state.signal_cancel(&session_id.0);
+                        Some(state.drain_session(&session_id.0))
+                    }
+                };
+                let Some(pending) = pending else {
+                    let _ = reply.send(Ok(false));
+                    continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
                 for permission in pending {
@@ -1613,7 +1626,7 @@ pub(super) async fn run_command_loop(
                     host_plan_server.end_unprompted_work(&agent_id.0, &session_id.0);
                     crate::acp::events::emit_agent_working(&sinks, &agent_id, &session_id.0, false);
                 }
-                let _ = reply.send(result.map_err(|e| e.to_string()));
+                let _ = reply.send(result.map(|()| true).map_err(|e| e.to_string()));
             }
 
             AcpCommand::StopSubagent {
