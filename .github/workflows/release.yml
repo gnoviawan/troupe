@@ -360,7 +360,10 @@ jobs:
       # so Windows keeps the default profile.
       - name: Keep line tables for the debug symbols
         if: matrix.platform != 'windows-x64'
-        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
+        # Homebrew's rustup on the macOS runners does not create CARGO_HOME.
+        run: |
+          mkdir -p "$CARGO_HOME"
+          node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
 
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
