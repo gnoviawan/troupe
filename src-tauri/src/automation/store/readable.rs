@@ -1,13 +1,15 @@
-//! Lists of rows, less the ones this build cannot read. A newer build may
-//! have stored a trigger, a node or a status this one does not know: that row
-//! is left as it is, and it does not hide the others.
+//! Reads rows, and lists of rows less the ones this build cannot read. A newer
+//! build may have stored a trigger, a node or a status this one does not know:
+//! that row is left as it is, and it does not hide the others.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
 
 use rusqlite::{Params, Row, Statement};
+use serde::de::DeserializeOwned;
 
 use super::{StoreError, StoreResult};
+use crate::automation::model::{Automation, LastRun};
 
 /// The ids of the rows that were left out since the host started.
 #[derive(Default)]
@@ -72,4 +74,70 @@ fn is_unreadable(error: &StoreError) -> bool {
         ),
         _ => false,
     }
+}
+
+pub(super) fn from_i64(v: i64) -> u64 {
+    u64::try_from(v).unwrap_or(0)
+}
+
+/// Parses a unit enum from its serde name, the inverse of `wire_name`.
+pub(super) fn from_wire<T: DeserializeOwned>(name: String) -> StoreResult<T> {
+    Ok(serde_json::from_value(serde_json::Value::String(name))?)
+}
+
+/// Rows map in two steps: rusqlite reads the columns, then JSON and enum
+/// columns parse, so a corrupt row surfaces as a typed store error.
+pub(super) fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Automation>> {
+    let trigger: String = row.get("trigger_json")?;
+    let graph: String = row.get("graph_json")?;
+    let isolation: String = row.get("isolation")?;
+    let last_run_id: Option<String> = row.get("last_run_id")?;
+    let last_run_status: Option<String> = row.get("last_run_status")?;
+    let last_run_finished_at: Option<i64> = row.get("last_run_finished_at")?;
+    let id: String = row.get("id")?;
+    let project_id: String = row.get("project_id")?;
+    let name: String = row.get("name")?;
+    let revision: i64 = row.get("revision")?;
+    let approved_revision: Option<i64> = row.get("approved_revision")?;
+    let enabled: bool = row.get("enabled")?;
+    let next_run_at: Option<i64> = row.get("next_run_at")?;
+    let consecutive_errors: u32 = row.get("consecutive_errors")?;
+    let schedule_error_count: u32 = row.get("schedule_error_count")?;
+    let unseen_failures: u32 = row.get("unseen_failures")?;
+    let created_at: i64 = row.get("created_at")?;
+    let updated_at: i64 = row.get("updated_at")?;
+    let deleted_at: Option<i64> = row.get("deleted_at")?;
+    let layout: String = row.get("layout_json")?;
+    let missed: String = row.get("missed")?;
+    Ok((|| {
+        let last_run = match (last_run_id, last_run_status, last_run_finished_at) {
+            (Some(run_id), Some(status), Some(finished_at)) => Some(LastRun {
+                run_id: run_id.into(),
+                status: from_wire(status)?,
+                finished_at,
+            }),
+            _ => None,
+        };
+        Ok(Automation {
+            id: id.into(),
+            project_id,
+            name,
+            revision: from_i64(revision),
+            approved_revision: approved_revision.map(from_i64),
+            enabled,
+            trigger: serde_json::from_str(&trigger)?,
+            graph: serde_json::from_str(&graph)?,
+            layout: serde_json::from_str(&layout)?,
+            isolation: from_wire(isolation)?,
+            missed: from_wire(missed)?,
+            next_run_at,
+            consecutive_errors,
+            schedule_error_count,
+            unseen_failures,
+            last_run,
+            created_at,
+            updated_at,
+            deleted_at,
+        })
+    })())
 }

@@ -833,6 +833,7 @@ fn a_row_this_build_cannot_read_is_left_out_and_left_as_it_is() {
     }
     assert_eq!(ids(&store.list(None).unwrap()), ["good"]);
     assert_eq!(ids(&store.list(Some("crew:ana")).unwrap()), ["good"]);
+    assert_eq!(store.count("crew:ana").unwrap(), 2);
     assert_eq!(ids(&store.list_member_scopes().unwrap()), ["good"]);
     assert!(matches!(
         store.claim_due(&"newer".to_string().into(), due, due),
@@ -894,6 +895,40 @@ fn a_run_this_build_cannot_read_stops_no_other_run() {
     assert_eq!((bad.status, bad.finished_at), (RunStatus::Running, None));
     let steps = store.get_steps(&run_id("bad")).unwrap();
     assert_eq!(steps[0].status, StepStatus::Running);
+}
+
+#[test]
+fn cleanup_leaves_what_this_build_cannot_read() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    let a = approved(&store, &every_minute());
+    let mut other = every_minute();
+    other.id = "other".to_string().into();
+    let other = approved(&store, &other);
+    store
+        .insert_run(&run(&a, "of-unreadable", RunTrigger::Manual))
+        .unwrap();
+    for id in ["old", "old-bad"] {
+        store
+            .insert_run(&run(&other, id, RunTrigger::Manual))
+            .unwrap();
+        store
+            .upsert_step(&step(id, "fetch", StepStatus::Running, None))
+            .unwrap();
+    }
+    store.raw_sql(&format!(
+        r#"UPDATE automation SET trigger_json = '{{"kind":"phase_of_moon"}}' WHERE id = '{}';"#,
+        a.id
+    ));
+    assert_eq!(store.reconcile_stranded(5_000).unwrap(), 2);
+    let kept = store.get_run(&run_id("of-unreadable")).unwrap().unwrap();
+    assert_eq!(kept.status, RunStatus::Running);
+
+    store.raw_sql("UPDATE automation_run SET trigger = 'phase_of_moon' WHERE id = 'old-bad';");
+    assert_eq!(store.prune_runs(6_000).unwrap(), 1);
+    assert!(store.get_run(&run_id("old")).unwrap().is_none());
+    store.raw_sql("UPDATE automation_run SET trigger = 'manual';");
+    assert!(store.get_run(&run_id("old-bad")).unwrap().is_some());
+    assert_eq!(store.get_steps(&run_id("old-bad")).unwrap().len(), 1);
 }
 
 #[test]

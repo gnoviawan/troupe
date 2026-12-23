@@ -13,13 +13,13 @@ mod suggestions;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde::de::DeserializeOwned;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::graph;
-use super::model::{wire_name, Automation, AutomationId, Issue, LastRun, Layout, Schedule};
+use super::model::{wire_name, Automation, AutomationId, Issue, Layout, Schedule};
 use super::schedule::{compute_next_run, ScheduleError};
 use super::scope::MEMBER_PREFIX;
+use readable::{from_i64, read_automation};
 
 pub use events::PollOutcome;
 pub use runs::{ParkEnd, RunFilter, ScopedRun, SettleOutcome, HOST_STOPPED_REASON};
@@ -368,6 +368,17 @@ impl AutomationStore {
         )?;
         self.unreadable
             .collect(&mut stmt, params![project_id], read_automation)
+    }
+
+    /// How many live automations `project_id` has, with those this build
+    /// cannot read.
+    pub fn count(&self, project_id: &str) -> StoreResult<usize> {
+        let count: i64 = self.conn()?.query_row(
+            "SELECT COUNT(*) FROM automation WHERE deleted_at IS NULL AND project_id = ?1",
+            params![project_id],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// Every live routine of every member.
@@ -757,70 +768,4 @@ fn get_live(db: &Connection, id: &AutomationId) -> StoreResult<Option<Automation
 
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
-}
-
-fn from_i64(v: i64) -> u64 {
-    u64::try_from(v).unwrap_or(0)
-}
-
-/// Parses a unit enum from its serde name, the inverse of [`wire_name`].
-fn from_wire<T: DeserializeOwned>(name: String) -> StoreResult<T> {
-    Ok(serde_json::from_value(serde_json::Value::String(name))?)
-}
-
-/// Rows map in two steps: rusqlite reads the columns, then JSON and enum
-/// columns parse, so a corrupt row surfaces as a typed store error.
-fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Automation>> {
-    let trigger: String = row.get("trigger_json")?;
-    let graph: String = row.get("graph_json")?;
-    let isolation: String = row.get("isolation")?;
-    let last_run_id: Option<String> = row.get("last_run_id")?;
-    let last_run_status: Option<String> = row.get("last_run_status")?;
-    let last_run_finished_at: Option<i64> = row.get("last_run_finished_at")?;
-    let id: String = row.get("id")?;
-    let project_id: String = row.get("project_id")?;
-    let name: String = row.get("name")?;
-    let revision: i64 = row.get("revision")?;
-    let approved_revision: Option<i64> = row.get("approved_revision")?;
-    let enabled: bool = row.get("enabled")?;
-    let next_run_at: Option<i64> = row.get("next_run_at")?;
-    let consecutive_errors: u32 = row.get("consecutive_errors")?;
-    let schedule_error_count: u32 = row.get("schedule_error_count")?;
-    let unseen_failures: u32 = row.get("unseen_failures")?;
-    let created_at: i64 = row.get("created_at")?;
-    let updated_at: i64 = row.get("updated_at")?;
-    let deleted_at: Option<i64> = row.get("deleted_at")?;
-    let layout: String = row.get("layout_json")?;
-    let missed: String = row.get("missed")?;
-    Ok((|| {
-        let last_run = match (last_run_id, last_run_status, last_run_finished_at) {
-            (Some(run_id), Some(status), Some(finished_at)) => Some(LastRun {
-                run_id: run_id.into(),
-                status: from_wire(status)?,
-                finished_at,
-            }),
-            _ => None,
-        };
-        Ok(Automation {
-            id: id.into(),
-            project_id,
-            name,
-            revision: from_i64(revision),
-            approved_revision: approved_revision.map(from_i64),
-            enabled,
-            trigger: serde_json::from_str(&trigger)?,
-            graph: serde_json::from_str(&graph)?,
-            layout: serde_json::from_str(&layout)?,
-            isolation: from_wire(isolation)?,
-            missed: from_wire(missed)?,
-            next_run_at,
-            consecutive_errors,
-            schedule_error_count,
-            unseen_failures,
-            last_run,
-            created_at,
-            updated_at,
-            deleted_at,
-        })
-    })())
 }

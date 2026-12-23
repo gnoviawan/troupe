@@ -477,7 +477,7 @@ impl AutomationService {
         let draft = checked(draft)?;
         let scope = Scope::member_key(member);
         let store = self.engine().store();
-        if store.list(Some(&scope))?.len() >= MAX_ROUTINES_PER_MEMBER {
+        if store.count(&scope)? >= MAX_ROUTINES_PER_MEMBER {
             return Err(ServiceError::InvalidInput(format!(
                 "a member can have at most {MAX_ROUTINES_PER_MEMBER} routines"
             )));
@@ -667,10 +667,16 @@ impl AutomationService {
         member: &MemberId,
         made_before: u64,
     ) -> ServiceResult<usize> {
-        let routines = self
-            .engine()
-            .store()
-            .list(Some(&Scope::member_key(member)))?;
+        let (store, scope) = (self.engine().store(), Scope::member_key(member));
+        let live = store.count(&scope)?;
+        let routines = store.list(Some(&scope))?;
+        let unreadable = live.saturating_sub(routines.len());
+        if unreadable > 0 {
+            log::warn!(
+                "[Automation] {unreadable} routine(s) of a let-go member cannot be read by this \
+                 build and stay stored; they do not run"
+            );
+        }
         let mut deleted = 0;
         let mut failed = None;
         let ended = |routine: &&Automation| {
