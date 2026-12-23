@@ -246,6 +246,15 @@ fn an_ssh_fingerprint_never_derives_from_a_password_or_file_contents() {
 }
 
 #[test]
+fn a_routine_started_at_another_revision_is_another_command() {
+    let run = |payload| Fingerprint::of("crew_routine_run_now", &payload);
+    let read = run(json!({"routineId": "r", "revision": 3}));
+    assert_eq!(read, run(json!({"revision": 3, "routineId": "r"})));
+    assert_ne!(read, run(json!({"routineId": "r", "revision": 4})));
+    assert_ne!(read, run(json!({"routineId": "r"})));
+}
+
+#[test]
 fn a_fingerprint_covers_identifying_fields_only() {
     let base = Fingerprint::of("create_session", &json!({"agentId": "x", "cwd": "/a"}));
     let reordered = Fingerprint::of("create_session", &json!({"cwd": "/a", "agentId": "x"}));

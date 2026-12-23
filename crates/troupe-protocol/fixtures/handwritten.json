@@ -3133,7 +3133,8 @@
       "id": "req-crew_routine_run_now",
       "type": "crew_routine_run_now",
       "payload": {
-        "routineId": "routine-1"
+        "routineId": "routine-1",
+        "revision": 1
       },
       "command_id": "cmd-crew_routine_run_now"
     }
@@ -3345,6 +3346,84 @@
             "status": "failed",
             "stopReason": "turn_failed",
             "chatId": "sess-crew-ana"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routines.event",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routines",
+      "ok": true,
+      "payload": {
+        "routines": [
+          {
+            "id": "routine-4",
+            "memberId": "ana",
+            "name": "Answer customers",
+            "message": "Draft a reply to each new email.",
+            "when": {
+              "kind": "app_items",
+              "server_id": "srv-mail",
+              "tool": "search_mail",
+              "arguments": [{ "name": "query", "value": "to:support" }],
+              "items": "{{result.messages}}",
+              "key": "{{item.id}}",
+              "time": "{{item.received_at}}",
+              "every_ms": 600000,
+              "active_hours": {
+                "from": "08:00",
+                "to": "20:00",
+                "timezone": "Asia/Jakarta"
+              }
+            },
+            "whenLabel": "When Mail has something new (search_mail), checked every 10m, 08:00 to 20:00 (Asia/Jakarta)",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": true,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "nextRunAt": 1766020200000,
+            "upcoming": [],
+            "eventsToday": 1,
+            "failing": false,
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_runs.event",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_runs",
+      "ok": true,
+      "payload": {
+        "runs": [
+          {
+            "runId": "run-7",
+            "routineId": "routine-4",
+            "memberId": "ana",
+            "routineName": "Answer customers",
+            "trigger": "event",
+            "scheduledFor": 1766019600000,
+            "startedAt": 1766019601000,
+            "finishedAt": 1766019900000,
+            "status": "succeeded",
+            "summary": "Drafted 2 replies.",
+            "chatId": "sess-crew-ana",
+            "eventCount": 2
           }
         ]
       }

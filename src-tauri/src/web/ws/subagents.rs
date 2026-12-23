@@ -2,6 +2,7 @@
 //! view `subagent_settings_get` / `subagent_settings_set`.
 
 use super::*;
+use crate::acp::approval_reach::{setup_asks_less, StartSetup};
 use crate::acp::orchestrator::{
     Launchable, OrchestratorEngine, OrchestratorSettings, ResolvedProfile, SubagentApprovals,
     SubagentProfile,
@@ -170,7 +171,7 @@ fn merge_settings(
     }
     // Turning sub-agents on brings back every saved profile.
     let turned_on = settings.enabled && !before.enabled;
-    if !may_approve && turned_on && settings.profiles.iter().any(allows_all) {
+    if !may_approve && turned_on && settings.profiles.iter().any(|profile| asks_less(None, profile)) {
         return Err(SettingsRefusal::ApproveNotAllowed);
     }
     Ok(())
@@ -183,14 +184,30 @@ fn allows_all(profile: &SubagentProfile) -> bool {
 }
 
 /// Whether `upsert` lets its profile ask less than the profile it replaces,
-/// or than an agent's default profile, which asks. Modes are not compared.
+/// or than an agent's default profile when it replaces none.
 fn upsert_asks_less(before: &OrchestratorSettings, upsert: &ProfileUpsertPayload) -> bool {
     let replaced = upsert.previous_id.as_deref().map_or(upsert.profile.id.as_str(), str::trim);
-    let allowed = before
-        .profiles
-        .iter()
-        .any(|profile| profile.id == replaced && allows_all(profile));
-    allows_all(&upsert.profile) && !allowed
+    let stored = before.profiles.iter().find(|profile| profile.id == replaced);
+    asks_less(stored, &upsert.profile)
+}
+
+/// Whether `profile` asks less than `stored`, or than its agent's default
+/// profile. A disabled profile starts nothing, so it allows nothing.
+fn asks_less(stored: Option<&SubagentProfile>, profile: &SubagentProfile) -> bool {
+    if !profile.enabled {
+        return false;
+    }
+    let stored = stored.filter(|stored| stored.enabled);
+    (allows_all(profile) && !stored.is_some_and(allows_all))
+        || setup_asks_less(stored.map(start_setup), start_setup(profile))
+}
+
+fn start_setup(profile: &SubagentProfile) -> StartSetup<'_> {
+    StartSetup {
+        agent: &profile.agent_id,
+        mode: profile.mode.as_deref(),
+        options: &profile.config_options,
+    }
 }
 
 /// Store `upsert.profile` in place of the profile its `previous_id` (else

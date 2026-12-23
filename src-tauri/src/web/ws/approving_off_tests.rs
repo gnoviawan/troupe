@@ -93,6 +93,10 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     assert_eq!(stored.name, member.name, "nothing of the refused change is saved");
     assert_eq!(stored.approvals, SubagentApprovals::Ask);
 
+    let mut bypass = member.clone();
+    bypass.brain.mode = Some("bypassPermissions".into());
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-bypass", upsert(&bypass)).await));
+
     let mut hired = crate::crew::test_member("gate-hired");
     hired.approvals = SubagentApprovals::AllowAll;
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
@@ -165,6 +169,31 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
 }
 
 #[tokio::test]
+async fn a_chat_cannot_be_switched_to_a_mode_that_asks_less() {
+    let phone = phone();
+    // An agent without a registry id and a chat without a record: it asks.
+    let mode = |mode: &str| json!({ "agentId": "gone", "sessionId": "gate-chat", "modeId": mode });
+    let option = |id: &str, value: Value| {
+        json!({ "agentId": "gone", "sessionId": "gate-chat", "configId": id, "valueId": value })
+    };
+    for looser in ["bypassPermissions", "bypass", "acceptEdits", "auto", "agent-full-access"] {
+        assert!(refused(send(&phone.env, "set_mode", "m", mode(looser)).await), "{looser}");
+        assert!(refused(send(&phone.env, "set_config_option", "o", option("mode", json!(looser))).await), "{looser}");
+    }
+    assert!(refused(send(&phone.env, "set_config_option", "o", option("approval_policy", json!("never"))).await));
+    // These reach the handler, which finds no such agent.
+    for (kind, payload) in [
+        ("set_mode", mode("plan")),
+        ("set_mode", mode("default")),
+        ("set_config_option", option("mode", json!("default"))),
+        ("set_config_option", option("model", json!("auto"))),
+    ] {
+        let code = send(&phone.env, kind, "n", payload.clone()).await;
+        assert!(code.is_some() && !refused(code), "{kind} {payload}");
+    }
+}
+
+#[tokio::test]
 async fn linking_to_another_account_is_refused() {
     let phone = phone();
     assert!(refused(send(&phone.env, "connect.link", "link", json!({ "sessionToken": "unused" })).await));
@@ -194,6 +223,50 @@ async fn devices_added_or_promoted_start_with_approving_off() {
     }
 }
 
+/// A removed device that signed in through Troupe Connect.
+fn removed_connect_device(id: &str, can_approve: Option<bool>) -> Device {
+    let mut removed = device(id, Access::FullControl, can_approve);
+    removed.origin = DeviceOrigin::Connect;
+    removed.revoked = true;
+    removed
+}
+
+#[tokio::test]
+async fn a_removed_device_with_approving_off_is_deleted_only_by_one_that_may_approve() {
+    let phone = phone();
+    for (id, can_approve) in [("removed-off", Some(false)), ("removed-unset", None)] {
+        let removed = removed_connect_device(id, can_approve);
+        phone.auth.registry.write().upsert(phone.auth.dir(), removed).unwrap();
+    }
+    let forget = |id: &str| json!({ "deviceId": id });
+
+    assert!(refused(send(&phone.env, "devices.forget", "forget-off", forget("removed-off")).await));
+    assert_eq!(phone.auth.device("removed-off").unwrap().can_approve, Some(false), "the record stays");
+    // So a new Troupe Connect sign-in still starts with approving off.
+    let signed_in = phone
+        .auth
+        .enroll_connect_device(
+            "new-profile-key",
+            None,
+            None,
+            Access::FullControl,
+            10,
+            crate::web::host_policy::RemotePolicy::Unrestricted,
+        )
+        .unwrap()
+        .device;
+    assert_eq!(signed_in.can_approve, Some(false));
+
+    // A record that holds nothing off can be deleted.
+    assert_eq!(send(&phone.env, "devices.forget", "forget-unset", forget("removed-unset")).await, None);
+    assert!(phone.auth.device("removed-unset").is_none());
+
+    // The same device may delete the other one once it may approve.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    assert_eq!(send(&phone.env, "devices.forget", "forget-off", forget("removed-off")).await, None);
+    assert!(phone.auth.device("removed-off").is_none());
+}
+
 #[tokio::test]
 async fn the_host_itself_is_never_held_back() {
     let phone = phone();
@@ -216,6 +289,12 @@ async fn the_host_itself_is_never_held_back() {
     let promote = json!({ "deviceId": "viewer", "access": "full-control" });
     assert_eq!(send(&phone.env, "devices.set_access", "host-promote", promote).await, None);
     assert!(phone.auth.device("viewer").unwrap().may_approve());
+
+    let removed = removed_connect_device("removed-off", Some(false));
+    phone.auth.registry.write().upsert(phone.auth.dir(), removed).unwrap();
+    let forget = json!({ "deviceId": "removed-off" });
+    assert_eq!(send(&phone.env, "devices.forget", "host-forget", forget).await, None);
+    assert!(phone.auth.device("removed-off").is_none());
 
     let own = json!({ "deviceId": "off-phone", "canApprove": true });
     assert_eq!(send(&phone.env, "device_set_can_approve", "host-own", own).await, None);

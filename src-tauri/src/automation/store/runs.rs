@@ -2,6 +2,7 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::events::release;
 use super::{from_i64, from_wire, to_i64, AutomationStore, StoreError, StoreResult};
 use crate::automation::model::{
     wire_name, AutomationId, NodeId, NodeKind, Parked, Run, RunId, RunStatus, RunTrigger,
@@ -111,28 +112,7 @@ pub struct RunFilter<'a> {
 
 impl AutomationStore {
     pub fn insert_run(&self, run: &Run) -> StoreResult<()> {
-        self.conn()?.execute(
-            "INSERT INTO automation_run (id, automation_id, revision, graph_json, trigger,
-                scheduled_for, status, started_at, finished_at, stop_reason, summary,
-                conversation_id, worktree_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                run.id.as_str(),
-                run.automation_id.as_str(),
-                to_i64(run.revision),
-                serde_json::to_string(&run.graph)?,
-                wire_name(&run.trigger),
-                run.scheduled_for,
-                wire_name(&run.status),
-                run.started_at,
-                run.finished_at,
-                run.stop_reason,
-                run.summary,
-                run.conversation_id,
-                run.worktree_id,
-            ],
-        )?;
-        Ok(())
+        insert_run_in(&*self.conn()?, run)
     }
 
     /// `parked` is filled from the run's `waiting` step.
@@ -433,6 +413,34 @@ impl AutomationStore {
     }
 }
 
+/// Writes a new run row, inside the caller's transaction if it has one.
+pub(super) fn insert_run_in(db: &Connection, run: &Run) -> StoreResult<()> {
+    let event = run.event.as_ref().map(serde_json::to_string).transpose()?;
+    db.execute(
+        "INSERT INTO automation_run (id, automation_id, revision, graph_json, trigger,
+            scheduled_for, status, started_at, finished_at, stop_reason, summary,
+            conversation_id, worktree_id, event_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            run.id.as_str(),
+            run.automation_id.as_str(),
+            to_i64(run.revision),
+            serde_json::to_string(&run.graph)?,
+            wire_name(&run.trigger),
+            run.scheduled_for,
+            wire_name(&run.status),
+            run.started_at,
+            run.finished_at,
+            run.stop_reason,
+            run.summary,
+            run.conversation_id,
+            run.worktree_id,
+            event,
+        ],
+    )?;
+    Ok(())
+}
+
 fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
     db.query_row(
         &format!("{SELECT_RUN} WHERE r.id = ?1"),
@@ -451,7 +459,7 @@ struct Counters {
 
 /// Whether a settle may move `consecutive_errors` and `next_run_at`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Cadence {
+pub(super) enum Cadence {
     /// Scheduled and catch-up runs do; manual runs never do.
     Follow,
     Keep,
@@ -474,7 +482,7 @@ fn settle_locked(
 
 /// The settle itself, inside the caller's transaction. Runs that leave the
 /// cadence alone still show in `last_run` and the failure badge.
-fn settle_in(
+pub(super) fn settle_in(
     tx: &Connection,
     id: &RunId,
     status: SettledStatus,
@@ -501,6 +509,11 @@ fn settle_in(
         };
     }
     let run = get_run(tx, id)?.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+    let never_started = run.conversation_id.is_none()
+        && matches!(status, SettledStatus::Failed | SettledStatus::Skipped);
+    if run.trigger == RunTrigger::Event && never_started {
+        release(tx, &run)?;
+    }
     if status != SettledStatus::Skipped {
         let mut c = tx.query_row(
             "SELECT consecutive_errors, unseen_failures, next_run_at FROM automation WHERE id = ?1",
@@ -563,6 +576,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<StoreResult<Run>> {
     let summary: Option<String> = row.get("summary")?;
     let conversation_id: Option<String> = row.get("conversation_id")?;
     let worktree_id: Option<String> = row.get("worktree_id")?;
+    let event: Option<String> = row.get("event_json")?;
     let parked_node: Option<String> = row.get("parked_node")?;
     let parked_iteration: Option<i64> = row.get("parked_iteration")?;
     let parked_until: Option<i64> = row.get("parked_until")?;
@@ -591,6 +605,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<StoreResult<Run>> {
             conversation_id,
             worktree_id,
             parked,
+            event: event.as_deref().map(serde_json::from_str).transpose()?,
         })
     })())
 }

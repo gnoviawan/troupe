@@ -212,6 +212,8 @@ async function resolveThemes(): Promise<ThemeData[]> {
       syntax: {}
     }
     for (const [name, raw] of vars) {
+      // The same colours go to `syntax` below.
+      if (name.startsWith('--syntax-')) continue
       const key = name.slice(2)
       const value = substitute(raw, vars)
       const asNumber = scalar(value)

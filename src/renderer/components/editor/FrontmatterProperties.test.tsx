@@ -2,10 +2,36 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { FrontmatterProperties } from './FrontmatterProperties'
 
+/** Opens the panel, which starts folded. */
+function unfold(): void {
+  fireEvent.click(screen.getByRole('button', { name: /^properties/i }))
+}
+
 describe('FrontmatterProperties', () => {
+  it('starts folded and says what the file is on its header', () => {
+    render(
+      <FrontmatterProperties
+        data={{ title: 'Doc', created: '2026-12-22', status: 'draft', type: '', tags: ['a'] }}
+        onChange={vi.fn()}
+      />
+    )
+
+    const header = screen.getByRole('button', { name: /^properties/i })
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('5')).toBeTruthy()
+    expect(screen.getByText('draft · 2026-12-22')).toBeTruthy()
+    expect(screen.queryByLabelText('title')).toBeNull()
+
+    fireEvent.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('title')).toHaveValue('Doc')
+    expect(screen.queryByText('draft · 2026-12-22')).toBeNull()
+  })
+
   it('rejects empty key without calling onChange', () => {
     const onChange = vi.fn()
     render(<FrontmatterProperties data={{ title: 'Doc' }} onChange={onChange} />)
+    unfold()
 
     fireEvent.click(screen.getByRole('button', { name: /add property/i }))
     fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
@@ -17,6 +43,7 @@ describe('FrontmatterProperties', () => {
   it('rejects duplicate key without calling onChange', () => {
     const onChange = vi.fn()
     render(<FrontmatterProperties data={{ title: 'Doc' }} onChange={onChange} />)
+    unfold()
 
     fireEvent.click(screen.getByRole('button', { name: /add property/i }))
     fireEvent.change(screen.getByPlaceholderText('Property key'), {
@@ -31,6 +58,7 @@ describe('FrontmatterProperties', () => {
   it('commits an edited scalar on blur without losing its accessible label', () => {
     const onChange = vi.fn()
     render(<FrontmatterProperties data={{ title: 'Doc' }} onChange={onChange} />)
+    unfold()
 
     const titleInput = screen.getByLabelText('title')
     fireEvent.focus(titleInput)
@@ -44,6 +72,7 @@ describe('FrontmatterProperties', () => {
   it('removeKey calls onChange with the key removed', () => {
     const onChange = vi.fn()
     render(<FrontmatterProperties data={{ title: 'Doc', status: 'draft' }} onChange={onChange} />)
+    unfold()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove status' }))
 
@@ -54,6 +83,7 @@ describe('FrontmatterProperties', () => {
   it('removeArrayItem calls onChange with updated array', () => {
     const onChange = vi.fn()
     render(<FrontmatterProperties data={{ context: ['alpha', 'beta'] }} onChange={onChange} />)
+    unfold()
 
     expect(screen.getByRole('group', { name: 'context' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Remove alpha from context' }))
@@ -69,6 +99,7 @@ describe('FrontmatterProperties', () => {
         onChange={vi.fn()}
       />
     )
+    unfold()
 
     expect(screen.getByRole('group', { name: 'metadata' })).toBeTruthy()
   })

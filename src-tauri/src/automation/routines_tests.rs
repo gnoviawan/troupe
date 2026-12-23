@@ -239,7 +239,7 @@ fn an_edit_without_enabled_does_not_turn_a_proposal_on() {
 fn a_past_time_is_refused_only_when_the_edited_routine_ends_up_on() {
     let host = host(FakeChats::delivering());
     let once = |at| RoutineDraft {
-        when: Schedule::At { at },
+        when: Schedule::At { at }.into(),
         ..hourly("Digest", "hi")
     };
     let on = host
@@ -305,7 +305,8 @@ fn a_save_refuses_a_stale_revision_another_member_and_bad_text() {
     broken.when = Schedule::Cron {
         expr: "not cron".to_string(),
         timezone: "UTC".to_string(),
-    };
+    }
+    .into();
     assert!(matches!(
         host.service.save_routine(&ana(), None, broken, Some(true)),
         Err(ServiceError::HasIssues(_))
@@ -343,7 +344,7 @@ async fn a_proposal_runs_only_after_its_approval() {
     assert!(view.proposed && !view.armed);
     assert_eq!(view.proposed_by.as_deref(), Some("Ana"));
     assert!(matches!(
-        host.service.run_routine_now(&proposed.id),
+        host.service.run_routine_now(&proposed.id, None),
         Err(ServiceError::NotApproved)
     ));
 
@@ -358,7 +359,7 @@ async fn a_proposal_runs_only_after_its_approval() {
         .unwrap();
     assert!(approved.armed());
     assert_eq!(approved.next_run_at, Some(HOUR));
-    let run = host.service.run_routine_now(&approved.id).unwrap();
+    let run = host.service.run_routine_now(&approved.id, None).unwrap();
     assert_eq!(
         (
             run.member_id.as_str(),
@@ -379,7 +380,7 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
     let mut ids = Vec::new();
     for at in [2_000, 3_000, 4_000] {
         host.clock.set(at);
-        let run = host.service.run_routine_now(&digest.id).unwrap();
+        let run = host.service.run_routine_now(&digest.id, None).unwrap();
         run_settled(&host.store, &run.run_id).await;
         ids.push(run.run_id);
     }
@@ -404,7 +405,7 @@ async fn runs_are_listed_newest_first_and_outlive_their_routine() {
             .service
             .save_routine(&ana(), None, hourly(name, "hi"), Some(true))
             .unwrap();
-        let run = host.service.run_routine_now(&same.id).unwrap();
+        let run = host.service.run_routine_now(&same.id, None).unwrap();
         run_settled(&host.store, &run.run_id).await;
     }
     let mut paged = Vec::new();
@@ -446,7 +447,7 @@ async fn letting_a_member_go_deletes_their_routines_and_cancels_the_run() {
         .service
         .save_routine(&ben, None, hourly("Digest", "hi"), Some(true))
         .unwrap();
-    let run = host.service.run_routine_now(&running.id).unwrap();
+    let run = host.service.run_routine_now(&running.id, None).unwrap();
 
     assert_eq!(host.service.delete_member_routines(&ana(), u64::MAX).unwrap(), 2);
     let settled = run_settled(&host.store, &run.run_id).await;
@@ -488,7 +489,7 @@ fn in_the_past<T: std::fmt::Debug>(result: Result<T, ServiceError>) {
 async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
     let host = host(FakeChats::delivering());
     let once = |at| RoutineDraft {
-        when: Schedule::At { at },
+        when: Schedule::At { at }.into(),
         ..hourly("Digest", "hi")
     };
     let proposed = host.service.create_routine(&ana(), once(HOUR)).unwrap();
@@ -507,7 +508,7 @@ async fn a_one_time_routine_whose_time_passed_cannot_be_turned_on() {
         .approve_routine(&proposed.id, proposed.revision, false)
         .unwrap();
     in_the_past(host.service.enable_routine(&off.id, true));
-    host.service.run_routine_now(&off.id).unwrap();
+    host.service.run_routine_now(&off.id, None).unwrap();
     let mut on = off.clone();
     on.enabled = true;
     assert!(!CrewRoutine::of(&on, None, HOUR).unwrap().armed);
@@ -527,7 +528,7 @@ async fn project_calls_do_not_find_a_routine() {
     let saved = service
         .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
-    let run = service.run_routine_now(&saved.id).unwrap().run_id;
+    let run = service.run_routine_now(&saved.id, None).unwrap().run_id;
     run_settled(&host.store, &run).await;
     let before = host.store.get(&saved.id).unwrap();
     let second = ops(json!([{ "op": "add_node", "node": {
@@ -619,7 +620,7 @@ async fn seeing_a_routine_clears_its_unseen_failures() {
         .service
         .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
         .unwrap();
-    let run = host.service.run_routine_now(&saved.id).unwrap();
+    let run = host.service.run_routine_now(&saved.id, None).unwrap();
     run_settled(&host.store, &run.run_id).await;
     let failed = host.service.routine(&saved.id).unwrap();
     assert_eq!(failed.unseen_failures, 1);
@@ -658,6 +659,30 @@ fn the_next_slots_stop_after_a_week() {
         upcoming(&Schedule::At { at: 8 * day }, 0),
         Vec::<i64>::new()
     );
+}
+
+#[tokio::test]
+async fn running_now_refuses_a_revision_the_caller_has_not_seen() {
+    let host = host(FakeChats::delivering());
+    let read = host
+        .service
+        .save_routine(&ana(), None, hourly("Digest", "hi"), Some(true))
+        .unwrap();
+    let edited = host
+        .service
+        .save_routine(&ana(), change(&read), hourly("Digest", "new"), None)
+        .unwrap();
+    assert!(matches!(
+        host.service.run_routine_now(&read.id, Some(read.revision)),
+        Err(ServiceError::RevisionConflict { current }) if current == edited.revision
+    ));
+    assert!(host.store.list_runs(&read.id, 10).unwrap().is_empty());
+    let run = host
+        .service
+        .run_routine_now(&read.id, Some(edited.revision))
+        .unwrap();
+    assert_eq!(run.event_count, None);
+    run_settled(&host.store, &run.run_id).await;
 }
 
 #[test]

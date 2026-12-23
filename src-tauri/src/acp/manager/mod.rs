@@ -92,6 +92,8 @@ mod prompt_suggestions;
 mod prompt_suggestions_tests;
 mod reopen;
 mod reopen_gate;
+#[cfg(test)]
+mod wire_error_props_tests;
 pub use reopen_gate::HostMove;
 pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
@@ -2033,6 +2035,14 @@ impl AcpManager {
         .await;
         self.settle_reopen_plan_token(&session_key, Some(&token), reached_agent(&outcome));
         outcome
+    }
+
+    /// The running agent's saved config id, such as `acp-registry:codex-acp`.
+    pub(crate) fn agent_config_id(&self, agent_id: &AgentId) -> Option<String> {
+        self.agents
+            .lock()
+            .get(agent_id)
+            .and_then(|entry| entry.config_id.clone())
     }
 
     /// Display name of a live agent, if registered.

@@ -26,7 +26,7 @@ pub const CHUNK: usize = 32;
 pub const LINE: f32 = 20.8;
 const FONT: TextStyle = mono(13.0, 400.0, LINE);
 /// `.cm-line`'s left padding and `.cm-content`'s top padding.
-const PAD_LEFT: f32 = 6.0;
+pub(super) const PAD_LEFT: f32 = 6.0;
 const PAD_TOP: f32 = 4.0;
 
 thread_local! {
@@ -79,12 +79,26 @@ pub struct PreviewHost<'a, S> {
     /// Show in File Manager on the unsupported-file view: Some only on the desktop while the
     /// host is this machine (`isTauriContext()`; the app hands it the explorer's `reveal`).
     pub reveal: Option<fn(&mut S, &str)>,
+    /// The document view fills the pane instead of the boxed column (`markdownFullWidth`).
+    pub full_width: bool,
+    /// The toolbar's full-width toggle. None hides it.
+    pub on_full_width: Option<fn(&mut S, bool)>,
+    /// A code block's Copy and its Copied tick. Without them Copy still writes the clipboard.
+    pub on_copy: Option<crate::markdown::OnCopy<S>>,
+    pub copied: Option<crate::markdown::Copied>,
+}
+
+impl<'a, S> PreviewHost<'a, S> {
+    /// The desktop layout with only the app's HTML preview pane.
+    pub fn new(html: &'a dyn Fn(&S, &str) -> El) -> Self {
+        Self { phone: false, html, diagrams: None, on_link: None, reveal: None, full_width: false, on_full_width: None, on_copy: None, copied: None }
+    }
 }
 
 /// One editor tab for `path`, or None while the app holds no such file; an HTML file's
 /// preview pane draws empty.
 pub fn view<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &str) -> Option<El> {
-    view_with(s, get, lens, t, path, &PreviewHost { phone: false, html: &|_, _| el(), diagrams: None, on_link: None, reveal: None })
+    view_with(s, get, lens, t, path, &PreviewHost::new(&|_, _| el()))
 }
 
 /// [`view`], with the app's HTML preview pane.
@@ -124,7 +138,8 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     };
     if pane.markdown {
         let stats = (!host.phone).then(|| model::editor::stats::format(pane.stats(doc)));
-        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, editors.toc.open, stats));
+        let width = host.on_full_width.filter(|_| !host.phone).map(|set| super::outline::width_toggle(t, path, host.full_width, pane.preview, set));
+        body = body.child(super::markdown::toolbar(t, lens, path, pane.preview, shell, width, editors.toc.open, stats));
     } else if pane.svg {
         body = body.child(super::markdown::svg_toolbar(t, lens, path, pane.preview, shell));
     } else if pane.html {
@@ -139,7 +154,29 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
     let lines = doc.editor.len_lines();
     let gutter = gutter_width(lines);
     let fold_gen = pane.fold_gen;
+    let page = super::document::Page::new(pane.surface, host.phone, host.full_width);
     let (keyed, measured, dragged_path) = (path.to_owned(), path.to_owned(), path.to_owned());
+    // Measures the surface for the page's column and the wrap width. A layout report comes once per element and then
+    // only when its box changes, so the key names what else the width depends on: switching the
+    // view or the column leaves the box alone.
+    let ruler = el()
+        .key(format!("editor-ruler-{path}-{preview}-{}-{}", page.narrow, page.measure.is_none()))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .transition(rune::Transition::none())
+        .a11y_hidden()
+        .on_layout_tx(move |s: &mut S, [_, _, w, h], _tx| {
+            let text_w = if preview { page.text_width(w) } else { w - gutter };
+            let columns = (((text_w - PAD_LEFT - 2.0) / advance()).floor() as usize).max(1);
+            let editors = lens(s);
+            if let Some(pane) = editors.panes.get_mut(&measured) {
+                pane.columns = columns;
+                pane.surface = w;
+                pane.page = ((h / LINE) as usize).saturating_sub(1).max(1);
+            }
+            if let Some(doc) = editors.docs.docs.get_mut(&measured) {
+                doc.editor.set_wrap(columns);
+            }
+        });
     let viewport = if pane.svg && preview {
         let text = doc.editor.text();
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -162,23 +199,12 @@ pub fn view_with<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Toke
         .focusable(true)
         .cursor(Cursor::Text)
         .on_key(move |s: &mut S, key, tx| on_key(s, lens, &keyed, key, tx))
-        .on_layout_tx(move |s: &mut S, [_, _, w, h], _tx| {
-            let text_w = if preview { w.min(super::markdown::MEASURE) - 2.0 * super::markdown::PAD_X } else { w - gutter };
-            let columns = (((text_w - PAD_LEFT - 2.0) / advance()).floor() as usize).max(1);
-            let editors = lens(s);
-            if let Some(pane) = editors.panes.get_mut(&measured) {
-                pane.columns = columns;
-                pane.page = ((h / LINE) as usize).saturating_sub(1).max(1);
-            }
-            if let Some(doc) = editors.docs.docs.get_mut(&measured) {
-                doc.editor.set_wrap(columns);
-            }
-        })
         .on_drag(move |s: &mut S, d: &mut Drag, _tx| {
             if d.phase == Phase::Down {
                 lens(s).focused = Some(dragged_path.clone());
             }
         })
+        .child(ruler)
         .child(viewport);
     if let Some(bar) = &pane.find {
         surface = surface.child(super::view_find::bar(t, lens, path, doc, bar));
@@ -256,8 +282,14 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
 
 fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
     let editors = lens(s);
-    editors.focused = Some(path.to_owned());
-    let outcome = editors.key(path, key);
+    // A focused control inside the surface (Copy, Properties) sends its keys here first. It keeps
+    // them, so typing or Enter on it never edits the document; save and find still work.
+    let outcome = if tx.focused() == Some(surface_key(path).as_str()) {
+        editors.focused = Some(path.to_owned());
+        editors.key(path, key)
+    } else {
+        editors.field_chord(path, key)
+    };
     let reveal = editors.panes.get_mut(path).is_some_and(|p| std::mem::take(&mut p.reveal));
     if reveal && let Some(doc) = editors.docs.docs.get(path) {
         let line = doc.editor.rope().char_to_line(doc.editor.selection().head);

@@ -48,6 +48,7 @@ pub(crate) enum DevicesCommand {
     Approve { device_id: String, access: Option<Access> },
     ApproveCode { code: String, access: Option<Access> },
     Approval { setting: ApprovalSetting },
+    CanApprove { device_id: String, can_approve: bool },
     Reject { device_id: String },
     Revoke { device_id: String },
     Reset { confirmed: bool },
@@ -67,7 +68,7 @@ pub(crate) enum DevicesCliParseError {
 }
 
 fn usage() -> &'static str {
-    "USAGE:\n    troupe-server devices list [--json] [--state-dir <path>]\n    troupe-server devices approve <id> [--access view-only|full-control] [--state-dir <path>]\n    troupe-server devices approve --code <6 digits> [--access view-only|full-control] [--state-dir <path>]\n    troupe-server devices approval on|off|status [--state-dir <path>]\n    troupe-server devices reject <id> [--state-dir <path>]\n    troupe-server devices revoke <id> [--state-dir <path>]\n    troupe-server devices reset --confirm-destroy-all-devices [--state-dir <path>]"
+    "USAGE:\n    troupe-server devices list [--json] [--state-dir <path>]\n    troupe-server devices approve <id> [--access view-only|full-control] [--state-dir <path>]\n    troupe-server devices approve --code <6 digits> [--access view-only|full-control] [--state-dir <path>]\n    troupe-server devices approval on|off|status [--state-dir <path>]\n    troupe-server devices can-approve <id> on|off [--state-dir <path>]\n    troupe-server devices reject <id> [--state-dir <path>]\n    troupe-server devices revoke <id> [--state-dir <path>]\n    troupe-server devices reset --confirm-destroy-all-devices [--state-dir <path>]"
 }
 
 fn parse_access(value: &str) -> Result<Access, DevicesCliParseError> {
@@ -133,7 +134,7 @@ pub(crate) fn parse_devices_args(args: &[String]) -> Result<DevicesCli, DevicesC
     }
     let Some(verb) = positional.first().map(String::as_str) else {
         return Err(DevicesCliParseError::Message(
-            "missing devices subcommand (list, approve, approval, reject, revoke, or reset)".to_string(),
+            "missing devices subcommand (list, approve, approval, can-approve, reject, revoke, or reset)".to_string(),
         ));
     };
     let operands = &positional[1..];
@@ -184,6 +185,23 @@ pub(crate) fn parse_devices_args(args: &[String]) -> Result<DevicesCli, DevicesC
                 }
             };
             DevicesCommand::Approval { setting }
+        }
+        "can-approve" => {
+            if json || access.is_some() || confirm_reset {
+                return Err(DevicesCliParseError::Message(
+                    "devices can-approve accepts only a device id, on or off, and --state-dir".to_string(),
+                ));
+            }
+            let (device_id, can_approve) = match operands {
+                [id, value] if value == "on" => (id.clone(), true),
+                [id, value] if value == "off" => (id.clone(), false),
+                _ => {
+                    return Err(DevicesCliParseError::Message(
+                        "devices can-approve requires a device id, then on or off".to_string(),
+                    ));
+                }
+            };
+            DevicesCommand::CanApprove { device_id, can_approve }
         }
         "approve" => {
             if operands.len() != 1 {
@@ -266,6 +284,8 @@ pub(crate) struct DeviceOutput {
     /// What the device waits for: `pending` (enrollment), `changes` (a
     /// request to make changes), or `-`.
     pub request: String,
+    /// Whether the device may approve agent actions right now.
+    pub can_approve: bool,
     pub revoked: bool,
     pub last_seen: u64,
 }
@@ -297,6 +317,7 @@ fn output_device(device: &DevicePublic) -> DeviceOutput {
         }
         .to_string(),
         request: request_text(device).to_string(),
+        can_approve: device.can_approve,
         revoked: device.revoked,
         last_seen: device.last_seen,
     }
@@ -324,11 +345,11 @@ pub(crate) fn format_devices_text(devices: &[DevicePublic]) -> String {
     }
     let devices = output_devices(devices);
     let mut out = String::from(
-        "ID                                   NAME                     PLATFORM   ACCESS        APPROVAL   ORIGIN           REQUEST  REVOKED  LAST SEEN\n",
+        "ID                                   NAME                     PLATFORM   ACCESS        APPROVAL   ORIGIN           REQUEST  CAN APPROVE  REVOKED  LAST SEEN\n",
     );
     for device in devices {
         out.push_str(&format!(
-            "{:<36} {:<24} {:<10} {:<13} {:<10} {:<16} {:<8} {:<8} {}\n",
+            "{:<36} {:<24} {:<10} {:<13} {:<10} {:<16} {:<8} {:<12} {:<8} {}\n",
             device.id,
             device.name,
             device.platform,
@@ -336,6 +357,7 @@ pub(crate) fn format_devices_text(devices: &[DevicePublic]) -> String {
             device.approval,
             device.origin,
             device.request,
+            device.can_approve,
             device.revoked,
             device.last_seen
         ));
@@ -354,6 +376,7 @@ enum CommandOutcome {
     Devices(Vec<DevicePublic>),
     Approved(DevicePublic),
     Approval(bool),
+    CanApprove { device: DevicePublic, on: bool },
     Rejected(String),
     Revoked(String),
     Reset,
@@ -368,7 +391,7 @@ pub(crate) use discovery::{write_control_discovery, remove_control_discovery};
 
 pub(crate) use crate::server_devices_control::{
     control_devices_access, control_devices_approval_get, control_devices_approval_post,
-    control_devices_approve, control_devices_approve_code, control_devices_list,
+    control_devices_approve, control_devices_approve_code, control_devices_can_approve, control_devices_list,
     control_devices_reject, control_devices_revoke,
 };
 
@@ -486,6 +509,20 @@ fn offline_mutate(state_dir: &Path, command: &DevicesCommand) -> Result<CommandO
                 crate::web::auth::devices::public_device(&device),
             ))
         }
+        DevicesCommand::CanApprove { device_id, can_approve } => {
+            let mut registry = load_for_write(state_dir)?;
+            let current = find_device(&registry, device_id)?;
+            crate::web::auth::devices::ensure_can_approve_editable(&current)
+                .map_err(|error| error.message.to_string())?;
+            registry
+                .set_can_approve(state_dir, device_id, *can_approve)
+                .map_err(|error| registry_error("change whether the device can approve", error))?;
+            let device = find_device(&registry, device_id)?;
+            Ok(CommandOutcome::CanApprove {
+                device: crate::web::auth::devices::public_device(&device),
+                on: *can_approve,
+            })
+        }
         DevicesCommand::Reject { device_id } => {
             let mut registry = load_for_write(state_dir)?;
             let current = find_device(&registry, device_id)?;
@@ -563,6 +600,15 @@ fn print_outcome(outcome: CommandOutcome, json: bool, out: &mut dyn Write) -> Re
                 "off: devices signed in to your Troupe Connect account get full access"
             };
             writeln!(out, "approval for new devices is {text}")
+                .map_err(|error| format!("could not write output: {error}"))?;
+        }
+        CommandOutcome::CanApprove { device, on } => {
+            let text = match (on, device.can_approve) {
+                (true, true) => "can now approve agent actions",
+                (true, false) => "can approve agent actions once it has full control",
+                (false, _) => "can no longer approve agent actions",
+            };
+            writeln!(out, "device {} {text}", device.id)
                 .map_err(|error| format!("could not write output: {error}"))?;
         }
         CommandOutcome::Rejected(device_id) => {

@@ -27,12 +27,28 @@ fn open(disk: &str) -> Runtime<Editors> {
     rt
 }
 
+/// Presses `key` as a mouse does, over it first, then lands the motion the press starts: a row
+/// that still glides is not where [`Runtime::find`] says it is.
 fn tap(rt: &mut Runtime<Editors>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}"));
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
-    rt.frame(0.032);
+    rt.settle_all();
+    rt.frame(0.016);
+}
+
+/// [`open`], with the properties unfolded and the fold's motion done, so a tap lands on its row.
+fn open_rows(disk: &str) -> Runtime<Editors> {
+    let mut rt = open(disk);
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    rt.settle_all();
+    for _ in 0..60 {
+        rt.frame(0.016);
+    }
+    rt
 }
 
 fn shows(rt: &Runtime<Editors>, text: &str) -> bool {
@@ -54,9 +70,38 @@ fn parse_keeps_scalars_lists_and_nested_values() {
 }
 
 #[test]
+fn the_panel_opens_folded_and_its_header_says_what_the_file_is() {
+    let mut rt = open("---\n# note\ntitle: Doc\ncreated: 2026-12-22\nstatus: draft\ntype: ''\n---\n\n# Meta\n");
+    let row = "fm-row-/p/docs/meta.md-title";
+    assert!(shows(&rt, "Properties"));
+    assert!(shows(&rt, "4"), "a comment is not a property");
+    assert!(shows(&rt, "draft · 2026-12-22"), "status, type, created, without the empty one");
+    assert!(rt.find(row).is_none());
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    assert!(rt.find(row).is_some());
+    assert!(!shows(&rt, "draft · 2026-12-22"), "the rows say it now");
+    tap(&mut rt, "fm-toggle-/p/docs/meta.md");
+    assert!(!rt.state.fm["/p/docs/meta.md"].open);
+}
+
+#[test]
+fn a_nested_value_shows_a_line_for_each_of_its_keys() {
+    let rt = open_rows("---\nlinks:\n  pr: 3306\n  spec: docs/a.md\n---\n");
+    assert!(shows(&rt, "pr: 3306"));
+    assert!(shows(&rt, "spec: docs/a.md"));
+}
+
+#[test]
+fn a_nested_value_keeps_its_deeper_indent() {
+    let rt = open_rows("---\nlinks:\n  pr:\n    id: 3306\n---\n");
+    assert!(shows(&rt, "pr:"));
+    assert!(shows(&rt, "  id: 3306"));
+}
+
+#[test]
 fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
     let path = "/p/docs/meta.md";
-    let mut rt = open(DOC);
+    let mut rt = open_rows(DOC);
     assert!(shows(&rt, "Properties"));
     assert!(shows(&rt, "Doc"));
     tap(&mut rt, &format!("fm-add-{path}"));
@@ -76,6 +121,18 @@ fn the_panel_rejects_an_empty_or_duplicate_key_and_removes_a_property() {
     let text = rt.state.docs.docs[path].editor.text();
     assert!(!text.contains("alpha"), "{text}");
     assert!(text.contains("beta"), "{text}");
+}
+
+#[test]
+fn on_touch_every_remove_button_answers_a_finger_over_44_points() {
+    crate::pointer::sync_coarse(true);
+    let rt = open_rows(DOC);
+    let removes: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref().is_some_and(|l| l.starts_with("Remove "))).map(|e| (e.label, e.rect)).collect();
+    crate::pointer::sync_coarse(false);
+    assert_eq!(removes.len(), 6, "four rows and two chips: {removes:?}");
+    for (label, [_, _, w, h]) in removes {
+        assert!(w >= 44.0 && h >= 44.0, "{label:?} is {w}x{h}");
+    }
 }
 
 #[test]
@@ -269,7 +326,7 @@ fn a_key_with_a_space_or_a_colon_stays_a_property() {
     }
     let quoted = frontmatter::parse("---\n'my key': hi\n---\n");
     assert!(quoted.iter().any(|e| e.key == "my key" && matches!(e.value, Value::Scalar { ref text, .. } if text == "hi")));
-    let mut rt = open(DOC);
+    let mut rt = open_rows(DOC);
     tap(&mut rt, &format!("fm-add-{path}"));
     rt.update(|e, _| {
         e.fm.get_mut(path).expect("file").key = rune::TextEdit::new("my key");

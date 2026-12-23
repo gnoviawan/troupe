@@ -72,6 +72,26 @@ pub(crate) fn table_menu_row_key(key: &str) -> Option<&str> {
     (!segment.is_empty() && segment.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
+/// Whether a Markdown Copy button shows its Copied tick in this frame.
+pub(crate) fn copied(s: &State) -> ui::markdown::Copied {
+    let (ticks, now) = (s.session.chat.copy_ticks.clone(), s.now);
+    Rc::new(move |key: &str| ticks.get(key).is_some_and(|until| *until > now))
+}
+
+/// A Markdown Copy button: the clipboard, then 1.5 s of its Copied tick.
+pub(crate) fn on_copy() -> ui::markdown::OnCopy<State> {
+    Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
+        if text.is_empty() {
+            return;
+        }
+        tx.copy(text);
+        let now = s.now;
+        s.session.chat.copy_ticks.retain(|_, until| *until > now);
+        s.session.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
+        tx.wake_after(std::time::Duration::from_secs_f64(1.5));
+    })
+}
+
 /// The transcript's Markdown hooks; `session` is the chat whose folder relative file links
 /// resolve against.
 pub(crate) fn hooks(s: &State, session: Option<&str>) -> Hooks<State> {
@@ -98,8 +118,6 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
     let wake = s.waker.clone();
     let has_host = s.session.host.is_some();
     let cwd = workspace.map(str::to_owned).or_else(|| s.file_link_roots(session).0);
-    let copy_ticks = s.session.chat.copy_ticks.clone();
-    let copy_now = s.now;
     // The table, diagram and menu handlers below capture these; a cached row built for another
     // pane builds again rather than keep handlers naming that pane.
     let scope: Rc<str> = Rc::from(format!("{}\n{}\n{}", session.unwrap_or(""), workspace.unwrap_or(""), pane.as_deref().unwrap_or("")));
@@ -121,7 +139,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
         on_download: Some(Rc::new(State::download_markdown_text)),
-        copied: Some(Rc::new(move |key: &str| copy_ticks.get(key).is_some_and(|until| *until > copy_now))),
+        copied: Some(copied(s)),
         on_table_download_menu: Some(Rc::new({
             let pane = pane.clone();
             move |s: &mut State, menu| {
@@ -150,16 +168,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
                 }
             }
         })),
-        on_copy: Some(Rc::new(|s: &mut State, key: &str, text: String, tx: &mut rune::Tx| {
-            if text.is_empty() {
-                return;
-            }
-            tx.copy(text);
-            let now = s.now;
-            s.session.chat.copy_ticks.retain(|_, until| *until > now);
-            s.session.chat.copy_ticks.insert(key.to_owned(), now + 1.5);
-            tx.wake_after(std::time::Duration::from_secs_f64(1.5));
-        })),
+        on_copy: Some(on_copy()),
         on_link: Rc::new(move |s: &mut State, target: LinkTarget, _tx: &mut rune::Tx| match target {
             LinkTarget::File(path) => s.open_file_link_in(link_session.as_deref(), link_workspace.as_deref(), &path),
             LinkTarget::Url(url) => s.request_link_open(&url),

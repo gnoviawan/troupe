@@ -6,6 +6,7 @@
 //! tab's view state. Its methods are the user's actions; [`Editors::effects`] collects what
 //! needs the server (reads and writes), which the app drains. [`view`] draws one file.
 
+mod document;
 mod frontmatter;
 mod keys;
 mod markdown;
@@ -17,6 +18,8 @@ mod unavailable;
 mod view;
 mod view_find;
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
@@ -144,6 +147,8 @@ pub struct Pane {
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
     pub width: f32,
+    /// The document surface's width: the pane without the outline beside it.
+    pub surface: f32,
     /// Opening lines the user folded (`foldState`).
     pub closed: BTreeSet<usize>,
     /// Bumped when `closed` changes, so the virtual rows measure their new height.
@@ -173,6 +178,7 @@ impl Pane {
             washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
+            surface: 0.0,
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),

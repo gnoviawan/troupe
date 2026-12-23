@@ -93,7 +93,7 @@ impl ServerTools {
                 ..
             } => (ServerStatus::Unavailable, Some(reason), Vec::new()),
             Listing::Failed {
-                failure: McpFailure::UnknownTool,
+                failure: McpFailure::UnknownTool | McpFailure::NotReadOnly,
                 ..
             }
             | Listing::Pending => (
@@ -297,7 +297,8 @@ impl McpTools {
         self.keep(project_id, server, listing);
     }
 
-    async fn list(&self, project_id: &str, server: &McpServerEntry) -> Listing {
+    /// Lists `server` now, within [`LISTING_DEADLINE`], and keeps the result.
+    pub async fn list(&self, project_id: &str, server: &McpServerEntry) -> Listing {
         let started = std::time::Instant::now();
         let root = (self.roots)(project_id);
         let listed = tokio::time::timeout(

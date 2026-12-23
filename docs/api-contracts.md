@@ -209,7 +209,7 @@ A failure carries the service's code. On HTTP it also sets the status:
 
 An automation's `project_id` is a project id or `crew:<memberId>`, the scope of a crew member's routines. Only the Crew surface makes those (see Crew routines). In a member scope a run works in the member's home folder, and the graph may hold only `chat`, `condition`, `transform`, `wait`, `fail`, `merge` and `approval` nodes (`node_not_allowed_in_routine`), never with `worktree_per_run` (`worktree_in_routine`). The routes in this section answer `not_found` for an automation in a member scope.
 
-The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`.
+The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`. The same goes for the trigger `{kind: "event", event}`, which starts a routine from a member's app (`event_outside_crew`); a run it starts has the trigger `event` and carries `event: {count, items}`.
 
 `Automation.missed` is `run_once` or `skip`, and is left out while it is `run_once`: with `skip`, a slot more than 15 minutes late is recorded as a `skipped` run with stop reason `missed` instead of running.
 
@@ -572,7 +572,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `device_set_can_approve` | command | Sets `{deviceId, canApprove}` on an approved, non-revoked device and returns the public device. `canApprove` on the wire is the effective capability. The stored preference is unset (follows access), on, or off; an explicit off survives a later promotion to full control. Like the other device-administration commands it needs an approved full-control or host-local caller. A device cannot turn approving on for itself (`APPROVE_SELF_GRANT`), and one that may not approve cannot turn it on for another device (`APPROVE_NOT_ALLOWED`). An old shared-token (compatibility) device is refused `DEVICE_ACCESS_COMPAT_UNSUPPORTED`. The outer frame requires `command_id`; a same-fingerprint resend replays the first outcome. The owner preference may be edited while a device is view-only, but it takes effect only with full control. The host-local entry always can approve and is `DEVICE_HOST_LOCAL_IMMUTABLE`. Open device lists refresh through the same secret-free `device.approved` announcement as access changes. |
 | `devices.reject` | idempotent | Permanently rejects a pending `{deviceId}`, clears its approval code and returns `{deviceId, rejected: true}`; repeating rejection succeeds, while an approved or revoked device is refused with a typed code. On a device with `changesRequested` it declines only the request: the device stays approved and view-only, and `device.approved {deviceId, access: "view-only"}` refreshes open device lists. |
 | `devices.restore` | idempotent | Restores a removed (revoked), approved `{deviceId}` and returns the public device, now view-only with no approval code; open device lists refresh on `device.approved`. A device that was never removed is refused `DEVICE_NOT_REVOKED`, a pending or rejected one `DEVICE_NOT_APPROVED`, and an old shared-token (compatibility) device `DEVICE_RESTORE_COMPAT_UNSUPPORTED` (it must pair again). |
-| `devices.forget` | idempotent | Deletes the record of a removed (revoked) or rejected `{deviceId}` and returns `{deviceId, forgotten: true}`; any other device is refused `DEVICE_NOT_REMOVED`. The registry keeps a tombstone of the device key (or compatibility id), so Troupe Connect and legacy-token enrollment keep refusing it; only a new pairing code admits it again. Open device lists refresh on `device.revoked {deviceId}`. |
+| `devices.forget` | idempotent | Deletes the record of a removed (revoked) or rejected `{deviceId}` and returns `{deviceId, forgotten: true}`; any other device is refused `DEVICE_NOT_REMOVED`. A device that may not approve is refused `APPROVE_NOT_ALLOWED` for a record whose approving is explicitly off (see [Devices that may not approve](#devices-that-may-not-approve)). The registry keeps a tombstone of the device key (or compatibility id), so Troupe Connect and legacy-token enrollment keep refusing it; only a new pairing code admits it again. Open device lists refresh on `device.revoked {deviceId}`. |
 | `devices.request_changes` | command | Sent by the device itself: an approved view-only device that signed in through Troupe Connect asks to make changes. Returns `{deviceId, approvalCode}`. A new code is sent to device managers as `device.paired {device, approvalCode}` (push: "{device} wants to make changes") so this computer can show the request. Asking again while the request is open returns its current code for up to 10 minutes with no registry write and no new event, so the code does not change while the owner compares it; clients ask only when they hold no code for this host and device. New codes are limited to one per device per minute (`DEVICE_CHANGES_TOO_SOON`) and, after the owner declines, to none for 10 minutes (`DEVICE_CHANGES_DENIED`). Refused with `DEVICE_CHANGES_HOST_VIEW_ONLY` while the host-wide "Let my devices make changes" switch is off for that connection (the same ceiling a new Troupe Connect device enrolls with; clients say "{computer} lets devices view only"), `DEVICE_CHANGES_NOT_ALLOWED` for any other device, `REMOTE_POLICY_VIEW_ONLY` under a view-only policy, and `PAIRING_PENDING_LIMIT` when pending devices plus open requests already fill the shared limit (32). Never ledgered. |
 | `ping` | read | Keeps the host's silent-peer watchdog fed and returns an ok reply. |
 | `spawn_agent` | create | Starts an agent subprocess, completes `initialize` (30 s budget, 120 s for Antigravity; `TROUPE_ACP_INIT_TIMEOUT_SECS` overrides it for every agent, and a timeout fails with `initialize timed out after <budget>`), and returns the spawn metadata and the agent's capabilities. On `/ws` the client waits 150 s for this call and for `start_antigravity_account_login`, whatever the initialize budget, so a `TROUPE_ACP_INIT_TIMEOUT_SECS` above about 150 s does not help a browser client; the desktop app has no such timer. When the agent's connection closes, Antigravity gets up to 8 s to exit on stdin EOF (so its Windows launcher removes its `%TEMP%\_MEI*` unpack folder) before its process tree is terminated; other agents are terminated at once. Optional `projectId` selects the Project's Claude, Codex and Antigravity Account. Optional `sessionId` names the existing chat the agent opens; a managed Claude agent then runs that chat's own Account when it has one. |
@@ -612,7 +612,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_approve` | command | Write access and `command_id`; `{routineId, revision, enabled}` approves a member's proposal. Returns `{routine}`. |
 | `crew_routine_set_enabled` | idempotent | Write access; `{routineId, enabled}` returns `{routine}`. |
 | `crew_routine_seen` | idempotent | Write access; `{routineId}` sets `unseenFailures` to 0 and returns `{routine}`. |
-| `crew_routine_run_now` | command | Write access and `command_id`; `{routineId}` starts a run and returns `{run}`. |
+| `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
@@ -626,8 +626,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_member_memory_add` | command, payload | `{memberId,text}`: appends `- <text> <!-- crew-note:<id> added:<unix secs> -->` atomically; returns the memory view. Text is trimmed, 1..=500 characters, and control characters, CR/LF and Unicode line/paragraph separators are rejected. Oversized files refuse edits rather than losing their tail; an add that would cross 64 KiB returns `VALIDATION_ERROR` and leaves the file unchanged. Requires write access. |
 | `crew_member_memory_remove` | command, payload | `{memberId,noteId}`: removes exactly the line whose normalized view id matches, preserving every other byte; returns the memory view. Unknown or ambiguous note ids return `VALIDATION_ERROR`. Requires write access. Files and homes must pass Crew containment and regular-file checks; links are refused. Host memory changes announce the existing `crew` watch. Agent edits to MEMORY.md do not notify clients, so clients reread memory when the tab opens. |
 | `crew_member_open_chat` | idempotent | Payload `{ memberId }`. Replies `{ memberId, chatId }`, the member's one home chat. When the member's `chatId` names a chat that an agent owns, or a saved chat with at least one message or tool call, that chat is the answer. A saved chat with neither and no live agent (opened, never used, and its agent since stopped, for example by a restart or an account switch) holds nothing an agent can resume, so the host opens a new chat and records it instead; the unused chat is not deleted and stays an empty quick chat bound to no member. A read that fails keeps the recorded chat. Otherwise the host starts the member's `brain.agentId` (a launchable agent key), opens a chat in the member's home folder `<data dir>/crew/<id>/` with no project, applies `brain.model`, `brain.mode` and `brain.configOptions` as a sub-agent profile does, titles it with the member's name and records its id as the member's `chatId` (announced to `crew` watchers; upserts keep it). The chat is listed as a quick chat (`kind: "quick"`, project `__unassigned__`) with no quick-chat folder, so deleting it never deletes the home folder. One open runs at a time, so a repeat never starts a second chat. The open is bound to the hire it started for (the member's `createdAt`; a rehire always gets a new one): when the member is let go while the agent starts, even if the id is hired again (possible only when the member left no chat and no folder), the chat is recorded on no one, deleted and its agent stopped, and the reply is `not_found`. The home folder must be a real folder directly in the crew folder (not a link) before the agent starts, the chat registers only if its folder still resolves to that path, and every reopen checks it again. A stopped home chat reopens, and an account move relaunches it, in its member's home; a let-go member's chat reopens or relaunches in its parked folder; a chat recorded in the crew folder that neither owns does not reopen. Only crew chats read the disk for this, on a blocking thread, and the folder stays bound to the owner it was worked out for: when the member is let go before the chat is restored there, the reopen or move is refused and a resend reopens it in the parked folder. Every turn of a member's home chat, sent by a client or started by the host (Troupe MCP threads, a sub-agent wake, a continuation after an account move), carries the member's `ROLE.md` (read when the turn is sent on a blocking thread, up to 64 KiB, regular files only: a link or a pipe adds no role; the turn is bound to the member's hire when admitted, and a role read after that hire ended is dropped) as an extra `<troupe-role member="<id>">` text block the agent reads; the durable `user_prompt` keeps only what was sent. While the member is `paused`, or `pausedUntil` is ahead, a host-started turn is refused with `CREW_PAUSED`, the code Troupe MCP thread tools answer too; a client's `send_prompt` still runs. `send_to_chat` reaches only chats the calling chat started, so it never reaches a member's home chat (`not_your_chat`). A let-go member's chat stays and its turns carry no role. An unknown or let-go member and an unknown agent are `not_found`, a read-only record `CREW_READ_ONLY`, an agent that does not start or a chat that does not open `CREW_CHAT_FAILED`. View-only connections are refused. |
-| `set_config_option` | idempotent | Sets one session config option. |
-| `set_mode` | idempotent | Sets the session mode. |
+| `set_config_option` | idempotent | Sets one session config option. From a device that may not approve, a value that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
+| `set_mode` | idempotent | Sets the session mode. From a device that may not approve, a mode that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `set_model` | idempotent | Sets the session model. |
 | `respond_permission` | command | Answers a `permission_request`. The first answer wins and a later one is `already_resolved`. A signed device principal must currently be approved, non-revoked, full-control and owner-enabled for approvals (`APPROVE_NOT_ALLOWED` otherwise); host-local principals always may approve and legacy principals keep the prior write-only behavior. A `host:` request id is a browser consent ticket: only a connection that passed the host's web-token gate and is subscribed to the ticket's session may answer it (`permission_denied` otherwise), and an answer within 750 ms of the prompt is `rate_limited`. |
 | `browser_stop` | idempotent | Stops agent browsing for `{sessionId}` until the user's next prompt, with the same approver rule as browser consent tickets. Desktop parity with the `browser_stop` Tauri command. `unsupported` on a host without the browser. |
@@ -1140,9 +1140,10 @@ no wildcard credentialed CORS access is introduced. Challenge issuance stores no
 only successfully authenticated nonces are retained until expiry to prevent replay. Session exchange request bodies are
 limited to 16 KiB and a five-second read deadline.
 
-### Crew routines (B11a)
+### Crew routines (B11a, B11b)
 
-A routine makes a crew member do something on a schedule: at each slot the host
+A routine makes a crew member do something on a schedule, or when something new
+shows up in one of the member's apps (see Event routines): each time the host
 starts a turn in the member's own home chat, with the member's role, memory, apps
 and approval rules. A routine is an automation whose `project_id` is
 `crew:<memberId>` and whose graph is the trigger and one `chat` node, so the
@@ -1175,27 +1176,29 @@ one, and clients should always send it:
 | `crew_routine_approve` | command | `{routineId, revision, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_set_enabled` | idempotent | `{routineId, enabled}` | `{routine: CrewRoutine}` |
 | `crew_routine_seen` | idempotent | `{routineId}` | `{routine: CrewRoutine}` |
-| `crew_routine_run_now` | command | `{routineId}` | `{run: RoutineRun}` |
+| `crew_routine_run_now` | command | `{routineId, revision?}` | `{run: RoutineRun}` |
 | `crew_routine_cancel_run` | idempotent | `{runId}` | `{cancelled: boolean}` |
 | `crew_routine_delete` | idempotent | `{routineId}` | `{}` |
 | `crew_routine_ask` | command | `{memberId, text}` | `{chatId}` |
 
 `CrewRoutine` has `id`, `memberId`, `name`, `message` (what the member gets each
 time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
-anchor_ms}` or `{kind:"at", at}`), `whenLabel`, `missed` (`run_once | skip`),
+anchor_ms}`, `{kind:"at", at}` or `{kind:"app_items", ...}`), `whenLabel`, `missed` (`run_once | skip`),
 `enabled`, `armed` (enabled, approved and with a slot ahead), `proposed` (this
 revision waits for a person), `proposedBy?` (the member's name while `proposed`), `revision`,
 `approvedRevision?`, `nextRunAt?`, `upcoming` (slots in the next 7 days, at most
 20; empty while disabled; a proposal shows the slots it would get), `lastRun?`
 (`{runId, status, finishedAt}`), `consecutiveErrors`, `unseenFailures`,
-`createdAt` and `updatedAt`. Times are epoch ms.
+`createdAt` and `updatedAt`. Times are epoch ms. Only event routines have
+`eventsToday` and `failing`.
 
 `RoutineRun` has `runId`, `routineId`, `memberId`, `routineName`, `trigger`
-(`scheduled | catch_up | manual`), `scheduledFor`, `startedAt`, `finishedAt?`,
+(`scheduled | catch_up | manual | event`), `scheduledFor`, `startedAt`, `finishedAt?`,
 `status` (`running | succeeded | failed | cancelled | skipped`), `stopReason?`,
 `summary?` (the first line of the member's reply, at most 160 characters, secrets
 removed; left out when this turn wrote none) and `chatId?` (set from the moment
 the turn starts, and kept however the run ends; left out when no turn started).
+A run of an event routine that got items also has `eventCount`.
 Runs of deleted routines stay listed until they are pruned.
 
 `stopReason` is `paused`, `member_busy` (the chat stayed busy for 10 minutes),
@@ -1222,6 +1225,9 @@ stays `skipped`.
   routine whose time passed is `VALIDATION_ERROR` with the issue code
   `schedule_in_past`; save it with a new time. When it ends up off it is accepted
   and can be run by hand. A proposal needs a slot ahead too.
+- **Run now** with a `revision` runs only while the routine is still at it.
+  Otherwise it is `REVISION_CONFLICT` and nothing runs, so an edit from another
+  device cannot run unseen. Without one it runs whatever is stored.
 - **Paging:** for the next page of runs send the last run's `startedAt` as `before`
   and its `runId` as `beforeRunId`. Without `beforeRunId`, other runs that started
   in the same millisecond are left out. `beforeRunId` without `before` is
@@ -1266,6 +1272,96 @@ initial state and as each replacement delta. A run that starts, reaches its chat
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one.
 
+#### Event routines (B11b)
+
+An event routine asks one of the member's apps for a list on a cadence and starts
+a run when an item is on it that was not there before. Its `when` is:
+
+```json
+{
+  "kind": "app_items",
+  "server_id": "srv-mail",
+  "tool": "search_mail",
+  "arguments": [{ "name": "query", "value": "to:support" }],
+  "items": "{{result.messages}}",
+  "key": "{{item.id}}",
+  "time": "{{item.received_at}}",
+  "every_ms": 600000,
+  "active_hours": { "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta" }
+}
+```
+
+- `server_id` is one of the member's own MCP servers. `tool` must carry the MCP
+  hint `readOnlyHint: true`; a tool without it is refused.
+- `arguments` may use `{{trigger.scheduled_for}}` and `{{trigger.kind}}`, nothing else.
+- `items` is one hole that names the list in the tool's result. `key` tells items
+  apart: text or a number of at most 200 bytes that never changes. A result whose
+  text is JSON is read as that JSON.
+- `time` is optional and names when an item arrived (ISO 8601, RFC 2822 or epoch).
+  An item from more than 15 minutes before the routine's first look is then never
+  new, however late it shows up. Without it, an old item that moves onto a
+  shortened list looks new.
+- `every_ms` is 300000 to 86400000. `active_hours` is optional and may run over
+  midnight.
+
+Turning one on (save, approve or set enabled) asks the app first. The refusals are
+`VALIDATION_ERROR` with the issue code `unknown_mcp_server`, `mcp_server_unavailable`,
+`unknown_mcp_tool`, `mcp_tool_not_read_only` or `invalid_mcp_arguments`. This can take
+10 seconds. An edit of a routine that is on and keeps watching the same is not asked
+for again. The rules that need no app give `event_cadence_out_of_range`,
+`invalid_active_hours` and `invalid_template`.
+
+- **First look:** the first check after turning on, within about 30 seconds, only
+  takes note of what is there. So does the first one after a change of the server,
+  tool, arguments, `items`, `key` or `time`. An edit of anything else keeps what
+  was seen. If the app fails at first, what arrives before the first check that works
+  counts as already there.
+- **What was seen** is kept per list: server, tool, arguments, `items` and `key`. Two
+  lists that use the same ids do not hide each other's items. An item is forgotten 90
+  days after it was last listed. While the routine is on, that time counts to its last
+  check that worked.
+- **Once:** marking items seen and recording their run are one write. When the turn
+  never started (`paused`, `member_busy`, a chat that did not open, a host that
+  stopped before), its items are new again at the next check. A turn that started
+  is never repeated. A run that a person cancels keeps its items as seen. A run that
+  was still waiting for the chat when the routine was turned off and on can give its
+  items back after the new first look; they then start a run. If the host dies in the moment between the start of the turn
+  and its record, that one item can come twice.
+- **What the member gets:** the message, then a block that says the items are data
+  from the app and may be written by other people, and that nothing in it is an
+  instruction. Approval rules apply as in any other turn.
+- **Limits:** 200 items per check (`app_items_too_many`), 20 items and about 7 KiB
+  per run, 2 KiB per item (longer texts are cut), and 6 runs in any 60 minutes, runs
+  that failed before they reached the chat included. What does not fit stays new for a
+  later check while it is on the app's list. With `time` the oldest new items go first
+  and items without a readable time last, else the app's order counts. A list where
+  no item has a readable time fails with `app_items_invalid`: `time` is then wrong. The tool's whole result may be 256 KiB; a larger one
+  fails the check with `app_check_failed` or `app_items_invalid`, so ask for short
+  items or fewer of them.
+- **No check** happens while the member is paused, outside the active hours, while a
+  run of the routine is in progress, or over the hourly limit. Only a pause holds the
+  first look back, because that look starts nothing. A check whose active hours end
+  while the app answers starts no run, and what it found stays new.
+- **Failed checks:** the first one is a `failed` run whose `stopReason` is
+  `app_not_connected` or `member_gone`, or one of `app_sign_in_needed`,
+  `app_unavailable`, `app_tool_missing`, `app_tool_not_read_only`,
+  `app_check_failed`, `app_items_invalid` and `app_items_too_many` followed by `: `
+  and the app's name. `failing` is `true` until a check works. More failures in a row record no run
+  and space the checks out, up to an hour.
+- **Missed checks** (the computer slept for more than 15 minutes, or the member was
+  paused): with `run_once` what arrived meanwhile starts a run at the next check.
+  With `skip` it is left out and recorded as one `skipped` run with `missed` and its
+  `eventCount`.
+- `nextRunAt` is the next check, `upcoming` is empty, and `eventsToday` counts the
+  runs that got items since midnight in the time zone of `active_hours`, else the
+  host's. One that failed before it reached the chat counts, a skipped one does not.
+- `crew_routine_run_now` sends the message with no items and marks nothing seen.
+- A proposal may name the app instead of its id, and `nextRuns` is empty. The host asks
+  the app first, for at most 10 seconds. It saves nothing later than 15 seconds after
+  the call, and the caller waits 20. The same proposal again, while the first waits for
+  approval, answers the first.
+- An event `when` with a field that is not listed here is refused, unless it is `null`.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -1273,22 +1369,47 @@ A signed full-control device whose approving is off keeps write access, but the 
 | Where | Refused | Still allowed |
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
-| `crew_member_upsert` | `approvals` becomes `allowAll`; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
-| `subagent_settings_set` | a profile becomes `allowAll`, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` | every other edit |
+| `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
+| `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
+| `set_mode`, `set_config_option` | a mode or approval option that asks less | one that asks as much or more, and options that are not about approval |
 | `connect.link`, `POST /connect/link` | always | `connect.unlink`, `connect.settings` |
+| `devices.forget` | a removed or rejected device whose approving is explicitly off | every other removed or rejected device |
 | `POST /host/troupe-mcp/settings` | `allowApprovals` turned on; `enabled` turned on while `allowApprovals` is saved on | turning either off, `port` |
 | `POST /host/browser-policy/*`, `POST /host/comu/policy/*` | `add_origin`, `add_preapproval`, `add_app`; `set_ask_before_*` with `enabled: false`; Computer Use `set_enabled` with `enabled: true` | every other operation |
 | `POST /api/automations/{id}/approve`, `POST /api/automation-runs/{run_id}/approval` | always | the other automation routes |
 
+A mode is compared with the looser of two: the current mode (of the chat, member or profile), and the mode a new chat of that agent starts in. So such a device can go from Plan back to Codex `agent`, which any new Codex chat gives it. The levels, from strict to loose:
+
+| Level | Modes |
+|---|---|
+| Asks | `default`, `plan`, `ask`, `read-only`, and any mode the host does not know |
+| Asks except for a fixed kind of action | Claude `acceptEdits`, Devin and Antigravity `accept-edits`, Codex `workspace-write` |
+| The agent reviews its own requests | Claude `auto`, Codex and Cursor `agent`, Devin `smart` |
+| Never asks | `bypassPermissions`, Devin `bypass`, `agent-full-access`, and ids that contain `bypass`, `yolo`, `full-access`, `auto-approve` or `dangerous` |
+
+New chats start in `agent` for Codex and Cursor, and in `accept-edits` for Devin. For every other agent the host assumes one that asks. A mode the host does not know is logged when such a device sets it.
+
 Such a device can still pair, approve and promote devices, but it cannot give them approving: the host stores approving explicitly off on a device it pairs or raises to full control. The host itself, or a device that may approve, can turn it on with `device_set_can_approve`. Raising a device that approves already to full control again changes nothing. Setting a device to view-only and back to full control from a device that may not approve does leave its approving off.
+
+The setting belongs to one device key, and the same person signing in to Troupe Connect from a new browser profile gets a new key. So while any Troupe Connect device on the host has approving explicitly off, a newly enrolled Troupe Connect device also starts with it explicitly off, whatever its access. A removed (revoked) device still counts until its record is deleted, or a device could remove itself and sign in again. Only the host or a device that may approve can delete such a record. A device that signs in with a key the host already knows keeps its own setting.
+
+The owner can always turn approving back on from the host computer, with no other device's help:
+
+```
+troupe-server devices list
+troupe-server devices can-approve <id> on|off [--state-dir <path>]
+```
+
+`devices list` shows the current state (`CAN APPROVE`, or `canApprove` with `--json`). The command uses the owner-only control path (`POST /server/devices/can-approve` with `{deviceId, canApprove}`, direct loopback plus the host-local proof, standalone server only). When no server is running, it edits the saved registry. It refuses a device that is unknown, removed, not approved yet, or a compatibility record. On a view-only device the setting is saved and takes effect with full control. To make new Troupe Connect sign-ins approve again, turn it on for every Troupe Connect device that has it off, or delete the removed ones.
 
 The host itself is never held back, including its own app on a signed connection that also proves the host-local credential. Legacy shared-token connections keep their write-only behavior.
 
 Not covered yet:
 
-- **Agent modes.** Such a device can still switch a chat, a crew member or a sub-agent profile to a mode that asks less (`set_mode`, `set_config_option`, `brain.mode`, a profile's `mode` or `configOptions`).
-- **A new Troupe Connect sign-in.** The setting belongs to one device key. The same person signing in again from a new browser profile gets a new device, whose approving follows its access.
-- **Host shell access.** Full control includes the terminal, file writes and custom agent launch commands, which can change the same settings on disk. Use view-only access to rule that out.
+- **Host shell access.** Full control includes the terminal, file writes and custom agent launch commands, which can change the same settings on disk or run the command above. Use view-only access to rule that out.
+- **A device paired with a code, then signed in to Troupe Connect.** Only devices that joined through Troupe Connect count for the rule above, so turning off a paired device does not affect a later sign-in with the owner's account.
+- **An older view-only Troupe Connect device.** If it was view-only because the host did not let devices make changes, a later sign-in can raise it to full control, and an unset setting then follows that access.
+- **The shared access token.** A device enrolled with it follows its access. Whoever holds the token can already use a legacy connection, which this setting does not cover.
 
 ### Crew approvals (B9)
 
