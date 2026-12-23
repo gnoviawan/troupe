@@ -1,16 +1,22 @@
-//! Desktop composer agent/model selector panel (`SelectorPanelV2`, `AgentTabStrip`,
-//! `DenseModelRow`, `SelectorOptionRows`, `SelectorRows`, `PanelAgentSetup`, `SignInActions`).
+//! The composer's agent and model selector: the desktop panel (search, agent tabs, one model
+//! list, the active model's options, the context bar and the account) and the phone's sheet.
 //!
 //! Shared by both the chat composer and the launcher composer. Pure projection state comes
 //! from `model::selector`; this module renders the Rune view and forwards user actions via
 //! [`SelectorHooks`].
 
+pub mod account;
 pub mod chip;
+pub mod flyout;
 pub mod options;
 pub mod panel;
 pub mod rows;
+#[doc(hidden)]
+pub mod samples;
 pub mod setup;
 pub mod sheet;
+pub mod states;
+pub mod tabs;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -18,12 +24,15 @@ use std::rc::Rc;
 use model::selector::{AgentTab, ChoiceSection, PanelProjection, SetupPhase};
 use rune::{TextEdit, Tx};
 
+use super::account_chip::{AccountAct, AccountChipView};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 
-pub use chip::selector_chip;
+pub(super) use chip::chip_size;
+pub use chip::{ChipRoom, handoff_line, selector_chip};
+pub use flyout::flyout_focus_keys;
 pub use panel::selector_panel;
-pub use options::{edit_flyout_id, flyout_focus_keys, is_edit_flyout};
 pub use rows::tab_icon_data;
+pub use tabs::{tab_room, tab_width};
 
 /// One advertised auth method for in-picker sign-in (`AuthMethod`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +57,26 @@ pub struct SignInView<'a> {
     pub factory_open: bool,
     pub factory_saving: bool,
     pub factory_key_edit: &'a TextEdit,
+}
+
+impl SignInView<'_> {
+    /// The methods a button runs: those the agent runs in place first, then a terminal's; each
+    /// group keeps the agent's order (`byInPlaceFirst`).
+    fn runnable(&self) -> Vec<&AuthMethodView> {
+        let mut runnable: Vec<_> =
+            self.methods.iter().filter(|m| (m.kind == "agent" || m.kind == "terminal") && m.id != "factory-api-key").collect();
+        runnable.sort_by_key(|m| m.kind == "terminal");
+        runnable
+    }
+
+    /// What the first button does, said under the buttons.
+    fn note(&self) -> Option<String> {
+        Some(if self.runnable().first()?.kind == "terminal" {
+            "Opens a sign-in terminal on this server.".to_owned()
+        } else {
+            format!("{} opens its sign-in page. Come back here when you are done.", self.agent_name)
+        })
+    }
 }
 
 /// In-picker agent setup view (`PanelAgentSetup`).
@@ -83,7 +112,7 @@ impl ContextSummaryView {
     }
 }
 
-/// Everything the desktop selector chip and `SelectorPanelV2` popover draw.
+/// Everything the selector's chip and its desktop panel draw.
 pub struct SelectorSpec<'a> {
     pub key: String,
     pub open: bool,
@@ -97,8 +126,15 @@ pub struct SelectorSpec<'a> {
     pub pill_label: String,
     pub pill_aria: String,
     pub armed: bool,
-    pub pending: bool,
-    /// Thinking, Context and Fast mode for the active model's Edit flyout.
+    /// The armed target's name: whom the next message goes to.
+    pub armed_name: Option<String>,
+    /// The composer's own agent, armed or not: its tab carries the dot while another is viewed.
+    pub current_config_id: Option<String>,
+    /// The panel opens under the chip (the launcher, whose composer has the room there).
+    pub opens_below: bool,
+    /// The account the composer's own agent runs; none for an agent without accounts.
+    pub account: Option<AccountChipView>,
+    /// Effort, Context window and Fast mode of the active model.
     pub edit_sections: Vec<ChoiceSection>,
     /// Remaining generic session options in the panel footer.
     pub rest_sections: Vec<ChoiceSection>,
@@ -107,11 +143,13 @@ pub struct SelectorSpec<'a> {
     pub pinned_name: String,
     /// Set of `favorite_id` keys currently starred.
     pub starred_ids: BTreeSet<String>,
-    /// Open flyout id: a row's [`edit_flyout_id`] or a footer option id.
+    /// The option whose flyout is open.
     pub open_flyout: Option<String>,
     /// When set, replaces the list body with `PanelAgentSetup`.
     pub setup: Option<SetupView<'a>>,
-    /// When an error view offers sign-in for another agent (`OtherAgentSignIn`).
+    /// The model a busy chat asks about before it switches to it.
+    pub confirm_model: Option<String>,
+    /// The sign-in of the viewed agent whose models could not load, when it asks for one.
     pub other_sign_in: Option<SignInView<'a>>,
     /// Per-config status badge (`"Not set up"`, `"Install"`, `"Update"`, etc.).
     pub badges: BTreeMap<String, String>,
@@ -135,6 +173,14 @@ pub struct SelectorSpec<'a> {
     /// The trigger's agent (`AgentGlyph`'s `templateId`/`icon`): the armed target, else the
     /// composer's own agent.
     pub chip_icon: Option<AgentIconData>,
+}
+
+impl SelectorSpec<'_> {
+    /// The account to show with the models: none while a switch waits, since it belongs to the
+    /// agent that runs the chat now, not to the armed one.
+    fn shown_account(&self) -> Option<&AccountChipView> {
+        self.account.as_ref().filter(|_| !self.armed)
+    }
 }
 
 /// A key the search field hands to the panel (`onSearchKeyDown`).
@@ -204,6 +250,8 @@ pub enum SelectorAct {
     CancelTurnAndSwitch,
     CancelSwitch,
     OpenSheet,
+    /// The account row or a row of its list, for the provider the row names.
+    Account { provider: &'static str, act: AccountAct },
 }
 
 type EditAccess<S> = Rc<dyn for<'a> Fn(&'a mut S) -> &'a mut TextEdit>;
@@ -231,3 +279,11 @@ impl<S> Clone for SelectorHooks<S> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "panel_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "sheet_tests.rs"]
+mod sheet_tests;

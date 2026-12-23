@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use model::privacy::StepOutcome;
 use model::selector::SupportedEntry;
 use model::settings::accounts::{Provider, Readiness};
 use model::settings::project_accounts::default_account;
@@ -414,12 +415,12 @@ pub(crate) const CODE: Spec = Spec {
     next: |s, id, config_id| {
         log::info!("[onboarding] Agent chosen: {id}");
         s.first_run.agent = Some(config_id.to_owned());
-        s.onboarding_step(2);
+        s.leave_onboarding_step(StepOutcome::Completed);
     },
     later: |s| {
         s.first_run.agent = None;
         log::info!("[onboarding] Agent chosen: none");
-        s.onboarding_step(2);
+        s.leave_onboarding_step(StepOutcome::Skipped);
     },
     place: |_, t, phone, spec, content, end| {
         let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);

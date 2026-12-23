@@ -114,9 +114,26 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
     crate::tests::tap(&mut rt, "onboarding-choose-code");
     crate::tests::tap(&mut rt, "onboarding-start");
     crate::tests::tap(&mut rt, "onboarding-later");
+    assert!(crate::tests::present(&rt, "onboarding-privacy"));
+    rt.update_if(|s, _| {
+        s.privacy_fetched(crate::privacy::PrivacyFetch::Consent(1), Err(client::http::HttpError::Network("down".into())));
+        true
+    });
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "onboarding-privacy-continue");
     assert!(crate::tests::present(&rt, "onboarding-project"));
     crate::tests::tap(&mut rt, "onboarding-skip");
     assert!(!rt.state.onboarding_shown());
+    let steps: Vec<_> = rt.state.session.privacy.sent.iter().filter(|r| r.path.ends_with("/onboarding-step")).filter_map(|r| r.body.clone()).collect();
+    assert_eq!(
+        steps,
+        [
+            json!({ "step": "welcome", "outcome": "completed" }),
+            json!({ "step": "agents", "outcome": "skipped" }),
+            json!({ "step": "privacy", "outcome": "skipped" }),
+            json!({ "step": "project", "outcome": "skipped" }),
+        ]
+    );
     assert!(rt.state.settings.get("onboardingCompletedAt").as_str().is_some_and(|at| at.ends_with('Z')));
 }
 
@@ -194,7 +211,7 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
         state: json!({ "projects": [], "defaultProjectId": null }),
     });
     s.first_run_tick(0.0);
-    s.onboarding_step(2);
+    s.onboarding_step(model::setup::PROJECT_STEP);
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
@@ -204,6 +221,53 @@ fn the_project_steps_choices_open_the_new_project_modal_over_onboarding() {
     assert!(crate::tests::present(&rt, "onboarding-project"));
 }
 
+
+fn setup_wizard(size: (f32, f32)) -> Runtime<State> {
+    let mut s = web();
+    s.first_run_replied(Ask::Health, Ok(json!({ "setupRequired": true })));
+    s.first_run_replied(Ask::Status, Ok(defaults()));
+    crate::tests::runtime_with(s, size)
+}
+
+/// The body of the request sent last, which must be `ask`.
+fn sent_body(s: &State, ask: Ask) -> serde_json::Value {
+    let (last, request) = s.first_run.sent.last().expect("a request");
+    assert_eq!(*last, ask);
+    request.body.clone().expect("a body")
+}
+
+fn finish_wizard(s: &mut State) -> serde_json::Value {
+    s.submit_wizard();
+    assert!(sent_body(s, Ask::Validate).get("privacy").is_none(), "the dry run takes the server's answers alone");
+    s.first_run_replied(Ask::Validate, Ok(json!({ "ok": true, "fieldErrors": {} })));
+    s.first_run_finish(false);
+    sent_body(s, Ask::Apply)["privacy"].clone()
+}
+
+#[test]
+fn the_wizard_asks_both_privacy_questions_and_sends_the_defaults() {
+    let mut rt = setup_wizard((1280.0, 1600.0));
+    let shown: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for key in ["wizard.title", "wizard.body", "answers.usage.label", "answers.errors.label"] {
+        assert!(shown.iter().any(|t| t == model::privacy::copy(key)), "{key} shows");
+    }
+    assert_eq!(finish_wizard(&mut rt.state), json!({ "usageStats": true, "errorReports": false }));
+}
+
+#[test]
+fn the_wizards_privacy_switches_set_what_it_sends_and_lock_while_saving() {
+    let mut rt = setup_wizard((390.0, 1600.0));
+    crate::tests::tap(&mut rt, "setup-privacy-usage-switch");
+    crate::tests::tap(&mut rt, "setup-privacy-errors-switch");
+    rt.update_if(|s, _| {
+        s.first_run.wizard.submitting = true;
+        true
+    });
+    rt.frame(0.05);
+    crate::tests::tap(&mut rt, "setup-privacy-usage-switch");
+    rt.state.first_run.wizard.submitting = false;
+    assert_eq!(finish_wizard(&mut rt.state), json!({ "usageStats": false, "errorReports": true }));
+}
 
 fn writable_status() -> serde_json::Value {
     json!({ "defaults": { "host": "0.0.0.0", "port": 8080, "sessionsDir": "/s", "projectsFile": "/p.json", "allowRemoteWrites": true, "updateChannel": "stable", "updateIntervalSecs": 21600 } })

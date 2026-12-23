@@ -471,3 +471,6 @@ pub(crate) fn receive<H: GatedHost>(
 #[cfg(test)]
 #[path = "host_plaintext_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "host_plaintext_props_tests.rs"]
+mod props_tests;

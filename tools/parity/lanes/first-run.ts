@@ -20,6 +20,7 @@ import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright'
+import { PRIVACY_COPY } from '../../../src/renderer/components/settings/privacy/privacy-copy'
 import { REFERENCE_ARGS } from '../drivers/chromium'
 import { PHONE_VIEWPORT, VIEWPORT } from '../drivers/react'
 import { runeWebDist } from '../drivers/rune-apps'
@@ -307,6 +308,8 @@ async function lane(browser: Browser, name: 'react' | 'rune') {
       )
       await step('agents', () => sees(run, 'Check your agents', 10_000))
       await act('set up later', () => click(run, 'Set up later'))
+      await step('privacy', () => sees(run, PRIVACY_COPY['onboarding.title'], 10_000))
+      await act('continue', () => click(run, 'Continue'))
       await step('project', () => sees(run, 'Where should agents work?', 10_000))
       await act('skip', () => click(run, 'Skip for now'))
     }

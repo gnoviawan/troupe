@@ -57,9 +57,9 @@ fn well_text(t: &Tokens, c: &str) -> El {
 /// chevron for a sub-view.
 pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: &str, chevron: bool) -> El {
     let c = &t.colors;
-    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).truncate());
+    let mut words = col().grow(1.0).min_w(0.0).child(text(title.to_owned()).font(TEXT_TOUCH).color(c.foreground).wrap());
     if !subtitle.is_empty() {
-        words = words.child(text(subtitle.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).truncate());
+        words = words.child(text(subtitle.to_owned()).font(TEXT_TOUCH).color(c.muted_foreground).wrap());
     }
     let mut e = row()
         .key(key.to_owned())
@@ -82,17 +82,17 @@ pub(crate) fn sheet_row(t: &Tokens, key: &str, well: El, title: &str, subtitle: 
     e
 }
 
-/// `SheetGroup`: a rounded muted card, rows split by a hairline after the icon column.
+/// `SheetGroup`: a rounded muted card, rows split by a hairline.
 pub(crate) fn group(t: &Tokens, rows: Vec<El>) -> El {
     let c = &t.colors;
-    let mut card = col().w_full().radius(12.0).fill(c.muted).clip_rounded(12.0);
+    let mut list = col();
     for (n, r) in rows.into_iter().enumerate() {
         if n > 0 {
-            card = card.child(row().w_full().pl(44.0).child(row().w_full().h(0.5).fill(c.border)));
+            list = list.child(row().w_full().h(0.5).fill(c.border));
         }
-        card = card.child(r);
+        list = list.child(r);
     }
-    ui::paint::shadows(card, &t.shadows.shadow_control)
+    ui::paint::shadows(ui::paint::clipped(col().w_full().fill(c.muted), 12.0, list), &t.shadows.shadow_control)
 }
 
 /// `AttachTile`: an 18-point glyph over a 15-point label on a 76-point muted tile.

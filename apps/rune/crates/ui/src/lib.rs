@@ -49,4 +49,6 @@ pub use zoom::Zoom;
 #[cfg(test)]
 mod flex_wrap_tests;
 #[cfg(test)]
+mod paint_tests;
+#[cfg(test)]
 mod test_image;

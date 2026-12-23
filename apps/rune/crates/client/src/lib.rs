@@ -49,11 +49,15 @@ mod ledger_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
+mod link_props_tests;
+#[cfg(test)]
 mod reconnect_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]
 mod ws_device_tests;
+#[cfg(test)]
+mod ws_background_props_tests;
 
 #[cfg(windows)]
 mod device_windows;

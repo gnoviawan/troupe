@@ -855,6 +855,7 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/api/automation-agents",
         "/api/automation-secrets",
         "/api/telemetry",
+        "/api/telemetry/onboarding-step",
         "/server/config",
         // The renderer-facade API routes stay bearer-gated…
         "/canvas/open",

@@ -125,6 +125,7 @@ export const SETTINGS: Surface[] = [
     'Computer Use',
     'Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.'
   ),
+  pref('privacy', 'Privacy', 'Anonymous daily ping'),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
   pref('experimental', 'Experimental', 'Early clients and features to try on this device.'),
   {

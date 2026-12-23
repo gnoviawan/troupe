@@ -11,6 +11,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use super::agents::{self, AgentRegistry, KnownAgent};
+use super::app_checks::AppCalls;
 use super::engine::{Engine, EngineDeps, HttpConfig, MemberChats, ProjectRoots, SystemClock};
 use super::graph::{self, OpError};
 use super::mcp::{
@@ -146,11 +147,16 @@ pub struct AutomationDetail {
 pub struct AutomationService {
     engine: Arc<Engine>,
     history: Arc<dyn PromptHistory>,
+    pub(super) app_calls: AppCalls,
 }
 
 impl AutomationService {
     pub fn new(engine: Arc<Engine>, history: Arc<dyn PromptHistory>) -> Self {
-        Self { engine, history }
+        Self {
+            engine,
+            history,
+            app_calls: AppCalls::default(),
+        }
     }
 
     /// The production wiring: `automations.sqlite` and the known-agents file

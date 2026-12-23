@@ -50,8 +50,9 @@ impl PropType {
 }
 
 macro_rules! wire_enum {
-    ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        $(#[$meta])*
         pub enum $name {
             $($variant),+
         }
@@ -207,7 +208,7 @@ const CHAT_STARTED: EventSpec = usage(
 );
 const MCP_INSTALLED: EventSpec = usage(
     "mcp_installed",
-    "Each time you install an MCP server",
+    "Each time you install an MCP server from the catalog or from a chat",
     false,
     &[("source", PropType::OneOf(McpSource::VALUES))],
 );
@@ -248,6 +249,18 @@ const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
     properties: &[("owner_hash", PropType::Hex64)],
 };
 
+const ONBOARDING_STEP: EventSpec = EventSpec {
+    name: "onboarding_step",
+    tier: Tier::Usage,
+    sent_when: "Each time you leave an onboarding step forward",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[
+        ("step", PropType::OneOf(OnboardingStep::VALUES)),
+        ("outcome", PropType::OneOf(StepOutcome::VALUES)),
+    ],
+};
+
 pub const CATALOG: &[EventSpec] = &[
     DAILY_PING,
     TELEMETRY_OPTED_OUT,
@@ -264,6 +277,7 @@ pub const CATALOG: &[EventSpec] = &[
     CREW_MEMBER_HIRED,
     HEARTBEAT,
     INSTALL_OWNER_OBSERVED,
+    ONBOARDING_STEP,
     EXCEPTION,
     AGENT_FAILED,
     WRITER_UNHEALTHY,
@@ -322,6 +336,10 @@ pub enum TelemetryEvent {
     CrewMemberHired,
     Heartbeat(Heartbeat),
     InstallOwnerObserved(OwnerHash),
+    OnboardingStep {
+        step: OnboardingStep,
+        outcome: StepOutcome,
+    },
 }
 
 impl TelemetryEvent {
@@ -346,6 +364,7 @@ impl TelemetryEvent {
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
+            Self::OnboardingStep { .. } => &ONBOARDING_STEP,
         }
     }
 
@@ -368,6 +387,10 @@ impl TelemetryEvent {
                 props.insert("arch".into(), ping.arch.as_str().into());
                 props.insert("channel".into(), ping.channel.as_str().into());
                 props.insert("surface".into(), ping.surface.as_str().into());
+            }
+            Self::OnboardingStep { step, outcome } => {
+                props.insert("step".into(), step.as_str().into());
+                props.insert("outcome".into(), outcome.as_str().into());
             }
             Self::InstallOwnerObserved(owner) => {
                 props.insert("owner_hash".into(), owner.as_str().into());
@@ -705,6 +728,26 @@ wire_enum!(Surface {
     Desktop => "desktop",
     Server => "server",
 });
+
+wire_enum!(
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    OnboardingStep {
+        Welcome => "welcome",
+        Agents => "agents",
+        Privacy => "privacy",
+        Project => "project",
+    }
+);
+
+wire_enum!(
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    StepOutcome {
+        Completed => "completed",
+        Skipped => "skipped",
+    }
+);
 
 pub fn catalog_json() -> Value {
     let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG

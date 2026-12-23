@@ -3,7 +3,7 @@
 //! Context window and the rest), the search, the model list and the usage card at the root,
 //! with sub-views on a route stack: every provider grouped by what a tap does
 //! (`MobileProviderList`), an agent's install view, its setup screen
-//! (`MobileProviderSetup`: save, start, sign in) and an option's choices. The panel's state is
+//! (`MobileProviderSetup`: save, start, sign in), an option's choices and the accounts. The panel's state is
 //! the desktop selector's (`composer_selector`); only the routes and the provider search are
 //! the sheet's own.
 
@@ -11,13 +11,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use model::selector::{self as sel, AgentTab, ChoiceSection, OptionChoice, SetupPhase};
-use model::settings::account_chip as chip;
-use model::settings::accounts::{Provider, Readiness};
 use rune::{El, TextEdit, Tx};
 use serde_json::Value;
 use theme::Tokens;
 use model::compact::{CompactRequest, CompactSignals};
-use ui::composer::selector::sheet::{self as phone, ClaudeUsage, CompactView, SheetAct, SheetRoute, SheetSpec, UsageCard};
+use ui::composer::selector::sheet::{self as phone, CompactView, ContextUse, SheetAct, SheetRoute, SheetSpec};
+use ui::composer::account_chip::AccountAct;
 use ui::composer::selector::SelectorAct;
 use ui::composer::view::Place;
 
@@ -58,6 +57,7 @@ impl State {
     pub(crate) fn close_model_sheet(&mut self) {
         self.close(MODEL_SHEET);
         self.session.composer.model_sheet = ModelSheetUi::default();
+        self.session.composer.account_chips.open = None;
         if let Some(host) = self.session.composer.sheet_host.clone()
             && self.session.composer.drafts.contains_key(&host)
         {
@@ -75,13 +75,23 @@ impl State {
 
     fn sheet_pop(&mut self) {
         let host = self.session.composer.sheet_host.clone();
-        if let Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) = self.session.composer.model_sheet.routes.pop()
-            && let Some(host) = host
-        {
-            self.selector_act_plain(&host, SelectorAct::SetupBack);
+        let left = self.session.composer.model_sheet.routes.pop();
+        if let Some(host) = host {
+            match left {
+                Some(SheetRoute::Setup(_) | SheetRoute::Install(_)) => self.selector_act_plain(&host, SelectorAct::SetupBack),
+                Some(SheetRoute::Accounts) => self.sheet_accounts_open(&host, false, &mut Tx::default()),
+                _ => {}
+            }
         }
         if !matches!(self.session.composer.model_sheet.routes.last(), Some(SheetRoute::Providers)) {
             self.session.composer.model_sheet.provider_search = crate::composer_selector::fresh_search();
+        }
+    }
+
+    /// The account list came or went: opening it reads the accounts and their usage again.
+    fn sheet_accounts_open(&mut self, host: &Host, open: bool, tx: &mut Tx) {
+        if let Some(account) = self.account_view(host) {
+            self.selector_act(host, SelectorAct::Account { provider: account.provider, act: AccountAct::Open(open) }, tx);
         }
     }
 
@@ -92,7 +102,7 @@ impl State {
         }
     }
 
-    fn selector_act_plain(&mut self, host: &Host, act: SelectorAct) {
+    pub(crate) fn selector_act_plain(&mut self, host: &Host, act: SelectorAct) {
         let mut tx = Tx::default();
         self.selector_act(host, act, &mut tx);
     }
@@ -107,14 +117,24 @@ impl State {
                 // the desktop panel.
                 let closes = matches!(act, SelectorAct::Wait | SelectorAct::CancelTurnAndSwitch);
                 let shows_models = matches!(act, SelectorAct::SelectTab(_));
+                let left_accounts = matches!(act, SelectorAct::Account { act: AccountAct::Choose(_), .. });
+                if matches!(act, SelectorAct::Account { act: AccountAct::Manage, .. }) {
+                    // Settings opens over the chat, not over the sheet.
+                    self.close_model_sheet();
+                }
                 self.selector_act(&host, act, tx);
                 if closes {
                     self.close_model_sheet();
                 } else if shows_models {
                     self.sheet_reset();
+                } else if left_accounts {
+                    self.sheet_pop();
                 }
             }
             SheetAct::Push(route) => {
+                if route == SheetRoute::Accounts {
+                    self.sheet_accounts_open(&host, true, tx);
+                }
                 if let SheetRoute::Setup(config_id) = &route {
                     // `openSetup`: the query clears and the setup screen opens on the agent.
                     self.draft_mut(&host).selector.set_query(String::new());
@@ -125,10 +145,6 @@ impl State {
             SheetAct::Pop => self.sheet_pop(),
             SheetAct::PickProvider(config_id) => self.sheet_pick_provider(&host, &config_id, tx),
             SheetAct::ProviderSearch => {}
-            SheetAct::ManageAccounts => {
-                self.close_model_sheet();
-                self.open_settings(Some(crate::settings_accounts::PAGE));
-            }
             SheetAct::PickMode(id) => self.composer_control(&host, ui::composer::controls::ControlAct::Mode(id)),
             SheetAct::Compact => self.sheet_compact(&host),
         }
@@ -256,6 +272,11 @@ impl State {
                     self.session.composer.model_sheet.routes.pop();
                 }
             }
+            SheetRoute::Accounts => {
+                if self.account_view(&host).is_none() {
+                    self.session.composer.model_sheet.routes.pop();
+                }
+            }
             SheetRoute::Providers => {}
         }
     }
@@ -276,38 +297,10 @@ impl State {
         })
     }
 
-    /// `UsageCard`: the Claude account the chat (or the launcher's project) runs, and the
-    /// chat's context window.
-    pub(crate) fn sheet_usage(&self, host: &Host) -> Option<UsageCard> {
-        let claude = self.sheet_claude_usage(host);
-        let context_percent = self.usage_view(host).map(|u| u.percent().round() as u32);
-        let compact = context_percent.and(self.sheet_compact_view(host));
-        (claude.is_some() || context_percent.is_some()).then_some(UsageCard { claude, context_percent, compact })
-    }
-
-    /// `useClaudeUsage`: not ready (with why), or its five-hour reading.
-    fn sheet_claude_usage(&self, host: &Host) -> Option<ClaudeUsage> {
-        let (config, session) = match host {
-            Host::Chat(id) => (self.chat_config_id(id)?, Some(id.as_str())),
-            Host::Launcher(_) => (self.shown_agent_id(host)?, None),
-        };
-        if chip::provider_for_config(&config)? != Provider::Claude {
-            return None;
-        }
-        let project = self.project_of(host).filter(|p| !p.is_empty())?;
-        let group = self.account_group(Provider::Claude);
-        let snapshot = group.snapshot.as_ref()?;
-        let id = chip::account_for(snapshot, &project, session)?;
-        let account = chip::find_account(snapshot, &id)?;
-        let name = account.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
-        let usage = group.usage.get(&id);
-        let readiness = Readiness::of(account, usage);
-        if readiness != Readiness::Ready {
-            return Some(ClaudeUsage::NotReady { reason: readiness.reason().to_owned(), account: name });
-        }
-        let live = session.and_then(|s| self.session.chat.acp.session_usage.get(s)).and_then(|u| u.rate_limit.as_ref()).filter(|v| v.is_object());
-        let (main, _) = chip::five_hour_usage(usage, live, self.now * 1000.0)?;
-        Some(ClaudeUsage::Reading { label: main.label, percent: u32::try_from(main.percent.max(0)).unwrap_or(0), tone: main.tone, account: name })
+    /// The chat's context window for the usage card.
+    pub(crate) fn sheet_context(&self, host: &Host) -> Option<ContextUse> {
+        let percent = self.usage_view(host)?.percent().round() as u32;
+        Some(ContextUse { percent, compact: self.sheet_compact_view(host) })
     }
 
     /// Model counts of the ready agents (`useKnownCatalogs`), for the providers list. The
@@ -352,7 +345,7 @@ pub fn model_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
         provider_edit: &s.session.composer.model_sheet.provider_search,
         mode: s.sheet_mode(&host),
         model_counts,
-        usage: s.sheet_usage(&host),
+        context: s.sheet_context(&host),
         glyph: &glyph,
     };
     let hooks = sheet_hooks(&host);
