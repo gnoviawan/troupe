@@ -162,6 +162,7 @@ fn repo(files: &[(String, String, Fate)]) -> tempfile::TempDir {
         &["config", "user.email", "t@t.test"],
         &["config", "user.name", "t"],
         &["config", "commit.gpgsign", "false"],
+        &["config", "core.hooksPath", "/dev/null"],
         &["config", "core.autocrlf", "false"],
         &["config", "core.quotePath", "true"],
         &["config", "status.renames", "true"],
@@ -231,7 +232,11 @@ proptest! {
             .enumerate()
             // A new name with ` -> ` is cut short: #3428.
             .map(|(i, (old, new, fate))| {
-                let new = name(i + 100, new).replace(" -> ", "->");
+                let mut new = name(i + 100, new);
+                // Repeated, since a replacement can leave spaces that make another.
+                while new.contains(" -> ") {
+                    new = new.replace(" -> ", "->");
+                }
                 (name(i, old), new, *fate)
             })
             .collect();

@@ -31,6 +31,10 @@ pub(super) fn repository_location_inherited() -> bool {
         .filter(|name| std::env::var_os(name).is_some())
         .collect();
     if !set.is_empty() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "{set:?} would point git at another repository, so CI would check nothing"
+        );
         eprintln!("skipping: {set:?} would point git at another repository");
     }
     !set.is_empty()
