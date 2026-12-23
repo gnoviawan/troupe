@@ -296,6 +296,7 @@ async fn a_question_left_from_other_work_stays_out_of_the_turn() {
     end_own.send(()).unwrap();
     assert!(own.await.unwrap());
     runs.await.unwrap();
+    host.until(&turn.id, |turn| turn.chat_id.is_some()).await;
     host.raise_question("q-group");
     assert_eq!(host.waits_on(&turn.id), Some(json!("q-group")));
     release.send(()).unwrap();

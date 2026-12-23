@@ -19,6 +19,7 @@ async fn a_question_shows_and_goes_while_and_after_the_chat_is_moved() {
     };
     let turn = host.send("Go", &[]).remove(0);
     host.runs(&turn).await;
+    host.until(&turn.id, |turn| turn.chat_id.is_some()).await;
 
     let moving = host.begin_move("ana").await;
     host.raise_question("q-1");
