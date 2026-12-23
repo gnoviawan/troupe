@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The wake of a failed resume is owed in the run ledger until the parent
-//! chat took it: a restart sends the one a crash dropped, and never twice.
+//! The wake of a run's end is owed in the run ledger until the parent chat
+//! took it: a restart sends those a crash dropped in one turn, never twice.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,12 +8,14 @@ use std::time::Duration;
 
 use tokio::runtime::Handle;
 
-use super::wake_tests::{WakeHarness, CHAT};
+use super::wake_tests::{hold_turn, WakeHarness, CHAT};
 use super::*;
 use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
+use crate::acp::orchestrator::run::RunEnd;
 use crate::web::WsRelaySink;
 
 const RUN: &str = "sub-0000000000aa";
+const OTHER_RUN: &str = "sub-0000000000bb";
 const REASON: &str = "could not resume after the host restart: no such session";
 
 fn run() -> RunId {
@@ -24,23 +26,31 @@ fn ledger_file(h: &WakeHarness) -> PathBuf {
     h._data.path().join(FILE_NAME)
 }
 
-fn stored(h: &WakeHarness) -> LedgerEntry {
+fn stored_run(h: &WakeHarness, run: &str) -> LedgerEntry {
     RunLedgerStore::open(h._data.path())
-        .get(RUN)
+        .get(run)
         .expect("the run is in the ledger")
 }
 
-/// The ledger as an older host wrote it, with no field for an owed wake.
-fn write_old_ledger(h: &WakeHarness, state: &str) {
+fn stored(h: &WakeHarness) -> LedgerEntry {
+    stored_run(h, RUN)
+}
+
+fn is_owed(h: &WakeHarness, run: &str) -> bool {
+    stored_run(h, run).owed_wake.is_some()
+}
+
+/// A run as an older host wrote it, with no field for an owed wake.
+fn old_entry(run: &str, title: &str, state: &str) -> serde_json::Value {
     let mut entry = serde_json::json!({
-        "runId": RUN,
+        "runId": run,
         "rootChatId": CHAT,
         "parentSessionId": CHAT,
         "depth": 1,
         "childCwd": "/tmp",
         "agent": { "name": "Codex", "agentId": "agent-gone" },
         "profileId": "mock-sub",
-        "title": "Overnight run",
+        "title": title,
         "task": "summarize the logs",
         "workspace": { "mode": "shared" },
         "state": state,
@@ -50,7 +60,11 @@ fn write_old_ledger(h: &WakeHarness, state: &str) {
         entry["endedAt"] = 200.into();
         entry["error"] = REASON.into();
     }
-    let file = serde_json::json!({ "schemaVersion": 1, "runs": [entry] });
+    entry
+}
+
+fn write_ledger(h: &WakeHarness, runs: Vec<serde_json::Value>) {
+    let file = serde_json::json!({ "schemaVersion": 1, "runs": runs });
     std::fs::write(ledger_file(h), serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
@@ -74,19 +88,19 @@ fn restarted(h: &WakeHarness, relay: Option<Arc<WsRelaySink>>) -> Arc<Orchestrat
 /// A host whose resume of [`RUN`] failed and that died before the wake: with
 /// no relay the notice never leaves its memory.
 async fn died_before_the_wake(h: &WakeHarness) {
-    write_old_ledger(h, "running");
+    write_ledger(h, vec![old_entry(RUN, "Overnight run", "running")]);
     let engine = restarted(h, None);
     engine.fail_interrupted(&run(), None, REASON).await;
     assert_eq!(engine.wake.pending_count(CHAT), 1);
     let entry = stored(h);
     assert_eq!(entry.state, LedgerState::Failed);
-    assert!(entry.wake_owed, "the end says the parent was not told");
+    assert!(is_owed(h, RUN), "the end says the parent was not told");
 }
 
 /// Flush the chat until the ledger owes nothing more.
 async fn until_told(h: &WakeHarness, engine: &Arc<OrchestratorEngine>) {
     for _ in 0..300 {
-        if !stored(h).wake_owed {
+        if !is_owed(h, RUN) {
             return;
         }
         engine.on_prompt_resolved(CHAT);
@@ -119,13 +133,17 @@ async fn a_crash_before_the_wake_leaves_it_to_the_next_boot() {
 async fn a_crash_after_the_wake_was_accepted_does_not_send_it_twice() {
     let h = WakeHarness::with_turns(vec![]);
     died_before_the_wake(&h).await;
-    let still_owed = std::fs::read(ledger_file(&h)).unwrap();
+    let mut still_owed: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(ledger_file(&h)).unwrap()).unwrap();
     let engine = restarted(&h, Some(Arc::clone(&h.relay)));
     until_told(&h, &engine).await;
     h.wait_for_wake_completions(1).await;
 
-    // The host died after the chat took the wake and before the ledger said so.
-    std::fs::write(ledger_file(&h), still_owed).unwrap();
+    // The host died after the chat took the wake and before the ledger said
+    // so: it holds the turn the wake was sent in.
+    let (turn_id, _) = h.recorded_wakes().await.remove(0);
+    still_owed["runs"][0]["owedWake"]["turnId"] = turn_id.into();
+    std::fs::write(ledger_file(&h), still_owed.to_string()).unwrap();
     let next = restarted(&h, Some(Arc::clone(&h.relay)));
     assert_eq!(next.wake.pending_count(CHAT), 1);
     until_told(&h, &next).await;
@@ -145,18 +163,18 @@ async fn an_outcome_the_parent_read_or_a_closed_chat_owes_no_wake() {
     engine
         .status(h.caller.clone(), Some(vec![run()]))
         .expect("the parent reads the outcome");
-    assert!(!stored(&h).wake_owed);
+    assert!(!is_owed(&h, RUN));
 
     std::fs::write(ledger_file(&h), still_owed).unwrap();
     let engine = restarted(&h, None);
     engine.chat_closed(CHAT).await;
-    assert!(!stored(&h).wake_owed);
+    assert!(!is_owed(&h, RUN));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_run_in_an_old_ledger_wakes_nobody() {
     let h = WakeHarness::with_turns(vec![]);
-    write_old_ledger(&h, "failed");
+    write_ledger(&h, vec![old_entry(RUN, "Overnight run", "failed")]);
     let engine = restarted(&h, Some(Arc::clone(&h.relay)));
     assert_eq!(engine.wake.pending_count(CHAT), 0);
     let runs = engine
@@ -165,8 +183,71 @@ async fn a_failed_run_in_an_old_ledger_wakes_nobody() {
     assert_eq!(runs[0].state, RunState::Failed);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owed_wakes_of_a_chat_go_out_in_one_turn() {
+    let h = WakeHarness::with_turns(vec![]);
+    let runs = vec![
+        old_entry(RUN, "Overnight run", "running"),
+        old_entry(OTHER_RUN, "Morning run", "running"),
+    ];
+    write_ledger(&h, runs);
+    let engine = restarted(&h, None);
+    let other = RunId(OTHER_RUN.to_string());
+    engine.fail_interrupted(&run(), None, REASON).await;
+    engine.fail_interrupted(&other, None, REASON).await;
+    assert!(is_owed(&h, RUN) && is_owed(&h, OTHER_RUN));
+
+    let engine = restarted(&h, Some(Arc::clone(&h.relay)));
+    until_told(&h, &engine).await;
+    h.wait_for_wake_completions(1).await;
+    assert!(!is_owed(&h, OTHER_RUN));
+    let wakes = h.recorded_wakes().await;
+    assert_eq!(wakes.len(), 1, "one turn for both");
+    assert!(wakes[0].1.contains("Overnight run") && wakes[0].1.contains("Morning run"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_result_the_chat_was_too_busy_to_take_survives_a_crash() {
+    let (held, release, entered) = hold_turn();
+    let h = WakeHarness::with_turns(vec![held]);
+    let user_turn = h.start_user_prompt("user-turn", "fan out").await;
+    entered.await.expect("parent turn active");
+    let workspace = WakeHarness::shared_workspace();
+    let done = h.seed_run("Builder", "Codex", Some("the build is green"), workspace);
+    h.engine.finish(&done, RunEnd::Completed).await;
+    assert!(is_owed(&h, done.as_str()));
+
+    // The crash takes the queued notice with it.
+    h.engine.wake.dispose_root(CHAT);
+    let _ = release.send(());
+    user_turn.await.expect("join").expect("turn ok");
+    let engine = restarted(&h, Some(Arc::clone(&h.relay)));
+    for _ in 0..300 {
+        engine.on_prompt_resolved(CHAT);
+        if !is_owed(&h, done.as_str()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let wakes = h.wait_for_wakes(1).await;
+    assert!(wakes[0].1.contains("the build is green"), "{}", wakes[0].1);
+    assert!(!is_owed(&h, done.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_the_user_asked_for_owes_no_wake() {
+    let h = WakeHarness::with_turns(vec![]);
+    let workspace = WakeHarness::shared_workspace();
+    let stopped = h.seed_run("Builder", "Codex", None, workspace);
+    if let Some(entry) = h.engine.ledger.lock().runs.get_mut(&stopped) {
+        entry.stop_origin = Some(StopOrigin::User);
+    }
+    h.engine.finish(&stopped, RunEnd::Cancelled).await;
+    assert!(!is_owed(&h, stopped.as_str()));
+}
+
 #[test]
-fn an_owed_notice_goes_out_alone_under_its_own_turn_id() {
+fn notices_an_earlier_host_sent_go_out_together_under_their_turn_id() {
     let wake_run = |id: &str| WakeRun {
         run_id: RunId(id.to_string()),
         title: "Run".to_string(),
@@ -178,22 +259,29 @@ fn an_owed_notice_goes_out_alone_under_its_own_turn_id() {
         run: wake_run("sub-live"),
         message: text.to_string(),
     };
+    let owed = |id: &str, turn_id: Option<&str>| WakeNotice::Settled {
+        run: wake_run(id),
+        state: RunState::Failed,
+        result: None,
+        error: Some(REASON.to_string()),
+        workspace: None,
+        graph_line: None,
+        owed: Some(OwedWake {
+            ended_at: 200,
+            turn_id: turn_id.map(str::to_string),
+        }),
+    };
     let wake = WakeRegistry::new();
     wake.enqueue(CHAT, message("one"));
-    wake.enqueue(CHAT, message("two"));
-    wake.enqueue(
+    wake.enqueue_all(
         CHAT,
-        WakeNotice::Settled {
-            run: wake_run(RUN),
-            state: RunState::Failed,
-            result: None,
-            error: Some(REASON.to_string()),
-            workspace: None,
-            graph_line: None,
-            owed_turn: Some("subagent-wake-fixed".to_string()),
-        },
+        vec![
+            owed("sub-1", Some("subagent-wake-sent")),
+            owed("sub-2", None),
+            owed("sub-3", Some("subagent-wake-sent")),
+        ],
     );
-    wake.enqueue(CHAT, message("three"));
+    wake.enqueue(CHAT, message("two"));
 
     let mut batches = Vec::new();
     while wake.begin_delivery(CHAT) {
@@ -201,8 +289,8 @@ fn an_owed_notice_goes_out_alone_under_its_own_turn_id() {
         wake.clear_if_in_flight(CHAT, &taken.turn_id);
         batches.push((taken.notices.len(), taken.turn_id));
     }
-    let sizes: Vec<usize> = batches.iter().map(|(size, _)| *size).collect();
-    assert_eq!(sizes, vec![2, 1, 1]);
-    assert_eq!(batches[1].1, "subagent-wake-fixed");
-    assert_ne!(batches[0].1, batches[2].1);
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].0, 3, "never sent: both messages and sub-2");
+    assert_ne!(batches[0].1, "subagent-wake-sent");
+    assert_eq!(batches[1], (2, "subagent-wake-sent".to_string()));
 }

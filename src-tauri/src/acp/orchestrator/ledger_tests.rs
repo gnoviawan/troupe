@@ -42,7 +42,7 @@ pub(crate) fn entry(id: &str, state: LedgerState, started_at: u64) -> LedgerEntr
         error: (state == LedgerState::Failed).then(|| "boom".to_string()),
         continued_boot: None,
         resumes: 0,
-        wake_owed: false,
+        owed_wake: None,
     }
 }
 
@@ -60,6 +60,38 @@ fn entries_round_trip_through_the_file() {
     let reopened = RunLedgerStore::open(dir.path());
     assert_eq!(reopened.entries(), vec![running, done, failed]);
     assert!(dir.path().join(FILE_NAME).is_file());
+}
+
+#[test]
+fn a_wake_stays_owed_until_the_chat_was_told_or_the_run_ends_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RunLedgerStore::open(dir.path());
+    let done = entry("sub-a", LedgerState::Completed, 100);
+    let ended_at = done.ended_at.unwrap();
+    let mut owing = done.clone();
+    owing.owed_wake = Some(OwedWake::new(ended_at));
+    store.upsert(owing.clone(), 1_000);
+    // A later write of the same end, e.g. with its diff stat.
+    store.upsert(done.clone(), 1_000);
+    assert_eq!(store.get("sub-a"), Some(owing.clone()));
+
+    let sent = store.stage_owed(|_, owed| owed.ended_at == ended_at, Some("turn-1"));
+    store.commit(sent.expect("one is owed")).unwrap();
+    let owed = RunLedgerStore::open(dir.path())
+        .get("sub-a")
+        .unwrap()
+        .owed_wake;
+    assert_eq!(owed.unwrap().turn_id.as_deref(), Some("turn-1"));
+    assert!(store
+        .stage_owed(|_, owed| owed.ended_at != ended_at, None)
+        .is_none());
+    assert!(store.stage_owed(|_, _| true, None).is_some());
+    store.upsert(done.clone(), 1_000);
+    assert_eq!(store.get("sub-a"), Some(done));
+
+    store.upsert(owing, 1_000);
+    store.upsert(entry("sub-a", LedgerState::Running, 100), 1_000);
+    assert_eq!(store.get("sub-a").unwrap().owed_wake, None);
 }
 
 #[test]

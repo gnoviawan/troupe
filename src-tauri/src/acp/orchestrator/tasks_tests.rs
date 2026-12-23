@@ -277,7 +277,7 @@ fn the_wake_line_names_progress_starting_and_blocked_tasks() {
         graph_line: Some(
             "Task graph: 3 of 5 succeeded; starting: Task b, Task c; blocked: Task d.".to_string(),
         ),
-        owed_turn: None,
+        owed: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert!(

@@ -81,7 +81,7 @@ impl WakeHarness {
         }
     }
 
-    fn seed_run(
+    pub(super) fn seed_run(
         &self,
         title: &str,
         agent_name: &str,
@@ -131,7 +131,7 @@ impl WakeHarness {
         run
     }
 
-    fn shared_workspace() -> SubagentWorkspace {
+    pub(super) fn shared_workspace() -> SubagentWorkspace {
         SubagentWorkspace {
             mode: SubagentWorkspaceMode::Shared,
             path: None,
@@ -227,7 +227,7 @@ impl WakeHarness {
     }
 
     /// Start a user prompt turn on `CHAT`, returning a handle to its completion task.
-    async fn start_user_prompt(
+    pub(super) async fn start_user_prompt(
         &self,
         turn_id: &str,
         text: &str,
@@ -253,7 +253,7 @@ impl WakeHarness {
     }
 }
 
-fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
+pub(super) fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
     let (release_tx, release_rx) = oneshot::channel();
     let (entered_tx, entered_rx) = oneshot::channel();
     (
@@ -764,7 +764,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             diff_stat: Some("2 files changed, +15 -3".to_string()),
         }),
         graph_line: None,
-        owed_turn: None,
+        owed: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert_eq!(prompt.lines().next(), Some(WAKE_PROMPT_HEADER));
@@ -833,7 +833,7 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
         error: None,
         workspace: None,
         graph_line: None,
-        owed_turn: None,
+        owed: None,
     };
     assert!(wake.enqueue(CHAT, notice));
 
