@@ -21,7 +21,8 @@
 //! - a request is sent at most twice, the second time with another session, and it gives up
 //!   after one 401 only when no new session could be had.
 //!
-//! At the end every request finishes, polled only when something woke it, and once the hosts work a new one succeeds.
+//! A request is polled only when something woke it. At the end every request finishes, and once
+//! the hosts work a new one succeeds.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -519,7 +520,10 @@ proptest! {
                 Step::Poll(_) | Step::Drop(_) if running.is_empty() => {}
                 Step::Poll(at) => {
                     let at = at.index(running.len());
-                    poll(&net, &mut running, at);
+                    // One nothing woke stays parked: polling it would hide a lost wake-up.
+                    if running[at].woken.0.load(Ordering::Relaxed) {
+                        poll(&net, &mut running, at);
+                    }
                 }
                 Step::Drop(at) => {
                     let Running { host, id, request, .. } = running.remove(at.index(running.len()));
