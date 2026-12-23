@@ -415,7 +415,7 @@ jobs:
         # OS gets 8 MiB.
         env:
           RUST_MIN_STACK: '8388608'
-          # The canvas paint test fails, instead of skipping, without an adapter.
+          # The canvas and glow GPU tests fail, instead of skipping, without an adapter.
           TROUPE_REQUIRE_GPU: '1'
         run: cargo test --workspace --all-features
 
