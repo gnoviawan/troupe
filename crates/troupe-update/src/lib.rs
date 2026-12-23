@@ -34,5 +34,8 @@ mod archive_tests;
 #[path = "swap_tests.rs"]
 mod swap_tests;
 #[cfg(test)]
+#[path = "signature_props_tests.rs"]
+mod signature_props_tests;
+#[cfg(test)]
 #[path = "version_tests.rs"]
 mod version_tests;

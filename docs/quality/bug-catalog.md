@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 78, tested 25, todo 757.
+Progress on rows that aren't skipped: no property 3, partial 78, tested 26, todo 756.
 
 ## Rows
 
@@ -410,7 +410,7 @@ Progress on rows that aren't skipped: no property 3, partial 78, tested 25, todo
 | `215da3eac` | 2026-10-31 | #1598 | acp | in scope | tested | For any agent stdout (text, CR, LF, CRLF, invalid UTF-8) read through buffers of 1 to 8 bytes, the bounded reader yields exactly what futures' AsyncBufReadExt::lines yields while every line is within the cap, and a line over the cap ends the stream with one InvalidData error after exactly the lines before it, nothing of the long line yielded (differential against lines(), in a harness of the production code and in CI). Wiring it into the agent connection is one call, not separately tested | `under_the_cap_the_reader_splits_lines_like_async_lines`, `a_line_over_the_cap_ends_the_stream_after_the_lines_before_it` in `src-tauri/src/acp/agent_process/bounded_lines_props_tests.rs` | fix(acp): bound agent stdout line length before buffering (#1598) |
 | `e90a25b23` | 2026-10-30 | #1576 | linux | in scope | todo |  |  | fix(linux): install bundled ripgrep outside /usr/bin (#1576) |
 | `41f057c7e` | 2026-10-29 | #1562 | chat | needs Rune check | todo |  |  | fix(chat): keep the Add to context button opaque on hover (#1562) |
-| `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | todo |  |  | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |
+| `4553e3cd7` | 2026-10-29 | #1558 | server-update | in scope | tested | verify_signature and verify_signature_file accept the minisign test vector plain or base64-wrapped with any surrounding whitespace, agree with each other, and reject a message with one byte changed, added or removed, a signature with one byte changed, and random text, in either form | `signature_props_tests` (4 properties) in `crates/troupe-update/src/signature_props_tests.rs` | fix(server-update): base64-decode manifest signatures before minisign verify (#1558) |
 | `7d78f3578` | 2026-10-28 | #1545 | chat | needs Rune check | todo |  |  | fix(chat): open external links only after the confirm dialog's Open (#1545) |
 | `83d4bbc41` | 2026-10-28 | #1551 | updater | needs Rune check | todo |  |  | fix(updater): clear stale update toasts and keep a re-checked download ready (#1551) |
 | `f9a8dec8e` | 2026-10-28 | #1546 | host-mcp | in scope | todo |  |  | fix(host-mcp): report no active turn as NO\_ACTIVE\_TURN instead of CANVAS\_CLOSED (#1546) |
