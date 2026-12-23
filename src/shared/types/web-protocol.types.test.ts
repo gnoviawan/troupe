@@ -95,8 +95,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 172 request types, including Crew approval commands', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(172)
+  it('exports exactly 185 request types, including Crew approvals, routines and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(185)
     const expected = [
       'connect.status',
       'connect.link',
@@ -156,6 +156,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'devices.approve',
       'devices.reject',
       'devices.set_access',
+      // The owner toggles whether one approved device may answer permissions.
+      'device_set_can_approve',
       // An approved view-only Troupe Connect device asks to make changes.
       'devices.request_changes',
       'devices.restore',
@@ -217,6 +219,18 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_rule_delete',
       'crew_rule_from_request',
       'crew_always_asks',
+      'crew_routines',
+      'crew_routine_runs',
+      'crew_routine_save',
+      'crew_routine_approve',
+      'crew_routine_set_enabled',
+      'crew_routine_seen',
+      'crew_routine_run_now',
+      'crew_routine_cancel_run',
+      'crew_routine_delete',
+      'crew_routine_ask',
+      'crew_app_checks',
+      'crew_app_sample',
       'crew_member_upsert',
       'crew_member_let_go',
       'crew_group_upsert',
@@ -577,11 +591,12 @@ describe('web-protocol.types — command classes (AD-5)', () => {
     }
   })
 
-  it('keeps the credential-bearing kinds receipt-only and the prompt on its turn id', () => {
+  it('keeps the kinds with credentials or drafts receipt-only and the prompt on its turn id', () => {
     for (const type of [
       'authenticate_agent',
       'respond_elicitation',
-      'acp_deliver_auth_redirect'
+      'acp_deliver_auth_redirect',
+      'crew_request_edit'
     ] as const) {
       expect(WS_COMMAND_CLASSES[type]).toEqual(['command', 'receipt-only'])
     }

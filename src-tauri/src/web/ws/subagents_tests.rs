@@ -39,7 +39,7 @@ fn settings_patch(payload: Value) -> SubagentSettingsPayload {
 
 #[test]
 fn a_settings_set_with_an_unknown_field_is_a_validation_error() {
-    let reply = handle_subagent_settings_set("s1".to_string(), &json!({ "maxRuning": 3 }));
+    let reply = handle_subagent_settings_set("s1".to_string(), &json!({ "maxRuning": 3 }), None);
     let error = reply.err.expect("refused");
     assert_eq!(error.code, "VALIDATION_ERROR");
 }
@@ -51,7 +51,7 @@ fn a_settings_set_with_the_removed_per_agent_fields_is_a_validation_error() {
         ("models", json!({ "agentId": "acp-registry:codex-acp", "model": "fast" })),
         ("descriptions", json!({ "agentId": "acp-registry:codex-acp", "description": "Docs" })),
     ] {
-        let reply = handle_subagent_settings_set("s1".to_string(), &json!({ field: [entry] }));
+        let reply = handle_subagent_settings_set("s1".to_string(), &json!({ field: [entry] }), None);
         let error = reply.err.expect("refused");
         assert_eq!(error.code, "VALIDATION_ERROR");
         assert!(
@@ -86,7 +86,18 @@ fn codex_engine(data: &std::path::Path) -> OrchestratorEngine {
 }
 
 fn set(engine: &OrchestratorEngine, payload: Value) -> Result<OrchestratorSettings, String> {
-    apply_settings_patch(engine, settings_patch(payload))
+    apply_settings_patch(engine, settings_patch(payload), true).map_err(|refusal| match refusal {
+        SettingsRefusal::Invalid(reason) => reason,
+        SettingsRefusal::ApproveNotAllowed => panic!("an approving device was refused"),
+    })
+}
+
+/// [`set`] from a device that may not approve.
+fn set_without_approving(
+    engine: &OrchestratorEngine,
+    payload: Value,
+) -> Result<OrchestratorSettings, SettingsRefusal> {
+    apply_settings_patch(engine, settings_patch(payload), false)
 }
 
 const CODEX: &str = "acp-registry:codex-acp";
@@ -417,4 +428,71 @@ async fn a_case_variant_of_its_own_agents_key_is_a_profile_id() {
     } }] }))
     .unwrap_err();
     assert_eq!(error, "two sub-agent profiles are named acp-registry:codex");
+}
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_cannot_let_a_sub_agent_ask_less() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = codex_engine(data.path());
+    let before = settings_view(&engine);
+    let refused = set_without_approving(&engine, codex_default(json!({ "approvals": "allowAll" })));
+    assert_eq!(refused.unwrap_err(), SettingsRefusal::ApproveNotAllowed);
+    assert_eq!(settings_view(&engine), before, "the refused change saved nothing");
+    // The same patch saves nothing else either.
+    let mut mixed = codex_default(json!({ "approvals": "allowAll" }));
+    mixed["maxRunning"] = json!(2);
+    assert!(set_without_approving(&engine, mixed).is_err());
+    assert_eq!(settings_view(&engine), before);
+
+    set_without_approving(&engine, codex_default(json!({ "description": "Docs" }))).unwrap();
+    set(&engine, codex_default(json!({ "approvals": "allowAll" }))).unwrap();
+    // Already allowed: an edit that keeps it, then back to asking.
+    set_without_approving(&engine, codex_default(json!({ "approvals": "allowAll", "description": "Tests" }))).unwrap();
+    set_without_approving(&engine, codex_default(json!({ "approvals": "ask" }))).unwrap();
+    assert!(set_without_approving(&engine, codex_default(json!({ "approvals": "allowAll" }))).is_err());
+}
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_cannot_bring_back_a_disabled_allowance() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = codex_engine(data.path());
+    set(&engine, codex_default(json!({ "approvals": "allowAll", "enabled": false }))).unwrap();
+    assert!(set_without_approving(&engine, codex_default(json!({ "approvals": "allowAll" }))).is_err());
+
+    set(&engine, codex_default(json!({ "approvals": "allowAll" }))).unwrap();
+    set_without_approving(&engine, json!({ "enabled": false })).unwrap();
+    assert_eq!(
+        set_without_approving(&engine, json!({ "enabled": true })).unwrap_err(),
+        SettingsRefusal::ApproveNotAllowed
+    );
+    assert!(!engine.settings_view().enabled);
+    let mut strict = codex_default(json!({ "approvals": "ask" }));
+    strict["enabled"] = json!(true);
+    set_without_approving(&engine, strict).unwrap();
+    assert!(engine.settings_view().enabled);
+}
+
+#[tokio::test]
+async fn a_profile_mode_may_reach_the_agents_start_mode_but_not_past_it() {
+    let data = tempfile::tempdir().unwrap();
+    let engine = codex_engine(data.path());
+    // Codex chats start in `agent`, so an unset mode already gives it.
+    for mode in ["read-only", "agent"] {
+        set_without_approving(&engine, codex_default(json!({ "mode": mode }))).unwrap();
+    }
+    let before = settings_view(&engine);
+    for fields in [
+        json!({ "mode": "agent-full-access" }),
+        json!({ "configOptions": { "approval_policy": "never" } }),
+    ] {
+        let refused = set_without_approving(&engine, codex_default(fields.clone()));
+        assert_eq!(refused.unwrap_err(), SettingsRefusal::ApproveNotAllowed, "{fields}");
+        assert_eq!(settings_view(&engine), before, "{fields} saved nothing");
+    }
+    set(&engine, codex_default(json!({ "mode": "agent-full-access" }))).unwrap();
+    set_without_approving(&engine, json!({ "enabled": false })).unwrap();
+    assert_eq!(
+        set_without_approving(&engine, json!({ "enabled": true })).unwrap_err(),
+        SettingsRefusal::ApproveNotAllowed
+    );
 }

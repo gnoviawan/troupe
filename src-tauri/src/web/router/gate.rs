@@ -12,6 +12,7 @@ use axum::{
 };
 
 use crate::canvas::bundle_path::{is_bundle_path, redact_canvas_path};
+use crate::web::auth::approving_off::ApprovingOff;
 use crate::web::auth::{BearerVerified, WebAuth};
 use crate::web::capabilities;
 use crate::web::host_policy;
@@ -60,7 +61,7 @@ async fn effective_peer(mut request: Request, next: Next) -> Response {
 /// Exact paths that never require the token: the liveness probe, both WS
 /// endpoints (they gate in-protocol, after the upgrade), and the OAuth
 /// redirect target (the authorization server cannot carry the token).
-pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session"];
+pub(super) const PUBLIC_PATHS: &[&str] = &["/health", "/ws", "/terminal/ws", "/oauth/callback", "/api/auth/session/challenge", "/api/auth/session", "/api/push/answer"];
 
 /// API route prefixes that require the token when the gate is active
 /// (every endpoint). Everything else — the static bundle and
@@ -89,6 +90,7 @@ const GATED_PREFIXES: &[&str] = &[
     "/openapi.json",
     // Automations and their runs, agents and secrets.
     "/api/automation",
+    "/api/telemetry",
     // gh-1105: `/server/config` host-administration reconfigure routes —
     // registered only on the standalone `termul-server` (`server_admin`).
     "/server/",
@@ -158,6 +160,23 @@ fn client_hint(headers: &axum::http::HeaderMap) -> String {
         .and_then(|value| value.to_str().ok())
         .and_then(sanitized_client_hint)
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Whether the request also proves it comes from the host itself: directly
+/// from loopback, not over shared-live, with the host-local credential.
+fn host_local_request(
+    auth: &WebAuth,
+    flags: capabilities::WriteFlags,
+    peer: SocketAddr,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    peer.ip().is_loopback()
+        && !flags.shared_live_writes_denied
+        && !capabilities::names_a_proxy(headers)
+        && headers
+            .get(troupe_protocol::HOST_LOCAL_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|presented| auth.accepts_host_local(presented))
 }
 
 /// Axum middleware enforcing the web auth gate on gated API routes. The 401
@@ -264,6 +283,9 @@ async fn web_auth_gate_with_policy(
                         log::warn!("Signed HTTP session write refused: peer={peer} route={}", redact_canvas_path(request.uri().path()));
                         return (StatusCode::FORBIDDEN, Json(serde_json::json!({"success":false,"code":"READ_ONLY","error":"Read only"}))).into_response();
                     }
+                    if !device.may_approve() && !host_local_request(&auth, flags, peer, request.headers()) {
+                        request.extensions_mut().insert(ApprovingOff);
+                    }
                     request.extensions_mut().insert(BearerVerified);
                     request.extensions_mut().insert(crate::web::auth::principal::DevicePrincipal::Device {
                         device_id: device.id, access: device.access, approval: device.approval,
@@ -342,6 +364,9 @@ fn admit_bridged_request(
             })),
         )
             .into_response());
+    }
+    if origin.approving_off {
+        request.extensions_mut().insert(ApprovingOff);
     }
     match origin.principal {
         Some(DevicePrincipal::Device { device_id, access, approval }) => {

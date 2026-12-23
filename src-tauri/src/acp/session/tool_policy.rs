@@ -411,3 +411,6 @@ fn canonical_prefix(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 #[path = "tool_policy_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "path_resolve_props_tests.rs"]
+mod path_resolve_props_tests;

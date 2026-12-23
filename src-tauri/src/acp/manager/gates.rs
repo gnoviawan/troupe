@@ -533,6 +533,7 @@ pub(super) struct AgentRuntimeProfile {
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
+    pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 
 /// True for the managed Claude ACP agent and for a process launched from the
@@ -675,6 +676,9 @@ impl AgentRuntimeProfile {
             native_subagents: super::native_subagents::uses_native_subagents(config),
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
+            telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
+                config.config_id.as_deref(),
+            ),
         }
     }
 }

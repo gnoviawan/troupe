@@ -135,10 +135,12 @@ pub(crate) fn pointer_look<S>(t: &'static Tokens, cx: &mut Cx<S>) {
     cx.press_cursor(Cursor::Pointer);
     cx.disabled_cursor(Cursor::Default);
     cx.focus_ring(2.0, 0.0, t.colors.focus_ring);
+    cx.help_look(ui::overlay::help_look(t));
 }
 
 /// The screen, keyed `ROOT`; its overlays go onto `layer`.
 fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, layer: &mut Vec<El>) -> El {
+    s.session.privacy.notice.drawn.set(false);
     // The composers this frame draws record themselves: a page drop lands only in one of them.
     // The web hit-test uses the rects from the frame that just finished, before this clear.
     #[cfg(target_arch = "wasm32")]
@@ -219,7 +221,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     }
     let root = if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };
-        root.child(banded(crate::phone::frame(s, t, main, window.0), caption))
+        root.child(banded(crate::phone_header::frame(s, t, main, window.0), caption))
     } else {
         if !s.layout.record.rail_expanded {
             hide_traffic_lights(cx);
@@ -276,6 +278,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);
+    crate::privacy_notice::build(s, t, phone, window.0, overlay, toast_corner(s, !phone), layer);
     // The open phone drawer is a modal in the frame, and a modal leaves what is outside it
     // inert: the toasts draw inside it while it is on top (`phone::drawer`).
     if !(phone && crate::phone::toasts_in_drawer(s)) {
@@ -296,10 +299,16 @@ fn toaster(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     layer.push(toaster_el(s, t, !phone));
 }
 
-/// Where the toast stack sits, `[right, bottom]`: the phone shell keeps the plain inset; the
+fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
+    let [right, bottom] = toast_corner(s, desktop);
+    let notice = if s.session.privacy.notice.drawn.get() { rune::memo::layout_size(crate::privacy_notice::KEY) } else { None };
+    [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
+}
+
+/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset; the
 /// desktop clears the tool strip and rises above a composer docked under the stack
 /// ([`ui::overlay::toast::inset_clear_of`]), from last frame's layout.
-fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
+fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
     let (Some(window), true) = (rune::memo::layout_size("overlay-root"), desktop) else { return [INSET, INSET] };
     let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
@@ -368,7 +377,17 @@ fn editor_body(s: &State, t: &'static Tokens, tab: &model::workspace::Tab, phone
     // Show in File Manager on the unsupported-file view: the explorer's reveal, offered only
     // while the active host is this machine.
     let reveal = crate::explorer_host::hooks(s).reveal;
-    let host = ui::editor::PreviewHost { phone, html: &html, diagrams: Some(crate::editor_diagrams::hooks(s)), on_link: Some(crate::markdown_links::editor_on_link()), reveal };
+    let host = ui::editor::PreviewHost {
+        phone,
+        diagrams: Some(crate::editor_diagrams::hooks(s)),
+        on_link: Some(crate::markdown_links::editor_on_link()),
+        reveal,
+        full_width: s.settings.bool("markdownFullWidth"),
+        on_full_width: Some(|s: &mut State, full| s.set_setting("markdownFullWidth", Value::Bool(full))),
+        on_copy: Some(crate::chat_view::on_copy()),
+        copied: Some(crate::chat_view::copied(s)),
+        ..ui::editor::PreviewHost::new(&html)
+    };
     ui::viewers::view(s, |s: &State| &s.session.viewers, |s: &mut State| &mut s.session.viewers, t, file_path, reveal)
         .or_else(|| ui::editor::view_with(s, editors, editors_mut, t, file_path, &host))
 }

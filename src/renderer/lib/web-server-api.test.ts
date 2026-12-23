@@ -157,7 +157,9 @@ describe('web-server-api (fetch client)', () => {
         message: 'm'.repeat(4097),
         source: 'unhandledrejection',
         stack: 's'.repeat(4097),
-        componentStack: null
+        componentStack: null,
+        errorType: null,
+        frames: null
       })
     })
 

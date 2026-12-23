@@ -5,15 +5,13 @@ import {
   type ReactNode,
   Suspense,
   useCallback,
-  useContext,
-  useState
+  useContext
 } from 'react'
 import { toast } from 'sonner'
 import { CodeBlock, Streamdown, StreamdownContext, useIsCodeFenceIncomplete } from 'streamdown'
-import { Check, Copy, Download } from '@/components/icons'
+import { Download } from '@/components/icons'
+import { CopyAction } from '@/components/ui/copy-action'
 import { IconActionButton } from '@/components/ui/icon-action-button'
-import { IconSwap } from '@/components/ui/icon-swap'
-import { copyText } from '@/lib/copy-text'
 import { cn } from '@/lib/utils'
 
 const MERMAID_PLUGIN = mermaidPlugin
@@ -77,30 +75,7 @@ function downloadCodeFile(filename: string, code: string): void {
 
 function CodeCopyAction({ code }: { code: string }): React.JSX.Element {
   const { isAnimating } = useContext(StreamdownContext)
-  const [copied, setCopied] = useState(false)
-
-  const copy = useCallback(() => {
-    if (!code || isAnimating) return
-    void copyText(code).then((ok) => {
-      if (!ok) {
-        toast.error('Failed to copy')
-        return
-      }
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }, [code, isAnimating])
-
-  return (
-    <IconActionButton
-      label={copied ? 'Copied' : 'Copy'}
-      onClick={copy}
-      disabled={isAnimating}
-      size="sm"
-    >
-      <IconSwap iconKey={copied}>{copied ? <Check className="text-success" /> : <Copy />}</IconSwap>
-    </IconActionButton>
-  )
+  return <CopyAction text={() => code} disabled={isAnimating} />
 }
 
 function CodeDownloadAction({

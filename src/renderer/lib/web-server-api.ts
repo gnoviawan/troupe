@@ -57,7 +57,7 @@ import {
   serverBase,
   worktreeCreateKey
 } from './ipc/http'
-import { logFrontendError } from './log-api'
+import { logFrontendError, type StackFrame } from './log-api'
 import type { AgentSkillContent, AgentSkillSummary, SkillFileEntry } from './skills-api'
 
 /**
@@ -502,6 +502,8 @@ export const webServerLog = {
     source?: string
     stack?: string
     componentStack?: string
+    errorType?: string
+    frames?: StackFrame[]
   }): Promise<void> {
     const res = await postJson<void>('/log/frontend-error', {
       level: payload.level ?? 'error',
@@ -509,7 +511,9 @@ export const webServerLog = {
       source: capLogField(payload.source ?? 'renderer'),
       stack: payload.stack === undefined ? null : capLogField(payload.stack),
       componentStack:
-        payload.componentStack === undefined ? null : capLogField(payload.componentStack)
+        payload.componentStack === undefined ? null : capLogField(payload.componentStack),
+      errorType: payload.errorType === undefined ? null : capLogField(payload.errorType),
+      frames: payload.frames ?? null
     })
     if (!res.success) throw new Error(res.error)
   }
@@ -741,9 +745,10 @@ export const webServerWorktree = {
   }
 }
 /**
- * MCP OAuth web parity — mirrors the desktop Tauri commands. Every call names
- * the `projectId` it acts for; `start` authorizes the server URL against that
- * project's MCP list. Tokens stay keyed by server URL on the host.
+ * MCP OAuth web parity — mirrors the desktop Tauri commands. `projectId` is the
+ * active project, or `''` for the host itself when there is none; the host
+ * refuses an id it does not know. `start` authorizes the server URL against the
+ * host's one MCP list. Tokens stay keyed by server URL on the host.
  */
 export const webServerMcpOAuth = {
   /** Start the OAuth flow; returns the auth URL to redirect the browser to. */

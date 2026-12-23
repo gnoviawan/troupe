@@ -32,7 +32,7 @@ use tracing::warn;
 use crate::web::config::MAX_RECEIPT_RETENTION_SECS;
 
 pub use admission::{
-    lookup_created, run_command, run_command_released, run_command_with, Command, CommandResult, Ran,
+    lookup_created, run_command, run_command_released, Command, CommandResult, Ran,
 };
 pub use class::{class_of, ClassKind, CommandClass, Fingerprint, Replay, WS_COMMAND_CLASSES};
 pub use http::{

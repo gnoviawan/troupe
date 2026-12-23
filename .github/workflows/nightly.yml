@@ -316,6 +316,9 @@ jobs:
     # 2026-12-18. A wedged runner otherwise sits for the 6-hour default until
     # GitHub drops it (#1617).
     timeout-minutes: 150
+    env:
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ needs.prepare.outputs.publish == 'true' && secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -406,6 +409,17 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           targets: ${{ matrix.rust_target }}
+
+      # Line tables let PostHog name the file and line of a crash. They are
+      # split off before anything is bundled (scripts/telemetry/), so the app
+      # ships as the default release profile links it. PostHog cannot read PDBs,
+      # so Windows keeps the default profile.
+      - name: Keep line tables for the debug symbols
+        if: matrix.platform != 'windows-x64'
+        # Homebrew's rustup on the macOS runners does not create CARGO_HOME.
+        run: |
+          mkdir -p "$CARGO_HOME"
+          node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
 
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -566,7 +580,28 @@ jobs:
           APPLE_TEAM_ID: ${{ startsWith(matrix.platform, 'macos-') && steps.apple.outputs.apple_ok == 'true' && secrets.APPLE_TEAM_ID || '' }}
         with:
           tauriScript: bun run tauri
-          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --features rune-web
+          args: ${{ matrix.args }} --config src-tauri/tauri.conf.prod.json --config scripts/telemetry/tauri.symbols.json${{ matrix.platform == 'linux-x64' && ' --config scripts/telemetry/tauri.symbols.linux.json' || '' }} --features rune-web
+
+      # A failure here must not stop a release that already built. The upload
+      # job reports missing symbols.
+      - name: Collect the dSYM
+        if: startsWith(matrix.platform, 'macos-')
+        continue-on-error: true
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          mkdir -p symbols/native
+          cp -RL "src-tauri/target/$RUST_TARGET/release/termul-manager.dSYM" "symbols/native/$PLATFORM.dSYM"
+
+      - name: Keep the debug symbols
+        continue-on-error: true
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: symbols-${{ matrix.platform }}
+          path: symbols/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Persist Tauri artifact paths
         shell: bash
@@ -636,6 +671,9 @@ jobs:
       group: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('nightly-dry-{0}-standalone-server-{1}', github.run_id, matrix.arch) || format('nightly-build-standalone-server-{0}', matrix.arch) }}
       cancel-in-progress: true
     runs-on: ${{ matrix.runner }}
+    env:
+      # Read at compile time: whether PostHog gets the symbols of this build.
+      TROUPE_SYMBOLS_UPLOAD: ${{ needs.prepare.outputs.publish == 'true' && secrets.POSTHOG_CLI_TOKEN != '' && vars.POSTHOG_PROJECT_ID != '' && '1' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -705,6 +743,10 @@ jobs:
         with:
           targets: ${{ matrix.rust_target }}
 
+      # Split off before signing, as in the build job.
+      - name: Keep line tables for the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs profile src-tauri/Cargo.lock >> "$CARGO_HOME/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -727,7 +769,9 @@ jobs:
         run: bun scripts/fetch-mcp-registry-snapshot.mjs --verify src-tauri/resources/mcp-registry
 
       - name: Build web client (dist-web/)
-        run: bun run build:web
+        run: |
+          bun run build:web --sourcemap hidden
+          node scripts/telemetry/collect-symbols.mjs js dist-web
 
       - name: Assert dist-web/index.html exists
         run: test -f dist-web/index.html && test -s dist-web/index.html
@@ -783,6 +827,18 @@ jobs:
           file target/release/troupe-server
           file target/release/troupe-server | grep -F "$ELF_MACHINE"
 
+      - name: Split off the debug symbols
+        run: node scripts/telemetry/collect-symbols.mjs native src-tauri/target/release/troupe-server
+
+      - name: Keep the debug symbols
+        continue-on-error: true
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: symbols-server-${{ matrix.arch }}
+          path: symbols/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Sign troupe-server binary
         working-directory: src-tauri
         env:
@@ -830,6 +886,19 @@ jobs:
           path: server-collected/
           if-no-files-found: error
           retention-days: 1
+
+  # No other job needs this one, so a failed upload never blocks publish.
+  upload-symbols:
+    name: Debug symbols
+    needs: [prepare, build, standalone-server]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/upload-symbols.yml
+    with:
+      version: ${{ needs.prepare.outputs.nightly_version }}
+      dry_run: ${{ needs.prepare.outputs.publish != 'true' }}
+    secrets:
+      POSTHOG_CLI_TOKEN: ${{ secrets.POSTHOG_CLI_TOKEN }}
 
   # The Rune desktop archives (troupe-rune + troupe-server per target), signed
   # and smoke-tested on their own runners, built by rune.yml beside the Tauri

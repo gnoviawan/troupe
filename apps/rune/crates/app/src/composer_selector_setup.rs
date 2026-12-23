@@ -12,7 +12,7 @@ use model::settings::agents::{
 };
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+use ui::composer::selector::{AuthMethodView, SelectorAct, SetupView, SignInView};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -136,7 +136,7 @@ impl State {
     fn setup_tab(&self, host: &Host) -> Option<sel::AgentTab> {
         let id = self.draft(host)?.selector.setup_config_id.clone()?;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         tab_in(&projection, &id)
     }
 
@@ -215,7 +215,7 @@ impl State {
             return;
         }
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let Some(entry) = tab_in(&projection, config_id)
             .and_then(|tab| tab.entry)
             .filter(|e| e.installable)
@@ -303,6 +303,7 @@ impl State {
                 }
                 self.selector_setup_prepare(&save.host, &save.config_id, false);
                 if let Some(name) = save.installed_name {
+                    self.launcher_takes_installed(&save.host, &save.config_id);
                     self.toasts.push(
                         self.now,
                         ToastKind::Success,
@@ -315,10 +316,28 @@ impl State {
                 log::warn!("[composer] saving an agent config failed");
                 self.agents_edited(Some(Value::Array(save.previous)));
                 if let Some(draft) = self.session.composer.drafts.get_mut(&save.host) {
-                    draft.selector.setup_save = SaveState::Failed { message };
+                    draft.selector.setup_save = SaveState::Failed { message: message.clone() };
+                }
+                // The install view has no failed state of its own: it offers Install again.
+                if let Some(name) = save.installed_name {
+                    self.toast_error(&format!("Failed to install {name}: {message}"), "");
                 }
             }
         }
+    }
+
+    /// `handleInstallAgent`: the launcher selects the agent it installed, and its panel shows
+    /// that agent's models in place of the install view.
+    fn launcher_takes_installed(&mut self, host: &Host, config_id: &str) {
+        if !matches!(host, Host::Launcher(_)) {
+            return;
+        }
+        if let Some(draft) = self.session.composer.drafts.get_mut(host)
+            && draft.selector.view.as_deref() == Some(config_id)
+        {
+            draft.selector.view = None;
+        }
+        self.select_launcher_agent(host, config_id);
     }
 
     /// `prepare`: start the agent in the composer's folder; a retry drops the recorded failure.
@@ -380,6 +399,25 @@ impl State {
         {
             self.selector_setup_prepare(host, &tab.config_id, false);
         }
+    }
+
+    /// `PanelAgentSetup`'s `onReady`: once the agent's models are known, an open panel or sheet
+    /// leaves the setup screen and shows them. Whether one changed.
+    pub(crate) fn selector_setup_tick(&mut self) -> bool {
+        let ready: Vec<(Host, String)> = self
+            .open_selector_hosts()
+            .into_iter()
+            .filter_map(|host| {
+                let setup = self.selector_setup_view(&host, self.draft(&host)?)?;
+                (setup.phase == SetupPhase::Ready).then_some((host, setup.tab.config_id))
+            })
+            .collect();
+        for (host, config_id) in &ready {
+            log::info!("[composer] an agent is set up from the selector; showing its models");
+            self.selector_act_plain(host, SelectorAct::SetupBack);
+            self.selector_open_agent(host, config_id);
+        }
+        !ready.is_empty()
     }
 
     /// `retry`: save again after a failed save, else start the agent again.
@@ -621,7 +659,7 @@ impl State {
     ) -> Option<SetupView<'a>> {
         let id = draft.selector.setup_config_id.clone()?;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let tab = tab_in(&projection, &id)?;
         let stored = self.session.composer.agents.iter().any(|a| a.id == tab.config_id);
         let status = self.session.chat.acp.prepare_status(&tab.config_id, &ctx.cwd);
@@ -633,10 +671,14 @@ impl State {
         )
         .is_some();
         let error = status.error.as_ref().and_then(PrepareError::from_value);
+        // A saved list does not end a sign-in opened over it, and a quick chat has no folder to
+        // start the agent in, so its setup ends with the save.
+        let signed_out = error.as_ref().is_some_and(PrepareError::is_auth);
+        let models_known = status.prepared || ctx.cwd.is_empty() || (known && !signed_out);
         let phase = sel::setup_phase(
             stored,
             &draft.selector.setup_save,
-            known || status.prepared,
+            models_known,
             error.as_ref(),
         );
         let command = tab
@@ -661,7 +703,7 @@ impl State {
         })
     }
 
-    fn sign_in_view<'a>(
+    pub(crate) fn sign_in_view<'a>(
         &self,
         host: &Host,
         config_id: &str,
@@ -765,4 +807,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "composer_selector_setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;

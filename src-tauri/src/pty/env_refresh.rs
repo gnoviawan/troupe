@@ -17,6 +17,34 @@ const PATH_PROBE_MARKER: &str = "__TERMUL_LOGIN_PATH__=";
 /// launch. Matches the `RG_PATH_CACHE` pattern in `commands.rs`.
 static FRESH_PATH_CACHE: OnceLock<Option<String>> = OnceLock::new();
 
+#[cfg_attr(not(unix), allow(dead_code))]
+const LOGIN_ENV_MARKER: &str = "__TROUPE_LOGIN_ENV__";
+
+/// `${VAR-}` keeps an rc that sets `nounset` from aborting the probe, since
+/// both variables are usually unset. bash, zsh and POSIX sh.
+#[cfg_attr(windows, allow(unused_macros))]
+macro_rules! login_env_probe {
+    () => {
+        "; printf '__TROUPE_LOGIN_ENV__DO_NOT_TRACK=%s\\n__TROUPE_LOGIN_ENV__TROUPE_TELEMETRY=%s\\n' \"${DO_NOT_TRACK-}\" \"${TROUPE_TELEMETRY-}\""
+    };
+}
+
+/// fish has no `nounset` and rejects `${VAR-}`.
+#[cfg_attr(windows, allow(unused_macros))]
+macro_rules! login_env_probe_fish {
+    () => {
+        "; printf '__TROUPE_LOGIN_ENV__DO_NOT_TRACK=%s\\n__TROUPE_LOGIN_ENV__TROUPE_TELEMETRY=%s\\n' \"$DO_NOT_TRACK\" \"$TROUPE_TELEMETRY\""
+    };
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+const SH_LOGIN_PROBE: &str = concat!(
+    "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"",
+    login_env_probe!()
+);
+
+static LOGIN_ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
+
 #[cfg(target_os = "windows")]
 fn has_path_key(env: &HashMap<String, String>) -> bool {
     env.keys().any(|k| k.eq_ignore_ascii_case("path"))
@@ -181,24 +209,26 @@ fn probe_unix_login_path() -> Option<String> {
         // Interactive startup files (for example ~/.zshrc) often add agent
         // tools to PATH. A desktop-launched app must probe the same PATH as a
         // user's interactive terminal, not only login-profile configuration.
-        "bash" | "zsh" => run_shell_path_probe(
-            &shell,
-            "-ilc",
-            "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"",
-        )?,
+        "bash" | "zsh" => run_shell_path_probe(&shell, "-ilc", SH_LOGIN_PROBE)?,
         "fish" => run_shell_path_probe(
             &shell,
             "-ilc",
-            "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' (string join : $PATH)",
+            concat!(
+                "printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' (string join : $PATH)",
+                login_env_probe_fish!()
+            ),
         )?,
         // POSIX sh/dash/ash/ksh/busybox: source startup files with stdout
         // redirected so profile banners are not captured as PATH segments.
         // HOME is passed via Command::env from passwd identity, never
         // interpolated into the script.
         "sh" | "dash" | "ash" | "ksh" | "busybox" => {
-            const POSIX_SCRIPT: &str = ". /etc/profile >/dev/null 2>/dev/null; \
+            const POSIX_SCRIPT: &str = concat!(
+                ". /etc/profile >/dev/null 2>/dev/null; \
                 . \"$HOME/.profile\" >/dev/null 2>/dev/null; \
-                printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"";
+                printf '\\n__TERMUL_LOGIN_PATH__=%s\\n' \"$PATH\"",
+                login_env_probe!()
+            );
             let mut cmd = Command::new(&shell);
             // BusyBox selects applets by argv[1]; `busybox -l -c` is invalid.
             if shell_name == "busybox" {
@@ -235,6 +265,8 @@ fn probe_unix_login_path() -> Option<String> {
         }
     };
 
+    let _ = LOGIN_ENV.set(parse_login_env_output(&output.stdout));
+
     if !output.status.success() {
         tracing::warn!(
             target: "termul::env_refresh",
@@ -264,6 +296,25 @@ fn parse_login_path_output(output: &[u8]) -> Option<String> {
     let (_, path) = output.rsplit_once(PATH_PROBE_MARKER)?;
     let path = path.lines().next()?.trim();
     (!path.is_empty()).then(|| path.to_string())
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn parse_login_env_output(output: &[u8]) -> HashMap<String, String> {
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(LOGIN_ENV_MARKER)?.split_once('='))
+        .filter(|(_, value)| !value.trim().is_empty())
+        .map(|(name, value)| (name.to_string(), value.trim().to_string()))
+        .collect()
+}
+
+/// Always `None` on Windows, where GUI apps inherit the user environment.
+pub fn login_shell_var(name: &str) -> Option<String> {
+    if cfg!(target_os = "windows") {
+        return None;
+    }
+    fresh_path();
+    LOGIN_ENV.get()?.get(name).cloned()
 }
 
 /// Service identity (`HOME`, `SHELL`) for the current user from `/etc/passwd`.

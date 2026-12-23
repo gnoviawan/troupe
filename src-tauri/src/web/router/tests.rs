@@ -854,6 +854,8 @@ fn requires_token_covers_api_prefixes_and_public_paths() {
         "/api/automation-runs/r-1/steps",
         "/api/automation-agents",
         "/api/automation-secrets",
+        "/api/telemetry",
+        "/api/telemetry/onboarding-step",
         "/server/config",
         // The renderer-facade API routes stay bearer-gated…
         "/canvas/open",
@@ -1582,6 +1584,7 @@ fn admin_ctx(state_dir: &Path) -> ServerAdminContext {
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
     }
 }

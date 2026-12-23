@@ -92,6 +92,8 @@ mod prompt_suggestions;
 mod prompt_suggestions_tests;
 mod reopen;
 mod reopen_gate;
+#[cfg(test)]
+mod wire_error_props_tests;
 pub use reopen_gate::HostMove;
 pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
@@ -108,9 +110,12 @@ mod time_limits;
 pub use time_limits::*;
 mod timeouts;
 mod turn;
+#[cfg(test)]
+mod race_turn_props_tests;
 mod wire;
 mod worktree_branch;
 
+use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -497,6 +502,13 @@ struct InitOutcome {
     auth_methods: Vec<AuthMethodInfo>,
 }
 
+/// A failed `initialize`. `class` is `None` for host-side failures, which
+/// error reports leave out.
+struct InitFailure {
+    message: String,
+    class: Option<AgentFailureClass>,
+}
+
 /// Authoritative spawn result returned by [`AcpManager::spawn`] and mirrored
 /// verbatim by the WS `spawn_agent` handler (CAP-4: metadata delivery cannot depend on a session
 /// subscription that does not yet exist). Carries everything the renderer needs
@@ -526,6 +538,15 @@ struct SpawnAttemptError {
     diagnostic: String,
     stderr_tail: String,
     shutdown_refused: bool,
+    /// Reported only when no retry follows, so a healed npx retry reports
+    /// nothing and a failed one reports once.
+    failure: Option<AgentFailure>,
+}
+
+fn report_agent_failure(failure: Option<AgentFailure>) {
+    if let Some(failure) = failure {
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::AgentFailed(failure));
+    }
 }
 
 impl SpawnAttemptError {
@@ -535,6 +556,7 @@ impl SpawnAttemptError {
             diagnostic: String::new(),
             stderr_tail: String::new(),
             shutdown_refused: false,
+            failure: None,
         }
     }
 
@@ -544,6 +566,7 @@ impl SpawnAttemptError {
             diagnostic: String::new(),
             stderr_tail: String::new(),
             shutdown_refused: true,
+            failure: None,
         }
     }
 }
@@ -1269,16 +1292,20 @@ impl AcpManager {
                         .await
                     {
                         Ok(outcome) => Ok(outcome),
-                        Err(retry_err) => Err(npx_selfheal::preserve_first_stderr_tail(
-                            retry_err.message,
-                            &retry_err.stderr_tail,
-                            &first_err.stderr_tail,
-                        )),
+                        Err(retry_err) => {
+                            report_agent_failure(retry_err.failure);
+                            Err(npx_selfheal::preserve_first_stderr_tail(
+                                retry_err.message,
+                                &retry_err.stderr_tail,
+                                &first_err.stderr_tail,
+                            ))
+                        }
                     };
                 }
             }
         }
 
+        report_agent_failure(first_err.failure);
         Err(first_err.message)
     }
 
@@ -1306,7 +1333,7 @@ impl AcpManager {
         let spawn_sinks = sinks.clone();
         let agent_id = AgentId::new();
         let (command_tx, command_rx) = mpsc::unbounded_channel::<AcpCommand>();
-        let (init_tx, init_rx) = oneshot::channel::<Result<InitOutcome, String>>();
+        let (init_tx, init_rx) = oneshot::channel::<Result<InitOutcome, InitFailure>>();
 
         // Shared flag serialized by the `agents` lock: set true when the driver
         // thread removes itself (reaps) so a late `spawn` insert can't recreate
@@ -1366,10 +1393,15 @@ impl AcpManager {
         // Wait for the handshake to complete (or fail) on the driver thread.
         let (capabilities, auth_methods) = match init_rx.await {
             Ok(Ok(outcome)) => (outcome.capabilities, outcome.auth_methods),
-            Ok(Err(e)) => {
+            Ok(Err(InitFailure { message: e, class })) => {
                 // Initialize failed; the driver thread is exiting. Join it off
                 // the async runtime so we never block a Tauri worker.
                 join_thread_bounded(join_handle).await;
+                let failure = class.map(|class| AgentFailure {
+                    agent: AgentKind::of_config_id(config.config_id.as_deref()),
+                    class,
+                    stage: AgentStage::Initialize,
+                });
                 let raw_tail = stderr_ring.tail();
                 let diagnostic = if raw_tail.is_empty() {
                     e.clone()
@@ -1385,6 +1417,7 @@ impl AcpManager {
                         diagnostic,
                         stderr_tail: String::new(),
                         shutdown_refused: false,
+                        failure,
                     });
                 }
                 let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
@@ -1403,6 +1436,7 @@ impl AcpManager {
                     diagnostic,
                     stderr_tail,
                     shutdown_refused: false,
+                    failure,
                 });
             }
             Err(_) => {
@@ -1427,6 +1461,15 @@ impl AcpManager {
                     Some(detail) => format!("agent failed to start: {detail}"),
                     None => "agent failed to start (process did not initialize)".to_string(),
                 };
+                let failure = Some(AgentFailure {
+                    agent: AgentKind::of_config_id(config.config_id.as_deref()),
+                    class: if definite {
+                        AgentFailureClass::Unavailable
+                    } else {
+                        AgentFailureClass::StartFailed
+                    },
+                    stage: AgentStage::Spawn,
+                });
                 if crate::acp::factory_key::is_factory_droid(&config) {
                     // Same redaction convention as the initialize path: generic
                     // toward the renderer, specific detail in the host log.
@@ -1441,6 +1484,7 @@ impl AcpManager {
                         diagnostic,
                         stderr_tail: String::new(),
                         shutdown_refused: false,
+                        failure,
                     });
                 }
                 let stderr_tail = stderr_ring.tail_within(DETAIL_TAIL_BYTES);
@@ -1461,6 +1505,7 @@ impl AcpManager {
                     diagnostic,
                     stderr_tail,
                     shutdown_refused: false,
+                    failure,
                 });
             }
         };
@@ -1508,6 +1553,7 @@ impl AcpManager {
                     diagnostic,
                     stderr_tail,
                     shutdown_refused: false,
+                    failure: None,
                 });
             }
             self.host_plan_server.name_agent(&agent_id.0, &config.name);
@@ -1680,6 +1726,15 @@ impl AcpManager {
             .ok_or_else(|| format!("unknown agent: {agent_id}"))
     }
 
+    fn telemetry_agent(&self, agent_id: &AgentId) -> crate::telemetry::catalog::AgentKind {
+        crate::telemetry::catalog::AgentKind::of_config_id(
+            self.agents
+                .lock()
+                .get(agent_id)
+                .and_then(|entry| entry.config_id.as_deref()),
+        )
+    }
+
     /// Create a new session on the given agent.
     pub async fn new_session(
         &self,
@@ -1709,6 +1764,8 @@ impl AcpManager {
             .get(agent_id)
             .map(|entry| (entry.capabilities.clone(), entry.stable_namespace.clone()))
             .ok_or_else(|| format!("unknown agent: {agent_id}"))?;
+        let person_started =
+            !context.ephemeral && context.child_origin.is_none() && context.started_by.is_none();
 
         // Host-injected `plan` MCP tool: prepend a self-spawned stdio
         // child to every non-ephemeral session's mcp_servers so the agent
@@ -1810,6 +1867,9 @@ impl AcpManager {
                     Some(recipe_mcp),
                     recipe_directories,
                 );
+                if person_started {
+                    crate::telemetry::chat_started(self.telemetry_agent(agent_id));
+                }
                 Ok(outcome)
             }
             Err(e) => {
@@ -1977,6 +2037,14 @@ impl AcpManager {
         .await;
         self.settle_reopen_plan_token(&session_key, Some(&token), reached_agent(&outcome));
         outcome
+    }
+
+    /// The running agent's saved config id, such as `acp-registry:codex-acp`.
+    pub(crate) fn agent_config_id(&self, agent_id: &AgentId) -> Option<String> {
+        self.agents
+            .lock()
+            .get(agent_id)
+            .and_then(|entry| entry.config_id.clone())
     }
 
     /// Display name of a live agent, if registered.
@@ -2275,6 +2343,7 @@ impl AcpManager {
             // Already durable: its saved list may be newer than the recipe.
             return Ok(());
         }
+        crate::telemetry::chat_started(self.telemetry_agent(agent_id));
         // A warm chat had no record when it opened; save its list now.
         let opened_with = self
             .recipes

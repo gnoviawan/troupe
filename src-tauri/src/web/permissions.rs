@@ -388,6 +388,17 @@ impl PermissionRendezvous {
             .map(|t| t.session_id.clone())
     }
 
+    /// Whether `request_id` waits behind another permission of its session and
+    /// cannot be answered yet.
+    #[must_use]
+    pub fn is_queued(&self, request_id: &str) -> bool {
+        self.state
+            .lock()
+            .sessions
+            .values()
+            .any(|queue| queue.queued.iter().any(|ticket| ticket.request_id == request_id))
+    }
+
     /// The agent id a pending `request_id` belongs to, or `None` if there is no
     /// outstanding ticket. Used by the `/ws` `respond_permission` handler to
     /// verify the payload's `agentId` matches the ticket's agent (defense in

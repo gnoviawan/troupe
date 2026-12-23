@@ -72,6 +72,7 @@ vi.mock('@/components/ui/context-menu', () => import('@/lib/test-utils/context-m
 
 // Setup mock data
 beforeEach(() => {
+  useRailFilterStore.setState({ open: false, query: '' })
   useProjectStore.setState(useProjectStore.getInitialState(), true)
   useLocalSectionFolds.setState({ folded: {} })
   mockGetAvailableShells.mockReset()
@@ -521,7 +522,7 @@ describe('ProjectSidebar Project Icons', () => {
 
     const projectRow = screen.getByTestId('project-item-1')
     const tile = projectRow.querySelector('[data-project-color="blue"]')
-    // `.project-avatar` paints the tile from `data-project-color` (fill, ring, sheen).
+    // `.project-avatar` paints the tile from `data-project-color` (face, glaze, rim).
     expect(tile).toHaveClass('project-avatar')
     expect(projectRow.querySelector('[data-project-row]')).not.toHaveClass('border-l-2')
   })
@@ -1238,8 +1239,6 @@ describe('ProjectSidebar: Mono-style alignment and groups', () => {
 })
 
 describe('ProjectSidebar inline filter', () => {
-  afterEach(() => useRailFilterStore.setState({ open: false, query: '' }))
-
   it('narrows the projects to the query and clears on Escape', () => {
     renderWithRouter()
     fireEvent.click(screen.getByRole('button', { name: 'Filter projects and chats' }))

@@ -61,9 +61,11 @@ import { Switch } from '@/components/ui/switch'
 import { remotePolicyAdminText, useServerRemotePolicy } from '@/hooks/use-server-remote-policy'
 import { logFrontendError } from '@/lib/log-api'
 import { primeServerCapability } from '@/lib/tauri-runtime'
+import { DEFAULT_PRIVACY_ANSWERS, type PrivacyAnswers } from '@/lib/telemetry-api'
 import { cn } from '@/lib/utils'
 import { webSetupApi } from '@/lib/web-setup-api'
 import { RestartingScreen } from './RestartingScreen'
+import { ServerSetupPrivacy, setupPrivacyBody } from './ServerSetupPrivacy'
 
 export interface ServerSetupWizardProps {
   mode: 'setup' | 'reconfigure'
@@ -164,6 +166,7 @@ export function ServerSetupWizard({
   const [phoneCard, setPhoneCard] = useState(false)
   const [openRemoteSetup, setOpenRemoteSetup] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [privacy, setPrivacy] = useState<PrivacyAnswers>(DEFAULT_PRIVACY_ANSWERS)
 
   // Setup mode does not mount the app's boot effects, so prime the capability
   // cache here before rendering policy-dependent controls.
@@ -240,7 +243,7 @@ export function ServerSetupWizard({
     }
   }, [mode, initial, retry])
 
-  const update = <K extends keyof ServerSetupAnswers>(
+  const update = <K extends keyof ServerSetupAnswers & keyof SetupFieldErrors>(
     key: K,
     value: ServerSetupAnswers[K]
   ): void => {
@@ -280,7 +283,7 @@ export function ServerSetupWizard({
   const applyAnswers = async (submittedAnswers: ServerSetupAnswers): Promise<boolean> => {
     const result =
       mode === 'setup'
-        ? await webSetupApi.apply(submittedAnswers)
+        ? await webSetupApi.apply({ ...submittedAnswers, privacy: setupPrivacyBody(privacy) })
         : await webSetupApi.applyServerConfig(submittedAnswers)
     if (!result.success) {
       void logFrontendError({
@@ -495,6 +498,8 @@ export function ServerSetupWizard({
             message={fieldErrors.updateChannel}
           />
         </div>
+
+        <ServerSetupPrivacy answers={privacy} onChange={setPrivacy} disabled={submitting} />
 
         <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
           <CollapsibleTrigger asChild>

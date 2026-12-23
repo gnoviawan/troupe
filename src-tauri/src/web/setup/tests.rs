@@ -60,6 +60,7 @@ fn test_router(
             allow_remote_writes: false,
             update_channel: None,
             update_interval_secs: 21600,
+            telemetry: None,
         },
         state_dir: state_dir.to_path_buf(),
         web_auth_token: web_auth.map(|(token, _)| token.to_string()),
@@ -414,6 +415,58 @@ async fn apply_omits_web_auth_token_for_loopback_post_setup() {
         parsed["data"].get("webAuthToken").is_none(),
         "loopback post-setup bind with no configured token is ungated: {parsed}"
     );
+}
+
+#[tokio::test]
+async fn apply_saves_privacy_answers_to_the_telemetry_state_only() {
+    let dir = fixture_dir("apply-privacy");
+    let state_dir = TempDir::new("apply-privacy-state");
+    let restarts = Arc::new(AtomicUsize::new(0));
+    let app = test_router(dir.path(), state_dir.path(), None, &restarts);
+    let mut body: serde_json::Value =
+        serde_json::from_str(&answers_json("127.0.0.1", 8080)).unwrap();
+    body["privacy"] = serde_json::json!({ "usageStats": false, "errorReports": true });
+    let resp = app
+        .oneshot(setup_post(
+            "/setup/apply",
+            Some(SETUP_TOKEN),
+            &body.to_string(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["data"]["ok"], true);
+
+    let telemetry: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(state_dir.path().join("telemetry").join("state.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(telemetry["usage"], "denied");
+    assert_eq!(telemetry["errors"], "granted");
+    assert!(telemetry["noticed_at_ms"].as_i64().is_some());
+
+    let config =
+        fs::read_to_string(server_config_file::server_config_path(state_dir.path())).unwrap();
+    assert!(!config.contains("privacy"), "{config}");
+    assert!(!config.contains("usageStats"), "{config}");
+}
+
+#[tokio::test]
+async fn apply_without_privacy_answers_leaves_the_telemetry_state_alone() {
+    let dir = fixture_dir("apply-no-privacy");
+    let state_dir = TempDir::new("apply-no-privacy-state");
+    let restarts = Arc::new(AtomicUsize::new(0));
+    let app = test_router(dir.path(), state_dir.path(), None, &restarts);
+    let resp = app
+        .oneshot(setup_post(
+            "/setup/apply",
+            Some(SETUP_TOKEN),
+            &answers_json("127.0.0.1", 8080),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(body_json(resp).await["data"]["ok"], true);
+    assert!(!state_dir.path().join("telemetry").exists());
 }
 
 #[tokio::test]

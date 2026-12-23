@@ -376,6 +376,23 @@ describe('AgentsTray', () => {
       ).toBeInTheDocument()
     })
 
+    it('names the state of every row for a screen reader, since the mark is decoration', () => {
+      renderTray([
+        sub('a', 'running', { title: 'Audit' }),
+        sub('b', 'done', { title: 'Review' }),
+        sub('c', 'stopped', { title: 'Scan' }),
+        sub('d', 'failed', { title: 'Build' })
+      ])
+      fireEvent.click(header())
+      const sheet = screen.getByRole('dialog')
+      expect(within(sheet).getByRole('button', { name: /^Audit.*Working/ })).toBeInTheDocument()
+      expect(within(sheet).getByRole('button', { name: /^Review.*Done/ })).toBeInTheDocument()
+      expect(within(sheet).getByRole('button', { name: /^Scan.*Stopped/ })).toBeInTheDocument()
+      // A failed row already says "Failed" in its visible detail line, once.
+      const failed = within(sheet).getByRole('button', { name: /^Build.*Failed/ })
+      expect(failed.textContent?.match(/Failed/g)).toHaveLength(1)
+    })
+
     it('closes the sheet before a command row reveals its card', () => {
       renderTray([], [dev])
       fireEvent.click(header())

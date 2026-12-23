@@ -1,4 +1,4 @@
-//! The `automation_*` tools: each forwards its arguments to the parent as an
+//! The `automation_*` tools and `crew_routine_propose`: each forwards its arguments to the parent as an
 //! `Automation` frame and returns the parent's JSON or text verbatim.
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -10,18 +10,23 @@ use super::TermulPlanServer;
 use crate::acp::host_mcp::automation_tools::{
     AutomationApplyOpsInput, AutomationCreateInput, AutomationRefInput, AutomationTool,
     APPLY_OPS_DESCRIPTION, CAPABILITIES_DESCRIPTION, CREATE_DESCRIPTION, GET_DESCRIPTION,
-    GUIDE_DESCRIPTION, LIST_DESCRIPTION, PROPOSE_DESCRIPTION,
+    GUIDE_DESCRIPTION, LIST_DESCRIPTION, PROPOSE_DESCRIPTION, ROUTINE_PROPOSE_DESCRIPTION,
+    RoutineProposeInput,
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
-/// Service calls are local SQLite reads and writes.
+/// Most service calls are local SQLite reads and writes.
 const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// `automation_capabilities` also lists the project's MCP servers, so it
-/// waits past their listing deadline and still answers `unavailable`.
-fn round_trip(tool: AutomationTool) -> std::time::Duration {
+/// `automation_capabilities` also lists the project's MCP servers, and
+/// `crew_routine_propose` the tools of the app a routine is to watch. Both
+/// wait past the listing deadline, so they still answer what is wrong with a
+/// server that does not.
+pub(super) fn round_trip(tool: AutomationTool) -> std::time::Duration {
     match tool {
-        AutomationTool::Capabilities => crate::automation::mcp::LISTING_DEADLINE + ROUND_TRIP,
+        AutomationTool::Capabilities | AutomationTool::ProposeRoutine => {
+            crate::automation::mcp::LISTING_DEADLINE + ROUND_TRIP
+        }
         _ => ROUND_TRIP,
     }
 }
@@ -118,6 +123,19 @@ impl TermulPlanServer {
         Parameters(input): Parameters<AutomationRefInput>,
     ) -> CallToolResult {
         self.automation(AutomationTool::Propose, arguments(input))
+            .await
+    }
+
+    #[tool(
+        name = "crew_routine_propose",
+        description = ROUTINE_PROPOSE_DESCRIPTION,
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn crew_routine_propose(
+        &self,
+        Parameters(input): Parameters<RoutineProposeInput>,
+    ) -> CallToolResult {
+        self.automation(AutomationTool::ProposeRoutine, arguments(input))
             .await
     }
 }

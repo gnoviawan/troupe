@@ -13,8 +13,9 @@ use serde_json::json;
 
 use crate::web::command_ledger::{
     class_of, is_valid_command_id, run_command, ClassKind, Command, CommandResult, Fingerprint,
-    Settled, MAX_COMMAND_ID_LEN,
+    Ran, Settled, MAX_COMMAND_ID_LEN,
 };
+use crate::web::auth::devices::APPROVE_NOT_ALLOWED_CODE;
 use crate::web::prompt_turn::ReceiptKind;
 
 use super::*;
@@ -69,14 +70,36 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         fingerprint: Fingerprint::of(kind, &request.payload),
     };
     let job_env = env.clone();
+    // The ledger keeps a refusal's code and message only, so the request
+    // that ran it gets `err.details` past the ledger; a replay has none.
+    let details = Arc::new(std::sync::OnceLock::new());
+    let job_details = Arc::clone(&details);
     let result = run_command(
         &env.relay,
         &env.acp,
         command,
-        async move { settled_of(&route_and_stamp(request, &job_env).await) },
+        async move {
+            let reply = route_and_stamp(request, &job_env).await;
+            if let Some(found) = reply.err.as_ref().and_then(|error| error.details.clone()) {
+                let _ = job_details.set(found);
+            }
+            let settled = settled_of(&reply);
+            // Approving can be turned off between the check before admission
+            // and the handler's own. That refusal had no effect, so it is not
+            // recorded: the same commandId works once approving is back on.
+            if reply.err.is_some_and(|error| error.code == APPROVE_NOT_ALLOWED_CODE) {
+                Ran::Released(settled)
+            } else {
+                Ran::Settled(settled)
+            }
+        },
     )
     .await;
-    reply_of(id, kind, result)
+    let mut reply = reply_of(id, kind, result);
+    if let Some(error) = reply.err.as_mut() {
+        error.details = details.get().cloned();
+    }
+    reply
 }
 
 /// Route `request` and set `visible_at` on an ok reply of a session-scoped

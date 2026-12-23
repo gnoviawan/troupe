@@ -16,8 +16,8 @@ fn code(reply: &WsReply) -> String {
 async fn a_malformed_payload_is_a_validation_error() {
     let acp = AcpManager::new(vec![]);
     let cases = [
-        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp).await,
-        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp).await,
+        handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp, None).await,
+        handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp, None).await,
         handle_crew_member_let_go("c3".into(), &json!({ "id": "ana" })),
         handle_crew_group_upsert("c4".into(), &json!({})),
         handle_crew_group_delete("c5".into(), &json!({ "groupId": 7 })),
@@ -59,12 +59,12 @@ async fn upsert_changes_the_member_chats_saved_apps() {
     let resolve = move |_: &str| Some(config.clone());
     let chat = crate::crew::chat::open_member_chat(&host.acp, &store, &member.id, &resolve).await.unwrap();
     member.mcp_servers = vec!["registry-id-only".into()];
-    let reply = handle_crew_member_upsert("apps-update".into(), &json!({"member": member}), &host.acp).await;
+    let reply = handle_crew_member_upsert("apps-update".into(), &json!({"member": member}), &host.acp, None).await;
     assert!(reply.ok);
     assert_eq!(host.acp.chat_mcp_server_ids(&chat).unwrap(), Some(vec!["registry-id-only".into()]));
     host.acp.delete_persisted_session(&host.persistence, &chat).await.unwrap();
     member.mcp_servers = vec!["updated-without-history".into()];
-    let reply = handle_crew_member_upsert("missing-history".into(), &json!({"member": member}), &host.acp).await;
+    let reply = handle_crew_member_upsert("missing-history".into(), &json!({"member": member}), &host.acp, None).await;
     assert!(reply.ok, "a missing chat record does not undo a member upsert");
     assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
     for agent in host.acp.list_agents() {
@@ -99,7 +99,7 @@ async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     let acp = AcpManager::new(vec![]);
     let mut member = member;
     member.mcp_servers = vec!["registry-id-only".into()];
-    let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp).await;
+    let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp, None).await;
     assert!(reply.ok, "a committed upsert still returns its view");
     assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
 }

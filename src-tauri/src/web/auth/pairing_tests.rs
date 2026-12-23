@@ -124,6 +124,7 @@ fn redeem_once_recovers_same_key_and_credential_then_authenticates() {
     assert_eq!(device.platform, "ios");
     assert_eq!(device.approval, Approval::Approved);
     assert_eq!(device.access, Access::FullControl);
+    assert!(device.may_approve(), "a full-control pairing starts with approval answers on");
     let credential = reply.credential.clone().unwrap();
     assert_eq!(credential.len(), 43);
     assert!(auth_with_credential(dir.path(), &credential, &key, &device.id));
@@ -165,6 +166,7 @@ fn challenge_new_fails_closed_capping_full_control_grants_to_view_only() {
     let payload = signed_payload(&challenge.payload(), &grant.code, &key, true);
     let (device, _) = challenge.authenticate(&payload).unwrap();
     assert_eq!(device.access, Access::ViewOnly);
+    assert!(!device.may_approve(), "the capability never escapes the view-only cap");
 }
 
 #[test]
@@ -446,6 +448,7 @@ fn pending_device_cap_is_literal() {
             public_spki: KEY.into(),
             credential_hash: "hash".into(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: None,
             origin: crate::web::auth::registry::DeviceOrigin::Paired,
             legacy_device_id: None,
@@ -506,4 +509,56 @@ fn proxied_loopback_pairing_redemption_intersects_write_policy() {
         assert_eq!(stored.devices.len(), 1);
         assert_eq!(stored.devices[0].access, expected);
     }
+}
+
+/// The stored `can_approve` of a device paired with a full-control code of
+/// "issuer", after `change` ran between the code and its redemption.
+fn paired_by(can_approve: Option<bool>, change: impl FnOnce(&RemoteAuth)) -> Option<bool> {
+    let dir = tempfile::tempdir().unwrap();
+    let auth = RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let issuer = Device {
+        id: "issuer".into(),
+        name: "Issuer".into(),
+        platform: "ios".into(),
+        first_seen: 1,
+        last_seen: 1,
+        can_approve,
+        access: Access::FullControl,
+        approval: Approval::Approved,
+        public_spki: "issuer-public".into(),
+        credential_hash: "issuer-hash".into(),
+        revoked: false,
+        approval_code_hash: None,
+        origin: crate::web::auth::registry::DeviceOrigin::Paired,
+        legacy_device_id: None,
+    };
+    auth.registry.write().upsert(dir.path(), issuer).unwrap();
+    let principal = DevicePrincipal::Device {
+        device_id: "issuer".into(),
+        access: Access::FullControl,
+        approval: Approval::Approved,
+    };
+    let grant = auth
+        .create_pairing(&principal, Access::FullControl, 1_000, RemotePolicy::Unrestricted)
+        .unwrap();
+    change(&auth);
+    let paired = auth
+        .redeem_pairing(&grant.code, KEY, Some("New phone"), Some("ios"), "peer", local_peer(), default_flags(), 2_000, RemotePolicy::Unrestricted)
+        .unwrap()
+        .device;
+    assert_eq!(paired.access, Access::FullControl, "pairing itself still works");
+    let stored = DeviceRegistry::load(dir.path()).unwrap();
+    let stored = stored.devices.iter().find(|device| device.id == paired.id).unwrap();
+    assert_eq!(stored.can_approve, paired.can_approve);
+    paired.can_approve
+}
+
+#[test]
+fn a_device_paired_by_one_that_may_not_approve_starts_with_approving_off() {
+    assert_eq!(paired_by(None, |_| {}), None);
+    assert_eq!(paired_by(Some(false), |_| {}), Some(false));
+    // Turned off, or removed, after the code was made.
+    let off = |auth: &RemoteAuth| auth.registry.write().set_can_approve(auth.dir(), "issuer", false).unwrap();
+    assert_eq!(paired_by(None, off), Some(false));
+    assert_eq!(paired_by(None, |auth| { auth.revoke("issuer").unwrap(); }), Some(false));
 }

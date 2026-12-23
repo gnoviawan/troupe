@@ -11,7 +11,8 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 
 use super::agents::{self, AgentRegistry, KnownAgent};
-use super::engine::{Engine, EngineDeps, HttpConfig, ProjectRoots, SystemClock};
+use super::app_checks::AppCalls;
+use super::engine::{Engine, EngineDeps, HttpConfig, MemberChats, ProjectRoots, SystemClock};
 use super::graph::{self, OpError};
 use super::mcp::{
     find_server, literal_argument, Literal, Lookup, McpFailure, McpServerEntry, ProjectMcpServers,
@@ -24,6 +25,7 @@ use super::model::{
 };
 use super::policy;
 use super::schedule;
+use super::scope::{self, Scope, MEMBER_PREFIX};
 use super::secrets::{self, SecretError, Secrets};
 use super::store::{armed_next_run, AutomationStore, StoreError, DB_FILE_NAME};
 use super::suggest::{self, Candidate, Prompt, PromptHistory, SessionHistory, Suggestion};
@@ -45,6 +47,10 @@ pub fn install(service: Arc<AutomationService>) {
 }
 
 pub fn installed() -> Option<Arc<AutomationService>> {
+    #[cfg(test)]
+    if let Some(service) = super::test_support::test_install::current() {
+        return Some(service);
+    }
     INSTALLED.get().cloned()
 }
 
@@ -141,22 +147,29 @@ pub struct AutomationDetail {
 pub struct AutomationService {
     engine: Arc<Engine>,
     history: Arc<dyn PromptHistory>,
+    pub(super) app_calls: AppCalls,
 }
 
 impl AutomationService {
     pub fn new(engine: Arc<Engine>, history: Arc<dyn PromptHistory>) -> Self {
-        Self { engine, history }
+        Self {
+            engine,
+            history,
+            app_calls: AppCalls::default(),
+        }
     }
 
     /// The production wiring: `automations.sqlite` and the known-agents file
     /// in `data_dir`, secrets in the OS keychain or, without one, the file
     /// vault in `data_dir`, suggestions from the chats `acp` persists, and
     /// `mcp_tool` nodes calling the servers `mcp_servers` lists over rmcp.
+    /// Crew members' routines run in `member_chats`.
     pub fn open(
         data_dir: &Path,
         acp: Arc<AcpManager>,
         project_roots: ProjectRoots,
         mcp_servers: ProjectMcpServers,
+        member_chats: Option<Arc<dyn MemberChats>>,
     ) -> Result<Self, String> {
         let store = Arc::new(
             AutomationStore::open(&data_dir.join(DB_FILE_NAME))
@@ -176,6 +189,7 @@ impl AutomationService {
             http: HttpConfig::default(),
             mcp_servers,
             mcp_client: Arc::new(RmcpClient),
+            member_chats,
         })?;
         Ok(Self::new(engine, history))
     }
@@ -189,6 +203,11 @@ impl AutomationService {
     }
 
     pub fn list(&self, project_id: &str) -> ServiceResult<Vec<Automation>> {
+        if project_id.starts_with(MEMBER_PREFIX) {
+            return Err(ServiceError::InvalidInput(
+                "a crew member's routines are read in Crew".to_string(),
+            ));
+        }
         Ok(self.engine.store().list(Some(project_id))?)
     }
 
@@ -207,6 +226,12 @@ impl AutomationService {
         if project_id.is_empty() || name.is_empty() {
             return Err(ServiceError::InvalidInput(
                 "an automation needs a project and a name".to_string(),
+            ));
+        }
+        // Routines enter a member's scope only through `create_routine`.
+        if project_id.starts_with(MEMBER_PREFIX) {
+            return Err(ServiceError::InvalidInput(
+                "a crew member's routines are made in Crew".to_string(),
             ));
         }
         let now = self.engine.now_ms();
@@ -288,6 +313,16 @@ impl AutomationService {
                 current: current.revision,
             });
         }
+        if scope::ops_add_chat(ops) {
+            return Err(ServiceError::InvalidInput(
+                "a chat node works only in a crew member's routine".to_string(),
+            ));
+        }
+        if scope::ops_watch_app(ops) {
+            return Err(ServiceError::InvalidInput(
+                "an app event starts only a crew member's routine".to_string(),
+            ));
+        }
         graph::apply_ops(&current, ops).map_err(ServiceError::InvalidOps)
     }
 
@@ -302,6 +337,7 @@ impl AutomationService {
                 "layout: the position of {key:?} is not a finite number"
             )));
         }
+        self.refuse_routine(id)?;
         let saved = self.engine.store().set_layout(id, layout)?;
         log::info!(
             "[Automation] layout saved for {id}: {} position(s)",
@@ -333,16 +369,30 @@ impl AutomationService {
     /// Soft-deletes and cancels a run in flight.
     pub fn delete(&self, id: &AutomationId) -> ServiceResult<()> {
         let automation = self.load(id)?;
+        self.delete_loaded(&automation)
+    }
+
+    pub(super) fn delete_loaded(&self, automation: &Automation) -> ServiceResult<()> {
+        let id = &automation.id;
         if !self.engine.store().soft_delete(id, self.engine.now_ms())? {
             return Err(ServiceError::NotFound(id.to_string()));
         }
         self.engine.cancel_automation(id);
         log::info!("[Automation] deleted {id}");
-        self.changed(&automation);
+        self.changed(automation);
         Ok(())
     }
 
     pub fn set_enabled(&self, id: &AutomationId, enabled: bool) -> ServiceResult<Automation> {
+        self.refuse_routine(id)?;
+        self.store_enabled(id, enabled)
+    }
+
+    pub(super) fn store_enabled(
+        &self,
+        id: &AutomationId,
+        enabled: bool,
+    ) -> ServiceResult<Automation> {
         let saved = self
             .engine
             .store()
@@ -393,21 +443,22 @@ impl AutomationService {
     /// Starts a manual run of the approved revision. While a run is in flight
     /// the new one is recorded `skipped`.
     pub fn run_now(&self, id: &AutomationId) -> ServiceResult<Run> {
-        let automation = self.load(id)?;
+        self.run_loaded(&self.load(id)?)
+    }
+
+    pub(super) fn run_loaded(&self, automation: &Automation) -> ServiceResult<Run> {
         if automation.approved_revision != Some(automation.revision) {
             return Err(ServiceError::NotApproved);
         }
         let now = self.engine.now_ms();
         Ok(self
             .engine
-            .start_run(&automation, RunTrigger::Manual, now)?)
+            .start_run(automation, RunTrigger::Manual, now)?)
     }
 
     /// `false` when the run is not in flight.
     pub fn cancel_run(&self, run_id: &RunId) -> ServiceResult<bool> {
-        if self.engine.store().get_run(run_id)?.is_none() {
-            return Err(ServiceError::NotFound(run_id.to_string()));
-        }
+        self.project_run(run_id)?;
         Ok(self.engine.cancel_run(run_id))
     }
 
@@ -421,11 +472,7 @@ impl AutomationService {
         node_id: &NodeId,
         approved: bool,
     ) -> ServiceResult<bool> {
-        let run = self
-            .engine
-            .store()
-            .get_run(run_id)?
-            .ok_or_else(|| ServiceError::NotFound(run_id.to_string()))?;
+        let run = self.project_run(run_id)?;
         if run.graph.node(node_id).map(|n| n.spec.kind()) != Some(NodeKind::Approval) {
             return Err(ServiceError::InvalidInput(format!(
                 "{node_id} is not an approval node of run {run_id}"
@@ -442,6 +489,7 @@ impl AutomationService {
 
     /// The run in flight first, then newest first, at most 200.
     pub fn list_runs(&self, id: &AutomationId, limit: usize) -> ServiceResult<Vec<Run>> {
+        self.refuse_routine(id)?;
         Ok(self
             .engine
             .store()
@@ -449,6 +497,9 @@ impl AutomationService {
     }
 
     pub fn get_run_steps(&self, run_id: &RunId) -> ServiceResult<Vec<Step>> {
+        if let Some(run) = self.engine.store().get_run(run_id)? {
+            self.refuse_routine(&run.automation_id)?;
+        }
         Ok(self.engine.store().get_steps(run_id)?)
     }
 
@@ -604,10 +655,13 @@ impl AutomationService {
         Ok(candidates)
     }
 
+    /// A project's automation; a member's routine is not found, so only
+    /// `super::routines` reads or changes one.
     fn load(&self, id: &AutomationId) -> ServiceResult<Automation> {
         self.engine
             .store()
             .get(id)?
+            .filter(|automation| Scope::member(&automation.project_id).is_none())
             .ok_or_else(|| ServiceError::NotFound(id.to_string()))
     }
 
@@ -683,7 +737,7 @@ impl AutomationService {
         issues
     }
 
-    fn changed(&self, automation: &Automation) {
+    pub(super) fn changed(&self, automation: &Automation) {
         self.engine
             .notify(&automation.project_id, Some(&automation.id));
     }
@@ -743,7 +797,9 @@ fn mcp_issues(
         Lookup::Failed(failure) => {
             let reason = match failure {
                 McpFailure::Unavailable(reason) => reason,
-                McpFailure::AuthRequired | McpFailure::UnknownTool => "no tool list".to_string(),
+                McpFailure::AuthRequired | McpFailure::UnknownTool | McpFailure::NotReadOnly => {
+                    "no tool list".to_string()
+                }
             };
             return vec![issue(
                 IssueCode::McpServerUnavailable,
@@ -771,7 +827,7 @@ fn mcp_issues(
 /// A `required` input property with no argument, an argument the schema
 /// does not declare while it sets `additionalProperties: false`, and a
 /// literal argument that fits none of its property's declared types.
-fn argument_issues(tool: &ToolSchema, arguments: &[NamedTemplate]) -> Vec<String> {
+pub(super) fn argument_issues(tool: &ToolSchema, arguments: &[NamedTemplate]) -> Vec<String> {
     let given = |name: &str| arguments.iter().any(|a| a.name == name);
     let schema = &tool.input_schema;
     let mut problems: Vec<String> = schema["required"]

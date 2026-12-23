@@ -59,7 +59,7 @@ fn the_mode_chip_switches_the_chat_mode_through_the_model() {
     let mut rt = chat_with_options();
     assert!(present(&rt, "composer-chat-chat-1-mode"), "the chat shows its mode chip");
     tap(&mut rt, "composer-chat-chat-1-mode");
-    tap(&mut rt, "composer-chat-chat-1-mode-acceptEdits");
+    tap(&mut rt, "composer-chat-chat-1-mode-item3");
     assert_eq!(
         sent(&rt.state, WsRequestType::SetMode),
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "acceptEdits" })]
@@ -197,8 +197,6 @@ fn the_context_card_shows_the_reported_cost() {
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "Reported cost"));
     assert!(texts.iter().any(|t| t == "$0.4215"), "formatted as Intl en-US with up to 4 digits: {texts:?}");
-    let summary = rt.state.usage_view(&crate::composer::Host::Chat("chat-1".into())).expect("usage").summary();
-    assert_eq!(summary.title(), "Context window: 200K tokens. 130K remaining. Reported cost: $0.4215.");
 }
 
 #[test]
@@ -288,9 +286,8 @@ fn an_older_chats_composer_is_disabled_and_reads_read_only() {
     rt.frame(0.1);
     assert!(!info(&rt).focusable, "an older chat's field is disabled");
     // The placeholder outranks a stopped chat's and the launcher's.
-    use ui::composer::view::Place;
-    for place in [Place::Chat, Place::Phone] {
-        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), place), "This older chat is read-only");
+    for short in [false, true] {
+        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), true, short), "This older chat is read-only");
     }
-    assert_ne!(crate::composer_view::placeholder(false, false, None, Place::Chat), "This older chat is read-only");
+    assert_ne!(crate::composer_view::placeholder(false, false, None, false, false), "This older chat is read-only");
 }

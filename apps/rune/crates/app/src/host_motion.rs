@@ -75,7 +75,8 @@ impl HostMotion {
         self.fold = Some(opening);
     }
 
-    /// The place the plan card was last drawn in: on a phone it starts folded.
+    /// The place the chat was last drawn in: on a phone the plan card starts folded and a
+    /// subagent's detail is a sheet on the back stack.
     pub fn observe_phone(&self, phone: bool) {
         self.phone.set(phone);
     }

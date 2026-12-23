@@ -36,6 +36,9 @@ pub struct ToolSchema {
     pub description: Option<String>,
     pub input_schema: Value,
     pub output_schema: Option<Value>,
+    /// The server says the tool changes nothing. Kept off the wire.
+    #[serde(skip)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +49,9 @@ pub enum McpFailure {
     Unavailable(String),
     /// The live `tools/list` has no tool of that name.
     UnknownTool,
+    /// A read was asked for and the live `tools/list` does not say that the
+    /// tool only reads; it was not called.
+    NotReadOnly,
 }
 
 /// One `tools/call`, with the listing the same connection saw first.
@@ -89,8 +95,20 @@ pub trait McpClient: Send + Sync {
         tool: &'a str,
         arguments: Map<String, Value>,
     ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>>;
+
+    /// [`McpClient::call_tool`], but only when the listing on the same
+    /// connection says that `tool` only reads.
+    fn call_read_tool<'a>(
+        &'a self,
+        server: &'a McpServerConfig,
+        cwd: Option<&'a Path>,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>>;
 }
 
+#[cfg(test)]
+mod alias_props_tests;
 #[cfg(test)]
 mod arguments_tests;
 #[cfg(test)]

@@ -547,3 +547,32 @@ async fn a_host_without_a_policy_service_fails_closed() {
         .unwrap()
         .starts_with("policy_store_unavailable: "));
 }
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_only_makes_the_policy_stricter() {
+    let post = |uri: &'static str, body: Value| async move {
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request.extensions_mut().insert(BearerVerified);
+        request.extensions_mut().insert(crate::web::auth::approving_off::ApprovingOff);
+        let root = tempfile::tempdir().unwrap();
+        let fixture = fixture(root.path(), vec![]);
+        let response = router(Some(fixture.service.clone()), true, LOOPBACK).oneshot(request).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    for (uri, op) in [
+        (APP_ROUTE, json!({ "op": "set_ask_before_opening_sites", "enabled": false })),
+        (PROJECT_ROUTE, json!({ "op": "add_origin", "origin": "https://example.com" })),
+    ] {
+        let reply = post(uri, json!({ "projectId": "p1", "expectedRevision": 0, "op": op })).await;
+        assert_eq!(reply["code"], "APPROVE_NOT_ALLOWED", "{reply}");
+    }
+    let stricter = json!({ "op": "set_ask_before_opening_sites", "enabled": true });
+    let reply = post(APP_ROUTE, json!({ "expectedRevision": 0, "op": stricter })).await;
+    assert_ne!(reply["code"], "APPROVE_NOT_ALLOWED", "{reply}");
+}

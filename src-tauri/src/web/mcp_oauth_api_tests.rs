@@ -318,6 +318,36 @@ async fn complete_route_answers_each_refusal_with_its_code() {
 }
 
 #[tokio::test]
+async fn complete_without_a_project_answers_for_the_flow_not_the_project() {
+    let state = test_state();
+    let flow = pending_flow(Instant::now()).await;
+    state
+        .pending_oauth_flows
+        .write()
+        .insert("s1".to_string(), flow);
+
+    let (status, body) = complete(
+        &state,
+        "",
+        "http://127.0.0.1:8080/oauth/callback?code=c&state=nope",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body.code.as_deref(), Some("OAUTH_UNKNOWN_STATE"));
+
+    let remote = SocketAddr::from(([192, 168, 1, 50], 40000));
+    let (_, body) = complete_from(
+        &state,
+        remote,
+        "",
+        "http://127.0.0.1:8080/oauth/callback?code=c&state=s1",
+    )
+    .await;
+    assert_eq!(body.code.as_deref(), Some("FORBIDDEN"));
+    assert!(state.pending_oauth_flows.read().contains_key("s1"));
+}
+
+#[tokio::test]
 async fn failed_exchange_drops_the_flow_and_reports_it() {
     let state = test_state();
     let flow = pending_flow(Instant::now()).await;
@@ -558,23 +588,33 @@ mod routes {
     }
 
     fn request(route: &str, project_id: &str, server_url: &str) -> Request<Body> {
+        request_from(LOOPBACK, route, project_id, server_url)
+    }
+
+    fn request_from(
+        peer: std::net::SocketAddr,
+        route: &str,
+        project_id: &str,
+        server_url: &str,
+    ) -> Request<Body> {
         Request::builder()
             .method("POST")
             .uri(format!("/mcp-servers/oauth/{route}"))
             .header("content-type", "application/json")
-            .extension(axum::extract::ConnectInfo(LOOPBACK))
+            .extension(axum::extract::ConnectInfo(peer))
             .body(Body::from(
                 json!({ "projectId": project_id, "serverUrl": server_url }).to_string(),
             ))
             .unwrap()
     }
 
-    async fn code_of(app: &axum::Router, request: Request<Body>) -> Value {
+    async fn body_of(app: &axum::Router, request: Request<Body>) -> Value {
         let response = app.clone().oneshot(request).await.unwrap();
-        let body: Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
-                .unwrap();
-        body["code"].clone()
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    async fn code_of(app: &axum::Router, request: Request<Body>) -> Value {
+        body_of(app, request).await["code"].clone()
     }
 
     /// The host list authorizes a URL for every project: one configured
@@ -652,7 +692,7 @@ mod routes {
         );
         let app = app(registry, Some(store));
 
-        for project in ["archived", "nopath", "never-registered", ""] {
+        for project in ["archived", "nopath", "never-registered"] {
             for route in ["start", "status", "disconnect"] {
                 assert_eq!(
                     code_of(&app, request(route, project, "https://mcp.example.com")).await,
@@ -660,6 +700,69 @@ mod routes {
                     "{route} {project}"
                 );
             }
+        }
+    }
+
+    /// An empty project id is the host itself: a host with no project signs in
+    /// to the servers of its list, and to no other address.
+    #[tokio::test]
+    async fn a_host_without_projects_starts_checks_and_disconnects() {
+        let _tokens = crate::acp::mcp_oauth::tests::TokenDirGuard::new("no-project");
+        let dir = tempfile::tempdir().unwrap();
+        let url = "http://127.0.0.1:1/mcp";
+        let store = store_with(
+            dir.path(),
+            json!([{ "id": "h", "type": "http", "name": "H", "url": url }]),
+        );
+        let app = app(ProjectRegistry::with_roots_for_test(&[]), Some(store));
+
+        // Authorized: it fails later, at discovery against a closed port.
+        assert_eq!(
+            code_of(&app, request("start", "", url)).await,
+            "OAUTH_DISCOVERY_FAILED"
+        );
+        assert_eq!(
+            code_of(&app, request("start", "", "http://127.0.0.1:3/other")).await,
+            "UNAUTHORIZED_SERVER_URL"
+        );
+
+        crate::acp::mcp_oauth::store_token(
+            url,
+            &crate::acp::mcp_oauth::StoredToken {
+                access_token: "tok".into(),
+                refresh_token: None,
+                expires_at: None,
+                client_id: "c".into(),
+                issuer: url.into(),
+                server_url: url.into(),
+            },
+        )
+        .unwrap();
+        let status = body_of(&app, request("status", "", url)).await;
+        assert_eq!(status["data"]["hasToken"], true, "{status}");
+        let disconnected = body_of(&app, request("disconnect", "", url)).await;
+        assert_eq!(disconnected["success"], true, "{disconnected}");
+        let status = body_of(&app, request("status", "", url)).await;
+        assert_eq!(status["data"]["hasToken"], false, "{status}");
+    }
+
+    #[tokio::test]
+    async fn a_remote_device_without_write_rights_is_refused_with_no_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "https://mcp.example.com";
+        let store = store_with(
+            dir.path(),
+            json!([{ "id": "h", "type": "http", "name": "H", "url": url }]),
+        );
+        let app = app(ProjectRegistry::with_roots_for_test(&[]), Some(store));
+        let remote = std::net::SocketAddr::from(([192, 168, 1, 50], 40000));
+
+        for route in ["start", "status", "disconnect"] {
+            assert_eq!(
+                code_of(&app, request_from(remote, route, "", url)).await,
+                "FORBIDDEN",
+                "{route}"
+            );
         }
     }
 

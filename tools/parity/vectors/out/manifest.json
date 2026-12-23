@@ -52,7 +52,7 @@
     "shortcuts": {
       "sources": {
         "src/renderer/stores/keyboard-shortcuts-store.ts": "5950ca70d442e27b357a98e274c283b936c51f02",
-        "src/renderer/types/settings.ts": "14f1da6819bae1619f530a723f4ea95704017ede",
+        "src/renderer/types/settings.ts": "be7413ff34fd91dbbcd3033b045f8a99e723fe80",
         "src/renderer/lib/platform.ts": "17a189bf41b26507ad845fa1605e303018dd3d67"
       },
       "vectors": [
@@ -166,7 +166,7 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "e5ecfd03efa89ed4a6ea5208350a15c4413fbdeb",
+        "src/renderer/lib/web-server-api.ts": "eaa25686f9e61cbb312e8794e998fa2433b5fd87",
         "src/renderer/lib/ipc/http.ts": "f5de6c1cdc350ec32785a72c1bf339bd40ada7b1"
       },
       "vectors": [
@@ -176,9 +176,9 @@
     },
     "app-settings": {
       "sources": {
-        "src/renderer/stores/app-settings-store.ts": "b17bda9779bd0c4b63b24d68c48bc20ba3f50eee",
+        "src/renderer/stores/app-settings-store.ts": "740ca5a68af723f184d38a6b5e14c9a776c87455",
         "src/renderer/hooks/use-app-settings.ts": "42465dc2291da4f8b7091973bda63cc46402c7d2",
-        "src/renderer/types/settings.ts": "14f1da6819bae1619f530a723f4ea95704017ede",
+        "src/renderer/types/settings.ts": "be7413ff34fd91dbbcd3033b045f8a99e723fe80",
         "src/renderer/lib/terminal-profiles.ts": "1cec5dfe62d3e4be0c3c7174ff19b98559567799",
         "src/renderer/lib/themes/theme-appearance.ts": "e5cc2d761062a7a057a2e0847aef9797c9ea83cf"
       },
@@ -248,7 +248,7 @@
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-server-draft.ts": "2aa122699a92f39b69b4823481d8972177d7f6ce",
         "src/renderer/components/settings/mcp-server-view.ts": "ec9facf5f655b71f2b8a9e6c2af42d1af7c311d9",
-        "src/renderer/lib/mcp-catalog-copy.ts": "6b08decdad83daa9a080f337ee749dfe44ef8d35",
+        "src/renderer/lib/mcp-catalog-copy.ts": "b3bdaa970f405b2d0087d573b46e6d9bcea3d40d",
         "src/renderer/lib/mcp-json-import.ts": "56003bee079e54465084e2d799cac3df38c6b075",
         "src/renderer/components/settings/McpInstallForm.tsx": "88478a57885ef71bd11f0b7322b86cc70e066c11",
         "src/renderer/hooks/use-mcp-catalog-install.ts": "7eb3c6c4c97999e5d566edd0cfc56d2753b6850d"
@@ -298,7 +298,7 @@
     },
     "setup": {
       "sources": {
-        "src/renderer/components/setup/ServerSetupWizard.tsx": "48ec4662f2eb30f156d5753856390b80cf609609",
+        "src/renderer/components/setup/ServerSetupWizard.tsx": "e76d9c20a65171143f01b6b9bd6cd46f9b34242c",
         "src/renderer/components/setup/RestartingScreen.tsx": "f362a6376b52771b5dcd26f7cdcaee1dd9ebc081",
         "src/renderer/components/onboarding/onboarding-gate.ts": "7440f31af72b763d5e4de10e8cdec6aa4d297ba9",
         "src/renderer/components/onboarding/land-onboarding.ts": "c85cf73b73c42056b73daaaebc30f7bce1fea5b9"

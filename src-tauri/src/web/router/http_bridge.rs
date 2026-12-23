@@ -49,6 +49,8 @@ pub(crate) const UNAVAILABLE_CODE: &str = "HTTP_INVOKE_UNAVAILABLE";
 pub(crate) struct HttpBridgeOrigin {
     pub(crate) principal: Option<DevicePrincipal>,
     pub(crate) proxied: bool,
+    /// Whether the socket's device may not approve.
+    pub(crate) approving_off: bool,
 }
 
 /// Why a bridged request did not reach, or did not come back from, a route.

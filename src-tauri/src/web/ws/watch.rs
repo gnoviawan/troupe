@@ -126,8 +126,18 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                     "Crew is not available on this host",
                 );
             };
-            hub.subscribe(kind, &scope, &env.out_tx, || {
-                if scope == "requests" { crew.requests.view() } else { crate::crew::view_value(&crew.view()) }
+            let routines = if scope == crate::crew::routine_watch::ROUTINES_SCOPE {
+                let Some(service) = crate::automation::service::installed() else {
+                    return super::crew_routines::unavailable(id);
+                };
+                Some(service)
+            } else {
+                None
+            };
+            hub.subscribe(kind, &scope, &env.out_tx, || match &routines {
+                Some(service) => crate::crew::routine_watch::watch_value(service, &crew.state()),
+                None if scope == "requests" => crew.requests.view(),
+                None => crate::crew::view_value(&crew.view()),
             })
         }
         WatchKind::Fs => {

@@ -1,13 +1,12 @@
-import { codeBlockOptions } from '@blocknote/code-block'
 import {
   BlockNoteEditor,
   BlockNoteSchema,
-  createCodeBlockSpec,
   createExtension,
   defaultBlockSpecs,
   defaultInlineContentSpecs
 } from '@blocknote/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { codeBlockSpec } from '@/components/editor/code-block-spec'
 import { createEditorFileUrlResolver } from '@/components/editor/editor-file-url'
 import { createExternalLinkClickExtension } from '@/components/editor/external-link-click-extension'
 import { inlineImageSpec } from '@/components/editor/inline-image-spec'
@@ -18,7 +17,7 @@ import { requestSaveEditorFile } from '@/lib/editor-save'
 export const markdownEditorSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
-    codeBlock: createCodeBlockSpec(codeBlockOptions),
+    codeBlock: codeBlockSpec,
     mermaid: mermaidBlockSpec()
   },
   inlineContentSpecs: {

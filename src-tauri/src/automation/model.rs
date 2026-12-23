@@ -9,6 +9,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::events::{AppItems, EventTrigger, RunEvent};
+use super::scope::{default_chat_timeout_ms, Missed};
+
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
 pub fn wire_name<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
@@ -163,6 +166,9 @@ pub struct Automation {
     /// bumps `revision` nor touches the approval.
     pub layout: Layout,
     pub isolation: Isolation,
+    /// Left out of the wire form while it is the default.
+    #[serde(default, skip_serializing_if = "Missed::is_run_once")]
+    pub missed: Missed,
     pub next_run_at: Option<i64>,
     pub consecutive_errors: u32,
     pub schedule_error_count: u32,
@@ -186,6 +192,7 @@ impl Automation {
             graph: Graph::default(),
             layout: Layout::default(),
             isolation: Isolation::SharedInRoot,
+            missed: Missed::RunOnce,
             next_run_at: None,
             consecutive_errors: 0,
             schedule_error_count: 0,
@@ -203,8 +210,29 @@ impl Automation {
 
     pub fn schedule(&self) -> Option<&Schedule> {
         match &self.trigger {
-            Trigger::Manual => None,
+            Trigger::Manual | Trigger::Event { .. } => None,
             Trigger::Schedule { schedule } => Some(schedule),
+        }
+    }
+
+    pub fn event(&self) -> Option<&AppItems> {
+        match &self.trigger {
+            Trigger::Event {
+                event: EventTrigger::AppItems(source),
+            } => Some(source),
+            Trigger::Manual | Trigger::Schedule { .. } => None,
+        }
+    }
+
+    /// When the host has to look at it: its schedule, or how often its app
+    /// is checked.
+    pub fn cadence(&self) -> Option<Schedule> {
+        match self.event() {
+            Some(source) => Some(Schedule::Every {
+                every_ms: source.every_ms,
+                anchor_ms: self.created_at,
+            }),
+            None => self.schedule().cloned(),
         }
     }
 }
@@ -257,6 +285,8 @@ pub enum Isolation {
 pub enum Trigger {
     Manual,
     Schedule { schedule: Schedule },
+    /// Something new in an app; only in a crew member's routine.
+    Event { event: EventTrigger },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -360,6 +390,14 @@ pub enum NodeSpec {
         #[serde(default = "default_mcp_timeout_ms")]
         timeout_ms: u64,
     },
+    /// Starts a turn of `message` in the crew member's own home chat and
+    /// waits for it to end. Only in a crew member's routine, which Troupe's
+    /// Crew screens make; a project automation cannot have one.
+    Chat {
+        message: Template,
+        #[serde(default = "default_chat_timeout_ms")]
+        timeout_ms: u64,
+    },
 }
 
 /// A class of tool an agent node may use. When the agent asks to use a
@@ -440,6 +478,7 @@ impl NodeSpec {
             NodeSpec::Wait { .. } => NodeKind::Wait,
             NodeSpec::Approval { .. } => NodeKind::Approval,
             NodeSpec::McpTool { .. } => NodeKind::McpTool,
+            NodeSpec::Chat { .. } => NodeKind::Chat,
         }
     }
 
@@ -469,7 +508,9 @@ impl NodeSpec {
                 out.extend(right.iter().map(|r| ("right".to_string(), r)));
                 out
             }
-            NodeSpec::Fail { message } | NodeSpec::Approval { message, .. } => {
+            NodeSpec::Fail { message }
+            | NodeSpec::Approval { message, .. }
+            | NodeSpec::Chat { message, .. } => {
                 vec![("message".to_string(), message)]
             }
             NodeSpec::ForEach { items, .. } => vec![("items".to_string(), items)],
@@ -494,6 +535,7 @@ pub enum NodeKind {
     Wait,
     Approval,
     McpTool,
+    Chat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -611,6 +653,17 @@ pub struct Issue {
     pub message: String,
 }
 
+impl Issue {
+    /// A routine that would be on with no slot ahead.
+    pub(crate) fn schedule_in_past() -> Self {
+        Self {
+            node_id: None,
+            code: IssueCode::ScheduleInPast,
+            message: "the time of this routine has passed; pick a new time".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueCode {
@@ -633,6 +686,8 @@ pub enum IssueCode {
     McpServersWithoutOther,
     MissingConditionOperand,
     InvalidSchedule,
+    /// Added by the service: a routine turned on with no time left to run.
+    ScheduleInPast,
     UntrustedAgentOutboundTool,
     OutboundAgentFileTool,
     ForEachMaxIterationsOutOfRange,
@@ -642,6 +697,15 @@ pub enum IssueCode {
     LoopItemOutsideBody,
     MergeNeedsTwoInputs,
     ApprovalTimeoutOutOfRange,
+    ChatTimeoutOutOfRange,
+    /// A `chat` node in a project's automation.
+    ChatOutsideCrew,
+    NodeNotAllowedInRoutine,
+    WorktreeInRoutine,
+    /// An event trigger in a project's automation.
+    EventOutsideCrew,
+    EventCadenceOutOfRange,
+    InvalidActiveHours,
     /// Added by the service, which owns the agent registry.
     UnknownAgent,
     /// Added by the service: only Claude Agent ACP runs sub-agents the host
@@ -654,6 +718,12 @@ pub enum IssueCode {
     McpToolsPending,
     McpServerUnavailable,
     UnknownMcpTool,
+    /// A routine may only check an app with a tool that says it only reads.
+    McpToolNotReadOnly,
+    /// The last two are added when a person samples a tool: it gave no
+    /// answer that can be read, or its answer has no such items.
+    AppCheckFailed,
+    AppItemsInvalid,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -698,6 +768,8 @@ pub enum RunTrigger {
     Scheduled,
     CatchUp,
     Manual,
+    /// Something new in an app.
+    Event,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -721,6 +793,9 @@ pub struct Run {
     /// parked run's status stays `running`.
     #[serde(default)]
     pub parked: Option<Parked>,
+    /// What started an event run; left out of every other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<RunEvent>,
 }
 
 /// The step a `running` run is parked on and when its park ends (epoch ms).

@@ -2,12 +2,14 @@
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::events::release;
 use super::{from_i64, from_wire, to_i64, AutomationStore, StoreError, StoreResult};
 use crate::automation::model::{
     wire_name, AutomationId, NodeId, NodeKind, Parked, Run, RunId, RunStatus, RunTrigger,
     SettledStatus, Step, StepStatus,
 };
 use crate::automation::schedule::backoff_ms;
+use crate::automation::scope::MEMBER_PREFIX;
 
 pub const STRANDED_REASON: &str = "stranded";
 pub const HOST_STOPPED_REASON: &str = "host_stopped";
@@ -86,30 +88,31 @@ pub enum SettleOutcome {
     AlreadySettled,
 }
 
+/// A run with what its routine is called and whose it is, which outlive the
+/// routine: a deleted routine's runs stay until they are pruned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScopedRun {
+    pub project_id: String,
+    pub name: String,
+    pub run: Run,
+}
+
+/// Which runs to list; `None` leaves that side open.
+#[derive(Debug, Clone, Default)]
+pub struct RunFilter<'a> {
+    /// The full scope key, `crew:<memberId>`.
+    pub project_id: Option<&'a str>,
+    pub automation_id: Option<&'a AutomationId>,
+    /// Only runs that started before this (epoch ms).
+    pub before: Option<i64>,
+    /// With `before`, also the runs that started in that same millisecond
+    /// and come after this one in the list.
+    pub before_run: Option<&'a RunId>,
+}
+
 impl AutomationStore {
     pub fn insert_run(&self, run: &Run) -> StoreResult<()> {
-        self.conn()?.execute(
-            "INSERT INTO automation_run (id, automation_id, revision, graph_json, trigger,
-                scheduled_for, status, started_at, finished_at, stop_reason, summary,
-                conversation_id, worktree_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                run.id.as_str(),
-                run.automation_id.as_str(),
-                to_i64(run.revision),
-                serde_json::to_string(&run.graph)?,
-                wire_name(&run.trigger),
-                run.scheduled_for,
-                wire_name(&run.status),
-                run.started_at,
-                run.finished_at,
-                run.stop_reason,
-                run.summary,
-                run.conversation_id,
-                run.worktree_id,
-            ],
-        )?;
-        Ok(())
+        insert_run_in(&*self.conn()?, run)
     }
 
     /// `parked` is filled from the run's `waiting` step.
@@ -141,6 +144,55 @@ impl AutomationStore {
             read_run,
         )?;
         rows.map(|r| r?).collect()
+    }
+
+    /// Runs of members' routines, newest first.
+    pub fn list_member_runs(
+        &self,
+        filter: &RunFilter<'_>,
+        limit: usize,
+    ) -> StoreResult<Vec<ScopedRun>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
+             FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
+             WHERE substr(a.project_id, 1, ?1) = ?2
+               AND (?3 IS NULL OR a.project_id = ?3)
+               AND (?4 IS NULL OR a.id = ?4)
+               AND (?5 IS NULL OR q.started_at < ?5
+                    OR (q.started_at = ?5 AND q.id < ?6))
+             ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
+        ))?;
+        let rows = stmt.query_map(
+            params![
+                MEMBER_PREFIX.len() as i64,
+                MEMBER_PREFIX,
+                filter.project_id,
+                filter.automation_id.map(AutomationId::as_str),
+                filter.before,
+                filter.before_run.map(RunId::as_str),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ],
+            |row| {
+                let project_id: String = row.get("scope_key")?;
+                let name: String = row.get("automation_name")?;
+                Ok(read_run(row)?.map(|run| ScopedRun {
+                    project_id,
+                    name,
+                    run,
+                }))
+            },
+        )?;
+        rows.map(|r| r?).collect()
+    }
+
+    /// Records the chat a run's turn went to.
+    pub fn set_conversation(&self, run_id: &RunId, chat_id: &str) -> StoreResult<()> {
+        self.conn()?.execute(
+            "UPDATE automation_run SET conversation_id = ?1 WHERE id = ?2",
+            params![chat_id, run_id.as_str()],
+        )?;
+        Ok(())
     }
 
     /// Moves a `running` run to its terminal status and folds the outcome
@@ -361,6 +413,34 @@ impl AutomationStore {
     }
 }
 
+/// Writes a new run row, inside the caller's transaction if it has one.
+pub(super) fn insert_run_in(db: &Connection, run: &Run) -> StoreResult<()> {
+    let event = run.event.as_ref().map(serde_json::to_string).transpose()?;
+    db.execute(
+        "INSERT INTO automation_run (id, automation_id, revision, graph_json, trigger,
+            scheduled_for, status, started_at, finished_at, stop_reason, summary,
+            conversation_id, worktree_id, event_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            run.id.as_str(),
+            run.automation_id.as_str(),
+            to_i64(run.revision),
+            serde_json::to_string(&run.graph)?,
+            wire_name(&run.trigger),
+            run.scheduled_for,
+            wire_name(&run.status),
+            run.started_at,
+            run.finished_at,
+            run.stop_reason,
+            run.summary,
+            run.conversation_id,
+            run.worktree_id,
+            event,
+        ],
+    )?;
+    Ok(())
+}
+
 fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
     db.query_row(
         &format!("{SELECT_RUN} WHERE r.id = ?1"),
@@ -379,7 +459,7 @@ struct Counters {
 
 /// Whether a settle may move `consecutive_errors` and `next_run_at`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Cadence {
+pub(super) enum Cadence {
     /// Scheduled and catch-up runs do; manual runs never do.
     Follow,
     Keep,
@@ -402,7 +482,7 @@ fn settle_locked(
 
 /// The settle itself, inside the caller's transaction. Runs that leave the
 /// cadence alone still show in `last_run` and the failure badge.
-fn settle_in(
+pub(super) fn settle_in(
     tx: &Connection,
     id: &RunId,
     status: SettledStatus,
@@ -429,6 +509,11 @@ fn settle_in(
         };
     }
     let run = get_run(tx, id)?.ok_or_else(|| StoreError::NotFound(id.to_string()))?;
+    let never_started = run.conversation_id.is_none()
+        && matches!(status, SettledStatus::Failed | SettledStatus::Skipped);
+    if run.trigger == RunTrigger::Event && never_started {
+        release(tx, &run)?;
+    }
     if status != SettledStatus::Skipped {
         let mut c = tx.query_row(
             "SELECT consecutive_errors, unseen_failures, next_run_at FROM automation WHERE id = ?1",
@@ -491,6 +576,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<StoreResult<Run>> {
     let summary: Option<String> = row.get("summary")?;
     let conversation_id: Option<String> = row.get("conversation_id")?;
     let worktree_id: Option<String> = row.get("worktree_id")?;
+    let event: Option<String> = row.get("event_json")?;
     let parked_node: Option<String> = row.get("parked_node")?;
     let parked_iteration: Option<i64> = row.get("parked_iteration")?;
     let parked_until: Option<i64> = row.get("parked_until")?;
@@ -519,6 +605,7 @@ fn read_run(row: &Row<'_>) -> rusqlite::Result<StoreResult<Run>> {
             conversation_id,
             worktree_id,
             parked,
+            event: event.as_deref().map(serde_json::from_str).transpose()?,
         })
     })())
 }

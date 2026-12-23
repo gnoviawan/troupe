@@ -112,7 +112,7 @@ fn parse_reference(path: &str) -> Result<Reference, TemplateError> {
     }
 }
 
-fn is_segment(segment: &str) -> bool {
+pub(super) fn is_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment
             .chars()
@@ -242,7 +242,7 @@ fn loop_frame<'a>(ctx: &RenderContext<'a>, node: &NodeId) -> Result<&'a LoopFram
         .ok_or_else(|| RenderError::NotInLoop(node.clone()))
 }
 
-fn field(value: &Value, path: &[String], root: impl Fn() -> String) -> Result<Value, RenderError> {
+pub(super) fn field(value: &Value, path: &[String], root: impl Fn() -> String) -> Result<Value, RenderError> {
     let mut value = value;
     for segment in path {
         let next = match value {

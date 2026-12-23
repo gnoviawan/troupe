@@ -614,4 +614,6 @@ pub fn emit_plan_update(
 }
 
 #[cfg(test)]
+mod browser_input_props_tests;
+#[cfg(test)]
 mod tests;

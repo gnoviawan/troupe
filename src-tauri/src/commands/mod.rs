@@ -100,6 +100,7 @@ pub(crate) mod search_dirs;
 pub(crate) mod search_file_hits;
 pub(crate) mod search_rank;
 pub mod ssh;
+pub mod telemetry;
 pub mod terminal;
 pub mod workspace;
 pub mod worktree;
@@ -126,6 +127,7 @@ pub use project_icon::*;
 pub use remote::*;
 pub use search::*;
 pub use ssh::*;
+pub use telemetry::*;
 pub use terminal::*;
 pub use workspace::*;
 pub use worktree::*;
@@ -145,6 +147,9 @@ mod tests;
 
 #[cfg(test)]
 mod search_dirs_tests;
+
+#[cfg(test)]
+mod search_rg_line_props_tests;
 
 #[cfg(test)]
 mod search_file_hits_tests;

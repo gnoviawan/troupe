@@ -413,6 +413,13 @@ export type DevicePublic = {
   access: DeviceAccess
   approval: DeviceApproval
   /**
+   * Whether the device may answer permission requests now. The projection
+   * is the effective capability: owner-enabled, approved, non-revoked and
+   * full-control. A view-only device is always false here even when its
+   * stored owner preference is on for a later upgrade.
+   */
+  canApprove?: boolean
+  /**
    * An approved view-only device that signed in through Troupe Connect and
    * asks to make changes. The owner approves it with `devices.approve` and
    * the six-digit code shown on the device, or declines it with
@@ -432,6 +439,17 @@ export type DevicePublic = {
 
 /** `device.revoked` event payload. */
 export type DeviceRevokedEvent = {
+  deviceId: string
+}
+
+/**
+ * `device_set_can_approve` request payload: change whether an approved
+ * device may answer permission requests. The reply is the updated
+ * [`DevicePublic`]. The request is ledgered and therefore needs a
+ * `command_id` on the outer frame.
+ */
+export type DeviceSetCanApprovePayload = {
+  canApprove: boolean
   deviceId: string
 }
 
@@ -1735,6 +1753,7 @@ export type WsRequestType =
   | 'devices.approve'
   | 'devices.reject'
   | 'devices.set_access'
+  | 'device_set_can_approve'
   | 'devices.request_changes'
   | 'devices.restore'
   | 'devices.forget'
@@ -1791,6 +1810,18 @@ export type WsRequestType =
   | 'crew_rule_delete'
   | 'crew_rule_from_request'
   | 'crew_always_asks'
+  | 'crew_routines'
+  | 'crew_routine_runs'
+  | 'crew_routine_save'
+  | 'crew_routine_approve'
+  | 'crew_routine_set_enabled'
+  | 'crew_routine_seen'
+  | 'crew_routine_run_now'
+  | 'crew_routine_cancel_run'
+  | 'crew_routine_delete'
+  | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -1909,6 +1940,7 @@ export const WsRequestTypeValues = [
   'devices.approve',
   'devices.reject',
   'devices.set_access',
+  'device_set_can_approve',
   'devices.request_changes',
   'devices.restore',
   'devices.forget',
@@ -1965,6 +1997,18 @@ export const WsRequestTypeValues = [
   'crew_rule_delete',
   'crew_rule_from_request',
   'crew_always_asks',
+  'crew_routines',
+  'crew_routine_runs',
+  'crew_routine_save',
+  'crew_routine_approve',
+  'crew_routine_set_enabled',
+  'crew_routine_seen',
+  'crew_routine_run_now',
+  'crew_routine_cancel_run',
+  'crew_routine_delete',
+  'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',

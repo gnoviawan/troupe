@@ -59,7 +59,8 @@ fn at_the_limit_the_chat_switches_and_continues_with_the_switch_notice() {
     let mut rt = claude_chat();
     set_limit(&mut rt, json!({ "status": "rejected", "kind": "five_hour", "resetsAt": null }));
     assert!(present(&rt, DOCK));
-    assert!(shows(&rt, "Personal reached its 5-hour limit. It resets soon. Your draft is kept."));
+    assert!(shows(&rt, "Personal reached its 5-hour limit."));
+    assert!(shows(&rt, "It resets soon. Your draft is kept."));
     assert!(shows(&rt, "Go on with"));
     tap(&mut rt, &format!("{DOCK}-switch"));
     let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the switch goes to the host");

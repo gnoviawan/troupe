@@ -1,10 +1,9 @@
-//! A run's working directory: the project root, or a throwaway git worktree
+//! A run's working directory: the project root (a routine's member home), or a throwaway git worktree
 //! per run that is removed with its branch when the run ends. A parked run
 //! keeps its worktree, and the resume finds it again.
 
 use std::path::{Path, PathBuf};
 
-use super::ProjectRoots;
 use crate::automation::model::{Isolation, RunId};
 use crate::worktree::WorktreeManager;
 
@@ -35,11 +34,9 @@ pub(super) enum Workdir {
 impl Workdir {
     /// `worktree` is the run's [`worktree_name`]: `None` runs in the root.
     pub(super) async fn prepare(
-        roots: &ProjectRoots,
-        project_id: &str,
+        root: PathBuf,
         worktree: Option<&str>,
     ) -> Result<Self, String> {
-        let root = roots(project_id).ok_or_else(|| "project_unavailable".to_string())?;
         let Some(name) = worktree.map(str::to_string) else {
             return Ok(Self::Shared(root));
         };

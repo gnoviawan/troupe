@@ -111,6 +111,7 @@ fn connect_grant_enrolls_device_honors_require_approval_and_blocks_revoked_keys(
     // The device proved the linked owner's account: full control at once,
     // with no code to compare and nothing to ask for.
     assert_eq!(reply.device.access, troupe_protocol::ws::DeviceAccess::FullControl);
+    assert!(device.may_approve(), "a full-control Connect enrollment starts with approval answers on");
     assert!(!reply.changes_requested);
     assert!(!reply.can_request_changes);
     assert_eq!(reply.approval_code, None);
@@ -598,6 +599,7 @@ fn enroll_connect_device_enforces_the_shared_pending_limit_for_new_rows_only() {
             public_spki: if i == 0 { existing_spki.clone() } else { format!("spki-{i}") },
             credential_hash: String::new(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: None,
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,
@@ -756,6 +758,7 @@ fn owner_device_gets_full_access_even_when_every_approval_slot_is_taken() {
             public_spki: format!("spki-{i}"),
             credential_hash: String::new(),
             revoked: false,
+            can_approve: None,
             approval_code_hash: Some("hash".into()),
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,
@@ -862,6 +865,7 @@ impl LinkedHost {
             public_spki: spki.into(),
             credential_hash: B64.encode(<sha2::Sha256 as sha2::Digest>::digest(credential.as_bytes())),
             revoked: false,
+            can_approve: None,
             approval_code_hash: request_code.map(approval_code_hash),
             origin: DeviceOrigin::Connect,
             legacy_device_id: None,
@@ -1055,4 +1059,43 @@ fn owner_set_view_only_device_is_never_upgraded() {
     assert_eq!(device.access, Access::ViewOnly);
     assert_eq!(reply.approval_code, None);
     assert_eq!(host.stored_access("owner-set"), Access::ViewOnly);
+}
+
+#[test]
+fn a_new_connect_device_gets_approving_off_while_another_one_is_turned_off() {
+    use crate::web::auth::devices::set_device_can_approve;
+    use crate::web::host_policy::RemotePolicy;
+    let dir = tempfile::tempdir().unwrap();
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    let sign_in = |spki: &str| {
+        auth.enroll_connect_device(spki, None, None, Access::FullControl, 1_700_000_000_000, RemotePolicy::Unrestricted)
+            .unwrap()
+            .device
+    };
+    let new_key = || generate_test_p256().1;
+
+    let first_key = new_key();
+    let first = sign_in(&first_key);
+    assert!(first.may_approve() && first.can_approve.is_none(), "no device is off yet");
+    set_device_can_approve(&auth, &first.id, false).unwrap();
+
+    let second = sign_in(&new_key());
+    assert_eq!(second.access, Access::FullControl);
+    assert_eq!(second.can_approve, Some(false), "a new browser profile does not get approving back");
+    assert_eq!(sign_in(&first_key).can_approve, Some(false), "the same key keeps its setting");
+
+    // The owner's way back: the host turns each device on again.
+    assert!(set_device_can_approve(&auth, &second.id, true).unwrap().can_approve);
+    assert_eq!(sign_in(&new_key()).can_approve, Some(false), "the first device is still off");
+    // Bound first, so the read lock is gone before the writes below.
+    let devices = auth.registry.read().devices.clone();
+    for device in devices {
+        set_device_can_approve(&auth, &device.id, true).unwrap();
+    }
+    assert!(sign_in(&new_key()).may_approve(), "no Connect device is off any more");
+
+    // Removing the device that is off does not lift it.
+    set_device_can_approve(&auth, &first.id, false).unwrap();
+    auth.registry.write().revoke(auth.dir(), &first.id).unwrap();
+    assert_eq!(sign_in(&new_key()).can_approve, Some(false));
 }

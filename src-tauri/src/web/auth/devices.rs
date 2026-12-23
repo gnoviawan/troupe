@@ -6,7 +6,7 @@ use subtle::ConstantTimeEq;
 use troupe_protocol::ws::{DeviceAccess, DeviceApproval, DeviceOrigin as WireDeviceOrigin, DevicePublic};
 
 use super::principal::{state_refusal, DevicePrincipal, LiveDeviceState, RemoteAuth};
-use super::registry::{Access, Approval, Device, DeviceOrigin};
+use super::registry::{Access, Approval, Device, DeviceOrigin, DeviceRegistry};
 
 pub const DEVICE_MANAGEMENT_FORBIDDEN_CODE: &str = "DEVICE_MANAGEMENT_FORBIDDEN";
 pub const DEVICE_MANAGEMENT_FORBIDDEN_MESSAGE: &str =
@@ -38,6 +38,21 @@ pub const DEVICE_PENDING_LIMIT_CODE: &str = "PAIRING_PENDING_LIMIT";
 pub const DEVICE_PENDING_LIMIT_MESSAGE: &str = "too many devices are waiting for approval";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_CODE: &str = "AUTH_UNAVAILABLE";
 pub const DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE: &str = "device registry unavailable";
+/// Refusal when a signed device may write but its owner turned off approving
+/// for it (or it is not an approved full-control device). It covers answering
+/// a request and changing a setting so that agents ask less.
+pub const APPROVE_NOT_ALLOWED_CODE: &str = "APPROVE_NOT_ALLOWED";
+pub const APPROVE_NOT_ALLOWED_MESSAGE: &str =
+    "this device is not allowed to approve, or to let agents ask less";
+/// The host-local principal always may approve; it has no registry row whose
+/// capability can be edited through device management.
+pub const DEVICE_HOST_LOCAL_IMMUTABLE_CODE: &str = "DEVICE_HOST_LOCAL_IMMUTABLE";
+pub const DEVICE_HOST_LOCAL_IMMUTABLE_MESSAGE: &str =
+    "the host-local entry always can approve and cannot be changed";
+/// A signed device may not turn approving on for itself.
+pub const APPROVE_SELF_GRANT_CODE: &str = "APPROVE_SELF_GRANT";
+pub const APPROVE_SELF_GRANT_MESSAGE: &str =
+    "a device cannot grant itself permission to approve";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagementError {
@@ -75,6 +90,7 @@ pub(crate) fn public_device(device: &Device) -> DevicePublic {
         },
         compat: matches!(device.origin, DeviceOrigin::Compat),
         requires_token_rotation: matches!(device.origin, DeviceOrigin::Compat),
+        can_approve: device.may_approve(),
         changes_requested: device.changes_requested(),
     }
 }
@@ -136,12 +152,80 @@ pub(crate) fn ensure_manager(
     }
 }
 
+/// Whether this principal may answer a permission request. This is the one
+/// capability check shared by `respond_permission` and the durable approval
+/// commands: host-local always may, legacy principals keep their previous
+/// write-only behavior, and a signed device must currently be an approved,
+/// non-revoked full-control device whose `can_approve` owner preference is on.
+pub(crate) fn ensure_can_approve(
+    principal: &DevicePrincipal,
+    auth: &RemoteAuth,
+) -> Result<(), ManagementError> {
+    let DevicePrincipal::Device { device_id, .. } = principal else {
+        return Ok(());
+    };
+    let state = auth.live_state(device_id);
+    if let Some((code, message)) = state_refusal(state) {
+        return Err(error(code, message));
+    }
+    let device = auth.device(device_id).ok_or(error(
+        DEVICE_NOT_FOUND_CODE,
+        DEVICE_NOT_FOUND_MESSAGE,
+    ))?;
+    if device.may_approve() {
+        Ok(())
+    } else {
+        Err(error(APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE))
+    }
+}
+
 pub(crate) fn list_devices(auth: &RemoteAuth) -> Vec<DevicePublic> {
     auth.with_registry(|registry| registry.devices.iter().map(public_device).collect())
 }
 
+/// Whether a device added or promoted by `signed` starts with approving off:
+/// a signed device that may not approve now, or is gone, cannot hand
+/// approving to another one. `None` is the host, which always may.
+pub(super) fn withholds_approving(signed: Option<&str>, registry: &DeviceRegistry) -> bool {
+    signed.is_some_and(|id| {
+        !registry.devices.iter().any(|device| device.id == id && device.may_approve())
+    })
+}
+
+/// Whether giving `target` this access also stores approving explicitly off:
+/// `by` may not approve, and the change would make `target` approve.
+fn withhold_on_change(
+    registry: &DeviceRegistry,
+    by: Option<&DevicePrincipal>,
+    target: &Device,
+    access: &Access,
+) -> bool {
+    let by = by.and_then(DevicePrincipal::signed_device).map(|(id, _, _)| id);
+    let withhold = matches!(access, Access::FullControl)
+        && !target.may_approve()
+        && withholds_approving(by, registry);
+    if withhold {
+        log::info!("Remote device {} gets approving off: the device raising it may not approve", target.id);
+    }
+    withhold
+}
+
+/// [`approve_device_by`] the host.
 pub(crate) fn approve_device(
     auth: &RemoteAuth,
+    device_id: &str,
+    approval_code: &str,
+    access: Access,
+) -> Result<DevicePublic, ManagementError> {
+    approve_device_by(auth, None, device_id, approval_code, access)
+}
+
+/// Approve a pending device, or a view-only device's request to make
+/// changes, with its code. `by` is the device approving it, `None` the host;
+/// see [`withholds_approving`].
+pub(crate) fn approve_device_by(
+    auth: &RemoteAuth,
+    by: Option<&DevicePrincipal>,
     device_id: &str,
     approval_code: &str,
     access: Access,
@@ -180,7 +264,8 @@ pub(crate) fn approve_device(
             DEVICE_APPROVAL_CODE_INVALID_MESSAGE,
         ));
     }
-    registry.approve(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+    let withhold = withhold_on_change(&registry, by, &current, &access);
+    registry.approve_with(auth.dir(), device_id, access, withhold).map_err(|_| unavailable)?;
     let public = registry
         .devices
         .iter()
@@ -258,9 +343,8 @@ pub(crate) fn approve_device_as_operator(
     Ok(public)
 }
 
-/// Change the access of an approved, non-revoked device. Callers authorize
-/// with [`ensure_manager`] (or the host-local control proof) first. Full
-/// control is refused while administrator policy forces view-only.
+/// [`set_device_access_by`] the host under the current policy.
+#[cfg(test)]
 pub(crate) fn set_device_access(
     auth: &RemoteAuth,
     device_id: &str,
@@ -269,7 +353,7 @@ pub(crate) fn set_device_access(
     set_device_access_with_policy(auth, device_id, access, crate::web::host_policy::current())
 }
 
-/// [`set_device_access`], then wake the device's live signed sockets (all but
+/// [`set_device_access_by`], then wake the device's live signed sockets (all but
 /// `except`, the requesting connection on a self-change) through the same
 /// cancellation tokens revocation uses, so they close with 1012
 /// `DEVICE_ACCESS_CHANGED` at once instead of on the next watchdog tick. The
@@ -277,21 +361,39 @@ pub(crate) fn set_device_access(
 /// one-second live-state watchdog. An unchanged access wakes nothing.
 pub(crate) fn set_device_access_and_wake(
     auth: &RemoteAuth,
+    by: Option<&DevicePrincipal>,
     device_id: &str,
     access: Access,
     except: Option<&str>,
 ) -> Result<DevicePublic, ManagementError> {
     let before = auth.device(device_id).map(|device| device.access);
     let changed = before.as_ref() != Some(&access);
-    let device = set_device_access(auth, device_id, access)?;
+    let device = set_device_access_by(auth, by, device_id, access, crate::web::host_policy::current())?;
     if changed {
         auth.cancel_device_sockets_except(device_id, except);
     }
     Ok(device)
 }
 
+/// [`set_device_access_by`] the host.
+#[cfg(test)]
 pub(crate) fn set_device_access_with_policy(
     auth: &RemoteAuth,
+    device_id: &str,
+    access: Access,
+    policy: crate::web::host_policy::RemotePolicy,
+) -> Result<DevicePublic, ManagementError> {
+    set_device_access_by(auth, None, device_id, access, policy)
+}
+
+/// Change the access of an approved, non-revoked device. Callers authorize
+/// with [`ensure_manager`] (or the host-local control proof) first. Full
+/// control is refused while administrator policy forces view-only. `by` is
+/// the device making the change, `None` the host; see
+/// [`withholds_approving`].
+pub(crate) fn set_device_access_by(
+    auth: &RemoteAuth,
+    by: Option<&DevicePrincipal>,
     device_id: &str,
     access: Access,
     policy: crate::web::host_policy::RemotePolicy,
@@ -331,7 +433,8 @@ pub(crate) fn set_device_access_with_policy(
         ));
     }
     if current.access != access {
-        registry.set_access(auth.dir(), device_id, access).map_err(|_| unavailable)?;
+        let withhold = withhold_on_change(&registry, by, &current, &access);
+        registry.set_access_with(auth.dir(), device_id, access, withhold).map_err(|_| unavailable)?;
     }
     let public = registry
         .devices
@@ -341,6 +444,75 @@ pub(crate) fn set_device_access_with_policy(
         .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
     drop(registry);
     log::info!("Remote device access changed to {:?}", public.access);
+    Ok(public)
+}
+
+/// Whether the owner's approving setting may change on this device: it must be
+/// approved, not revoked, and not a compatibility record.
+pub(crate) fn ensure_can_approve_editable(current: &Device) -> Result<(), ManagementError> {
+    if current.revoked {
+        return Err(error(
+            super::principal::DEVICE_REVOKED_CODE,
+            super::principal::DEVICE_REVOKED_MESSAGE,
+        ));
+    }
+    if !matches!(current.approval, Approval::Approved) {
+        return Err(error(DEVICE_NOT_APPROVED_CODE, DEVICE_NOT_APPROVED_MESSAGE));
+    }
+    // Its socket keeps the legacy write-only behavior, so the setting would
+    // report a restriction that is not enforced.
+    if matches!(current.origin, DeviceOrigin::Compat) {
+        return Err(error(
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_CODE,
+            DEVICE_ACCESS_COMPAT_UNSUPPORTED_MESSAGE,
+        ));
+    }
+    Ok(())
+}
+
+/// Change whether an approved, non-revoked device may answer permission
+/// requests. Callers authorize with [`ensure_manager`] first. The preference
+/// may be edited while the device is view-only, but it takes effect only with
+/// full control. The host-local entry is not a registry row and is immutable.
+pub(crate) fn set_device_can_approve(
+    auth: &RemoteAuth,
+    device_id: &str,
+    can_approve: bool,
+) -> Result<DevicePublic, ManagementError> {
+    if device_id == auth.host().id || device_id == "host-local" {
+        return Err(error(
+            DEVICE_HOST_LOCAL_IMMUTABLE_CODE,
+            DEVICE_HOST_LOCAL_IMMUTABLE_MESSAGE,
+        ));
+    }
+    let unavailable = error(
+        DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
+        DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE,
+    );
+    let mut registry = auth.registry.write();
+    let current = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .cloned()
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    ensure_can_approve_editable(&current)?;
+    let changed = current.can_approve != Some(can_approve);
+    if changed {
+        registry
+            .set_can_approve(auth.dir(), device_id, can_approve)
+            .map_err(|_| unavailable)?;
+    }
+    let public = registry
+        .devices
+        .iter()
+        .find(|device| device.id == device_id)
+        .map(public_device)
+        .ok_or(error(DEVICE_NOT_FOUND_CODE, DEVICE_NOT_FOUND_MESSAGE))?;
+    drop(registry);
+    if changed {
+        log::info!("Remote device {device_id} approve capability changed to {can_approve}");
+    }
     Ok(public)
 }
 
@@ -606,7 +778,15 @@ pub(crate) fn restore_device(auth: &RemoteAuth, device_id: &str) -> Result<Devic
 /// is removed first, so its sockets and sessions are torn down by revocation.
 /// The registry keeps a tombstone of the key (or compat id), so the device
 /// stays refused; only a new pairing code from the owner admits it again.
-pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
+///
+/// `by` is who asks; `None` is the host. A signed device that may not approve
+/// cannot delete a record whose approving is off: that record is what keeps a
+/// new Troupe Connect sign-in from approving.
+pub(crate) fn forget_device_by(
+    auth: &RemoteAuth,
+    by: Option<&DevicePrincipal>,
+    device_id: &str,
+) -> Result<(), ManagementError> {
     let mut registry = auth.registry.write();
     let current = registry
         .devices
@@ -617,12 +797,22 @@ pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), Ma
     if !current.revoked && !matches!(current.approval, Approval::Rejected) {
         return Err(error(DEVICE_NOT_REMOVED_CODE, DEVICE_NOT_REMOVED_MESSAGE));
     }
+    let by = by.and_then(DevicePrincipal::signed_device).map(|(id, _, _)| id);
+    if current.can_approve == Some(false) && withholds_approving(by, &registry) {
+        return Err(error(APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE));
+    }
     registry.forget(auth.dir(), device_id).map_err(|_| {
         error(DEVICE_MANAGEMENT_UNAVAILABLE_CODE, DEVICE_MANAGEMENT_UNAVAILABLE_MESSAGE)
     })?;
     drop(registry);
     log::info!("Remote device deleted (device_id={device_id})");
     Ok(())
+}
+
+/// [`forget_device_by`] the host.
+#[cfg(test)]
+pub(crate) fn forget_device(auth: &RemoteAuth, device_id: &str) -> Result<(), ManagementError> {
+    forget_device_by(auth, None, device_id)
 }
 
 /// The revocation log line names the device, so a burst of revocations reads as distinct

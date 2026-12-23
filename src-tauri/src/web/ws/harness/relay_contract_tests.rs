@@ -1398,10 +1398,15 @@ async fn assert_management_requests_refused<W: Wire>(wire: &mut W, prefix: &str,
         ("approve", "devices.approve", json!({"deviceId":"missing-device","approvalCode":"123456","access":"full-control"})),
         ("reject", "devices.reject", json!({"deviceId":"missing-device"})),
         ("set-access", "devices.set_access", json!({"deviceId":"missing-device","access":"full-control"})),
+        ("set-can-approve", "device_set_can_approve", json!({"deviceId":"missing-device","canApprove":false})),
     ];
     for (case, kind, payload) in cases {
         let id = format!("{prefix}-{case}");
-        let reply = request(wire, &id, kind, payload).await;
+        let reply = if kind == "device_set_can_approve" {
+            command_request(wire, &id, kind, payload, &format!("cmd-{id}")).await
+        } else {
+            request(wire, &id, kind, payload).await
+        };
         assert_eq!(reply["err"]["code"], code, "{kind} was not refused for {prefix}: {reply}");
     }
 }
@@ -1439,6 +1444,9 @@ async fn devices_list_permission_matrix_and_public_projection_are_literal() {
     assert_eq!(admin_row["access"], "full-control");
     assert_eq!(admin_row["approval"], "approved");
     assert_eq!(admin_row["revoked"], false);
+    assert_eq!(admin_row["canApprove"], true);
+    let view_row = rows.iter().find(|row| row["id"] == "view-device").unwrap();
+    assert!(view_row.get("canApprove").is_none(), "false stays omitted: {view_row}");
     let serialized = serde_json::to_string(&list["payload"]).unwrap();
     for forbidden in ["publicSpki", "credentialHash", "approvalCodeHash", "device-public-key"] {
         assert!(!serialized.contains(forbidden), "{serialized}");
@@ -1662,6 +1670,50 @@ async fn devices_set_access_upgrades_a_view_only_device_and_reconnects_its_socke
     let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
     assert_eq!(auth.device("access-viewer").unwrap().access, crate::web::auth::registry::Access::FullControl);
     assert_eq!(auth.live_state("access-viewer"), crate::web::auth::principal::LiveDeviceState::Approved);
+}
+
+#[tokio::test(start_paused = true)]
+async fn device_set_can_approve_requires_a_command_id_and_replays_the_first_outcome() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = pairing_host(dir.path());
+    let mut admin = Peer::open(&host);
+    authenticate_signed(&mut admin, dir.path(), "approve-admin", "admin-credential", crate::web::auth::registry::Access::FullControl).await;
+    let mut target = Peer::open(&host);
+    authenticate_signed(&mut target, dir.path(), "approve-target", "target-credential", crate::web::auth::registry::Access::FullControl).await;
+
+    let bare = request(&mut admin, "bare", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":false})).await;
+    assert_eq!(bare["err"]["code"], "invalid_command_id", "{bare}");
+
+    let payload = json!({"deviceId":"approve-target","canApprove":false});
+    let changed = command_request(&mut admin, "set-off", "device_set_can_approve", payload.clone(), "cmd-approve-off").await;
+    assert_eq!(changed["ok"], true, "{changed}");
+    assert_eq!(changed["payload"]["id"], "approve-target");
+    assert!(changed["payload"].get("canApprove").is_none(), "false stays omitted by the additive projection: {changed}");
+    let event = admin.wait_event("device.approved").await;
+    assert_eq!(event["payload"], json!({"deviceId":"approve-target","access":"full-control"}));
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    assert_eq!(auth.device("approve-target").unwrap().can_approve, Some(false));
+    assert!(!auth.device("approve-target").unwrap().may_approve());
+    let self_grant = command_request(&mut target, "self-on", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":true}), "cmd-self-on").await;
+    assert_eq!(self_grant["err"]["code"], "APPROVE_SELF_GRANT", "{self_grant}");
+    let proxy_grant = command_request(&mut target, "proxy-on", "device_set_can_approve", json!({"deviceId":"approve-admin","canApprove":true}), "cmd-proxy-on").await;
+    assert_eq!(proxy_grant["err"]["code"], "APPROVE_NOT_ALLOWED", "{proxy_grant}");
+
+    // A same-fingerprint resend replays the stored first outcome instead of
+    // running the mutation a second time.
+    let replay = command_request(&mut admin, "set-off-retry", "device_set_can_approve", payload, "cmd-approve-off").await;
+    assert_eq!(replay["ok"], true, "{replay}");
+    assert_eq!(replay["payload"]["id"], "approve-target");
+    let conflict = command_request(&mut admin, "set-off-conflict", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":true}), "cmd-approve-off").await;
+    assert_eq!(conflict["err"]["code"], "command_conflict", "{conflict}");
+
+    let host_local = command_request(&mut admin, "set-host", "device_set_can_approve", json!({"deviceId":"host-local","canApprove":false}), "cmd-approve-host").await;
+    assert_eq!(host_local["err"]["code"], "DEVICE_HOST_LOCAL_IMMUTABLE", "{host_local}");
+
+    let on = command_request(&mut admin, "set-on", "device_set_can_approve", json!({"deviceId":"approve-target","canApprove":true}), "cmd-approve-on").await;
+    assert_eq!(on["ok"], true, "{on}");
+    assert_eq!(on["payload"]["canApprove"], true, "{on}");
+    assert!(auth.device("approve-target").unwrap().may_approve());
 }
 
 #[tokio::test(start_paused = true)]

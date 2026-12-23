@@ -1,0 +1,819 @@
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value};
+
+pub use super::exception::ExceptionReport;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    Anonymous,
+    Usage,
+    Errors,
+}
+
+impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Anonymous => "Anonymous ping",
+            Self::Usage => "Usage stats",
+            Self::Errors => "Error reports",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropType {
+    Semver,
+    Integer,
+    Hex64,
+    OneOf(&'static [&'static str]),
+    /// `agent:class:stage` of an [`AgentFailure`].
+    Fingerprint,
+    ExceptionList,
+    /// Joined with commas, each item one of these.
+    ListOf(&'static [&'static str]),
+}
+
+impl PropType {
+    fn to_catalog(self) -> Value {
+        match self {
+            Self::Semver => "semver".into(),
+            Self::Integer => "integer".into(),
+            Self::Hex64 => "hex64".into(),
+            Self::OneOf(values) => values.iter().copied().collect(),
+            Self::Fingerprint => "string".into(),
+            Self::ExceptionList => "exception_list".into(),
+            Self::ListOf(values) => serde_json::json!({ "list": values }),
+        }
+    }
+}
+
+macro_rules! wire_enum {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        $(#[$meta])*
+        pub enum $name {
+            $($variant),+
+        }
+
+        impl $name {
+            pub const VALUES: &'static [&'static str] = &[$($wire),+];
+
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $wire),+
+                }
+            }
+
+            pub fn from_wire(wire: &str) -> Option<Self> {
+                match wire {
+                    $($wire => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EventSpec {
+    pub name: &'static str,
+    pub tier: Tier,
+    pub sent_when: &'static str,
+    pub sample_rate: f64,
+    pub milestone: bool,
+    pub properties: &'static [(&'static str, PropType)],
+}
+
+const DAILY_PING: EventSpec = EventSpec {
+    name: "daily_ping",
+    tier: Tier::Anonymous,
+    sent_when: "Once per day (UTC)",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[
+        ("version", PropType::Semver),
+        ("os", PropType::OneOf(Os::VALUES)),
+        ("arch", PropType::OneOf(Arch::VALUES)),
+        ("channel", PropType::OneOf(Channel::VALUES)),
+        ("surface", PropType::OneOf(Surface::VALUES)),
+    ],
+};
+
+const TELEMETRY_OPTED_OUT: EventSpec = EventSpec {
+    name: "telemetry_opted_out",
+    tier: Tier::Usage,
+    sent_when: "Each time you turn usage stats off after the notice",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[],
+};
+
+const EXCEPTION: EventSpec = EventSpec {
+    name: "$exception",
+    tier: Tier::Errors,
+    sent_when: "When Troupe crashes or hits an error, including in the app window",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[("$exception_list", PropType::ExceptionList)],
+};
+
+const AGENT_FAILED: EventSpec = EventSpec {
+    name: "agent_failed",
+    tier: Tier::Errors,
+    sent_when: "When an agent fails to start or stops unexpectedly",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("agent", PropType::OneOf(AgentKind::VALUES)),
+        ("class", PropType::OneOf(AgentFailureClass::VALUES)),
+        ("stage", PropType::OneOf(AgentStage::VALUES)),
+        ("fingerprint", PropType::Fingerprint),
+    ],
+};
+
+const WRITER_UNHEALTHY: EventSpec = EventSpec {
+    name: "writer_unhealthy",
+    tier: Tier::Errors,
+    sent_when: "When Troupe can no longer save a chat to disk",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[("reason", PropType::OneOf(WriterFailure::VALUES))],
+};
+
+const UPDATE_FAILED: EventSpec = EventSpec {
+    name: "update_failed",
+    tier: Tier::Errors,
+    sent_when: "When troupe-server fails to check for, download or install an update",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("stage", PropType::OneOf(UpdateStage::VALUES)),
+        ("surface", PropType::OneOf(Surface::VALUES)),
+    ],
+};
+
+const fn usage(
+    name: &'static str,
+    sent_when: &'static str,
+    milestone: bool,
+    properties: &'static [(&'static str, PropType)],
+) -> EventSpec {
+    EventSpec {
+        name,
+        tier: Tier::Usage,
+        sent_when,
+        sample_rate: 1.0,
+        milestone,
+        properties,
+    }
+}
+
+const APP_STARTED: EventSpec = usage(
+    "app_started",
+    "Each time Troupe starts",
+    false,
+    &[("startup_ms", PropType::Integer)],
+);
+const INSTALL_FIRST_SEEN: EventSpec = usage(
+    "install_first_seen",
+    "Once, the first time usage stats are on",
+    true,
+    &[("first_version", PropType::Semver)],
+);
+const FIRST_CHAT: EventSpec = usage(
+    "first_chat",
+    "Once, when you start your first chat",
+    true,
+    &[],
+);
+const FIRST_TURN: EventSpec = usage(
+    "first_turn",
+    "Once, when you send your first prompt",
+    true,
+    &[],
+);
+const ACTIVE_DAY: EventSpec = usage(
+    "active_day",
+    "Once per day (UTC), when you send your first prompt that day",
+    true,
+    &[],
+);
+const CHAT_STARTED: EventSpec = usage(
+    "chat_started",
+    "Each time you start a chat",
+    false,
+    &[("agent", PropType::OneOf(AgentKind::VALUES))],
+);
+const MCP_INSTALLED: EventSpec = usage(
+    "mcp_installed",
+    "Each time you install an MCP server from the catalog or from a chat",
+    false,
+    &[("source", PropType::OneOf(McpSource::VALUES))],
+);
+const AUTOMATION_RUN: EventSpec =
+    usage("automation_run", "Each time an automation runs", false, &[]);
+const DEVICE_PAIRED: EventSpec = usage("device_paired", "Each time you pair a device", false, &[]);
+const CONNECT_LINKED: EventSpec = usage(
+    "connect_linked",
+    "Each time you link this computer to Troupe Connect",
+    false,
+    &[],
+);
+const CREW_MEMBER_HIRED: EventSpec = usage(
+    "crew_member_hired",
+    "Each time you hire a Crew member",
+    false,
+    &[],
+);
+const HEARTBEAT: EventSpec = usage(
+    "heartbeat",
+    "Once a week",
+    true,
+    &[
+        ("terminals_7d", PropType::Integer),
+        ("subagents_7d", PropType::Integer),
+        ("chats_7d", PropType::Integer),
+        ("agents_used", PropType::ListOf(AgentKind::VALUES)),
+        ("idle_rss_mb", PropType::Integer),
+    ],
+);
+
+const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
+    name: "install_owner_observed",
+    tier: Tier::Usage,
+    sent_when: "Once for each link of this computer to Troupe Connect",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[("owner_hash", PropType::Hex64)],
+};
+
+const ONBOARDING_STEP: EventSpec = EventSpec {
+    name: "onboarding_step",
+    tier: Tier::Usage,
+    sent_when: "Each time you leave an onboarding step forward",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[
+        ("step", PropType::OneOf(OnboardingStep::VALUES)),
+        ("outcome", PropType::OneOf(StepOutcome::VALUES)),
+    ],
+};
+
+pub const CATALOG: &[EventSpec] = &[
+    DAILY_PING,
+    TELEMETRY_OPTED_OUT,
+    APP_STARTED,
+    INSTALL_FIRST_SEEN,
+    FIRST_CHAT,
+    FIRST_TURN,
+    ACTIVE_DAY,
+    CHAT_STARTED,
+    MCP_INSTALLED,
+    AUTOMATION_RUN,
+    DEVICE_PAIRED,
+    CONNECT_LINKED,
+    CREW_MEMBER_HIRED,
+    HEARTBEAT,
+    INSTALL_OWNER_OBSERVED,
+    ONBOARDING_STEP,
+    EXCEPTION,
+    AGENT_FAILED,
+    WRITER_UNHEALTHY,
+    UPDATE_FAILED,
+];
+
+/// An event the Troupe Connect service sends for a signed-in account, keyed by
+/// its owner hash. Hosts never record these; they are listed here so the
+/// ingest allowlist and the docs table come from one catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectEventSpec {
+    pub name: &'static str,
+    pub sent_when: &'static str,
+}
+
+pub const CONNECT_TIER_LABEL: &str = "Troupe Connect account";
+
+pub const CONNECT_EVENTS: &[ConnectEventSpec] = &[
+    ConnectEventSpec {
+        name: "connect_signed_up",
+        sent_when: "Once, when you first sign in to Troupe Connect",
+    },
+    ConnectEventSpec {
+        name: "connect_host_linked",
+        sent_when: "Each time you link a computer to your Troupe Connect account",
+    },
+    ConnectEventSpec {
+        name: "connect_relay_session_started",
+        sent_when: "When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer",
+    },
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TelemetryEvent {
+    DailyPing(DailyPing),
+    TelemetryOptedOut,
+    Exception(ExceptionReport),
+    AgentFailed(AgentFailure),
+    WriterUnhealthy {
+        reason: WriterFailure,
+    },
+    UpdateFailed {
+        stage: UpdateStage,
+        surface: Surface,
+    },
+    AppStarted { startup_ms: u32 },
+    InstallFirstSeen { first_version: Version },
+    FirstChat,
+    FirstTurn,
+    ActiveDay,
+    ChatStarted { agent: AgentKind },
+    McpInstalled { source: McpSource },
+    AutomationRun,
+    DevicePaired,
+    ConnectLinked,
+    CrewMemberHired,
+    Heartbeat(Heartbeat),
+    InstallOwnerObserved(OwnerHash),
+    OnboardingStep {
+        step: OnboardingStep,
+        outcome: StepOutcome,
+    },
+}
+
+impl TelemetryEvent {
+    pub fn spec(&self) -> &'static EventSpec {
+        match self {
+            Self::DailyPing(_) => &DAILY_PING,
+            Self::TelemetryOptedOut => &TELEMETRY_OPTED_OUT,
+            Self::Exception(_) => &EXCEPTION,
+            Self::AgentFailed(_) => &AGENT_FAILED,
+            Self::WriterUnhealthy { .. } => &WRITER_UNHEALTHY,
+            Self::UpdateFailed { .. } => &UPDATE_FAILED,
+            Self::AppStarted { .. } => &APP_STARTED,
+            Self::InstallFirstSeen { .. } => &INSTALL_FIRST_SEEN,
+            Self::FirstChat => &FIRST_CHAT,
+            Self::FirstTurn => &FIRST_TURN,
+            Self::ActiveDay => &ACTIVE_DAY,
+            Self::ChatStarted { .. } => &CHAT_STARTED,
+            Self::McpInstalled { .. } => &MCP_INSTALLED,
+            Self::AutomationRun => &AUTOMATION_RUN,
+            Self::DevicePaired => &DEVICE_PAIRED,
+            Self::ConnectLinked => &CONNECT_LINKED,
+            Self::CrewMemberHired => &CREW_MEMBER_HIRED,
+            Self::Heartbeat(_) => &HEARTBEAT,
+            Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
+            Self::OnboardingStep { .. } => &ONBOARDING_STEP,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.spec().name
+    }
+
+    pub fn tier(&self) -> Tier {
+        self.spec().tier
+    }
+
+    /// No `$` keys: the ingest Worker sets PostHog's `$process_person_profile`
+    /// and `$geoip_disable` itself and rejects events that carry them.
+    pub fn properties(&self) -> Map<String, Value> {
+        let mut props = Map::new();
+        match self {
+            Self::DailyPing(ping) => {
+                props.insert("version".into(), ping.version.0.into());
+                props.insert("os".into(), ping.os.as_str().into());
+                props.insert("arch".into(), ping.arch.as_str().into());
+                props.insert("channel".into(), ping.channel.as_str().into());
+                props.insert("surface".into(), ping.surface.as_str().into());
+            }
+            Self::OnboardingStep { step, outcome } => {
+                props.insert("step".into(), step.as_str().into());
+                props.insert("outcome".into(), outcome.as_str().into());
+            }
+            Self::InstallOwnerObserved(owner) => {
+                props.insert("owner_hash".into(), owner.as_str().into());
+            }
+            Self::Exception(report) => {
+                props.insert("$exception_list".into(), report.exception_list());
+            }
+            Self::AgentFailed(failure) => {
+                props.insert("agent".into(), failure.agent.as_str().into());
+                props.insert("class".into(), failure.class.as_str().into());
+                props.insert("stage".into(), failure.stage.as_str().into());
+                props.insert("fingerprint".into(), failure.fingerprint().into());
+            }
+            Self::WriterUnhealthy { reason } => {
+                props.insert("reason".into(), reason.as_str().into());
+            }
+            Self::UpdateFailed { stage, surface } => {
+                props.insert("stage".into(), stage.as_str().into());
+                props.insert("surface".into(), surface.as_str().into());
+            }
+            Self::AppStarted { startup_ms } => {
+                props.insert("startup_ms".into(), (*startup_ms).into());
+            }
+            Self::InstallFirstSeen { first_version } => {
+                props.insert("first_version".into(), first_version.0.into());
+            }
+            Self::ChatStarted { agent } => {
+                props.insert("agent".into(), agent.as_str().into());
+            }
+            Self::McpInstalled { source } => {
+                props.insert("source".into(), source.as_str().into());
+            }
+            Self::Heartbeat(totals) => {
+                props.insert("terminals_7d".into(), totals.terminals.into());
+                props.insert("subagents_7d".into(), totals.subagents.into());
+                props.insert("chats_7d".into(), totals.chats.into());
+                props.insert("agents_used".into(), totals.agents.to_wire().into());
+                if let Some(mb) = totals.idle_rss_mb {
+                    props.insert("idle_rss_mb".into(), mb.into());
+                }
+            }
+            Self::TelemetryOptedOut
+            | Self::FirstChat
+            | Self::FirstTurn
+            | Self::ActiveDay
+            | Self::AutomationRun
+            | Self::DevicePaired
+            | Self::ConnectLinked
+            | Self::CrewMemberHired => {}
+        }
+        props
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Heartbeat {
+    pub terminals: u32,
+    pub subagents: u32,
+    pub chats: u32,
+    pub agents: AgentSet,
+    pub idle_rss_mb: Option<u32>,
+}
+
+wire_enum!(AgentKind {
+    AmpAcp => "amp-acp",
+    AntigravityAcp => "antigravity-acp",
+    Auggie => "auggie",
+    Autohand => "autohand",
+    Bob => "bob",
+    ClaudeAcp => "claude-acp",
+    Cline => "cline",
+    CodebuddyCode => "codebuddy-code",
+    CodexAcp => "codex-acp",
+    CortexCode => "cortex-code",
+    CorustAgent => "corust-agent",
+    CrowCli => "crow-cli",
+    Cursor => "cursor",
+    Deepagents => "deepagents",
+    Devin => "devin",
+    Dimcode => "dimcode",
+    Dirac => "dirac",
+    FactoryDroid => "factory-droid",
+    FastAgent => "fast-agent",
+    Gemini => "gemini",
+    GithubCopilotCli => "github-copilot-cli",
+    GitlabDuo => "gitlab-duo",
+    GlmAcpAgent => "glm-acp-agent",
+    Goose => "goose",
+    GrokBuild => "grok-build",
+    Harn => "harn",
+    Hermes => "hermes",
+    Junie => "junie",
+    Kilo => "kilo",
+    Kimchi => "kimchi",
+    Kimi => "kimi",
+    KimiCode => "kimi-code",
+    Kiro => "kiro",
+    MinimaxCode => "minimax-code",
+    MinionCode => "minion-code",
+    MistralVibe => "mistral-vibe",
+    MuseCode => "muse-code",
+    Nova => "nova",
+    OhMyPi => "oh-my-pi",
+    Opencode => "opencode",
+    PiAcp => "pi-acp",
+    Poolside => "poolside",
+    Qoder => "qoder",
+    QwenCode => "qwen-code",
+    Sigit => "sigit",
+    Stakpak => "stakpak",
+    Vtcode => "vtcode",
+    RegistryOther => "registry_other",
+    Custom => "custom",
+});
+
+impl AgentKind {
+    pub const REGISTRY_PREFIX: &'static str = "acp-registry:";
+
+    pub fn of_config_id(config_id: Option<&str>) -> Self {
+        let Some(id) = config_id.and_then(|id| id.strip_prefix(Self::REGISTRY_PREFIX)) else {
+            return Self::Custom;
+        };
+        match Self::from_wire(id) {
+            Some(Self::RegistryOther | Self::Custom) | None => Self::RegistryOther,
+            Some(kind) => kind,
+        }
+    }
+}
+
+impl Ord for AgentKind {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for AgentKind {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl serde::Serialize for AgentKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AgentKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self::from_wire(&wire).unwrap_or(Self::RegistryOther))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct AgentSet(BTreeSet<AgentKind>);
+
+impl AgentSet {
+    pub fn insert(&mut self, agent: AgentKind) {
+        self.0.insert(agent);
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.0.iter().map(|agent| agent.as_str())
+    }
+
+    pub fn to_wire(&self) -> String {
+        join_within(self.ids(), WIRE_STRING_MAX)
+    }
+}
+
+/// The ingest Worker rejects a longer string, and with it the whole batch.
+pub const WIRE_STRING_MAX: usize = 512;
+
+/// Joins whole ids in the order given and stops at the first one that would
+/// pass `max`, so a long list loses its tail instead of the batch.
+pub(super) fn join_within<'a>(ids: impl Iterator<Item = &'a str>, max: usize) -> String {
+    let mut wire = String::new();
+    for id in ids {
+        let separator = usize::from(!wire.is_empty());
+        if wire.len() + separator + id.len() > max {
+            break;
+        }
+        if separator == 1 {
+            wire.push(',');
+        }
+        wire.push_str(id);
+    }
+    wire
+}
+
+impl FromIterator<AgentKind> for AgentSet {
+    fn from_iter<I: IntoIterator<Item = AgentKind>>(agents: I) -> Self {
+        Self(agents.into_iter().collect())
+    }
+}
+
+// Curated first-party shelf ids join this list once a shelf exists. Any
+// other registry server is `registry`, so a rare install never names itself.
+wire_enum!(McpSource {
+    Registry => "registry",
+    Custom => "custom",
+});
+
+impl McpSource {
+    pub fn of_install(from_registry: bool) -> Self {
+        if from_registry {
+            Self::Registry
+        } else {
+            Self::Custom
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentFailure {
+    pub agent: AgentKind,
+    pub class: AgentFailureClass,
+    pub stage: AgentStage,
+}
+
+impl AgentFailure {
+    pub fn fingerprint(self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.agent.as_str(),
+            self.class.as_str(),
+            self.stage.as_str()
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DailyPing {
+    pub version: Version,
+    pub os: Os,
+    pub arch: Arch,
+    pub channel: Channel,
+    pub surface: Surface,
+}
+
+impl DailyPing {
+    pub fn current(surface: Surface) -> Self {
+        let version = Version::current();
+        Self {
+            version,
+            os: Os::current(),
+            arch: Arch::current(),
+            channel: Channel::of(version),
+            surface,
+        }
+    }
+}
+
+/// The keyed hash Troupe Connect computes from an account's GitHub user id.
+/// Only Connect holds the key, so the host can pass the hash on but never
+/// derive it or reverse it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerHash(String);
+
+impl OwnerHash {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let is_hex64 = raw.len() == 64
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        is_hex64.then(|| Self(raw.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Version(&'static str);
+
+impl Version {
+    pub fn current() -> Self {
+        Self(env!("CARGO_PKG_VERSION"))
+    }
+}
+
+wire_enum!(Os {
+    Macos => "macos",
+    Windows => "windows",
+    Linux => "linux",
+    Other => "other",
+});
+
+impl Os {
+    pub fn current() -> Self {
+        match std::env::consts::OS {
+            "macos" => Self::Macos,
+            "windows" => Self::Windows,
+            "linux" => Self::Linux,
+            _ => Self::Other,
+        }
+    }
+}
+
+wire_enum!(Arch {
+    X86_64 => "x86_64",
+    Aarch64 => "aarch64",
+    Other => "other",
+});
+
+impl Arch {
+    pub fn current() -> Self {
+        match std::env::consts::ARCH {
+            "x86_64" => Self::X86_64,
+            "aarch64" => Self::Aarch64,
+            _ => Self::Other,
+        }
+    }
+}
+
+wire_enum!(Channel {
+    Stable => "stable",
+    Nightly => "nightly",
+});
+
+impl Channel {
+    pub fn of(version: Version) -> Self {
+        if crate::rune_handoff::is_nightly(version.0) {
+            Self::Nightly
+        } else {
+            Self::Stable
+        }
+    }
+}
+
+wire_enum!(Surface {
+    Desktop => "desktop",
+    Server => "server",
+});
+
+wire_enum!(
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    OnboardingStep {
+        Welcome => "welcome",
+        Agents => "agents",
+        Privacy => "privacy",
+        Project => "project",
+    }
+);
+
+wire_enum!(
+    #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    StepOutcome {
+        Completed => "completed",
+        Skipped => "skipped",
+    }
+);
+
+pub fn catalog_json() -> Value {
+    let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
+        .iter()
+        .map(|spec| {
+            let keys: BTreeMap<&str, Value> = spec
+                .properties
+                .iter()
+                .map(|(key, ty)| (*key, ty.to_catalog()))
+                .collect();
+            (spec.name, keys)
+        })
+        .chain(
+            CONNECT_EVENTS
+                .iter()
+                .map(|spec| (spec.name, BTreeMap::new())),
+        )
+        .collect();
+    serde_json::to_value(events).unwrap_or_default()
+}
+
+pub fn event_docs_json() -> Value {
+    let events: BTreeMap<&str, Value> = CATALOG
+        .iter()
+        .map(|spec| {
+            let docs = serde_json::json!({
+                "tier": spec.tier.label(),
+                "sent_when": spec.sent_when,
+            });
+            (spec.name, docs)
+        })
+        .chain(CONNECT_EVENTS.iter().map(|spec| {
+            let docs = serde_json::json!({
+                "tier": CONNECT_TIER_LABEL,
+                "sent_when": spec.sent_when,
+            });
+            (spec.name, docs)
+        }))
+        .collect();
+    serde_json::to_value(events).unwrap_or_default()
+}
+
+wire_enum!(AgentFailureClass {
+    Unavailable => "unavailable",
+    StartFailed => "start_failed",
+    Timeout => "timeout",
+    Protocol => "protocol",
+    Error => "error",
+    Crashed => "crashed",
+});
+
+wire_enum!(AgentStage {
+    Spawn => "spawn",
+    Initialize => "initialize",
+    SessionNew => "session_new",
+    Running => "running",
+});
+
+wire_enum!(WriterFailure {
+    DiskFull => "disk_full",
+    Io => "io",
+    Other => "other",
+});
+
+wire_enum!(UpdateStage {
+    Check => "check",
+    Download => "download",
+    Install => "install",
+});

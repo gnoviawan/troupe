@@ -1,6 +1,6 @@
 //! The composer's agent and model selector at work (`AgentModelSelector`, `SelectorPanelV2`,
 //! `useSelectorPanelState`, `useAgentSwitch`): opening the panel, search and its keys, the
-//! agent tabs, model picks (on the composer's agent, on the chat's own agent while a switch is
+//! providers' rail, model picks (on the composer's agent, on the chat's own agent while a switch is
 //! armed, or on another agent, which arms the switch), the option flyouts, and favorites.
 //!
 //! Favorites keep React's key and shape (`termul.favoriteModels.v1`, one JSON array on this
@@ -11,17 +11,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
 use model::selector::{
-    self as sel, EscapeOutcome, FAVORITES_STORAGE_KEY, FavoriteWrite, FavoritesStore, PanelProjection, PanelView,
+    self as sel, EscapeOutcome, FAVORITES_STORAGE_KEY, FavoriteWrite, FavoritesStore, PanelProjection,
     PersistedCatalogs, SwitchModelPick,
 };
 use rune::{TextEdit, Tx};
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{NavKey, SelectorAct};
+use ui::composer::selector::{NavKey, SelectorAct, pin_panel};
 
 use crate::State;
 use crate::composer::Host;
-use crate::composer_selector_view::{SelectorCtx, model_config_id, tab_in};
+use crate::composer_selector_view::{SelectorCtx, model_config_id, option_sections, tab_in};
 use crate::sync::{CLOSED, Pending, stored_value};
 
 /// The selector's app-wide state: favorites, saved model lists, the host's agent catalog.
@@ -138,10 +138,7 @@ impl State {
     fn selector_list_target(&self, host: &Host) -> Option<String> {
         match host {
             Host::Launcher(_) => self.shown_agent_id(host),
-            Host::Chat(_) => self
-                .draft(host)
-                .and_then(|d| d.selector.view.clone())
-                .filter(|v| v != sel::MORE_AGENTS_VIEW),
+            Host::Chat(_) => self.draft(host).and_then(|d| d.selector.viewed_agent().map(str::to_owned)),
         }
     }
 
@@ -150,11 +147,11 @@ impl State {
     /// no recorded failure) starts that agent silently in the composer's folder. A saved list
     /// still being read is waited for, so an agent with one is never started for it.
     pub(crate) fn selector_load_models(&mut self, host: &Host) {
-        if !self.draft(host).is_some_and(|d| d.agent_open) {
+        if !self.open_selector_hosts().contains(host) {
             return;
         }
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         if !matches!(projection.view, sel::PanelView::Loading { .. }) {
             return;
         }
@@ -250,6 +247,9 @@ impl State {
 
     /// One press, key or edit in a composer's selector.
     pub(crate) fn selector_act(&mut self, host: &Host, act: SelectorAct, tx: &mut Tx) {
+        if leaves_accounts(&act) {
+            self.session.composer.account_chips.open = None;
+        }
         match act {
             SelectorAct::Open(open) => {
                 if open && self.composer_locked(host) {
@@ -258,6 +258,8 @@ impl State {
                 self.composer_agent_menu(host, open);
                 if open {
                     self.selector_opened(host);
+                    let opened = host.clone();
+                    pin_panel(&host.key(), tx, move |s: &mut State, at| s.draft_mut(&opened).selector.pinned = Some(at));
                     tx.focus(format!("{}-selector-search", host.key()), false);
                 } else {
                     self.draft_mut(host).selector.reset();
@@ -272,18 +274,29 @@ impl State {
                 self.selector_refresh_stale(host);
                 self.selector_announce(host, tx);
             }
-            SelectorAct::SearchKey(key) => {
-                let moved = matches!(key, NavKey::Down | NavKey::Up);
-                self.selector_key(host, key, tx);
-                if moved {
-                    self.selector_announce(host, tx);
-                }
+            SelectorAct::SearchKey(key) => self.selector_key(host, key, tx),
+            SelectorAct::SelectTab(config_id) => {
+                self.selector_open_agent(host, &config_id);
+                self.selector_focus_search(host, tx);
             }
-            SelectorAct::SelectTab(config_id) => self.selector_open_agent(host, &config_id, tx),
-            SelectorAct::ShowMore => self.draft_mut(host).selector.show_more(),
+            SelectorAct::ShowFavorites | SelectorAct::ShowMore => {
+                let draft = self.draft_mut(host);
+                draft.selector_search = fresh_search();
+                if act == SelectorAct::ShowMore { draft.selector.show_more() } else { draft.selector.show_favorites() }
+                self.selector_focus_search(host, tx);
+            }
+            SelectorAct::ToggleSection { key, open } => self.draft_mut(host).selector.fold_section(key, open),
+            SelectorAct::ShowOptions(open) => {
+                // The options take the place of a setup too.
+                if open && self.draft(host).is_some_and(|d| d.selector.setup_config_id.is_some()) {
+                    self.selector_act(host, SelectorAct::SetupBack, tx);
+                }
+                let ui = &mut self.draft_mut(host).selector;
+                ui.open_flyout = None;
+                ui.options_open = open;
+            }
             SelectorAct::OpenSetup(config_id) => {
-                self.clear_setup_keys(host);
-                self.draft_mut(host).selector.open_setup(config_id);
+                self.open_agent_setup(host, config_id);
                 self.selector_setup_opened(host);
             }
             SelectorAct::SetupBack => {
@@ -297,26 +310,33 @@ impl State {
                 model_id,
                 values,
             } => {
+                let before = self.selector_projection(host, &self.selector_ctx(host));
+                self.draft_mut(host).selector.hold_sections(&before);
                 self.selector_pick(host, config_id.as_deref(), &model_id, values, tx);
+                // Enter in a search goes on from the row that was pressed.
+                let after = self.selector_projection(host, &self.selector_ctx(host));
+                self.draft_mut(host).selector.highlight = after.row_of(config_id.as_deref(), &model_id).filter(|_| after.searching);
+                self.selector_focus_search(host, tx);
             }
             SelectorAct::ToggleFavorite {
                 config_id,
                 model_id,
                 options,
                 in_favorites: _,
-            } => self.toggle_favorite(config_id, model_id, options),
+            } => {
+                let highlighted = |s: &Self| s.draft(host).filter(|d| d.selector.highlight.is_some()).map(|_| s.selector_projection(host, &s.selector_ctx(host)));
+                let before = highlighted(self);
+                self.toggle_favorite(config_id, model_id, options);
+                if let Some(at) = before.zip(highlighted(self)).and_then(|(before, after)| after.highlight_kept(&before)) {
+                    self.draft_mut(host).selector.highlight = Some(at);
+                }
+            }
             SelectorAct::ToggleFlyout(id) => self.draft_mut(host).selector.open_flyout = id,
             SelectorAct::SetOption { option_id, value } => {
-                // A footer option's flyout closes on its pick (`OptionRow`); the Edit flyout
-                // stays open for Context and Fast mode (`EditableRow`).
-                let ui = &mut self.draft_mut(host).selector;
-                if ui.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
-                    ui.open_flyout = None;
-                }
+                self.draft_mut(host).selector.open_flyout = None;
                 // The value already shown is not set again (`if (next !== value)`, and
-                // `useOptimisticSelect`'s no-op), whatever its category; the desktop Edit
-                // flyout's Context list sets it regardless (`trySet` with no check), while the
-                // phone sheet skips it before it gets here.
+                // `useOptimisticSelect`'s no-op), whatever its category; the Context list
+                // sets it regardless (`trySet` with no check).
                 let ctx = self.selector_ctx(host);
                 let option = ctx.option(&option_id);
                 let context = option.is_some_and(sel::is_context_option);
@@ -393,8 +413,7 @@ impl State {
             SelectorAct::Install(config_id) => self.selector_install(host, &config_id),
             SelectorAct::StatusSignIn => {
                 if let Some(config_id) = self.selector_ctx(host).effective().map(str::to_owned) {
-                    self.clear_setup_keys(host);
-                    self.draft_mut(host).selector.open_setup(config_id);
+                    self.open_agent_setup(host, config_id);
                     self.selector_setup_opened(host);
                 }
             }
@@ -430,6 +449,13 @@ impl State {
                 draft.factory_key = crate::composer_selector::fresh_search();
             }
             SelectorAct::SaveFactoryKey { config_id } => self.save_factory_key(host, &config_id),
+            SelectorAct::Account { provider, act } => {
+                if act == ui::composer::account_chip::AccountAct::Manage {
+                    self.composer_agent_menu(host, false);
+                    self.draft_mut(host).selector.reset();
+                }
+                self.account_chip_act(host, provider, act);
+            }
         }
     }
 
@@ -458,69 +484,82 @@ impl State {
         }
     }
 
+    fn open_agent_setup(&mut self, host: &Host, config_id: String) {
+        self.clear_setup_keys(host);
+        let draft = self.draft_mut(host);
+        draft.selector.open_setup(config_id);
+        draft.selector_search = fresh_search();
+    }
+
+    /// After a press in the rail or on a model the search takes the keys again, so the arrows go
+    /// on in the list. Not for a finger: the search would raise its keyboard.
+    fn selector_focus_search(&self, host: &Host, tx: &mut Tx) {
+        if self.draft(host).is_some_and(|d| d.agent_open) && !ui::pointer::coarse() {
+            tx.focus(format!("{}-selector-search", host.key()), false);
+        }
+    }
+
     fn selector_close(&mut self, host: &Host, tx: &mut Tx) {
         self.composer_agent_menu(host, false);
         self.draft_mut(host).selector.reset();
-        self.refocus_field_quietly(host, tx);
+        self.refocus_field(host, tx);
     }
 
-    /// Escape, the arrows and Enter in the search field (`onSearchKeyDown`).
+    /// A key of the search field (`onSearchKeyDown`).
     fn selector_key(&mut self, host: &Host, key: NavKey, tx: &mut Tx) {
-        match key {
-            NavKey::Escape => {
-                if self.draft_mut(host).selector.on_escape() == EscapeOutcome::ClosePanel {
-                    self.selector_close(host, tx);
-                } else if self
-                    .draft(host)
-                    .is_some_and(|d| d.selector.query.is_empty())
-                {
-                    self.draft_mut(host).selector_search = fresh_search();
-                }
-            }
-            NavKey::Down | NavKey::Up => {
-                let count = self.selector_rows(host).len();
-                let ui = &mut self.draft_mut(host).selector;
-                if count == 0 {
+        // The accounts cover the list: Escape goes back to it, and its rows take no key.
+        if self.account_view(host).is_some_and(|account| account.open) {
+            match key {
+                NavKey::Escape => {
+                    self.session.composer.account_chips.open = None;
                     return;
                 }
-                ui.highlight = match key {
-                    NavKey::Down => (ui.highlight + 1) % count,
-                    _ => (ui.highlight + count - 1) % count,
-                };
+                NavKey::Enter | NavKey::Down | NavKey::Up => return,
+                _ => {}
             }
-            NavKey::Enter => {
-                let rows = self.selector_rows(host);
-                let at = self.draft(host).map_or(0, |d| d.selector.highlight);
-                match rows.into_iter().nth(at) {
-                    Some(SearchRow::Model {
-                        config_id,
-                        model_id,
-                    }) => {
-                        self.selector_pick(host, config_id.as_deref(), &model_id, None, tx);
+        }
+        let ctx = self.selector_ctx(host);
+        let projection = self.selector_projection(host, &ctx);
+        let edit = option_sections(&ctx).0;
+        match key_step(&mut self.draft_mut(host).selector, &projection, &edit, key) {
+            KeyStep::None => {}
+            KeyStep::Moved => {
+                let projection = self.selector_projection(host, &ctx);
+                reveal_highlight(&host.key(), &projection, tx);
+            }
+            KeyStep::Provider(sel::RailStop::Favorites) => self.selector_act(host, SelectorAct::ShowFavorites, tx),
+            KeyStep::Provider(sel::RailStop::Agent(id)) => match host {
+                Host::Chat(_) => self.selector_act(host, SelectorAct::SelectTab(id), tx),
+                // The launcher takes and starts the agent it opens, so the keys only reach its
+                // tile, and Enter there opens it.
+                Host::Launcher(_) => tx.focus(format!("{}-tab-{id}", host.key()), true),
+            },
+            KeyStep::Act(act, words) => {
+                self.selector_act(host, act, tx);
+                tx.announce(words, rune::LiveRegion::Polite);
+            }
+            KeyStep::Pick(row) => match *row {
+                sel::ListRow::Agent(tab) => self.selector_open_agent(host, &tab.config_id),
+                sel::ListRow::Model(model) => {
+                    let values = model.favorite.and_then(|fav| fav.favorite.options);
+                    self.selector_pick(host, model.config_id.as_deref(), &model.model.value, values, tx);
+                    // A busy chat asks first, in the panel.
+                    if self.draft(host).is_some_and(|d| d.selector.confirm.is_none()) {
+                        self.selector_close(host, tx);
                     }
-                    Some(SearchRow::Agent(config_id)) => {
-                        self.selector_open_agent(host, &config_id, tx)
-                    }
-                    None => {}
                 }
-            }
+            },
+            KeyStep::Close => self.selector_close(host, tx),
+            KeyStep::Cleared => self.draft_mut(host).selector_search = fresh_search(),
         }
     }
 
     /// `Enter picks <row>` for a screen reader while the search box has focus.
     fn selector_announce(&self, host: &Host, tx: &mut Tx) {
-        let Some(spec) = self.selector_spec(host, ui::composer::view::Place::Chat) else {
-            return;
-        };
-        if let Some(words) = sel::search_announcement(&spec.projection, spec.highlight) {
+        let ctx = self.selector_ctx(host);
+        if let Some(words) = sel::highlight_announcement(&self.selector_projection(host, &ctx)) {
             tx.announce(words, rune::LiveRegion::Polite);
         }
-    }
-
-    /// The search results in the order the panel lists them.
-    fn selector_rows(&self, host: &Host) -> Vec<SearchRow> {
-        let ctx = self.selector_ctx(host);
-        search_rows(self.selector_projection(host, &ctx, false))
     }
 
     /// The provider whose cached catalog the open panel may re-read (`useCatalogRefresh`).
@@ -530,7 +569,7 @@ impl State {
         ctx: &SelectorCtx,
         projection: &PanelProjection,
     ) -> Option<String> {
-        if projection.searching || projection.showing_more {
+        if projection.searching {
             return None;
         }
         let view_id = projection.view_id.as_deref()?;
@@ -552,7 +591,7 @@ impl State {
     /// screen while one silent fresh prepare replaces it. Each key is checked at most once.
     fn selector_refresh_stale(&mut self, host: &Host) {
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let Some(target) = self.selector_refresh_target(&ctx, &projection) else {
             return;
         };
@@ -605,10 +644,57 @@ impl State {
         self.selector_setup_prepare(host, &target, true);
     }
 
+    /// The agents an open search still waits for: listing their models now, or next to. An agent
+    /// that failed, or that this panel already asked, is not waited for.
+    pub(crate) fn selector_search_waits(&self, ctx: &SelectorCtx, ui: &sel::PanelUiState, projection: &PanelProjection) -> Vec<String> {
+        if ctx.cwd.is_empty() {
+            return Vec::new();
+        }
+        let waits = |id: &String| {
+            let status = self.session.chat.acp.prepare_status(id, &ctx.cwd);
+            status.preparing
+                || self.session.chat.acp.listing_models(id, &ctx.cwd)
+                || (!ui.late.contains(id) && !status.prepared && status.error.is_none() && self.session.composer.agents.iter().any(|a| a.id == *id))
+        };
+        projection.unsearched.iter().map(|tab| tab.config_id.clone()).filter(waits).collect()
+    }
+
+    /// Runs every poll. An open search starts the agents that never listed their models, silently
+    /// and one at a time, so it can look through every provider. The lists are saved, so a later
+    /// search needs no start.
+    pub(crate) fn selector_search_tick(&mut self) -> bool {
+        let mut changed = false;
+        for host in self.open_selector_hosts() {
+            let Some(ui) = self.draft(&host).map(|d| &d.selector).filter(|ui| !ui.query.is_empty()) else {
+                continue;
+            };
+            let ctx = self.selector_ctx(&host);
+            let projection = self.selector_projection(&host, &ctx);
+            let waits = self.selector_search_waits(&ctx, ui, &projection);
+            let acp = &self.session.chat.acp;
+            if waits.iter().any(|id| acp.listing_models(id, &ctx.cwd) || acp.prepare_status(id, &ctx.cwd).preparing) {
+                continue;
+            }
+            // The composer's own agent is the launcher's or the chat's to start, and a saved
+            // list still being read may need no start.
+            let reading = &self.session.composer.selector.catalogs.reading;
+            let next = waits.into_iter().find(|id| !reading.contains(id) && !sel::same_config(Some(id), projection.effective_id.as_deref()));
+            let Some(id) = next else {
+                continue;
+            };
+            log::info!("[composer] starting an agent silently to list its models for a search");
+            self.draft_mut(&host).selector.late.push(id.clone());
+            let project = self.project_of(&host);
+            self.acp_step(Event::ListAgentModels(id, ctx.cwd, project));
+            changed = true;
+        }
+        changed
+    }
+
     /// The refresh control's press: cancel the prepared probe and start it again.
     fn selector_refresh_models(&mut self, host: &Host) {
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let Some(target) = self.selector_refresh_target(&ctx, &projection) else {
             return;
         };
@@ -651,25 +737,24 @@ impl State {
     }
 
     /// `openAgent`: the launcher selects that agent; a chat only shows its models. An agent not
-    /// set up opens its setup.
-    fn selector_open_agent(&mut self, host: &Host, config_id: &str, tx: &mut Tx) {
+    /// set up opens its setup. One not installed cannot be selected yet: the launcher shows its
+    /// install view and starts the install its row offers.
+    pub(crate) fn selector_open_agent(&mut self, host: &Host, config_id: &str) {
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let Some(tab) = tab_in(&projection, config_id) else {
             return;
         };
         if sel::agent_group(&tab, &ctx.configs, ctx.current.as_deref()) == sel::AgentGroup::Setup {
-            self.clear_setup_keys(host);
-            self.draft_mut(host).selector.open_setup(tab.config_id);
+            self.open_agent_setup(host, tab.config_id);
             return;
         }
-        if matches!(host, Host::Launcher(_)) {
-            let ui = &mut self.draft_mut(host).selector;
-            ui.confirm = None;
-            ui.view = None;
-            ui.query.clear();
-            self.draft_mut(host).selector_search = fresh_search();
-            self.select_launcher_agent(host, &tab.config_id, tx);
+        let launcher = matches!(host, Host::Launcher(_));
+        if launcher && sel::is_installed_tab(&tab) {
+            let draft = self.draft_mut(host);
+            draft.selector.show(None);
+            draft.selector_search = fresh_search();
+            self.select_launcher_agent(host, &tab.config_id);
             self.read_catalog(&tab.config_id);
             self.selector_load_models(host);
             self.selector_refresh_stale(host);
@@ -678,15 +763,20 @@ impl State {
         let current = ctx.current.clone();
         let draft = self.draft_mut(host);
         draft.selector.open_agent_view(&tab, current.as_deref());
-        draft.selector.query.clear();
         draft.selector_search = fresh_search();
+        if launcher {
+            if tab.entry.as_ref().is_some_and(|entry| entry.installable) {
+                self.selector_install(host, &tab.config_id);
+            }
+            return;
+        }
         self.read_catalog(&tab.config_id);
         self.selector_load_models(host);
         self.selector_refresh_stale(host);
     }
 
     /// The launcher's agent for its next chat (`rememberLastSelectedAgent`).
-    fn select_launcher_agent(&mut self, host: &Host, config_id: &str, _tx: &mut Tx) {
+    pub(crate) fn select_launcher_agent(&mut self, host: &Host, config_id: &str) {
         if !self.session.composer.agents.iter().any(|a| a.id == config_id) {
             return;
         }
@@ -774,7 +864,7 @@ impl State {
                 model_id.to_owned(),
                 values_map,
             ));
-            self.draft_mut(host).selector.view = None;
+            self.draft_mut(host).selector.follow_pick();
             return;
         }
         let pick = SwitchModelPick {
@@ -786,8 +876,7 @@ impl State {
             Host::Chat(session) => {
                 if self.selector_gate(host).0 {
                     let ui = &mut self.draft_mut(host).selector;
-                    ui.query.clear();
-                    ui.view = Some(config_id.clone());
+                    ui.show(Some(config_id.clone()));
                     ui.confirm = Some((config_id, pick));
                     self.draft_mut(host).selector_search = fresh_search();
                     return;
@@ -799,9 +888,9 @@ impl State {
                 self.arm_model_pick(&session, &config_id, pick);
             }
             Host::Launcher(_) => {
-                self.select_launcher_agent(host, &config_id, tx);
+                self.select_launcher_agent(host, &config_id);
                 self.launcher_model_pick(host, &config_id, model_id, pick.values, &known);
-                self.draft_mut(host).selector.view = None;
+                self.draft_mut(host).selector.follow_pick();
             }
         }
     }
@@ -1312,36 +1401,70 @@ fn flyout_focus_step(panel_key: &str, open: bool, open_flyout: &mut Option<Strin
     false
 }
 
-/// The search results in the order a panel lists them.
-pub(crate) fn search_rows(projection: PanelProjection) -> Vec<SearchRow> {
-    let PanelView::Search {
-        own,
-        others,
-        agents,
-        ..
-    } = projection.view
-    else {
-        return Vec::new();
-    };
-    let effective = projection.effective_id;
-    own.into_iter()
-        .map(|m| SearchRow::Model {
-            config_id: effective.clone(),
-            model_id: m.value,
-        })
-        .chain(others.into_iter().map(|h| SearchRow::Model {
-            config_id: Some(h.config_id),
-            model_id: h.model.value,
-        }))
-        .chain(agents.into_iter().map(|t| SearchRow::Agent(t.config_id)))
-        .collect()
+/// Whether `act` shows something else where the accounts are listed.
+fn leaves_accounts(act: &SelectorAct) -> bool {
+    matches!(
+        act,
+        SelectorAct::SearchChanged
+            | SelectorAct::SelectTab(_)
+            | SelectorAct::ShowFavorites
+            | SelectorAct::ShowMore
+            | SelectorAct::OpenSetup(_)
+            | SelectorAct::ShowOptions(_)
+    )
 }
 
-/// A search result row, in list order.
-pub(crate) enum SearchRow {
-    Model {
-        config_id: Option<String>,
-        model_id: String,
-    },
-    Agent(String),
+/// What a key of the search field asks of a selector, beyond what it did to the panel's state.
+pub(crate) enum KeyStep {
+    None,
+    /// The highlight moved.
+    Moved,
+    /// The rail's stop before or after the open one.
+    Provider(sel::RailStop),
+    /// A press on something else in the panel, and what a reader hears of it.
+    Act(SelectorAct, String),
+    Pick(Box<sel::ListRow>),
+    Close,
+    /// Escape cleared the search.
+    Cleared,
+}
+
+/// One key of the search field, for a composer's panel and a sub-agent profile's. `edit`: the
+/// options of the active model, with its effort.
+pub(crate) fn key_step(ui: &mut sel::PanelUiState, projection: &PanelProjection, edit: &[sel::ChoiceSection], key: NavKey) -> KeyStep {
+    match key {
+        NavKey::Escape => match ui.on_escape() {
+            EscapeOutcome::ClosePanel => KeyStep::Close,
+            EscapeOutcome::ClearedQuery => KeyStep::Cleared,
+            _ => KeyStep::None,
+        },
+        // The rows are out of sight.
+        NavKey::Down | NavKey::Up | NavKey::Enter if ui.list_covered() => KeyStep::None,
+        NavKey::Down | NavKey::Up => {
+            ui.step_highlight(projection, key == NavKey::Down);
+            KeyStep::Moved
+        }
+        NavKey::NextProvider | NavKey::PreviousProvider => projection.rail_step(key == NavKey::NextProvider).map_or(KeyStep::None, KeyStep::Provider),
+        NavKey::LessEffort | NavKey::MoreEffort => match sel::step_effort(edit, key == NavKey::MoreEffort) {
+            Some((option_id, level)) => {
+                KeyStep::Act(SelectorAct::SetOption { option_id: option_id.to_owned(), value: level.value.clone() }, format!("Effort {}", level.name))
+            }
+            None => KeyStep::None,
+        },
+        NavKey::Enter => match projection.highlighted_row() {
+            Some(row) => KeyStep::Pick(Box::new(row.clone())),
+            None if projection.searching => KeyStep::None,
+            None => KeyStep::Close,
+        },
+    }
+}
+
+/// Brings the highlighted row of the panel keyed `key` into sight and says what Enter picks.
+pub(crate) fn reveal_highlight(key: &str, projection: &PanelProjection, tx: &mut Tx) {
+    if let Some(row) = projection.highlighted_row() {
+        tx.scroll_into_view(ui::composer::selector::row_key(key, projection, row));
+    }
+    if let Some(words) = sel::highlight_announcement(projection) {
+        tx.announce(words, rune::LiveRegion::Polite);
+    }
 }

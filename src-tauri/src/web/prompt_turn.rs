@@ -297,7 +297,12 @@ pub async fn accept_prompt_turn(
         }
     });
     match accepted_rx.await {
-        Ok(Ok(running)) => Ok(PromptAdmission::Running(running)),
+        Ok(Ok(running)) => {
+            if origin == TurnOrigin::User {
+                crate::telemetry::user_turn();
+            }
+            Ok(PromptAdmission::Running(running))
+        }
         Ok(Err(error)) => Err(error),
         Err(_) => Err(PromptTurnError::Failed(
             "prompt acceptance task ended unexpectedly".to_string(),

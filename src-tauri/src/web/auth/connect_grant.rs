@@ -58,6 +58,18 @@ pub fn validate_connect_url(raw: &str) -> Result<String, (String, String)> {
     }
 }
 
+/// The hosted web app of each Troupe Connect deployment, by relay origin.
+const HOSTED_APPS: [(&str, &str); 2] = [
+    ("https://connect.usetroupe.dev", "https://app.usetroupe.dev"),
+    ("https://connect-dev.usetroupe.dev", "https://app-dev.usetroupe.dev"),
+];
+
+/// Whether `origin` (canonical form) is a hosted web app, which Troupe serves
+/// itself and which reaches a host only through the relay.
+pub(crate) fn is_hosted_app_origin(origin: &str) -> bool {
+    HOSTED_APPS.iter().any(|(_, app)| *app == origin)
+}
+
 pub(crate) fn allowed_app_origins_for_config(cfg: &ConnectConfigFile) -> Vec<String> {
     if !cfg.linked {
         return Vec::new();
@@ -69,12 +81,8 @@ pub(crate) fn allowed_app_origins_for_config(cfg: &ConnectConfigFile) -> Vec<Str
         }
     }
     if let Ok(connect_origin) = validate_connect_url(&cfg.connect_url) {
-        let default_app = match connect_origin.as_str() {
-            "https://connect.usetroupe.dev" => Some("https://app.usetroupe.dev"),
-            "https://connect-dev.usetroupe.dev" => Some("https://app-dev.usetroupe.dev"),
-            _ => None,
-        };
-        if let Some(app) = default_app {
+        let default_app = HOSTED_APPS.iter().find(|(connect, _)| *connect == connect_origin);
+        if let Some((_, app)) = default_app {
             if !out.iter().any(|o| o == app) {
                 out.push(app.to_string());
             }
@@ -161,6 +169,10 @@ pub struct ConnectConfigFile {
     pub max_hosts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_hosts: Option<u32>,
+    /// Whether usage telemetry has recorded who owns the current link. False
+    /// for links made before the event existed, so those are recorded too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_link_reported: bool,
     /// Remote revocations still owed to a control plane, kept apart from the
     /// active link so linking elsewhere cannot drop them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -466,6 +478,7 @@ impl Default for ConnectConfigFile {
             plan: None,
             max_hosts: None,
             active_hosts: None,
+            owner_link_reported: false,
             pending_unlinks: Vec::new(),
         }
     }
@@ -900,12 +913,16 @@ impl RemoteAuth {
         } else {
             (Approval::Approved, access, None, None)
         };
+        // The setting belongs to one key. Without this, signing in again from
+        // a new browser profile would get approving back.
+        let can_approve = connect_approving_turned_off(&registry).then_some(false);
         let device = Device {
             id: uuid::Uuid::new_v4().to_string(),
             name: device_name,
             platform: device_platform,
             first_seen: now,
             last_seen: now,
+            can_approve,
             access,
             approval,
             public_spki: public_spki.to_string(),
@@ -937,11 +954,12 @@ impl RemoteAuth {
             },
         );
         log::info!(
-            "Troupe Connect account device {} enrolled (approval={:?}, access={:?}, requireApproval={})",
+            "Troupe Connect account device {} enrolled (approval={:?}, access={:?}, requireApproval={}, approvingWithheld={})",
             crate::web::ws::ClientIdentity::log_label(&device.id),
             device.approval,
             device.access,
-            registry.require_approval
+            registry.require_approval,
+            can_approve.is_some()
         );
         let fresh_code = approval_code.is_some();
         Ok(ConnectEnrollment {
@@ -953,6 +971,17 @@ impl RemoteAuth {
             upgraded: false,
         })
     }
+}
+
+/// Whether approving is explicitly off on any Troupe Connect device. Every one
+/// of them proves the same owner account, so a new sign-in cannot be told apart
+/// from the device that was turned off. Removed devices count too, or a device
+/// could remove itself and sign in again.
+fn connect_approving_turned_off(registry: &DeviceRegistry) -> bool {
+    registry
+        .devices
+        .iter()
+        .any(|device| device.origin == DeviceOrigin::Connect && device.can_approve == Some(false))
 }
 
 #[cfg(test)]
