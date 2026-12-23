@@ -500,7 +500,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
 }
 
 fn for_member(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
-    quiet(t, phone, format!("What you add from here is switched on for {}.", m.name)).wrap()
+    quiet(t, phone, format!("Apps you add from the catalog are switched on for {}.", m.name)).wrap()
 }
 
 /// "Add one by link or JSON": the add form of Settings.
