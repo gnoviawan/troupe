@@ -65,8 +65,8 @@ fn open_tray(rt: &mut Runtime<State>, session: &str) {
         s.set_tray_open(session, true, tx);
         true
     });
-    // The running turn's composer beam rasterizes its sweep over a few frames, one of them for
-    // seconds in an unoptimized build; let it pass here so the timing checks below never meet it.
+    // The rows' first frames rasterize their glyphs; let them pass here so the timing checks below
+    // never meet it.
     for dt in [0.1, 0.15, 0.2, 0.2] {
         rt.frame(dt);
     }
@@ -282,7 +282,7 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
 
 /// The web client's CPU canvas refuses a frame only the GPU draws and leaves the last one up
 /// (`rune::render::cpu_boot::Scene::needs_gpu`). A turn that runs subagents shows the composer's
-/// beam, the rows' spinners and timers and the status pill for as long as they run: one frame it
+/// glow, the rows' spinners and timers and the status pill for as long as they run: one frame it
 /// refused froze the page on the frame before Send until they all ended (#2523).
 #[test]
 fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
@@ -297,8 +297,8 @@ fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
     }
     assert!(elapsed(&rt, "a").is_some(), "the running row is on screen");
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.ends_with("-beam"))),
-        "the running turn's composer shows its beam"
+        rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("esc to stop")),
+        "the running turn's composer is lit"
     );
     // The web build keeps the chevrons upright and swaps their glyphs (`ui::chat::turn::TURNS`);
     // natively they turn in a turned layer. Count those as the web draws them.

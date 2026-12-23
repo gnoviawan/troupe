@@ -10,6 +10,7 @@ use rune::{El, Tx, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::foot_fit::Name;
 use super::view::{AgentChoice, Hooks, Place, Spec};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 use crate::overlay::{Menu, MenuItem, Placement};
@@ -56,7 +57,7 @@ fn visual(t: &Tokens, icons: Option<&AgentIcons>, data: Option<&AgentIconData>, 
     }
 }
 
-fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<S>) -> El {
+fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, named: bool, hooks: &Hooks<S>) -> El {
     let c = &t.colors;
     let agent = hooks.agent.clone();
     let armed = spec.switch.as_ref().and_then(|sw| sw.armed.as_ref()).is_some();
@@ -68,11 +69,18 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
         .gap(6.0)
         .items_center()
         .min_w(0.0)
+        .shrink()
         .radius(8.0)
         .role("button")
         .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
         .hover(c.foreground.alpha(0.06))
         .press(c.foreground.alpha(crate::base::button::GHOST_PRESS));
+    if !named {
+        chip = chip.help(label.to_owned());
+    }
+    let words = |font| named.then(|| text(label.to_owned()).font(font).color(ink).single_line().truncate().min_w(0.0));
     // A phone composer's chip is `MobileModelPill` whatever it opens (a chat's sheet, or the
     // launcher's agent menu): a 36 px chip with a 44 px hit area and `text-sm`, which React's
     // phone text floor makes 15/24 regular. The desktop chip keeps 12/16.
@@ -84,7 +92,7 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
             .pr(6.0)
             .radius(8.0)
             .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 14.0))
-            .child(text(label.to_owned()).font(TEXT_TOUCH).color(ink).single_line().truncate().min_w(0.0));
+            .children(words(TEXT_TOUCH));
         if phone_sheet(spec) {
             let switch = hooks.switch.clone();
             return chip.on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::OpenSheet, tx));
@@ -96,7 +104,7 @@ fn chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<
     }
     chip = chip
         .child(visual(t, spec.agent_icons, spec.agent_visual.as_ref(), 12.0))
-        .child(text(label.to_owned()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0));
+        .children(words(TEXT_XS));
     if !armed {
         chip = chip.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground));
     }
@@ -108,9 +116,16 @@ fn phone_sheet(spec: &Spec) -> bool {
     spec.place == Place::Phone && spec.switch.is_some()
 }
 
+/// The chip's name for the row it sits in.
+pub(super) fn chip_name(spec: &Spec, label: &str) -> Name {
+    let phone = spec.place == Place::Phone;
+    let armed = spec.switch.as_ref().is_some_and(|sw| sw.armed.is_some());
+    Name::chip(label, if phone { TEXT_TOUCH } else { TEXT_XS }, f32::INFINITY, if armed { 6.0 } else { 0.0 })
+}
+
 /// The chip, its menu, and the cancel button of an armed switch.
-pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
-    let trigger = chip(t, spec, label, hooks);
+pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &str, named: bool, hooks: &Hooks<S>, layer: &mut Vec<El>) -> El {
+    let trigger = chip(t, spec, label, named, hooks);
     let menu = if (spec.agents.is_empty() && spec.switch.is_none()) || phone_sheet(spec) {
         trigger
     } else {
@@ -131,6 +146,7 @@ pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &st
         .center()
         .role("button")
         .label("Cancel agent switch")
+        .press_on_return()
         .child(
             row()
                 .w(22.0)
@@ -141,7 +157,7 @@ pub(super) fn agent_chip<S: 'static>(t: &'static Tokens, spec: &Spec, label: &st
                 .child(icon(&i::X, 10.0).color(t.colors.muted_foreground).a11y_hidden()),
         )
         .on_press(move |s: &mut S, tx: &mut Tx| switch(s, SwitchAct::Cancel, tx));
-    row().gap(2.0).items_center().min_w(0.0).child(menu).child(cancel)
+    row().gap(2.0).items_center().min_w(0.0).child(menu.shrink().min_w(0.0)).child(cancel)
 }
 
 fn menu<S: 'static>(t: &Tokens, spec: &Spec, hooks: &Hooks<S>) -> Menu {

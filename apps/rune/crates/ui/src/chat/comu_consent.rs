@@ -3,13 +3,13 @@
 //! the foreground, or reads the clipboard. Each option sends exactly the option pressed, once
 //! the card armed (`useConsentArmed`).
 
-use rune::{El, col, icon, row, text};
+use rune::{El, col, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
-use crate::type_::{MONO_TOUCH, MONO_XS, TEXT_BASE_MEDIUM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
-use crate::{Button, ButtonSize, ButtonVariant};
+use super::consent::answers;
+use super::prompt_card::{INSET, Ink, consent_head, fact, facts, panel, tag};
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or_default()
@@ -62,74 +62,20 @@ pub fn card<S: 'static>(t: &'static Tokens, ticket: &Value, agent: Option<&str>,
         Place::Chat => "comu-consent",
         Place::Corner => "comu-consent-corner",
     };
-    let c = &t.colors;
-    let request = s(ticket, "requestId").to_owned();
     let action = s(ticket, "action");
     let app_name = s(ticket, "appName");
     let heading = title(action, app_name);
-    // Phone text is 15px at least; desktop keeps React's text-2xs / text-xs / text-sm.
-    // Facts and the badge are short lines on the ramp; the summary is prose (relaxed on desktop).
-    let (small, strong, code, body, heading_font) = if phone {
-        (TEXT_TOUCH, TEXT_TOUCH_MEDIUM, MONO_TOUCH, TEXT_TOUCH, TEXT_BASE_MEDIUM)
-    } else {
-        (TEXT_XS, TEXT_XS_MEDIUM, MONO_XS, TEXT_XS_RELAXED, TEXT_SM_MEDIUM)
-    };
-    let term = |label: &str| text(label.to_owned()).font(small).color(c.muted_foreground).w(64.0);
-    let fact = |label: &str, value: El| row().w_full().gap(8.0).items_start().child(term(label)).child(value.min_w(0.0).grow(1.0));
-    let facts = col()
+    let line = |label: &str, value: &str, ink: Ink| fact(t, label, &[(value.to_owned(), ink)], phone);
+    let lines = vec![line("Target", app_name, Ink::Strong), line("Identifier", s(ticket, "appId"), Ink::Code), line("Tool", s(ticket, "toolName"), Ink::Code)];
+    let badge = tag(t, Some(&i::MONITOR), "Computer Use", phone);
+    let body = col()
         .w_full()
-        .mt(8.0)
-        .gap(2.0)
-        .child(fact("Target", text(app_name.to_owned()).font(strong).color(c.foreground).single_line().truncate()))
-        .child(fact("Identifier", text(s(ticket, "appId").to_owned()).font(code).color(c.muted_foreground).wrap_anywhere()))
-        .child(fact("Tool", text(s(ticket, "toolName").to_owned()).font(code).color(c.muted_foreground)));
-    let badge = row()
-        .min_h(20.0)
-        .gap(4.0)
-        .items_center()
-        .px(8.0)
-        .radius(999.0)
-        .fill(c.primary.alpha(0.15))
-        .child(icon(&i::MONITOR, 11.0).color(c.primary))
-        .child(text("Computer Use").font(strong).color(c.primary));
-    let head = col()
-        .w_full()
-        .child(row().w_full().gap(8.0).items_center().child(text(heading.clone()).font(heading_font).color(c.foreground).grow(1.0).min_w(0.0)).child(badge))
-        .child(text(summary(agent, action, app_name)).font(body).color(c.muted_foreground).wrap().mt(2.0))
-        .child(facts);
-    let options: Vec<String> = ticket.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|o| o.as_str().map(str::to_owned)).collect();
-    let buttons = options.iter().map(|option| {
-        let deny = option == "deny";
-        let b = Button::new(option_label(option, action))
-            .icon(if deny { &i::SHIELD_ALERT } else { &i::SHIELD_CHECK })
-            .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm });
-        let b = if option == "allow_session" {
-            b
-        } else if deny {
-            b.variant(ButtonVariant::Ghost).ink(c.muted_foreground)
-        } else {
-            b.variant(ButtonVariant::Outline)
-        };
-        let button = b.disabled(!armed).build(t).key(format!("{prefix}-{option}"));
-        if !armed {
-            // Takes the press and does nothing, as a disabled button does, so it never falls
-            // through to what is under the card.
-            return button.on_press(|_: &mut S| {});
-        }
-        let (request, option) = (request.clone(), option.clone());
-        button.on_press(move |s: &mut S| answer(s, request.clone(), option.clone()))
-    });
-    let card = col()
-        .key(format!("{prefix}-{request}"))
-        .role("region")
-        .label(heading)
-        .w_full()
-        .px(if phone { 14.0 } else { 16.0 })
-        .py(12.0)
-        .radius(8.0)
-        .border(1.0, c.border)
-        .fill(c.card)
-        .child(head)
-        .child(row().w_full().mt(10.0).gap(8.0).items_center().flex_wrap().children(buttons.collect::<Vec<_>>()));
-    crate::paint::shadows(card, &t.shadows.shadow_control)
+        .gap(8.0)
+        .px(INSET)
+        .pt(14.0)
+        .pb(12.0)
+        .child(consent_head(t, heading.clone(), Some(badge), text(summary(agent, action, app_name)).wrap(), phone))
+        .child(facts(t, lines));
+    let card = col().key(format!("{prefix}-{}", s(ticket, "requestId"))).role("region").label(heading).w_full().child(body);
+    panel(t, card.child(answers(t, ticket, prefix, |option| option_label(option, action), phone, armed, answer)))
 }

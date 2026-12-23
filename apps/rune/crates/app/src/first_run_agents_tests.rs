@@ -2,6 +2,7 @@
 
 use client::ws::Command;
 use model::settings::accounts::Provider;
+use model::setup::{PRIVACY_STEP, PROJECT_STEP};
 use rune::{Env, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -175,7 +176,7 @@ fn with_no_ready_agent_the_step_offers_set_up_later() {
     assert!(shows(&rt, "Continue"));
     assert!(!present(&rt, "onboarding-show-all"), "no toggle when every agent is on the short list");
     tap(&mut rt, "onboarding-later");
-    assert_eq!(rt.state.first_run.step, 2);
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP);
     assert_eq!(rt.state.first_run.agent, None);
 }
 
@@ -281,7 +282,7 @@ fn landing_saves_and_remembers_a_catalog_only_pick() {
     let mut rt = runtime(s);
     assert!(shows(&rt, "Continue with Codex"));
     tap(&mut rt, "onboarding-continue");
-    assert_eq!(rt.state.first_run.step, 2);
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP);
     rt.update_if(|s, _| {
         s.finish_onboarding(None);
         true
@@ -371,7 +372,7 @@ fn landing_waits_for_the_save_before_opening_the_launcher() {
     let mut rt = runtime(s);
     rt.update_if(|s, _| {
         s.first_run.agent = Some("acp-registry:codex-acp".into());
-        s.onboarding_step(2);
+        s.onboarding_step(PROJECT_STEP);
         s.finish_onboarding(None);
         true
     });
@@ -397,12 +398,13 @@ fn back_is_off_while_the_landing_waits_for_its_save() {
     let mut rt = runtime(s);
     tap(&mut rt, "onboarding-continue");
     rt.update_if(|s, _| {
+        s.onboarding_step(PROJECT_STEP);
         s.finish_onboarding(None);
         true
     });
     rt.frame(0.05);
     tap(&mut rt, "onboarding-back");
-    assert_eq!(rt.state.first_run.step, 2, "Back does nothing while landing");
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP, "Back does nothing while landing");
     let call = agent_write_call(&rt.state);
     reply_to(&mut rt, call, Ok(json!({ "revision": 2 })));
     assert!(!rt.state.onboarding_shown());

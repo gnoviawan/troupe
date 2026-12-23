@@ -254,6 +254,9 @@ impl State {
         if self.settings_page().id == crate::settings_remote_access::PAGE {
             self.remote_access_opened();
         }
+        if self.settings_page().id == model::privacy::PAGE {
+            self.privacy_page_opened();
+        }
         if self.settings_page().id == model::settings::troupe_mcp::PAGE {
             self.troupe_mcp_opened();
         }
