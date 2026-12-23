@@ -6,7 +6,7 @@
 //! `useTerminalExitNotification` and `sendDesktopNotification`'s web half.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -17,6 +17,7 @@ use model::workspace::Tab;
 use serde_json::Value;
 
 use crate::State;
+use crate::crew::first_run::{Path, Step};
 
 /// Posts one notice for the shell. A click comes back through [`State::notification_clicked`]
 /// with the notice's [`Target::encode`].
@@ -67,6 +68,9 @@ pub struct NotifyUi {
     pub(crate) pending_terminal: Option<(String, String)>,
     /// Clicks the browser's notifications reported, waiting for the next poll.
     pub(crate) clicks: Rc<RefCell<VecDeque<String>>>,
+    /// Waiting requests the approvals ledger pinged for (`crew::notices`): the chat notifier
+    /// stays quiet about them when their chat loads.
+    pub(crate) ledger_pinged: BTreeSet<String>,
     /// The shell's last answer about the system permission; none before it answers.
     pub(crate) permission: Option<Permission>,
     /// Permission reads the shell was sent, and whether each one asked.
@@ -86,6 +90,7 @@ impl Default for NotifyUi {
             visible: true,
             pending_terminal: None,
             clicks: Rc::default(),
+            ledger_pinged: BTreeSet::new(),
             permission: None,
             #[cfg(test)]
             permission_reads: Vec::new(),
@@ -97,13 +102,22 @@ impl Default for NotifyUi {
 
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
-    s.notify.focused = focused;
+    s.window_focused(focused);
 }
 
 impl State {
     /// A `notifyOn*` switch; on until the user turns it off, as the settings default it.
     fn notify_setting(&self, key: &str) -> bool {
         self.settings.get(key) != &Value::Bool(false)
+    }
+
+    /// The window took or lost focus. Coming back from the system's settings may have changed the
+    /// permission the first run's Apps step shows.
+    pub(crate) fn window_focused(&mut self, focused: bool) {
+        self.notify.focused = focused;
+        if focused && self.onboarding_shown() && self.first_run.crew.path == Path::Crew(Step::Apps) {
+            self.read_notification_permission(false);
+        }
     }
 
     pub(crate) fn notifies_needs_you(&self) -> bool {
@@ -217,7 +231,7 @@ impl State {
         let viewing = match self.notify_active_tab() {
             _ if !self.window_watched() => None,
             // Crew covers Code's tabs.
-            _ if self.in_crew() => self.crew_chat_session(),
+            _ if self.in_crew() => self.crew_viewed_chat(),
             Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
             _ => None,
         };
@@ -232,6 +246,11 @@ impl State {
             log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
         }
         for event in step.send {
+            if let chat::Event::NeedsApproval { request_id, .. } = &event
+                && self.notify.ledger_pinged.contains(request_id)
+            {
+                continue;
+            }
             let session_id = event.session_id();
             let session = self.session.chat.acp.sessions.get(session_id);
             let project = session

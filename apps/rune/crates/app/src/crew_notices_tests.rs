@@ -45,6 +45,24 @@ fn a_new_request_pings_once_with_its_member() {
 }
 
 #[test]
+fn a_chat_that_loads_later_does_not_ping_again() {
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
+    let more = one_more(&s);
+    s.apply(requests_frame(more));
+    let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "projectId": "p-a" });
+    let acp = &mut s.session.chat.acp;
+    acp.sessions.insert("crew-leo".into(), serde_json::from_value(session).expect("a session"));
+    s.notify_tick(1.0, true);
+    for (at, id) in [(2.0, "perm-new"), (3.0, "perm-newer")] {
+        let permission = json!({ "requestId": id, "agentId": "assistant", "sessionId": "crew-leo", "options": [], "toolCall": null });
+        s.session.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
+        s.notify_tick(at, true);
+    }
+    assert_eq!(bodies(&s), ["Leo — needs approval"; 2], "one for each request");
+}
+
+#[test]
 fn what_already_waited_at_startup_does_not_ping() {
     let mut s = connected();
     s.apply(requests_frame(ledger(&waiting())));
@@ -59,6 +77,13 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
     let more = one_more(&s);
     s.apply(requests_frame(more.clone()));
     assert!(bodies(&s).is_empty(), "Today shows it");
+
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
+    s.open_crew_page(CrewPage::Today);
+    s.edit_crew_member(None);
+    s.apply(requests_frame(more.clone()));
+    assert_eq!(bodies(&s), ["Leo — needs approval"], "the hire page covers Today");
 
     let mut s = waiting();
     s.apply(requests_frame(ledger(&s)));

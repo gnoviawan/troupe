@@ -31,10 +31,21 @@ impl State {
                 (event, self.crew_approval_name(r))
             })
             .collect();
+        let mut pinged = std::mem::take(&mut self.notify.ledger_pinged);
+        pinged.retain(|id| self.crew_ui.approvals.pending().any(|r| r.request_id == *id));
         for (event, name) in fresh {
+            if let ChatEvent::NeedsApproval { request_id, .. } = &event {
+                pinged.insert(request_id.clone());
+            }
             let notice = crate::push::chat_notice(&event, None, Some(&name), self.push.hide_content);
             self.post_notice(notice);
         }
+        self.notify.ledger_pinged = pinged;
+    }
+
+    /// The member chat on screen in Crew; none while the hire page covers it.
+    pub(crate) fn crew_viewed_chat(&self) -> Option<String> {
+        self.crew_chat_session().filter(|_| !super::shell::hiring(self))
     }
 
     /// The chat notifier pings for this chat, or the user is looking at the request.
@@ -45,7 +56,8 @@ impl State {
         }
         self.window_watched()
             && self.in_crew()
-            && (self.crew.crew_page == CrewPage::Today || self.crew_chat_session().as_deref() == Some(session))
+            && !super::shell::hiring(self)
+            && (self.crew.crew_page == CrewPage::Today || self.crew_viewed_chat().as_deref() == Some(session))
     }
 
     /// A click on a notice about `session`: its member's chat, or Today when it waits in a chat

@@ -561,4 +561,10 @@ fn the_apps_step_reads_the_permission_without_asking() {
     let mut s = suggested();
     s.crew_step(Step::Apps);
     assert_eq!(s.notify.permission_reads, [false]);
+    s.window_focused(false);
+    s.window_focused(true);
+    assert_eq!(s.notify.permission_reads, [false, false], "back from the system's settings");
+    s.crew_step(Step::Meet);
+    s.window_focused(true);
+    assert_eq!(s.notify.permission_reads.len(), 2, "no other step shows it");
 }
