@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,6 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.AgentLogo
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -67,7 +68,7 @@ internal fun SubagentStatusIcon(status: SubagentStatus, waiting: Boolean = false
 /**
  * The 32dp avatar (28dp small) with its 10dp corner mark: a spinner while running, else a dot in
  * the status tone, ringed in [ring] (`SubagentAvatar`, `AvatarStatusMark`, `SubagentRow.tsx:71-171`).
- * The agent's own glyph is a follow-up; the generic Bot stands in.
+ * It wears the [logo] of the agent that runs it (`SubagentGlyph`), else the generic Bot.
  */
 @Composable
 internal fun SubagentAvatar(
@@ -76,8 +77,7 @@ internal fun SubagentAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
     ring: Color = TroupeTheme.colors.card,
-    icon: ImageVector = TroupeIcons.Bot,
-    iconTint: Color = TroupeTheme.colors.foreground,
+    logo: AgentLogoSpec? = null,
 ) {
     val colors = TroupeTheme.colors
     Box(modifier.size(size)) {
@@ -88,7 +88,8 @@ internal fun SubagentAvatar(
                 .background(colors.muted, TroupeRadii.Full),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+            val bot = @Composable { Icon(TroupeIcons.Bot, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(16.dp)) }
+            if (logo == null) bot() else AgentLogo(spec = logo, size = 16.dp, placeholder = bot)
         }
         val dot = when {
             waiting -> colors.warning
@@ -142,7 +143,7 @@ fun SubagentRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SubagentAvatar(row.status, row.waiting, ring = ring)
+        SubagentAvatar(row.status, row.waiting, ring = ring, logo = row.agentLogo)
         Column(Modifier.weight(1f)) {
             Text(row.title, style = type.row.copy(fontWeight = FontWeight.Medium), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val detail = row.detail
@@ -181,7 +182,7 @@ private const val MAX_AVATARS = 3
 fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: Modifier = Modifier) {
     val env = LocalWorkEnvironment.current
     val members = calls.map { it to subagentStatus(it, parentTurn, env.agentLive) }
-    val rows = members.map { (call, status) -> subagentRowState(call, status, env.nowMs) }
+    val rows = members.map { (call, status) -> subagentRowState(call, status, env.nowMs, env.subagentLogos[call.toolCallId]) }
     val siblings = calls.map { it.toolCallId }
     val open = { row: SubagentRowState -> env.onEvent(WorkEvent.OpenSubagent(row.toolCallId, siblings)) }
     if (rows.size == 1) {
@@ -221,7 +222,7 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
                             .background(colors.background, TroupeRadii.Full),
                         contentAlignment = Alignment.Center,
                     ) {
-                        SubagentAvatar(row.status, row.waiting, size = 28.dp, ring = colors.background)
+                        SubagentAvatar(row.status, row.waiting, size = 28.dp, ring = colors.background, logo = row.agentLogo)
                     }
                 }
                 val extra = rows.size - MAX_AVATARS

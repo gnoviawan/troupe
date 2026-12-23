@@ -287,10 +287,11 @@ data class ShellConfirm(
 data class ShellUiState(
     /** The chat on screen's title, for its top bar. */
     val title: String = ShellTitles.NO_TAB,
-    /** The chat on screen's `agent · project` line. */
-    val subtitle: String = HomeChat.NO_PROJECT,
-    /** The chat on screen's agent name, kept when a status word replaces the place. */
+    /** Where the chat on screen runs: its project, "Quick chat" or "No project"; the branch follows it. */
+    val place: String = HomeChat.NO_PROJECT,
+    /** The chat on screen's agent: its logo leads the top bar's second line, its name is what TalkBack reads there. */
     val agentName: String? = null,
+    val agentLogo: AgentLogoSpec? = null,
     /** Chats that need the user, other than the one on screen: the amber count on Chats. */
     val attentionCount: Int = 0,
     val canNewChat: Boolean = true,

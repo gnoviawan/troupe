@@ -87,6 +87,7 @@ fun NewChatLauncherScreen(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     autoFocus: Boolean = true,
+    voice: VoiceInput = rememberVoiceInput(),
 ) {
     val colors = TroupeTheme.colors
     BackHandler { onEvent(LauncherEvent.Close) }
@@ -114,7 +115,17 @@ fun NewChatLauncherScreen(
                     )
                 }
                 if (state.menu == null) ContextStrip(state, onEvent)
-                ComposerCard {
+                if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
+                val listening = voice.phase as? VoicePhase.Listening
+                if (listening != null) {
+                    ComposerCard {
+                        VoiceWaveRow(listening)
+                        VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
+                            val words = voice.use()
+                            if (words.isNotBlank()) onEvent(LauncherEvent.DraftChanged(state.draft.insertDictation(words)))
+                        })
+                    }
+                } else ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }
                     AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(LauncherEvent.Assist(it)) }
                     ComposerInput(
@@ -128,7 +139,7 @@ fun NewChatLauncherScreen(
                         onDraftChange = { onEvent(LauncherEvent.DraftChanged(it)) },
                         onSubmitShortcut = { if (state.canLaunch) onEvent(LauncherEvent.Launch) },
                     )
-                    LauncherToolbar(state, onEvent)
+                    LauncherToolbar(state, onEvent, voice)
                 }
             }
         }
@@ -296,7 +307,7 @@ private fun RecentRow(chat: LauncherRecentChat, onClick: () -> Unit) {
  * truncate before Send moves.
  */
 @Composable
-private fun LauncherToolbar(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
+private fun LauncherToolbar(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit, voice: VoiceInput) {
     val focus = LocalFocusManager.current
     val picker = state.picker
     val open = {
@@ -337,6 +348,7 @@ private fun LauncherToolbar(state: LauncherUiState, onEvent: (LauncherEvent) -> 
                 modifier = Modifier.weight(1f, fill = false).testTag("model-picker"),
             )
         }
+        if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
         SendButton(
             mode = if (state.canLaunch) SendMode.Send else SendMode.SendDisabled,
             label = "Start agent chat",

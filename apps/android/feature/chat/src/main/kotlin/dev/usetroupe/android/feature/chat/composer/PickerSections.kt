@@ -1,53 +1,33 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
-
-/** The agent row holds four tiles (`c-agents`: four columns). */
-const val AGENT_TILE_COLUMNS = 4
+import java.text.Collator
 
 /** A segmented control holds at most this many choices; a longer list falls back to a row that opens it. */
 const val SEGMENT_MAX = 3
-
-/** The model search shows past this many models, or while a search is typed. */
-const val MODEL_SEARCH_THRESHOLD = 12
-
-/** One agent tile: the logo, the name, the keycap when [current], a download badge when [needsInstall]. */
-@Immutable
-data class AgentTile(val agent: AgentChoice, val current: Boolean) {
-    val needsInstall: Boolean get() = agent.group == AgentGroup.Install
-}
-
-/** The agent row: up to [AGENT_TILE_COLUMNS] tiles, the last one `More agents` when [more]. */
-@Immutable
-data class AgentRow(val tiles: List<AgentTile>, val more: Boolean)
 
 /** One choice of a segmented control. */
 @Immutable
 data class Segment(val value: String, val label: String, val enabled: Boolean = true)
 
-/** One row of the sheet's Settings group, in the agent's own option ids and values. */
+/** One control under the agent list, in the agent's own option ids and values. */
 @Immutable
 sealed interface SettingRow {
     val optionId: String
     val label: String
 
-    /**
-     * A segmented control. [inline] puts [label] on the left (Effort); otherwise the control
-     * spans the row and [label] is only spoken (Mode). No segment is picked when [value] is not
-     * one of [segments] (a risky mode is on).
-     */
+    /** A keycap segment under its [label] (Effort). */
     @Immutable
     data class Segmented(
         override val optionId: String,
         override val label: String,
         val value: String?,
         val segments: List<Segment>,
-        val inline: Boolean,
     ) : SettingRow
 
-    /** A risky mode split out of the mode control: a warning dot and `Risky`; a tap asks first. */
+    /** The mode: one row showing [valueName] that opens the mode list (B3). */
     @Immutable
-    data class Bypass(override val optionId: String, override val label: String, val value: String, val on: Boolean) : SettingRow
+    data class Mode(override val optionId: String, override val label: String, val value: String?, val valueName: String?) : SettingRow
 
     @Immutable
     data class Toggle(override val optionId: String, override val label: String, val checked: Boolean) : SettingRow
@@ -57,44 +37,39 @@ sealed interface SettingRow {
     data class Choices(override val optionId: String, override val label: String, val valueName: String?) : SettingRow
 }
 
-/** What the sheet's root shows, top to bottom (`c-agent-picker`). */
+/** What the sheet's root shows, top to bottom (B1). */
 @Immutable
 data class PickerSheetModel(
-    val agents: AgentRow,
+    /** The agents that can start, A to Z, with the current one even when it cannot. */
+    val agents: List<AgentChoice>,
+    /** Behind "More agents": those to set up, then those to install, each A to Z. */
+    val more: List<AgentChoice>,
     /** The picked agent cannot start yet: says where to set it up. */
     val hint: String?,
-    val showSearch: Boolean,
     val settings: List<SettingRow>,
 )
 
+/**
+ * `selector-model.ts` `orderAgentTabs` and `splitAgentTabs`: Ready, then Needs setup, then
+ * Install, each A to Z ignoring case and accents. Only Ready agents sit on the root; the rest go
+ * behind "More agents", so a host with dozens of registry agents still shows the user's own first.
+ */
 fun pickerSheet(picker: ModelPickerState): PickerSheetModel {
-    val modelCount = (picker.models as? ModelListState.Loaded)?.models?.size ?: 0
+    val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
+    val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenComparator { a, b -> collator.compare(a.name, b.name) })
+    val (root, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId }
     return PickerSheetModel(
-        agents = agentRow(picker.agents, picker.viewingAgentId),
-        hint = picker.viewingAgent?.let(::agentHint),
-        showSearch = picker.query.isNotEmpty() || modelCount > MODEL_SEARCH_THRESHOLD,
-        settings = if (picker.query.isBlank()) settingRows(picker.options) else emptyList(),
+        agents = root,
+        more = more,
+        hint = picker.agent?.let(::agentHint),
+        settings = settingRows(picker.options),
     )
 }
 
 /**
- * Ready agents first, then those that need setup, then those to install. When they do not fit,
- * the last tile is `More agents`, and the current agent takes the slot before it if it would
- * otherwise be hidden.
- */
-fun agentRow(agents: List<AgentChoice>, currentId: String): AgentRow {
-    val ordered = AgentGroup.entries.flatMap { group -> agents.filter { it.group == group } }
-    val more = ordered.size > AGENT_TILE_COLUMNS
-    var shown = if (more) ordered.take(AGENT_TILE_COLUMNS - 1) else ordered
-    val current = ordered.firstOrNull { it.id == currentId }
-    if (current != null && current !in shown) shown = shown.dropLast(1) + current
-    return AgentRow(shown.map { AgentTile(it, it.id == currentId) }, more)
-}
-
-/**
- * The hint under the agent row. This client installs no agents and signs in to none (the
- * launcher banner, `ChatMapping.banner`), so the hint says where to do it instead of offering a
- * button.
+ * The hint under the agent list. Installing needs the client to save the agent's launch config
+ * after the host's `install_acp_agent` (`agent-setup.ts:101-147`), which this client does not do
+ * yet, so the hint says where to do it instead of offering a button.
  */
 fun agentHint(agent: AgentChoice): String? = when (agent.group) {
     AgentGroup.Ready -> null
@@ -102,36 +77,20 @@ fun agentHint(agent: AgentChoice): String? = when (agent.group) {
     AgentGroup.Setup -> "${agent.name} needs setup. Finish it in Troupe on the computer."
 }
 
-/** Effort-like choices, then the mode and its risky choices, then switches. */
+/** Effort-like choices, then the mode, then switches. */
 fun settingRows(options: List<AgentOption>): List<SettingRow> {
     val choices = options.filterIsInstance<AgentOption.Choice>()
     return choices.filter { !it.isMode }.map(::choiceRow) +
-        choices.filter { it.isMode }.flatMap(::modeRows) +
+        choices.filter { it.isMode }.map { SettingRow.Mode(it.id, it.label, it.value, it.current?.let { c -> modeChipLabel(c.value, c.name) }) } +
         options.filterIsInstance<AgentOption.Toggle>().map { SettingRow.Toggle(it.id, it.label, it.checked) }
 }
 
 private fun choiceRow(option: AgentOption.Choice): SettingRow =
     if (option.choices.size <= SEGMENT_MAX) {
-        SettingRow.Segmented(option.id, option.label, option.value, option.choices.map { Segment(it.value, it.name, !it.unavailable) }, inline = true)
+        SettingRow.Segmented(option.id, option.label, option.value, option.choices.map { Segment(it.value, it.name, !it.unavailable) })
     } else {
         SettingRow.Choices(option.id, option.label, option.current?.name)
     }
-
-private fun modeRows(option: AgentOption.Choice): List<SettingRow> {
-    val (risky, safe) = option.choices.partition { isRiskyMode(it.value) }
-    val control = when {
-        safe.isEmpty() -> null
-        safe.size <= SEGMENT_MAX -> SettingRow.Segmented(
-            option.id,
-            option.label,
-            option.value,
-            safe.map { Segment(it.value, modeChipLabel(it.value, it.name), !it.unavailable) },
-            inline = false,
-        )
-        else -> SettingRow.Choices(option.id, option.label, option.current?.takeIf { it in safe }?.let { modeChipLabel(it.value, it.name) })
-    }
-    return listOfNotNull(control) + risky.filter { !it.unavailable }.map { SettingRow.Bypass(option.id, it.name, it.value, on = it.value == option.value) }
-}
 
 /** `bypassPermissions` and its kin: run everything without asking (`mode-menu.tsx:34-47`). */
 fun isRiskyMode(modeId: String?): Boolean = modeRisk(modeId) == ModeRisk.Danger

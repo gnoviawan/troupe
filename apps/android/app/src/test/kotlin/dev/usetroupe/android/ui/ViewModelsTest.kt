@@ -326,7 +326,9 @@ class ViewModelsTest {
         runCurrent()
         assertEquals(0, vm.state.value.attentionCount)
         assertEquals("Add dark mode to settings", vm.state.value.title)
-        assertEquals("Claude Code \u00B7 troupe-web", vm.state.value.subtitle)
+        assertEquals("troupe-web", vm.state.value.place)
+        assertEquals("Claude Code", vm.state.value.agentName)
+        assertEquals("claude-acp", vm.state.value.agentLogo?.templateId)
     }
 
     @Test
@@ -1007,13 +1009,14 @@ class ViewModelsTest {
     }
 
     @Test
-    fun anOpenChatListsEveryAgentToSwitchTo() = runTest(main.dispatcher) {
+    fun anOpenChatListsEveryAgentOnTheHost() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
         assertEquals(listOf(Fixtures.claude.configId, Fixtures.codex.configId), vm.composer.value.picker.agents.map { it.id })
+        assertEquals(Fixtures.claude.configId, vm.composer.value.picker.agentId)
     }
 
     private fun TestScope.switchingChat(ws: FakeWorkspace): Pair<ChatViewModel, MutableList<ChatNav>> {
@@ -1044,14 +1047,14 @@ class ViewModelsTest {
         runCurrent()
         val composer = vm.composer.value
         assertEquals("→ Gemini CLI", composer.picker.label)
-        assertEquals(ChatViewModel.ARMED_HINT, composer.picker.effortLabel)
-        assertEquals("Message Gemini CLI…", composer.placeholder)
+        assertEquals(ChatViewModel.ARMED_HINT, composer.picker.note)
+        assertEquals("the armed agent answers next", "Gemini CLI", composer.agentName)
         assertFalse("arming closes the sheet", composer.picker.sheetOpen)
 
         vm.pick(Fixtures.claude.configId)
         runCurrent()
         assertEquals("the chat's own agent cancels", SwitchState.Idle, ws.switchFlow("c2").value)
-        assertEquals("Message Claude Code…", vm.composer.value.placeholder)
+        assertEquals("Claude Code", vm.composer.value.agentName)
     }
 
     @Test
@@ -1120,7 +1123,7 @@ class ViewModelsTest {
 
         assertEquals("Could not switch agent: npx not found", (vm.composer.value.notice as ComposerNotice.TurnError).message)
         assertEquals("Try the other one", vm.composer.value.draft.text)
-        assertEquals("Message Claude Code…", vm.composer.value.placeholder)
+        assertEquals("Claude Code", vm.composer.value.agentName)
         assertTrue(navs.isEmpty())
     }
 

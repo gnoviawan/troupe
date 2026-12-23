@@ -1,0 +1,105 @@
+# C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. The user's own agents
+# come first and every other agent on the host waits behind More agents; the current one opens its
+# models, Effort is a segment, Mode opens its own list.
+# Then the mic, with the microphone revoked: refusing the system prompt shows the
+# warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
+# offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
+# effort for a chat made on another device; the phone reads all of them from the history page.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BCONTROLS%5D%20%5BREPLY%3A8%5D%20C2%20agent%20sheet&subdir=composer-row-e2e
+      OUTPUT: chat
+- extendedWaitUntil:
+    visible: "(?s).*C2 agent sheet, .*"
+    timeout: 30000
+- tapOn: "(?s).*C2 agent sheet, .*"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Send message"
+    timeout: 30000
+- assertVisible: "Ask anything…"
+- takeScreenshot: composer-idle
+# The pill's spoken label ends with the agent's name.
+- tapOn: "(?s).*\\. Fake Longrun"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 10000
+- assertVisible: "Fake Longrun"
+- assertVisible: "More agents"
+- takeScreenshot: b1-agent-sheet
+# The host's registry agents nobody saved a config for wait behind More agents, grouped.
+- tapOn: "More agents"
+- extendedWaitUntil:
+    visible: "Needs setup"
+    timeout: 10000
+- takeScreenshot: b1-more-agents
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 5000
+- tapOn: "High"
+- waitForAnimationToEnd
+- takeScreenshot: b1-effort-high
+# Mode: the row names the current mode and opens the list the host sent.
+- tapOn: "Ask first"
+- extendedWaitUntil:
+    visible: "Plan"
+    timeout: 10000
+- takeScreenshot: b3-mode-sheet
+- tapOn: "Plan"
+- waitForAnimationToEnd
+# Models: the current agent's row opens them, with search.
+- tapOn:
+    text: "Fake Longrun"
+    below: "Agent"
+- extendedWaitUntil:
+    visible: "Search models"
+    timeout: 10000
+- takeScreenshot: b2-model-sheet
+- pressKey: back
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 5000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
+- assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
+- takeScreenshot: pill-plan-high
+# Voice: refuse the microphone, then the banner offers Allow (H3). launchApp grants every
+# permission by default (common/workspace.yaml), so relaunch with the microphone revoked, and
+# come back to the chat whether the app reopens it or lands on Home.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+    permissions:
+      android.permission.RECORD_AUDIO: deny
+- extendedWaitUntil:
+    visible: "Send message|(?s).*C2 agent sheet, .*"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "Send message"
+    commands:
+      - tapOn: "(?s).*C2 agent sheet, .*"
+      - extendedWaitUntil:
+          visible: "Send message"
+          timeout: 30000
+# The CI emulator has Google's recognizer, so the mic is there; the system asks first.
+- tapOn: "Dictate"
+- extendedWaitUntil:
+    visible:
+      id: "com.android.permissioncontroller:id/permission_deny_button"
+    timeout: 10000
+- tapOn:
+    id: "com.android.permissioncontroller:id/permission_deny_button"
+- extendedWaitUntil:
+    visible: "Troupe needs the microphone to dictate."
+    timeout: 10000
+- assertVisible: "Allow"
+- takeScreenshot: h3-mic-blocked

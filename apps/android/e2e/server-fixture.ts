@@ -11,7 +11,7 @@
  *   POST /pair?access=view-only   a fresh pairing link for the emulator: {link, code, hostId, key}
  *                          (access is full-control unless the query says view-only)
  *   GET  /chats            the host's chat list: {chats: [{sessionId, title, projectId, ...}]}
- *   POST /chats/create?prompt=&project=   one more chat, made as the seeded one, in the project with
+ *   POST /chats/create?prompt=&project=&subdir=   one more chat, made as the seeded one, in the project with
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
@@ -73,7 +73,7 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -525,15 +525,18 @@ class Fixture {
    * running after 5 s (an unanswered permission, a `[DURATION:n]`) is left running: the socket
    * stays open until it ends and the chat is returned at once.
    */
-  async createChat(prompt: string, projectId?: string): Promise<{ sessionId: string; title: string }> {
+  async createChat(prompt: string, projectId?: string, subdir?: string): Promise<{ sessionId: string; title: string }> {
     const project = SEED.projects.find((p) => p.id === projectId) ?? SEED.projects[0]
+    // A `subdir` of `composer-row-e2e` gets the fake's modes, model and effort options.
+    const cwd = subdir ? join(this.workspace, project.dir, basename(subdir)) : join(this.workspace, project.dir)
+    if (subdir) await mkdir(cwd, { recursive: true })
     const ws = await Ws.open()
     let turn: Promise<unknown> | null = null
     try {
       const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
-        cwd: join(this.workspace, project.dir),
+        cwd,
         mcpServers: [],
         ephemeral: false,
         projectId: project.id
@@ -756,7 +759,7 @@ async function main(): Promise<void> {
           case 'POST /chats/create': {
             const prompt = url.searchParams.get('prompt') ?? ''
             if (!prompt) return json({ error: 'prompt is required' }, 400)
-            return json(await fixture.createChat(prompt, url.searchParams.get('project') ?? undefined))
+            return json(await fixture.createChat(prompt, url.searchParams.get('project') ?? undefined, url.searchParams.get('subdir') ?? undefined))
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })

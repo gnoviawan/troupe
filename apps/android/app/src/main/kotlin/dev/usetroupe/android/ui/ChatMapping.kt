@@ -320,15 +320,21 @@ object ChatMapping {
     fun queue(prompt: PromptState): List<UiQueuedPrompt> =
         prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly) }
 
-    /** `selector-model.ts` `AGENT_GROUPS`: ready, needs setup, install. */
-    fun group(entry: ComposerAgentEntry): AgentGroup = when (entry.status) {
-        AgentStatus.Ready -> if (entry.ready) AgentGroup.Ready else AgentGroup.Setup
-        AgentStatus.InstallRequired -> AgentGroup.Install
-        AgentStatus.NeedsRuntime, AgentStatus.ManualInstall, AgentStatus.Unavailable -> AgentGroup.Setup
+    /**
+     * `selector-model.ts` `agentGroup`: an agent the host has not installed is Install; an
+     * installed one the user has saved no config for is Needs setup, unless it is [currentKey]
+     * (the launcher can hold one before its config is saved); the rest are Ready. A catalog agent
+     * the host could start through npx is not Ready until it is saved, so a busy registry does
+     * not bury the user's own agents.
+     */
+    fun group(entry: ComposerAgentEntry, currentKey: String?): AgentGroup = when {
+        entry.status != AgentStatus.Ready -> AgentGroup.Install
+        !entry.stored && entry.configId != currentKey -> AgentGroup.Setup
+        else -> AgentGroup.Ready
     }
 
-    fun agents(entries: List<ComposerAgentEntry>): List<AgentChoice> =
-        entries.map { AgentChoice(id = it.configId, name = it.name, group = group(it), logo = logo(it)) }
+    fun agents(entries: List<ComposerAgentEntry>, currentKey: String?): List<AgentChoice> =
+        entries.map { AgentChoice(id = it.configId, name = it.name, group = group(it, currentKey), logo = logo(it)) }
 
     /** The row's logo inputs (`EntryGlyph`): the stored config's icon, the registry id, the host overlay. */
     fun logo(entry: ComposerAgentEntry): AgentLogoSpec = AgentLogoSpec(
@@ -414,7 +420,7 @@ object ChatMapping {
             effortLabel = effort,
             modeId = controls.currentModeId,
             enabled = enabled,
-            agents = agents(entries),
+            agents = agents(entries, agentKey),
             models = models,
             options = options,
             emptyChat = emptyChat,

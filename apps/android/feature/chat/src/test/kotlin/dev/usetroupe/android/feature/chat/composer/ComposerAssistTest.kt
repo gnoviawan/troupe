@@ -52,7 +52,8 @@ class ComposerAssistTest {
     @Test
     fun `the current value is marked and has no event, a risky mode is left out`() {
         val mode = slash(typed("/")).sections.single { it.heading == "Mode" }.rows.map { it as SlashRow.Control }
-        assertEquals(listOf("Ask first", "Accept edits", "Plan only"), mode.map { it.label })
+        // The host's mode names, as the agent sheet's Mode list shows them (chat spec v2 B3: "Plan").
+        assertEquals(listOf("Ask first", "Accept edits", "Plan"), mode.map { it.label })
         assertTrue(mode.first().selected)
         assertNull(mode.first().event)
         assertEquals(ModelPickerEvent.SetOption("mode", "plan"), mode.last().event)

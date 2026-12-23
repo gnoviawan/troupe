@@ -113,6 +113,8 @@ data class ComposerAgentEntry(
     val runtimeLauncher: String? = null,
     /** The host overlay's entry for [templateId] (`get_acp_agent_overlay`): logo, brand colour. */
     val hostOverride: AgentOverride? = null,
+    /** The user saved a config for it (`shared/lww/acp/agents`); a host-derived launch command is not one. */
+    val stored: Boolean = false,
 ) {
     val ready: Boolean get() = status == AgentStatus.Ready && config?.spawnable == true
 
@@ -188,6 +190,7 @@ object ComposerProjection {
                         config = config,
                         status = AgentStatus.Ready,
                         installedVersion = agent.installed?.version,
+                        stored = true,
                     ),
                 )
                 continue
@@ -221,6 +224,7 @@ object ComposerProjection {
                     name = config.name,
                     config = config,
                     status = AgentStatus.Ready,
+                    stored = true,
                 ),
             )
         }

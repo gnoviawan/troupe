@@ -124,6 +124,7 @@ class ShellViewModel(
             val chats = data?.chats.orEmpty()
             val entries = data?.entries.orEmpty()
             val current = chats.firstOrNull { it.id.value == chatId } ?: chats.firstOrNull { row -> row.chainIds.any { it.value == chatId } }
+            val agent = ShellMapping.agent(current, entries)
             val hostEntries = rows.map(ShellMapping::hostEntry)
             val projectEntries = ShellMapping.projects(projects, chats)
             val filter = ui.filter.takeIf { f ->
@@ -131,8 +132,9 @@ class ShellViewModel(
             } ?: ChatFilter.All
             ui.copy(
                 title = ShellMapping.title(current),
-                subtitle = ShellMapping.subtitle(projects, current, entries),
-                agentName = ShellMapping.agentName(current, entries),
+                place = ShellMapping.place(projects, current),
+                agentName = agent?.name,
+                agentLogo = agent?.let(ChatMapping::logo),
                 attentionCount = ShellMapping.attention(chats, chatId),
                 canNewChat = data != null,
                 chatOnScreen = chatId,

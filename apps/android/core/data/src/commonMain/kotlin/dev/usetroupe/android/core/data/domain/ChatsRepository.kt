@@ -63,6 +63,10 @@ data class ChatSummary(
     val modelId: String? = null,
     val modelName: String? = null,
     val continuedFrom: SessionId? = null,
+    /** The chat's own git worktree (`PersistedSessionSummary.worktreePath`); null in the project folder. */
+    val worktreePath: String? = null,
+    /** The worktree's branch, when the host recorded it (`worktreeBranch`). */
+    val worktreeBranch: String? = null,
     /**
      * The sessions this row stands for, oldest first, when it folds a switch chain
      * ([SwitchChain.foldChains]); empty for a chat that never switched agents.
@@ -272,6 +276,8 @@ class ChatsRepository(
             modelId = entry.modelId,
             modelName = entry.modelName,
             continuedFrom = entry.continuedFrom,
+            worktreePath = entry.worktreePath,
+            worktreeBranch = entry.worktreeBranch,
         )
     }
 

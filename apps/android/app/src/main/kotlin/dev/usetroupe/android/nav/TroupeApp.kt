@@ -57,7 +57,6 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
 import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
-import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
@@ -91,6 +90,8 @@ import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.files.FilesScreen
 import dev.usetroupe.android.feature.projects.github.GithubHomeBody
 import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderBar
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
@@ -606,16 +607,17 @@ private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEv
 internal fun initials(login: String?): String? =
     login?.filter { it.isLetterOrDigit() }?.take(2)?.uppercase(Locale.ROOT)?.ifEmpty { null }
 
-/** A chat full screen: its top bar (back, title, `agent · project`, ⋮) over the chat. */
+/** A chat full screen: its top bar (back, title, `logo · project · branch · status`, ⋮) over the chat. */
 @Composable
 private fun ChatRoute(vms: AppViewModels, onShell: (ShellEvent) -> Unit, onBack: () -> Unit) {
     val shell by vms.shell.state.collectAsStateWithLifecycle()
     val status by vms.chat.status.collectAsStateWithLifecycle()
+    val branch by vms.chat.branch.collectAsStateWithLifecycle()
     val cover by vms.hosts.cover.collectAsStateWithLifecycle()
     // The transcript's actions sheet draws over the top bar too.
     TranscriptOverlayBox {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status)
+            ChatTopBar(state = shell, onBack = onBack, onEvent = onShell, status = status, branch = branch)
             LinkStrip(vms)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val offline = cover.chatOffline()
@@ -698,10 +700,10 @@ private fun ChatPane(chat: ChatViewModel) {
 
 /**
  * A subagent as a chat of its own (mockup `d-subagent-detail`): the main chat's screen over the
- * subagent's part of the chat. Only three things differ: the subtitle reads "Subagent of <parent>",
- * its prompt reads "From <parent agent>", and the strip's Parent segment goes back. No composer:
- * only the parent agent sends to a subagent, so a read-only bar with Stop stands in for it. Back
- * lands on the parent's Work sheet, still open on Subagents.
+ * subagent's part of the chat. Only three things differ: the subtitle reads "Subagent of <parent>"
+ * after the logo of the agent that runs it, its prompt reads "From <parent agent>", and the strip's
+ * Parent segment goes back. No composer: only the parent agent sends to a subagent, so a read-only
+ * bar with Stop stands in for it. Back lands on the parent's Work sheet, still open on Subagents.
  */
 @Composable
 private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () -> Unit) {
@@ -710,9 +712,12 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
     var confirmStop by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            BackTopBar(
+            ChatHeaderBar(
                 title = state?.title ?: "Subagent",
-                subtitle = state?.let { "Subagent of ${it.parentTitle}" },
+                place = state?.let { "Subagent of ${it.parentTitle}" }.orEmpty(),
+                agentName = null,
+                agentLogo = state?.agentLogo,
+                status = if (state?.running == true) ChatHeaderStatus.Working else null,
                 onBack = onBack,
             )
             val s = state ?: return@Column

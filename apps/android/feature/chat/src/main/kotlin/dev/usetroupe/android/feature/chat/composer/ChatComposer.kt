@@ -49,13 +49,14 @@ fun ComposerScreen(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
+    voice: VoiceInput = rememberVoiceInput(),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
     dock: @Composable () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             transcript()
-            ChatComposer(state, onEvent, editor = editor, dock = dock)
+            ChatComposer(state, onEvent, editor = editor, voice = voice, dock = dock)
         }
         ComposerOverlays(state, onEvent)
     }
@@ -65,7 +66,8 @@ fun ComposerScreen(
  * The phone composer dock: 12dp gutter, 16dp above the keyboard or navigation bar. Top to bottom:
  * the decision cards (approval, question), the labelled queue, then the composer card (mockups
  * `approval`, `c-question`, `c-queue`). The composer stays usable under every card. On a
- * view-only link one card replaces all of it (`c-view-only`).
+ * view-only link one card replaces all of it (`c-view-only`). While dictating, the card is the
+ * waveform and its toolbar (chat spec v2 H1); a refused microphone puts a banner above it (H3).
  */
 @Composable
 fun ChatComposer(
@@ -73,6 +75,7 @@ fun ChatComposer(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
+    voice: VoiceInput = rememberVoiceInput(),
     dock: @Composable () -> Unit = {},
 ) {
     Column(
@@ -96,6 +99,18 @@ fun ChatComposer(
         state.menu?.let { menu ->
             InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }, onPicker = { onEvent(ComposerEvent.Picker(it)) })
         }
+        if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
+        val listening = voice.phase as? VoicePhase.Listening
+        if (listening != null) {
+            DockedComposerCard(dock) {
+                VoiceWaveRow(listening)
+                VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
+                    val words = voice.use()
+                    if (words.isNotBlank()) onEvent(ComposerEvent.DraftChanged(state.draft.insertDictation(words)))
+                })
+            }
+            return@Column
+        }
         DockedComposerCard(dock) {
             state.notice?.let { NoticeDock(it, onEvent) }
             if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp))
@@ -116,6 +131,7 @@ fun ChatComposer(
                 picker = state.picker,
                 onPicker = { onEvent(ComposerEvent.Picker(it)) },
             ) {
+                if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
                 when (state.sendMode) {
                     SendMode.Queue -> {
                         StopButton(prominent = false, onClick = { onEvent(ComposerEvent.Stop) })
@@ -318,6 +334,23 @@ internal fun StopButton(prominent: Boolean, onClick: () -> Unit) {
     ) {
         Box(Modifier.size(12.dp).background(colors.foreground, RoundedCornerShape(2.dp)))
     }
+}
+
+/** The toolbar's mic (chat spec v2 `.tl` mic): starts dictation, asking for the microphone first. */
+@Composable
+internal fun MicButton(enabled: Boolean, onClick: () -> Unit) {
+    val focus = LocalFocusManager.current
+    ToolbarIconButton(
+        icon = ComposerGlyphs.Mic,
+        contentDescription = "Dictate",
+        // The waveform replaces the field, so the keyboard has nothing left to type into.
+        onClick = {
+            focus.clearFocus()
+            onClick()
+        },
+        enabled = enabled,
+        modifier = Modifier.testTag("composer-mic"),
+    )
 }
 
 /** Queue (`.c-qbtn`): the one blue action while a turn runs, labelled, with the list-plus glyph. */

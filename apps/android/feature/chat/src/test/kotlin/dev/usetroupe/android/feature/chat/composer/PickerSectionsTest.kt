@@ -10,24 +10,16 @@ class PickerSectionsTest {
     private val picker = PickerFakes.chat
 
     @Test
-    fun settingsShowEffortModeBypassAndFastInTheAgentsOwnIds() {
+    fun settingsShowEffortThenTheModeRowThenFastInTheAgentsOwnIds() {
         val rows = pickerSheet(picker).settings
         val effort = rows[0] as SettingRow.Segmented
         assertEquals("thought_level", effort.optionId)
-        assertTrue("Effort sits beside its label", effort.inline)
         assertEquals(listOf("Low", "Medium", "High"), effort.segments.map { it.label })
         assertEquals("high", effort.value)
 
-        val mode = rows[1] as SettingRow.Segmented
-        assertEquals("mode", mode.optionId)
-        assertFalse(mode.inline)
-        assertEquals("Bypass is not one of the mode segments", listOf("Ask first", "Accept edits", "Plan only"), mode.segments.map { it.label })
-
-        val bypass = rows[2] as SettingRow.Bypass
-        assertEquals(SettingRow.Bypass("mode", "Bypass permissions", "bypassPermissions", on = false), bypass)
-
-        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[3])
-        assertEquals(4, rows.size)
+        assertEquals(SettingRow.Mode("mode", "Mode", "default", "Ask first"), rows[1])
+        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[2])
+        assertEquals(3, rows.size)
     }
 
     @Test
@@ -35,7 +27,6 @@ class PickerSectionsTest {
         assertTrue(pickerSheet(picker.copy(options = emptyList())).settings.isEmpty())
         val onlyFast = pickerSheet(picker.copy(options = listOf(AgentOption.Toggle("fast", "Fast replies", true)))).settings
         assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast replies", true)), onlyFast)
-        assertTrue("a search hides the settings", pickerSheet(picker.copy(query = "opus")).settings.isEmpty())
     }
 
     @Test
@@ -55,8 +46,7 @@ class PickerSectionsTest {
         )
         val rows = settingRows(listOf(context, modes))
         assertEquals(SettingRow.Choices("context", "Context window", "200K"), rows[0])
-        assertEquals("a risky current mode names no safe choice", SettingRow.Choices("mode", "Mode", null), rows[1])
-        assertEquals(SettingRow.Bypass("mode", "bypassPermissions", "bypassPermissions", on = true), rows[2])
+        assertEquals("the mode row names a risky mode too", SettingRow.Mode("mode", "Mode", "bypassPermissions", "bypassPermissions"), rows[1])
     }
 
     @Test
@@ -83,32 +73,48 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun agentsShowAsOneRowOfTilesWithTheCurrentOneMarked() {
-        val row = pickerSheet(picker).agents
-        assertFalse(row.more)
-        assertEquals(listOf("claude", "codex", "gemini", "opencode"), row.tiles.map { it.agent.id })
-        assertEquals(listOf(true, false, false, false), row.tiles.map { it.current })
-        assertEquals(listOf(false, false, false, true), row.tiles.map { it.needsInstall })
-
-        val chatOnly = pickerSheet(picker.copy(agents = picker.agents.take(1))).agents
-        assertEquals("an open chat shows its own agent", listOf("claude"), chatOnly.tiles.map { it.agent.id })
+    fun readyAgentsSitOnTheRootAndTheRestWaitBehindMore() {
+        val mixed = listOf(
+            AgentChoice("devin", "Devin", group = AgentGroup.Install),
+            AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup),
+            AgentChoice("aider", "aider", group = AgentGroup.Setup),
+            AgentChoice("codex", "Codex"),
+            AgentChoice("claude", "Claude Code"),
+        )
+        val sheet = pickerSheet(picker.copy(agents = mixed))
+        assertEquals("ready ones, A to Z", listOf("claude", "codex"), sheet.agents.map { it.id })
+        assertEquals("setup A to Z ignoring case, then install", listOf("aider", "gemini", "devin"), sheet.more.map { it.id })
+        val busy = pickerSheet(ComposerFakes.fakeLongrun)
+        assertEquals("all 48 of a busy host", 48, busy.agents.size + busy.more.size)
     }
 
     @Test
-    fun manyAgentsEndInMoreAndKeepTheCurrentOneVisible() {
-        val many = picker.agents + (1..6).map { AgentChoice("reg-$it", "Registry $it", group = AgentGroup.Install) }
-        val row = agentRow(many, currentId = "reg-5")
-        assertTrue(row.more)
-        assertEquals(listOf("claude", "codex", "reg-5"), row.tiles.map { it.agent.id })
-        assertEquals(AGENT_TILE_COLUMNS - 1, row.tiles.size)
-        assertEquals(listOf("claude", "codex", "gemini"), agentRow(many, currentId = "codex").tiles.map { it.agent.id })
+    fun theCurrentAgentStaysOnTheRootEvenWhenItCannotStart() {
+        val sheet = pickerSheet(PickerFakes.agentPickerInstall.picker)
+        assertTrue(sheet.agents.any { it.id == "devin" })
+        assertTrue(sheet.more.none { it.id == "devin" })
+    }
+
+    @Test
+    fun moreAgentsOpensItsOwnListAndAPickLandsOnTheRoot() {
+        val more = picker.reduce(ModelPickerEvent.OpenMoreAgents)
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.MoreAgents), more.path)
+        assertTrue(more.reduce(ModelPickerEvent.PickAgent("gemini")).path.isEmpty())
+    }
+
+    @Test
+    fun anArmedSwitchReplacesTheEffortWithItsNote() {
+        val armed = PickerFakes.chat.copy(label = "\u2192 Codex", note = "next message")
+        assertEquals("next message", pillTail(armed))
+        assertEquals("High", pillTail(PickerFakes.chat))
+        assertTrue(pillDescription(armed).startsWith("\u2192 Codex. next message"))
     }
 
     @Test
     fun anAgentThatCannotStartSaysWhereToSetItUp() {
         assertNull(pickerSheet(picker).hint)
         assertEquals(
-            "OpenCode isn't on this computer yet. Add it in Troupe on the computer.",
+            "Devin isn't on this computer yet. Add it in Troupe on the computer.",
             pickerSheet(PickerFakes.agentPickerInstall.picker).hint,
         )
         assertEquals(
@@ -118,11 +124,32 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun searchShowsOnlyForALongModelList() {
-        assertFalse(pickerSheet(picker).showSearch)
-        val long = ModelListState.Loaded((1..13).map { ModelChoice("m$it", "Model $it") }, "m1")
-        assertTrue(pickerSheet(picker.copy(models = long)).showSearch)
-        assertTrue("a typed search keeps the field", pickerSheet(picker.copy(query = "x")).showSearch)
+    fun thePillShowsEffortOnlyWithAModelAndTheModeOnlyPastAskFirst() {
+        assertEquals("High", pillEffort(picker))
+        assertNull(pillEffort(picker.copy(models = ModelListState.NoChoice)))
+        assertFalse(pillShowsMode("default"))
+        assertFalse(pillShowsMode(null))
+        assertTrue(pillShowsMode("plan"))
+        assertTrue(pillShowsMode("bypassPermissions"))
+        assertTrue(isRiskyMode("bypassPermissions"))
+    }
+
+    @Test
+    fun dictationJoinsTheDraftWithOneSpace() {
+        assertEquals("fix the footer", ComposerDraft("").insertDictation("fix the footer").text)
+        assertEquals("Now fix the footer", ComposerDraft("Now").insertDictation("fix the footer").text)
+        assertEquals("Now fix", ComposerDraft("Now ").insertDictation("fix").text)
+        assertEquals("a b c", ComposerDraft("a c", selectionStart = 1).insertDictation("b").text)
+    }
+
+    @Test
+    fun theWaveformAndClockReadTheRecognizer() {
+        assertEquals("0:07", voiceClock(7_400))
+        assertEquals("1:05", voiceClock(65_000))
+        assertEquals(VOICE_BARS, voiceBars(emptyList()).size)
+        assertEquals(1f, voiceBars(List(50) { 1f }).last())
+        assertEquals(0.08f, voiceLevel(-10f))
+        assertEquals(1f, voiceLevel(20f))
     }
 
     @Test

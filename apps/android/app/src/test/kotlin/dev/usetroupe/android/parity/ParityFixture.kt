@@ -59,6 +59,7 @@ class ParityFixture private constructor(private val root: JsonObject) {
             config = command?.let { StoredAgentConfig(id = agent.string("configId"), name = agent.string("name"), command = it) },
             status = if (ready) AgentStatus.Ready else AgentStatus.InstallRequired,
             installable = !ready,
+            stored = command != null,
         )
     }
 

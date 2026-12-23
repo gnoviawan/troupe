@@ -46,6 +46,9 @@ cleartext-off 4 52
 theme 4 51
 switch-read 4 81
 
+# shard 4 (C2)
+composer-agent 4 120
+
 # shard 5 (C3)
 work-sheet 5 420
 

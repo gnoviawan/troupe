@@ -1,7 +1,7 @@
 # C1: chat states no other flow shows, on a chat made on another device (its agent is live, so
 # the phone opens it without a reopen). Against the fake agent (tests/e2e/fake-longrun-agent.ts):
 # - `[CONTROLS]` reports the composer fixture's models and effort before the turn; the chip shows
-#   "Opus 5.5" and the Agent sheet lists both models, read from the history page;
+#   "Opus 5.5" and the Agent sheet's model list has both models, read from the history page;
 # - `[MD]` answers with headings, lists, inline code, a code block, a table, a quote and a long
 #   bare URL, shown in full;
 # - `[THINK]` streams a thought, then answers 6 s later;
@@ -49,10 +49,15 @@ appId: ${APP_ID}
 - takeScreenshot: states-markdown-2
 
 - tapOn: "Opus 5\\.5\\. .*"
+# The sheet's root lists agents; the current agent's row opens its models.
+- tapOn:
+    text: "Fake Longrun"
+    below: "Agent"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 10000
 - takeScreenshot: states-agent-sheet
+- back
 - back
 - extendedWaitUntil:
     notVisible: "Sonnet 5.5"

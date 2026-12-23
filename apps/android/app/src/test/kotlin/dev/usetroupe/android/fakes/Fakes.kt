@@ -139,6 +139,7 @@ object Fixtures {
         name = "Claude Code",
         config = StoredAgentConfig(id = "acp-registry:claude-acp", name = "Claude Code", command = "npx"),
         status = AgentStatus.Ready,
+        stored = true,
     )
 
     /** A second Ready agent, for switching a chat. */
@@ -148,6 +149,7 @@ object Fixtures {
         name = "Gemini CLI",
         config = StoredAgentConfig(id = "acp-registry:gemini-cli", name = "Gemini CLI", command = "npx"),
         status = AgentStatus.Ready,
+        stored = true,
     )
 
     val codex = ComposerAgentEntry(
