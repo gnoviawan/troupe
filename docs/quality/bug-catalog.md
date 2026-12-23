@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 75, tested 25, todo 760.
+Progress on rows that aren't skipped: no property 3, partial 76, tested 25, todo 759.
 
 ## Rows
 
@@ -481,7 +481,7 @@ Progress on rows that aren't skipped: no property 3, partial 75, tested 25, todo
 | `05cc50779` | 2026-10-17 | #913 | agents | needs Rune check | todo |  |  | fix(agents): stack welcome sign-in actions above the prompt (#913) |
 | `284c9ba73` | 2026-10-17 | #1248 | chat | in scope | tested | a large rewrite past MAX_LCS_CELLS is counted by unique-line anchors, and for distinct lines with sparse edits the counts equal the exact LCS counts, as the live diff shows | `a_large_rewrite_of_distinct_lines_counts_exactly` in `src-tauri/src/acp/session_persistence/diff_stat_props_tests.rs` | fix(chat): match restored Changed files counts to the live diff on large rewrites (#1248) |
 | `eeb92153a` | 2026-10-17 | #1296 | acp | in scope | partial | Rune model: within one log, the newest record's command list wins in any order through either path; another log or an unpointed list always installs (tested). Host newest_command_list carrying its seq: P1.4 | `the_newest_records_list_wins_in_any_order`, `a_new_log_or_an_unpointed_list_always_installs` in `apps/rune/crates/model/src/acp/commands_props_tests.rs` | fix(acp): skip slash-command lists older than the one a session holds (#1296) |
-| `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | todo |  |  | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
+| `ff6da6fa4` | 2026-10-17 | #1241 | search | in scope | partial | relativize_rg_line with root_prefix_for reads every rg line back as exactly its root-relative path with / separators, for Unix and Windows roots (verbatim or not, trailing separator or not, ignored-looking segments); the ignore verdict depends on the relative path only; a sibling dir sharing the root's name, and the root itself with or without its separator, never read back (tested in a harness of the production code and in CI). collect_file_hits' ranking, caps and batching, the web handler and the explorer's resolution: example tests only | `an_rg_line_reads_back_as_its_root_relative_path` in `src-tauri/src/commands/search_rg_line_props_tests.rs` | fix(search): return root-relative file-name hits on desktop and open them in the explorer (#1241) |
 | `df527b900` | 2026-10-17 | #1249 | acp | in scope | todo |  |  | fix(acp): check the agent registry on every surface and warn when the check fell back to the cache (#1249) |
 | `36f477e5e` | 2026-10-17 | #1188 | chat | needs Rune check | todo |  |  | fix(chat): show agent error code and data in the error notice (#1188) |
 | `bb25216f6` | 2026-10-17 | #1291 | acp | needs Rune check | partial | Rune names the same resolver path as React's RESOLVER_FAILURE_PATTERN for a one-line failure (case, or-not-executable / on-PATH, separators, spacing, a pair of quotes, Windows paths) (tested); a failure followed by more lines and doubled quotes differ (#3188) | `rune_and_react_name_the_same_path_on_one_line` in `apps/rune/crates/model/src/acp/setup_error_resolver_props_tests.rs` | fix(acp): keep only resolver-worded spawn errors verbatim (#1291) |
