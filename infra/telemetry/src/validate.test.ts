@@ -423,6 +423,127 @@ describe('exception_list properties', () => {
   })
 })
 
+describe('frames that PostHog symbolicates', () => {
+  const native = {
+    platform: 'native',
+    instruction_addr: '0x5939a3fc13b5',
+    lang: 'rust',
+    function: 'termul_manager_lib::acp::open_project',
+    resolved: false,
+    in_app: true
+  }
+  const script = {
+    platform: 'web:javascript',
+    chunk_id: 'assets/highlighted-body-KQOG7T2V-k9TE3lth.js',
+    lang: 'javascript',
+    function: 't',
+    filename: 'assets/<token>.js',
+    lineno: 1,
+    colno: 2048,
+    resolved: false,
+    in_app: true
+  }
+  const image = {
+    debug_id: 'eec1180a-1c32-ec49-8790-5d1c135c457e',
+    image_addr: '0x5939a3fa7000',
+    image_size: 415_402
+  }
+  const crash = (frames: unknown[], images?: unknown) =>
+    parseBatch(
+      body({
+        event: '$exception',
+        distinct_id: ID,
+        uuid: UUID,
+        timestamp: '2026-12-20T09:30:00Z',
+        properties: {
+          $exception_list: [{ type: 'panic', value: 'boom', stacktrace: { type: 'raw', frames } }],
+          ...(images === undefined ? {} : { $debug_images: images })
+        }
+      }),
+      NOW
+    )
+  const reasonFor = (frames: unknown[], images?: unknown) => {
+    const result = crash(frames, images)
+    return result.ok ? 'ok' : result.reason
+  }
+
+  test('passes a native frame and its debug image through unchanged', () => {
+    const result = crash([native], [image])
+    expect(result.ok && result.events[0]?.properties).toEqual({
+      $exception_list: [
+        { type: 'panic', value: 'boom', stacktrace: { type: 'raw', frames: [native] } }
+      ],
+      $debug_images: [image]
+    })
+  })
+
+  test('passes a script frame through with its chunk id', () => {
+    const result = crash([script])
+    expect(result.ok && result.events[0]?.properties).toEqual({
+      $exception_list: [
+        { type: 'panic', value: 'boom', stacktrace: { type: 'raw', frames: [script] } }
+      ]
+    })
+  })
+
+  test('accepts only a hex instruction address', () => {
+    expect(reasonFor([{ ...native, instruction_addr: '0xffffffffffffffff' }])).toBe('ok')
+    for (const instruction_addr of [
+      '5939a3fc13b5',
+      '0x',
+      '0xABC',
+      '0x10000000000000000',
+      '0x1f /home/alice',
+      42
+    ]) {
+      expect(reasonFor([{ ...native, instruction_addr }])).toBe('invalid_property')
+    }
+  })
+
+  test('accepts only the path of a built script as a chunk id', () => {
+    for (const chunk_id of [
+      'https://host.internal/assets/index.js',
+      '/home/alice/assets/index.js',
+      'assets/sub/index.js',
+      'assets/my notes.js',
+      'assets/index.css',
+      'assets/.js',
+      'assets/index.js\n',
+      `assets/${'a'.repeat(201)}.js`
+    ]) {
+      expect(reasonFor([{ ...script, chunk_id }])).toBe('invalid_property')
+    }
+  })
+
+  test('accepts an ELF id in lower case and a Mach-O id in upper case', () => {
+    expect(reasonFor([native], [{ ...image, debug_id: image.debug_id.toUpperCase() }])).toBe('ok')
+    for (const debug_id of [
+      'EEC1180a-1c32-ec49-8790-5d1c135c457e',
+      'eec1180a1c32ec4987905d1c135c457e',
+      '/usr/bin/troupe-server',
+      ''
+    ]) {
+      expect(reasonFor([native], [{ ...image, debug_id }])).toBe('invalid_property')
+    }
+  })
+
+  test('takes one debug image, with no path and nothing but its three keys', () => {
+    expect(reasonFor([native], [image, image])).toBe('invalid_property')
+    expect(reasonFor([native], [])).toBe('invalid_property')
+    expect(reasonFor([native], image)).toBe('invalid_property')
+    expect(reasonFor([native], [{ ...image, code_file: '/home/alice/troupe-server' }])).toBe(
+      'invalid_property'
+    )
+    expect(reasonFor([native], [{ ...image, image_size: -1 }])).toBe('invalid_property')
+    expect(reasonFor([native], [{ debug_id: image.debug_id }])).toBe('invalid_property')
+  })
+
+  test('the bundled catalog gives debug images to exceptions only', () => {
+    const events = [...CATALOG].filter(([, properties]) => properties.has('$debug_images'))
+    expect(events.map(([event]) => event)).toEqual(['$exception'])
+  })
+})
+
 describe('parseCatalog', () => {
   test('reads scalar and enum types', () => {
     const catalog = parseCatalog({

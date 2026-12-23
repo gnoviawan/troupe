@@ -627,6 +627,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
+| `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
+| `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
 | `crew_member_memory_add` | command, payload | `{memberId,text}`: appends `- <text> <!-- crew-note:<id> added:<unix secs> -->` atomically; returns the memory view. Text is trimmed, 1..=500 characters, and control characters, CR/LF and Unicode line/paragraph separators are rejected. Oversized files refuse edits rather than losing their tail; an add that would cross 64 KiB returns `VALIDATION_ERROR` and leaves the file unchanged. Requires write access. |
@@ -1422,7 +1424,8 @@ answers in its own home chat, with its role, memory, apps and approval rules, an
 what it said there is copied into the group. One piece of work by one member is a
 turn.
 
-`crew_group_messages` needs View access, the others Write. The two commands need an
+`crew_group_messages` and `crew_handoffs` need View access, the others Write. The three
+commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
 envelope `command_id` and replay through the command ledger with their reply;
 clients should send one with `crew_turn_stop` too. The same command sent again after a
 host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
@@ -1454,6 +1457,14 @@ state they have by then:
 { "id": "req-4", "type": "crew_turn_retry", "command_id": "cmd-4", "payload": { "turnId": "<turn id>" } }
 ```
 
+```json
+{ "id": "req-5", "type": "crew_turn_continue", "command_id": "cmd-5", "payload": { "turnId": "<turn id>" } }
+```
+
+```json
+{ "id": "req-6", "type": "crew_handoffs", "command_id": "cmd-6", "payload": { "memberId": "ben", "before": 1766102400000, "limit": 50 } }
+```
+
 An entry is a message or a turn. `seq` orders a conversation and never changes.
 `rev` rises with every change of an entry; keep the entry with the higher one.
 
@@ -1478,18 +1489,29 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 }
 ```
 
-- `state` is `queued`, `running`, `done`, `failed` or `stopped`. Show a state, `cause`
-  or `reason` you do not know in plain words.
+- `state` is `queued`, `running`, `done`, `failed`, `stopped` or `refused`. Show a state,
+  `cause` or `reason` you do not know in plain words.
 - `memberName` is the name when the turn was made. `text` is the reply once the turn
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
 - `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
-  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `agent_not_installed`,
+  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
+  (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn` or `crew_unavailable`.
-- `fromTurnId`, `fromMemberId`, `fromMemberName`, `fromChatTurnId`, `title`, `ask`,
-  `question` and `canContinue` keep the values above for now, and so do `cause`, `hop`
-  and `hopCap`.
+- `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
+  or `request_cap`.
+- `cause` says why the turn exists: `message` (a person wrote), `handoff` (another member
+  asked), `replies` (the answers to this member's hand-offs), `cap` (the members reached
+  the hand-off limit) or `continue` (a person let them go on).
+- `fromTurnId`, `fromMemberId`, `fromMemberName` and `fromChatTurnId` name the turn that
+  asked and its member. A `replies` turn has the member's own earlier turn there, a
+  `continue` turn the `cap` turn (without a member), and a `cap` turn has none.
+- `title` and `ask` are what a hand-off asks. `hop` counts the hand-offs in a row and
+  `hopCap` is their limit; both are 0 for a `message` turn of a group.
+- `canContinue` is true on a `cap` turn until somebody continues. `question` is `null`
+  for now.
+- `groupId` is `null` for work handed over outside a group.
 
 How it runs:
 
@@ -1512,6 +1534,10 @@ How it runs:
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
   go on.
+- **Account change:** when the host cuts a turn off to move the chat to another account, the
+  turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
+  A turn that had already ended with the account's limit error stays ended, and what the
+  chat says after the change does not reach the group; it can be retried.
 - **Taking a member out of the group** fails its queued turns with `not_in_group`. A turn
   that already runs goes on, and its reply is posted.
 - **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
@@ -1519,13 +1545,72 @@ How it runs:
   retries; open turns go on.
 - A group keeps its newest 5000 entries, and a message for as long as one of its turns.
 
+Members hand work to each other:
+
+- **Tool:** a member calls the host MCP tool `crew_hand_off` with `{to, title, message}`:
+  a member's id or exact name, one line of 1 to 80 characters, and 1 byte to 8 KiB. It
+  answers at once with `{turnId, to, state: "queued", hop, hopCap, handOffsLeft, note}`.
+  Nothing waits, so two members can ask each other.
+- **Refused calls** answer `{code, message}`. In a chat that is no member's:
+  `not_a_member_chat`. With no running turn: `no_turn`. An unknown target, the member
+  itself or bad text: `VALIDATION_ERROR`. These store nothing. The checks after them store
+  a `refused` turn with the code as its `reason`, at most 5 per asking turn: `not_in_group`
+  (in a group, anyone may ask anyone in it), `not_teammate` (outside a group, only members
+  in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
+  row, 3 outside a group) and `request_cap` (12 per request).
+- **Outside a group:** when a member hands off from a turn that somebody started in its own
+  chat, the host keeps a turn row for that turn with `groupId: null` and
+  `cause: "message"`. It ends with the chat's turn and is not in `crew_handoffs`.
+- **Answers:** a hand-off is finished when its whole chain is: its own turn has ended, and
+  nothing below it is `queued`, `running` or still to be answered with a `replies` turn.
+  Once every hand-off of a turn is finished, and the turn has ended too, its member gets one
+  `replies` turn with the last answer of each one, or why there is none. The last answer is
+  what the member said in its own latest `replies` turn for that hand-off, or else in the
+  hand-off itself. The `hop` of a `replies` turn is the highest one below the asking turn. A
+  hand-off that is tried again later is reported in another `replies` turn. There is none
+  when the asking turn or the whole request was stopped, when the member was let go or left
+  the group, or when the request reached its limit.
+- **Showing a chain:** a hand-off's own `state` is that of its one turn, so it is `done` as
+  soon as that turn ends, also while colleagues below it still work. To show whether the
+  asker still waits for it, look for turns below it (`fromTurnId`, over as many steps as it
+  takes) that are `queued` or `running`.
+- **Turns the host starts to go on** in a member's chat, after a sub-agent reported or after
+  an account change, belong to the turn they continue: a hand-off from one has that turn as
+  its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
+  When the host does not know that turn any more, because it restarted since, a hand-off is
+  refused with `no_turn`.
+- **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
+  replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
+  the group's lead, or to the member with the request's first turn. It tells the user what
+  is unclear and cannot hand off. When the user stops the rest of the request first, there is
+  no `cap` turn.
+- **Retry at a limit:** the hand-offs and `replies` of a request at its limit cannot be
+  retried until somebody continues, and the `cap` turn cannot be retried after that.
+- **`crew_turn_continue`** allows `hopCap` more hand-offs in a row (3 outside a group) and
+  12 more in all, and queues one `continue` turn for the member of the `cap` turn. Once per
+  limit: after that it is `CREW_TURN_STATE`.
+- **Pause:** hand-offs, `replies` and `cap` turns wait while the member or the crew is
+  paused. A `continue` turn is a person's and runs.
+- **Stop:** stopping a turn, here or in the member's chat, stops everything it handed off.
+  A turn the host started to go on with a stopped or ended turn is cancelled as well; it
+  does not count in `stopped`.
+  The host cutting a turn off to change the account is not a stop: what it handed off goes on.
+- **In the member's chat** the first line is `From <asker> · <group>` for a hand-off (then
+  the title and the message), and `Replies · <group>` for the answers and for a reached
+  limit (then one line per answer). Outside a group it is `From <asker>` and
+  `Replies · <names>`. A `continue` turn has the `Group · <group>` line. What other members
+  answered is in hidden `<troupe-teammate name="…" title="…">` blocks, at most 8 KiB each
+  and 32 KiB together; what the host says about hand-offs is in `<troupe-hand-offs>`.
+
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
-that is not `failed` or `stopped`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
-`CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message or
-a retry, it could not yet save the end of the turns that a restart cut off; it tries again
-every 30 seconds). A host that saves no chat history could not keep a member's answer: it
-refuses messages and retries with it too, and keeps queued turns for a host that does.
+that is not `failed` or `stopped`, of one from a member's own chat, or at a limit as above;
+a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
+`CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message, a
+retry or a continue, it could not yet save the end of the turns that a restart cut off; it
+tries again every 30 seconds). A host that saves no chat history could not keep a member's
+answer: it refuses messages, retries, continues and hand-offs with it too, and keeps queued
+turns for a host that does.
 
 `watch {watch:"crew", scope:"groups"}` sends every group as its initial state and as each
 replacement delta:
@@ -1541,6 +1626,9 @@ replacement delta:
   "handoffsRev": 0
 }
 ```
+
+`handoffsRev` is another number after a hand-off or a reached limit was stored or changed;
+read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
 
 `running` counts the turns that run. `last` is the newest message or reply, one line of at
 most 160 characters, with `memberId: null` for a person. A group with no messages has no

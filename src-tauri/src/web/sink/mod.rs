@@ -32,6 +32,7 @@ use tracing::warn;
 use crate::acp::session_persistence::{
     PersistedEventRecord, SessionPersistence, SessionPersistenceError,
 };
+use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;
 mod fanout;
@@ -93,9 +94,10 @@ pub trait EventSink: Send + Sync {
     }
 
     /// Notification that a durable prompt turn was accepted on `session_id`
-    /// (with its optional `turn_id`), invoked on the driver thread from the
-    /// prompt's accept hook. Default no-op.
-    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>) {}
+    /// (with its optional `turn_id` and who started it), invoked on the driver
+    /// thread from the prompt's accept hook. Default no-op.
+    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>, _origin: TurnOrigin) {
+    }
 
     /// Notification that a turnless prompt claim was released for `session_id`
     /// after its turn completed. Default no-op.

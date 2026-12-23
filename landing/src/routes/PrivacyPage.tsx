@@ -123,6 +123,12 @@ export function PrivacyPage() {
             does not recognise, such as a name, a key in an unknown format,
             or part of a file.
           </p>
+          <p>
+            When Troupe crashes on Linux or macOS, the report also contains
+            Troupe&apos;s build ID and memory addresses, so that we can find
+            the line of code that failed. The build ID is the same for everyone
+            who runs that build. The addresses change each time Troupe starts.
+          </p>
         </LegalSubsection>
         <LegalSubsection title="How to turn it off">
           <LegalList>
@@ -250,6 +256,12 @@ export function PrivacyPage() {
             proyek, alamat email, dan token dengan placeholder, tetapi pesan
             error masih bisa memuat teks yang tidak dikenali Troupe, misalnya
             nama, kunci dengan format yang tidak dikenal, atau potongan file.
+          </p>
+          <p>
+            Saat Troupe crash di Linux atau macOS, laporan juga berisi build ID
+            Troupe dan alamat memori, supaya kami bisa menemukan baris kode yang
+            gagal. Build ID sama untuk semua orang yang memakai build itu.
+            Alamat memori berubah setiap kali Troupe dijalankan.
           </p>
         </LegalSubsection>
         <LegalSubsection title="Cara mematikannya">

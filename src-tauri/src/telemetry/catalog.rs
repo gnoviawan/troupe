@@ -34,6 +34,8 @@ pub enum PropType {
     /// `agent:class:stage` of an [`AgentFailure`].
     Fingerprint,
     ExceptionList,
+    /// Our own program, for the native frames of an [`ExceptionReport`].
+    DebugImages,
     /// Joined with commas, each item one of these.
     ListOf(&'static [&'static str]),
 }
@@ -48,6 +50,7 @@ impl PropType {
             Self::OneOf(values) => values.iter().copied().collect(),
             Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
+            Self::DebugImages => "debug_images".into(),
             Self::ListOf(values) => serde_json::json!({ "list": values }),
         }
     }
@@ -121,7 +124,10 @@ const EXCEPTION: EventSpec = EventSpec {
     sent_when: "When Troupe crashes or hits an error, including in the app window",
     sample_rate: 1.0,
     milestone: false,
-    properties: &[("$exception_list", PropType::ExceptionList)],
+    properties: &[
+        ("$debug_images", PropType::DebugImages),
+        ("$exception_list", PropType::ExceptionList),
+    ],
 };
 
 const AGENT_FAILED: EventSpec = EventSpec {
@@ -420,6 +426,9 @@ impl TelemetryEvent {
             }
             Self::Exception(report) => {
                 props.insert("$exception_list".into(), report.exception_list());
+                if let Some(images) = report.debug_images() {
+                    props.insert("$debug_images".into(), images);
+                }
             }
             Self::AgentFailed(failure) => {
                 props.insert("agent".into(), failure.agent.as_str().into());
