@@ -67,6 +67,7 @@ pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
     first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_first_day_scene,
+    today_ideas_scene,
 };
 mod local_time;
 mod member_view;

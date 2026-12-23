@@ -1514,6 +1514,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-hire-no-agent", crew::hire_no_agent_scene),
             ("crew-first-chat", crew::first_chat_scene),
             ("crew-today-first-day", crew::today_first_day_scene),
+            ("crew-today-ideas", crew::today_ideas_scene),
             ("crew-member-phone", crew::phone_scene),
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),

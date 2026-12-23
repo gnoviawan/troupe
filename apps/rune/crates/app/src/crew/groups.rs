@@ -174,6 +174,14 @@ impl GroupsUi {
         self.view_only = false;
     }
 
+    /// A new group, a name or words are half typed, or a change waits for the host.
+    pub fn unsaved(&self) -> bool {
+        self.draft.is_some()
+            || self.name.is_some()
+            || self.briefs.values().any(Brief::dirty)
+            || !(self.sending.is_empty() && self.waiting.is_empty())
+    }
+
     pub fn brief(&self, group: &str) -> Option<&Brief> {
         self.briefs.get(group)
     }

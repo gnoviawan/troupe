@@ -430,11 +430,11 @@ impl State {
         self.session.status = Status::Connecting;
         // The host's Crew view and pending edits are read again on every link. This
         // device's place survives a reconnect to the same host, so the screen keeps it.
-        let unsaved = self.unsaved_jobs();
-        let kept = self.crew.relink(&self.crew_computer());
-        if !kept {
-            self.warn_jobs_left_behind(&unsaved);
+        let computer = self.crew_computer();
+        if self.crew.host.as_ref().is_some_and(|host| *host != computer) {
+            self.leave_crew();
         }
+        let kept = self.crew.relink(&computer);
         // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new
@@ -488,7 +488,7 @@ impl State {
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
         rooms.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
-        let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
+        let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))

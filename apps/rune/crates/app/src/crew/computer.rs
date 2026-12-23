@@ -1,11 +1,13 @@
 //! Which computer this window's Crew state belongs to. `active_host_id` alone cannot say: a
 //! switch through Troupe Connect replaces the link and leaves that id as it was.
 
-use std::collections::BTreeSet;
-
 use ui::overlay::ToastKind;
 
 use crate::State;
+
+use super::first_run::{CrewRun, Hire};
+use super::intro::IntroUi;
+use super::members::Ui;
 
 impl State {
     /// The computer the link is made for, else the one the window shows (a page's own server and
@@ -18,13 +20,51 @@ impl State {
     /// Troupe Connect opens `host_id` in this window. Pairing again with the same computer goes
     /// this way too, and keeps what was typed for it.
     pub(crate) fn crew_opens_computer(&mut self, host_id: &str) {
-        if self.session.remote_host.as_ref().is_some_and(|host| host.id == host_id) {
-            return;
+        let signed_in = self.session.remote_host.as_ref().is_some_and(|host| host.id == host_id);
+        let named = self.crew.host.as_deref() == Some(host_id);
+        // This desktop's own server: its link has no id, only the switch away from it learns one.
+        let unnamed_link = self.session.host.as_ref().is_none_or(|host| host.config().expected_host_id.is_none());
+        let own = unnamed_link && self.troupe_connect.orig_local_host_id.as_deref() == Some(host_id);
+        if !(signed_in || named || own) {
+            self.leave_crew();
+        }
+    }
+
+    /// Another computer opens. Its members can have the same ids, so nothing typed for this one
+    /// goes there. Only the words that name nobody stay in their fields: Today's and the first
+    /// run's.
+    pub(crate) fn leave_crew(&mut self) {
+        if self.crew_has_unsaved() {
+            log::warn!("[crew] another computer opened while something typed here was not saved");
+            self.toasts.push(
+                self.now,
+                ToastKind::Warning,
+                "Some crew changes may not be saved",
+                Some("You opened another computer first. Check them when you come back to this one."),
+            );
         }
         self.crew.host = None;
-        if self.first_run.crew.host.is_some() {
-            self.first_run.crew = Default::default();
+        self.crew_ui = Ui { intro: IntroUi::keep_words(&mut self.crew_ui.intro), ..Ui::default() };
+        let run = &mut self.first_run.crew;
+        if run.host.is_some() || !run.people.is_empty() {
+            *run = CrewRun::with_answer(std::mem::take(&mut run.answer));
         }
+    }
+
+    /// Something typed or pressed in Crew has no yes from the host. An open form counts, because
+    /// most of them do not know what they opened with.
+    fn crew_has_unsaved(&self) -> bool {
+        let ui = &self.crew_ui;
+        let run = &self.first_run.crew;
+        ui.role.unsaved()
+            || !ui.memory.add.text.trim().is_empty()
+            || ui.editor.is_some()
+            || ui.routines.dialog.is_some()
+            || !ui.routines.ask.text.trim().is_empty()
+            || ui.groups.unsaved()
+            || ui.rooms.unsaved()
+            || !ui.approval.editing.is_empty()
+            || run.people.iter().any(|p| p.on && p.hire != Hire::Hired)
     }
 
     /// The computer opened as `was` told its id. It is the same one, so what was typed stays.
@@ -34,33 +74,5 @@ impl State {
                 *host = Some(id.to_owned());
             }
         }
-    }
-
-    /// Whose job has text the host has not confirmed: typed, waiting, or on the wire.
-    pub(crate) fn unsaved_jobs(&self) -> BTreeSet<String> {
-        let role = &self.crew_ui.role;
-        let typed = role.member.iter().filter(|_| role.edit.text != role.opened);
-        typed
-            .chain(role.drafts.iter().filter(|(_, draft)| draft.changed()).map(|(id, _)| id))
-            .chain(role.queued.keys())
-            .chain(role.sending.iter().map(|(id, _)| id))
-            .map(|id| self.job_of(id))
-            .collect()
-    }
-
-    /// Another computer's members can have the same ids, so these texts are not sent to it.
-    pub(crate) fn warn_jobs_left_behind(&mut self, jobs: &BTreeSet<String>) {
-        let what = match jobs.len() {
-            0 => return,
-            1 => jobs.iter().next().cloned().unwrap_or_default(),
-            n => format!("{n} jobs"),
-        };
-        log::warn!("[crew.about] another computer opened with {} unsaved ROLE.md text(s)", jobs.len());
-        self.toasts.push(
-            self.now,
-            ToastKind::Warning,
-            format!("{what} may not be saved"),
-            Some("You opened another computer first. Check it when you come back to this one."),
-        );
     }
 }

@@ -130,6 +130,11 @@ pub struct CrewRun {
 }
 
 impl CrewRun {
+    /// A run that starts over with the words already written.
+    pub(super) fn with_answer(answer: TextEdit) -> CrewRun {
+        CrewRun { answer, ..CrewRun::default() }
+    }
+
     /// A row's name or job field.
     pub(super) fn field(&mut self, at: usize, job: bool) -> &mut TextEdit {
         match self.people.get_mut(at) {

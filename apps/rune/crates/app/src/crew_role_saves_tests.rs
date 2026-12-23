@@ -240,8 +240,8 @@ fn a_waiting_text_is_not_written_to_the_same_member_of_another_computer() {
     assert_eq!(
         toasts(&s),
         [(
-            "2 jobs may not be saved".to_owned(),
-            Some("You opened another computer first. Check it when you come back to this one.".to_owned())
+            "Some crew changes may not be saved".to_owned(),
+            Some("You opened another computer first. Check them when you come back to this one.".to_owned())
         )]
     );
 }
@@ -252,5 +252,63 @@ fn pairing_again_with_the_same_computer_keeps_the_waiting_text() {
     write_role(&mut s, "mia", "Mia, first try.");
     open_computer(&mut s, "host-a");
     assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+    assert!(toasts(&s).is_empty());
+}
+
+#[test]
+fn pairing_again_twice_keeps_the_waiting_text() {
+    let mut s = on_host_a();
+    write_role(&mut s, "mia", "Mia, first try.");
+    // The first try never signed in, so the link has not said who it reached.
+    s.crew_opens_computer("host-a");
+    s.reset_for_host_switch();
+    s.session.remote_host = None;
+    s.connect(Host::quiet_for("host-a", "https://studio.example"));
+    open_computer(&mut s, "host-a");
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+    assert!(toasts(&s).is_empty());
+}
+
+#[test]
+fn opening_this_desktops_own_server_again_keeps_the_waiting_text() {
+    let mut s = about();
+    s.session.host = Some(Host::quiet());
+    s.crew.host = Some(s.host_switcher.active_host_id.clone());
+    write_role(&mut s, "mia", "Mia, first try.");
+    // Its link carries no id. The switch reads the desktop's own.
+    s.troupe_connect.orig_local_host_id = Some("host-self".into());
+    s.crew_opens_computer("host-self");
+    s.reset_for_host_switch();
+    s.connect(Host::quiet());
+    s.crew_watched(crew(json!({"mia": HOST_ROLE})));
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+    assert!(toasts(&s).is_empty());
+}
+
+#[test]
+fn anything_half_typed_says_so_when_another_computer_opens() {
+    let typed: [(&str, fn(&mut State)); 4] = [
+        ("a memory note", |s| s.crew_ui.memory.add = rune::TextEdit::new("Pak Budi pays late")),
+        ("a routine's sentence", |s| s.crew_ui.routines.ask = rune::TextEdit::new("Every Monday")),
+        ("a hire", |s| s.edit_crew_member(None)),
+        ("an approval edit", |s| {
+            s.crew_ui.approval.editing.insert("perm-mia".into());
+        }),
+    ];
+    for (what, type_it) in typed {
+        let mut s = on_host_a();
+        type_it(&mut s);
+        open_computer(&mut s, "host-b");
+        let titles: Vec<String> = toasts(&s).into_iter().map(|(title, _)| title).collect();
+        assert_eq!(titles, ["Some crew changes may not be saved"], "{what}");
+    }
+}
+
+#[test]
+fn todays_words_stay_in_their_field_and_a_clean_switch_says_nothing() {
+    let mut s = on_host_a();
+    s.crew_ui.intro.ask = rune::TextEdit::new("Plan my week");
+    open_computer(&mut s, "host-b");
+    assert_eq!(s.crew_ui.intro.ask.text, "Plan my week");
     assert!(toasts(&s).is_empty());
 }

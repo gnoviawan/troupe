@@ -58,6 +58,13 @@ pub(crate) struct IntroUi {
     pub ask_failed: bool,
 }
 
+impl IntroUi {
+    /// Today's words, without whom they were for.
+    pub(super) fn keep_words(old: &mut IntroUi) -> IntroUi {
+        IntroUi { ask: std::mem::take(&mut old.ask), ..IntroUi::default() }
+    }
+}
+
 fn text_block(words: String) -> Value {
     json!({ "type": "text", "text": words })
 }

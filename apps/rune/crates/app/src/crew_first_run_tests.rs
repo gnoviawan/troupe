@@ -380,6 +380,17 @@ fn another_computer_gets_none_of_the_hires() {
 }
 
 #[test]
+fn leaving_with_people_in_line_says_so_and_keeps_the_answer() {
+    let mut s = suggested();
+    let answer = s.first_run.crew.answer.text.clone();
+    assert!(!answer.is_empty());
+    s.leave_crew();
+    assert!(s.first_run.crew.people.is_empty());
+    assert_eq!(s.first_run.crew.answer.text, answer, "the same words can ask for people there");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Some crew changes may not be saved"));
+}
+
+#[test]
 fn a_computer_that_tells_its_id_keeps_its_people() {
     let mut s = suggested();
     let was = s.host_switcher.active_host_id.clone();

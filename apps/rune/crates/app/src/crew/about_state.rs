@@ -63,13 +63,6 @@ pub(crate) struct RoleDraft {
     locked: bool,
 }
 
-impl RoleDraft {
-    /// The user changed the host's text.
-    pub(crate) fn changed(&self) -> bool {
-        self.edit.text != self.opened
-    }
-}
-
 pub(crate) struct RoleEdit {
     pub member: Option<String>,
     pub edit: TextEdit,
@@ -101,6 +94,16 @@ impl Default for RoleEdit {
             unanswered: BTreeMap::new(),
             flush_queued_after_watch: false,
         }
+    }
+}
+
+impl RoleEdit {
+    /// Some text is typed, waiting or on the wire, and the host has not said it has it.
+    pub(super) fn unsaved(&self) -> bool {
+        self.edit.text != self.opened
+            || self.drafts.values().any(|draft| draft.edit.text != draft.opened)
+            || !self.queued.is_empty()
+            || self.sending.is_some()
     }
 }
 

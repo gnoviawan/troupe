@@ -152,6 +152,11 @@ pub(crate) struct RoomsUi {
 }
 
 impl RoomsUi {
+    /// A group message is typed or on its way.
+    pub fn unsaved(&self) -> bool {
+        self.groups.values().any(|group| group.is_sending() || !group.draft.text.trim().is_empty())
+    }
+
     /// The link was replaced. A read on the old one never answers.
     pub fn relink(&mut self) {
         self.ask_afresh();
