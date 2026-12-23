@@ -1037,6 +1037,16 @@ fn type_search(s: &mut crate::State, host: &Host, query: &str) {
     s.flush_chat();
 }
 
+fn with_mcp_server(s: &mut crate::State) {
+    let server = json!({ "id": "gh", "name": "GitHub", "type": "stdio", "command": "gh-mcp", "args": [], "env": {}, "enabled": true });
+    s.session.chat.acp.mcp_servers = vec![serde_json::from_value(server).expect("a server")];
+}
+
+/// The sessions let go so far.
+fn disposed(s: &crate::State) -> Vec<String> {
+    store_calls_of(s, WsRequestType::DisposeEphemeralSession).iter().filter_map(|(_, p)| p["sessionId"].as_str().map(str::to_owned)).collect()
+}
+
 /// The agents started so far, by config.
 fn started(s: &crate::State) -> Vec<String> {
     store_calls_of(s, WsRequestType::SpawnAgent).iter().filter_map(|(_, p)| p["config"]["configId"].as_str().map(str::to_owned)).collect()
@@ -1051,6 +1061,7 @@ fn search_waits(s: &crate::State, host: &Host) -> Vec<String> {
 #[test]
 fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
     let (mut s, host) = searching("o");
+    with_mcp_server(&mut s);
     assert_eq!(started(&s), ["agent-2"], "one at a time, and not agent 1, whose list is saved");
     assert_eq!(search_waits(&s, &host), ["agent-2", "agent-3"], "the panel says whom it waits for");
     type_search(&mut s, &host, "so");
@@ -1059,7 +1070,8 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
     let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("agent 2 starts").0;
     s.apply(Output::Reply { call: spawn, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
     s.flush_chat();
-    let (create, _) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("a session, for its models");
+    let (create, asked) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("a session, for its models");
+    assert_eq!(asked["mcpServers"], json!([]), "nobody picked this agent, so it gets no server settings");
     let models = json!({ "currentModelId": "sonnet", "availableModels": [{ "modelId": "sonnet", "name": "Sonnet" }] });
     s.apply(Output::Reply { call: create, result: Ok(Some(json!({ "sessionId": "warm-2", "models": models }))) });
     s.flush_chat();
@@ -1070,7 +1082,8 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
     let projection = s.selector_projection(&host, &ctx);
     let found: Vec<_> = projection.list.iter().map(|l| (l.config_id.as_deref(), l.rows.len())).collect();
     assert_eq!(found, [(Some("agent-2"), 1)], "its models are found");
-    assert!(!s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "the session served its purpose");
+    assert_eq!(disposed(&s), ["warm-2"], "the session served its purpose");
+    assert!(!s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "and is no chat's to claim");
     assert_eq!(started(&s), ["agent-2", "agent-3"], "then the next one");
 
     // Agent 3 fails: the panel stops waiting for it and does not ask again.
@@ -1084,19 +1097,57 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
 }
 
 #[test]
-fn a_search_leaves_a_session_that_something_else_started_again() {
+fn an_agent_opened_while_a_search_lists_its_models_keeps_its_own_session() {
     let (mut s, host) = searching("o");
-    s.selector_act(&host, SelectorAct::Open(false), &mut rune::Tx::default());
+    with_mcp_server(&mut s);
     s.selector_refresh_prepare(&host, "agent-2");
     s.flush_chat();
-    let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("agent 2 starts").0;
-    s.apply(Output::Reply { call: spawn, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
-    s.flush_chat();
-    let (create, _) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("its session");
-    s.apply(Output::Reply { call: create, result: Ok(Some(json!({ "sessionId": "warm-2" }))) });
-    s.flush_chat();
+    for (call, _) in store_calls_of(&s, WsRequestType::SpawnAgent) {
+        s.apply(Output::Reply { call, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
+        s.flush_chat();
+    }
+    let creates = store_calls_of(&s, WsRequestType::CreateSession);
+    assert_eq!(creates.len(), 2, "one for the list, one for a chat");
+    for (call, asked) in creates {
+        let id = if asked["mcpServers"] == json!([]) { "for-list" } else { "for-chat" };
+        s.apply(Output::Reply { call, result: Ok(Some(json!({ "sessionId": id }))) });
+        s.flush_chat();
+    }
     s.selector_search_tick();
-    assert!(s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "the refresh's session stays");
+    s.flush_chat();
+    assert_eq!(disposed(&s), ["for-list"]);
+    assert!(s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "the chat's session waits for it");
+}
+
+#[test]
+fn taking_a_favorite_out_keeps_the_highlight_on_its_model() {
+    let (mut s, host) = searching("");
+    let saved = |id: &str| json!({ "models": { "currentModelId": id, "availableModels": [{ "modelId": id, "name": id }] }, "updatedAt": crate::ids::now_ms() });
+    let mut tx = rune::Tx::default();
+    for (agent, id) in [("agent-1", "opus"), ("agent-2", "b"), ("agent-3", "c")] {
+        if agent != "agent-1" {
+            s.persist_model_catalog(agent.to_owned(), saved(id));
+        }
+        s.toggle_favorite(agent.to_owned(), id.to_owned(), None);
+    }
+    s.selector_act(&host, SelectorAct::ShowFavorites, &mut tx);
+    let rows = |s: &crate::State| s.selector_projection(&host, &s.selector_ctx(&host));
+    let value = |row: Option<&model::selector::ListRow>| match row {
+        Some(model::selector::ListRow::Model(m)) => m.model.value.clone(),
+        other => panic!("a model row: {other:?}"),
+    };
+    let shown: Vec<String> = rows(&s).rows().map(|r| value(Some(r))).collect();
+    assert_eq!(shown.len(), 3);
+    s.draft_mut(&host).selector.highlight = Some(1);
+    let agent_of = |id: &str| match id { "opus" => "agent-1", "b" => "agent-2", _ => "agent-3" }.to_owned();
+    let take_out = |s: &mut crate::State, id: &str| {
+        let act = SelectorAct::ToggleFavorite { config_id: agent_of(id), model_id: id.to_owned(), options: None, in_favorites: true };
+        s.selector_act(&host, act, &mut rune::Tx::default());
+    };
+    take_out(&mut s, &shown[0]);
+    assert_eq!(value(rows(&s).highlighted_row()), shown[1], "a row above it went");
+    take_out(&mut s, &shown[1]);
+    assert_eq!(value(rows(&s).highlighted_row()), shown[2], "its own row went: the next one");
 }
 
 #[test]

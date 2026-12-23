@@ -26,7 +26,7 @@ Rune's model picker is one panel of a fixed size: 340×398, in every state. From
 
 - The providers are a 40px column of icons at the left: Favorites, the agents that are set up, and "Add provider" at the bottom. Their names are in the tooltip and the accessible name, and in the list's heading once one is open. The column never reorders, so a provider stays under the pointer.
 - Whatever has to show (a setup, an error, the accounts, more options, a search) takes the list's place. Nothing is added above or below it, so the panel never grows or shrinks. Only a window too short for it makes it smaller.
-- A search looks through every provider. One that never listed its models is started for it, silently and one at a time, and its matches go under the ones already there. The panel names the providers it still waits for, and the ones that gave no list.
+- A search looks through every provider. One that never listed its models is started for it, silently, one at a time and without the user's MCP servers, and its matches go under the ones already there. The panel names the providers it still waits for, and the ones that gave no list.
 - The strip always shows the model the next message runs on. Options that do not fit beside its name go behind "More options".
 - A model row is one line of 28px. What the agent says about the model is in the row's tooltip; on touch it is a second line.
 - The phone's sheet is the same panel with 44px targets, at one height. It has no pages of its own.

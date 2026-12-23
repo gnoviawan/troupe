@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::aliases::same_config;
 use super::catalog::{CatalogModel, CatalogSource, ModelCatalog, catalog_models};
-use super::list::{ListInputs, ListRow, ListSection, list_sections};
+use super::list::{ListInputs, ListModel, ListRow, ListSection, list_sections};
 use super::favorites::{
     FavoriteKey, FavoriteModel, favorite_key, resolve_favorites, snapshot_matches,
 };
@@ -399,6 +399,20 @@ impl PanelProjection {
     #[must_use]
     pub fn highlighted_row(&self) -> Option<&ListRow> {
         self.rows().nth(self.highlight?)
+    }
+
+    /// Where the row highlighted in `before` is now; none when it is gone, or there was none.
+    #[must_use]
+    pub fn highlight_kept(&self, before: &Self) -> Option<usize> {
+        let row = before.highlighted_row()?;
+        self.rows().position(|now| match (now, row) {
+            (ListRow::Agent(now), ListRow::Agent(row)) => now.config_id == row.config_id,
+            (ListRow::Model(now), ListRow::Model(row)) => {
+                let id = |m: &ListModel| (m.config_id.clone(), m.model.value.clone(), m.favorite.as_ref().map(|f| f.favorite.clone()));
+                id(now) == id(row)
+            }
+            _ => false,
+        })
     }
 
     /// The row of `model_id` on the agent `config_id` (the one in use when none).

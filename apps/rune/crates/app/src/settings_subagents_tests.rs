@@ -231,17 +231,6 @@ fn an_open_rows_agent_is_prepared_again_when_its_prepared_chat_goes_away() {
     assert!(!busy(&rt), "a closed row prepares nothing");
 }
 
-#[test]
-fn an_open_row_names_its_agent_as_shown() {
-    let mut rt = opened();
-    with_composer_agents(&mut rt);
-    assert!(rt.state.subagents_shown().is_empty());
-    edit(&mut rt, |s| s.subagents_toggle("codex"));
-    assert_eq!(rt.state.subagents_shown(), ["codex-acp"], "so a search does not end the session it reads");
-    edit(&mut rt, |s| s.subagents_toggle("codex"));
-    assert!(rt.state.subagents_shown().is_empty());
-}
-
 /// The store reads of `config`'s saved model list sent so far.
 fn catalog_reads(rt: &Runtime<State>, config: &str) -> Vec<u64> {
     let key = model::selector::model_catalog_key(config);

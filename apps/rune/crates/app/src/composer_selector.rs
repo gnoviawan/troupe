@@ -71,8 +71,6 @@ pub struct SelectorUi {
     pub(crate) catalog_refreshes: BTreeSet<String>,
     /// Warm keys whose catalog refresh the user asked for; a non-spawn failure toasts when it settles.
     pub(crate) manual_catalog_refreshes: BTreeSet<String>,
-    /// The agents started only to list their models for a search: (config, folder).
-    pub(crate) search_loads: BTreeSet<(String, String)>,
 }
 
 /// `MODEL_CATALOG_STALE_MS`: a cached provider list is re-read after five minutes.
@@ -325,7 +323,14 @@ impl State {
                 model_id,
                 options,
                 in_favorites: _,
-            } => self.toggle_favorite(config_id, model_id, options),
+            } => {
+                let highlighted = |s: &Self| s.draft(host).filter(|d| d.selector.highlight.is_some()).map(|_| s.selector_projection(host, &s.selector_ctx(host)));
+                let before = highlighted(self);
+                self.toggle_favorite(config_id, model_id, options);
+                if let Some(at) = before.zip(highlighted(self)).and_then(|(before, after)| after.highlight_kept(&before)) {
+                    self.draft_mut(host).selector.highlight = Some(at);
+                }
+            }
             SelectorAct::ToggleFlyout(id) => self.draft_mut(host).selector.open_flyout = id,
             SelectorAct::SetOption { option_id, value } => {
                 self.draft_mut(host).selector.open_flyout = None;
@@ -648,6 +653,7 @@ impl State {
         let waits = |id: &String| {
             let status = self.session.chat.acp.prepare_status(id, &ctx.cwd);
             status.preparing
+                || self.session.chat.acp.listing_models(id, &ctx.cwd)
                 || (!ui.late.contains(id) && !status.prepared && status.error.is_none() && self.session.composer.agents.iter().any(|a| a.id == *id))
         };
         projection.unsearched.iter().map(|tab| tab.config_id.clone()).filter(waits).collect()
@@ -655,25 +661,9 @@ impl State {
 
     /// Runs every poll. An open search starts the agents that never listed their models, silently
     /// and one at a time, so it can look through every provider. The lists are saved, so a later
-    /// search needs no start. An agent started for its list alone lets its session go after it.
+    /// search needs no start.
     pub(crate) fn selector_search_tick(&mut self) -> bool {
-        let settled: Vec<(String, String)> = self
-            .session
-            .composer
-            .selector
-            .search_loads
-            .iter()
-            .filter(|(id, cwd)| !self.session.chat.acp.prepare_status(id, cwd).preparing)
-            .cloned()
-            .collect();
-        for load in &settled {
-            self.session.composer.selector.search_loads.remove(load);
-            let (id, cwd) = load;
-            if self.session.chat.acp.prepare_status(id, cwd).prepared && !self.selector_agent_in_use(id) {
-                self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(id, cwd)));
-            }
-        }
-        let mut changed = !settled.is_empty();
+        let mut changed = false;
         for host in self.open_selector_hosts() {
             let Some(ui) = self.draft(&host).map(|d| &d.selector).filter(|ui| !ui.query.is_empty()) else {
                 continue;
@@ -681,7 +671,8 @@ impl State {
             let ctx = self.selector_ctx(&host);
             let projection = self.selector_projection(&host, &ctx);
             let waits = self.selector_search_waits(&ctx, ui, &projection);
-            if waits.iter().any(|id| self.session.chat.acp.prepare_status(id, &ctx.cwd).preparing) {
+            let acp = &self.session.chat.acp;
+            if waits.iter().any(|id| acp.listing_models(id, &ctx.cwd) || acp.prepare_status(id, &ctx.cwd).preparing) {
                 continue;
             }
             // The composer's own agent is the launcher's or the chat's to start, and a saved
@@ -693,24 +684,11 @@ impl State {
             };
             log::info!("[composer] starting an agent silently to list its models for a search");
             self.draft_mut(&host).selector.late.push(id.clone());
-            self.selector_setup_prepare(&host, &id, false);
-            self.session.composer.selector.search_loads.insert((id, ctx.cwd));
+            let project = self.project_of(&host);
+            self.acp_step(Event::ListAgentModels(id, ctx.cwd, project));
             changed = true;
         }
         changed
-    }
-
-    /// Whether a composer on screen or the sub-agents page shows the agent, so its prepared
-    /// session has a use.
-    fn selector_agent_in_use(&self, config_id: &str) -> bool {
-        let mut hosts = self.open_selector_hosts();
-        hosts.extend(self.session.composer.attach.shown.borrow().iter().cloned());
-        self.session.composer.launching.is_some()
-            || self.subagents_shown().iter().any(|id| id == config_id)
-            || hosts.iter().any(|host| {
-                self.shown_agent_id(host).as_deref() == Some(config_id)
-                    || self.draft(host).is_some_and(|d| d.selector.viewed_agent() == Some(config_id) || d.selector.setup_config_id.as_deref() == Some(config_id))
-            })
     }
 
     /// The refresh control's press: cancel the prepared probe and start it again.

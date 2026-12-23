@@ -49,6 +49,8 @@ pub(crate) struct Prepare {
     cwd: String,
     held_agent: Option<String>,
     agent_id: String,
+    /// Started by `list_agent_models`: the session goes once its models are read.
+    list_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,6 +78,12 @@ pub(crate) fn prepare_chat_key(config_id: &str, cwd: &str, servers: Option<&[Val
         crate::js_trim(cwd),
         mcp_fingerprint(servers.unwrap_or_default())
     )
+}
+
+/// The slot of a start that only lists models. No chat claims it, and it is apart from the
+/// config's own prepared chat, so neither gets the other's session.
+fn list_models_key(config_id: &str, cwd: &str) -> String {
+    format!("{}models", prepare_chat_key(config_id, cwd, None))
 }
 
 /// `agentPolicyForConfigId(..).auth.isolateNewSessions`: a new session
@@ -125,12 +133,24 @@ impl State {
 
     /// `prepareChat`.
     pub(crate) fn prepare_chat(&mut self, request: PrepareRequest, fx: &mut Vec<Effect>) {
+        self.start_prepare(request, false, fx);
+    }
+
+    /// Starts the agent silently in `cwd` for its model list alone, which the options cache and
+    /// the saved lists keep. Its session gets no MCP servers and no other folders of the
+    /// project, and goes as soon as it answered.
+    pub(crate) fn list_agent_models(&mut self, config_id: String, cwd: String, project_id: Option<String>, fx: &mut Vec<Effect>) {
+        let request = PrepareRequest(config_id, cwd, None, project_id, Some(PrepareOptions { silent: true }));
+        self.start_prepare(request, true, fx);
+    }
+
+    fn start_prepare(&mut self, request: PrepareRequest, list_only: bool, fx: &mut Vec<Effect>) {
         let PrepareRequest(config_id, cwd, servers, project_id, options) = &request;
         let cwd = crate::js_trim(cwd).to_owned();
         if config_id.is_empty() || cwd.is_empty() {
             return;
         }
-        let key = prepare_chat_key(config_id, &cwd, servers.as_deref());
+        let key = if list_only { list_models_key(config_id, &cwd) } else { prepare_chat_key(config_id, &cwd, servers.as_deref()) };
         if self.reconcile_prepared_slot(&key, fx).is_some()
             || self.book.warm.in_flight.contains_key(&key)
         {
@@ -165,6 +185,7 @@ impl State {
                 cwd: cwd.clone(),
                 held_agent: None,
                 agent_id: String::new(),
+                list_only,
             },
         );
         self.ensure_live_agent(&config_id, &cwd, options, Caller::Prepare(id), fx);
@@ -212,6 +233,7 @@ impl State {
         let task = self.book.warm.tasks.get_mut(&id).expect("found above");
         task.agent_id = agent_id.clone();
         let PrepareRequest(_, _, servers, project_id, _) = task.request.clone();
+        let (servers, project_id) = if task.list_only { (Some(Vec::new()), None) } else { (servers, project_id) };
         let options = CreateOptions {
             ephemeral: true,
             backend_ephemeral: true,
@@ -261,6 +283,11 @@ impl State {
             ));
             self.reap_orphan_prepared_session(&session_id, Some(agent_id), fx);
             return self.finish_prepare(id, true, fx);
+        }
+        if task.list_only {
+            self.cache_session_options(&session_id, env, fx);
+            self.reap_orphan_prepared_session(&session_id, None, fx);
+            return self.finish_prepare(id, false, fx);
         }
         self.prepared_sessions
             .insert(task.key.clone(), session_id.clone());
@@ -323,7 +350,7 @@ impl State {
         self.book.warm.in_flight.remove(&task.key);
         self.preparing_chat_keys.remove(&task.key);
         if outdated {
-            self.prepare_chat(task.request, fx);
+            self.start_prepare(task.request, task.list_only, fx);
         }
     }
 
@@ -615,6 +642,12 @@ impl State {
             preparing: self.preparing_chat_keys.contains_key(&key),
             error: self.prepare_chat_errors.get(&key).cloned(),
         }
+    }
+
+    /// Whether `config_id` is starting in `cwd` to list its models.
+    #[must_use]
+    pub fn listing_models(&self, config_id: &str, cwd: &str) -> bool {
+        self.preparing_chat_keys.contains_key(&list_models_key(config_id, cwd))
     }
 
     /// The live agent `prepareChat` registered for a config in a folder

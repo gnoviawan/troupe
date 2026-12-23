@@ -147,30 +147,24 @@ impl State {
         false
     }
 
-    /// The agents the page reads the options of: those of the expanded profile and of the open
-    /// model menu.
-    pub(crate) fn subagents_shown(&self) -> Vec<String> {
+    /// While the page shows an expanded profile, or a model chip's menu is open, its agent is
+    /// kept prepared: when its prepared session goes away it is prepared again (the
+    /// `shouldPrepare` effect, which reruns as `prepared` turns false).
+    pub(crate) fn subagents_tick(&mut self) {
         let showing = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_subagents::PAGE;
         if !showing {
-            return Vec::new();
+            return;
         }
         let ui = &self.subagents_ui;
-        ui.expanded
-            .iter()
-            .chain(ui.model_menu.iter())
-            .filter_map(|id| {
-                self.subagents_profile(id)
-                    .filter(|p| p.get("agentName").is_some_and(|n| !n.is_null()))
-                    .and_then(|p| p["agentId"].as_str().map(str::to_owned))
-            })
-            .collect()
-    }
-
-    /// While the page shows an agent, it is kept prepared: when its prepared session goes away
-    /// it is prepared again (the `shouldPrepare` effect, which reruns as `prepared` turns false).
-    pub(crate) fn subagents_tick(&mut self) {
-        for agent in self.subagents_shown() {
-            if self.subagents_watch_prepare(&agent) {
+        let ids: Vec<String> = ui.expanded.iter().chain(ui.model_menu.iter()).cloned().collect();
+        for id in ids {
+            let agent = self
+                .subagents_profile(&id)
+                .filter(|p| p.get("agentName").is_some_and(|n| !n.is_null()))
+                .and_then(|p| p["agentId"].as_str().map(str::to_owned));
+            if let Some(agent) = agent
+                && self.subagents_watch_prepare(&agent)
+            {
                 self.subagents_start_prepare(&agent, false);
             }
         }
@@ -468,7 +462,14 @@ impl State {
                 }
                 subagent_focus_search(id, tx);
             }
-            SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
+            SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => {
+                let before = self.subagent_projection(id).map(|(p, _)| p);
+                self.toggle_favorite(config_id, model_id, options);
+                let after = self.subagent_projection(id).map(|(p, _)| p);
+                if let Some(at) = before.zip(after).and_then(|(before, after)| after.highlight_kept(&before)) {
+                    self.subagents_ui.panel.highlight = Some(at);
+                }
+            }
             SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
             SelectorAct::SetOption { option_id, value } => {
                 self.subagents_ui.panel.open_flyout = None;
