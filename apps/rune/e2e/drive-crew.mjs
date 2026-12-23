@@ -516,9 +516,11 @@ async function run() {
 
   await step('toggle Detailed and Simple', async () => {
     await clickKey('crew-mode/1')
-    const detailed = await snap('member-detailed')
+    // Only Detailed has a Copy row under each reply.
+    await poll('the Copy row', { text: 'Copy' }, 10_000)
+    const detailed = await snapSettled('member-detailed')
     await clickKey('crew-mode/0')
-    const simple = await snap('member-simple')
+    const simple = await snapSettled('member-simple')
     return `${detailed}, ${simple}`
   })
 
@@ -768,6 +770,8 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
     await clickKey('crew-mode/1')
+    // Detailed takes the whole page: the panel beside the conversation leaves.
+    await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
     const shot = await snapSettled('group-detailed')
     await clickKey('crew-mode/0')
     return shot
@@ -960,6 +964,7 @@ async function run() {
     await clickKey('crew-hire-save')
     await poll("Budi's card over the chat", { key: 'code-crew-card-budi' }, 30_000)
     await firstTurn('Budi')
+    await poll('his name over the answer', { keyPrefix: 'speaker-' }, 10_000)
     const tabs = await codeTabs()
     if (tabs.length !== 1) throw new Error(`the hire opened ${tabs.length} tabs: ${tabs}`)
     return `${form}, ${await snapSettled('code-first-chat')}`
