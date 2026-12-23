@@ -43,9 +43,9 @@ impl State {
         self.notify.ledger_pinged = pinged;
     }
 
-    /// The member chat on screen in Crew; none while the hire page covers it.
+    /// The chat on screen in Crew; none while the hire page or its member's About covers it.
     pub(crate) fn crew_viewed_chat(&self) -> Option<String> {
-        self.crew_chat_session().filter(|_| !super::shell::hiring(self))
+        self.crew_chat_session().filter(|_| !super::shell::hiring(self) && self.about_member_id().is_none())
     }
 
     /// The chat notifier pings for this chat, or the user is looking at the request.

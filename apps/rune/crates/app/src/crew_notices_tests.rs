@@ -1,7 +1,7 @@
 //! Crew's system notifications: a request that starts waiting pings once, and a click opens the
 //! member it is about.
 
-use model::crew::{CrewPage, WorkspaceMode};
+use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use model::notify::Target;
 use serde_json::{Value, json};
 
@@ -50,7 +50,7 @@ fn a_chat_that_loads_later_does_not_ping_again() {
     s.apply(requests_frame(ledger(&s)));
     let more = one_more(&s);
     s.apply(requests_frame(more));
-    let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "projectId": "p-a" });
+    let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
     let acp = &mut s.session.chat.acp;
     acp.sessions.insert("crew-leo".into(), serde_json::from_value(session).expect("a session"));
     s.notify_tick(1.0, true);
@@ -90,6 +90,19 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
     s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(false));
     s.apply(requests_frame(more));
     assert!(bodies(&s).is_empty(), "the switch is off");
+}
+
+#[test]
+fn an_about_page_does_not_count_as_the_chat_it_covers() {
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
+    s.open_crew_member("leo");
+    s.crew.member_chat = MemberChat::Open { member_id: "leo".into(), chat_id: "crew-leo".into() };
+    assert_eq!(s.crew_viewed_chat().as_deref(), Some("crew-leo"));
+    s.open_crew_about("leo");
+    let more = one_more(&s);
+    s.apply(requests_frame(more));
+    assert_eq!(bodies(&s), ["Leo — needs approval"]);
 }
 
 #[test]
