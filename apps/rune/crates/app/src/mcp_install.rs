@@ -275,7 +275,7 @@ impl State {
             }
             InstallFetch::Commit => {
                 let Flow::Committing { filling, plan } = self.mcp_ui.install.flow.clone() else { return };
-                let committed = match result {
+                let mut committed = match result {
                     Ok(committed) => committed,
                     Err(e) => {
                         self.install_cancel(plan["planId"].as_str().unwrap_or_default());
@@ -285,6 +285,13 @@ impl State {
                         };
                     }
                 };
+                // The host names the server after a slug of the title; Crew shows the title.
+                let title = filling.target.title;
+                if committed["name"].as_str() != Some(title.as_str())
+                    && let Some(provenance) = committed.get_mut("provenance").and_then(Value::as_object_mut)
+                {
+                    provenance.insert("title".into(), json!(title));
+                }
                 self.mcp_ui.install.saving = committed["launchDigest"].as_str().map(str::to_owned);
                 self.mcp_write(Action::Install, Event::SaveCatalogInstall(committed));
             }

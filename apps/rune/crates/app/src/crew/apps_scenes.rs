@@ -3,7 +3,7 @@
 
 use model::crew::CrewPage;
 use model::settings::mcp::Object;
-use model::settings::mcp_catalog::{More, Results, Row, Search};
+use model::settings::mcp_catalog::{More, Results, Row, Search, saved_name};
 use model::settings::mcp_install::{Filling, Flow, Probe, Target};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -16,9 +16,10 @@ fn object(value: Value) -> Object {
     value.as_object().cloned().expect("a server object")
 }
 
-fn server(id: &str, name: &str, enabled: bool) -> Object {
+/// A server the catalog installed: the host saved it under a slug of its title.
+fn server(id: &str, title: &str, enabled: bool) -> Object {
     let listed = format!("com.example/{id}");
-    object(json!({"id": id, "name": name, "type": "http", "url": format!("https://mcp.example.com/{id}"), "enabled": enabled,
+    object(json!({"id": id, "name": saved_name(title, &listed), "type": "http", "url": format!("https://mcp.example.com/{id}"), "enabled": enabled,
         "catalog": {"source": "mcp-registry", "name": listed}}))
 }
 
@@ -76,6 +77,8 @@ pub fn installed_scene(s: &mut State) {
     }
     acp.mcp_oauth_connected.insert("gmail".into(), json!(true));
     acp.mcp_tools.insert("gmail".into(), json!([{"name": "search"}, {"name": "send"}]));
+    s.mcp_ui.probed = Some("gmail|whatsapp|sheets|instagram|calendar".into());
+    s.mcp_ui.catalog.listed = catalog().into_iter().map(|r| (r.name.clone(), r)).collect();
     s.mcp_ui.catalog.search = Search::Ready { results: results("", catalog(), 1240), more: More::Idle };
 }
 

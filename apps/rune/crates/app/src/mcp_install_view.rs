@@ -332,8 +332,8 @@ pub fn install_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, l
             let (title, header) = titled(&target.title, "From the app catalog");
             step(t, title, header, height, body, vec![button(t, "cancel", "Cancel", true, false, State::install_dismiss)], layer);
         }
-        Flow::Probing { server, .. } | Flow::Done { server, .. } => {
-            let name = server["name"].as_str().unwrap_or_default();
+        Flow::Probing { target, server } | Flow::Done { target, server, .. } => {
+            let name = if crew { target.title.as_str() } else { server["name"].as_str().unwrap_or_default() };
             let id = server["id"].as_str().unwrap_or_default();
             let status = match flow {
                 Flow::Done { probe: Probe::SignInRequired, .. } => {

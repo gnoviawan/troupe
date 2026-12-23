@@ -60,7 +60,7 @@ pub(crate) fn facts(t: &'static Tokens, view: &Value, phone: bool) -> El {
     }
     let folders = view["hostMounts"].as_array().map_or(0, Vec::len);
     if folders > 0 {
-        lines.push(format!("Can read and change {folders} {} on this computer", if folders == 1 { "folder" } else { "folders" }));
+        lines.push(format!("Uses {folders} {} on this computer", if folders == 1 { "folder" } else { "folders" }));
     }
     for name in [&view["env"], &view["headers"]].into_iter().filter_map(Value::as_array).flatten().filter(|v| v["isSecret"] == true).filter_map(|v| v["name"].as_str()) {
         lines.push(format!("Uses the {name} you typed"));
@@ -101,7 +101,9 @@ pub(crate) fn sign_in(s: &State, t: &'static Tokens, id: &str, connecting: bool,
 pub(crate) fn who_step(s: &State, t: &'static Tokens, who: &For, app: &str, app_name: &str, phone: bool) -> Option<El> {
     match who {
         For::Settings => None,
-        For::Crew => Some(
+        For::Member(id) if !s.crew.loaded || s.crew.members.iter().any(|m| &m.id == id) => granted(s, t, id, app),
+        // Asked on the Apps page, or for a member who was let go meanwhile.
+        For::Crew | For::Member(_) => Some(
             col()
                 .key("crew-app-who")
                 .w_full()
@@ -109,7 +111,6 @@ pub(crate) fn who_step(s: &State, t: &'static Tokens, who: &For, app: &str, app_
                 .child(text("Who can use it?").font(sans(14.0, 500.0, 20.0)).color(t.colors.foreground).role("heading"))
                 .child(who_can_use(s, t, app, app_name, phone)),
         ),
-        For::Member(id) => granted(s, t, id, app),
     }
 }
 
@@ -119,7 +120,7 @@ fn granted(s: &State, t: &'static Tokens, member: &str, app: &str) -> Option<El>
     if s.app_users(app).iter().any(|user| user.id == member) {
         return Some(toned_notice(t, "crew-app-granted", Tone::Success, &format!("{} can use it now.", m.name)));
     }
-    if s.crew_apps.grant.as_ref().is_some_and(|g| g.app == app && g.step != Step::Refused) {
+    if s.crew_apps.grants.iter().any(|g| g.member == member && g.app == app && g.step != Step::Refused) {
         return Some(
             row()
                 .key("crew-app-granting")

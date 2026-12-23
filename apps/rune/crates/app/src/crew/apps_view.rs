@@ -16,8 +16,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch, SwitchSize};
 use super::apps::{AppState, Tab};
 use crate::State;
 use crate::mcp_catalog::CatalogStatus;
-use crate::mcp_install::For;
-use crate::settings_mcp::{id_of, name_of};
+use crate::settings_mcp::id_of;
 
 const GAP: f32 = 8.0;
 const COLUMN: f32 = 960.0;
@@ -138,15 +137,8 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, (app, app_name)
 
 /// The one line under an installed app's name: the catalog's, else where it runs.
 fn line_of(s: &State, server: &Object) -> String {
-    let listed = server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str);
-    let from_catalog = s
-        .mcp_ui
-        .catalog
-        .search
-        .shown()
-        .and_then(|results| results.rows.iter().find(|r| Some(r.name.as_str()) == listed))
-        .map(|r| r.description.clone())
-        .filter(|d| !d.is_empty());
+    let listing = server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str);
+    let from_catalog = listing.and_then(|name| s.mcp_ui.catalog.listed.get(name)).map(|r| r.description.clone()).filter(|d| !d.is_empty());
     from_catalog.unwrap_or_else(|| if servers::is_remote(server) { format!("Connects to {}", host_of(servers::target(server))) } else { "Runs on this computer".into() })
 }
 
@@ -192,11 +184,11 @@ fn app_card(t: &Tokens, key: String, label: String, tile: El, lines: Vec<El>, ri
         .children(right)
 }
 
-/// An app that is in. `line` is its description on the All list.
+/// An app that is in.
 fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, phone: bool) -> El {
     let c = &t.colors;
     let id = id_of(server).to_owned();
-    let name = name_of(server).to_owned();
+    let name = s.app_name(server).to_owned();
     let state = s.app_state(server);
     let users: Vec<&str> = s.app_users(&id).iter().map(|m| m.name.as_str()).collect();
     let users = if users.is_empty() { "Nobody uses it yet".to_owned() } else { users.join(", ") };
@@ -242,7 +234,7 @@ fn catalog_card(s: &State, t: &'static Tokens, r: &Row, blocked: bool, phone: bo
     let add = button(t, &format!("crew-app-add-{}", r.name), "Add", ButtonVariant::Secondary, blocked || r.state != "installable", phone)
         .label(format!("Add {name}"))
         .on_press(move |s: &mut State| {
-            let who = s.crew_apps.member.clone().map_or(For::Crew, For::Member);
+            let who = s.crew_apps_for();
             s.install_start_for(&listed, who);
         });
     app_card(t, format!("crew-app-catalog-{}", r.name), name.clone(), tile(s, t, &name, None, 28.0), lines, Some(add))
@@ -299,7 +291,7 @@ fn installed_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) ->
         .mcp_servers
         .iter()
         .map(|server| (server, line_of(s, server)))
-        .filter(|(server, line)| name_of(server).to_lowercase().contains(&query) || line.to_lowercase().contains(&query))
+        .filter(|(server, line)| s.app_name(server).to_lowercase().contains(&query) || line.to_lowercase().contains(&query))
         .map(|(server, line)| installed_card(s, t, server, line, phone))
         .collect();
     if cards.is_empty() {
@@ -341,12 +333,13 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
         .map(|r| {
             let is_this = |server: &&Object| server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str) == Some(r.name.as_str());
             match s.mcp_servers().iter().find(is_this) {
-                Some(server) => installed_card(s, t, server, r.description.clone(), phone),
+                Some(server) => installed_card(s, t, server, line_of(s, server), phone),
                 None => catalog_card(s, t, r, block.is_some(), phone),
             }
         })
         .collect();
-    out.push(grid("crew-apps-grid", cards, per_row));
+    // The key names the search it answers, so the live drive can tell new results from old ones.
+    out.push(grid(&format!("crew-apps-results-{}", results.query), cards, per_row));
     if let Search::Ready { more, .. } = search
         && search.more_cursor().is_some()
     {
@@ -500,7 +493,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
 }
 
 fn for_member(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
-    quiet(t, phone, format!("Apps you add from the catalog are switched on for {}.", m.name)).wrap()
+    quiet(t, phone, format!("Apps you add from here are switched on for {}.", m.name)).wrap()
 }
 
 /// "Add one by link or JSON": the add form of Settings.
@@ -520,13 +513,14 @@ fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(icon(&theme::icons::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(text("Add one by link or JSON").font(words(phone, 400.0)).color(c.secondary_foreground))
         .child(quiet(t, phone, "For apps not in the catalog"));
-    out = if off { out.disabled(true).opacity(0.5) } else { out.focusable(true).on_press(|s: &mut State| s.open_mcp_add()) };
+    out = if off { out.disabled(true).opacity(0.5) } else { out.focusable(true).on_press(|s: &mut State| s.open_mcp_add_for(s.crew_apps_for())) };
     row().w_full().child(out)
 }
 
-/// The sheet and the MCP dialogs over Crew. Settings draws the dialogs itself while it is open.
+/// The app sheet over Crew, and the MCP dialogs wherever Settings is not drawing them: a dialog
+/// opened in Crew stays on screen when a shortcut switches to Code.
 pub(crate) fn layer(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
-    if !s.in_crew() || s.overlays.is_open(crate::settings_view::APP) {
+    if s.overlays.is_open(crate::settings_view::APP) {
         return;
     }
     if s.crew_apps_open()
@@ -548,7 +542,7 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
     let c = &t.colors;
     let touch = phone.is_some();
     let id = id_of(server);
-    let name = name_of(server);
+    let name = s.app_name(server);
     let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
     let head = row().w_full().gap(12.0).items_center().child(tile(s, t, name, Some(id), 32.0)).child(
         col()

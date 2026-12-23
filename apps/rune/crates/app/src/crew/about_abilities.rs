@@ -142,7 +142,7 @@ fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Ob
     let probing = s.mcp_flag(&s.session.chat.acp.mcp_probing, &server_id);
     let probe = s.session.chat.acp.mcp_probe_status.get(&server_id).and_then(Value::as_str);
     let status = rules::status(registry_on, probing, probe);
-    let name = crate::settings_mcp::name_of(server).to_owned();
+    let name = s.app_name(server).to_owned();
     let detail = server
         .get("description")
         .and_then(Value::as_str)

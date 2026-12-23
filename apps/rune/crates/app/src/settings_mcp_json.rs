@@ -15,7 +15,7 @@ use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use crate::State;
-use crate::settings_mcp::Action;
+use crate::settings_mcp::{Action, id_of};
 use crate::settings_mcp_dialog::{DIALOG_CHROME, ServerDialog};
 
 /// The JSON view's text and the errors its last Save or "Use the form" found.
@@ -114,8 +114,9 @@ impl State {
                         s
                     })
                     .collect();
+                let ids = batch.iter().map(|s| id_of(s).to_owned()).collect();
                 self.mcp_dialog_saving();
-                self.mcp_write(Action::Add(batch.len()), Event::ImportMcpServers(batch));
+                self.mcp_write(Action::Add { ids, who: self.mcp_ui.add_for.clone() }, Event::ImportMcpServers(batch));
             }
             Some(_) if parsed.servers.len() != 1 => self.json_errors(vec![json_rules::EDIT_ONE.to_owned()]),
             Some(target) => {

@@ -3,6 +3,8 @@
 //! 50, the catalog's source card with its sync switch, polled while it syncs, and two or three
 //! cards per row by width (one on a phone). The rules and words are `model::settings::mcp_catalog`.
 
+use std::collections::BTreeMap;
+
 use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::settings::mcp_catalog::{self as rules, Block, More, Page, Row, Search};
@@ -65,6 +67,9 @@ pub struct CatalogUi {
     retried_for: Option<String>,
     /// The page searched since it opened.
     pub active: bool,
+    /// Every listing this client has read, by registry name: an installed app keeps its title and
+    /// line whatever the search shows.
+    pub listed: BTreeMap<String, Row>,
 }
 
 impl CatalogUi {
@@ -221,8 +226,10 @@ impl State {
 
     /// The catalog is on screen: in Settings, or on Crew's Apps page.
     fn mcp_catalog_visible(&self) -> bool {
+        if self.overlays.is_open(crate::settings_view::APP) {
+            return self.settings_page().id == crate::settings_mcp::PAGE && self.mcp_ui.detail.is_none();
+        }
         self.crew_apps_open()
-            || (self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_mcp::PAGE && self.mcp_ui.detail.is_none())
     }
 
     /// [`Self::catalog_block`] on Crew's Apps page, which also knows a device that can only watch.
@@ -243,7 +250,10 @@ impl State {
                     c.page_in_flight = false;
                 }
                 match result.map_err(|e| code_of(&e)).and_then(|v| serde_json::from_value::<Page>(v).map_err(|e| e.to_string())) {
-                    Ok(page) => c.search.page(page, &query, append),
+                    Ok(page) => {
+                        c.listed.extend(page.items.iter().map(|r| (r.name.clone(), r.clone())));
+                        c.search.page(page, &query, append);
+                    }
                     Err(code) => {
                         log::warn!("[settings.McpCatalogBrowser] MCP catalog {} failed: {code}", if append { "next page" } else { "search" });
                         if append { c.search.set_more(More::Failed) } else { c.search = Search::Failed }

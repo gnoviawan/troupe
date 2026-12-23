@@ -14,6 +14,7 @@ use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
+use crate::mcp_install::For;
 use crate::settings_mcp::Action;
 
 /// The overlay keys of the Add and Edit dialog and of the paste-back dialog.
@@ -141,6 +142,11 @@ fn loopback(raw: &str) -> bool {
 
 impl State {
     pub(crate) fn open_mcp_add(&mut self) {
+        self.open_mcp_add_for(For::Settings);
+    }
+
+    pub(crate) fn open_mcp_add_for(&mut self, who: For) {
+        self.mcp_ui.add_for = who;
         log::info!("[settings.McpServersSettings] add dialog");
         self.mcp_ui.dialog = Some(ServerDialog::of(&Draft::default(), None));
         self.overlays.open(DIALOG);
@@ -180,9 +186,10 @@ impl State {
         match dialog.editing.clone() {
             None => {
                 let mut server = config;
-                server.insert("id".into(), json!(crate::ids::uuid()));
+                let id = crate::ids::uuid();
+                server.insert("id".into(), json!(id));
                 server.insert("enabled".into(), json!(true));
-                self.mcp_write(Action::Add(1), Event::ImportMcpServers(vec![server]));
+                self.mcp_write(Action::Add { ids: vec![id], who: self.mcp_ui.add_for.clone() }, Event::ImportMcpServers(vec![server]));
             }
             Some(target) => {
                 let enabled = target.get("enabled") != Some(&json!(false));
@@ -565,12 +572,13 @@ pub fn server_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
 
 /// `McpOAuthPasteDialog`, for the first sign-in waiting on a paste.
 pub fn paste_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some((_, pending)) = s.paste_flow() else { return };
+    let Some((id, pending)) = s.paste_flow() else { return };
     let c = &t.colors;
     let paste = &s.mcp_ui.paste;
     let auth_url = pending["authUrl"].as_str().unwrap_or_default().to_owned();
     let redirect = pending["redirectUri"].as_str().unwrap_or_default();
-    let name = pending["serverName"].as_str().unwrap_or_default();
+    let server = s.mcp_servers().iter().find(|server| crate::settings_mcp::id_of(server) == id);
+    let name = server.map_or_else(|| pending["serverName"].as_str().unwrap_or_default(), |server| s.app_name(server));
     let (open_url, copy_url) = (auth_url.clone(), auth_url.clone());
     let link = row()
         .key("link")

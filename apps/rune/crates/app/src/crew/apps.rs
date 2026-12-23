@@ -6,6 +6,7 @@
 
 use model::crew::{self, CrewMemberView, CrewPage};
 use model::settings::mcp::Object;
+use model::settings::mcp_catalog::{Row, saved_name};
 use model::settings::mcp_install::Flow;
 use rune::TextEdit;
 use serde_json::Value;
@@ -13,7 +14,8 @@ use troupe_protocol::ws::DeviceAccess;
 
 use super::about_state::AboutTab;
 use crate::State;
-use crate::settings_mcp::{enabled, id_of};
+use crate::mcp_install::For;
+use crate::settings_mcp::{enabled, id_of, name_of};
 
 /// The page of Crew Settings on screen. Kept in memory only: `CrewPage` is saved per device, and
 /// an older build could not read a new variant.
@@ -67,7 +69,8 @@ pub(crate) struct Ui {
     pub member: Option<String>,
     /// The server id whose side sheet is open.
     pub sheet: Option<String>,
-    pub grant: Option<Grant>,
+    /// Oldest first; one member change is on the wire at a time.
+    pub grants: Vec<Grant>,
 }
 
 fn uses(member: &CrewMemberView, app: &str) -> bool {
@@ -101,8 +104,8 @@ impl State {
         if self.crew_apps.page == SettingsPage::Apps {
             self.mcp_ui.catalog.query = TextEdit::new("");
         }
-        let grant = self.crew_apps.grant.take();
-        self.crew_apps = Ui { grant, ..Ui::default() };
+        let grants = std::mem::take(&mut self.crew_apps.grants);
+        self.crew_apps = Ui { grants, ..Ui::default() };
     }
 
     /// Back to the Abilities the page was opened from.
@@ -118,6 +121,22 @@ impl State {
         self.crew.members.iter().filter(|m| uses(m, app)).collect()
     }
 
+    /// Whom an app added from the page is for.
+    pub(crate) fn crew_apps_for(&self) -> For {
+        self.crew_apps.member.clone().map_or(For::Crew, For::Member)
+    }
+
+    /// What Crew calls an app: its catalog title while the server has the name the install made of
+    /// that title, else the server's own name (renamed, a second copy, or not from the catalog).
+    pub(crate) fn app_name<'a>(&'a self, server: &'a Object) -> &'a str {
+        let own = name_of(server);
+        let Some(catalog) = server.get("catalog") else { return own };
+        let listing = catalog.get("name").and_then(Value::as_str).unwrap_or_default();
+        let kept = catalog.get("title").and_then(Value::as_str);
+        let listed = self.mcp_ui.catalog.listed.get(listing).map(Row::display_name);
+        kept.into_iter().chain(listed).find(|title| saved_name(title, listing) == own).unwrap_or(own)
+    }
+
     pub(crate) fn app_state(&self, server: &Object) -> AppState {
         let id = id_of(server);
         let acp = &self.session.chat.acp;
@@ -129,7 +148,8 @@ impl State {
         }
         let probing = self.mcp_flag(&acp.mcp_probing, id);
         match acp.mcp_probe_status.get(id).and_then(Value::as_str) {
-            Some("authRequired") => AppState::SignIn,
+            // Right after a sign-in the old answer still stands while the new probe runs.
+            Some("authRequired") if !probing => AppState::SignIn,
             Some("disconnected") if !probing => AppState::Unreachable,
             Some("connected") => AppState::On,
             _ if probing => AppState::Checking,
@@ -152,36 +172,48 @@ impl State {
 
     /// Switches `app` on for `member` as soon as another member change allows it.
     pub(crate) fn crew_apps_give(&mut self, member: &str, app: &str) {
-        self.crew_apps.grant = Some(Grant { member: member.to_owned(), app: app.to_owned(), step: Step::Waiting });
+        let grants = &mut self.crew_apps.grants;
+        grants.retain(|g| g.member != member || g.app != app);
+        grants.push(Grant { member: member.to_owned(), app: app.to_owned(), step: Step::Waiting });
         self.crew_apps_tick();
     }
 
-    /// Moves the grant along. The host's member list decides when it is done, so a reply lost
-    /// with the link settles the same way.
+    /// Moves the oldest unfinished grant along. The host's member list decides when it is done, so
+    /// a reply lost with the link settles the same way.
     pub(crate) fn crew_apps_tick(&mut self) -> bool {
-        let Some(Grant { member, app, step }) = self.crew_apps.grant.clone() else { return false };
-        let done = match self.crew.members.iter().find(|m| m.id == member) {
-            Some(m) => uses(m, &app),
-            None => self.crew.loaded,
-        };
-        // Nobody reads a refusal once the dialog that shows it is closed.
-        if done || (step == Step::Refused && self.mcp_ui.install.flow == Flow::Idle) {
-            self.crew_apps.grant = None;
-            return true;
-        }
+        // Only the install dialog shows a refusal and offers it again.
+        let unread = self.mcp_ui.install.flow == Flow::Idle;
+        let crew = &self.crew;
+        let before = self.crew_apps.grants.len();
+        self.crew_apps.grants.retain(|g| {
+            let done = match crew.members.iter().find(|m| m.id == g.member) {
+                Some(m) => uses(m, &g.app),
+                None => crew.loaded,
+            };
+            !done && !(unread && g.step == Step::Refused)
+        });
+        let changed = self.crew_apps.grants.len() != before;
+        let Some(at) = self.crew_apps.grants.iter().position(|g| g.step != Step::Refused) else { return changed };
+        let Grant { member, app, step } = self.crew_apps.grants[at].clone();
         let busy = self.crew_ui.mutation_pending;
         let next = match step {
-            Step::Waiting if !self.crew.loaded || busy => return false,
-            Step::Waiting if self.crew.read_only => Step::Refused,
+            Step::Waiting if !self.crew.loaded || busy => return changed,
+            Step::Waiting if self.crew.read_only => {
+                if unread {
+                    let reason = self.crew.hire_blocked().unwrap_or_default();
+                    self.toast_error("The app is in, but nobody can use it yet", &reason);
+                }
+                Step::Refused
+            }
             Step::Waiting => {
                 log::info!("[crew.apps] switching a new app on for the member it was added for");
                 self.toggle_member_list(&member, "mcpServers", &app, true);
                 Step::Sent
             }
             Step::Sent if !busy => Step::Refused,
-            Step::Sent | Step::Refused => return false,
+            Step::Sent | Step::Refused => return changed,
         };
-        self.crew_apps.grant = Some(Grant { member, app, step: next });
+        self.crew_apps.grants[at].step = next;
         true
     }
 }

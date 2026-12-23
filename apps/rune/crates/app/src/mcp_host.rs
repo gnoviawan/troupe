@@ -170,7 +170,7 @@ impl State {
             Action::Install => self.install_saved(false),
             other => {
                 self.toasts.push(self.now, ui::overlay::ToastKind::Error, other.failure(), None);
-                if matches!(other, Action::Add(_) | Action::Edit) {
+                if matches!(other, Action::Add { .. } | Action::Edit) {
                     self.mcp_dialog_settled();
                 }
             }
@@ -309,10 +309,10 @@ impl State {
             _ => Some(OnReject::Quiet),
         };
         let connected_before = match &effect {
-            Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, server_id))),
+            Effect::StartMcpOAuth { server_id, flow, .. } => Some((server_id.clone(), self.session.chat.acp.current_flow(server_id, *flow))),
             _ => None,
         };
-        // A sign-in that was cancelled meanwhile has nothing to say.
+        // A sign-in that was cancelled or started over meanwhile has nothing to say.
         if let Some((id, true)) = &connected_before {
             match &outcome {
                 Ok(_) => self.mcp_ui.sign_in_errors.remove(id),
@@ -328,13 +328,13 @@ impl State {
         if let Some((id, true)) = connected_before {
             let acp = &self.session.chat.acp;
             if ok && !self.mcp_flag(&acp.mcp_oauth_connecting, &id) && self.mcp_flag(&acp.mcp_oauth_connected, &id) {
-                let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned();
+                let name = acp.mcp_servers.iter().find(|s| s["id"] == json!(id)).map(|s| self.app_name(s)).unwrap_or_default().to_owned();
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Connected to {name}"), None);
             }
         }
         match action {
             Some(action) if ok => self.mcp_action_landed(action),
-            Some(Action::Add(_) | Action::Edit) => self.mcp_dialog_settled(),
+            Some(Action::Add { .. } | Action::Edit) => self.mcp_dialog_settled(),
             Some(Action::Install) => self.install_saved(false),
             _ => {}
         }

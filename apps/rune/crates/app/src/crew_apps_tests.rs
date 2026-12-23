@@ -4,15 +4,16 @@
 use client::http::HttpError;
 use client::ws::{Command, Output};
 use model::acp::Effect;
-use model::crew::CrewPage;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::settings::mcp::KEY;
+use model::settings::mcp_catalog::Block;
 use model::settings::mcp_install::Flow;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
 
 use crate::crew::about_state::AboutTab;
-use crate::crew::apps::Tab;
+use crate::crew::apps::{AppState, Tab};
 use crate::mcp_catalog::CatalogFetch;
 use crate::mcp_install::InstallFetch;
 use crate::tests::{connected, loaded, present, runtime_with, tap, tap_settled};
@@ -158,6 +159,15 @@ fn the_catalog_searches_on_crews_page_and_stops_when_it_closes() {
     });
     assert_eq!(posted(&rt.state, "/mcp-catalog/search").len(), 2, "typing searches");
 
+    edit(&mut rt, |s| {
+        s.open_settings(Some("preferences"));
+        s.now += 3600.0;
+        let now = s.now;
+        assert_eq!(s.catalog_tick(now), None, "the page behind Settings wakes for nothing");
+        s.close(crate::settings_view::APP);
+    });
+    assert_eq!(posted(&rt.state, "/mcp-catalog/status").len(), 1);
+
     edit(&mut rt, |s| s.open_crew_page(CrewPage::Today));
     edit(&mut rt, |s| {
         s.now += 3600.0;
@@ -198,7 +208,7 @@ fn an_app_added_for_a_member_is_switched_on_for_that_member_only() {
         s.apply(Output::Reply { call, result: Ok(Some(crew)) });
         s.crew_apps_tick();
     });
-    assert!(present(&rt, "crew-app-granted") && rt.state.crew_apps.grant.is_none());
+    assert!(present(&rt, "crew-app-granted") && rt.state.crew_apps.grants.is_empty());
 }
 
 #[test]
@@ -217,6 +227,120 @@ fn a_refused_member_save_keeps_the_app_and_says_so() {
     let sent = upserts(&rt.state);
     assert_eq!(sent.len(), 2);
     assert_eq!(sent[1].1["member"]["mcpServers"], json!([id]));
+}
+
+/// What the host answers a member save with: `apps` are Mia's, and Leo has none.
+fn mia_has(apps: Value) -> Value {
+    json!({"members": [{"id": "mia", "name": "Mia", "title": "Customer chat", "mcpServers": apps}, {"id": "leo", "name": "Leo", "title": "Inbox"}]})
+}
+
+#[test]
+fn apps_added_as_json_for_a_member_are_all_switched_on_for_that_member() {
+    let mut rt = page(Some("mia"));
+    tap_settled(&mut rt, "crew-apps-by-link");
+    tap_settled(&mut rt, "show-json");
+    edit(&mut rt, |s| {
+        let view = s.mcp_ui.dialog.as_mut().and_then(|d| d.json.as_mut()).expect("the JSON view is open");
+        view.text = TextEdit::new(r#"{"mcpServers": {"alpha": {"command": "npx", "args": ["alpha"]}, "beta": {"command": "npx", "args": ["beta"]}}}"#);
+    });
+    tap_settled(&mut rt, "save-json");
+    assert!(upserts(&rt.state).is_empty(), "nobody gets an app the registry has not saved");
+    let (call, _) = calls(&rt.state, WsRequestType::StoreWrite).into_iter().rfind(|(_, p)| p["key"] == KEY).expect("the servers are saved");
+    edit(&mut rt, move |s| s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 5 }))) }));
+    let ids: Vec<Value> = rt.state.mcp_servers().iter().map(|s| s["id"].clone()).collect();
+    assert_eq!(ids.len(), 2);
+
+    let sent = upserts(&rt.state);
+    assert_eq!(sent.len(), 1, "the second app waits for the first");
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("mia"), &json!([ids[0]])));
+    let (call, crew) = (sent[0].0, mia_has(json!([ids[0]])));
+    edit(&mut rt, move |s| {
+        s.apply(Output::Reply { call, result: Ok(Some(crew)) });
+        s.crew_apps_tick();
+    });
+    let sent = upserts(&rt.state);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].1["member"]["mcpServers"], json!(ids));
+    let (call, crew) = (sent[1].0, mia_has(json!(ids)));
+    edit(&mut rt, move |s| {
+        s.apply(Output::Reply { call, result: Ok(Some(crew)) });
+        s.crew_apps_tick();
+    });
+    assert!(rt.state.crew_apps.grants.is_empty());
+}
+
+#[test]
+fn an_app_added_by_link_for_a_member_is_switched_on_and_one_added_in_settings_is_not() {
+    let add = |rt: &mut Runtime<State>, name: &'static str| {
+        rt.settle_all();
+        tap_settled(rt, "kind-local");
+        edit(rt, move |s| {
+            let d = s.mcp_ui.dialog.as_mut().expect("the form is open");
+            d.name = TextEdit::new(name);
+            d.command = TextEdit::new("npx docs");
+        });
+        tap_settled(rt, "save");
+        let (call, _) = calls(&rt.state, WsRequestType::StoreWrite).into_iter().rfind(|(_, p)| p["key"] == KEY).expect("the server is saved");
+        edit(rt, move |s| s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 5 }))) }));
+        rt.settle_all();
+    };
+    let mut rt = page(Some("mia"));
+    edit(&mut rt, |s| s.open_mcp_add());
+    add(&mut rt, "docs");
+    assert!(upserts(&rt.state).is_empty(), "Settings adds for every chat");
+    tap_settled(&mut rt, "crew-apps-by-link");
+    add(&mut rt, "notes");
+    let id = rt.state.mcp_servers()[1]["id"].clone();
+    let sent = upserts(&rt.state);
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("mia"), &json!([id])));
+}
+
+#[test]
+fn an_app_for_a_member_who_was_let_go_asks_who_can_use_it() {
+    let mut rt = at_consent(page(Some("mia")));
+    installed(&mut rt);
+    edit(&mut rt, |s| {
+        s.crew.apply_watch(json!({"members": [{"id": "leo", "name": "Leo", "title": "Inbox"}]})).expect("a crew");
+        s.crew_apps_tick();
+    });
+    assert!(shows(&rt, "Who can use it?") && present(&rt, "crew-app-member-leo-switch"));
+    assert!(rt.state.crew_apps.grants.is_empty());
+}
+
+#[test]
+fn an_install_opened_in_crew_stays_on_screen_in_code() {
+    let mut rt = at_consent(page(Some("mia")));
+    edit(&mut rt, |s| s.switch_workspace(WorkspaceMode::Code));
+    assert!(!rt.state.in_crew() && present(&rt, "approve"), "the dialog Escape would cancel is the one on screen");
+    edit(&mut rt, |s| {
+        s.close_top();
+    });
+    assert!(rt.state.mcp_ui.install.flow == Flow::Idle && !present(&rt, "approve"));
+}
+
+#[test]
+fn an_installed_app_keeps_its_catalog_title_until_someone_renames_it() {
+    let mut rt = at_consent(page(None));
+    installed(&mut rt);
+    assert!(shows(&rt, "Installed Notes"));
+    let saved = rt.state.mcp_servers()[0].clone();
+    assert_eq!((&saved["name"], &saved["catalog"]["title"]), (&json!("notes"), &json!("Notes")));
+    rt.state.mcp_ui.catalog.listed.clear();
+    assert_eq!(rt.state.app_name(&saved), "Notes", "the title is saved with the server");
+
+    let mut elsewhere = saved.clone();
+    elsewhere["catalog"].as_object_mut().expect("a catalog record").remove("title");
+    assert_eq!(rt.state.app_name(&elsewhere), "notes", "no title is known");
+    let row = serde_json::from_value(json!({ "name": NOTES, "title": "Notes", "state": "installable" })).expect("a row");
+    rt.state.mcp_ui.catalog.listed.insert(NOTES.into(), row);
+    assert_eq!(rt.state.app_name(&elsewhere), "Notes", "another client saved it, and the catalog has the title");
+
+    for own in ["Team notes", "notes-2"] {
+        let mut renamed = saved.clone();
+        renamed.insert("name".into(), json!(own));
+        assert_eq!(rt.state.app_name(&renamed), own);
+    }
 }
 
 #[test]
@@ -250,6 +374,42 @@ fn a_card_names_everyone_who_uses_the_app() {
     let words = texts(&rt);
     let at = words.iter().position(|t| t == "Gmail").expect("the Gmail card");
     assert!(words[at..].iter().take(3).any(|t| t == "Leo"), "{words:?}");
+}
+
+#[test]
+fn a_finished_sign_in_shows_the_check_and_not_the_sign_in_again() {
+    let mut s = scene(crew::apps_scene);
+    let state = |s: &State| s.app_state(s.mcp_servers().iter().find(|server| server["id"] == "whatsapp").expect("the app"));
+    assert_eq!(state(&s), AppState::SignIn);
+    s.session.chat.acp.mcp_oauth_connected.insert("whatsapp".into(), json!(true));
+    s.session.chat.acp.mcp_probing.insert("whatsapp".into(), json!(true));
+    assert_eq!(state(&s), AppState::Checking);
+    assert!(!present(&runtime_with(s, DESKTOP), "sign-in"));
+}
+
+#[test]
+fn a_late_error_of_a_cancelled_sign_in_is_not_the_new_ones() {
+    let mut rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    edit(&mut rt, |s| {
+        s.connect_mcp("whatsapp");
+        s.acp_step(model::acp::Event::CancelMcpOAuth("whatsapp".into()));
+        s.connect_mcp("whatsapp");
+    });
+    let start = |flow| Effect::StartMcpOAuth {
+        project_id: String::new(),
+        url: "https://mcp.example.com/whatsapp".into(),
+        server_id: "whatsapp".into(),
+        server_name: "whatsapp-business".into(),
+        flow,
+        deletions: 0,
+    };
+    let refused = || Err(HttpError::Refused { status: 502, code: "UPSTREAM".into(), message: "no answer".into() });
+    let first = start(1);
+    edit(&mut rt, move |s| s.mcp_fetched(first, refused()));
+    assert!(rt.state.mcp_ui.sign_in_errors.is_empty(), "the first sign-in was cancelled");
+    let second = start(2);
+    edit(&mut rt, move |s| s.mcp_fetched(second, refused()));
+    assert_eq!(rt.state.mcp_ui.sign_in_errors.get("whatsapp").map(String::as_str), Some("no answer"));
 }
 
 #[test]
@@ -306,9 +466,15 @@ fn a_device_that_only_watches_sees_the_page_with_its_controls_off() {
     s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
     let rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-apps-view-only"));
-    for key in ["crew-app-add-com.example/notion", "sign-in", "crew-apps-by-link"] {
+    for key in ["sign-in", "crew-apps-by-link"] {
         assert!(is_disabled(&rt, key), "{key} is off");
     }
+    // With a project open, so that only the view-only rule can turn Add off.
+    let mut rt = page(None);
+    assert!(!is_disabled(&rt, ADD_NOTES));
+    edit(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
+    assert_eq!(rt.state.crew_install_block(), Some(Block::ViewOnly));
+    assert!(is_disabled(&rt, ADD_NOTES));
 }
 
 #[test]
