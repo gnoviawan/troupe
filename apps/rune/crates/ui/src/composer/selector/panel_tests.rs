@@ -339,7 +339,7 @@ fn a_search_groups_its_matches_by_agent_counts_them_and_dims_the_rest() {
 #[test]
 fn a_search_says_which_providers_it_could_not_look_through() {
     for sample in [Sample::Search, Sample::NoMatch] {
-        assert!(says(&shown(sample), "Not searched yet: Gemini CLI. Open a provider to load its models."), "{sample:?}");
+        assert!(says(&shown(sample), "Not searched yet: Gemini. Open a provider to load its models."), "{sample:?}");
     }
     assert!(!texts(&shown(Sample::Main)).iter().any(|t| t.starts_with("Not searched")), "only a search");
 }
