@@ -58,8 +58,16 @@ fn component() -> impl Strategy<Value = String> {
 }
 
 /// A path of up to three components. The last one carries the file's number, so no two clash.
-fn path() -> impl Strategy<Value = (Vec<String>, String)> {
+pub(super) fn path() -> impl Strategy<Value = (Vec<String>, String)> {
     (proptest::collection::vec(component(), 0..3), component())
+}
+
+/// The path of file number `i`. Directory names end with a letter and file names with a number,
+/// so a name is never both.
+pub(super) fn name(i: usize, (dirs, file): &(Vec<String>, String)) -> String {
+    let mut parts: Vec<String> = dirs.iter().map(|d| format!("{d}d")).collect();
+    parts.push(format!("{file}{i}"));
+    parts.join("/")
 }
 
 fn fate() -> impl Strategy<Value = Fate> {
@@ -221,12 +229,6 @@ proptest! {
         if repository_location_inherited() {
             return Ok(());
         }
-        // Directory names end with a letter and file names with a number, so a name is never both.
-        let name = |i: usize, (dirs, file): &(Vec<String>, String)| {
-            let mut parts: Vec<String> = dirs.iter().map(|d| format!("{d}d")).collect();
-            parts.push(format!("{file}{i}"));
-            parts.join("/")
-        };
         let files: Vec<(String, String, Fate)> = files
             .iter()
             .enumerate()
