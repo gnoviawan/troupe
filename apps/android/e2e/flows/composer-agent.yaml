@@ -81,13 +81,13 @@ appId: ${APP_ID}
 - takeScreenshot: voice-listening
 - tapOn: "Dictation language, English"
 - extendedWaitUntil:
-    visible: "English"
+    visible: "(?s)English.*United States.*"
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: voice-languages
 - pressKey: back
 - extendedWaitUntil:
-    notVisible: "United States"
+    notVisible: "(?s)English.*United States.*"
     timeout: 5000
 - extendedWaitUntil:
     visible: "Try again|Change language|Download"
