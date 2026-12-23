@@ -153,6 +153,31 @@ fn only_tools_with_an_audience_post_publicly() {
 }
 
 #[test]
+fn a_post_next_to_something_private_still_asks() {
+    for name in [
+        "mcp__twitter__create_post_and_send_message", "mcp__twitter__send_message_and_create_post", "create_post_and_send_message",
+        "send_dm_then_publish_page", "create_post_send_message", "send_message_create_post", "createPostAndReply",
+        "create_comment_or_post", "create_post_or_comment", "send_message_or_tweet", "mcp__x__post_and_message",
+        "mcp__x__message_user_and_post", "mcp__twitter__post_and_send_message", "mcp__twitter__post_or_send_message",
+        "mcp__youtube__send_message_and_upload_video",
+        "mcp__youtube__upload_video_and_comment", "create_draft_or_post", "create_post_and_add_tag", "mcp__twitter__search_and_post",
+    ] {
+        assert!(posts_publicly(name), "must ask: {name}");
+    }
+    for name in [
+        "mcp__youtube__create_or_update_comment", "mcp__youtube__post_or_update_comment", "publish_or_update_comment",
+        "mcp__youtube__create_and_list_comments", "mcp__youtube__create_comments_and_replies",
+        "mcp__youtube__comments_insert", "mcp__youtube__create_comment_and_notify_user", "mcp__reddit__reply_to_comment_or_post",
+        "mcp__reddit__get_comment_or_post", "mcp__reddit__create_comment_on_new_post", "mcp__twitter__like_or_reply",
+        "send_message_and_email", "send_message_to_new_post_author", "create_new_post_comment", "undo_create_post", "cancel_create_post",
+        "mcp__x__create_or_update_draft", "mcp__twitter__send_message_and_create_conversation", "list_messages_and_posts",
+        "mcp__slack__send_message_and_create_channel", "publish_event_and_message",
+    ] {
+        assert!(!posts_publicly(name), "must not ask: {name}");
+    }
+}
+
+#[test]
 fn an_action_in_the_arguments_is_judged_with_the_tools_name() {
     for (action, name) in [
         ("post", "mcp__twitter__manage"), ("create", "mcp__x__tweets"), ("create", "manage_posts"), ("share", "mcp__linkedin__content"),
@@ -164,13 +189,16 @@ fn an_action_in_the_arguments_is_judged_with_the_tools_name() {
         ("upload_video", "mcp__youtube__manage"), ("Upload Video", "mcp__youtube__manage"), ("videos.insert", "mcp__youtube__request"),
         ("create_article", "mcp__linkedin__manage"), ("submit_link", "mcp__reddit__manage"), ("create_new", "manage_posts"),
         // It says all there is to know.
-        ("TWITTER_CREATE_POST", "run_tool"), ("tweet", ""), ("publish_page", "mcp__cms__request"),
+        ("TWITTER_CREATE_POST", "run_tool"), ("tweet", ""), ("create_post_and_send_message", "run_tool"),
+        ("send_message_and_post", "mcp__twitter__manage"), ("create", "mcp__twitter__posts_and_messages"),
+        ("create", "manage_comments_and_posts"), ("create_post", "mcp__x__api_request"), ("publish_draft", "mcp__x__manage_drafts"), ("publish_page", "mcp__cms__request"),
         ("publish", "mcp__cms__request"), ("publish", "mcp__x__manage_drafts"), ("publish", "manage_posts_and_comments"),
     ] {
         assert!(!posts_publicly(name), "the name alone says nothing: {name}");
         assert!(posts_as(action, name), "must ask: {action} {name}");
     }
     for (action, name) in [
+        ("create_new", "mcp__x__manage_drafts"), ("create_item", "mcp__x__manage_drafts"), ("create_new", "mcp__youtube__manage_comments"),
         ("create", "mcp__x__manage_drafts"), ("send", "mcp__twitter__messages"), ("create", "mcp__calendar__manage_event"),
         ("create", "mcp__notion__pages"), ("post", "mcp__slack__conversations"), ("create", "mcp__linkedin__get_posts"),
         ("list", "mcp__youtube__manage"), ("list_videos", "mcp__youtube__manage"), ("create_draft", "mcp__youtube__manage"),

@@ -166,10 +166,7 @@ impl CrewHomes {
             format!("\n{entry}\n")
         };
         if text.len() + line.len() > MAX_MEMORY_BYTES {
-            return Err(CrewError::TooLarge {
-                what: "MEMORY.md (bytes)".into(),
-                limit: MAX_MEMORY_BYTES,
-            });
+            return Err(too_large());
         }
         read();
         // One write, so a line of the member is never split.
@@ -279,10 +276,22 @@ impl CrewStore {
             }
             // The member's last line had no end when the note was written.
             let glued = self.homes().memory_bytes(id).map_err(memory_error)?;
-            let split = editable(glued.clone())?.replacen(&entry, &format!("\n{entry}"), 1);
-            self.homes()
-                .replace_memory(id, &glued, &split)
+            let text = editable(glued.clone())?;
+            let split = text.replacen(&entry, &format!("\n{entry}"), 1);
+            let fits = split.len() <= MAX_MEMORY_BYTES;
+            // With no room for the line end, the note comes out again.
+            let next = if fits {
+                split
+            } else {
+                text.replacen(&entry, "", 1)
+            };
+            let replaced = self
+                .homes()
+                .replace_memory(id, &glued, &next)
                 .map_err(memory_error)?;
+            if replaced && !fits {
+                return Err(too_large());
+            }
         }
         Err(kept_changing())
     }
@@ -331,6 +340,13 @@ impl CrewStore {
 pub enum MemoryChange<'a> {
     Add(&'a str),
     Remove(&'a str),
+}
+
+fn too_large() -> CrewError {
+    CrewError::TooLarge {
+        what: "MEMORY.md (bytes)".into(),
+        limit: MAX_MEMORY_BYTES,
+    }
 }
 
 fn memory_error(_: io::Error) -> CrewError {

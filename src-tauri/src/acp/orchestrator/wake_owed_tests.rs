@@ -172,6 +172,23 @@ async fn an_outcome_the_parent_read_or_a_closed_chat_owes_no_wake() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_read_of_an_earlier_end_leaves_the_newer_one_owed() {
+    let h = WakeHarness::with_turns(vec![]);
+    died_before_the_wake(&h).await;
+    let engine = restarted(&h, None);
+    let newest = engine.ledger.lock().runs[&run()].summary(0);
+    let mut earlier = newest.clone();
+    earlier.ended_at = newest.ended_at.map(|at| at - 1);
+
+    engine.outcome_read(CHAT, &earlier);
+    assert!(is_owed(&h, RUN));
+    assert_eq!(engine.wake.pending_count(CHAT), 1);
+    engine.outcome_read(CHAT, &newest);
+    assert!(!is_owed(&h, RUN));
+    assert_eq!(engine.wake.pending_count(CHAT), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_that_closes_while_a_failed_end_is_saved_is_owed_no_wake() {
     let h = WakeHarness::with_turns(vec![]);
     write_ledger(&h, vec![old_entry(RUN, "Overnight run", "running")]);

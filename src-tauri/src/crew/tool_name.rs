@@ -75,6 +75,8 @@ const LOOK_WORDS: [&str; 16] = [
     "list", "get", "search", "view", "show", "find", "read", "count", "fetch", "browse", "query",
     "restore", "recover", "check", "is", "has",
 ];
+/// Words between two operations or two things in a name.
+const CONJUNCTIONS: [&str; 3] = ["and", "or", "then"];
 /// Words that end the object of a verb.
 const PREPOSITIONS: [&str; 11] = ["from", "by", "with", "in", "on", "to", "of", "for", "at", "using", "where"];
 
@@ -257,8 +259,8 @@ const GLUED_POSTS: [&str; 8] = [
 ];
 /// Words of a message to someone, a web call, an event bus, or taking a post
 /// back. Not even `publish` makes these public.
-const NEVER_PUBLIC: [&str; 14] = [
-    "comment", "reply", "message", "dm", "request", "http", "webhook", "event", "diagnostic", "undo", "cancel",
+const NEVER_PUBLIC: [&str; 15] = [
+    "comment", "reply", "replies", "message", "dm", "request", "http", "webhook", "event", "diagnostic", "undo", "cancel",
     "stop", "lookup", "unpublish",
 ];
 /// What is about a post or part of one, or not live yet. These can be
@@ -287,6 +289,9 @@ pub(super) fn posts_publicly(tool_name: &str) -> bool {
 pub(super) fn posts_as(action: &str, tool_name: &str) -> bool {
     let (server, tool) = split(tool_name);
     let target = word_parts(tool);
+    let acts_on = |things: &[&str]| target.iter().any(|word| holds(things, word));
+    let several = any_of(&target, &CONJUNCTIONS);
+    let on_messages = acts_on(&["comment", "reply", "replies", "message", "dm"]) && !acts_on(&POSTS) && !several;
     // The network may only be in the tool's name: `mcp__gateway__medium_api`.
     let app = if on_network(&word_parts(server), &target) { tool_name } else { server };
     let with_tool = || names_a_post(app, &format!("{action} {tool}"));
@@ -294,15 +299,17 @@ pub(super) fn posts_as(action: &str, tool_name: &str) -> bool {
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     match words.as_slice() {
         // `publish` counts whatever it publishes, but for messages to someone.
-        ["publish" | "publishes" | "publishing"] => {
-            let acts_on = |things: &[&str]| target.iter().any(|word| holds(things, word));
-            !acts_on(&["comment", "reply", "message", "dm"]) || acts_on(&POSTS) || any_of(&target, &["and", "or"])
-        }
+        ["publish" | "publishes" | "publishing"] => !on_messages,
         [verb] if POST_MAKERS.contains(verb) || NETWORK_MAKERS.contains(verb) => with_tool(),
         // `update_post` says what it acts on. Before `manage_posts` its own
-        // `post` would read as the verb.
-        _ => posts_publicly(action) || names_a_post(app, action)
-            || (!words.iter().any(|word| holds(&POSTS, word)) && with_tool()),
+        // `post` would read as the verb. `create_new` says nothing, and what
+        // is made in the drafts is not live.
+        words => {
+            let only_verbs = words.iter().all(|word| POST_MAKERS.contains(word) || NETWORK_MAKERS.contains(word));
+            let elsewhere = (acts_on(&["draft", "template"]) && !several) || (only_verbs && on_messages);
+            posts_publicly(action) || (!elsewhere && names_a_post(app, action))
+                || (!words.iter().any(|word| holds(&POSTS, word)) && with_tool())
+        }
     }
 }
 
@@ -321,8 +328,65 @@ fn on_network(app: &[String], tool: &[String]) -> bool {
 fn names_a_post(server: &str, tool: &str) -> bool {
     let parts = word_parts(tool);
     let words: Vec<&str> = parts.iter().map(String::as_str).collect();
+    // A message, a draft or a tag next to a post does not hide the post.
+    operation_posts(server, tool) || operations(&words).iter().any(|one| operation_posts(server, one))
+}
+
+/// What a name with several operations does, one by one:
+/// `create_post_and_send_message` is `create post` and `send message`. One
+/// that leaves something out has it from the one next to it. None for a name
+/// with a single operation.
+fn operations(words: &[&str]) -> Vec<String> {
+    let is_maker = |word: &&str| POST_MAKERS.contains(word) || NETWORK_MAKERS.contains(word);
+    let names_post = |words: &[&str]| words.iter().any(|word| holds(&POSTS, word));
+    let mut parts: Vec<(&str, Vec<&str>)> = vec![("", vec![])];
+    for (at, word) in words.iter().enumerate() {
+        if CONJUNCTIONS.contains(word) {
+            parts.push((*word, vec![]));
+            continue;
+        }
+        // `create_post_send_message`: a second verb, when either is about a post.
+        let part: &[&str] = match parts.last() { Some((_, part)) => part, None => &[] };
+        let is_next = is_maker(word) && !matches!(*word, "post" | "share" | "quote")
+            && part.len() > 1 && part.iter().any(is_maker) && !part.iter().any(|word| PREPOSITIONS.contains(word))
+            && (names_post(part) || names_post(&words[at..]));
+        if is_next { parts.push(("", vec![])); }
+        if let Some((_, part)) = parts.last_mut() { part.push(*word); }
+    }
+    parts.retain(|(_, part)| !part.is_empty());
+    if parts.len() < 2 { return Vec::new(); }
+    let mut found = Vec::new();
+    for (at, (joined_by, part)) in parts.iter().enumerate() {
+        let [word] = part.as_slice() else {
+            found.push(part.join(" "));
+            continue;
+        };
+        let before = at.checked_sub(1).map(|at| &parts[at].1).filter(|part| part.len() > 1);
+        let after = parts.get(at + 1).filter(|(_, part)| part.len() > 1);
+        // `search_and_post`. But in `reply_to_comment_or_post` it is a thing,
+        // and in `post_or_update_comment` it is about the comment.
+        let shares_object = after.is_some_and(|(joined_by, part)| *joined_by == "or" && !is_maker(&part[0]));
+        let is_verb = matches!(*word, "post" | "share" | "publish" | "tweet" | "retweet" | "repost" | "crosspost" | "toot");
+        if is_verb && !shares_object && (before.is_none() || *joined_by != "or") { found.push((*word).to_string()); }
+        match (before, after) {
+            // `create_comment_or_post` creates a post.
+            (Some(before), _) if !is_maker(word) || holds(&POSTS, word) => {
+                found.push(format!("{} {word}", before[..before.len() - 1].join(" ")));
+            }
+            // `create_or_update_comment` creates a comment.
+            (_, Some((_, after))) if is_maker(word) => found.push(format!("{word} {}", after.join(" "))),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// [`names_a_post`] for a name read as one operation.
+fn operation_posts(server: &str, tool: &str) -> bool {
+    let parts = word_parts(tool);
+    let words: Vec<&str> = parts.iter().map(String::as_str).collect();
     let has = |words: &[&str], things: &[&str]| words.iter().any(|word| holds(things, word));
-    let several = words.iter().any(|word| matches!(*word, "and" | "or" | "then"));
+    let several = any_of(&parts, &CONJUNCTIONS);
     if has(&words, &NEVER_PUBLIC) || (!several && words.iter().any(|word| LOOK_WORDS.contains(word))) { return false; }
     if words.iter().any(|word| matches!(*word, "publish" | "publishes" | "publishing")) { return true; }
     let about = words.split(|word| matches!(*word, "with" | "from" | "in" | "by" | "using" | "for")).next().unwrap_or_default();

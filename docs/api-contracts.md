@@ -1816,7 +1816,9 @@ watch, and it is removed with the outcome. After a host restart the host sends i
 when the chat is open again, under the same turn id, so a chat that already took it
 does not run it twice; it does not open the chat for it. A text that looks like it
 holds a credential is sent too, but never written to disk, so after a restart that
-edit is `not_delivered`. An edit whose chat no longer exists at start is
+edit is `not_delivered`. The same goes for an edit whose text could not be saved,
+for example on a full disk: it is queued and sent, but a restart before the next
+successful save loses it. An edit whose chat no longer exists at start is
 `not_delivered` as well. A copy of an unreadable `crew-requests.json` that the host
 set aside is removed after 24 hours when it holds edited text or cannot be read, also
 while the host keeps running. Unknown or
@@ -1858,7 +1860,8 @@ status or story. When the tool's name or its MCP server names a public network
 that is created or shared there counts too (`youtube_upload_video`). An action is
 read together with the tool's name and its server: `manage` on such a server with
 `{action: "create"}` or `{action: "upload_video"}`, or `medium_api` on any server
-with `{action: "create"}`. A message to a person, a channel or a thread, a
+with `{action: "create"}`. A name with several operations asks when one of them
+posts (`create_post_and_send_message`). A message to a person, a channel or a thread, a
 comment, an HTTP `post_request`, a draft, and reading or removing a post are not
 public posts. The host cannot recognize a post on a network it does not know, or one
 whose name does not say it.

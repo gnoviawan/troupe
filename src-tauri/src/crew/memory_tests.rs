@@ -254,6 +254,26 @@ fn a_note_added_after_an_unfinished_line_is_a_line_of_its_own() {
 }
 
 #[test]
+fn a_note_that_fits_only_on_the_line_of_another_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let id = MemberId::parse("ana").unwrap();
+    let path = memory_path(&store, "ana");
+    let now = super::super::store::now_ms() / 1000;
+    let note = format!("- x <!-- crew-note:{} added:{now} -->\n", uuid::Uuid::nil());
+    let line = "- unfinished";
+    let kept = "a".repeat(MAX_MEMORY_BYTES - note.len() - line.len() - 1) + "\n";
+    std::fs::write(&path, &kept).unwrap();
+
+    let added = store.add_note(&id, "x", || append_as_member(&path, line));
+    assert_eq!(added.unwrap_err().code(), "VALIDATION_ERROR");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{kept}{line}\n")
+    );
+}
+
+#[test]
 fn a_remove_starts_over_when_the_member_writes_a_line_and_gives_up_after_three() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_store_with_member(&dir, "ana");

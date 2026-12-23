@@ -169,10 +169,21 @@ impl OrchestratorEngine {
         self.forget_owed(|entry, _| entry.root_chat_id == root);
     }
 
-    /// The parent read `run`'s outcome with a tool: no wake reports it.
-    pub(super) fn outcome_read(&self, root: &str, run: &RunId) {
-        self.wake.acknowledge(root, run);
-        self.forget_owed(|entry, _| entry.run_id == run.0);
+    /// The parent read the outcome `read` with a tool: no wake reports it. A
+    /// run that was resumed since has another end, which still wakes.
+    pub(super) fn outcome_read(&self, root: &str, read: &RunSummary) {
+        {
+            let ledger = self.ledger.lock();
+            let is_newest = ledger.runs.get(&read.run).is_none_or(|entry| {
+                entry.summary(self.durable.on_disk()).ended_at == read.ended_at
+            });
+            if is_newest {
+                self.wake.acknowledge(root, &read.run);
+            }
+        }
+        self.forget_owed(|entry, owed| {
+            entry.run_id == read.run.0 && read.ended_at == Some(owed.ended_at)
+        });
     }
 
     /// Nothing is owed any more for the wakes `pick` names.
