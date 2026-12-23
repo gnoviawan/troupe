@@ -19,7 +19,9 @@
 //! - a keepalive ping goes out every `PING_EVERY_S`;
 //! - a page shown again tells the host and probes at once; a hidden one tells the host.
 //!
-//! Two consequences are also checked on the machine's own output, without the model:
+//! Three consequences are also checked on the machine itself, without the model:
+//! - a tick at or past a waiting probe's deadline fails the link, unless it is the late tick
+//!   that restarts an ordinary probe;
 //! - a failure needs a ping at least `PROBE_S` earlier, with no live-socket frame since;
 //! - a late tick fails the link only after an earlier late tick since its last frame (the
 //!   #2920 bug failed it on the first).
@@ -33,7 +35,8 @@ use proptest::prelude::*;
 use rune_core::machine::{Attempt, Seq};
 
 use crate::link::{
-    LinkEffect, LinkEvent, LinkMachine, Liveness, PING_EVERY_S, PROBE_S, SILENCE_S, STALL_S,
+    Link, LinkEffect, LinkEvent, LinkMachine, Liveness, PING_EVERY_S, PROBE_S, Probe, SILENCE_S,
+    STALL_S,
 };
 
 /// When the link goes live.
@@ -199,6 +202,17 @@ fn live(liveness: Liveness, hidden: bool) -> (LinkMachine, Attempt, Seen) {
     (link, socket, went_live)
 }
 
+/// The deadline of the probe the machine is waiting on, and whether a late tick started it.
+fn waiting_probe(link: &LinkMachine) -> Option<(f64, bool)> {
+    match link.state {
+        Link::Live {
+            probe: Probe::Waiting { deadline, stalled },
+            ..
+        } => Some((deadline, stalled)),
+        _ => None,
+    }
+}
+
 fn stale_socket(live: Attempt) -> Attempt {
     let mut seq = Seq::default();
     let mut other = seq.next();
@@ -254,11 +268,22 @@ proptest! {
         for (i, (gap, kind)) in steps.iter().enumerate() {
             let previous = now;
             now = advance(now, *gap, wake);
+            let probe = waiting_probe(&link);
             let got = seen(link.step(event(*kind, socket, stale), now), socket);
             let want = model.step(*kind, now);
             prop_assert_eq!(&got, &want, "step {} ({:?} at {}) of {:?}", i, kind, now, steps);
 
             let late = matches!(kind, Kind::Tick) && now - previous > STALL_S;
+            if let (Kind::Tick, Some((deadline, stalled))) = (kind, probe)
+                && deadline <= now
+                && (!late || stalled)
+            {
+                prop_assert!(
+                    got.failed,
+                    "the probe due at {} went unanswered and the link is still up at {}: {:?}",
+                    deadline, now, steps
+                );
+            }
             if got.failed {
                 prop_assert!(
                     pings_since_frame.iter().any(|&at| at + PROBE_S <= now),
