@@ -117,13 +117,13 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
     let (count, about) = if profiles.is_empty() {
         let about = match &s.crew_ui.profiles {
             Profiles::Ready(_) => "None on this computer yet. Settings has a page to add them.",
-            _ => "Copies the agent, model and options. It still asks you first.",
+            _ => "Copies the agent, model and options, but not what it may do without asking.",
         };
         ("Profiles".to_owned(), about.to_owned())
     } else {
         let count = format!("{} profile{}", profiles.len(), if profiles.len() == 1 { "" } else { "s" });
         let names = model::crew_profile::names(profiles);
-        (count, format!("{names}. Copies the agent, model and options. It still asks you first."))
+        (count, format!("{names}. Copies the agent, model and options, but not what it may do without asking."))
     };
     let mut cards = vec![start_card(
         t,
@@ -337,10 +337,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .build(t)
             .label("Crew settings, in the Crew workspace")
             .key("code-crew-settings")
-            .on_press(|s: &mut State| {
-                s.switch_workspace(model::crew::WorkspaceMode::Crew);
-                s.open_crew_page(model::crew::CrewPage::Settings);
-            }),
+            .on_press(|s: &mut State| s.leave_code_for(model::crew::CrewPage::Settings)),
     );
     let head = wide.then(|| {
         let word = |words: &str| text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line();

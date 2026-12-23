@@ -212,7 +212,7 @@ fn a_profile_is_copied_without_what_it_may_do_unasked() {
     assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"), "its agent is not installed");
     assert_eq!((e.agent.as_str(), e.model.text.as_str(), e.role.text.as_str()), ("assistant", "large", "Review every change."));
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate starts by asking you first."));
+    assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate starts in the mode a new Assistant chat has."));
     let mut s = rt.state;
     s.save_crew_member(false);
     let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
@@ -221,8 +221,49 @@ fn a_profile_is_copied_without_what_it_may_do_unasked() {
     assert!(member.get("approvals").is_none());
 }
 
+/// A copy of a profile whose lax mode stays behind, on an agent that starts in `agent`'s mode.
+fn copying(agent: &str, name: &str) -> State {
+    let mut s = hiring(Start::Profile);
+    s.session.composer.agents =
+        vec![crate::composer::AgentConfig { id: agent.into(), name: name.into(), raw: json!({"id": agent, "name": name}) }];
+    let profile = json!({"id": "reviewer", "agentId": agent, "agentName": name, "mode": "bypassPermissions", "approvals": "ask"});
+    profiles_answered(&mut s, Ok(json!({"profiles": [profile]})));
+    s.pick_hire_profile("reviewer");
+    s
+}
+
 #[test]
-fn a_hire_the_host_refuses_for_its_mode_names_the_mode() {
+fn the_form_says_a_hire_asks_first_only_when_it_does() {
+    const ASKS: &str = "Not copied: the bypassPermissions mode. This teammate starts by asking you first.";
+    const BARE: &str = "Not copied: the bypassPermissions mode.";
+    const ACTS: &str = "A new Codex chat starts in a mode that does some things without asking you.";
+    for size in [TALL, (390.0, 2400.0)] {
+        let rt = runtime_with(copying("acp-registry:claude-acp", "Claude"), size);
+        assert!(says(&rt, ASKS) && !present(&rt, "crew-hire-acting-note"), "{size:?}");
+
+        let rt = runtime_with(copying("acp-registry:codex-acp", "Codex"), size);
+        assert!(says(&rt, BARE) && says(&rt, ACTS), "{size:?}");
+
+        let mut s = copying("acp-registry:claude-acp", "Claude");
+        s.crew_ui.editor.as_mut().expect("the form").allow = true;
+        let rt = runtime_with(s, size);
+        assert!(says(&rt, BARE) && !says(&rt, ASKS), "Just do it at {size:?}");
+        assert!(present(&rt, "crew-hire-acting-note"));
+    }
+}
+
+#[test]
+fn the_hire_card_follows_the_agent_and_the_choice() {
+    let tag = |s: State, words: &str| assert!(says(&runtime_with(s, TALL), words), "{words}");
+    tag(copying("acp-registry:claude-acp", "Claude"), "Ask first");
+    tag(copying("acp-registry:codex-acp", "Codex"), "Asks sometimes");
+    let mut s = copying("acp-registry:codex-acp", "Codex");
+    s.crew_ui.editor.as_mut().expect("the form").allow = true;
+    tag(s, "Just do it");
+}
+
+#[test]
+fn a_hire_a_view_only_device_may_not_make_does_not_blame_a_careful_mode() {
     let mut s = hiring(Start::Profile);
     profiles_answered(&mut s, Ok(listed()));
     s.pick_hire_profile("planner");
@@ -230,7 +271,7 @@ fn a_hire_the_host_refuses_for_its_mode_names_the_mode() {
     assert_eq!(hire(&s)["brain"]["mode"], "plan");
     saved(&mut s, Err(APPROVE_NOT_ALLOWED));
     let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.clone()).expect("an error");
-    assert!(error.contains("the plan mode"), "{error}");
+    assert!(error.contains("Hire from a device that can approve") && !error.contains("plan"), "{error}");
 }
 
 #[test]
@@ -369,12 +410,19 @@ fn closing_the_page_closes_its_routine_dialog() {
 
 #[test]
 fn the_card_says_how_the_member_really_acts() {
-    for (approvals, words) in [("allowAll", "Just do it"), ("ask", "Ask first")] {
+    let cases = [
+        ("allowAll", "plan", "Just do it"),
+        ("ask", "plan", "Ask first"),
+        ("ask", "acceptEdits", "Asks sometimes"),
+        ("ask", "bypassPermissions", "Never asks"),
+    ];
+    for (approvals, mode, words) in cases {
         for size in [DESKTOP, PHONE] {
             let mut s = State::default();
             crew::code_first_chat_scene(&mut s);
             let sari = s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari");
             sari.rest.insert("approvals".into(), json!(approvals));
+            sari.rest.insert("brain".into(), json!({"agentId": "assistant", "mode": mode}));
             assert!(says(&runtime_with(s, size), words), "{words} at {size:?}");
         }
     }
@@ -439,6 +487,64 @@ fn a_group_in_code_opens_in_the_crew_workspace() {
         assert!(rt.state.in_crew(), "{key}");
         assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Group { id: "shop-team".into() });
     }
+}
+
+#[test]
+fn a_group_from_code_starts_nobodys_agent_and_leads_back_to_code() {
+    use model::crew::CrewPage;
+    for home in [true, false] {
+        let mut s = code();
+        s.crew.groups = vec![CrewGroupView::new("shop-team".into(), "Shop team".into(), vec!["mia".into(), "leo".into()])];
+        s.crew.last_crew_page = CrewPage::Member { id: "mia".into() };
+        if home {
+            s.open_crew_home();
+        }
+        s.leave_code_for(CrewPage::Group { id: "shop-team".into() });
+        assert!(payloads(&s, WsRequestType::CrewMemberOpenChat).is_empty(), "nobody asked for Mia");
+        let mut rt = runtime_with(s, PHONE);
+        tap(&mut rt, "crew-group-back");
+        assert!(!rt.state.in_crew());
+        assert_eq!(code_page_title(&rt.state), home.then_some("Crew"), "where the group was opened from");
+
+        // Another way to the same page leads to Today.
+        let mut s = rt.state;
+        s.switch_workspace(WorkspaceMode::Crew);
+        assert_eq!(s.crew.crew_page, CrewPage::Group { id: "shop-team".into() });
+        let mut rt = runtime_with(s, PHONE);
+        tap(&mut rt, "crew-group-back");
+        assert!(rt.state.in_crew());
+        assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+    }
+}
+
+#[test]
+fn settings_and_a_new_group_from_code_start_nobodys_agent() {
+    let goes: [fn(&mut State); 2] =
+        [|s| s.leave_code_for(model::crew::CrewPage::Settings), State::new_group_from_code];
+    for go in goes {
+        let mut s = code();
+        s.crew.last_crew_page = model::crew::CrewPage::Member { id: "mia".into() };
+        go(&mut s);
+        assert!(s.in_crew());
+        assert!(payloads(&s, WsRequestType::CrewMemberOpenChat).is_empty());
+    }
+}
+
+#[test]
+fn a_member_opened_from_code_leads_back_to_code() {
+    let mut s = code();
+    s.open_in_crew("leo");
+    let mut rt = runtime_with(s, PHONE);
+    tap(&mut rt, "crew-member-back");
+    assert!(!rt.state.in_crew());
+
+    let mut s = rt.state;
+    s.open_in_crew("leo");
+    s.open_crew_page(model::crew::CrewPage::Today);
+    s.open_crew_member("leo");
+    let mut rt = runtime_with(s, PHONE);
+    tap(&mut rt, "crew-member-back");
+    assert!(rt.state.in_crew(), "opened from Today since");
 }
 
 #[test]

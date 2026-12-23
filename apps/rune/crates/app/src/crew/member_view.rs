@@ -1,6 +1,6 @@
 //! Member header and home chat, shared by desktop and phone.
 use crate::State;
-use model::crew::{CrewPage, MemberChat};
+use model::crew::MemberChat;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -142,13 +142,13 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
     if phone {
         head = head.child(
-            Button::icon_only(&i::CHEVRON_LEFT, "Back to Today", ui::ButtonSize::IconXs)
+            Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ui::ButtonSize::IconXs)
                 .variant(ButtonVariant::Ghost)
                 .build(t)
                 .min_w(44.0)
                 .min_h(44.0)
                 .key("crew-member-back")
-                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
+                .on_press(State::leave_crew_page),
         );
     }
     head = head.child(avatar(
@@ -349,5 +349,7 @@ pub fn avatar(
     };
     s.crew_faces
         .view(face, state, side, motion)
+        // Beside a long line on a phone it keeps its size.
+        .min_w(side)
         .opacity(if m.paused { 0.5 } else { 1.0 })
 }

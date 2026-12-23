@@ -152,6 +152,7 @@ impl State {
             return;
         }
         self.crew_ui.code_open = None;
+        self.crew_ui.from_code = None;
         self.close_code_page();
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
@@ -197,6 +198,9 @@ impl State {
         let settings = page == CrewPage::Settings;
         if settings && self.crew.crew_page != CrewPage::Settings {
             self.crew_ui.approval_settings.back = Some(self.crew.crew_page.clone());
+        }
+        if self.crew_ui.from_code.as_ref().is_some_and(|from| from.page != page) {
+            self.crew_ui.from_code = None;
         }
         self.crew.open_page(page);
         if !settings {

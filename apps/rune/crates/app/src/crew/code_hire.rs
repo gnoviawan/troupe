@@ -2,6 +2,7 @@
 //! Code's share it. The host's profiles are read when the choice is opened, never at boot.
 
 use client::link::Status;
+use model::crew_asks::{Asks, setup_asks};
 use model::crew_profile::{Profile, profiles};
 use rune::{El, TextEdit, col, icon, row, text};
 use serde_json::{Value, json};
@@ -66,6 +67,14 @@ impl Editor {
         }
     }
 
+    /// How much a hire's agent asks: from the profile's mode and options while it runs on the
+    /// profile's agent, else from how that agent starts.
+    pub(super) fn asks(&self) -> Asks {
+        let copy = self.profile.as_ref().filter(|p| p.agent_id == self.agent);
+        let options = copy.into_iter().flat_map(|p| &p.options);
+        setup_asks(&self.agent, copy.and_then(|p| p.mode.as_deref()), options.map(|(id, value)| (id.as_str(), value.as_str())))
+    }
+
     /// Writes the role, unless the user has typed one.
     pub(super) fn fill_role(&mut self, words: &str) {
         if self.role.text != self.role_opened {
@@ -78,6 +87,12 @@ impl Editor {
 }
 
 impl State {
+    /// The name of the agent a hire runs on.
+    pub(super) fn hire_agent_name(&self, e: &Editor) -> String {
+        let agent = self.session.composer.agents.iter().find(|a| a.id == e.agent);
+        agent.map_or_else(|| model::settings::subagents::agent_short_name(&e.agent), |a| a.name.clone())
+    }
+
     /// The hire form, while it can still change.
     pub(super) fn open_hire(&mut self) -> Option<&mut Editor> {
         self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && !e.saving)
@@ -309,12 +324,20 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
     out
 }
 
-/// What a copy means, once a profile is picked.
+/// What a copy means, once a profile is picked. What a hire may do unasked is named once: here,
+/// or under Before acting (`code_hire_brain::acting_note`).
 pub(super) fn copied(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let profile = s.crew_ui.editor.as_ref()?.profile.as_ref()?;
+    let e = s.crew_ui.editor.as_ref()?;
+    let profile = e.profile.as_ref()?;
     let copy = format!("A copy of {}. Later changes to the profile do not change this teammate.", profile.id);
-    let left_out = (!profile.left_out.is_empty())
-        .then(|| format!("Not copied: {}. This teammate starts by asking you first.", profile.left_out.join(", ")));
+    let starts = match e.asks() {
+        _ if e.allow => String::new(),
+        Asks::First => " This teammate starts by asking you first.".to_owned(),
+        Asks::Unsaid => format!(" This teammate starts in the mode a new {} chat has.", s.hire_agent_name(e)),
+        Asks::SomeThings | Asks::Never => String::new(),
+    };
+    let left_out =
+        (!profile.left_out.is_empty()).then(|| format!("Not copied: {}.{starts}", profile.left_out.join(", ")));
     Some(
         col()
             .key("crew-hire-copied")

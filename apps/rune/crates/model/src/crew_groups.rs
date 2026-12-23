@@ -230,15 +230,11 @@ pub fn group_id(name: &str, groups: &[CrewGroupView]) -> String {
         .expect("a free number")
 }
 
-/// Whether the member's agent is in a mode that never asks, whatever Troupe is set to. False
-/// when the crew does not say which mode it is in.
+/// Whether the member's agent never asks, whatever Troupe is set to. False when the crew does
+/// not say so.
 #[must_use]
 pub fn never_asks(member: &CrewMemberView) -> bool {
-    member
-        .rest
-        .get("brain")
-        .and_then(|brain| brain.get("mode")?.as_str())
-        .is_some_and(crate::settings::subagents::mode_skips_prompts)
+    crate::crew_asks::member_asks(member) == crate::crew_asks::Asks::Never
 }
 
 /// What letting a member go does to each group they are in.
