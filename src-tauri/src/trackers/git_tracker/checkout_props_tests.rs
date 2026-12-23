@@ -25,7 +25,7 @@ const REPOSITORY_LOCATION_ENV: [&str; 8] = [
 /// Whether git would act on another repository than the temp one. `git_checkout_branch`
 /// runs git through the tracker's runner, which keeps these variables, so the tests skip
 /// rather than risk switching the caller's own repository.
-fn repository_location_inherited() -> bool {
+pub(super) fn repository_location_inherited() -> bool {
     let set: Vec<&str> = REPOSITORY_LOCATION_ENV
         .into_iter()
         .filter(|name| std::env::var_os(name).is_some())
@@ -36,7 +36,7 @@ fn repository_location_inherited() -> bool {
     !set.is_empty()
 }
 
-fn git(dir: &Path, args: &[&str]) {
+pub(super) fn git(dir: &Path, args: &[&str]) {
     let mut command = Command::new("git");
     command.args(args).current_dir(dir);
     for name in REPOSITORY_LOCATION_ENV {
