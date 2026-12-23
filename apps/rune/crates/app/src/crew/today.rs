@@ -19,7 +19,7 @@ pub fn chat_tab(session_id: &str) -> Tab {
     }
 }
 
-/// Today, a chat, a member, or Settings.
+/// Today, a chat, a member, a group, or Settings.
 pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     if s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
         return super::hire::page(s, t, phone);
@@ -28,12 +28,7 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
         CrewPage::Settings => super::approval_settings_view::pane(s, t, phone),
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
-        CrewPage::Group { id } => placeholder(
-            t,
-            phone,
-            &format!("Group {id}"),
-            "No group conversations yet.",
-        ),
+        CrewPage::Group { id } => super::group_page::pane(s, t, id, phone, layer),
         CrewPage::Schedule => super::schedule::page(s, t, phone, layer),
         CrewPage::Activity => super::activity::page(s, t, phone, layer),
         CrewPage::Today => today_pane(s, t, phone),
@@ -311,37 +306,6 @@ fn today_row(s: &State, t: &'static Tokens, row_data: &TodayRow, phone: bool, bo
                 .truncate(),
         )
         .on_press(move |s: &mut State| s.open_crew_chat(&id))
-}
-
-fn placeholder(t: &'static Tokens, phone: bool, title: &str, copy: &str) -> El {
-    col()
-        .key("crew-placeholder")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .child(if phone {
-            col()
-        } else {
-            top_bar(t, title, None)
-        })
-        .child(
-            col()
-                .px(if phone { 16.0 } else { 48.0 })
-                .pt(24.0)
-                .gap(8.0)
-                .child(
-                    text(title.to_owned())
-                        .font(sans(22.0, 500.0, 28.0))
-                        .color(t.colors.foreground)
-                        .role("heading"),
-                )
-                .child(
-                    text(copy.to_owned())
-                        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                        .color(t.colors.muted_foreground)
-                        .wrap(),
-                ),
-        )
 }
 
 pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {

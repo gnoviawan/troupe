@@ -371,8 +371,8 @@ fn device_row(s: &State, t: &'static Tokens, phone: bool, device: &DevicePublic)
     shell.child(choice)
 }
 
-/// One side of a device's choice: a keycap when chosen, quiet words when not.
-fn choice_option(t: &Tokens, phone: bool, name: &str, on: bool) -> El {
+/// One side of a choice between two: a keycap when chosen, quiet words when not.
+pub(super) fn choice_option(t: &Tokens, phone: bool, name: &str, on: bool) -> El {
     let c = &t.colors;
     let option = row()
         .role("radio")

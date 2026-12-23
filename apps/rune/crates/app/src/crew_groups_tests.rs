@@ -1,0 +1,457 @@
+//! Groups against the host: what the form and About this group send, and what the screen says
+//! after each answer.
+
+use client::ws::{Command, Output};
+use model::crew::CrewPage;
+use model::crew_groups::Change;
+use rune::{Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsWatchName};
+
+use crate::crew_routines_tests::{answer, calls};
+use crate::sync::CLOSED;
+use crate::tests::{connected, present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const UPSERT: &str = "crew_group_upsert";
+const DELETE: &str = "crew_group_delete";
+
+fn live(scene: fn(&mut State)) -> State {
+    let mut s = State::default();
+    scene(&mut s);
+    s.session.status = client::link::Status::Live;
+    s
+}
+
+/// The host's whole view with these groups, as every group command answers.
+fn view(s: &State, groups: &Value) -> Value {
+    json!({ "members": s.crew.members, "groups": groups })
+}
+
+fn frame(s: &mut State, groups: &Value) {
+    let delta = view(s, groups);
+    s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta });
+}
+
+/// Shop team as the scene has it, with some fields changed.
+fn shop(changes: Value) -> Value {
+    let mut group = json!({
+        "id": "shop-team", "name": "Shop team", "members": ["nina", "raka", "mia", "bima"], "lead": "nina",
+        "brief": "We roast on Tuesday.", "hopCap": 3, "approvals": "ask", "archived": false,
+    });
+    for (key, value) in changes.as_object().expect("fields") {
+        group[key] = value.clone();
+    }
+    group
+}
+
+/// About Shop team, on a live link.
+fn about() -> State {
+    let mut s = live(crew::group_about_scene);
+    frame(&mut s, &json!([shop(json!({}))]));
+    s
+}
+
+/// The form with a name and two members.
+fn filled() -> State {
+    let mut s = live(crew::group_empty_rail_scene);
+    s.new_group();
+    let draft = s.crew_ui.groups.draft.as_mut().expect("the form");
+    draft.name = TextEdit::new("  Shop team ");
+    draft.toggle("raka");
+    draft.toggle("mia");
+    s
+}
+
+fn page(s: &State) -> Option<&str> {
+    match &s.crew.crew_page {
+        CrewPage::Group { id } => Some(id),
+        _ => None,
+    }
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
+}
+
+fn disabled(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+        .unwrap_or_else(|| panic!("no element keyed {key}"))
+        .disabled
+}
+
+fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        change(s);
+        true
+    });
+    rt.frame(0.1);
+    rt.frame(0.2);
+}
+
+#[test]
+fn boot_asks_nothing_about_groups() {
+    let s = connected();
+    let crew: Vec<&str> = s
+        .session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Watch { watch: WsWatchName::Crew, scope } => Some(scope.as_str()),
+            Command::RawCall { kind, .. } => {
+                assert!(!kind.contains("group"), "{kind}");
+                None
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(crew, [""], "one crew watch, for the whole crew");
+}
+
+#[test]
+fn a_new_group_is_sent_once_and_its_page_opens() {
+    let mut rt = runtime_with(live(crew::group_empty_rail_scene), DESKTOP);
+    tap_settled(&mut rt, "crew-group-new");
+    assert!(present(&rt, "crew-group-form-dialog"));
+    let focused = rt.elements().iter().any(|e| e.key.as_deref() == Some("crew-group-name") && e.focused);
+    assert!(focused, "typing starts in the name");
+    tap(&mut rt, "crew-group-pick-raka");
+    tap(&mut rt, "crew-group-pick-mia");
+    assert!(disabled(&rt, "crew-group-create"), "it has no name yet");
+    assert!(says(&rt, "Raka decides"), "the first one picked answers");
+    update(&mut rt, |s| s.crew_ui.groups.draft.as_mut().expect("the form").name = TextEdit::new(" Shop team "));
+    tap(&mut rt, "crew-group-create");
+    tap(&mut rt, "crew-group-create");
+    let sent = calls(&rt.state, UPSERT);
+    assert_eq!(sent.len(), 1);
+    let group = json!({
+        "id": "shop-team", "name": "Shop team", "members": ["raka", "mia"], "lead": "raka", "brief": "",
+        "hopCap": 3, "approvals": "ask", "archived": false,
+    });
+    assert_eq!(sent[0].1, json!({ "group": group }));
+    assert!(sent[0].2.is_some(), "a command id");
+    assert!(present(&rt, "crew-group-form-dialog"), "the form stays while it saves");
+    let saved = view(&rt.state, &json!([group]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
+    assert_eq!(page(&rt.state), Some("shop-team"));
+    assert!(rt.state.crew_ui.groups.draft.is_none());
+    assert!(present(&rt, "crew-group-shop-team"), "it is in the rail");
+    assert!(says(&rt, "2 members · Raka leads"));
+    assert!(says(&rt, "Messages in groups are coming soon."));
+}
+
+#[test]
+fn the_form_sends_who_answers_the_limit_and_just_do_it() {
+    let mut rt = runtime_with(filled(), DESKTOP);
+    tap_settled(&mut rt, "crew-group-new-answers-pick");
+    // Raka, Mia, then nobody.
+    tap_settled(&mut rt, "crew-group-new-answers-item2");
+    tap_settled(&mut rt, "crew-group-new-hops-pick");
+    tap_settled(&mut rt, "crew-group-new-hops-item0");
+    tap(&mut rt, "crew-group-new-acts-allow");
+    tap(&mut rt, "crew-group-create");
+    let group = &calls(&rt.state, UPSERT)[0].1["group"];
+    assert_eq!(group["lead"], Value::Null);
+    assert_eq!(group["hopCap"], 1);
+    assert_eq!(group["approvals"], "allowAll");
+}
+
+#[test]
+fn a_refusal_shows_in_the_form() {
+    let mut s = filled();
+    s.create_group();
+    answer(&mut s, UPSERT, Err(("APPROVE_NOT_ALLOWED", "raw words")));
+    let draft = s.crew_ui.groups.draft.as_ref().expect("the form stays");
+    assert_eq!(draft.error.as_deref(), Some("This device can't turn that on"));
+    assert_eq!((draft.name.text.as_str(), draft.picked.len()), ("  Shop team ", 2));
+    assert_ne!(page(&s), Some("shop-team"));
+    s.create_group();
+    let sent = calls(&s, UPSERT);
+    assert_eq!(sent.len(), 2);
+    assert_ne!(sent[0].2, sent[1].2, "an answered command is over");
+}
+
+#[test]
+fn a_retry_after_a_dropped_link_is_the_same_command() {
+    let mut s = filled();
+    s.create_group();
+    answer(&mut s, UPSERT, Err((CLOSED, "")));
+    assert!(s.crew_ui.groups.draft.as_ref().is_some_and(|d| d.error.is_some() && !d.saving));
+    s.create_group();
+    let sent = calls(&s, UPSERT);
+    assert_eq!(sent.len(), 2);
+    assert_eq!((&sent[0].1, &sent[0].2), (&sent[1].1, &sent[1].2));
+}
+
+#[test]
+fn a_group_that_landed_without_an_answer_opens_from_the_next_frame() {
+    let mut s = filled();
+    s.create_group();
+    answer(&mut s, UPSERT, Err((CLOSED, "")));
+    frame(&mut s, &json!([shop(json!({"members": ["raka", "mia"], "lead": "raka"}))]));
+    assert!(s.crew_ui.groups.draft.is_none());
+    assert_eq!(page(&s), Some("shop-team"));
+    assert_eq!(calls(&s, UPSERT).len(), 1);
+}
+
+#[test]
+fn a_taken_name_gets_a_numbered_id() {
+    let mut s = filled();
+    frame(&mut s, &json!([shop(json!({}))]));
+    s.create_group();
+    assert_eq!(calls(&s, UPSERT)[0].1["group"]["id"], "shop-team-2");
+}
+
+#[test]
+fn removing_the_lead_leaves_nobody_leading() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    assert!(present(&rt, "crew-group-leads-nina"));
+    tap_settled(&mut rt, "crew-group-more-nina");
+    // Make lead, Open chat, a line, Remove from group.
+    tap_settled(&mut rt, "crew-group-member-menu-item3");
+    let group = &calls(&rt.state, UPSERT)[0].1["group"];
+    assert_eq!(group["members"], json!(["raka", "mia", "bima"]));
+    assert_eq!(group["lead"], Value::Null);
+    assert!(!present(&rt, "crew-group-member-nina"), "the list shows it at once");
+    assert!(says(&rt, "Anyone can ask anyone in here."));
+}
+
+#[test]
+fn a_member_is_added_and_made_lead() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap_settled(&mut rt, "crew-group-add-someone");
+    tap_settled(&mut rt, "crew-group-add-item0");
+    let joined = json!(["nina", "raka", "mia", "bima", "leo"]);
+    assert_eq!(calls(&rt.state, UPSERT)[0].1["group"]["members"], joined);
+    let saved = view(&rt.state, &json!([shop(json!({ "members": joined }))]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
+    tap_settled(&mut rt, "crew-group-more-leo");
+    tap_settled(&mut rt, "crew-group-member-menu-item0");
+    assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["lead"], "leo");
+    assert!(says(&rt, "Leo decides"));
+}
+
+#[test]
+fn the_last_member_stays() {
+    let mut s = about();
+    frame(&mut s, &json!([shop(json!({"members": ["nina"]}))]));
+    s.change_group("shop-team", Change::Remove("nina".into()));
+    assert!(calls(&s, UPSERT).is_empty());
+}
+
+#[test]
+fn quick_presses_end_on_the_last_value() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap(&mut rt, "crew-group-hops-inc");
+    tap(&mut rt, "crew-group-hops-inc");
+    tap(&mut rt, "crew-group-hops-inc");
+    let sent = calls(&rt.state, UPSERT);
+    assert_eq!(sent.len(), 1, "one save at a time");
+    assert_eq!(sent[0].1["group"]["hopCap"], 4);
+    assert!(says(&rt, "6"), "the presses show at once");
+    let saved = view(&rt.state, &json!([shop(json!({"hopCap": 4}))]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
+    let sent = calls(&rt.state, UPSERT);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].1["group"]["hopCap"], 6);
+}
+
+#[test]
+fn a_refused_change_goes_back_and_says_why() {
+    let mut s = about();
+    s.change_group("shop-team", Change::JustDoIt(true));
+    assert!(s.open_group().is_some_and(|g| g.just_do_it()));
+    answer(&mut s, UPSERT, Err(("APPROVE_NOT_ALLOWED", "raw words")));
+    assert!(s.open_group().is_some_and(|g| !g.just_do_it()));
+    let toasts = s.toasts.visible();
+    let toast = toasts.last().expect("a notice");
+    assert_eq!(toast.title, "Could not change the group");
+    assert_eq!(toast.description.as_deref(), Some("This device can't turn that on"));
+}
+
+#[test]
+fn typing_survives_a_frame_and_is_sent_on_save() {
+    let mut s = about();
+    let id = "shop-team";
+    let brief = |s: &State| s.crew_ui.groups.brief(id).expect("the brief").edit.text.clone();
+    frame(&mut s, &json!([shop(json!({"brief": "We roast on Friday."}))]));
+    assert_eq!(brief(&s), "We roast on Friday.", "nothing typed, so it follows");
+    *s.group_brief_edit() = TextEdit::new("We never roast.");
+    frame(&mut s, &json!([shop(json!({"brief": "We roast on Sunday."}))]));
+    assert_eq!(brief(&s), "We never roast.");
+    assert!(calls(&s, UPSERT).is_empty(), "typing saves nothing");
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-brief-changed"));
+    tap(&mut rt, "crew-group-brief-save");
+    assert_eq!(calls(&rt.state, UPSERT)[0].1["group"]["brief"], "We never roast.");
+    let saved = view(&rt.state, &json!([shop(json!({"brief": "We never roast."}))]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
+    assert!(!present(&rt, "crew-group-brief-save"), "nothing left to save");
+}
+
+#[test]
+fn unsaved_words_are_there_after_looking_elsewhere() {
+    let mut s = about();
+    *s.group_brief_edit() = TextEdit::new("Half a sent");
+    s.open_crew_page(CrewPage::Today);
+    s.open_crew_page(CrewPage::Group { id: "shop-team".into() });
+    assert!(!s.crew_ui.groups.about, "the rail opens the conversation");
+    s.open_group_about("shop-team");
+    assert_eq!(s.crew_ui.groups.brief("shop-team").expect("the brief").edit.text, "Half a sent");
+}
+
+#[test]
+fn a_group_is_renamed_from_its_page() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap(&mut rt, "crew-group-rename");
+    update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new("   ")));
+    assert!(disabled(&rt, "crew-group-rename-save"), "a group has a name");
+    update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new(" Front shop ")));
+    tap(&mut rt, "crew-group-rename-save");
+    let group = &calls(&rt.state, UPSERT)[0].1["group"];
+    assert_eq!((group["id"].as_str(), group["name"].as_str()), (Some("shop-team"), Some("Front shop")));
+    assert!(says(&rt, "About Front shop"));
+}
+
+#[test]
+fn deleting_a_group_asks_first_and_goes_to_today() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap_settled(&mut rt, "crew-group-delete");
+    assert!(says(&rt, "Its conversation is deleted. Members keep what they did in their own chats."));
+    assert!(calls(&rt.state, DELETE).is_empty());
+    tap(&mut rt, "confirm");
+    let sent = calls(&rt.state, DELETE);
+    assert_eq!(sent[0].1, json!({"groupId": "shop-team"}));
+    assert!(sent[0].2.is_some());
+    let saved = view(&rt.state, &json!([]));
+    update(&mut rt, |s| answer(s, DELETE, Ok(saved)));
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+}
+
+#[test]
+fn a_group_deleted_on_another_device_closes() {
+    let mut s = about();
+    frame(&mut s, &json!([]));
+    assert_eq!(s.crew.crew_page, CrewPage::Today);
+    assert!(!s.crew_ui.groups.about);
+}
+
+#[test]
+fn an_archived_group_leaves_the_rail_and_comes_back() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap(&mut rt, "crew-group-archive");
+    assert_eq!(calls(&rt.state, UPSERT)[0].1["group"]["archived"], true);
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+    let archived = view(&rt.state, &json!([shop(json!({"archived": true}))]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(archived)));
+    assert!(!present(&rt, "crew-group-shop-team"));
+    assert!(says(&rt, "Archived 1") && says(&rt, "No groups yet"));
+    tap_settled(&mut rt, "crew-groups-archived");
+    tap_settled(&mut rt, "crew-group-restore-shop-team");
+    assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["archived"], false);
+    assert!(present(&rt, "crew-group-shop-team") && !present(&rt, "crew-groups-archived"));
+}
+
+#[test]
+fn an_older_host_is_not_offered_what_it_does_not_know() {
+    let mut s = about();
+    let mut old = shop(json!({}));
+    let fields = old.as_object_mut().expect("a group");
+    fields.remove("approvals");
+    fields.remove("archived");
+    frame(&mut s, &json!([old]));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-hops"));
+    assert!(!present(&rt, "crew-group-acts") && !present(&rt, "crew-group-archive"));
+    update(&mut rt, State::new_group);
+    assert!(!present(&rt, "crew-group-new-acts"));
+}
+
+#[test]
+fn a_member_whose_agent_never_asks_is_named() {
+    let mut s = about();
+    s.crew.members[1].rest.insert("brain".into(), json!({"agentId": "a", "mode": "bypassPermissions"}));
+    frame(&mut s, &json!([shop(json!({}))]));
+    let words = "Raka's agent is set to work without asking, so this can't stop Raka.";
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, words));
+    tap(&mut rt, "crew-group-acts-allow");
+    assert!(!says(&rt, words), "nobody is asked to ask");
+}
+
+#[test]
+fn a_view_only_device_reads_everything_and_changes_nothing() {
+    let mut s = about();
+    s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Nina") && says(&rt, "This device can't change groups"));
+    for key in [
+        "crew-group-new",
+        "crew-group-rename",
+        "crew-group-add-someone",
+        "crew-group-answers-pick",
+        "crew-group-hops-inc",
+        "crew-group-acts-allow",
+        "crew-group-brief",
+        "crew-group-archive",
+        "crew-group-delete",
+    ] {
+        assert!(disabled(&rt, key), "{key}");
+    }
+}
+
+#[test]
+fn a_group_needs_two_members_to_start() {
+    let mut s = live(crew::group_empty_rail_scene);
+    s.crew.members.truncate(1);
+    assert_eq!(s.new_group_blocked().as_deref(), Some("A group needs at least 2 members."));
+    s.new_group();
+    assert!(s.crew_ui.groups.draft.is_none());
+    s.crew.read_only = true;
+    s.crew.read_only_reason = Some("From a newer Troupe.".into());
+    assert_eq!(s.new_group_blocked().as_deref(), Some("From a newer Troupe."));
+}
+
+#[test]
+fn letting_the_lead_go_names_the_groups_they_leave() {
+    let mut s = about();
+    frame(&mut s, &json!([shop(json!({})), shop(json!({"id": "month-end", "name": "Month-end", "lead": "bima"}))]));
+    s.crew_ui.let_go = Some("nina".into());
+    s.crew.open_page(CrewPage::Member { id: "nina".into() });
+    s.open_crew_about("nina");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Nina leaves Shop team. Nobody leads Shop team after that."));
+    assert!(says(&rt, "Nina leaves Month-end."));
+}
+
+#[test]
+fn a_phone_group_has_one_header_with_its_name() {
+    let mut s = about();
+    s.close_group_about();
+    let mut rt = runtime_with(s, PHONE);
+    assert!(present(&rt, "crew-group-head") && !present(&rt, "crew-phone-header"));
+    assert!(!present(&rt, "crew-phone-tabs"), "a conversation takes the screen");
+    assert!(says(&rt, "4 members · Nina leads"));
+    tap(&mut rt, "crew-group-about");
+    assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
+    tap(&mut rt, "crew-group-about-back");
+    tap(&mut rt, "crew-group-back");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+}
+
+#[test]
+fn a_phone_makes_a_group_in_a_sheet() {
+    let mut s = filled();
+    s.close_new_group();
+    let mut rt = runtime_with(s, PHONE);
+    tap_settled(&mut rt, "crew-phone-tab-Crew");
+    tap_settled(&mut rt, "crew-group-new");
+    assert!(present(&rt, "crew-group-form-sheet") && !present(&rt, "crew-drawer"));
+    tap(&mut rt, "crew-group-pick-raka");
+    assert_eq!(rt.state.crew_ui.groups.draft.as_ref().expect("the form").picked, ["raka"]);
+}

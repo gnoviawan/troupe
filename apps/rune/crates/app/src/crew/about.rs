@@ -123,12 +123,12 @@ pub(super) fn open_member_in_code(s: &mut State, id: &str) {
 }
 
 /// The design's column on a desktop window, and its space from the rail.
-const COLUMN: f32 = 900.0;
-const PAD: f32 = 56.0;
+pub(super) const COLUMN: f32 = 900.0;
+pub(super) const PAD: f32 = 56.0;
 
 /// The room the sections have in a `pane` wide main pane. Before the first layout it is the
 /// whole column.
-fn column_width(pane: f32) -> f32 {
+pub(super) fn column_width(pane: f32) -> f32 {
     if pane > 0.0 { (pane - 2.0 * PAD).clamp(0.0, COLUMN) } else { COLUMN }
 }
 
@@ -364,6 +364,11 @@ pub fn let_go_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .gap(8.0)
                 .children(
                     super::routine_parts::stops_words(s, id).map(|words| line(&i::CALENDAR_X, words)),
+                )
+                .children(
+                    model::crew_groups::leaving_words(&s.crew.groups, id, name)
+                        .into_iter()
+                        .map(|words| line(&i::USERS, words)),
                 )
                 .child(line(
                     &i::PAUSE,

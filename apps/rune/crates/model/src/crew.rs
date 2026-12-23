@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
 use crate::crew_face::Face;
+use crate::crew_groups::CrewGroupView;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
@@ -26,10 +27,16 @@ pub const MAX_ROLE_BYTES: usize = 64 * 1024;
 /// The longest whole-character prefix of `text` the host accepts as ROLE.md.
 #[must_use]
 pub fn clip_role_bytes(text: &str) -> &str {
-    if text.len() <= MAX_ROLE_BYTES {
+    clip_bytes(text, MAX_ROLE_BYTES)
+}
+
+/// The longest whole-character prefix of `text` that is at most `max` UTF-8 bytes.
+#[must_use]
+pub fn clip_bytes(text: &str, max: usize) -> &str {
+    if text.len() <= max {
         return text;
     }
-    let mut end = MAX_ROLE_BYTES;
+    let mut end = max;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -86,14 +93,6 @@ pub struct CrewMemberView {
     /// Keep host fields, including brain settings, intact on a partial edit.
     #[serde(flatten)]
     pub rest: BTreeMap<String, Value>,
-}
-
-/// One group as the Crew rail draws it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CrewGroupView {
-    pub id: String,
-    pub name: String,
 }
 
 /// What this device last saved of the two-workspace place.
@@ -289,7 +288,7 @@ impl State {
         #[serde(rename_all = "camelCase")]
         struct View {
             members: Vec<CrewMemberView>,
-            #[serde(default)]
+            #[serde(default, deserialize_with = "crate::crew_groups::read")]
             groups: Vec<CrewGroupView>,
             #[serde(default)]
             roles: BTreeMap<String, String>,
@@ -389,8 +388,17 @@ pub enum MemberChat {
     },
 }
 
-/// The host accepts ASCII lowercase slugs of at most 48 characters.
+/// The longest id the host accepts for a member or a group.
+pub(crate) const MAX_SLUG: usize = 48;
+
+/// A new member's id.
 pub fn member_slug(name: &str) -> String {
+    slug(name, "teammate")
+}
+
+/// The host accepts ASCII lowercase slugs of at most 48 characters. A name with nothing to
+/// use gives `fallback`.
+pub(crate) fn slug(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
@@ -398,13 +406,13 @@ pub fn member_slug(name: &str) -> String {
         } else if !slug.is_empty() && !slug.ends_with('-') {
             slug.push('-');
         }
-        if slug.len() == 48 {
+        if slug.len() == MAX_SLUG {
             break;
         }
     }
     let slug = slug.trim_end_matches('-');
     if slug.is_empty() {
-        "teammate".into()
+        fallback.into()
     } else {
         slug.into()
     }

@@ -60,6 +60,7 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    pub(crate) groups: super::groups::GroupsUi,
     /// What Schedule and Activity show of the week.
     pub(crate) feeds: Feeds,
     pub mutation_pending: bool,
@@ -140,6 +141,7 @@ pub(crate) enum Call {
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
     Approval(super::approvals::ApprovalCall),
+    Group(super::groups::GroupCall),
 }
 
 impl State {
@@ -169,6 +171,7 @@ impl State {
             return;
         }
         self.drop_gone_routines(&before);
+        self.crew_groups_watched();
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -461,6 +464,10 @@ impl State {
             }
             Call::Approval(approval) => {
                 self.crew_approval_reply(approval.clone(), result);
+                return;
+            }
+            Call::Group(group) => {
+                self.crew_group_reply(group.clone(), result);
                 return;
             }
             _ => {}

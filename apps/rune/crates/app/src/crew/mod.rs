@@ -15,6 +15,17 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
 mod face_picker;
+mod group_faces;
+mod group_new;
+mod group_page;
+mod group_parts;
+mod group_rail;
+mod group_scenes;
+pub use group_scenes::{
+    group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
+};
+mod group_settings;
+pub(crate) mod groups;
 mod hire;
 mod local_time;
 mod member_view;
@@ -107,6 +118,7 @@ impl State {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
                 self.open_crew_member(&id);
             }
+            self.leave_gone_group();
         }
     }
 
@@ -145,6 +157,7 @@ impl State {
         if close_about {
             self.close_crew_about();
         }
+        self.close_group_about();
         self.close_drawer_raw();
         self.persist_crew();
     }
