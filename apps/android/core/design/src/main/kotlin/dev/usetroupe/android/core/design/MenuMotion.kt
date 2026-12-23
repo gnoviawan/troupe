@@ -47,8 +47,10 @@ class MenuMotion internal constructor(
 
 /**
  * Menu and popover motion (`docs/design/motion.md`): fades and grows from 0.97 in 250ms, leaves with
- * a 150ms fade and no scale; under reduced motion only the 150ms fade plays. Turning back half way continues from what is on screen. Inside a
- * [SheetHost][dev.usetroupe.android.core.design.sheet.SheetHost] it also leaves when the host's state goes.
+ * a 150ms fade and no scale; under reduced motion only the 150ms fade plays. Turning back half way
+ * continues from what is on screen. Inside a
+ * [SheetHost][dev.usetroupe.android.core.design.sheet.SheetHost] it also leaves when the host's
+ * state goes.
  */
 @Composable
 fun rememberMenuMotion(visible: Boolean): MenuMotion {
