@@ -390,6 +390,7 @@ impl State {
         };
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
+        self.catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();

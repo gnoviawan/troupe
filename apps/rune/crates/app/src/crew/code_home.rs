@@ -268,7 +268,7 @@ fn add_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     };
     let mut menu = Menu::new(ADD_MENU)
         .name("Add to your crew")
-        .width(if phone { 280.0 } else { 232.0 })
+        .width(if phone { 280.0 } else { 264.0 })
         .touch(phone)
         .open(true)
         .on_close(|s: &mut State| s.close(ADD_MENU))

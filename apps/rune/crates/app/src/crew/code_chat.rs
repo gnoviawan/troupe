@@ -163,5 +163,8 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                 .key("code-crew-card-open")
                 .on_press(move |s: &mut State| s.open_in_crew(&id)),
         );
-    Some(row().w_full().max_w(ui::chat::COLUMN_MAX_W).self_center().px(if phone { 12.0 } else { 20.0 }).pt(12.0).child(card))
+    // As wide as the composer under it.
+    let host = crate::composer::Host::Chat(session.to_owned());
+    let gutter = if phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
+    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)))
 }

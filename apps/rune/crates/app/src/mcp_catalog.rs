@@ -67,6 +67,8 @@ pub struct CatalogUi {
     retried_for: Option<String>,
     /// The page searched since it opened.
     pub active: bool,
+    /// A replaced link lost a search's answer: the open page searches again.
+    pub reload: bool,
     /// Every listing this client has read, by registry name: an installed app keeps its title and
     /// line whatever the search shows.
     pub listed: BTreeMap<String, Row>,
@@ -113,6 +115,7 @@ impl State {
     pub(crate) fn catalog_opened(&mut self) {
         let c = &mut self.mcp_ui.catalog;
         c.active = true;
+        c.reload = false;
         c.typed = c.query.text.trim().to_owned();
         c.settled.clone_from(&c.typed);
         c.due = None;
@@ -150,6 +153,25 @@ impl State {
     /// The page opened again: read the status now, as React's visible effect does.
     pub(crate) fn catalog_refresh(&mut self) {
         self.catalog_status();
+    }
+
+    /// The link was replaced, and answers still on their way went with it. Without this an open
+    /// page would load forever: a page that has searched only reads the status when it opens again.
+    /// Sends nothing itself; the next tick or opening of the page does.
+    pub(crate) fn catalog_link_replaced(&mut self) {
+        let c = &mut self.mcp_ui.catalog;
+        if !c.active {
+            return;
+        }
+        if c.page_in_flight || matches!(c.search, Search::Loading { .. }) {
+            log::info!("[settings.McpCatalogBrowser] the link was replaced with a catalog search unanswered; searching again");
+            c.reload = true;
+        }
+        c.toggling = false;
+        if let CatalogStatus::Ready { requested, .. } = &mut c.status {
+            *requested = None;
+        }
+        c.next_status = Some(self.now);
     }
 
     fn catalog_status(&mut self) {
@@ -192,6 +214,9 @@ impl State {
     pub(crate) fn catalog_tick(&mut self, now: f64) -> Option<f64> {
         if !self.mcp_ui.catalog.active || !self.mcp_catalog_visible() {
             return None;
+        }
+        if self.mcp_ui.catalog.reload {
+            self.catalog_opened();
         }
         let c = &mut self.mcp_ui.catalog;
         let typed = c.query.text.trim().to_owned();

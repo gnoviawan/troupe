@@ -12,7 +12,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_faces::faces;
-use super::rail::{section, zero_row};
+use super::rail::{CODE_FACE, CODE_ROW, section, zero_row};
 use crate::State;
 
 const ARCHIVED: &str = "Archived groups";
@@ -36,7 +36,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     out.extend(listed.into_iter().map(|group| {
         let open = matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
         let id = group.id.clone();
-        group_row(s, t, group, open, collapsed, phone)
+        group_row(s, t, group, open, collapsed, phone, false)
             .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
     }));
     if !archived.is_empty() && !collapsed {
@@ -78,11 +78,23 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-/// One group with its faces. Code's rail has the same row.
-pub(super) fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, open: bool, collapsed: bool, phone: bool) -> El {
-    let mut out = line(t, &group.name, collapsed, phone)
+/// One group with its faces. `code` is a row of Code's desktop rail, in step with its members.
+pub(super) fn group_row(
+    s: &State,
+    t: &'static Tokens,
+    group: &CrewGroupView,
+    open: bool,
+    collapsed: bool,
+    phone: bool,
+    code: bool,
+) -> El {
+    let mut out = line(t, &group.name, collapsed, phone);
+    if code {
+        out = out.h(CODE_ROW).px(10.0).gap(6.0);
+    }
+    let mut out = out
         .key(format!("crew-rail-group-{}", group.id))
-        .child(faces(s, group, 24.0, if phone { t.colors.background } else { t.colors.rail_ground }));
+        .child(faces(s, group, if code { CODE_FACE } else { 24.0 }, if phone { t.colors.background } else { t.colors.rail_ground }));
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
     }

@@ -391,6 +391,10 @@ fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
         )
 }
 
+/// The height of a member or group row in Code's desktop rail, and the side of its face.
+pub(super) const CODE_ROW: f32 = 30.0;
+pub(super) const CODE_FACE: f32 = 20.0;
+
 pub(super) fn member_row(
     s: &State,
     t: &'static Tokens,
@@ -433,7 +437,7 @@ pub(super) fn member_row(
                         .single_line()
                         .truncate(),
                 )
-                .child(
+                .children((!member.job.is_empty()).then(|| {
                     text(member.job.clone())
                         .font(sans(
                             if phone { 15.0 } else { 12.0 },
@@ -442,8 +446,8 @@ pub(super) fn member_row(
                         ))
                         .color(t.colors.muted_foreground)
                         .single_line()
-                        .truncate(),
-                ),
+                        .truncate()
+                })),
         );
     }
     if !collapsed {
@@ -453,6 +457,42 @@ pub(super) fn member_row(
         e = e.fill(t.colors.foreground.alpha(0.10));
     }
     e.on_press(on_press)
+}
+
+/// A member in Code's desktop rail: one line, in step with the chat rows below it.
+pub(super) fn code_member_row(
+    s: &State,
+    t: &'static Tokens,
+    member: &model::crew::CrewMemberView,
+    selected: bool,
+    on_press: impl Fn(&mut State) + 'static,
+) -> El {
+    row()
+        .key(format!("crew-member-{}", member.id))
+        .role("button")
+        .label(member.name.clone())
+        .w_full()
+        .h(CODE_ROW)
+        .pl(10.0)
+        .pr(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.colors.row_hover)
+        .focusable(true)
+        .fill(if selected { t.colors.foreground.alpha(0.10) } else { rune::Color::TRANSPARENT })
+        .child(super::member_view::avatar(s, member, CODE_FACE, ui::crew_face::Motion::Ambient))
+        .child(
+            text(member.name.clone())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(t.colors.foreground)
+                .single_line()
+                .truncate()
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .children(member_badge(s, t, member, false))
+        .on_press(on_press)
 }
 
 /// The right side of a member row: Paused, how many things need you, a busy spinner, or New.

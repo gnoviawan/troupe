@@ -351,9 +351,10 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .child(word("Today").w(TODAY).align(rune::Align::End))
             .child(word("Status").w(STATUS).align(rune::Align::End))
     });
-    let rows = s.crew.members.iter().map(|m| {
+    // The column names stand on the first row with no rule between.
+    let rows = s.crew.members.iter().enumerate().map(|(n, m)| {
         let line = member_row(s, t, m, wide, phone);
-        if wide { line } else { rule(line) }
+        if wide && n == 0 { line } else { rule(line) }
     });
     boxed(t, "code-crew-table").w_full().clip_rounded(12.0).child(title).children(head).children(rows)
 }
