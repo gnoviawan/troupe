@@ -1,60 +1,20 @@
 #!/usr/bin/env bash
 # Starts the isolated troupe-server fixture and the real Rune desktop app,
-# then drives the Crew journey through RUNE_DRIVE_SOCK. The caller normally
-# runs this under xvfb-run. Usage:
+# then drives the Crew journey through RUNE_DRIVE_SOCK. After it, a second
+# server and app start clean and drive Crew's first run. A failure in either
+# fails the script. The caller normally runs this under xvfb-run. Usage:
 #   apps/rune/e2e/run-crew-e2e.sh <troupe-server-bin> <troupe-rune-bin> <out-dir>
 set -uo pipefail
 
 SERVER_BIN=${1:?troupe-server binary path required}
-APP_BIN=${2:?troupe-rune binary path required}
-OUT=$(realpath "${3:?artifact output directory required}")
+APP_BIN=$(realpath "${2:?troupe-rune binary path required}")
+OUT=$(realpath -m "${3:?artifact output directory required}")
 REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 PORT=${E2E_PORT:-8288}
 TOKEN=rune-crew-e2e-token
 
-mkdir -p "$OUT/server" "$OUT/app-data"
-rm -f "$OUT/server/fixture-ready" "$OUT/driver.sock"
-
+mkdir -p "$OUT"
 export TROUPE_SERVER_BIN=$(realpath "$SERVER_BIN")
-export E2E_OUT="$OUT/server"
-export E2E_PORT="$PORT"
-
-fixture_pid=
-app_pid=
-status=1
-cleanup() {
-  if [[ -n "$app_pid" ]] && kill -0 "$app_pid" 2>/dev/null; then
-    kill "$app_pid" 2>/dev/null || true
-  fi
-  if [[ -n "$fixture_pid" ]] && kill -0 "$fixture_pid" 2>/dev/null; then
-    kill "$fixture_pid" 2>/dev/null || true
-  fi
-  sleep 1
-  if [[ -n "$app_pid" ]] && kill -0 "$app_pid" 2>/dev/null; then kill -9 "$app_pid" 2>/dev/null || true; fi
-  if [[ -n "$fixture_pid" ]] && kill -0 "$fixture_pid" 2>/dev/null; then kill -9 "$fixture_pid" 2>/dev/null || true; fi
-  mkdir -p "$OUT/app-logs"
-  if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
-  exit "$status"
-}
-trap cleanup EXIT INT TERM
-
-bun "$REPO_ROOT/apps/rune/e2e/server-fixture.ts" >"$OUT/fixture.log" 2>&1 &
-fixture_pid=$!
-
-for _ in $(seq 1 240); do
-  [[ -f "$OUT/server/fixture-ready" ]] && break
-  if ! kill -0 "$fixture_pid" 2>/dev/null; then
-    echo "server fixture exited before it was ready" >&2
-    cat "$OUT/fixture.log" >&2 || true
-    exit 1
-  fi
-  sleep 0.25
-done
-if [[ ! -f "$OUT/server/fixture-ready" ]]; then
-  echo "server fixture did not become ready" >&2
-  cat "$OUT/fixture.log" >&2 || true
-  exit 1
-fi
 
 # The app attaches to the isolated server over loopback. Its own throwaway
 # data dir holds only the device key and window state. Lavapipe gives wgpu a
@@ -64,18 +24,125 @@ if [[ -z "${VK_ICD_FILENAMES:-}" ]]; then
   icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1 || true)
   [[ -n "$icd" ]] && export VK_ICD_FILENAMES="$icd"
 fi
-TROUPE_SERVER_URL="http://127.0.0.1:${PORT}" \
-TROUPE_SERVER_TOKEN="$TOKEN" \
-TROUPE_RUNE_DATA_DIR="$OUT/app-data" \
-RUNE_DRIVE_SOCK="$OUT/driver.sock" \
-RUNE_CPU_FIRST=off \
-RUST_LOG=info \
-"$(realpath "$APP_BIN")" >"$OUT/app-stdout.log" 2>&1 &
-app_pid=$!
 
-E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
-status=$?
-if [[ $status -ne 0 ]] && ! kill -0 "$app_pid" 2>/dev/null; then
-  echo "troupe-rune exited during the drive" >&2
-fi
-exit "$status"
+fixture_pid=
+app_pid=
+status=1
+
+# Ends one process of ours: a term, a second to finish, then a kill.
+stop() {
+  local pid=$1
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || return 0
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.25
+  done
+  kill -9 "$pid" 2>/dev/null || true
+}
+
+stop_app() {
+  stop "$app_pid"
+  app_pid=
+}
+
+stop_all() {
+  stop_app
+  stop "$fixture_pid"
+  fixture_pid=
+}
+
+keep_logs() {
+  mkdir -p "$OUT/app-logs"
+  if [[ -d "$OUT/app-data/logs" ]]; then cp -a "$OUT/app-data/logs/." "$OUT/app-logs/" 2>/dev/null || true; fi
+  if [[ -d "$OUT/first-run/app-data/logs" ]]; then
+    mkdir -p "$OUT/app-logs/first-run"
+    cp -a "$OUT/first-run/app-data/logs/." "$OUT/app-logs/first-run/" 2>/dev/null || true
+  fi
+  if [[ -f "$OUT/first-run/server/server.log" ]]; then
+    cp "$OUT/first-run/server/server.log" "$OUT/first-run-server.log" 2>/dev/null || true
+  fi
+  if [[ -f "$OUT/first-run-summary.md" ]]; then
+    cat "$OUT/first-run-summary.md" >>"$OUT/summary.md" || true
+  fi
+}
+
+cleanup() {
+  trap - EXIT INT TERM
+  stop_all
+  keep_logs
+  exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+# start_fixture <dir> <port> <log> <first-run 0|1>
+start_fixture() {
+  local dir=$1 port=$2 fixture_log=$3 first_run=$4
+  mkdir -p "$dir"
+  rm -f "$dir/fixture-ready"
+  E2E_OUT="$dir" E2E_PORT="$port" E2E_FIRST_RUN="$first_run" \
+    bun "$REPO_ROOT/apps/rune/e2e/server-fixture.ts" >"$fixture_log" 2>&1 &
+  fixture_pid=$!
+  for _ in $(seq 1 240); do
+    [[ -f "$dir/fixture-ready" ]] && return 0
+    if ! kill -0 "$fixture_pid" 2>/dev/null; then
+      echo "server fixture exited before it was ready" >&2
+      cat "$fixture_log" >&2 || true
+      return 1
+    fi
+    sleep 0.25
+  done
+  echo "server fixture did not become ready" >&2
+  cat "$fixture_log" >&2 || true
+  return 1
+}
+
+# start_app <data-dir> <port> <socket> <log>
+start_app() {
+  local data=$1 port=$2 sock=$3 app_log=$4
+  mkdir -p "$data"
+  rm -f "$sock"
+  TROUPE_SERVER_URL="http://127.0.0.1:${port}" \
+  TROUPE_SERVER_TOKEN="$TOKEN" \
+  TROUPE_RUNE_DATA_DIR="$data" \
+  RUNE_DRIVE_SOCK="$sock" \
+  RUNE_CPU_FIRST=off \
+  RUST_LOG=info \
+  "$APP_BIN" >>"$app_log" 2>&1 &
+  app_pid=$!
+}
+
+# The main journey, on a host that finished onboarding.
+drive_crew() {
+  start_fixture "$OUT/server" "$PORT" "$OUT/fixture.log" 0 || return 1
+  start_app "$OUT/app-data" "$PORT" "$OUT/driver.sock" "$OUT/app-stdout.log"
+  E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
+  local drove=$?
+  if [[ $drove -ne 0 ]] && ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "troupe-rune exited during the drive" >&2
+  fi
+  return "$drove"
+}
+
+# Crew's first run, on a server, app and data folder of its own, then once more
+# after an app restart.
+drive_first_run() {
+  local dir="$OUT/first-run" port=$((PORT + 1))
+  local app_log="$OUT/first-run-app-stdout.log"
+  local drive="$REPO_ROOT/apps/rune/e2e/drive-crew-first-run.mjs"
+  rm -f "$OUT/first-run-summary.md"
+  start_fixture "$dir/server" "$port" "$OUT/first-run-fixture.log" 1 || return 1
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$app_log"
+  node "$drive" "$dir/driver.sock" "$OUT" || return 1
+  stop_app
+  start_app "$dir/app-data" "$port" "$dir/driver.sock" "$app_log"
+  node "$drive" "$dir/driver.sock" "$OUT" --restarted
+}
+
+drive_crew
+main=$?
+stop_all
+drive_first_run
+first_run=$?
+if [[ $main -eq 0 && $first_run -eq 0 ]]; then status=0; fi
+echo "crew drive: $main, first run drive: $first_run"

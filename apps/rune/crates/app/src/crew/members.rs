@@ -129,6 +129,8 @@ pub(crate) enum Call {
         id: String,
         editor: bool,
     },
+    /// A first-run hire, by member id. It opens nobody (`first_run`).
+    Hire(String),
     /// Pause (true) or resume (false) the whole crew.
     Pause(bool),
     LetGo(String),
@@ -445,6 +447,10 @@ impl State {
             }
             Call::Settings(settings) => {
                 self.crew_settings_reply(settings.clone(), result);
+                return;
+            }
+            Call::Hire(id) => {
+                self.crew_hire_reply(id, result);
                 return;
             }
             Call::MemoryRead(id, call) => {

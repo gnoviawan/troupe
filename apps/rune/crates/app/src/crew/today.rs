@@ -64,6 +64,16 @@ pub(super) fn things_waiting(s: &State) -> usize {
 }
 
 fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+    // The people Nina suggests, opened from the empty Today, until they are hired.
+    if let Some(meet) = super::first_run_view::in_crew(s, t, phone) {
+        return col()
+            .key("crew-today")
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .child(if phone { col() } else { today_bar(s, t) })
+            .child(meet);
+    }
     let mut board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
     // A chat whose request shows in "Waiting on you" is not listed twice.
     let waiting: std::collections::BTreeSet<&str> = s
@@ -109,7 +119,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             .min_h(0.0)
             .child(if phone { col() } else { today_bar(s, t) })
             .child(
-                zero_members(s, t, phone, pad)
+                super::zero::view(s, t, phone, pad)
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(rune::ScrollSpec {
@@ -175,76 +185,6 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                 }))
                 .child(super::today_routines::columns(s, t, false))
         })
-}
-
-fn zero_members(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
-    let body = if phone { 15.0 } else { 14.0 };
-    if let Some(reason) = &s.crew.unavailable {
-        return col()
-            .key("crew-today-zero")
-            .w_full()
-            .px(pad)
-            .pt(if phone { 24.0 } else { 36.0 })
-            .child(super::member_view::unavailable(t, reason, phone));
-    }
-    let mut jobs = row().w_full().gap(16.0).flex_wrap();
-    for (job, face, _) in model::crew::JOBS {
-        jobs = jobs.child(
-            col()
-                .w(112.0)
-                .gap(8.0)
-                .role("button")
-                .label(job)
-                .focusable(s.crew.hire_blocked().is_none())
-                .child(s.crew_faces.view(
-                    face,
-                    model::crew_face::FaceState::Idle,
-                    108.0,
-                    ui::crew_face::Motion::Still,
-                ))
-                .child(
-                    text(job)
-                        .font(sans(15.0, 500.0, 24.0))
-                        .color(t.colors.foreground),
-                )
-                .on_press(move |s: &mut State| {
-                    s.edit_crew_member(None);
-                    s.crew_job(job);
-                }),
-        );
-    }
-    col()
-        .key("crew-today-zero")
-        .w_full()
-        .px(pad)
-        .pt(if phone { 24.0 } else { 36.0 })
-        .gap(16.0)
-        .child(
-            text("No one on your crew yet")
-                .font(sans(22.0, 500.0, 28.0))
-                .color(t.colors.foreground)
-                .role("heading"),
-        )
-        .child(
-            text("Hire your first teammate to start handing work off.")
-                .font(sans(body, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        )
-        .child(
-            text("Pick a job")
-                .font(sans(15.0, 500.0, 24.0))
-                .color(t.colors.foreground),
-        )
-        .child(jobs)
-        .child(super::rail::hire_help(
-            s,
-            ui::Button::new("Hire your first teammate")
-                .disabled(s.crew.hire_blocked().is_some())
-                .build(t)
-                .key("crew-hire-first")
-                .on_press(|s: &mut State| s.edit_crew_member(None)),
-        ))
 }
 
 fn section(

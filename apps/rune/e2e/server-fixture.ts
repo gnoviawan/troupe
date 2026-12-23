@@ -9,7 +9,8 @@
  * kills it. Nothing here touches the developer's real Troupe state or GitHub
  * login.
  *
- * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required).
+ * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required),
+ * E2E_FIRST_RUN=1 leaves onboarding undone, so the app opens on its first run.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -28,6 +29,7 @@ const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
 const PORT = Number(process.env.E2E_PORT ?? 8288)
 const OUT = resolve(required('E2E_OUT'))
 const TOKEN = 'rune-crew-e2e-token'
+const FIRST_RUN = process.env.E2E_FIRST_RUN === '1'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 
 export const SEED = {
@@ -226,7 +228,8 @@ class Fixture {
   /**
    * App settings for a quiet drive. Onboarding is done, so the app opens
    * straight into the workspace: the first-run gate shows whenever a fresh host
-   * has no projects and no `onboardingCompletedAt`. Automatic update checks are
+   * has no projects and no `onboardingCompletedAt`, which is what
+   * E2E_FIRST_RUN=1 asks for. Automatic update checks are
    * off, because a newer published build raises an update toast over the
    * bottom-right of the window, and a positional click on a control under it
    * (the hire form's "Retry as ana-2") lands on the toast instead.
@@ -240,11 +243,16 @@ class Fixture {
         key,
         value: {
           _version: 1,
-          data: { onboardingCompletedAt: '2026-01-01T00:00:00Z', autoUpdateEnabled: false }
+          data: {
+            ...(FIRST_RUN ? {} : { onboardingCompletedAt: '2026-01-01T00:00:00Z' }),
+            autoUpdateEnabled: false
+          }
         },
         baseRevision: current.revision ?? 0
       })
-      console.log('[fixture] onboarding marked complete; automatic update checks off')
+      console.log(
+        `[fixture] onboarding ${FIRST_RUN ? 'left undone' : 'marked complete'}; automatic update checks off`
+      )
     } finally {
       ws.close()
     }

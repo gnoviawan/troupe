@@ -189,6 +189,8 @@ mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
 #[cfg(test)]
+mod crew_first_run_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1488,6 +1490,18 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-approval-edit", crew::approval_edit_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
+            ("crew-welcome", crew::welcome_scene),
+            ("crew-welcome-code", crew::welcome_code_scene),
+            ("crew-welcome-off", crew::welcome_off_scene),
+            ("crew-first-ai", crew::ai_ready_scene),
+            ("crew-first-ai-failed", crew::ai_failed_scene),
+            ("crew-first-ai-installing", crew::ai_installing_scene),
+            ("crew-first-meet", crew::meet_scene),
+            ("crew-first-suggested", crew::suggested_scene),
+            ("crew-first-hiring", crew::hiring_scene),
+            ("crew-first-apps", crew::apps_step_scene),
+            ("crew-first-apps-empty", crew::apps_empty_scene),
+            ("crew-zero", crew::zero_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

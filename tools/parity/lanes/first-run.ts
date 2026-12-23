@@ -292,14 +292,19 @@ async function lane(browser: Browser, name: 'react' | 'rune') {
     await act('continue', () => click(run, 'Continue'))
     // The client shows first-run onboarding only when it may write; else it lands on the
     // dashboard at once. Either way it must end on the dashboard, as React does.
+    // Rune's welcome screen asks for Crew or Code first; Code is the path both clients share.
+    const welcome = name === 'rune' ? 'How do you want to use Troupe?' : 'Welcome to Troupe'
     let onboarding = false
     await until(async () => {
-      onboarding = await sees(run, 'Welcome to Troupe', 500)
+      onboarding = await sees(run, welcome, 500)
       return onboarding || (await sees(run, 'No projects yet', 500))
     }, 45_000)
     await step(onboarding ? 'welcome' : 'no-onboarding', async () => true)
     if (onboarding) {
-      await act('get started', () => click(run, 'Get started'))
+      if (name === 'rune') await act('pick code', () => click(run, 'Code'))
+      await act('get started', () =>
+        click(run, name === 'rune' ? 'Continue with Code' : 'Get started')
+      )
       await step('agents', () => sees(run, 'Check your agents', 10_000))
       await act('set up later', () => click(run, 'Set up later'))
       await step('project', () => sees(run, 'Where should agents work?', 10_000))
@@ -307,9 +312,7 @@ async function lane(browser: Browser, name: 'react' | 'rune') {
     }
     await step('dashboard', async () => {
       await page?.waitForTimeout(1500)
-      return (
-        (await sees(run, 'No projects yet', 15_000)) && !(await sees(run, 'Welcome to Troupe', 500))
-      )
+      return (await sees(run, 'No projects yet', 15_000)) && !(await sees(run, welcome, 500))
     })
     seen.push(onboarding ? 'onboarding-shown' : 'onboarding-skipped')
     return { seen, state: await hostState(token) }
