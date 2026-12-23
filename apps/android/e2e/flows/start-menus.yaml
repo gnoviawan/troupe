@@ -10,10 +10,7 @@ appId: ${APP_ID}
     - "../media/c1-photo.jpg"
 - runFlow: common/workspace.yaml
 - startRecording: C6-review
-- tapOn: "Agent .*, change agent"
-- extendedWaitUntil:
-    visible: "Agent prompt"
-    timeout: 10000
+- runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
     visible: "Branch main"
     timeout: 15000

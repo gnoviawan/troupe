@@ -4,15 +4,16 @@ import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import dev.usetroupe.android.feature.chat.composer.DEFAULT_MODEL_LABEL
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.pillDescription
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -72,7 +73,8 @@ class LauncherRecentTest {
         vm.open("p-web")
         runCurrent()
         val picker = vm.state.value.picker
-        assertEquals("the model is the agent's default until the chat starts", DEFAULT_MODEL_LABEL, picker.label)
+        assertEquals("with no model known the pill names the agent alone", "Claude Code", picker.label)
+        assertEquals("Default model. Claude Code", pillDescription(picker))
         assertEquals(ModelListState.UntilStart, picker.models)
 
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.Open))
@@ -89,5 +91,45 @@ class LauncherRecentTest {
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
         assertEquals("p-api", ws.newChats.single().first?.id?.value)
+    }
+
+    /** The agent's newest chat says what the next one starts on; its mode stays behind. */
+    @Test
+    fun thePillShowsTheAgentsLastModelAndEffortAndSendUsesThem() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("a new chat never inherits Bypass", null, vm.state.value.picker.modeId)
+
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
+        vm.open(null)
+        runCurrent()
+        assertEquals("the picks follow a new target", "Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Go")))
+        runCurrent()
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals("opus" to ("thought_level" to JsonPrimitive("low")), ws.newChatPicks.single())
+    }
+
+    @Test
+    fun anotherAgentNeverShowsThisAgentsModel() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.PickAgent(Fixtures.codex.configId)))
+        runCurrent()
+        assertEquals("Default model. Codex", pillDescription(vm.state.value.picker))
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.PickAgent(Fixtures.claude.configId)))
+        runCurrent()
+        assertEquals("the old pick is gone", "Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
     }
 }

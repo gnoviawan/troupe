@@ -1,0 +1,108 @@
+# Q1: one composer on Home and New chat. The host's newest Fake Longrun chat ran on a model with an
+# effort, so the pill names both before a chat starts.
+# Pass on Home: the pill (one-home-pill.png); `/` lists the models above the keyboard and a pick
+# changes the pill (one-home-slash.png); `@guide` finds the file and a tap picks it
+# (one-home-mention.png).
+# Pass on New chat: `/` (one-new-slash.png) and `@guide` (one-new-mention.png) do the same, and in
+# a quick chat `@` says there is no project folder (one-new-no-project.png); a project picked from
+# there answers the same `@guide` (one-new-picked-project.png).
+# Video Q1-review.mp4 covers the whole flow.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BCONTROLS%5D%20%5BREPLY%3A8%5D%20Q1%20last%20chat&subdir=composer-row-e2e
+- extendedWaitUntil:
+    visible: "(?s).*Q1 last chat, .*"
+    timeout: 30000
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- startRecording: Q1-review
+- extendedWaitUntil:
+    visible: "(?s)(Opus|Sonnet) 5\\.5\\. .+\\. Fake Longrun"
+    timeout: 15000
+- takeScreenshot: one-home-pill
+- tapOn: "Start a task"
+- inputText: "/"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5.*"
+    timeout: 10000
+- takeScreenshot: one-home-slash
+- eraseText: 5
+- inputText: "/sonnet"
+- extendedWaitUntil:
+    notVisible: "Opus 5\\.5(, current)?"
+    timeout: 10000
+- tapOn: "Sonnet 5\\.5(, current)?"
+- extendedWaitUntil:
+    visible: "(?s)Sonnet 5\\.5\\. .+\\. Fake Longrun"
+    timeout: 10000
+- inputText: "Read @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: one-home-mention
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+- eraseText: 60
+
+- hideKeyboard
+- runFlow: common/open-new-chat.yaml
+- inputText: "/"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5.*"
+    timeout: 10000
+- takeScreenshot: one-new-slash
+- eraseText: 5
+- inputText: "Read @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: one-new-mention
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+- eraseText: 60
+
+# A quick chat has no folder: `@` says so and offers a project, and then it searches there.
+- hideKeyboard
+- tapOn: "Project alpha-app.*"
+- extendedWaitUntil:
+    visible: "beta-service"
+    timeout: 10000
+- tapOn: "(?s)Quick chat.*"
+- extendedWaitUntil:
+    visible: "Project Quick chat.*"
+    timeout: 10000
+- tapOn: "Agent prompt"
+- inputText: "Read @guide"
+- extendedWaitUntil:
+    visible: "No project folder to search"
+    timeout: 10000
+- takeScreenshot: one-new-no-project
+- tapOn: "Pick a project"
+- extendedWaitUntil:
+    visible: "beta-service"
+    timeout: 10000
+- tapOn: "alpha-app"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- takeScreenshot: one-new-picked-project
+- stopRecording
+- pressKey: back
+- tapOn: "Close new chat"
+- runFlow: common/home.yaml
+- tapOn: "All"
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: Q1 last chat

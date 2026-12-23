@@ -37,7 +37,6 @@ import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
-import dev.usetroupe.android.feature.projects.shell.ComposerTarget
 import dev.usetroupe.android.feature.projects.shell.HomeSectionKind
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
@@ -339,14 +338,15 @@ class ViewModelsTest {
         send(vm, ShellEvent.SelectChat("c2"))
         send(vm, ShellEvent.StartFromStarter("Find a failing test and fix it"))
         send(vm, ShellEvent.OpenSearch)
-        vm.newChat(null)
+        send(vm, ShellEvent.SetFilter(ChatFilter.Quick))
+        send(vm, ShellEvent.StartFromStarter(""))
         runCurrent()
         assertEquals(
             listOf(
                 ShellNav.OpenChat("c2"),
                 ShellNav.NewChat("p-web", "Find a failing test and fix it"),
                 ShellNav.OpenSearch,
-                ShellNav.NewChat(null),
+                ShellNav.NewChat(null, ""),
             ),
             navs,
         )
@@ -1214,7 +1214,7 @@ class ViewModelsTest {
     }
 
     @Test
-    fun homesComposerKeepsItsDraftAcrossTargetsAndHandsAFailureToNewChat() = runTest(main.dispatcher) {
+    fun homesComposerKeepsItsDraftAcrossTargetsAndSaysWhyAStartFailed() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
         val vm = LauncherViewModel(FakeSessions(ws))
         val navs = mutableListOf<LauncherNav>()
@@ -1226,10 +1226,8 @@ class ViewModelsTest {
         runCurrent()
         assertEquals("the draft follows the chip", "Fix the login test", vm.state.value.draft.text)
         assertEquals("billing-api", vm.state.value.projectName)
-        val quick = LauncherViewModel.quick(vm.state.value, ComposerTarget("p-api", "billing-api"))
-        assertEquals("Start a task in billing-api\u2026", quick.placeholder)
-        assertEquals("Claude Code", quick.agentName)
-        assertTrue(quick.canSend)
+        assertEquals("Claude Code", vm.state.value.picker.agentName)
+        assertTrue(vm.state.value.canLaunch)
 
         vm.open("p-api", "Explain how billing-api is laid out")
         runCurrent()
@@ -1237,6 +1235,8 @@ class ViewModelsTest {
 
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        assertEquals(listOf<LauncherNav>(LauncherNav.Failed), navs)
+        assertEquals("npx not found", vm.state.value.banner?.body)
+        assertEquals("the draft survives a failed start", "Explain how billing-api is laid out", vm.state.value.draft.text)
+        assertTrue("Home stays where it is", navs.isEmpty())
     }
 }

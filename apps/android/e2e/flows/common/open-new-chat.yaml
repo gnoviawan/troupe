@@ -1,0 +1,22 @@
+# From Home: opens New chat on alpha-app with an empty prompt. Home's composer starts chats itself,
+# so New chat is reached the way a file is: "Mention in chat" in the Files tab, whose mention goes.
+appId: ${APP_ID}
+---
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "README.md, file.*"
+    timeout: 30000
+- tapOn: "README.md, file.*"
+- extendedWaitUntil:
+    visible: "Mention in chat"
+    timeout: 15000
+- tapOn: "Mention in chat"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 10000
+- tapOn: "Agent prompt"
+- eraseText: 30

@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -309,6 +310,23 @@ class ChatActionsTest : PlatformTest() {
         link.refuse(WsRequestType.RespondPermission, "already_resolved", "first answer wins")
         val actions = actions(link)
         assertEquals(PermissionResult.AlreadyResolved, actions.answerPermission("perm", agent, "allow-once"))
+    }
+
+    @Test
+    fun `a pick the new session already runs or does not offer is not sent`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+        val reply = """{"sessionId":"${Fixtures.CHAT}","configOptions":${Fixtures.CONFIG_OPTIONS}}"""
+        link.respond(WsRequestType.CreateSession, Fixtures.create(reply))
+        val actions = actions(link)
+        runCurrent()
+
+        actions.newChat(project, entry, draft = "a", modelId = "opus-5-5", configOption = "thought_level" to JsonPrimitive("high"))
+        actions.newChat(project, entry, draft = "b", modelId = "retired-model", configOption = "thought_level" to JsonPrimitive("ultra"))
+        runCurrent()
+        assertTrue(link.callsOf(WsRequestType.SetModel).isEmpty())
+        assertTrue(link.callsOf(WsRequestType.SetConfigOption).isEmpty())
     }
 
     @Test

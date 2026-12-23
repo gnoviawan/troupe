@@ -124,18 +124,21 @@ class FakeWorkspaceApi(
         return WorkspaceResult.Ok(Unit)
     }
 
-    override suspend fun findFiles(root: String, query: String) = WorkspaceResult.Ok(
+    /** Set: the file search fails with it. */
+    var searchFailure: WorkspaceResult.Failed? = null
+
+    override suspend fun findFiles(root: String, query: String): WorkspaceResult<FileNameResults> = searchFailure ?: WorkspaceResult.Ok(
         FileNameResults(disk.keys.filter { it.contains(query, ignoreCase = true) }.sorted().map { FileNameHit(it, false, false) }, false),
     )
 
     /** The skills `/skills` lists; every query reads the same list. */
     var skillList: List<AgentSkill> = emptyList()
 
-    /** Set: `/skills` fails with this message. */
-    var skillsFailure: String? = null
+    /** Set: `/skills` fails with it. */
+    var skillsFailure: WorkspaceResult.Failed? = null
 
     override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> =
-        skillsFailure?.let { WorkspaceResult.Failed("http", it) } ?: WorkspaceResult.Ok(skillList)
+        skillsFailure ?: WorkspaceResult.Ok(skillList)
 
     override suspend fun searchText(root: String, query: String) = WorkspaceResult.Ok(
         TextResults(

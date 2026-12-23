@@ -88,6 +88,12 @@ class StartMenusScreenshotTest {
 
     @Test fun a3SlashSkillsFailed() = composer("a3-slash-skills-failed", MenuFakes.slashSkillsFailed)
 
+    @Test fun a3SlashHostTooOld() = composer("a3-slash-host-too-old", MenuFakes.slashHostTooOld)
+
+    @Test fun a2MentionFailed() = composer("a2-mention-failed", MenuFakes.mentionFailed)
+
+    @Test fun a2MentionNoProject() = launcher("a2-mention-no-project", MenuFakes.mentionNoProject)
+
     @Test fun a4AddSheet() {
         addSheet(RecentPhotos.Shown(photos), attached = setOf(photos[1].id))
         capture("a4-add-sheet")
