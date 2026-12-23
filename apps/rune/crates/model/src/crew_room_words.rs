@@ -17,6 +17,19 @@ pub fn state_word(turn: &Turn, needs: bool) -> &'static str {
     }
 }
 
+/// The word for a hand-off whose own turn is done while `turn`, below it, still waits or works.
+#[must_use]
+pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
+    let name = &turn.member_name;
+    match turn.state {
+        // The one who was asked reads what the others answered.
+        _ if turn.member_id == asked.member_id => state_word(turn, needs).to_owned(),
+        _ if needs => format!("{name} needs you"),
+        TurnState::Running => format!("{name} is working"),
+        _ => format!("Waiting for {name}"),
+    }
+}
+
 /// Why a queued turn has not started.
 #[must_use]
 pub fn waiting_words(turn: &Turn) -> String {

@@ -105,3 +105,14 @@ fn the_foot_says_who_answers() {
     assert_eq!(foot(Some("Nina"), true), "Hand-offs wait while your crew is paused.");
     assert_eq!(empty(Some("Nina")), "Say what you need. Nina picks who does it.");
 }
+
+#[test]
+fn a_finished_hand_off_names_who_still_works_below_it() {
+    let asked = Turn { member_id: "bima".into(), member_name: "Bima".into(), state: TurnState::Done, ..turn() };
+    let raka = |state| Turn { member_id: "raka".into(), member_name: "Raka".into(), state, ..turn() };
+    assert_eq!(below_words(&asked, &raka(TurnState::Running), false), "Raka is working");
+    assert_eq!(below_words(&asked, &raka(TurnState::Queued), false), "Waiting for Raka");
+    assert_eq!(below_words(&asked, &raka(TurnState::Running), true), "Raka needs you");
+    let own = Turn { state: TurnState::Running, ..asked.clone() };
+    assert_eq!(below_words(&asked, &own, false), "Writing");
+}

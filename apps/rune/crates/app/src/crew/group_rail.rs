@@ -70,7 +70,7 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
 
 fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bool, phone: bool) -> El {
     let mut out = line(t, &group.name, collapsed, phone)
-        .key(format!("crew-group-{}", group.id))
+        .key(format!("crew-rail-group-{}", group.id))
         .child(faces(s, group, 24.0, if phone { t.colors.background } else { t.colors.rail_ground }));
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
@@ -81,7 +81,7 @@ fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bo
                 .size(12.0)
                 .label(format!("{} is working", group.name))
                 .build(t.colors.muted_foreground, false)
-                .key(format!("crew-group-{}-busy", group.id)),
+                .key(format!("crew-rail-group-{}-busy", group.id)),
         );
     }
     if matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id) {

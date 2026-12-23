@@ -441,6 +441,28 @@ impl Room {
         turns
     }
 
+    /// The turns that still wait or work below `id`: what it handed to others, what those handed
+    /// on, and the turns that read the replies. One that works comes first.
+    #[must_use]
+    pub fn open_below(&self, id: &str) -> Vec<&Turn> {
+        let mut seen = BTreeSet::from([id]);
+        let mut next = vec![id];
+        let mut open = Vec::new();
+        while let Some(from) = next.pop() {
+            let below = |t: &&Turn| {
+                matches!(t.cause, Cause::Handoff | Cause::Replies) && t.from_turn_id.as_deref() == Some(from)
+            };
+            for turn in self.turns().filter(below) {
+                if seen.insert(turn.id.as_str()) {
+                    next.push(turn.id.as_str());
+                    open.extend(turn.open().then_some(turn));
+                }
+            }
+        }
+        open.sort_by_key(|t| (t.state != TurnState::Running, t.seq));
+        open
+    }
+
     /// Someone tried this turn again, so the newer one speaks for it.
     #[must_use]
     pub fn retried(&self, id: &str) -> bool {
@@ -491,9 +513,9 @@ impl Room {
     }
 
     /// Lay the conversation out: messages by when they were written, turns by when they started.
-    /// `opened` has the cap turns whose chain is open. `needs` says that a turn waits for the
-    /// user, so it always shows.
-    pub fn read<'a>(&'a self, detailed: bool, opened: &BTreeSet<String>, needs: impl Fn(&Turn) -> bool) -> Reading<'a> {
+    /// `opened` has the cap turns whose chain is open. `shows` says that a turn has
+    /// something of the user's in it, a request or a question, so it always shows.
+    pub fn read<'a>(&'a self, detailed: bool, opened: &BTreeSet<String>, shows: impl Fn(&Turn) -> bool) -> Reading<'a> {
         let mut reading = Reading::default();
         let mut entries: Vec<&Entry> = self.entries.values().collect();
         entries.sort_by_key(|entry| entry.place());
@@ -530,7 +552,7 @@ impl Room {
             }
             let folded = reading.folded.contains(turn.id.as_str());
             let retried = retried.contains(turn.id.as_str());
-            if needs(turn) || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
+            if shows(turn) || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
                 reading.items.push(Item::Turn(turn));
             }
         }

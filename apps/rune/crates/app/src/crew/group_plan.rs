@@ -38,7 +38,7 @@ fn plan_row(p: &Page, asked: &Turn) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
-    let state = words::state_word(asked, p.s.turn_needs(asked));
+    let (state, _) = progress(p, asked);
     let line = opens(p, asked, open)
         .label(format!("{}: {title}, {state}", asked.member_name))
         .w_full()
@@ -72,14 +72,45 @@ fn opens(p: &Page, asked: &Turn, open: bool) -> El {
         })
 }
 
+/// What the mark before a row's word says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Needs,
+    Busy,
+    Done,
+    None,
+}
+
+/// How a hand-off goes. One whose own turn is done still goes on while somebody it asked works.
+fn progress(p: &Page, asked: &Turn) -> (String, Mark) {
+    if p.s.turn_needs(asked) {
+        return (words::state_word(asked, true).to_owned(), Mark::Needs);
+    }
+    if asked.state == TurnState::Done {
+        let below = p.room.room.open_below(&asked.id);
+        if let Some(turn) = below.iter().find(|turn| p.s.turn_needs(turn)) {
+            return (words::below_words(asked, turn, true), Mark::Needs);
+        }
+        if let Some(turn) = below.first() {
+            let mark = if turn.state == TurnState::Running { Mark::Busy } else { Mark::None };
+            return (words::below_words(asked, turn, false), mark);
+        }
+    }
+    let mark = match asked.state {
+        TurnState::Done => Mark::Done,
+        TurnState::Running => Mark::Busy,
+        _ => Mark::None,
+    };
+    (words::state_word(asked, false).to_owned(), mark)
+}
+
 /// The word that ends a plan row: a dot when done, amber when it needs the person, a spinner
 /// while it runs.
 fn word(p: &Page, asked: &Turn) -> El {
     let c = &p.t.colors;
-    let needs = p.s.turn_needs(asked);
-    let state = words::state_word(asked, needs);
-    let label = |ink: rune::Color, weight: f32| text(state).font(p.small(weight)).color(ink).single_line();
-    if needs {
+    let (state, mark) = progress(p, asked);
+    let label = |ink: rune::Color, weight: f32| text(state.clone()).font(p.small(weight)).color(ink).single_line();
+    if mark == Mark::Needs {
         return row()
             .key("word")
             .h(if p.phone { 24.0 } else { 18.0 })
@@ -91,10 +122,10 @@ fn word(p: &Page, asked: &Turn) -> El {
             .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
             .child(label(c.warning, 500.0));
     }
-    let mark = match asked.state {
-        TurnState::Done => Some(el().size(6.0, 6.0).radius(3.0).fill(c.success)),
-        TurnState::Running => Some(spinner(p)),
-        _ => None,
+    let mark = match mark {
+        Mark::Done => Some(el().size(6.0, 6.0).radius(3.0).fill(c.success)),
+        Mark::Busy => Some(spinner(p)),
+        Mark::Needs | Mark::None => None,
     };
     let ink = if asked.state == TurnState::Failed { c.destructive } else { c.muted_foreground };
     row().key("word").gap(6.0).items_center().children(mark).child(label(ink, 400.0))
@@ -177,7 +208,8 @@ pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
 
 /// "hand-off 1 of 3 · 41s", or how it goes while it has no end yet.
 fn meta(p: &Page, asked: &Turn) -> El {
-    if p.s.turn_needs(asked) || asked.state == TurnState::Running {
+    let (_, mark) = progress(p, asked);
+    if matches!(mark, Mark::Needs | Mark::Busy) || !p.room.room.open_below(&asked.id).is_empty() {
         return word(p, asked);
     }
     let ended = match asked.state {

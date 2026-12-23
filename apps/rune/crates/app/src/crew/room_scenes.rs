@@ -140,7 +140,8 @@ pub fn group_limit_phone_scene(s: &mut State) {
 
 /// `--scene crew-group-approval`: Raka's request sits in his turn.
 pub fn group_approval_scene(s: &mut State) {
-    let raka = json!({"state": "running", "finishedAt": null, "text": "Draft for Saturday 10:00, with Bima's cap in the caption."});
+    // The host sends a turn's text only once the turn has ended.
+    let raka = json!({"state": "running", "finishedAt": null});
     show(s, &promo(&raka), 2);
     requested(s);
 }

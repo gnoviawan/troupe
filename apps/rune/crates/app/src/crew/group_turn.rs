@@ -16,7 +16,6 @@ use crate::State;
 const FACE: f32 = 28.0;
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
-    let key = format!("crew-group-turn-{}", turn.id);
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
     let said = turn.said().map(|said| p.markdown(turn, said));
@@ -28,12 +27,15 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     if let Some(asks) = p.s.turn_question(turn) {
         parts.push(question(p, turn, asks));
     }
+    if let Some(said) = p.s.turn_answer(turn) {
+        parts.push(note(p, format!("You answered: {said}")).key("answered"));
+    }
     if p.s.turn_blocked(turn) {
         parts.push(blocked(p, turn));
     }
     let needs = p.s.turn_needs(turn);
     if parts.is_empty() && turn.open() {
-        return waiting(p, turn).key(key);
+        return waiting(p, turn);
     }
     match turn.state {
         TurnState::Running if !needs => parts.push(writing(p, turn)),
@@ -46,7 +48,6 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
     parts.extend(turn.can_continue.then(|| more(p, turn)));
     row()
-        .key(key)
         .w_full()
         .gap(12.0)
         .items_start()
@@ -60,7 +61,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         )
 }
 
-/// Name, time, then for whom; Detailed also says what the member runs on.
+/// Name, time, then for whom; Detailed also says what the member runs on. A phone has the name
+/// alone in Simple, as the design does.
 fn header(p: &Page, turn: &Turn) -> El {
     let c = &p.t.colors;
     let leads = p.group.lead.as_ref() == Some(&turn.member_id);
@@ -72,17 +74,19 @@ fn header(p: &Page, turn: &Turn) -> El {
         .map(|part| format!("· {part}"))
         .collect::<Vec<_>>()
         .join(" ");
-    let at = turn.started_at.unwrap_or(turn.created_at);
+    let at = super::local_time::clock(turn.started_at.unwrap_or(turn.created_at));
+    let name = text(turn.member_name.clone()).font(p.small(500.0)).color(c.foreground).single_line();
+    if p.phone && !p.detailed() {
+        return row().key("header").w_full().min_h(20.0).items_center().child(name);
+    }
     row()
         .key("header")
         .w_full()
         .min_h(20.0)
         .gap(6.0)
         .items_center()
-        .child(text(turn.member_name.clone()).font(p.small(500.0)).color(c.foreground).single_line())
-        .child(
-            text(super::local_time::clock(at)).font(tabular(p.small(400.0))).color(c.muted_foreground).single_line(),
-        )
+        .child(name)
+        .child(text(at).font(tabular(p.small(400.0))).color(c.muted_foreground).single_line())
         .children((!after.is_empty()).then(|| {
             text(after).font(p.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
         }))
@@ -192,16 +196,17 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
     let id = &asks.question_id;
     let picks = &p.s.session.chat.reader.picks;
     let send = {
-        let (chat, asks) = (turn.chat_id.clone(), asks.clone());
+        let (turn, chat, asks) = (turn.id.clone(), turn.chat_id.clone(), asks.clone());
         move |s: &mut State| {
             let values = s.session.chat.reader.picks.answer(&asks.question_id, asks.multi_select);
-            s.answer_turn_question(chat.as_deref(), &asks, values);
+            s.answer_turn_question(&turn, chat.as_deref(), &asks, values);
         }
     };
     let mut chips = row().key("choices").w_full().gap(8.0).flex_wrap();
     for (n, choice) in asks.options.iter().enumerate() {
         let picked = picks.of(id).iter().any(|value| value == choice.answer());
-        let (chat, question, value) = (turn.chat_id.clone(), asks.clone(), choice.answer().to_owned());
+        let (turn, chat) = (turn.id.clone(), turn.chat_id.clone());
+        let (question, value) = (asks.clone(), choice.answer().to_owned());
         let chip = row()
             .key(format!("crew-group-choice-{id}-{n}"))
             .role(if asks.multi_select { "checkbox" } else { "button" })
@@ -227,7 +232,7 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
                 if question.multi_select {
                     s.session.chat.reader.picks.toggle(&question.question_id, &value, true);
                 } else {
-                    s.answer_turn_question(chat.as_deref(), &question, vec![value.clone()]);
+                    s.answer_turn_question(&turn, chat.as_deref(), &question, vec![value.clone()]);
                 }
             })
         });

@@ -23,11 +23,12 @@ const WIDTH: f32 = 300.0;
 const WIDE: f32 = 1100.0;
 const HOPS_NAME: &str = "Hand-offs before asking you";
 
-/// Whether the panel shows. The rail and the page share the window.
+/// Whether the panel shows. The rail and the page share the window. Detailed takes the whole
+/// page, as the design does.
 pub(super) fn fits(s: &State, phone: bool) -> bool {
     let record = &s.layout.record;
     let rail = if record.rail_expanded { record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    !phone && s.crew_ui.pane_width.get() + rail >= WIDE
+    !phone && !s.crew.detailed && s.crew_ui.pane_width.get() + rail >= WIDE
 }
 
 pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mut Vec<El>) -> El {
@@ -158,19 +159,19 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
     let badge = if m.paused {
         Some(line("Paused".to_owned(), c.muted_foreground))
     } else if waiting > 0 {
-        Some(super::rail::count_pill(t, waiting, &format!("crew-group-side-{}-count", m.id), false))
+        Some(super::rail::count_pill(t, waiting, &format!("crew-group-side-member-{}-count", m.id), false))
     } else {
         busy.then(|| {
             ui::Spinner::new()
                 .size(12.0)
                 .label(format!("{} is working", m.name))
                 .build(c.muted_foreground, false)
-                .key(format!("crew-group-side-{}-busy", m.id))
+                .key(format!("crew-group-side-member-{}-busy", m.id))
         })
     };
     let id = m.id.clone();
     row()
-        .key(format!("crew-group-side-{}", m.id))
+        .key(format!("crew-group-side-member-{}", m.id))
         .role("button")
         .label(format!("Open {}'s chat", m.name))
         .w_full()

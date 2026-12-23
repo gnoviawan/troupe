@@ -285,3 +285,35 @@ fn scopes_steps_and_activity_read_back() {
     let busy = parse_activity(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 0}], "handoffsRev": 0}));
     assert_eq!(busy, [Activity { group_id: "shop-team".into(), running: 2 }]);
 }
+
+#[test]
+fn work_below_a_hand_off_is_open_until_the_whole_chain_ended() {
+    let done = json!({"state": "done", "finishedAt": 1100});
+    let mut entries = vec![
+        message("m1", 1),
+        turn("lead", 2, done.clone()),
+        handoff("bima", 3, "lead", "Nina", "Bima", done.clone()),
+        handoff("raka", 4, "bima", "Bima", "Raka", json!({"hop": 2, "state": "queued"})),
+        handoff("mia", 5, "bima", "Bima", "Mia", json!({"hop": 2})),
+        handoff("other", 6, "lead", "Nina", "Leo", json!({})),
+    ];
+    let open = |entries: &[Value], id: &str| {
+        room(entries).open_below(id).iter().map(|t| t.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(open(&entries, "bima"), ["mia", "raka"], "who works comes before who waits");
+    assert!(open(&entries, "raka").is_empty());
+
+    // Both answered. Bima reads the replies, and may hand on again from there.
+    entries[3] = handoff("raka", 4, "bima", "Bima", "Raka", done.clone());
+    entries[4] = handoff("mia", 5, "bima", "Bima", "Mia", done.clone());
+    let replies = json!({"cause": "replies", "fromTurnId": "bima", "memberId": "bima", "memberName": "Bima"});
+    entries.push(turn("again", 7, replies.clone()));
+    assert_eq!(open(&entries, "bima"), ["again"]);
+    let mut read = replies;
+    read["state"] = json!("done");
+    entries[6] = turn("again", 7, read);
+    entries.push(handoff("deep", 8, "again", "Bima", "Leo", json!({"hop": 3})));
+    assert_eq!(open(&entries, "bima"), ["deep"]);
+    entries[7] = handoff("deep", 8, "again", "Bima", "Leo", done);
+    assert!(open(&entries, "bima").is_empty());
+}

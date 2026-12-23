@@ -232,7 +232,7 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
     let font = |weight: f32| if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) };
     let line = |m: &CrewMemberView, side: String| {
         row()
-            .key(format!("crew-group-mention-{}", m.id))
+            .key(format!("crew-group-mention-member-{}", m.id))
             .role("option")
             .w_full()
             .min_h(if phone { 44.0 } else { 32.0 })

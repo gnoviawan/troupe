@@ -147,13 +147,30 @@ fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextStyle) -> Ho
     hooks
 }
 
+fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
+    room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn))
+}
+
+fn key(item: &Item) -> String {
+    match item {
+        Item::Message(message) => format!("crew-group-message-{}", message.id),
+        Item::Turn(turn) => format!("crew-group-turn-{}", turn.id),
+        Item::Chain { cap, .. } => format!("crew-group-chain-{}", cap.id),
+    }
+}
+
+/// The keys of what a group's transcript shows, from the top.
+pub(super) fn shown_keys(s: &State, group: &str) -> Vec<String> {
+    s.crew_ui.rooms.group(group).map(|room| reading(s, room).items.iter().map(key).collect()).unwrap_or_default()
+}
+
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
     let page = Page {
         s,
         t,
         group,
         room,
-        reading: room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_needs(turn)),
+        reading: reading(s, room),
         locked: s.groups_locked().is_some() || group.archived,
         phone,
         hooks: RefCell::default(),
@@ -168,11 +185,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .growth(rune::GrowthSpec::default())
         .children(room.room.has_more.then(|| earlier(&page)));
     for item in &page.reading.items {
-        content = content.child(match item {
+        let drawn = match item {
             Item::Message(message) => written(&page, message),
             Item::Turn(turn) => super::group_turn::view(&page, turn),
             Item::Chain { cap, turns, open } => chain(&page, cap, turns, *open),
-        });
+        };
+        content = content.child(drawn.key(key(item)));
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).collect();
     if room.room.is_empty() && strays.is_empty() {
@@ -190,6 +208,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
+        // What is read stays put when something above it grows or arrives.
+        .scroll_anchor()
         .on_at_bottom_if(move |s: &mut State, end| s.session.chat.reader.set_at_end(&at_end, end))
         .on_near_top_if(NEAR_TOP, move |s: &mut State, near| {
             let failed = s.crew_ui.rooms.group(&top).is_some_and(|room| room.older_failed);
@@ -203,7 +223,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
 /// The way to the page before this one, for a transcript too short to scroll and a read that failed.
 fn earlier(p: &Page) -> El {
     let id = p.group.id.clone();
-    let out = row().key("crew-group-earlier").w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 }).items_center();
+    let out = row().key("crew-group-earlier").no_scroll_anchor().w_full().justify_center().min_h(if p.phone { 44.0 } else { 28.0 }).items_center();
     if p.room.reading_older() {
         return out.child(ui::Spinner::new().size(14.0).label("Loading earlier messages").build(p.t.colors.muted_foreground, false));
     }
@@ -246,7 +266,7 @@ fn written(p: &Page, message: &Message) -> El {
             None => body.pill(at, style),
         };
     }
-    row().key(format!("crew-group-message-{}", message.id)).w_full().justify_end().child(
+    row().w_full().justify_end().child(
         col()
             .max_w(if p.phone { 270.0 } else { column(p.s) * 0.75 })
             .px(14.0)
@@ -262,7 +282,6 @@ fn chain(p: &Page, cap: &Turn, turns: &[&Turn], open: bool) -> El {
     let c = &p.t.colors;
     let label = turns.iter().map(|turn| words::asked_words(turn)).collect::<Vec<_>>().join(", ");
     let mut line = row()
-        .key(format!("crew-group-chain-{}", cap.id))
         .role("button")
         .label(label)
         .expanded(open)
