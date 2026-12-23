@@ -143,9 +143,8 @@ fn only_a_field_that_tells_every_item_apart_is_a_key() {
         assert_eq!(found[0]["keys"], json!([]));
     }
 
-    let found = lists(&json!([
-        { "zeta": 1, "link_url": 1, "apiKey": 1, "ID": 1, "messageId": 1, "uid": 1 }
-    ]));
+    let named = |n: i32| json!({ "zeta": n, "link_url": n, "apiKey": n, "ID": n, "messageId": n, "uid": n });
+    let found = lists(&json!([named(1), named(2)]));
     let keys = found[0]["keys"].as_array().unwrap();
     assert_eq!(keys[0], "{{item.ID}}");
     assert_eq!(
@@ -155,6 +154,40 @@ fn only_a_field_that_tells_every_item_apart_is_a_key() {
             json!("{{item.link_url}}"),
             json!("{{item.zeta}}")
         ]
+    );
+}
+
+/// One item says nothing about which of its fields stay different.
+#[test]
+fn only_a_name_of_an_id_is_a_key_of_a_single_item() {
+    let found = lists(&json!([{ "status": "open", "title": "A" }]));
+    assert_eq!(found[0]["count"], 1);
+    assert_eq!(found[0]["keys"], json!([]));
+    let found = lists(&json!([{ "id": 7, "status": "open", "title": "A" }]));
+    assert_eq!(found[0]["keys"], json!(["{{item.id}}"]));
+}
+
+#[test]
+fn an_id_is_no_time_and_the_time_of_arrival_comes_first() {
+    let times = |item: Value| lists(&json!([item]))[0]["times"].clone();
+    let day = "2026-12-23T08:00:00Z";
+    assert_eq!(
+        times(json!({ "id": 1_534_567_890, "threadId": "1534567890", "created_at": day })),
+        json!(["{{item.created_at}}"])
+    );
+    assert_eq!(times(json!({ "id": 1_534_567_890 })), json!([]));
+    assert_eq!(
+        times(json!({ "at": day, "due_at": day, "endDate": day, "receivedAt": day })),
+        json!([
+            "{{item.receivedAt}}",
+            "{{item.at}}",
+            "{{item.due_at}}",
+            "{{item.endDate}}"
+        ])
+    );
+    assert_eq!(
+        times(json!({ "due_at": day, "created_at": day })),
+        json!(["{{item.created_at}}", "{{item.due_at}}"])
     );
 }
 
@@ -181,6 +214,16 @@ fn a_secret_is_not_shown_and_a_long_title_is_cut() {
     let title = found[0]["preview"][1]["title"].as_str().unwrap();
     assert_eq!(title.chars().count(), 80);
     assert!(title.ends_with('…'));
+}
+
+#[test]
+fn a_uuid_is_shown_as_the_key_and_in_place_of_a_title() {
+    let id = "3f2b8c1e-9d47-4a6b-8e05-7c1d2f9a4b63";
+    let found = lists(&json!([{ "id": id }, { "id": "ghp_0123456789abcdefghij" }]));
+    assert_eq!(
+        found[0]["preview"],
+        json!([{ "title": id, "key": id }, { "title": "[redacted]" }])
+    );
 }
 
 struct Host {
@@ -377,6 +420,44 @@ async fn paths_that_are_sent_are_tried_on_the_answer() {
         let refused = issue(host.sample(wrong).await).0;
         assert_eq!(refused, IssueCode::AppItemsInvalid);
     }
+}
+
+#[tokio::test]
+async fn a_chosen_time_is_tried_on_a_list_without_a_key() {
+    let host = host();
+    host.answers(json!([{ "received": 1_798_012_800, "status": "open" }]));
+    let timed = |time: &str| SampleRequest {
+        items: template("{{result}}"),
+        time: template(time),
+        ..request()
+    };
+    let sampled = host.sample(timed("{{item.received}}")).await.unwrap();
+    assert_eq!(sampled.lists[0].keys, vec![]);
+    assert_eq!(sampled.lists[0].preview[0].at, Some(1_798_012_800_000));
+    let refused = issue(host.sample(timed("{{item.recieved}}")).await).0;
+    assert_eq!(refused, IssueCode::AppItemsInvalid);
+
+    host.answers(json!([]));
+    assert!(host.sample(timed("{{item.recieved}}")).await.is_ok());
+}
+
+/// Someone may want one run per thread.
+#[tokio::test]
+async fn a_chosen_key_may_repeat() {
+    let host = host();
+    host.answers(json!([{ "id": "m1", "thread": "t1" }, { "id": "m2", "thread": "t1" }]));
+    let chosen = SampleRequest {
+        items: template("{{result}}"),
+        key: template("{{item.thread}}"),
+        ..request()
+    };
+    let sampled = host.sample(chosen).await.unwrap();
+    let list = &sampled.lists[0];
+    assert_eq!(list.keys[0].as_str(), "{{item.thread}}");
+    assert!(list
+        .preview
+        .iter()
+        .all(|item| item.key.as_deref() == Some("t1")));
 }
 
 #[tokio::test(start_paused = true)]

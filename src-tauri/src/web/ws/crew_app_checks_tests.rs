@@ -1,18 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! The two requests of the event routine editor as a client sends them.
 
+use std::time::Duration;
+
+use tokio_util::sync::CancellationToken;
+
 use super::*;
 use crate::automation::mcp::test_support::{registry, server, tool, FakeMcp};
 use crate::automation::mcp::{ToolResponse, ToolSchema};
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{no_history, test_engine_with_apps, test_install, FakeChats};
 use crate::web::capabilities::{ws_requirement, Requirement};
-use crate::web::ws::tests::{test_env, test_outbound, test_policy};
+use crate::web::ws::tests::{test_access, test_env, test_outbound, test_policy};
 
 struct Host {
     app: Arc<FakeMcp>,
     env: HandlerEnv,
-    _out: OutboundReceiver,
+    out: OutboundReceiver,
     _installed: test_install::Installed,
 }
 
@@ -61,7 +65,7 @@ fn host(member: &str) -> Host {
             &Arc::new(Subscriptions::default()),
         ),
         _installed: test_install::install(Arc::new(AutomationService::new(engine, no_history()))),
-        _out: out,
+        out,
         app,
     }
 }
@@ -102,7 +106,7 @@ async fn a_members_app_is_listed_and_sampled() {
         sampled.payload.unwrap(),
         json!({ "lists": [{
             "items": "{{result.messages}}", "count": 1,
-            "keys": ["{{item.id}}", "{{item.received_at}}", "{{item.subject}}"],
+            "keys": ["{{item.id}}"],
             "times": ["{{item.received_at}}"],
             "preview": [{ "title": "Refund", "key": "m1", "at": 1_798_012_800_000_i64 }]
         }] })
@@ -156,4 +160,46 @@ async fn a_view_only_device_is_refused() {
         let refused = forbidden_reply("r", request, &payload, &view_only, None);
         assert_eq!(refused.unwrap().err.unwrap().code, "forbidden", "{request}");
     }
+}
+
+/// All three go through one connection's request queue.
+#[tokio::test(start_paused = true)]
+async fn a_pause_does_not_wait_for_an_app_that_hangs() {
+    let mut host = host("ac-queue");
+    *host.app.call_delay.lock() = Some(Duration::from_secs(20));
+    let mut conn = ConnState::authenticated(test_access());
+    let exec = KeyedExecutor::new(CancellationToken::new());
+    for (id, request, payload) in [
+        (
+            "first",
+            "crew_app_sample",
+            sample_of("ac-queue", "search_mail"),
+        ),
+        (
+            "second",
+            "crew_app_sample",
+            sample_of("ac-queue", "search_mail"),
+        ),
+        ("pause", "crew_set_paused", json!({ "pausedUntil": null })),
+    ] {
+        let frame = json!({ "id": id, "type": request, "payload": payload }).to_string();
+        assert!(dispatch_connection_text(&frame, &mut conn, &host.env, &exec).await);
+    }
+
+    let mut replies = Vec::new();
+    while replies.len() < 3 {
+        if let Outbound::Reply(reply) = host.out.recv().await.unwrap() {
+            replies.push((reply.id, reply.err.map(|error| error.code)));
+        }
+    }
+    let refused = Some("VALIDATION_ERROR".to_string());
+    assert_eq!(
+        replies,
+        [
+            ("pause".to_string(), None),
+            ("second".to_string(), refused),
+            ("first".to_string(), None),
+        ]
+    );
+    assert_eq!(host.app.calls.lock().len(), 1);
 }

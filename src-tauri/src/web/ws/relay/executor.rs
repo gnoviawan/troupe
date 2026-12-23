@@ -104,6 +104,14 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return Some("subagent_settings".to_string());
     }
+    // Trying out an app changes no Crew state and can take over a minute. It
+    // has its own limit per member; a pause must not wait behind it.
+    if matches!(
+        request.type_.as_str(),
+        "crew_app_checks" | "crew_app_sample"
+    ) {
+        return None;
+    }
     // Crew changes build on the view the one before answered; run out of
     // order, an older edit would undo a newer one.
     if request.type_.starts_with("crew_") {

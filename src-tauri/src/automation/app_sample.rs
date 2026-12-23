@@ -20,6 +20,7 @@ use super::service::{AutomationService, ServiceError, ServiceResult};
 use super::template;
 use crate::crew::approvals::redact_title;
 use crate::crew::model::MemberId;
+use crate::crew::word_parts;
 
 const MAX_LISTS: usize = 5;
 /// How many fields down from the result a list may be.
@@ -29,6 +30,38 @@ const MAX_SUGGESTED: usize = 10;
 const MAX_PREVIEWED: usize = 5;
 const MAX_TITLE_CHARS: usize = 80;
 const TITLE_FIELDS: [&str; 5] = ["subject", "title", "name", "summary", "text"];
+/// Words in the name of a time that says when an item came, and of one that
+/// says something else about it.
+const ARRIVED: [&str; 10] = [
+    "created",
+    "creation",
+    "received",
+    "arrived",
+    "sent",
+    "posted",
+    "published",
+    "date",
+    "timestamp",
+    "ts",
+];
+const NOT_ARRIVED: [&str; 16] = [
+    "due",
+    "deadline",
+    "start",
+    "starts",
+    "end",
+    "ends",
+    "expire",
+    "expires",
+    "expiry",
+    "expiration",
+    "update",
+    "updated",
+    "modified",
+    "edited",
+    "changed",
+    "scheduled",
+];
 /// 2000-01-01 to 2100-01-01. Any number reads as a time; one outside these
 /// is a size or a count.
 const TIMES_MS: std::ops::Range<i64> = 946_684_800_000..4_102_444_800_000;
@@ -58,7 +91,7 @@ pub struct SampleList {
     /// `{{item.id}}`, the best first. Empty when nothing tells the items
     /// apart, or when there are too many or none.
     pub keys: Vec<Template>,
-    /// `{{item.received_at}}`
+    /// `{{item.received_at}}`, the likeliest time of arrival first.
     pub times: Vec<Template>,
     pub preview: Vec<PreviewItem>,
 }
@@ -166,6 +199,12 @@ fn read_sample(
     if let Some(key) = list.keys.first() {
         source.key = key.clone();
         events::read_found(&source, answer)?;
+    } else if let Some(time) = &asked.time {
+        // The rule of `read_found`, which needs a key.
+        let untimed = |item: &&Value| events::item_time(time, item).is_none();
+        if !found.is_empty() && found.iter().all(untimed) {
+            return Err(events::ITEMS_INVALID);
+        }
     }
     Ok(vec![list])
 }
@@ -257,22 +296,33 @@ fn suggest(items: &[&Value]) -> (Vec<Template>, Vec<Template>) {
     let Some(first) = items.first().and_then(|item| item.as_object()) else {
         return (Vec::new(), Vec::new());
     };
-    let mut names: Vec<&str> = first
+    let mut keys: Vec<&str> = first
         .keys()
         .map(String::as_str)
         .filter(|name| template::is_segment(name))
         .collect();
-    names.sort_by_key(|name| key_rank(name));
-    let fields: Vec<Template> = names.iter().map(|&name| hole(&["item", name])).collect();
-    let pick = |fits: fn(&Template, &[&Value]) -> bool| -> Vec<Template> {
-        fields
-            .iter()
+    // Ten digits read as a time, so an id is never offered as one: with it,
+    // every new item could look older than the first check.
+    let mut times: Vec<&str> = keys
+        .iter()
+        .copied()
+        .filter(|name| !names_id(name))
+        .collect();
+    times.sort_by_cached_key(|name| time_rank(name));
+    if items.len() == 1 {
+        // Every field tells one item apart.
+        keys.retain(|name| names_id(name));
+    }
+    keys.sort_by_key(|name| key_rank(name));
+    let pick = |names: Vec<&str>, fits: fn(&Template, &[&Value]) -> bool| -> Vec<Template> {
+        names
+            .into_iter()
+            .map(|name| hole(&["item", name]))
             .filter(|field| fits(field, items))
             .take(MAX_SUGGESTED)
-            .cloned()
             .collect()
     };
-    (pick(tells_apart), pick(says_when))
+    (pick(keys, tells_apart), pick(times, says_when))
 }
 
 fn tells_apart(field: &Template, items: &[&Value]) -> bool {
@@ -300,11 +350,28 @@ fn key_rank(name: &str) -> usize {
         .map_or(4, |at| at + 1)
 }
 
+fn names_id(name: &str) -> bool {
+    key_rank(name) < 4
+}
+
+/// Names that say when an item arrived first, those of another time last.
+fn time_rank(name: &str) -> usize {
+    let words = word_parts(name);
+    let has = |some: &[&str]| words.iter().any(|word| some.contains(&word.as_str()));
+    if has(&NOT_ARRIVED) {
+        2
+    } else if has(&ARRIVED) {
+        0
+    } else {
+        1
+    }
+}
+
 fn has_id(item: &Value) -> bool {
     item.as_object().is_some_and(|fields| {
         fields
             .iter()
-            .any(|(name, value)| key_rank(name) < 4 && (value.is_string() || value.is_number()))
+            .any(|(name, value)| names_id(name) && (value.is_string() || value.is_number()))
     })
 }
 
@@ -314,11 +381,22 @@ fn preview(item: &Value, key: Option<&Template>, time: Option<&Template>) -> Pre
         .iter()
         .filter_map(|name| item.get(name)?.as_str())
         .find(|text| !text.trim().is_empty())
-        .or(key.as_deref())
+        .map(|text| redact_title(text, None, None))
+        .or_else(|| key.as_deref().map(redact_key))
         .unwrap_or_default();
     PreviewItem {
-        title: clip(&redact_title(title, None, None), MAX_TITLE_CHARS),
+        title: clip(&title, MAX_TITLE_CHARS),
         at: time.and_then(|time| events::item_time(time, item)),
-        key: key.filter(|key| redact_title(key, None, None) == *key),
+        key: key.filter(|key| redact_key(key) == *key),
+    }
+}
+
+/// `redact_title` takes a UUID for a token; as a key it is an id.
+fn redact_key(key: &str) -> String {
+    let is_uuid = key.len() == 36 && uuid::Uuid::parse_str(key).is_ok();
+    if is_uuid {
+        key.to_string()
+    } else {
+        redact_title(key, None, None)
     }
 }

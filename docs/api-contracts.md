@@ -1327,22 +1327,31 @@ It answers `{apps: [{serverId, name, status, tools, notCheckable}]}`:
 - `notCheckable` counts the tools without that hint.
 
 `crew_app_sample {memberId, serverId, tool, arguments, items?, key?, time?}` calls the
-tool once, under the same rules and limits as a check, and answers
+tool once, under the same rules and limits as a check. It can take up to about 75
+seconds: 5 for another sample of the member, 10 to list the tools and 60 for the
+call. Neither request holds up the other `crew_*` requests of the connection. It
+answers
 `{lists: [{items, count, keys, times, preview}]}`, the best list first:
 
 - `items`, `keys` and `times` are paths a routine can save as they are, such as
   `{{result.messages}}` and `{{item.id}}`, the best key first. A field whose name has
   a dot or a space cannot be used and is left out.
 - A list is an array of objects at most 4 fields down in the result. At most 5 are
-  sent. A key is text or a number that every item has and no two share. A time is
-  one that every item has, between the years 2000 and 2100.
+  sent. A key is text or a number that every item has and no two share. A list of
+  one item offers only names of an id: those that end in `id`, `key` or `url`.
+- A time is one that every item has, between the years 2000 and 2100. Names of an id
+  are never offered. Names that say when an item came (`created_at`, `receivedAt`,
+  `date`) are first, and those of another time (`due_at`, `end`, `updated_at`) last.
 - `count: 0` has no keys: wait for a first item. A `count` over 200 has none either:
   ask the app for fewer. Any other list without keys cannot be watched.
 - `preview` shows the first 5 items as `{title, key?, at?}`. `title` is at most 80
   characters with secrets removed, and `key` is left out when it looks like a secret.
+  A UUID is shown.
 - With `items`, only that list is answered, after `key` and `time` were tried on it.
   They come first in `keys` and `times`. `key` and `time` need `items`. Without `key`
-  the best one found is used.
+  the best one found is used. A chosen `key` may repeat, for example to run once per
+  thread: only the first item with a value starts a run. The answer does not say so
+  apart from equal `key`s in `preview`.
 
 The refusals are those of turning a routine on, and `app_check_failed` (the tool
 answered with an error, or more than 256 KiB), `app_items_invalid` (`items`, `key` or
