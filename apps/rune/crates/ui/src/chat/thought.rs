@@ -16,7 +16,6 @@ use theme::icons as i;
 use super::Ctx;
 use super::timeline::message_text;
 use crate::markdown;
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The collapsed box's `max-h-[200px]`.
 pub const BOX_MAX_H: f32 = 200.0;
@@ -129,6 +128,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
     let overflows = reader.thought_overflows(&key);
 
     let ink = c.muted_foreground;
+    let (height, font, strong) = super::rows::line_size(ctx.phone);
     let status = if streaming { "Thinking…" } else { "Thought" };
     let mut marker = row()
         .min_w(0.0)
@@ -136,10 +136,10 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .gap(6.0)
         .items_center()
         .child(icon(&i::BRAIN, 13.0).color(ink).a11y_hidden())
-        .child(thinking_status(t, status, streaming, TEXT_XS_MEDIUM, ink));
+        .child(thinking_status(t, status, streaming, strong, ink));
     let count = (lines > 0).then(|| format!(" · {lines} line{}", if lines == 1 { "" } else { "s" }));
     if let Some(count) = &count {
-        marker = marker.child(text(count.clone()).font(crate::base::diff_stat_counts::tabular(TEXT_XS)).color(ink).single_line());
+        marker = marker.child(text(count.clone()).font(crate::base::diff_stat_counts::tabular(font)).color(ink).single_line());
     }
     let label = format!("{status}{}", count.unwrap_or_default());
     let lenses = ctx.lenses;
@@ -149,7 +149,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .role("button")
         .label(label)
         .w_full()
-        .min_h(28.0)
+        .min_h(height)
         .gap(4.0)
         .items_center()
         .focusable(true)
@@ -157,7 +157,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         // A down chevron, not a rotated right one: a rotated icon stops the CPU canvas (pin).
         .child(icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 13.0).color(ink).a11y_hidden())
         .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_thought(&toggled, streaming));
-    let mut frame = col().key(key.clone()).w_full().min_w(0.0).pt(8.0).child(trigger);
+    let mut frame = col().key(key.clone()).w_full().min_w(0.0).pt(if ctx.phone { 0.0 } else { 8.0 }).child(trigger);
     if !open {
         return frame;
     }
@@ -167,7 +167,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
         .key(format!("{key}-text"))
         .w_full()
         .min_w(0.0)
-        .child(markdown::thought_prose(t, &format!("md-{key}"), &thought_markdown(&words), streaming, &ctx.hooks))
+        .child(markdown::thought_prose(t, &format!("md-{key}"), &thought_markdown(&words), streaming, &ctx.hooks, ctx.phone))
         .on_layout_tx(move |s: &mut S, rect, tx| {
             if !(lenses.reader_mut)(s).measure_thought(&measured, rect[3]) {
                 tx.live_only();
@@ -189,7 +189,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
     if streaming && !expanded && overflows && reader.is_thought_away(&key) {
         boxed = boxed.child(jump_button::<S>(t, &key, scroll_key));
     }
-    let mut content = col().w_full().min_w(0.0).mt(6.0).pb(8.0).pl(12.0).child(boxed);
+    let mut content = col().w_full().min_w(0.0).mt(if ctx.phone { 0.0 } else { 6.0 }).pb(8.0).pl(12.0).child(boxed);
     if expanded || overflows {
         let flipped = key.clone();
         let (glyph, word, name) = if expanded {
@@ -204,13 +204,13 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
                 .label(name)
                 .mt(4.0)
                 .px(4.0)
-                .min_h(40.0)
+                .min_h(height.max(40.0))
                 .gap(4.0)
                 .items_center()
                 .self_start()
                 .focusable(true)
                 .child(icon(glyph, 12.0).color(ink).a11y_hidden())
-                .child(text(word).font(TEXT_XS).color(ink))
+                .child(text(word).font(font).color(ink))
                 .on_press(move |s: &mut S| (lenses.reader_mut)(s).toggle_thought_expanded(&flipped)),
         );
     }

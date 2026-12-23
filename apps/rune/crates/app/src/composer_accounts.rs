@@ -17,7 +17,6 @@ use model::settings::accounts::{Provider, Readiness, UsageTone};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, ChipReading};
-use ui::composer::view::Place;
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -153,28 +152,25 @@ fn is_open(status: SessionStatus) -> bool {
 }
 
 impl State {
-    /// The managed provider a composer's chip is for, with its Project and, for a chat, the
-    /// chat. The phone keeps the Claude account in its model sheet.
-    fn chip_scope(&self, host: &Host, place: Place) -> Option<(Provider, String, Option<String>)> {
+    /// The managed provider a composer's agent runs on, with its Project and, for a chat, the
+    /// chat.
+    fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
             Host::Launcher(_) => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
-        if place == Place::Phone && provider == Provider::Claude {
-            return None;
-        }
         let project = self.project_of(host).filter(|p| !p.is_empty())?;
         Some((provider, project, session))
     }
 
-    /// The account chips a composer draws; none until the provider's list is read.
-    pub(crate) fn account_chip_views(&self, host: &Host, place: Place) -> Vec<AccountChipView> {
-        let Some((provider, project, session)) = self.chip_scope(host, place) else { return Vec::new() };
+    /// The account a composer's agent runs; none until the provider's list is read.
+    pub(crate) fn account_view(&self, host: &Host) -> Option<AccountChipView> {
+        let (provider, project, session) = self.chip_scope(host)?;
         let group = self.account_group(provider);
-        let Some(snapshot) = group.snapshot.as_ref() else { return Vec::new() };
-        let Some(current_id) = chip::account_for(snapshot, &project, session.as_deref()) else { return Vec::new() };
-        let Some(current) = chip::find_account(snapshot, &current_id) else { return Vec::new() };
+        let snapshot = group.snapshot.as_ref()?;
+        let current_id = chip::account_for(snapshot, &project, session.as_deref())?;
+        let current = chip::find_account(snapshot, &current_id)?;
         let now_ms = self.now * 1000.0;
         let usage_of = |id: &str| group.usage.get(id);
         let live = session.as_ref().and_then(|s| self.session.chat.acp.session_usage.get(s)).and_then(|u| u.rate_limit.as_ref()).filter(|v| v.is_object());
@@ -227,22 +223,22 @@ impl State {
             });
         }
         let ui = &self.session.composer.account_chips;
-        vec![AccountChipView {
+        Some(AccountChipView {
             provider: provider.id(),
             name,
             chat_only,
-            readings: readings.into_iter().map(|r| ChipReading { short: r.short, percent: r.percent, tone: r.tone }).collect(),
+            readings: readings.into_iter().map(|r| ChipReading { short: r.short, label: r.label, percent: r.percent, tone: r.tone }).collect(),
             dot,
+            not_ready: signed_out.then(|| Readiness::of(current, usage_of(&current_id)).reason()),
             aria,
             switching: ui.switching.contains(&(host.clone(), provider.id())),
             open: ui.open.as_ref().is_some_and(|(h, p)| h == host && *p == provider.id()),
             heading: if session.is_some() { "Account for this chat" } else { "Account for this project" }.to_owned(),
             rows,
-            phone: place == Place::Phone,
-        }]
+        })
     }
 
-    /// A press on a chip or in its menu.
+    /// A press on the account's row or in its list.
     pub(crate) fn account_chip_act(&mut self, host: &Host, provider_id: &'static str, act: AccountAct) {
         let Some(provider) = provider_of(provider_id) else { return };
         match act {
@@ -266,7 +262,7 @@ impl State {
     }
 
     fn account_chip_choose(&mut self, host: &Host, provider: Provider, account: Option<String>) {
-        let Some((_, project, session)) = self.chip_scope(host, Place::Chat) else { return };
+        let Some((_, project, session)) = self.chip_scope(host) else { return };
         let Some(snapshot) = self.account_group(provider).snapshot.clone() else { return };
         let key = (host.clone(), provider.id());
         if self.session.composer.account_chips.switching.contains(&key) {
@@ -631,7 +627,7 @@ impl State {
         hosts.extend(self.session.workspace.project().map(|p| Host::Launcher(p.to_owned())));
         hosts.extend(self.session.composer.drafts.keys().cloned());
         for host in hosts {
-            if let Some((provider, _, _)) = self.chip_scope(&host, Place::Chat)
+            if let Some((provider, _, _)) = self.chip_scope(&host)
                 && self.session.composer.account_chips.asked.insert(provider.id())
                 && self.account_group(provider).snapshot.is_none()
             {

@@ -341,3 +341,66 @@ fn the_strip_holds_its_pick_while_a_launch_is_pending() {
     s.launch_workspace_act(&launcher(), WorkspaceAct::Base("dev".into()));
     assert_eq!(s.launch_checkout("p-a"), Ok(Checkout::New("main".into())));
 }
+
+/// The launcher drawn in a window of `size`, before and while its worktree is made: the rects of
+/// `keys` in each.
+fn drawn_before_and_while_making(size: (f32, f32), keys: [&str; 3]) -> [[Option<[f32; 4]>; 3]; 2] {
+    let mut s = ready(None);
+    base_known(&mut s);
+    let mut rt = rune::Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
+    let rects = |rt: &mut rune::Runtime<State>| {
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let shown = rt.elements();
+        keys.map(|key| shown.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect))
+    };
+    let before = rects(&mut rt);
+    rt.update_if(|s, _| {
+        send(s, "go");
+        true
+    });
+    [before, rects(&mut rt)]
+}
+
+#[test]
+fn the_worktree_being_made_shows_under_the_composer_which_stays_put() {
+    let key = launcher().key();
+    let (card, foot) = (format!("{key}-card"), format!("{key}-foot"));
+    let [before, after] = drawn_before_and_while_making((1280.0, 800.0), [&card, &foot, "launcher-worktree-card"]);
+    assert_eq!(before[2], None);
+    assert_eq!((before[0], before[1]), (after[0], after[1]), "the composer does not move");
+    let (foot, making) = (after[1].expect("the foot row"), after[2].expect("the worktree's card"));
+    assert_eq!(making[1], foot[1] + foot[3] + 6.0, "6 points under the foot row");
+}
+
+#[test]
+fn on_the_phone_the_worktree_being_made_shows_in_the_composers_card() {
+    let card = format!("{}-card", launcher().key());
+    let [_, after] = drawn_before_and_while_making((390.0, 844.0), [&card, "launcher-hero", "launcher-worktree-card"]);
+    let (card, making) = (after[0].expect("the card"), after[2].expect("the worktree's card"));
+    assert!(making[1] >= card[1] && making[1] + making[3] <= card[1] + card[3], "{making:?} in {card:?}");
+}
+
+#[test]
+fn in_a_short_window_the_worktrees_card_stays_in_it_and_the_composer_too() {
+    let mut s = ready(None);
+    base_known(&mut s);
+    send(&mut s, "go");
+    let c = s.session.worktrees.launch.clone().expect("the worktree is being made");
+    let tag = WorktreeFetch::Create { progress: c.progress };
+    for n in 0..20 {
+        s.worktree_frame(&tag, &json!({ "type": "progress", "line": format!("Updating files: ({n}/20)") }));
+    }
+    for height in [360.0, 480.0, 600.0] {
+        let mut rt = rune::Runtime::new(std::mem::take(&mut s), crate::view, (1280.0, height), rune::Env::new(true, 1.0));
+        for _ in 0..60 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rect = |key: &str| rt.presented(key).unwrap_or_else(|| panic!("no {key} at {height}")).0;
+        let (bottom, composer) = (rect("launcher-bottom"), rect(&format!("{}-foot", launcher().key())));
+        assert!(bottom[1] + bottom[3] <= height, "the card's room ends in the window at {height}: {bottom:?}");
+        assert!(composer[1] + composer[3] <= height, "{composer:?} at {height}");
+        s = std::mem::take(&mut rt.state);
+    }
+}

@@ -91,8 +91,7 @@ pub struct RoomsEngine {
 }
 
 impl RoomsEngine {
-    /// An engine that takes messages. Its turns run after
-    /// [`Self::start_queue`].
+    /// An engine whose queue stays closed until [`Self::start_queue`].
     pub(crate) fn new(
         store: RoomStore,
         crew: Arc<CrewStore>,
@@ -122,14 +121,20 @@ impl RoomsEngine {
                 engine.crew_changed(view);
             }
         });
-        engine.open();
         engine
     }
 
-    /// Starts due turns from here on. With a crew that is kept as found
-    /// nothing starts and nothing is lost.
+    /// Whether this host can read what a member said: a finished turn keeps
+    /// it, and it comes from the chat's saved history.
+    pub(super) fn can_read_replies(&self) -> bool {
+        self.acp.persistence().is_some()
+    }
+
+    /// Takes messages and starts due turns from here on. With a crew that is
+    /// kept as found nothing starts and nothing is lost.
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
         if self.crew.writable().is_ok() {
+            self.open();
             runtime.spawn(keep_starting(Arc::downgrade(self), Arc::clone(&self.due)));
         }
     }
@@ -675,7 +680,8 @@ impl RoomsEngine {
         Ok((format!("{block}\n{record}"), record))
     }
 
-    /// Cancels the turn in its chat, when that is what the chat runs.
+    /// Cancels the turn in its chat, when that is what the chat runs. The
+    /// chat's driver compares the turn again as it cancels.
     async fn stop_chat(
         &self,
         turn: &Turn,
@@ -685,7 +691,9 @@ impl RoomsEngine {
         if self.sink.running_turn(&chat.0) != Some(chat_turn_id(&turn.id)) {
             return;
         }
-        if self.acp.cancel_prompt(agent, chat.clone()).await.is_err() {
+        let turn_id = chat_turn_id(&turn.id);
+        let cancelled = self.acp.cancel_turn(agent, chat.clone(), turn_id).await;
+        if cancelled.is_err() {
             log::warn!("[crew-rooms] turn {} did not take the cancel", turn.id);
         }
     }

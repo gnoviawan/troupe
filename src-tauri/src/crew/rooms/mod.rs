@@ -66,9 +66,17 @@ pub fn install(
 /// Starts on the queue of the installed transcripts. Call it once the
 /// automation service is installed or known to be unavailable: a member's
 /// chat reads its apps from that service when it opens.
+///
+/// Without saved chat history a turn would end without its answer, so nothing
+/// starts, what is queued stays, and messages are refused.
 pub fn start_queue(runtime: &tokio::runtime::Handle) {
-    if let Some(engine) = installed() {
+    let Some(engine) = installed() else {
+        return;
+    };
+    if engine.can_read_replies() {
         engine.start_queue(runtime);
+    } else {
+        log::error!("[crew-rooms] the queue stays closed: this host saves no chat history");
     }
 }
 

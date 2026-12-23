@@ -12,7 +12,7 @@ use model::settings::agents::{
 };
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+use ui::composer::selector::{AuthMethodView, SelectorAct, SetupView, SignInView};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -418,7 +418,7 @@ impl State {
             .collect();
         for (host, config_id) in &ready {
             log::info!("[composer] an agent is set up from the selector; showing its models");
-            self.draft_mut(host).selector.setup_config_id = None;
+            self.selector_act_plain(host, SelectorAct::SetupBack);
             self.selector_open_agent(host, config_id);
         }
         !ready.is_empty()
@@ -707,7 +707,7 @@ impl State {
         })
     }
 
-    fn sign_in_view<'a>(
+    pub(crate) fn sign_in_view<'a>(
         &self,
         host: &Host,
         config_id: &str,
@@ -811,4 +811,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "composer_selector_setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;

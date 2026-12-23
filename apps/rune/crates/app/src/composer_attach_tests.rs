@@ -201,6 +201,21 @@ fn a_picker_answer_for_a_closed_chat_never_recreates_its_draft() {
     assert_eq!(tx.focused(), None, "and nothing takes focus");
 }
 
+/// The state after a picker answered for `host`, and the field that took focus: both chats'
+/// fields are on screen to take it.
+fn answered(s: State, host: &Host, path: std::path::PathBuf) -> (State, Option<String>) {
+    fn fields(_: &State, _: &mut rune::Cx<State>) -> rune::El {
+        rune::col().children(["composer-chat-chat-1-field", "composer-chat-chat-2-field"].map(|key| rune::el().key(key).size(20.0, 20.0).focusable(true)))
+    }
+    let mut rt = rune::Runtime::new(s, fields, (100.0, 100.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| s.picker_answered(host, Ok(Some(path)), true, tx));
+    rt.frame(0.1);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    (rt.state, focused)
+}
+
 #[test]
 fn a_picker_answer_for_a_closed_chat_with_a_retained_draft_is_dropped() {
     let dir = Scratch::new("closed-kept");
@@ -208,10 +223,9 @@ fn a_picker_answer_for_a_closed_chat_with_a_retained_draft_is_dropped() {
     // An ordinary chat's draft stays in memory when its tab closes; the pick must not use it.
     s.draft_mut(&host).edit.insert("kept");
     let path = dir.file("main.rs", b"fn main() {}");
-    let mut tx = rune::Tx::default();
-    s.picker_answered(&host, Ok(Some(path)), true, &mut tx);
+    let (s, focused) = answered(s, &host, path);
     assert!(s.draft(&host).is_some_and(|d| d.attachments.is_empty()), "the retained draft takes nothing");
-    assert!(!s.draft(&host).is_some_and(|d| d.quiet_focus), "and is not asked to focus");
+    assert_eq!(focused, None, "and is not asked to focus");
 }
 
 #[test]
@@ -237,12 +251,10 @@ fn a_picker_answer_follows_the_chat_that_replaced_it() {
     s.draft_mut(&new);
     s.draft_mut(&old).edit.insert("stale");
     let path = dir.file("main.rs", b"fn main() {}");
-    let mut tx = rune::Tx::default();
-    s.picker_answered(&old, Ok(Some(path)), true, &mut tx);
+    let (s, focused) = answered(s, &old, path);
     assert_eq!(staged(&s, &new).len(), 1, "the file lands in the chat that replaced it");
     assert!(s.draft(&old).is_some_and(|d| d.attachments.is_empty()), "the closed chat's draft takes nothing");
-    assert!(s.draft(&new).is_some_and(|d| d.quiet_focus), "focus follows the replacement");
-    assert!(!s.draft(&old).is_some_and(|d| d.quiet_focus), "the closed chat's draft is not asked to focus");
+    assert_eq!(focused.as_deref(), Some("composer-chat-chat-2-field"), "focus follows the replacement, not the closed chat");
 }
 
 #[test]

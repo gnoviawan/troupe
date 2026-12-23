@@ -908,6 +908,37 @@ async fn cancel_during_oauth_lock_retry_backoff_ends_promptly_without_resending(
     h.finish().await;
 }
 
+/// A cancel that names a turn never hits the one that runs after it, nor the
+/// approval that one waits for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_that_names_a_turn_leaves_every_other_turn_alone() {
+    let Some(mut h) = Harness::start().await else {
+        return;
+    };
+    let cancel = |turn: &str| {
+        let (acp, turn) = (h.acp.clone(), turn.to_string());
+        let (agent, session) = (h.agent_id.clone(), h.session_id.clone());
+        async move { acp.cancel_turn(&agent, session, turn).await }
+    };
+    assert_eq!(cancel("t1").await, Ok(false), "nothing runs");
+    let waiter = spawn_turn(&h, "ask", "t2").await;
+    wait_for_activity(&h, |a| a.pending_permissions == 1).await;
+
+    assert_eq!(cancel("t1").await, Ok(false));
+    let activity = h.acp.agent_activity(&h.agent_id).await.expect("probe");
+    assert_eq!(activity.active_turns, 1);
+    assert_eq!(activity.pending_permissions, 1);
+
+    assert_eq!(cancel("t2").await, Ok(true));
+    let outcome = tokio::time::timeout(RUN_TIMEOUT, waiter)
+        .await
+        .expect("cancelled turn resolves")
+        .expect("turn task joined");
+    assert_eq!(outcome, Ok(StopReason::Cancelled));
+    let _ = h.events_through_terminator().await;
+    h.finish().await;
+}
+
 /// A start failure reports the agent's last stderr lines, masked, in the
 /// rejection detail; the failure stays untagged (not a launch refusal).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

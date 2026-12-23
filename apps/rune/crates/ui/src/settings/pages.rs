@@ -42,7 +42,7 @@ const fn page(
 /// The web client's About description: it updates with its server.
 pub const WEB_ABOUT: &str = "This Troupe server, logs for bug reports, and a full reset.";
 
-pub const APP_PAGES: [Page; 15] = [
+pub const APP_PAGES: [Page; 16] = [
     page(
         "preferences",
         "Preferences",
@@ -129,6 +129,14 @@ pub const APP_PAGES: [Page; 15] = [
         Some("App"),
         "Wifi",
         "Open this computer from your phone or another computer, and choose what those devices can do.",
+        Owner::Here,
+    ),
+    page(
+        "privacy",
+        "Privacy",
+        Some("App"),
+        "ShieldCheck",
+        "What this host sends to the Troupe team. The anonymous ping and usage stats never contain your code, prompts, file paths or project names.",
         Owner::Here,
     ),
     page(

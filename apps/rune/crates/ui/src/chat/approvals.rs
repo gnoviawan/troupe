@@ -1,22 +1,20 @@
-//! The prompts that wait on the user: `PermissionPrompt` inside the composer card, and
-//! `AskUserQuestion` (the `QuestionStepper` chrome) in place of the composer. Both answer
-//! through the model's actions (`respondPermission`, `answerQuestion`).
+//! The permission request that waits on the user (`PermissionPrompt`), and what the reader did
+//! with the prompts of a chat. The question cards are in `question`.
 
-use crate::overlay::FieldMenu as _;
 use std::collections::BTreeSet;
 
 use model::acp::Event;
-use model::acp::approvals::{PendingPermission, PendingQuestion};
+use model::acp::approvals::PendingPermission;
 use model::acp::asking::AskingChild;
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
 use super::Lenses;
-use crate::paint::shadows;
-use crate::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD, TITLE};
-use crate::{Button, ButtonSize, ButtonVariant, kbd};
+use super::prompt_card::{INSET, Weight, actions, answer, inset, panel, small};
+pub use super::question::{minimize_key, option_key, other_key, question_card, question_is_multi, resume_key};
+use crate::type_::{MONO_SM, MONO_TOUCH, MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM};
 
 /// One option of a permission request (`PermissionOption`).
 struct Choice {
@@ -71,16 +69,54 @@ pub struct Asking<'a> {
     pub glyph: El,
 }
 
-/// `PermissionPrompt` embedded in the composer card: the warning-tinted head ("Approval
-/// needed", what the agent wants to run, or which sub-agent asks) and a button per option,
-/// allows first, rejects last; with no reject option, "Cancel request". On a phone a tap in
+/// The command a call would run, for the terminal block: its input's `command`, joined when the
+/// agent sends it as words.
+fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
+    let command = match call?.get("rawInput")?.get("command")? {
+        Value::String(line) => line.clone(),
+        Value::Array(words) => words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
+        _ => return None,
+    };
+    Some(command).filter(|c| !c.trim().is_empty())
+}
+
+/// Longer than this, or on several lines, the detail block shows what the chip cuts.
+const CHIP_CHARS: usize = 60;
+
+/// What the block under the head shows, and whether it is a command. A command that is the
+/// title already stays in the chip; a chip that can't hold its title hands it to the block.
+fn detail(title: &str, command: Option<String>) -> Option<(String, bool)> {
+    let long = |s: &str| s.contains('\n') || s.chars().count() > CHIP_CHARS;
+    match command {
+        Some(c) if c.trim() != title.trim().trim_matches('`') || long(&c) => Some((c, true)),
+        None if long(title) => Some((title.to_owned(), false)),
+        _ => None,
+    }
+}
+
+/// The terminal block: the whole command, wrapped, scrolling when it is taller than a screenful.
+fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
+    let c = &t.colors;
+    let font = if phone { MONO_TOUCH } else { MONO_SM };
+    let line = row()
+        .w_full()
+        .gap(8.0)
+        .items_start()
+        .children(prompt.then(|| text("$").font(font).color(c.success).a11y_hidden()))
+        .child(text(words).font(font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0));
+    let scroll = col().key("permission-command").w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0));
+    col().w_full().px(INSET).child(inset(t, 12.0).child(scroll))
+}
+
+/// `PermissionPrompt`, the card above the composer: "Approval needed" and what the agent wants
+/// to run (or which sub-agent asks), the command in full, and a button per option, allows first
+/// and rejects at the right edge; with no reject option, "Cancel request". On a phone a tap in
 /// the request's first 400 ms on screen is ignored.
 pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, asking: Option<Asking<'_>>, phone: bool, lenses: Lenses<S>) -> El {
     let c = &t.colors;
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
-    let size = if phone { ButtonSize::Touch } else { ButtonSize::Xs };
-    let answer = |option: Option<String>| {
+    let respond = |option: Option<String>| {
         let request = p.request_id.clone();
         move |s: &mut S| {
             // `respond(requestId, optionId)` never runs for an option without an id.
@@ -95,136 +131,97 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
         }
     };
     let button = |choice: &Choice| {
-        let is_primary = primary.as_deref() == Some(choice.id.as_str());
-        let mut b = Button::new(choice.name.clone()).size(size);
+        let weight = if primary.as_deref() == Some(choice.id.as_str()) {
+            Weight::Primary
+        } else if choice.rejects() {
+            Weight::Refuse
+        } else {
+            Weight::Secondary
+        };
+        let mut b = answer(t, choice.name.clone(), weight, phone).wrap();
         if choice.allows() {
             b = b.icon(&i::SHIELD_CHECK);
         } else if choice.rejects() {
             b = b.icon(&i::SHIELD_ALERT);
         }
-        b = if is_primary {
-            b.variant(ButtonVariant::Default)
-        } else if choice.rejects() {
-            b.variant(ButtonVariant::Ghost).ink(c.muted_foreground)
-        } else {
-            b.variant(ButtonVariant::Outline).fill(c.secondary.alpha(0.3))
-        };
-        b.build(t)
-            .key(format!("permission-option-{}", choice.id))
-            .on_press(answer(Some(choice.id.clone())))
+        b.build(t).key(format!("permission-option-{}", choice.id)).on_press(respond(Some(choice.id.clone())))
     };
-    let ordered = choices
-        .iter()
-        .filter(|c| c.allows())
-        .chain(choices.iter().filter(|c| !c.allows() && !c.rejects()))
-        .chain(choices.iter().filter(|c| c.rejects()));
-    let mut buttons: Vec<El> = ordered.map(button).collect();
-    let has_reject = choices.iter().any(Choice::rejects);
+    let allows = choices.iter().filter(|c| c.allows());
+    let others = choices.iter().filter(|c| !c.allows() && !c.rejects());
+    let start: Vec<El> = allows.chain(others).map(button).collect();
+    let mut end: Vec<El> = choices.iter().filter(|c| c.rejects()).map(button).collect();
+    let has_reject = !end.is_empty();
     if !has_reject {
-        buttons.push(
-            Button::new("Cancel request")
-                .icon(&i::SHIELD_ALERT)
-                .variant(ButtonVariant::Ghost)
-                .size(size)
-                .ink(c.muted_foreground)
-                .build(t)
-                .key("permission-cancel")
-                .radius(8.0)
-                .px(if phone { 12.0 } else { 10.0 })
-                .on_press(answer(None)),
-        );
+        end.push(answer(t, "Cancel request", Weight::Refuse, phone).icon(&i::SHIELD_ALERT).build(t).key("permission-cancel").on_press(respond(None)));
     }
+
     let title = permission_tool_title(p.tool_call.as_ref());
+    let block = detail(&title, command(p.tool_call.as_ref()));
     let lead = match &asking {
         Some(a) => format!("{} sub-agent wants to run", a.child.name),
         None => "The agent is waiting for permission to run".to_owned(),
     };
-    let end = if asking.as_ref().is_some_and(|a| a.child.worktree) { " in its worktree." } else { "." };
+    let body = if phone { TEXT_TOUCH } else { TEXT_SM };
+    let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
+    let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
+    // The block below says it in full; without one the chip wraps instead of cutting.
+    let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
+    let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
     let line = row()
         .w_full()
-        .min_w(0.0)
         .gap(4.0)
         .items_center()
         .flex_wrap()
-        .child(text(lead).font(TEXT_XS_RELAXED).color(c.muted_foreground).wrap().min_w(0.0))
-        .child(
-            row()
-                .min_w(0.0)
-                .px(6.0)
-                .py(2.0)
-                .radius(4.0)
-                .border(1.0, c.border.alpha(0.5))
-                .fill(c.muted.alpha(0.6))
-                .child(text(title).font(MONO_XS).color(c.foreground).single_line().truncate().min_w(0.0)),
-        )
-        .child(text(end).font(TEXT_XS_RELAXED).color(c.muted_foreground));
-    let mut heading = row().min_w(0.0).gap(6.0).items_center().child(text("Approval needed").font(TEXT_XS_SEMIBOLD).color(c.foreground));
+        .child(said(lead))
+        .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
+        .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())));
+    let mut heading = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(text("Approval needed").font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM }).color(c.foreground));
     if let Some(a) = asking {
         // "Approval needed · <glyph> <dispatch title>" (`AskingChild`).
-        heading = heading.child(text("·").font(TEXT_XS).color(c.muted_foreground).a11y_hidden()).child(
+        heading = heading.child(text("·").font(small(phone)).color(c.muted_foreground).a11y_hidden()).child(
             row()
                 .key("permission-asking")
                 .min_w(0.0)
-                .gap(4.0)
+                .shrink()
+                .gap(6.0)
                 .items_center()
                 .child(a.glyph)
-                .child(text(a.child.title.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+                .child(text(a.child.title.clone()).font(small(phone)).color(c.muted_foreground).single_line().truncate().min_w(0.0).shrink()),
         );
     }
     let head = row()
         .w_full()
-        .gap(10.0)
+        .gap(12.0)
         .items_start()
-        .child(
-            row()
-                .mt(2.0)
-                .size(24.0, 24.0)
-                .center()
-                .radius(6.0)
-                .border(1.0, c.warning.alpha(0.3))
-                .fill(c.warning.alpha(0.15))
-                .child(icon(&i::SHIELD_ALERT, 13.0).color(c.warning)),
-        )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(heading)
-                .child(line),
-        );
-    let mut card = col()
-        .key(format!("permission-{}", p.request_id))
-        .role("region")
-        .label("Approval needed")
-        .w_full()
-        .px(if phone { 14.0 } else { 16.0 })
-        .py(12.0)
-        .radius(16.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], c.warning.alpha(0.2))
-        .fill(c.warning.alpha(0.035))
-        .child(head);
+        .px(INSET)
+        .pt(16.0)
+        .child(row().size(36.0, 36.0).center().radius(10.0).fill(c.warning.alpha(0.1)).child(icon(&i::SHIELD_ALERT, 18.0).color(c.warning)).a11y_hidden())
+        .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
+    let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
+    // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
+    let answers_gap = if block.is_some() { 16.0 } else { 12.0 };
+    let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
+    if let Some((words, prompt)) = block {
+        asked = asked.child(terminal(t, words, prompt, phone));
+    }
+    let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
-        card = card.child(
-            text("The agent provided no choices. Cancel the request to keep this action blocked.")
-                .font(TEXT_XS_RELAXED)
-                .color(c.muted_foreground)
-                .wrap()
-                .ml(32.0)
-                .mt(8.0),
-        );
+        asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(row().w_full().mt(10.0).gap(if phone { 12.0 } else { 8.0 }).items_center().flex_wrap().children(buttons));
+    card = card.child(asked).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
     if has_reject {
-        card = card.child(
-            text("Choose an option to resume the agent. This request stays here until you respond.")
-                .font(TEXT_XS)
-                .color(c.muted_foreground.alpha(if phone { 1.0 } else { 0.7 }))
-                .wrap()
-                .mt(8.0),
-        );
+        card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }
-    card
+    panel(t, card)
+}
+
+fn in_worktree(asking: &Option<Asking<'_>>) -> bool {
+    asking.as_ref().is_some_and(|a| a.child.worktree)
 }
 
 /// What the reader did with the open prompts: picks and typed answers by question id, the
@@ -311,428 +308,4 @@ impl Picks {
             (false, false) => vec![typed.to_owned()],
         }
     }
-}
-
-/// One option of a question (`StepperOption`), with its `cardinality`.
-struct QuestionOption {
-    value: String,
-    label: String,
-    description: Option<String>,
-    multi: bool,
-}
-
-fn question_options(q: &PendingQuestion) -> Vec<QuestionOption> {
-    q.options
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|o| {
-            let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_owned);
-            QuestionOption {
-                value: s("value").unwrap_or_default(),
-                label: s("label").unwrap_or_default(),
-                description: s("description").filter(|d| !d.is_empty()),
-                multi: s("cardinality").as_deref() == Some("multi"),
-            }
-        })
-        .collect()
-}
-
-/// `isMulti`.
-pub fn question_is_multi(q: &PendingQuestion) -> bool {
-    q.multi_select == Some(true) || question_options(q).iter().any(|o| o.multi)
-}
-
-/// `parseOptionLabel`: a trailing "(Recommended)" becomes the badge.
-pub(super) fn option_label(label: &str) -> (&str, bool) {
-    let trimmed = label.trim_end();
-    match trimmed.strip_suffix("(Recommended)") {
-        Some(rest) => (rest.trim_end(), true),
-        None => (label, false),
-    }
-}
-
-/// `RowKey`: the option's number, which doubles as its shortcut.
-pub(super) fn row_key(t: &Tokens, n: usize, active: bool) -> El {
-    let c = &t.colors;
-    let (border, fill, ink) = if active {
-        (c.primary.alpha(0.25), c.primary.alpha(0.2), c.primary)
-    } else {
-        (c.foreground.alpha(0.08), c.muted, c.muted_foreground)
-    };
-    row()
-        .h(20.0)
-        .min_w(20.0)
-        .px(4.0)
-        .center()
-        .radius(4.0)
-        .border(1.0, border)
-        .fill(fill)
-        .child(text(n.to_string()).font(MONO_XS_MEDIUM).color(ink))
-        .a11y_hidden()
-}
-
-/// `AskUserQuestion`: the composer turned into the question. "Agent question" and `×` (cancel)
-/// on top, the question, a numbered row per option with its radio or check, and the footer
-/// with the key hints and Submit, which waits for a pick.
-#[allow(clippy::too_many_arguments)]
-pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, minimized: bool, phone: bool, lenses: Lenses<S>) -> El {
-    let c = &t.colors;
-    let options = question_options(q);
-    let multi = question_is_multi(q);
-    let heading = q.question.as_str().unwrap_or_default().to_owned();
-    let selected: BTreeSet<&str> = picked.iter().map(String::as_str).collect();
-    let qid = q.question_id.clone();
-    let close = {
-        let qid = qid.clone();
-        window_button(t, &i::X, "Cancel", format!("question-cancel-{qid}"), phone).on_press(move |s: &mut S| {
-            (lenses.reader_mut)(s).picks.forget(&qid);
-            (lenses.step)(s, Event::AnswerQuestion(qid.clone(), Vec::new()));
-        })
-    };
-    let escape = qid.clone();
-    let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
-    let free_text = q.allow_free_text == Some(true);
-    let mut row_keys: Vec<String> = (0..options.len()).map(option_key).collect();
-    if free_text {
-        row_keys.push(other_key(&qid));
-    }
-    // `QuestionStepper`'s keys while focus is inside it: Escape closes the question; not while
-    // minimised, Up / Down move between the rows (`moveRow`), 1-9 pick and the digit after the
-    // last option focuses Other.
-    let on_escape = move |s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
-        if key.mods != rune::Mods::default() {
-            return false;
-        }
-        match key.key {
-            rune::Key::Escape => {
-                (lenses.reader_mut)(s).picks.forget(&escape);
-                (lenses.step)(s, Event::AnswerQuestion(escape.clone(), Vec::new()));
-                true
-            }
-            rune::Key::Up | rune::Key::Down if !minimized && !row_keys.is_empty() => {
-                let down = matches!(key.key, rune::Key::Down);
-                let at = tx.focused().and_then(|f| row_keys.iter().position(|r| r == f));
-                let next = match at {
-                    None if down => 0,
-                    None => row_keys.len() - 1,
-                    Some(at) if down => (at + 1).min(row_keys.len() - 1),
-                    Some(at) => at.saturating_sub(1),
-                };
-                tx.focus(row_keys[next].clone(), true);
-                true
-            }
-            rune::Key::Text(ref digit) if !minimized && tx.focused() != Some(other_key(&escape).as_str()) => {
-                let Some(n) = digit.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else { return false };
-                if let Some(value) = values.get(n - 1) {
-                    (lenses.reader_mut)(s).picks.toggle(&escape, value, multi);
-                } else if free_text && n == values.len() + 1 {
-                    tx.focus(other_key(&escape), true);
-                } else {
-                    return false;
-                }
-                true
-            }
-            _ => false,
-        }
-    };
-    let frame = |card: El| shadows(card.radius(16.0).border(1.0, c.border.alpha(0.6)).fill(c.card), &t.shadows.prompt_panel_shadow);
-    if minimized {
-        let resume = {
-            let qid = qid.clone();
-            move |s: &mut S, tx: &mut rune::Tx| {
-                log::info!("[chat] question restored");
-                (lenses.reader_mut)(s).picks.set_minimized(&qid, false);
-                tx.focus(minimize_key(&qid), true);
-            }
-        };
-        let title = row()
-            .gap(8.0)
-            .items_center()
-            .child(icon(&i::HELP_CIRCLE, 14.0).color(c.muted_foreground))
-            .child(text("Agent question").font(TEXT_XS_MEDIUM).color(c.muted_foreground));
-        let card = col()
-            .key(format!("question-{qid}"))
-            .role("dialog")
-            .label(heading.clone())
-            .w_full()
-            .on_key(on_escape)
-            .child(minimized_bar(t, title, None, &heading, None, resume_button(t, resume_key(&qid), phone).on_press(resume), phone));
-        return frame(card);
-    }
-    let minimize = {
-        let qid = qid.clone();
-        window_button(t, &i::MINUS, "Minimize questions", minimize_key(&qid), phone).on_press(move |s: &mut S, tx: &mut rune::Tx| {
-            log::info!("[chat] question minimised");
-            (lenses.reader_mut)(s).picks.set_minimized(&qid, true);
-            tx.focus(resume_key(&qid), true);
-        })
-    };
-    let header = row()
-        .w_full()
-        .gap(10.0)
-        .pl(16.0)
-        .pr(8.0)
-        .pt(10.0)
-        .items_center()
-        .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .child(icon(&i::HELP_CIRCLE, 14.0).color(c.muted_foreground))
-                .child(text("Agent question").font(TEXT_XS_MEDIUM).color(c.muted_foreground)),
-        )
-        .child(el().grow(1.0))
-        .child(el().w(1.0).h(14.0).mx(4.0).fill(c.border))
-        .child(minimize)
-        .child(close);
-    let mut prompt = col()
-        .w_full()
-        .gap(6.0)
-        .px(20.0)
-        .pt(14.0)
-        .pb(6.0)
-        .child(text(heading.clone()).font(TITLE).color(c.foreground).wrap());
-    if multi {
-        prompt = prompt.child(text("Select all that apply.").font(TEXT_XS).color(c.muted_foreground));
-    }
-    let rows = options.iter().enumerate().map(|(n, o)| {
-        let on = selected.contains(o.value.as_str());
-        let (label, recommended) = option_label(&o.label);
-        let mut title = row()
-            .min_h(20.0)
-            .gap(8.0)
-            .items_center()
-            .child(text(label.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground));
-        if recommended {
-            title = title.child(
-                row()
-                    .h(18.0)
-                    .px(6.0)
-                    .gap(4.0)
-                    .items_center()
-                    .radius(9999.0)
-                    .fill(c.primary.alpha(0.12))
-                    .child(icon(&i::SPARKLES, 10.0).color(c.primary))
-                    .child(text("Recommended").font(TEXT_XS_MEDIUM).color(c.primary)),
-            );
-        }
-        let mut body = col().grow(1.0).min_w(0.0).child(title);
-        if let Some(d) = &o.description {
-            body = body.child(text(d.clone()).font(TEXT_XS).color(c.muted_foreground).wrap().mt(2.0));
-        }
-        let mark = row()
-            .size(16.0, 16.0)
-            .center()
-            .radius(if multi { 4.0 } else { 8.0 })
-            .border(1.5, if on { c.primary_fill } else { c.foreground.alpha(0.15) });
-        let mark = if on {
-            mark.fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground))
-        } else {
-            mark
-        };
-        let (qid, value) = (qid.clone(), o.value.clone());
-        let mut r = row()
-            .key(option_key(n))
-            .role("button")
-            .label(o.label.clone())
-            .w_full()
-            .min_h(if phone { 44.0 } else { 36.0 })
-            .gap(12.0)
-            .py(8.0)
-            .pl(10.0)
-            .pr(12.0)
-            .items_start()
-            .radius(8.0)
-            .focusable(true)
-            .child(row().h(20.0).items_center().child(row_key(t, n + 1, on)))
-            .child(body)
-            .child(row().h(20.0).items_center().child(mark))
-            .on_press(move |s: &mut S| (lenses.reader_mut)(s).picks.toggle(&qid, &value, multi));
-        r = if on { r.fill(c.primary.alpha(0.07)).border(1.0, c.primary.alpha(0.3)) } else { r.hover(c.foreground.alpha(crate::base::button::GHOST_HOVER)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS)) };
-        r
-    });
-    let free = q.allow_free_text == Some(true);
-    let typed = if free { other.map_or("", |e| e.text.as_str()).trim().to_owned() } else { String::new() };
-    let rows: Vec<El> = rows.collect();
-    let rows = if free {
-        let (qid, sent) = (qid.clone(), qid.clone());
-        let last_option = options.len().checked_sub(1).map(option_key);
-        let empty = rune::TextEdit::new("");
-        let field = rune::text_input(other.unwrap_or(&empty), TEXT_SM)
-            .key(other_key(&qid))
-            .label("Your own answer")
-            .placeholder("Something else? Type your own answer", c.muted_foreground.alpha(0.7))
-            .color(c.foreground)
-            .single_line()
-            .align_y(rune::Align::Center)
-            .grow(1.0)
-            .min_w(0.0)
-            .on_edit_menu(move |s: &mut S| (lenses.reader_mut)(s).picks.other(&qid))
-            .on_submit(move |s: &mut S, _tx: &mut rune::Tx| {
-                let values = (lenses.reader_mut)(s).picks.answer(&sent, multi);
-                if values.is_empty() {
-                    return;
-                }
-                (lenses.reader_mut)(s).picks.forget(&sent);
-                (lenses.step)(s, Event::AnswerQuestion(sent.clone(), values));
-            })
-            // A field keeps its arrows: Up back to the last option is the card's (`moveRow`).
-            .on_input_key(move |_s: &mut S, key: &rune::KeyEvent, tx: &mut rune::Tx| {
-                let Some(last) = last_option.clone().filter(|_| matches!(key.key, rune::Key::Up) && key.mods == rune::Mods::default()) else {
-                    return false;
-                };
-                tx.focus(last, true);
-                true
-            });
-        let other_row = row()
-            .w_full()
-            .min_h(if phone { 44.0 } else { 36.0 })
-            .gap(12.0)
-            .py(8.0)
-            .pl(10.0)
-            .pr(12.0)
-            .items_center()
-            .radius(8.0)
-            .child(row_key(t, options.len() + 1, !typed.is_empty()))
-            .child(icon(&i::EDIT, 13.0).color(c.muted_foreground.alpha(if typed.is_empty() { 0.7 } else { 1.0 })))
-            .child(field);
-        rows.into_iter().chain([other_row]).collect()
-    } else {
-        rows
-    };
-    let body = if options.is_empty() && !free {
-        col().w_full().child(
-            text("The agent provided no options.").font(TEXT_XS).color(c.muted_foreground).px(20.0).pb(12.0),
-        )
-    } else {
-        // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
-        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().gap(2.0).px(8.0).py(6.0).children(rows))
-    };
-    let mut card = col()
-        .key(format!("question-{qid}"))
-        .role("dialog")
-        .label(heading)
-        .w_full()
-        .on_key(on_escape)
-        .child(header)
-        .child(prompt)
-        .child(body);
-    if !options.is_empty() || free {
-        let can_submit = !picked.is_empty() || !typed.is_empty();
-        let submit = {
-            let qid = qid.clone();
-            Button::new("Submit")
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
-                .disabled(!can_submit)
-                .build(t)
-                .key(format!("question-submit-{qid}"))
-                // The Enter hint sits close to the trailing edge.
-                .pr(if phone { 16.0 } else { 6.0 })
-                .child(if phone {
-                    // A keyboard hint: touch has no Enter key to press here.
-                    el()
-                } else {
-                    row()
-                        .size(20.0, 20.0)
-                        .center()
-                        .radius(4.0)
-                        .fill(c.primary_foreground.alpha(0.15))
-                        .child(text("↵").font(TEXT_XS).color(c.primary_foreground))
-                        .a11y_hidden()
-                })
-                .on_press(move |s: &mut S| {
-                    let values = (lenses.reader_mut)(s).picks.answer(&qid, multi);
-                    if values.is_empty() {
-                        return;
-                    }
-                    (lenses.reader_mut)(s).picks.forget(&qid);
-                    (lenses.step)(s, Event::AnswerQuestion(qid.clone(), values));
-                })
-        };
-        // `pickCount`: the digit after the last option focuses Other.
-        let count = options.len() + usize::from(free);
-        let picks = if count > 1 { format!("1–{count}") } else { "1".to_owned() };
-        let hints = [("up+down".to_owned(), "move"), (picks, "pick"), ("esc".to_owned(), "close")].map(|(k, w)| {
-            row()
-                .gap(6.0)
-                .items_center()
-                .child(kbd(t, k))
-                .child(text(w).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)))
-        });
-        let mut right = row().gap(6.0).items_center();
-        if multi && !picked.is_empty() {
-            right = right.child(text(format!("{} selected", picked.len())).font(TEXT_XS).color(c.muted_foreground.alpha(0.7)).mr(4.0));
-        }
-        let mut footer = row()
-            .w_full()
-            .gap(8.0)
-            .py(10.0)
-            .pl(if phone { 12.0 } else { 20.0 })
-            .pr(10.0)
-            .items_center()
-            .border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-        if !phone {
-            footer = footer.child(row().gap(14.0).items_center().min_w(0.0).children(hints).a11y_hidden());
-        }
-        card = card.child(footer.child(el().grow(1.0)).child(right.child(submit)));
-    }
-    // Its first option takes focus as the card appears; with none, Minimize does (the field
-    // would raise a phone's keyboard unasked). Escape works from either.
-    let first = if options.is_empty() { minimize_key(&qid) } else { option_key(0) };
-    let session = q.session_id.clone();
-    frame(super::elicitation_questions::focus_on_appear(card, format!("question-{qid}"), move |_: &S| Some(session.clone()), first, lenses))
-}
-
-/// The key of option row `n` of the question card.
-pub fn option_key(n: usize) -> String {
-    format!("question-option-{n}")
-}
-
-/// The key of the question card's Other field.
-pub fn other_key(question_id: &str) -> String {
-    format!("question-other-{question_id}")
-}
-
-pub fn minimize_key(question_id: &str) -> String {
-    format!("question-minimize-{question_id}")
-}
-
-pub fn resume_key(question_id: &str) -> String {
-    format!("question-resume-{question_id}")
-}
-
-/// A header window button (minimise, `×`): ghost, 44 points on a phone (`pointer-coarse:size-11`).
-pub(super) fn window_button(t: &Tokens, glyph: &'static rune::Icon, label: &str, key: String, phone: bool) -> El {
-    // On a phone the 44 pt square itself (`pointer-coarse:size-11`), not a 24 px drawing in a box.
-    Button::icon_only(glyph, label, if phone { ButtonSize::Touch } else { ButtonSize::IconXs }).variant(ButtonVariant::Ghost).ink(t.colors.muted_foreground).build(t).key(key)
-}
-
-/// `Resume` with its chevron, on the minimised bar.
-pub(super) fn resume_button(t: &Tokens, key: String, phone: bool) -> El {
-    Button::new("Resume")
-        .variant(ButtonVariant::Secondary)
-        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
-        .build(t)
-        .key(key)
-        .child(icon(&i::CHEVRON_UP, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-}
-
-/// `QuestionMinimizedBar`: the title, the step track, the question on one line, `i / N` and
-/// `resume`.
-pub(super) fn minimized_bar(t: &Tokens, title: El, progress: Option<El>, heading: &str, count: Option<String>, resume: El, phone: bool) -> El {
-    let c = &t.colors;
-    row()
-        .key("question-minimized")
-        .w_full()
-        .h(if phone { 56.0 } else { 48.0 })
-        .gap(10.0)
-        .pl(16.0)
-        .pr(8.0)
-        .items_center()
-        .child(title)
-        .children(progress)
-        .child(text(heading.to_owned()).font(TEXT_XS).color(c.secondary_foreground).single_line().truncate().grow(1.0).min_w(0.0))
-        .children(count.map(|n| text(n).font(MONO_XS).color(c.muted_foreground.alpha(0.7))))
-        .child(resume)
 }

@@ -1,3 +1,4 @@
+import type { TelemetryStepOutcome } from '@shared/types/telemetry.types'
 import { useState } from 'react'
 import { ArrowLeft } from '@/components/icons'
 import {
@@ -36,7 +37,7 @@ export function PrivacyStep({
   onNext
 }: {
   onBack: () => void
-  onNext: () => void
+  onNext: (outcome: TelemetryStepOutcome) => void
 }): React.JSX.Element {
   const { view, error: readError, reload } = useTelemetryConsent()
   const [edited, setEdited] = useState<PrivacyAnswers | null>(null)
@@ -60,7 +61,7 @@ export function PrivacyStep({
         'info',
         `Privacy: usage=${answers.usage ? 'on' : 'off'} errors=${answers.errors ? 'on' : 'off'}`
       )
-      onNext()
+      onNext('completed')
       return
     }
     log('warn', `Privacy answers not saved (${result.code})`)
@@ -75,10 +76,13 @@ export function PrivacyStep({
   const next = (): void => {
     if (saving || reading) return
     if (locked || failure === 'failed') {
-      if (failure === 'failed') unsavedOnboardingAnswers.keep(answers)
+      if (failure === 'failed') {
+        unsavedOnboardingAnswers.keep(answers)
+        useTelemetryConsentStore.getState().leaveUnsaved(answersChange(answers))
+      }
       const why = readFailed ? 'read failed' : off ? 'telemetry off' : failure
       log('info', `Privacy step left without a save (${why})`)
-      onNext()
+      onNext('skipped')
       return
     }
     void save()

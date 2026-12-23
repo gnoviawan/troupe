@@ -72,7 +72,11 @@
     "tier": "Usage stats"
   },
   "mcp_installed": {
-    "sent_when": "Each time you install an MCP server",
+    "sent_when": "Each time you install an MCP server from the catalog or from a chat",
+    "tier": "Usage stats"
+  },
+  "onboarding_step": {
+    "sent_when": "Each time you leave an onboarding step forward",
     "tier": "Usage stats"
   },
   "telemetry_opted_out": {

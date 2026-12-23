@@ -21,9 +21,10 @@ impl Reader {
         let tools = state.tool_calls.get(session_id).map_or(&[][..], Vec::as_slice);
         let switches = state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
         let turns = rows(messages, tools, switches, super::turn_active(state, session_id));
+        let past = super::past_agents::Past::of(state, session_id);
         for row in &turns {
             let RowKind::Activity(turn) = &row.kind else { continue };
-            let slots = units(&turn.items, |n| is_dispatch(tools, n));
+            let slots = units(&turn.items, |n| is_dispatch(tools, n), |calls| past.lists(calls));
             let holds = |slot: &Slot| matches!(slot, Slot::Run(items) if items.iter().any(|i| matches!(i, Item::Tool(n) if tools.get(*n).is_some_and(|t| tool_id(t) == call_id))));
             let Some(at) = slots.iter().position(holds) else { continue };
             if !self.is_open(&row.key, turn) {

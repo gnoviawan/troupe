@@ -307,15 +307,10 @@ impl State {
             } => self.toggle_favorite(config_id, model_id, options),
             SelectorAct::ToggleFlyout(id) => self.draft_mut(host).selector.open_flyout = id,
             SelectorAct::SetOption { option_id, value } => {
-                // A footer option's flyout closes on its pick (`OptionRow`); the Edit flyout
-                // stays open for Context and Fast mode (`EditableRow`).
-                let ui = &mut self.draft_mut(host).selector;
-                if ui.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
-                    ui.open_flyout = None;
-                }
+                self.draft_mut(host).selector.open_flyout = None;
                 // The value already shown is not set again (`if (next !== value)`, and
-                // `useOptimisticSelect`'s no-op), whatever its category; the desktop Edit
-                // flyout's Context list sets it regardless (`trySet` with no check), while the
+                // `useOptimisticSelect`'s no-op), whatever its category; the desktop
+                // Context list sets it regardless (`trySet` with no check), while the
                 // phone sheet skips it before it gets here.
                 let ctx = self.selector_ctx(host);
                 let option = ctx.option(&option_id);
@@ -430,6 +425,13 @@ impl State {
                 draft.factory_key = crate::composer_selector::fresh_search();
             }
             SelectorAct::SaveFactoryKey { config_id } => self.save_factory_key(host, &config_id),
+            SelectorAct::Account { provider, act } => {
+                if act == ui::composer::account_chip::AccountAct::Manage {
+                    self.composer_agent_menu(host, false);
+                    self.draft_mut(host).selector.reset();
+                }
+                self.account_chip_act(host, provider, act);
+            }
         }
     }
 
@@ -461,7 +463,7 @@ impl State {
     fn selector_close(&mut self, host: &Host, tx: &mut Tx) {
         self.composer_agent_menu(host, false);
         self.draft_mut(host).selector.reset();
-        self.refocus_field_quietly(host, tx);
+        self.refocus_field(host, tx);
     }
 
     /// Escape, the arrows and Enter in the search field (`onSearchKeyDown`).

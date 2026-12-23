@@ -110,6 +110,8 @@ mod time_limits;
 pub use time_limits::*;
 mod timeouts;
 mod turn;
+#[cfg(test)]
+mod race_turn_props_tests;
 mod wire;
 mod worktree_branch;
 
@@ -355,7 +357,10 @@ enum AcpCommand {
     },
     CancelPrompt {
         session_id: SessionId,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Cancel only this turn: with another turn active, or none, nothing
+        /// happens and the reply is `false`.
+        turn_id: Option<String>,
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     /// Send user input into the session's running turn
     /// (`_session/steering`, see `steer.rs`).
@@ -2477,13 +2482,41 @@ impl AcpManager {
         agent_id: &AgentId,
         session_id: SessionId,
     ) -> Result<(), String> {
+        self.send_cancel(agent_id, session_id, None).await?;
+        Ok(())
+    }
+
+    /// [`Self::cancel_prompt`] for turn `turn_id` only. The driver compares it
+    /// with the active turn as it cancels, so a turn that began meanwhile goes
+    /// on. Answers whether the turn was still active.
+    pub(crate) async fn cancel_turn(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        turn_id: String,
+    ) -> Result<bool, String> {
+        self.send_cancel(agent_id, session_id, Some(turn_id)).await
+    }
+
+    async fn send_cancel(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        turn_id: Option<String>,
+    ) -> Result<bool, String> {
         let tx = self.command_tx(agent_id)?;
         let cancelled_session = session_id.0.clone();
-        let result =
-            send_command(&tx, |reply| AcpCommand::CancelPrompt { session_id, reply }).await;
+        let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
+            session_id,
+            turn_id,
+            reply,
+        })
+        .await;
         // The driver resolved every parked approval and question of the session
-        // as cancelled before it replied, whatever the reply says.
-        self.release_session_tickets(&cancelled_session, Some(agent_id));
+        // as cancelled before it replied, unless another turn is active.
+        if result != Ok(false) {
+            self.release_session_tickets(&cancelled_session, Some(agent_id));
+        }
         result
     }
 
@@ -3168,9 +3201,13 @@ impl AcpManager {
                         }
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
                     }
-                    AcpCommand::CancelPrompt { session_id, reply } => {
-                        driver.cancel(&session_id.0);
-                        let _ = reply.send(Ok(()));
+                    AcpCommand::CancelPrompt {
+                        session_id,
+                        turn_id,
+                        reply,
+                    } => {
+                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let _ = reply.send(Ok(cancelled));
                     }
                     AcpCommand::Authenticate { reply, .. } => driver.authenticate(reply),
                     AcpCommand::RespondElicitation { reply, .. } => {
@@ -3560,9 +3597,13 @@ impl AcpManager {
                         reply,
                         ..
                     } => driver.send_prompt(session_id, turn_id, on_accept, accepted, reply),
-                    AcpCommand::CancelPrompt { session_id, reply } => {
-                        driver.cancel(&session_id.0);
-                        let _ = reply.send(Ok(()));
+                    AcpCommand::CancelPrompt {
+                        session_id,
+                        turn_id,
+                        reply,
+                    } => {
+                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let _ = reply.send(Ok(cancelled));
                     }
                     _ => {}
                 }
