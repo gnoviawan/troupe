@@ -298,8 +298,11 @@ describe('McpInstallCard', () => {
     await waitFor(() => expect(connect).toHaveBeenCalledWith('project-1', 'srv-1'))
   })
 
-  it('falls back to activeProjectId or desktop empty projectId when session projectId is null', async () => {
-    isTauriContext.mockReturnValue(true)
+  it.each([
+    { where: 'web', desktop: false },
+    { where: 'desktop', desktop: true }
+  ])('signs in for the host itself on $where when there is no project', async ({ desktop }) => {
+    isTauriContext.mockReturnValue(desktop)
     render(
       <McpInstallCard
         projectId={null}
