@@ -22,6 +22,15 @@ In Rune, every popover draws a 0.5px popover edge and the theme's own `elevation
 
 The model picker and the mode menu are both 300px panels (`w-75 p-1`; the picker is 341px when its agent tabs sit in a left rail). A new composer picker uses the same surface and width, so the pickers read as one family.
 
+Rune's model picker is one panel of a fixed size: 340×398, in every state. From top to bottom: the search, then the providers beside one list, then a strip with the model in use and its options.
+
+- The providers are a 40px column of icons at the left: Favorites, the agents that are set up, and "Add provider" at the bottom. Their names are in the tooltip and the accessible name, and in the list's heading once one is open. The column never reorders, so a provider stays under the pointer.
+- Whatever has to show (a setup, an error, the accounts, more options, a search) takes the list's place. Nothing is added above or below it, so the panel never grows or shrinks. Only a window too short for it makes it smaller.
+- A search looks through every provider. One that never listed its models is started for it, silently and one at a time, and its matches go under the ones already there. The panel names the providers it still waits for, and the ones that gave no list.
+- The strip always shows the model the next message runs on. Options that do not fit beside its name go behind "More options".
+- A model row is one line of 28px. What the agent says about the model is in the row's tooltip; on touch it is a second line.
+- The phone's sheet is the same panel with 44px targets, at one height. It has no pages of its own.
+
 ## Rows
 
 | Row | Height | Text | Radius | Source |
@@ -43,7 +52,7 @@ Fills follow [colors.md](colors.md) → State:
 
 ## How a picker behaves
 
-- A pick applies on click and closes the picker (model picker, mode menu). There is no Apply or Cancel footer on a picker panel, so it has no primary button of its own. A choice that needs confirming is a form in a `Dialog`, not a picker.
+- A pick applies on click and closes the picker (model picker, mode menu). Rune's model picker stays open after a click, so the effort can be set next; Enter picks and closes. There is no Apply or Cancel footer on a picker panel, so it has no primary button of its own. A choice that needs confirming is a form in a `Dialog`, not a picker.
 - Picked rows are buttons with `aria-pressed`; Up and Down move focus between rows, Enter or Space picks, Escape closes (`mode-menu.tsx`). Radix menus get this from Radix.
 - Build rows from the constants (`PICKER_ROW`, `PICKER_LABEL`, `PICKER_ROW_SELECTED_BOX`, `MENU_ITEM_CLASS`), or copy the nearest existing row (`mode-menu.tsx` for name + description). A hand-written row is the first one to drift.
 
