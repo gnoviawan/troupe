@@ -594,6 +594,9 @@ pub(crate) fn add_device_sheet(s: &State, t: &'static Tokens, phone: bool, layer
     let blocked = s.remote_access_pair_blocked();
     let pair_title = text(copy("addDevice.pair")).font(TEXT_SM_MEDIUM).color(c.foreground);
     let mut pair_body = vec![muted(t, fill("addDevice.pair.description", &[("name", &name)]))];
+    // The conflict line sits under the card, not in it: Rune swallows presses under a disabled
+    // ancestor, and a radio's children are presentational to assistive technology.
+    let mut conflict = None;
     if let Some((reason, cause)) = blocked {
         let mut line = row().key("remote-access-pair-blocked-conflict").gap(6.0).items_center().flex_wrap().child(muted(t, reason));
         if reason == crate::settings_remote_access::SERVER_CONFIG_FAILED {
@@ -610,7 +613,7 @@ pub(crate) fn add_device_sheet(s: &State, t: &'static Tokens, phone: bool, layer
                 }),
             );
         }
-        pair_body.push(line);
+        conflict = Some(line);
     } else if s.remote_access_pairing_shown() {
         pair_body.push(col().key("remote-access-pair-panel").w_full().child(crate::device_trust_view::pairing_panel(s, t, phone)));
     }
@@ -619,8 +622,12 @@ pub(crate) fn add_device_sheet(s: &State, t: &'static Tokens, phone: bool, layer
         pair = pair.on_press(|s: &mut State| s.remote_access_choose(AddChoice::Pair));
     }
 
+    let mut body = col().key("remote-access-add-device-body").w_full().gap(10.0).child(github).child(pair);
+    if let Some(line) = conflict {
+        body = body.child(line);
+    }
     Dialog::new(ADD_DEVICE, copy("addDevice.title"))
-        .child(col().key("remote-access-add-device-body").w_full().gap(10.0).child(github).child(pair))
+        .child(body)
         .footer(
             Button::new(copy("addDevice.done"))
                 .variant(ButtonVariant::Secondary)
