@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 79, tested 26, todo 755.
+Progress on rows that aren't skipped: no property 3, partial 80, tested 26, todo 754.
 
 ## Rows
 
@@ -46,7 +46,7 @@ Progress on rows that aren't skipped: no property 3, partial 79, tested 26, todo
 | `1942d7f4d` | 2026-12-17 | #2988 | remote | in scope | todo |  |  | fix(remote): stop and refuse public tunnels while End-to-end encrypted only is on (#2988) |
 | `1b48f3372` | 2026-12-17 | #2994 | remote | in scope | todo |  |  | fix(remote): keep hidden web sessions alive and make offline Reconnect reach the host (#2994) |
 | `551d74d07` | 2026-12-17 | #2972 | rune | in scope | todo |  |  | fix(rune): make Computer Use and the agent browser work in Rune desktop (#2972) |
-| `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | todo |  |  | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
+| `a6ce3b203` | 2026-12-17 | #2991 | remote | in scope | partial | Rune's SessionWait over random requests (some bare health probes), due queries and link outputs (connecting, reconnecting, live, halted, host offline, stopped, other) matches a model of the hold rules at every step, ticks landing on the returned deadline; every request goes exactly once in the order it was held, and a held one goes only when the link signs in or stops or HOLD_LIMIT_S has passed since the clock started. SessionWait::for_config (awaits_enrollment) and React's bounded deviceFetch wait: example tests only | `held_requests_go_once_in_order_when_the_rules_say` in `apps/rune/crates/app/src/host_session_wait_props_tests.rs` | fix(remote): hold device-session HTTP until /ws signs the device in (#2991) |
 | `838ea319a` | 2026-12-17 | #2992 | remote | in scope | partial | Rune's route-race refusal (is_route_refusal) matches React's ROUTE_RACE_REFUSALS for every code as the host sends it, the AUTH_* trust refusals of a revoked key included, and for unreachable-route codes and near-misses (tested against React's list, printed with Bun); a listed code in another letter case differs (#3253). Dropping the key and stopping the race, the host switcher and the offline screen: example tests only | `a_code_as_the_host_sends_it_is_a_refusal_as_in_react` in `apps/rune/crates/client/src/raced_ws_props_tests.rs` | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
 | `15e44af05` | 2026-12-16 |  | - | in scope | partial | the Rail filter trims the query exactly as JavaScript's trim does (all Unicode scalars checked), a query from any name in any case finds its owner (a folder with no chats included) with ids in project order, and a query in no name matches nothing (tested). Focus return, toggle visibility, held folds and drops: P1.2 | `the_query_is_trimmed_as_javascript_trims_it`, `a_query_from_any_name_finds_its_owner`, `a_query_in_no_name_matches_nothing` in `apps/rune/crates/model/src/sidebar_layout/filter_props_tests.rs` | Fix Rail filter review findings in both clients |
