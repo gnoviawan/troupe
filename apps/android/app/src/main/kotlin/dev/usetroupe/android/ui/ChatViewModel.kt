@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ElicitationReply
+import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
@@ -39,6 +41,9 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
+import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
+import dev.usetroupe.android.feature.chat.composer.ElicitationForm
+import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
@@ -89,6 +94,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Navigation and side effects the chat asks for. */
@@ -161,6 +167,8 @@ private data class ComposerLocal(
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
     /** The open question's picks, paging and submit state; the wire card only says what was asked. */
     val question: AgentQuestion? = null,
+    /** The open elicitation's answers so far and its submit state. */
+    val elicitation: ElicitationForm? = null,
     val assist: AssistLocal = AssistLocal(),
     /** A sent message is back in the draft for Edit and resend (v2 G2). */
     val editing: Boolean = false,
@@ -646,6 +654,7 @@ class ChatViewModel(
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
                 question = next.question ?: l.question,
+                elicitation = next.elicitation ?: l.elicitation,
                 assist = next.assist.local,
                 editing = next.editing,
             )
@@ -653,7 +662,18 @@ class ChatViewModel(
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         when (event) {
-            ComposerEvent.Send -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
+            ComposerEvent.Send -> {
+                // A waiting question that takes free text: the draft is the answer in your own words (v2 `D2`).
+                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.text)
+                when {
+                    ownWords == null -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
+                    ownWords.submit -> {
+                        local.update { it.copy(draft = ComposerDraft()) }
+                        onQuestion(ws, id, ownWords.question, QuestionEvent.Submit)
+                    }
+                    else -> local.update { it.copy(draft = ComposerDraft(), question = ownWords.question) }
+                }
+            }
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
             // Steer: with a turn running, put this prompt at the head of the queue and stop the turn;
             // the queue sends its head when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
@@ -676,6 +696,7 @@ class ChatViewModel(
                 ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
             }
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
+            is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
             ComposerEvent.RetryTurn -> retryLastTurn()
             ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
@@ -700,6 +721,34 @@ class ChatViewModel(
                 local.update { l ->
                     l.copy(
                         question = l.question?.takeIf { it.requestId == question.requestId }?.copy(submitting = false),
+                        localError = result.message ?: QUESTION_FAILED,
+                        localErrorTitle = QUESTION_FAILED,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Save accepts with the form's content and Skip declines (`respond_elicitation`, `web/ws/agents.rs`); Open shows the page. */
+    private fun onElicitation(ws: HostWorkspace, id: SessionId, form: ElicitationForm, event: ElicitationEvent) {
+        val reply = when (event) {
+            ElicitationEvent.Save -> ElicitationReply.Accept(if (form.url != null) JsonObject(emptyMap()) else ChatMapping.elicitationContent(form))
+            ElicitationEvent.Skip -> ElicitationReply.Decline
+            is ElicitationEvent.OpenUrl -> {
+                _nav.tryEmit(ChatNav.OpenUrl(event.url))
+                return
+            }
+            else -> return
+        }
+        local.update { it.copy(elicitation = form.copy(submitting = true)) }
+        viewModelScope.launch {
+            val card = transcriptModel()?.pendingElicitations?.firstOrNull { it.requestId == form.requestId }
+            val agent = card?.agentId ?: ws.agentFor(id)
+            val result = agent?.let { ws.respondElicitation(form.requestId, it, reply) } ?: ElicitationResult.Failed(null, null)
+            if (result is ElicitationResult.Failed) {
+                local.update { l ->
+                    l.copy(
+                        elicitation = l.elicitation?.takeIf { it.requestId == form.requestId }?.copy(submitting = false),
                         localError = result.message ?: QUESTION_FAILED,
                         localErrorTitle = QUESTION_FAILED,
                     )
@@ -945,6 +994,9 @@ class ChatViewModel(
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
                 l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
             },
+            elicitation = i.model?.pendingElicitations?.firstOrNull()?.let { card ->
+                l.elicitation?.takeIf { it.requestId == card.requestId } ?: ChatMapping.elicitation(card)
+            },
             notice = notice,
             sheet = l.sheet,
             agentName = armed?.name ?: agentName,
@@ -965,7 +1017,7 @@ class ChatViewModel(
     companion object {
         fun headerStatus(phase: ChatPhase, composer: ComposerUiState): ChatStatusWord? = when {
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatStatusWord.CouldntOpen
-            composer.viewOnly == null && (composer.permission != null || composer.question != null) -> ChatStatusWord.WaitingForYou
+            composer.viewOnly == null && (composer.permission != null || composer.question != null || composer.elicitation != null) -> ChatStatusWord.WaitingForYou
             else -> null
         }
 

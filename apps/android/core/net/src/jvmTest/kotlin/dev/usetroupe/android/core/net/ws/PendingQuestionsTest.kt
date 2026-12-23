@@ -48,9 +48,8 @@ class PendingQuestionsTest {
 
         val replayed = updates.filterIsInstance<SessionUpdate.Event>().map { (it.event as SessionEvent.QuestionRequested).questionId }
         assertEquals(listOf("q-answered", "q-open"), replayed)
-        val pending = updates.last()
-        assertTrue("the list comes after the replay, got $pending", pending is SessionUpdate.PendingQuestions)
-        pending as SessionUpdate.PendingQuestions
+        val pending = updates.filterIsInstance<SessionUpdate.PendingQuestions>().single()
+        assertTrue("the list comes after the replay, got $updates", updates.indexOf(pending) > updates.indexOfLast { it is SessionUpdate.Event })
         assertEquals(listOf("q-open"), pending.questions.map { it.questionId })
         assertEquals(3L, pending.headSeq)
         h.finish()

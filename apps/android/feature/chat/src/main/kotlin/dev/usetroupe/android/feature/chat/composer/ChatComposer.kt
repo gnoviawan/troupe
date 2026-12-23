@@ -84,8 +84,14 @@ fun ChatComposer(
             ViewOnlyComposer(viewOnly, onEvent)
             return@Column
         }
+        val inputFocus = remember { FocusRequester() }
         state.permission?.let { PermissionPrompt(it, onEvent) }
-        state.question?.let { question -> QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }) }
+        state.question?.let { question ->
+            QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = { inputFocus.requestFocus() })
+        }
+        state.elicitation?.let { form -> ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
+        state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
+        if (state.reconnecting) ReconnectingBanner()
         if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
         state.menu?.let { menu ->
             InlineMenuPanel(menu, state.assist, onAssist = { onEvent(ComposerEvent.Assist(it)) }, onPicker = { onEvent(ComposerEvent.Picker(it)) })
@@ -103,6 +109,7 @@ fun ChatComposer(
                 editor = editor,
                 onDraftChange = { onEvent(ComposerEvent.DraftChanged(it)) },
                 onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerEvent.Send) },
+                focusRequester = inputFocus,
             )
             ComposerToolbar(
                 onAdd = { onEvent(ComposerEvent.OpenAddSheet) },

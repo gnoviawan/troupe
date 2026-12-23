@@ -304,6 +304,21 @@ class TranscriptRepository(
         }
     }
 
+    /**
+     * Drops [requestId] from whichever open chat holds it: this device's answer landed. The host
+     * sends no event for an answer (`web/permissions/elicitations.rs` `settle`).
+     */
+    fun settleElicitation(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingElicitations.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settleElicitation(model, requestId)
+                }
+            }
+        }
+    }
+
     /** Closes the stream of [chatId] and persists its cursor; the model stays readable. */
     fun close(chatId: SessionId) {
         val entry = opened.remove(chatId.value) ?: return
@@ -329,12 +344,21 @@ class TranscriptRepository(
         }
         entry.stream = stream
         entry.job = scope.launch {
+            // The host's pending permissions (the subscribe reply's list, then live adds and
+            // resolves) reach the card even when the log does not carry the request.
+            val restoring = launch {
+                stream.pendingPermissions.collect { listed ->
+                    entry.state.value = TranscriptFold.restorePermissions(entry.state.value, listed)
+                }
+            }
             try {
                 stream.updates.collect { update -> onUpdate(chatId, entry, update) }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 DataLog.warn("session stream ${chatId.value} ended: ${simpleNameOf(failure)}")
+            } finally {
+                restoring.cancel()
             }
         }
     }
@@ -346,14 +370,21 @@ class TranscriptRepository(
                 val snapshot = update.snapshot
                 val events = snapshot.events.map { it.seq to it.decode() }
                 val rebuilt = TranscriptFold.fromSnapshot(entry.state.value, snapshot.logEpoch, snapshot.watermark, events)
-                entry.state.value = snapshot.pendingQuestions
+                val withQuestions = snapshot.pendingQuestions
                     ?.let { TranscriptFold.restoreQuestions(rebuilt, it, snapshot.headSeq) }
                     ?: rebuilt
+                val withElicitations = snapshot.pendingElicitations
+                    ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
+                    ?: withQuestions
+                // A reset replaces the log, and the snapshot carries the pending list of the same moment.
+                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty())
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
             }
             is SessionUpdate.PendingQuestions ->
                 entry.state.value = TranscriptFold.restoreQuestions(entry.state.value, update.questions, update.headSeq)
+            is SessionUpdate.PendingElicitations ->
+                entry.state.value = TranscriptFold.restoreElicitations(entry.state.value, update.elicitations, update.headSeq)
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, runState = RunState.Idle, openTurn = null)
                 entry.stream?.close()

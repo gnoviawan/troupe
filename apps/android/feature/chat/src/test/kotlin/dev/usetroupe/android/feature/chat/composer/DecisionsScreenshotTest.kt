@@ -53,7 +53,6 @@ class DecisionsScreenshotTest {
 
     @Test fun questionLight() = composer("c-question-light", ComposerFakes.question, dark = false)
 
-    @Test fun questionHidden() = composer("c-question_hidden", ComposerFakes.questionHidden)
 
     @Test fun questionMulti() = composer("c-question_multi", ComposerFakes.composerQuestionMulti)
 
@@ -102,18 +101,6 @@ class DecisionsScreenshotTest {
         composeRule.onNodeWithTag("composer-stop").assertDoesNotExist()
         composeRule.onNodeWithText("Ask to make changes").performClick()
         assertEquals(listOf<ComposerEvent>(ComposerEvent.AskToMakeChanges), events)
-    }
-
-    @Test
-    fun hidingTheQuestionKeepsAOneLineBar() {
-        var state by mutableStateOf(ComposerFakes.question)
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(state, onEvent = { state = state.reduce(it) }) }
-        }
-        composeRule.onNodeWithContentDescription("Hide question").performClick()
-        composeRule.onNodeWithText("1 question waiting").assertIsDisplayed()
-        composeRule.onNodeWithText("Answer").performClick()
-        composeRule.onNodeWithText("Next").assertExists()
     }
 }
 

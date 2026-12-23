@@ -33,7 +33,6 @@ sealed interface QuestionEvent {
     data class Pick(val value: String) : QuestionEvent
     data class OtherTextChanged(val text: String) : QuestionEvent
     data class Page(val index: Int) : QuestionEvent
-    data class Minimize(val minimized: Boolean) : QuestionEvent
     data object Skip : QuestionEvent
     data object Next : QuestionEvent
     data object Submit : QuestionEvent
@@ -77,6 +76,7 @@ sealed interface ComposerEvent {
 
     data class Picker(val event: ModelPickerEvent) : ComposerEvent
     data class Question(val event: QuestionEvent) : ComposerEvent
+    data class Elicitation(val event: ElicitationEvent) : ComposerEvent
 
     /** Leave Edit and resend: the draft is cleared (v2 G2 "Cancel"). */
     data object CancelEdit : ComposerEvent
@@ -104,6 +104,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     }
     is ComposerEvent.Picker -> copy(picker = picker.reduce(event.event))
     is ComposerEvent.Question -> copy(question = question?.reduce(event.event))
+    is ComposerEvent.Elicitation -> copy(elicitation = elicitation?.reduce(event.event))
     ComposerEvent.CancelEdit -> copy(draft = ComposerDraft(), editing = false)
     else -> this
 }
@@ -139,7 +140,6 @@ fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {
         is QuestionEvent.Pick -> withStep(step.pick(event.value))
         is QuestionEvent.OtherTextChanged -> withStep(step.typeOther(event.text))
         is QuestionEvent.Page -> copy(index = event.index.coerceIn(0, steps.lastIndex))
-        is QuestionEvent.Minimize -> copy(minimized = event.minimized)
         QuestionEvent.Skip -> {
             val skipped = withStep(step.copy(selected = emptySet(), otherText = "", skipped = true))
             if (index < steps.lastIndex) skipped.copy(index = index + 1) else skipped

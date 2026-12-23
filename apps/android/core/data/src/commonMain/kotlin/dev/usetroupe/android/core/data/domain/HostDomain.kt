@@ -56,6 +56,7 @@ class HostDomain(
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
+        onElicitationSettled = transcript::settleElicitation,
     )
 
     val switches: AgentSwitches = AgentSwitches(

@@ -190,6 +190,51 @@ class EventGoldenTest {
     }
 
     @Test
+    fun elicitationRequestEvent() {
+        val asked = event("elicitation_request") as SessionEvent.ElicitationRequested
+        assertEquals(AgentId("e57cf051-ca37-42f1-ba67-7be8bfeb93c0"), asked.agentId)
+        assertEquals(SessionId("sess-b9ac9edb"), asked.sessionId)
+        assertEquals("elicit-38d95c49-639d-445a-8aa0-1b756e10eec1", asked.requestId)
+        assertEquals(ElicitationMode.Form, asked.mode)
+        assertEquals("Name the branch to test", asked.message)
+        assertNull(asked.url)
+        assertEquals(false, asked.allowOther)
+        assertEquals(listOf("branch", "env", "verbose"), asked.fields.map { it.name })
+        assertEquals(
+            listOf(ElicitationFieldKind.Text, ElicitationFieldKind.Choice, ElicitationFieldKind.Bool),
+            asked.fields.map { it.kind },
+        )
+        assertEquals(listOf(true, false, false), asked.fields.map { it.required })
+        assertEquals(
+            listOf(ElicitationOption("staging", "staging"), ElicitationOption("production", "production")),
+            asked.fields[1].options,
+        )
+        assertNull(asked.fields[0].title)
+    }
+
+    @Test
+    fun aUrlElicitationAndAFieldKindThisModelDoesNotKnowDecode() {
+        val link = Json.parseToJsonElement(
+            """{"agentId":"a","sessionId":"s","requestId":"e-1","mode":"url","message":"Sign in to continue",
+               "url":"https://example.com/auth","fields":[],"allowOther":false}""",
+        )
+        val asked = SessionEvents.decode(WsEventType.ElicitationRequest, link) as SessionEvent.ElicitationRequested
+        assertEquals(ElicitationMode.Url, asked.mode)
+        assertEquals("https://example.com/auth", asked.url)
+        assertTrue(asked.fields.isEmpty())
+
+        val form = Json.parseToJsonElement(
+            """{"agentId":"a","sessionId":"s","requestId":"e-2","mode":"form","message":"When?",
+               "fields":[{"name":"day","kind":"date","required":true,"title":"Day","description":"Pick a day","options":[]}],
+               "allowOther":true}""",
+        )
+        val dated = SessionEvents.decode(WsEventType.ElicitationRequest, form) as SessionEvent.ElicitationRequested
+        assertEquals(ElicitationFieldKind("date"), dated.fields.single().kind)
+        assertEquals("Day", dated.fields.single().title)
+        assertEquals(withoutNulls(form), withoutNulls(SessionEvents.encode(dated)))
+    }
+
+    @Test
     fun aMultiCardinalityOptionAllowsSeveralPicks() {
         val payload = Json.parseToJsonElement(
             """{"agentId":"a","sessionId":"s","questionId":"q","question":"Which?",

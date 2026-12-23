@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.ElicitationOption
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.QuestionOption
@@ -57,6 +58,15 @@ data class TranscriptModel(
     val backgroundCommands: HeldBackgroundCommands? = null,
     /** Agent questions waiting for an answer, oldest first. Not drawn in the timeline. */
     val pendingQuestions: List<QuestionCard> = emptyList(),
+    /** MCP elicitations waiting for an answer, oldest first. Not drawn in the timeline. */
+    val pendingElicitations: List<ElicitationCard> = emptyList(),
+    /**
+     * Permission requests the host still holds that this chat's log does not carry: a host ticket
+     * or approval raised before the chat opened, restored from the subscribe reply's
+     * `pendingPermissions` (`src-tauri/src/web/ws/subscribe.rs` `attach_pending_prompts`). They
+     * join [pendingPermissions] unless an item for the same request is in [items].
+     */
+    val restoredPermissions: List<PermissionCard> = emptyList(),
     /**
      * The agent's slash commands: the newest `commands_update`, else the restored
      * `MaterializedSessionPayload.commands`. Null until either says, so "none" and "not heard yet" differ.
@@ -79,13 +89,13 @@ data class TranscriptModel(
 
     val lastTurn: Turn? get() = turns.lastOrNull()
 
-    /** Permission cards waiting for an answer, oldest first. */
+    /** Permission cards waiting for an answer, oldest first, then the restored ones the log lacks. */
     val pendingPermissions: List<PermissionCard>
-        get() = items.mapNotNull { item ->
-            when (item) {
-                is TranscriptItem.Permission -> item.takeIf { it.answeredBy == null }?.card
-                else -> null
-            }
+        get() {
+            val waiting = items.mapNotNull { item -> (item as? TranscriptItem.Permission)?.takeIf { it.answeredBy == null }?.card }
+            if (restoredPermissions.isEmpty()) return waiting
+            val inLog = items.mapNotNullTo(HashSet()) { (it as? TranscriptItem.Permission)?.card?.requestId }
+            return waiting + restoredPermissions.filter { it.requestId !in inLog }
         }
 
     /** True while the agent is writing, thinking or running a tool. */
@@ -357,6 +367,76 @@ data class QuestionCard(
     val multiSelect: Boolean = false,
     val seq: Long = 0,
 )
+
+/**
+ * One MCP elicitation waiting for an answer, the shape both `elicitation_request` and the
+ * `pendingElicitations` lists give (`events.rs` `ElicitationRequestEvent`). The host sends no
+ * event for an answer (`web/permissions/elicitations.rs`), so it leaves when that agent's turn
+ * ends (`prompt_complete` releases the host ticket, `web/sink/tickets.rs` `release_turn_tickets`), when this
+ * device's answer lands, or when a later pending list leaves it out. [seq] is the log seq it
+ * arrived at, `0` when it came from a pending list.
+ */
+data class ElicitationCard(
+    val requestId: String,
+    val sessionId: SessionId,
+    val agentId: AgentId,
+    /** What the agent asks, shown above the form or the link. */
+    val message: String,
+    val ask: ElicitationAsk,
+    val seq: Long = 0,
+)
+
+/** What an elicitation asks the user to do. */
+sealed interface ElicitationAsk {
+    /**
+     * Fill in [fields]. The accepted answer is a JSON object keyed by [FormField.name], each value
+     * typed per [FormField.kind]; an unanswered optional field is left out (`ElicitationPrompt.tsx`
+     * `submit`). With [allowOther], a choice field also takes a typed answer outside its options.
+     */
+    data class Form(val fields: List<FormField>, val allowOther: Boolean) : ElicitationAsk
+
+    /** Open [url], which the host checked is safe to open on a remote device, then accept or decline. */
+    data class Url(val url: String) : ElicitationAsk
+}
+
+/** One field of an [ElicitationAsk.Form] (`events.rs` `ElicitationField`). */
+data class FormField(
+    val name: String,
+    val kind: FormFieldKind,
+    val required: Boolean,
+    val title: String? = null,
+    /** The question or help text under the label. */
+    val description: String? = null,
+    /** The choices of a [FormFieldKind.Choice] or [FormFieldKind.MultiChoice] field. */
+    val options: List<ElicitationOption> = emptyList(),
+) {
+    /** The header chip: the title, else the field name (`ElicitationPrompt.tsx`). */
+    val label: String get() = title?.takeIf { it.isNotBlank() } ?: name
+}
+
+/** What a [FormField] takes, and the JSON type its answer goes back as. */
+enum class FormFieldKind {
+    /** A JSON string. */
+    Text,
+
+    /** A finite JSON number. */
+    Number,
+
+    /** A whole JSON number. */
+    Integer,
+
+    /** A JSON boolean. */
+    Bool,
+
+    /** One option's value, as a JSON string. */
+    Choice,
+
+    /** Some options' values, as a JSON array of strings. */
+    MultiChoice,
+
+    /** A kind a newer host sent that this app does not know. */
+    Unknown,
+}
 
 /** A status line under the working row. */
 data class Notice(val kind: NoticeKind, val text: String)

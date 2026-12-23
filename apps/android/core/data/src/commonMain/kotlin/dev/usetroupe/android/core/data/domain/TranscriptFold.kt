@@ -4,6 +4,9 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.ChunkRole
 import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.ElicitationField
+import dev.usetroupe.android.core.model.ElicitationFieldKind
+import dev.usetroupe.android.core.model.ElicitationMode
 import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
@@ -46,6 +49,9 @@ import kotlinx.serialization.json.longOrNull
  * - `question_request` adds a question, `question_cancelled` withdraws it, and `prompt_complete`
  *   drops the questions of the agent whose turn ended. A question answered on another device sends
  *   no event: the next pending list drops it ([restoreQuestions]).
+ * - `elicitation_request` adds an elicitation the same way, and `prompt_complete` drops those of
+ *   the agent whose turn ended. No event says one was answered or withdrawn: the next pending list
+ *   drops it ([restoreElicitations], `src-tauri/src/web/permissions/elicitations.rs`).
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
  * - `commands_update` replaces the slash-command list the composer's `/` menu offers.
@@ -136,6 +142,9 @@ object TranscriptFold {
                     lastError = event.error?.let { TranscriptError(it.message, it.code, it.providerCode) },
                     stopped = event.stopReason == StopReason.Cancelled,
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
+                    pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
+                    // The host releases a turn's tickets when it ends (`web/sink/tickets.rs` `release_turn_tickets`).
+                    restoredPermissions = next.restoredPermissions.filter { it.agentId != event.agentId },
                 )
             }
 
@@ -170,17 +179,7 @@ object TranscriptFold {
 
             is SessionEvent.PermissionRequested -> {
                 val key = "perm:${event.requestId}"
-                val card = PermissionCard(
-                    requestId = event.requestId,
-                    sessionId = event.sessionId,
-                    agentId = event.agentId,
-                    title = event.toolCall.title ?: event.toolCall.kind?.value.orEmpty(),
-                    kind = event.toolCall.kind ?: ToolKind.Other,
-                    toolCallId = event.toolCall.toolCallId,
-                    options = event.options,
-                    turnId = event.turnId,
-                    seq = seq,
-                )
+                val card = permissionCard(event, seq)
                 val index = items.indexOfFirst { it is TranscriptItem.Permission && it.card.requestId == event.requestId }
                 if (index >= 0) {
                     items[index] = TranscriptItem.Permission(key = key, seq = seq, card = card)
@@ -190,6 +189,9 @@ object TranscriptFold {
             }
 
             is SessionEvent.PermissionResolved -> {
+                if (next.restoredPermissions.any { it.requestId == event.requestId }) {
+                    next = next.copy(restoredPermissions = next.restoredPermissions.filter { it.requestId != event.requestId })
+                }
                 val index = items.indexOfFirst {
                     it is TranscriptItem.Permission && it.card.requestId == event.requestId
                 }
@@ -212,6 +214,18 @@ object TranscriptFold {
             }
 
             is SessionEvent.QuestionCancelled -> next = next.withoutQuestion(event.questionId)
+
+            is SessionEvent.ElicitationRequested -> {
+                val card = elicitationCard(event, seq)
+                val known = next.pendingElicitations.indexOfFirst { it.requestId == card.requestId }
+                next = next.copy(
+                    pendingElicitations = if (known < 0) {
+                        next.pendingElicitations + card
+                    } else {
+                        next.pendingElicitations.toMutableList().also { it[known] = card }
+                    },
+                )
+            }
 
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
 
@@ -265,6 +279,82 @@ object TranscriptFold {
         seq = seq,
     )
 
+    /**
+     * The host's pending elicitations as of [throughSeq] replace the ones it covers, by the rule
+     * [restoreQuestions] follows: one raised at or before [throughSeq] that the list leaves out was
+     * answered or released, and one that arrived live after it stays.
+     */
+    fun restoreElicitations(
+        model: TranscriptModel,
+        listed: List<SessionEvent.ElicitationRequested>,
+        throughSeq: Long,
+    ): TranscriptModel {
+        val known = model.pendingElicitations.associateBy { it.requestId }
+        val restored = listed.map { elicitationCard(it, known[it.requestId]?.seq ?: 0) }
+        val ids = restored.mapTo(HashSet()) { it.requestId }
+        val later = model.pendingElicitations.filter { it.seq > throughSeq && it.requestId !in ids }
+        return model.copy(pendingElicitations = restored + later).recompute()
+    }
+
+    /**
+     * The host's pending permission requests for the chat replace the restored ones: a request the
+     * log already folded stays an item, and one the log lacks (raised before the chat opened, or
+     * a host ticket) becomes a card. The PWA restores the same list on subscribe.
+     */
+    fun restorePermissions(model: TranscriptModel, listed: List<SessionEvent.PermissionRequested>): TranscriptModel {
+        val cards = listed.map { permissionCard(it, seq = 0) }
+        if (cards == model.restoredPermissions) return model
+        return model.copy(restoredPermissions = cards).recompute()
+    }
+
+    private fun permissionCard(event: SessionEvent.PermissionRequested, seq: Long) = PermissionCard(
+        requestId = event.requestId,
+        sessionId = event.sessionId,
+        agentId = event.agentId,
+        title = event.toolCall.title ?: event.toolCall.kind?.value.orEmpty(),
+        kind = event.toolCall.kind ?: ToolKind.Other,
+        toolCallId = event.toolCall.toolCallId,
+        options = event.options,
+        turnId = event.turnId,
+        seq = seq,
+    )
+
+    /** This device's answer landed: the elicitation leaves the model. */
+    fun settleElicitation(model: TranscriptModel, requestId: String): TranscriptModel =
+        model.copy(pendingElicitations = model.pendingElicitations.filter { it.requestId != requestId }).recompute()
+
+    /**
+     * A URL request with its URL is a link to open; anything else, a mode this app does not know
+     * included, reads as a form with the fields it carries, so the user can still answer or decline.
+     */
+    private fun elicitationCard(event: SessionEvent.ElicitationRequested, seq: Long) = ElicitationCard(
+        requestId = event.requestId,
+        sessionId = event.sessionId,
+        agentId = event.agentId,
+        message = event.message,
+        ask = event.url?.takeIf { event.mode == ElicitationMode.Url }?.let { ElicitationAsk.Url(it) }
+            ?: ElicitationAsk.Form(event.fields.map { formField(it) }, event.allowOther),
+        seq = seq,
+    )
+
+    private fun formField(field: ElicitationField) = FormField(
+        name = field.name,
+        kind = FORM_FIELD_KINDS[field.kind] ?: FormFieldKind.Unknown,
+        required = field.required,
+        title = field.title,
+        description = field.description,
+        options = field.options,
+    )
+
+    private val FORM_FIELD_KINDS: Map<ElicitationFieldKind, FormFieldKind> = mapOf(
+        ElicitationFieldKind.Text to FormFieldKind.Text,
+        ElicitationFieldKind.Number to FormFieldKind.Number,
+        ElicitationFieldKind.Integer to FormFieldKind.Integer,
+        ElicitationFieldKind.Bool to FormFieldKind.Bool,
+        ElicitationFieldKind.Choice to FormFieldKind.Choice,
+        ElicitationFieldKind.MultiChoice to FormFieldKind.MultiChoice,
+    )
+
     /** Folds a batch in log order. */
     fun applyAll(model: TranscriptModel, events: Iterable<Pair<Long, SessionEvent>>): TranscriptModel {
         var next = model
@@ -291,6 +381,7 @@ object TranscriptFold {
             openTurn = null,
             agentWorking = false,
             pendingQuestions = emptyList(),
+            pendingElicitations = emptyList(),
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
@@ -665,13 +756,14 @@ object TranscriptFold {
     }
 
     /**
-     * The run state after a fold: an open turn or a working agent is running, waiting cards and
-     * questions ask for input, and a remembered error with nothing running is a failed turn.
+     * The run state after a fold: an open turn or a working agent is running, waiting cards,
+     * questions and elicitations ask for input, and a remembered error with nothing running is a failed turn.
      */
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
             openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() -> RunState.NeedsInput
+            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ->
+                RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }

@@ -41,6 +41,15 @@ sealed interface SessionUpdate {
      */
     data class PendingQuestions(val questions: List<SessionEvent.QuestionRequested>, val headSeq: Long) : SessionUpdate
 
+    /**
+     * The host's unanswered elicitations of the session from a `subscribe` reply, oldest first
+     * (`payloads.rs` `SessionSubscribeReply.pending_elicitations`, filled by
+     * `src-tauri/src/web/ws/subscribe.rs` `attach_pending_prompts`). Same rules as
+     * [PendingQuestions]: nothing in the log says an elicitation was answered, so the list is the
+     * truth for every request raised at or before [headSeq].
+     */
+    data class PendingElicitations(val elicitations: List<SessionEvent.ElicitationRequested>, val headSeq: Long) : SessionUpdate
+
     /** `not_found`: the host no longer has the session; the subscription ended. */
     data object Gone : SessionUpdate
 
@@ -329,6 +338,7 @@ internal class SessionRegistry(private val host: LinkHost) {
         entry.pending.value = body.pendingPermissions.orEmpty()
         val outcome = goLive(link, entry, syncing)
         body.pendingQuestions?.let { entry.out.trySend(SessionUpdate.PendingQuestions(it, body.headSeq)) }
+        body.pendingElicitations?.let { entry.out.trySend(SessionUpdate.PendingElicitations(it, body.headSeq)) }
         return outcome
     }
 

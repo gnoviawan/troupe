@@ -248,6 +248,30 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.QuestionCancelled
     }
 
+    /**
+     * `elicitation_request` (`events.rs` `ElicitationRequestEvent`): an MCP elicitation the agent
+     * forwarded, answered with `respond_elicitation`. Also restored from `pendingElicitations`,
+     * the session's unanswered requests oldest first (`web/permissions/elicitations.rs`
+     * `pending_requests`). A [ElicitationMode.Form] request carries [fields] and no [url]; a
+     * [ElicitationMode.Url] request carries a [url] the host checked is safe to open on a remote
+     * device and no fields (`acp/manager/driver.rs` `CreateElicitationRequest`). No event says
+     * one was answered: it leaves on the answer, its agent's turn end, or the next pending list.
+     */
+    @Serializable
+    data class ElicitationRequested(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val requestId: String,
+        val mode: ElicitationMode,
+        val message: String,
+        val url: String? = null,
+        val fields: List<ElicitationField>,
+        /** Each choice field may take a typed answer outside its options (`_meta["cognition.ai/allowOther"]`). */
+        val allowOther: Boolean,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.ElicitationRequest
+    }
+
     /** `models_update`: replaces the model list. */
     @Serializable
     data class ModelsUpdated(
@@ -321,6 +345,33 @@ data class QuestionOption(
         const val MULTI: String = "multi"
     }
 }
+
+/**
+ * One primitive field of an elicitation form (`events.rs` `ElicitationField`). Its answer goes
+ * into `respond_elicitation.content` under [name]. [title] is the header chip and [description]
+ * the question under it; a UI falls back to [name] when [title] is absent (`ElicitationPrompt.tsx`).
+ * Only the choice kinds carry [options].
+ */
+@Serializable
+data class ElicitationField(
+    val name: String,
+    val kind: ElicitationFieldKind,
+    val required: Boolean,
+    val title: String? = null,
+    val description: String? = null,
+    val options: List<ElicitationOption>,
+)
+
+/**
+ * One choice of an `enum` or `multi-enum` field (`events.rs` `ElicitationOption`). [value] is what
+ * goes back in the answer, [label] what to show.
+ */
+@Serializable
+data class ElicitationOption(
+    val value: String,
+    val label: String,
+    val description: String? = null,
+)
 
 /** The failure behind an `error` or `timeout` terminator (`events.rs` `TurnErrorSummary`). */
 @Serializable
@@ -429,6 +480,8 @@ object SessionEvents {
             TroupeJson.encodeToJsonElement(SessionEvent.QuestionRequested.serializer(), event)
         is SessionEvent.QuestionCancelled ->
             TroupeJson.encodeToJsonElement(SessionEvent.QuestionCancelled.serializer(), event)
+        is SessionEvent.ElicitationRequested ->
+            TroupeJson.encodeToJsonElement(SessionEvent.ElicitationRequested.serializer(), event)
         is SessionEvent.ModelsUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModelsUpdated.serializer(), event)
         is SessionEvent.ModeUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.ModeUpdated.serializer(), event)
         is SessionEvent.ConfigOptionsUpdated ->
@@ -459,6 +512,7 @@ object SessionEvents {
         WsEventType.PermissionResolved -> SessionEvent.PermissionResolved.serializer()
         WsEventType.QuestionRequest -> SessionEvent.QuestionRequested.serializer()
         WsEventType.QuestionCancelled -> SessionEvent.QuestionCancelled.serializer()
+        WsEventType.ElicitationRequest -> SessionEvent.ElicitationRequested.serializer()
         WsEventType.ModelsUpdate -> SessionEvent.ModelsUpdated.serializer()
         WsEventType.ModeUpdate -> SessionEvent.ModeUpdated.serializer()
         WsEventType.ConfigOptionsUpdate -> SessionEvent.ConfigOptionsUpdated.serializer()

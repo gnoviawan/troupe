@@ -1,5 +1,5 @@
 # The seeded chat answers one prompt (its frames land in the device cache), then the
-# server stops and the offline host screen lists the cached chats. The server stays down:
+# server stops: the chat shows its offline state, and Home the cached chats. The server stays down:
 # the calling flow starts it again.
 appId: ${APP_ID}
 ---
@@ -16,7 +16,13 @@ appId: ${APP_ID}
     file: ../scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
-# The saved chats cover the shell after 30 s of retrying (the reconnect escalation).
+# After 30 s of retrying (the reconnect escalation) the open chat says its computer is offline
+# (v2 I6); back on Home the saved chats cover the shell.
+- extendedWaitUntil:
+    visible: "(?s).* is offline"
+    timeout: 60000
+- assertVisible: "Try again"
+- tapOn: "Back"
 - extendedWaitUntil:
     visible: "Saved on this phone"
-    timeout: 60000
+    timeout: 30000
