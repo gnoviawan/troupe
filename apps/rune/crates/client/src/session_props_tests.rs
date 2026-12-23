@@ -9,24 +9,28 @@
 //! between, time passes, a host forgets its sessions, a host starts refusing the exchange or
 //! loses the route, and requests are dropped halfway.
 //!
-//! The hosts judge every message the client sends:
+//! The hosts judge when the client asks for a session and which one each request carries. They
+//! do not check the exchange's body (host id, nonce, signature); the example tests do. The rules:
 //! - a request carries its own host's current session, before its refresh time;
 //! - a request goes without a session only while a failed exchange is backing off;
 //! - an exchange starts only when none runs for that host, no back-off holds, and the current
 //!   session is stale or was just refused to this request;
 //! - a request that waited behind an exchange the host refused does not start its own;
+//! - a request ends with the host's refusal only when that host refused an exchange after the
+//!   request had asked for a session;
 //! - a request is sent at most twice, the second time with another session, and it gives up
 //!   after one 401 only when no new session could be had.
 //!
-//! At the end every request finishes, and once the hosts work a new one succeeds.
+//! At the end every request finishes, polled only when something woke it, and once the hosts work a new one succeeds.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -100,6 +104,8 @@ struct HostState {
     /// Requests waiting for the exchange, and those of them a refusal has answered.
     waiting: HashSet<usize>,
     answered: HashSet<usize>,
+    /// When it last refused an exchange, until it issues a session.
+    refused_at: Option<u64>,
 }
 
 #[derive(Default)]
@@ -107,6 +113,8 @@ struct Request {
     sent: Vec<Option<String>>,
     /// The session the host last refused to it.
     refused: Option<String>,
+    /// When it last asked for a session.
+    asked_at: Option<u64>,
 }
 
 struct Net {
@@ -189,6 +197,7 @@ impl Net {
         let (_, _, challenged_at) = h.exchange.take().expect("an exchange");
         if h.mode == Mode::Refuses {
             h.answered.extend(h.waiting.iter().copied());
+            h.refused_at = Some(now);
             return (
                 401,
                 json!({ "code": "DEVICE_PENDING", "error": "waiting for approval" }),
@@ -205,6 +214,7 @@ impl Net {
             refresh_at: asked_at + life - (life / 5).min(30_000),
         });
         h.answered.clear();
+        h.refused_at = None;
         self.just_issued.set(Some(id));
         (200, json!({ "session": bearer, "expiresAt": expires_at }))
     }
@@ -281,8 +291,14 @@ impl Net {
             .get(&id)
             .map_or(Vec::new(), |r| r.sent.clone());
         let backing_off = self.now.get() < self.hosts.borrow()[host].backoff_until;
+        let asked_at = self.requests.borrow().get(&id).and_then(|r| r.asked_at);
+        let refused = asked_at.is_some_and(|asked| {
+            self.hosts.borrow()[host]
+                .refused_at
+                .is_some_and(|at| asked <= at)
+        });
         let fair = match &sent[..] {
-            sent if code == "DEVICE_PENDING" => sent.len() < 2,
+            sent if code == "DEVICE_PENDING" => sent.len() < 2 && refused,
             // Sent without a session: a 401 is its answer.
             [None] => true,
             [Some(_)] => backing_off,
@@ -302,16 +318,25 @@ impl Net {
     }
 }
 
-/// Ready at the second poll, as a network reply is.
+/// Ready at the second poll, as a network reply is. The reply wakes the request.
 fn trip() -> impl Future<Output = ()> {
     let mut sent = false;
-    std::future::poll_fn(move |_| {
+    std::future::poll_fn(move |cx| {
         if std::mem::replace(&mut sent, true) {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
+            return Poll::Ready(());
         }
+        cx.waker().wake_by_ref();
+        Poll::Pending
     })
+}
+
+/// Whether a request was woken since its last poll.
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 struct Wire {
@@ -323,6 +348,12 @@ struct Wire {
 impl Exchange for Wire {
     type Guard = LocalFlight;
     async fn guard(&self, key: &str) -> LocalFlight {
+        self.net
+            .requests
+            .borrow_mut()
+            .entry(self.id)
+            .or_default()
+            .asked_at = Some(self.net.now.get());
         self.net.hosts.borrow_mut()[self.host]
             .waiting
             .insert(self.id);
@@ -366,11 +397,12 @@ fn device() -> DeviceAuth {
     DeviceAuth::new(store)
 }
 
-type Running<'a> = (
-    usize,
-    usize,
-    Pin<Box<dyn Future<Output = Result<(), HttpError>> + 'a>>,
-);
+struct Running<'a> {
+    host: usize,
+    id: usize,
+    request: Pin<Box<dyn Future<Output = Result<(), HttpError>> + 'a>>,
+    woken: Arc<Woken>,
+}
 
 fn start<'a>(
     net: &Rc<Net>,
@@ -396,18 +428,27 @@ fn start<'a>(
         })
         .await
     };
-    (host, id, Box::pin(request))
+    Running {
+        host,
+        id,
+        request: Box::pin(request),
+        woken: Arc::new(Woken(AtomicBool::new(true))),
+    }
 }
 
 /// Poll request `at` once, and take it out when it finishes.
 fn poll(net: &Net, running: &mut Vec<Running<'_>>, at: usize) -> Option<Result<(), HttpError>> {
-    let (host, id, request) = &mut running[at];
+    let Running {
+        host,
+        id,
+        request,
+        woken,
+    } = &mut running[at];
     let (host, id) = (*host, *id);
     net.just_issued.set(None);
-    let Poll::Ready(result) = request
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    else {
+    woken.0.store(false, Ordering::Relaxed);
+    let waker = Waker::from(Arc::clone(woken));
+    let Poll::Ready(result) = request.as_mut().poll(&mut Context::from_waker(&waker)) else {
         return None;
     };
     net.finished(host, id, &result);
@@ -440,6 +481,7 @@ proptest! {
             backoff_until: 0,
             waiting: HashSet::new(),
             answered: HashSet::new(),
+            refused_at: None,
         };
         let net = Rc::new(Net {
             now: Cell::new(T0),
@@ -480,7 +522,7 @@ proptest! {
                     poll(&net, &mut running, at);
                 }
                 Step::Drop(at) => {
-                    let (host, id, request) = running.remove(at.index(running.len()));
+                    let Running { host, id, request, .. } = running.remove(at.index(running.len()));
                     drop(request);
                     net.forget(host, id);
                 }
@@ -488,14 +530,11 @@ proptest! {
             right(&net, &format!("step {i} ({step:?})"))?;
         }
 
-        // Everything still running finishes.
-        let mut rounds = 0;
+        // Everything still running finishes, polled only when something woke it.
         while !running.is_empty() {
-            rounds += 1;
-            prop_assert!(rounds < 20 * (next + 1), "{} requests never finish", running.len());
-            for at in (0..running.len()).rev() {
-                poll(&net, &mut running, at);
-            }
+            let woken = running.iter().position(|r| r.woken.0.load(Ordering::Relaxed));
+            prop_assert!(woken.is_some(), "{} requests are never woken", running.len());
+            poll(&net, &mut running, woken.expect("a woken request"));
             right(&net, "while finishing")?;
         }
         // Once the hosts work and the back-off is over, a new request succeeds.
