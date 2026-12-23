@@ -155,7 +155,7 @@ pub struct CrashDrain {
 }
 
 /// `current_id` is the install ID, or `None` while error reports are off. It
-/// is asked again before each send, so turning them off stops a drain in
+/// is asked again for each send, so turning them off stops a drain in
 /// progress. A record of another ID is deleted: a panic during a reset can
 /// write one after the reset cleared the files. A record whose file is gone is
 /// not sent: turning error reports off deletes the files, and they may be on
@@ -201,8 +201,10 @@ pub async fn drain(
             continue;
         }
         let body = serde_json::to_vec(&json!({ "batch": [record.event] })).unwrap_or_default();
-        match transport.post(&body).await {
+        let may_leave = || current_id() == Some(install_id) && path.exists();
+        match transport.post(|| may_leave().then(|| body.clone())).await {
             SendOutcome::Delivered => drained.delivered += 1,
+            SendOutcome::Withheld => drained.removed += 1,
             SendOutcome::Drop(reason) => {
                 tracing::warn!(target: "telemetry", %reason, "crash report rejected, dropped");
             }

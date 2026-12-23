@@ -298,12 +298,7 @@ pub async fn accept_prompt_turn(
         }
     });
     match accepted_rx.await {
-        Ok(Ok(running)) => {
-            if origin == TurnOrigin::User {
-                crate::telemetry::user_turn();
-            }
-            Ok(PromptAdmission::Running(running))
-        }
+        Ok(Ok(running)) => Ok(PromptAdmission::Running(running)),
         Ok(Err(error)) => Err(error),
         Err(_) => Err(PromptTurnError::Failed(
             "prompt acceptance task ended unexpectedly".to_string(),
@@ -358,6 +353,9 @@ async fn start_claimed_prompt(
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
         .await
         .map_err(PromptTurnError::Failed)?;
+    if origin == TurnOrigin::User {
+        crate::telemetry::user_turn();
+    }
 
     // The record was sequenced and enqueued, so a flush failure must not
     // unwind the accepted turn. The error text may embed the raw session

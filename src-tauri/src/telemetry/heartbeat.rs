@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{AgentKind, AgentSet, Heartbeat};
+use super::write_owner_only;
 
 pub const FILE: &str = "heartbeat.json";
 pub const WEEK_DAYS: i64 = 7;
@@ -83,11 +84,7 @@ pub fn load(dir: &Path) -> Tally {
 }
 
 pub fn save(dir: &Path, tally: &Tally) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    let text = serde_json::to_vec(tally).map_err(std::io::Error::other)?;
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path(dir))
+    write_owner_only(dir, FILE, tally)
 }
 
 #[cfg(target_os = "linux")]

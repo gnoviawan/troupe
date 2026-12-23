@@ -1,21 +1,23 @@
-//! The active model's options at the foot of the panel: Effort as a segmented track, Context
-//! window and the other choices as rows that open a flyout, Fast mode and the other on/off
-//! options as switches.
+//! The controls of the active model's options: Effort as a segmented track, Context window and
+//! the other choices as buttons or rows that open a flyout, Fast mode and the other on/off
+//! options as switches. The strip lays out those it has the room for ([`super::strip`]); the
+//! rest list as rows.
 
 use std::rc::Rc;
 
 use model::selector::{ChoiceSection, OptionChoice};
-use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
+use rune::{Color, El, Key, KeyEvent, Tx, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::flyout::{ChoiceMenu, REJECTED_TITLE, open_choices, option_flyout};
-use super::panel::PANEL_WIDTH;
-use super::rows::{PANEL_PAD, ROW_PX, section_label};
-use super::{SelectorAct, SelectorHooks};
+use super::rows::{ROW_PX, Scale, move_focus};
+use super::{MODE_OPTION, SelectorAct, SelectorHooks, SelectorSpec};
 use crate::base::switch::{Switch, SwitchSize};
 use crate::base::Segmented;
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
+use crate::composer::controls::{Risk, chevron, mode_kind};
+use crate::composer::foot_fit::text_width;
+use crate::type_::{TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 
 /// The control of an agent's thinking levels.
 pub(super) const EFFORT: &str = "Effort";
@@ -30,214 +32,237 @@ fn title(section: &ChoiceSection) -> &str {
     }
 }
 
-/// Whether every level's name fits its segment of an equal split of the track. Levels that would
-/// be cut open a flyout instead.
-fn fits_track(choices: &[OptionChoice]) -> bool {
-    const TRACK: f32 = PANEL_WIDTH - 2.0 * (PANEL_PAD + ROW_PX) - 6.0;
+/// The gap between the parts of an inline control, and the controls themselves.
+const GAP: f32 = 6.0;
+const CHEVRON: f32 = 14.0;
+
+/// Whether every level's name fits its segment of an equal split of a track `width` wide. Levels
+/// that would be cut, or too narrow for a finger, open a flyout instead.
+pub(super) fn fits_track(choices: &[OptionChoice], width: f32, scale: Scale) -> bool {
+    let font = if scale.phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM };
     let n = choices.len() as f32;
-    let each = (TRACK - 2.0 * (n - 1.0)) / n - 8.0;
-    choices.len() > 1 && choices.iter().all(|c| rune::text::advance(&c.name, TEXT_XS_MEDIUM) <= each)
+    let segment = (width - 6.0 - 2.0 * (n - 1.0)) / n;
+    let each = segment - 8.0;
+    choices.len() > 1 && (!scale.touch || segment >= 44.0) && choices.iter().all(|c| text_width(&c.name, font) <= each)
 }
 
-/// How an option is drawn.
-enum Shape<'a> {
-    Track(&'a [OptionChoice]),
-    Flyout,
-    Switch,
+/// The key of an option's control, and of what focus lands on in it.
+fn control_key(key: &str, section: &ChoiceSection) -> String {
+    format!("{key}-opt-{}", section.id())
 }
 
-fn shape(section: &ChoiceSection, touch: bool) -> Shape<'_> {
+fn stop_of(key: &str, section: &ChoiceSection) -> String {
+    let base = control_key(key, section);
+    if matches!(section, ChoiceSection::Toggle { .. }) { format!("{base}-switch") } else { base }
+}
+
+/// The value a choice option shows, and whether it is a mode that asks for nothing.
+fn current(section: &ChoiceSection) -> (String, bool) {
+    let ChoiceSection::Radio { value, choices, option_id, .. } = section else { return (String::new(), false) };
+    let Some(value) = value else { return ("Default".to_owned(), false) };
+    let name = choices.iter().find(|c| c.value == *value).map_or_else(|| value.clone(), |c| c.name.clone());
+    (name, option_id == MODE_OPTION && mode_kind(value).0 == Risk::Danger)
+}
+
+fn value_ink(t: &Tokens, risky: bool) -> Color {
+    if risky { t.colors.warning } else { t.colors.muted_foreground }
+}
+
+/// The word an inline switch has the room for.
+fn short(section: &ChoiceSection) -> &str {
+    if section.id() == "fast" { "Fast" } else { title(section) }
+}
+
+fn switch_size(scale: Scale) -> (SwitchSize, f32) {
+    if scale.phone { (SwitchSize::Ios, 51.0) } else { (SwitchSize::Sm, 28.0) }
+}
+
+/// How wide [`inline_control`] draws.
+pub(super) fn inline_width(section: &ChoiceSection, scale: Scale) -> f32 {
+    let words = |w: &str| text_width(w, scale.words());
     match section {
-        ChoiceSection::Toggle { .. } => Shape::Switch,
-        // The track's segments are 28 px, short of a finger: a touch row opens the sheet.
-        ChoiceSection::Radio { id, choices, .. } if id == "thinking" && !touch && fits_track(choices) => Shape::Track(choices),
-        ChoiceSection::Radio { .. } => Shape::Flyout,
+        ChoiceSection::Toggle { .. } => 2.0 * GAP + words(short(section)) + GAP + switch_size(scale).1,
+        ChoiceSection::Radio { .. } => 2.0 * GAP + words(&current(section).0) + 4.0 + CHEVRON,
     }
 }
 
-/// The key focus lands on when the arrows reach `section`.
-fn stop_of(key: &str, section: &ChoiceSection, touch: bool) -> String {
-    let base = format!("{key}-opt-{}", section.id());
-    match (shape(section, touch), section) {
-        (Shape::Switch, _) => format!("{base}-switch"),
-        (Shape::Track(choices), ChoiceSection::Radio { value, .. }) => {
-            let at = |on: &dyn Fn(&OptionChoice) -> bool| choices.iter().position(|c| !c.unavailable && on(c));
-            let i = at(&|c| value.as_deref() == Some(c.value.as_str())).or_else(|| at(&|_| true)).unwrap_or(0);
-            Segmented::segment_key(&base, i)
+/// What the options share: the panel they are in, and the stops the arrows move among.
+pub(super) struct Controls<'a, 'b, S> {
+    pub t: &'static Tokens,
+    pub spec: &'a SelectorSpec<'b>,
+    pub hooks: &'a SelectorHooks<S>,
+    pub stops: Rc<[String]>,
+}
+
+/// The stops of `sections`, in order.
+pub(super) fn stops_of(key: &str, sections: &[&ChoiceSection]) -> Vec<String> {
+    sections.iter().map(|s| stop_of(key, s)).collect()
+}
+
+/// The stop of an effort control `width` wide: its picked segment, or the button.
+pub(super) fn effort_stop(spec: &SelectorSpec<'_>, section: &ChoiceSection, width: f32) -> String {
+    let base = control_key(&spec.key, section);
+    let ChoiceSection::Radio { value, choices, .. } = section else { return base };
+    if !fits_track(choices, width, Scale::of(spec)) {
+        return base;
+    }
+    let at = |on: &dyn Fn(&OptionChoice) -> bool| choices.iter().position(|c| !c.unavailable && on(c));
+    let i = at(&|c| value.as_deref() == Some(c.value.as_str())).or_else(|| at(&|_| true)).unwrap_or(0);
+    Segmented::segment_key(&base, i)
+}
+
+impl<S: 'static> Controls<'_, '_, S> {
+    fn scale(&self) -> Scale {
+        Scale::of(self.spec)
+    }
+
+    fn nav(&self, me: String) -> impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + use<S> {
+        let stops = self.stops.clone();
+        move |_: &mut S, k: &KeyEvent, tx: &mut Tx| move_focus(&stops, &me, k, tx)
+    }
+
+    /// Effort over the strip's whole `width`: a track, or a row that opens the levels.
+    pub fn effort(&self, section: &ChoiceSection, width: f32, layer: &mut Vec<El>) -> El {
+        let (key, scale) = (control_key(&self.spec.key, section), self.scale());
+        let ChoiceSection::Radio { option_id, value, choices, .. } = section else { return row() };
+        if !fits_track(choices, width, scale) {
+            return self.choice_row(section, true, layer);
         }
-        _ => base,
+        let disabled = self.spec.disabled;
+        let names: Vec<&str> = choices.iter().map(|c| c.name.as_str()).collect();
+        let enabled: Vec<bool> = choices.iter().map(|c| !disabled && !c.unavailable).collect();
+        let helps: Vec<Option<&str>> = choices.iter().map(|c| if c.unavailable { Some(REJECTED_TITLE) } else { c.description.as_deref() }).collect();
+        let active = choices.iter().position(|c| value.as_deref() == Some(c.value.as_str())).unwrap_or(usize::MAX);
+        let (on, option_id) = (self.hooks.act.clone(), option_id.clone());
+        let values: Rc<[String]> = choices.iter().map(|c| c.value.clone()).collect();
+        let mut track = Segmented::new(EFFORT, &names, active).options(&enabled).helps(&helps);
+        if scale.touch {
+            track = track.touch(if scale.phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM });
+        }
+        let track = track.build(self.t, &key, false, move |s: &mut S, i: usize| {
+            on(s, SelectorAct::SetOption { option_id: option_id.clone(), value: values[i].clone() }, &mut Tx::default());
+        });
+        row().key(key).w_full().child(track).on_key(self.nav(effort_stop(self.spec, section, width)))
     }
-}
 
-/// The options of the active model, in the order given; none draws nothing. Up, Down, Home and
-/// End move among them, stopping at the ends.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn session_options<S: 'static>(
-    t: &'static Tokens,
-    key: &str,
-    sections: &[&ChoiceSection],
-    open_flyout: Option<&str>,
-    disabled: bool,
-    touch: bool,
-    hooks: &SelectorHooks<S>,
-    layer: &mut Vec<El>,
-) -> Option<El> {
-    if sections.is_empty() {
-        return None;
-    }
-    let stops: Rc<Vec<String>> = Rc::new(if disabled { Vec::new() } else { sections.iter().map(|s| stop_of(key, s, touch)).collect() });
-    let mut out = col().key(format!("{key}-options")).w_full().gap(2.0);
-    for section in sections {
-        let (me, stops) = (stop_of(key, section, touch), stops.clone());
-        let nav = move |_: &mut S, k: &KeyEvent, tx: &mut Tx| footer_nav(&stops, &me, k, tx);
-        let row = match (shape(section, touch), section) {
-            (Shape::Track(choices), ChoiceSection::Radio { option_id, value, .. }) => {
-                effort_track(t, &format!("{key}-opt-{}", section.id()), title(section), option_id, value.as_deref(), choices, disabled, hooks).on_key(nav)
+    /// The option's control on the strip's first line.
+    pub fn inline_control(&self, section: &ChoiceSection, layer: &mut Vec<El>) -> El {
+        let (t, scale) = (self.t, self.scale());
+        let c = &t.colors;
+        let base = row()
+            .key(control_key(&self.spec.key, section))
+            .role("button")
+            .h(scale.row())
+            .px(GAP)
+            .items_center()
+            .radius(6.0)
+            .hover(c.foreground.alpha(0.06));
+        match section {
+            ChoiceSection::Toggle { .. } => {
+                let words = text(short(section).to_owned()).font(scale.words()).color(c.muted_foreground).single_line().a11y_hidden();
+                self.switch(section, base.gap(GAP).child(words))
             }
-            (_, ChoiceSection::Toggle { id, option_id, checked, .. }) => {
-                switch_row(t, &format!("{key}-opt-{id}"), title(section), id == "fast", option_id, *checked, disabled, touch, hooks, nav)
-            }
-            (_, ChoiceSection::Radio { id, .. }) => {
-                let Some(menu) = ChoiceMenu::of(key, section) else { continue };
-                let open = open_flyout == Some(id.as_str());
-                if open {
-                    option_flyout(t, &menu, disabled, touch, hooks, layer);
+            ChoiceSection::Radio { .. } => {
+                let (value, risky) = current(section);
+                let ink = value_ink(t, risky);
+                let words = text(value).font(scale.words()).color(ink).single_line().a11y_hidden();
+                let mut button = base.gap(4.0).child(words).child(chevron(ink));
+                // The open menu says the name itself.
+                if self.spec.open_flyout.as_deref() != Some(section.id()) {
+                    button = button.help(title(section).to_owned());
                 }
-                choice_row(t, title(section), &menu, open, disabled, touch, hooks, nav)
+                self.choice(section, button, true, layer)
             }
+        }
+    }
+
+    /// The options as rows under each other.
+    pub fn rows(&self, sections: &[&ChoiceSection], layer: &mut Vec<El>) -> Vec<El> {
+        sections
+            .iter()
+            .map(|section| match section {
+                ChoiceSection::Toggle { .. } => self.switch(section, self.row(section)),
+                ChoiceSection::Radio { .. } => self.choice_row(section, false, layer),
+            })
+            .collect()
+    }
+
+    /// The row every option shares: its glyph, if it has one, and its name.
+    fn row(&self, section: &ChoiceSection) -> El {
+        let (c, scale) = (&self.t.colors, self.scale());
+        row()
+            .key(control_key(&self.spec.key, section))
+            .role("button")
+            .w_full()
+            .min_h(scale.row())
+            .px(ROW_PX)
+            .gap(8.0)
+            .items_center()
+            .radius(6.0)
+            .hover(c.foreground.alpha(0.06))
+            .children((section.id() == "fast").then(|| icon(&i::ZAP, 14.0).color(c.muted_foreground).a11y_hidden()))
+            .child(text(title(section).to_owned()).font(scale.words()).color(c.foreground).single_line().truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden())
+    }
+
+    /// `out` ending in the switch of an on/off option; a press anywhere on it flips it.
+    fn switch(&self, section: &ChoiceSection, out: El) -> El {
+        let ChoiceSection::Toggle { option_id, checked, .. } = section else { return out };
+        let (checked, label, disabled) = (*checked, title(section).to_owned(), self.spec.disabled);
+        let flip = |e: El| -> El {
+            let (on, option_id) = (self.hooks.act.clone(), option_id.clone());
+            e.on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::ToggleOption { option_id: option_id.clone(), checked: !checked }, tx))
         };
-        out = out.child(row);
+        let me = stop_of(&self.spec.key, section);
+        let mut switch = Switch::new(checked).size(switch_size(self.scale()).0).disabled(disabled).label(label.clone()).build(self.t).key(me.clone());
+        if !disabled {
+            switch = flip(switch).on_key(self.nav(me));
+        }
+        let out = out.label(label).child(switch);
+        if disabled { out.disabled(true) } else { flip(out) }
     }
-    Some(out)
-}
 
-#[allow(clippy::too_many_arguments)]
-fn effort_track<S: 'static>(
-    t: &'static Tokens,
-    key: &str,
-    label: &str,
-    option_id: &str,
-    value: Option<&str>,
-    choices: &[OptionChoice],
-    disabled: bool,
-    hooks: &SelectorHooks<S>,
-) -> El {
-    let names: Vec<&str> = choices.iter().map(|c| c.name.as_str()).collect();
-    let enabled: Vec<bool> = choices.iter().map(|c| !disabled && !c.unavailable).collect();
-    let helps: Vec<Option<&str>> = choices.iter().map(|c| if c.unavailable { Some(REJECTED_TITLE) } else { c.description.as_deref() }).collect();
-    let active = choices.iter().position(|c| value == Some(c.value.as_str())).unwrap_or(usize::MAX);
-    let on = hooks.act.clone();
-    let option_id = option_id.to_owned();
-    let values: Rc<[String]> = choices.iter().map(|c| c.value.clone()).collect();
-    let track = Segmented::new(label, &names, active).options(&enabled).helps(&helps).build(t, key, false, move |s: &mut S, i: usize| {
-        on(s, SelectorAct::SetOption { option_id: option_id.clone(), value: values[i].clone() }, &mut Tx::default());
-    });
-    col().key(key.to_owned()).w_full().pb(4.0).child(section_label(t, label)).child(row().w_full().px(ROW_PX).child(track))
-}
-
-/// The row every option shares: its glyph, if it has one, and its name.
-fn option_row(t: &Tokens, key: &str, glyph: Option<&'static rune::Icon>, label: &str, touch: bool) -> El {
-    let c = &t.colors;
-    row()
-        .key(key.to_owned())
-        .role("button")
-        .w_full()
-        .min_h(if touch { 44.0 } else { 28.0 })
-        .px(ROW_PX)
-        .gap(8.0)
-        .items_center()
-        .radius(6.0)
-        .hover(c.foreground.alpha(0.06))
-        .children(glyph.map(|g| icon(g, 14.0).color(c.muted_foreground).a11y_hidden()))
-        .child(text(label.to_owned()).font(TEXT_XS).color(c.foreground).single_line().truncate().grow(1.0).min_w(0.0).a11y_hidden())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn switch_row<S: 'static>(
-    t: &'static Tokens,
-    key: &str,
-    label: &str,
-    fast: bool,
-    option_id: &str,
-    checked: bool,
-    disabled: bool,
-    touch: bool,
-    hooks: &SelectorHooks<S>,
-    nav: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
-) -> El {
-    let flip = |e: El| -> El {
-        let (on, option_id) = (hooks.act.clone(), option_id.to_owned());
-        e.on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::ToggleOption { option_id: option_id.clone(), checked: !checked }, tx))
-    };
-    let mut switch = Switch::new(checked).size(SwitchSize::Sm).disabled(disabled).label(label.to_owned()).build(t).key(format!("{key}-switch"));
-    if !disabled {
-        switch = flip(switch).on_key(nav);
+    /// A choice option as a row: its name, the value it has and a chevron. `over`: its levels
+    /// open over it, not beside it.
+    fn choice_row(&self, section: &ChoiceSection, over: bool, layer: &mut Vec<El>) -> El {
+        let c = &self.t.colors;
+        let (value, risky) = current(section);
+        let words = text(value).font(self.scale().words()).color(value_ink(self.t, risky)).single_line().truncate().max_w(168.0).a11y_hidden();
+        let glyph = if over { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+        let out = self.row(section).child(words).child(icon(glyph, CHEVRON).color(c.muted_foreground).a11y_hidden());
+        self.choice(section, out, over, layer)
     }
-    let out = option_row(t, key, fast.then_some(&i::ZAP), label, touch).label(label.to_owned()).child(switch);
-    if disabled { out.disabled(true) } else { flip(out) }
-}
 
-/// A choice option: its name, the value it has and a chevron. A press, Return or Right opens
-/// its flyout beside the row.
-#[allow(clippy::too_many_arguments)]
-fn choice_row<S: 'static>(
-    t: &'static Tokens,
-    label: &str,
-    menu: &ChoiceMenu<'_>,
-    open: bool,
-    disabled: bool,
-    touch: bool,
-    hooks: &SelectorHooks<S>,
-    nav: impl Fn(&mut S, &KeyEvent, &mut Tx) -> bool + 'static,
-) -> El {
-    let c = &t.colors;
-    let current = menu
-        .value
-        .map_or_else(|| "Default".to_owned(), |v| menu.choices.iter().find(|ch| ch.value == v).map_or_else(|| v.to_owned(), |ch| ch.name.clone()));
-    let mut out = option_row(t, &menu.anchor, None, label, touch)
-        .label(format!("{label}: {current}"))
-        .expanded(open)
-        .focusable(!disabled)
-        .disabled(disabled)
-        .child(text(current).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().max_w(144.0).a11y_hidden())
-        .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden());
-    if open {
-        out = out.fill(c.foreground.alpha(0.06));
-    }
-    if disabled {
-        return out;
-    }
-    let first = menu.first();
-    let id = menu.section_id.to_owned();
-    let (press, press_first, press_id) = (hooks.act.clone(), first.clone(), id.clone());
-    let on = hooks.act.clone();
-    out.on_press(move |s: &mut S, tx: &mut Tx| {
+    /// `out` as the button of a choice option. A press, Return or Right opens its choices.
+    fn choice(&self, section: &ChoiceSection, out: El, over: bool, layer: &mut Vec<El>) -> El {
+        let Some(menu) = ChoiceMenu::of(&self.spec.key, section) else { return out };
+        let (disabled, touch) = (self.spec.disabled, self.scale().touch);
+        let open = self.spec.open_flyout.as_deref() == Some(section.id());
+        let mut out = out.label(format!("{}: {}", title(section), current(section).0)).expanded(open).focusable(!disabled).press_on_return().disabled(disabled);
         if open {
-            press(s, SelectorAct::ToggleFlyout(None), tx);
-        } else {
-            open_choices(&press, s, press_id.clone(), press_first.as_deref(), false, tx);
+            option_flyout(self.t, &menu, over, disabled, touch, self.hooks, layer);
+            out = out.fill(self.t.colors.foreground.alpha(0.06));
         }
-    })
-    .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
-        if !touch && k.key == Key::Right {
-            open_choices(&on, s, id.clone(), first.as_deref(), true, tx);
-            return true;
+        if disabled {
+            return out;
         }
-        nav(s, k, tx)
-    })
-}
-
-/// `moveFocus` over the footer's option rows and switches (`stops`, in order) from `me`.
-fn footer_nav(stops: &[String], me: &str, k: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(at) = stops.iter().position(|s| s == me) else { return false };
-    let last = stops.len() - 1;
-    let next = match k.key {
-        Key::Up => at.saturating_sub(1),
-        Key::Down => (at + 1).min(last),
-        Key::Home => 0,
-        Key::End => last,
-        _ => return false,
-    };
-    tx.focus(stops[next].clone(), true);
-    true
+        let first = menu.first();
+        let id = menu.section_id.to_owned();
+        let nav = self.nav(menu.anchor.clone());
+        let (press, press_first, press_id) = (self.hooks.act.clone(), first.clone(), id.clone());
+        let on = self.hooks.act.clone();
+        out.on_press(move |s: &mut S, tx: &mut Tx| {
+            if open {
+                press(s, SelectorAct::ToggleFlyout(None), tx);
+            } else {
+                open_choices(&press, s, press_id.clone(), press_first.as_deref(), false, tx);
+            }
+        })
+        .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
+            if !touch && k.key == Key::Right {
+                open_choices(&on, s, id.clone(), first.as_deref(), true, tx);
+                return true;
+            }
+            nav(s, k, tx)
+        })
+    }
 }

@@ -228,14 +228,14 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
 fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, actions: &Actions<S>) -> El {
     let c = &t.colors;
     let id = command.tool_call_id.clone();
-    let name = if !command.title.is_empty() { command.title.clone() } else { command.command.clone().unwrap_or_else(|| "Command".to_owned()) };
+    let name = command.name();
     let ink = if command.running { c.muted_foreground } else { c.disabled_foreground };
     let mark = command.running.then(|| status_mark(t, &format!("command-{id}-mark"), super::agents_tray_parts::Mark::Running, Ground::Popover, spec.still));
     let well = avatar(t, false, icon(&i::TERMINAL_SQUARE, 16.0).color(ink), mark);
     let title_ink = if command.running { c.foreground } else { c.muted_foreground };
     let mut words = super::agents_tray_parts::words().child(text(name.clone()).font(TEXT_SM_MEDIUM).color(title_ink).single_line().truncate().min_w(0.0));
-    if let Some(line) = &command.command {
-        words = words.child(text(line.clone()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+    if let Some(line) = command.line() {
+        words = words.child(text(line).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     let end = command.ended_ms.unwrap_or(spec.now_ms);
     let elapsed = Some(end - command.started_ms);

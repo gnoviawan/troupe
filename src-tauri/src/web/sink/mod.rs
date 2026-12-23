@@ -302,7 +302,9 @@ impl WsRelaySink {
             fs_watches: crate::web::fs_watcher::FsWatchHub::default(),
             watches: Arc::new(crate::web::watch::WatchHub::new()),
             ledger: Arc::new(crate::web::command_ledger::CommandLedger::new(
-                std::time::Duration::from_secs(crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS),
+                std::time::Duration::from_secs(
+                    crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS,
+                ),
             )),
             presence: Arc::new(crate::web::presence::PresenceRegistry::new()),
             chat_reads: crate::web::chat_reads::ChatReads::default(),
@@ -565,10 +567,7 @@ impl WsRelaySink {
         if self.turn_watermark.is_restored(session_id) {
             return Ok(());
         }
-        match persistence
-            .completed_turn_ids_async(session_id.to_string())
-            .await
-        {
+        match persistence.completed_turn_ids_async(session_id.to_string()).await {
             Ok(turn_ids) => {
                 self.turn_watermark.restore_completed(session_id, turn_ids);
                 self.turn_watermark.mark_restored(session_id);
