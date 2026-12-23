@@ -322,8 +322,8 @@ impl CrewStore {
         } else {
             self.view()
         };
-        let home = home
-            .map_err(|error| io_error(&format!("writing the home of {id}"), &error.source));
+        let home =
+            home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source));
         if let Some(error) = unsynced {
             return Err(error);
         }

@@ -4,9 +4,7 @@ use super::model::{
     Automation, IssueCode, LastRun, Layout, NodePosition, Parked, Run, RunId, RunStatus,
     RunTrigger, SettledStatus, Step, StepStatus,
 };
-use super::store::{
-    AutomationStore, ClaimOutcome, ParkEnd, RunFilter, SettleOutcome, StoreError,
-};
+use super::store::{AutomationStore, ClaimOutcome, ParkEnd, RunFilter, SettleOutcome, StoreError};
 use super::test_support::{apply, node_id, sample_automation};
 
 const NOW: i64 = 1_000_030;

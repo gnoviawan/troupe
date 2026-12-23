@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::home::{
-    open_to_append, read_capped_tail, read_start, CrewHomes, RoleText, MEMORY_FILE,
-};
+use super::home::{open_to_append, read_capped_tail, read_start, CrewHomes, RoleText, MEMORY_FILE};
 use super::{CrewError, CrewStore, MemberId};
 use crate::acp::atomic_file;
 
@@ -181,7 +179,8 @@ impl CrewHomes {
     /// `false`, replacing nothing, when it changed.
     fn replace_memory(&self, id: &MemberId, read: &[u8], next: &str) -> io::Result<bool> {
         let mut changed = false;
-        let replaced = atomic_file::replace_checked(&self.memory_path(id)?, next.as_bytes(), || {
+        let path = self.memory_path(id)?;
+        let replaced = atomic_file::replace_checked(&path, next.as_bytes(), || {
             changed = self.memory_bytes(id)? != read;
             if changed {
                 return Err(io::Error::other("MEMORY.md changed"));
