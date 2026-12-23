@@ -1,0 +1,170 @@
+//! Every typed role reaches the host: each member's newest text waits its turn, a refused save
+//! keeps its text, and a replaced link neither drops a text nor brings an older one back.
+
+use client::ws::Output;
+use serde_json::json;
+use troupe_protocol::ws::WsError;
+
+use crate::State;
+use crate::crew_about_tests::{about, last_upsert_call, settle_last_upsert, upserts};
+
+const HOST_ROLE: &str = "Help customers. Ask before sending replies.";
+
+/// The roles sent so far, in order, as (member, text).
+fn saves(s: &State) -> Vec<(String, String)> {
+    upserts(s)
+        .iter()
+        .filter_map(|sent| {
+            let text = sent.get("role")?.as_str()?;
+            Some((sent["member"]["id"].as_str()?.to_owned(), text.to_owned()))
+        })
+        .collect()
+}
+
+fn pairs<'a>(sent: &'a [(String, String)]) -> Vec<(&'a str, &'a str)> {
+    sent.iter().map(|(id, text)| (id.as_str(), text.as_str())).collect()
+}
+
+/// Opens the member's Job tab, types `text` and leaves the field.
+fn write_role(s: &mut State, id: &str, text: &str) {
+    s.open_crew_member(id);
+    s.open_crew_about(id);
+    s.crew_ui.role.edit = rune::TextEdit::new(text);
+    s.crew_about_tick(Some("crew-about-role"));
+    s.crew_about_tick(None);
+}
+
+fn refuse(s: &mut State, code: &str, message: &str) {
+    let call = last_upsert_call(s);
+    s.apply(Output::Reply {
+        call,
+        result: Err(WsError { code: code.into(), message: message.into(), details: None }),
+    });
+}
+
+fn toasts(s: &State) -> Vec<(String, Option<String>)> {
+    s.toasts.visible().iter().map(|t| (t.title.clone(), t.description.clone())).collect()
+}
+
+fn crew(roles: serde_json::Value) -> serde_json::Value {
+    json!({
+        "members": [
+            {"id":"mia","name":"Mia","title":"Customer chat","brain":{"agentId":"assistant"},"chatId":"crew-mia"},
+            {"id":"leo","name":"Leo","title":"Inbox","brain":{"agentId":"assistant"}}
+        ],
+        "roles": roles
+    })
+}
+
+#[test]
+fn each_members_newest_text_is_saved_one_after_the_other() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    write_role(&mut s, "mia", "Mia, first try.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    write_role(&mut s, "mia", "Mia, second try.");
+    assert!(saves(&s).is_empty(), "the other change is still on the wire");
+
+    settle_last_upsert(&mut s);
+    assert_eq!(pairs(&saves(&s)), [("leo", "Leo sorts the inbox.")], "one save at a time");
+    settle_last_upsert(&mut s);
+    assert_eq!(pairs(&saves(&s)), [("leo", "Leo sorts the inbox."), ("mia", "Mia, second try.")]);
+    settle_last_upsert(&mut s);
+    assert_eq!(saves(&s).len(), 2, "nothing is left to send");
+    assert_eq!(s.crew.roles["leo"], "Leo sorts the inbox.");
+    assert_eq!(s.crew.roles["mia"], "Mia, second try.");
+    assert!(toasts(&s).is_empty());
+}
+
+#[test]
+fn a_newer_text_follows_its_own_save_while_another_member_is_open() {
+    let mut s = about();
+    write_role(&mut s, "mia", "Mia, first try.");
+    write_role(&mut s, "mia", "Mia, second try.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+
+    // The host tells every window about the first save before it answers this one.
+    s.crew_watched(crew(json!({"mia": "Mia, first try."})));
+    settle_last_upsert(&mut s);
+    settle_last_upsert(&mut s);
+    let sent = saves(&s);
+    assert_eq!(
+        pairs(&sent[1..]),
+        [("leo", "Leo sorts the inbox."), ("mia", "Mia, second try.")],
+        "this device's own save is not somebody else's change"
+    );
+}
+
+#[test]
+fn a_refused_save_keeps_its_text_says_whose_and_lets_the_next_one_go() {
+    let mut s = about();
+    write_role(&mut s, "mia", "Mia, too long.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    refuse(&mut s, "io", "The file could not be written.");
+
+    assert_eq!(
+        toasts(&s),
+        [("Mia's job was not saved".to_owned(), Some("The file could not be written.".to_owned()))],
+        "Leo is on screen, so the message names Mia"
+    );
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, too long."), ("leo", "Leo sorts the inbox.")]);
+    settle_last_upsert(&mut s);
+    s.open_crew_member("mia");
+    s.open_crew_about("mia");
+    assert_eq!(s.crew_ui.role.edit.text, "Mia, too long.");
+    assert_eq!(s.crew_ui.role.opened, HOST_ROLE, "it is still a change to save");
+}
+
+#[test]
+fn a_replaced_link_keeps_the_newer_text_and_every_other_member() {
+    let mut s = about();
+    s.crew.host = Some(s.host_switcher.active_host_id.clone());
+    write_role(&mut s, "mia", "Mia, first try.");
+    write_role(&mut s, "mia", "Mia, second try.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+
+    s.begin();
+    // The first save had landed; only its answer was lost.
+    s.crew_watched(crew(json!({"mia": "Mia, first try."})));
+    settle_last_upsert(&mut s);
+    settle_last_upsert(&mut s);
+    let sent = saves(&s);
+    assert_eq!(pairs(&sent[1..]), [("leo", "Leo sorts the inbox."), ("mia", "Mia, second try.")]);
+    assert_eq!(s.crew.roles["mia"], "Mia, second try.");
+}
+
+#[test]
+fn going_back_to_the_text_on_the_wire_drops_the_one_that_waited() {
+    let mut s = about();
+    write_role(&mut s, "mia", "Mia, first try.");
+    write_role(&mut s, "mia", "Mia, second try.");
+    write_role(&mut s, "mia", "Mia, first try.");
+    settle_last_upsert(&mut s);
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+    assert_eq!(s.crew.roles["mia"], "Mia, first try.");
+}
+
+#[test]
+fn a_waiting_text_that_meets_someone_elses_change_says_so() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    write_role(&mut s, "mia", "Mine.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    s.crew_watched(crew(json!({"mia": "Theirs."})));
+    settle_last_upsert(&mut s);
+    settle_last_upsert(&mut s);
+    assert_eq!(pairs(&saves(&s)), [("leo", "Leo sorts the inbox.")], "their text is not overwritten");
+    assert_eq!(
+        toasts(&s),
+        [(
+            "Mia's job was changed somewhere else".to_owned(),
+            Some("Your text is not saved yet. Open their job to choose which one to keep.".to_owned())
+        )]
+    );
+    s.open_crew_member("mia");
+    s.open_crew_about("mia");
+    assert_eq!(s.crew_ui.role.edit.text, "Mine.");
+    assert!(s.about_role_conflict(), "the Job tab offers both");
+}

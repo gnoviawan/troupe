@@ -17,7 +17,7 @@ fn shell() -> Runtime<State> {
     rt
 }
 
-fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
+pub(crate) fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
     rt.update_if(|s, _| {
         f(s);
         true
@@ -28,7 +28,7 @@ fn set(rt: &mut Runtime<State>, f: impl Fn(&mut State)) {
 }
 
 /// The history reads of the type sent, by call id and chat.
-fn reads(s: &State, kind: WsRequestType) -> Vec<(u64, String)> {
+pub(crate) fn reads(s: &State, kind: WsRequestType) -> Vec<(u64, String)> {
     s.session.sync
         .sent
         .iter()
@@ -46,7 +46,7 @@ fn payload_reads(s: &State) -> Vec<(u64, String)> {
     reads(s, WsRequestType::GetSessionPayloadTail)
 }
 
-fn read_of(s: &State, session: &str) -> Option<u64> {
+pub(crate) fn read_of(s: &State, session: &str) -> Option<u64> {
     payload_reads(s).into_iter().rev().find(|(_, id)| id == session).map(|(call, _)| call)
 }
 
@@ -165,7 +165,7 @@ fn a_restore_still_without_its_chat_after_the_watchdog_shows_retry() {
 }
 
 /// A loaded chat the idle reaper stopped.
-fn stopped_chat() -> Runtime<State> {
+pub(crate) fn stopped_chat() -> Runtime<State> {
     let mut rt = shell();
     set(&mut rt, |s| {
         s.install_new_chat("chat-1", "agent-1");
@@ -584,7 +584,7 @@ fn follow_cursors(metadata: Value, messages: Value, connected: bool) -> (Runtime
     (rt, cursors)
 }
 
-fn row(id: &str, role: &str, seq: u64) -> Value {
+pub(crate) fn row(id: &str, role: &str, seq: u64) -> Value {
     json!({ "id": id, "role": role, "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": seq })
 }
 

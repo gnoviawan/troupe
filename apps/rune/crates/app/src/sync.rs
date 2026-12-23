@@ -379,13 +379,14 @@ impl State {
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
         // The old link's client holds its ledger: replacing it drops the commands still
-        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
-        let orphaned: Vec<CallId> = if self.session.host.is_some() {
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`,
+        // except the ones a chat's open waits on.)
+        let (orphaned, open_reads): (Vec<CallId>, Vec<CallId>) = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+            (std::mem::take(&mut self.session.sync.ledgered).into_iter().collect(), self.history_open_reads())
         } else {
-            Vec::new()
+            Default::default()
         };
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
@@ -393,6 +394,7 @@ impl State {
         self.whats_new_start();
         self.begin();
         self.settle_orphaned_calls(orphaned);
+        self.ask_history_reads_again(open_reads);
         self.link_previews_tick();
     }
 
@@ -439,12 +441,11 @@ impl State {
         };
         // The old link took every in-flight upsert's reply. Requeue an unanswered role save
         // for the fresh Crew watch rather than letting its `sending` marker suppress retries.
-        if let Some((id, text)) = role.sending.take()
-            && role.queued.is_none()
-        {
-            role.queued = Some((id, text));
+        // A text of that member already waiting is newer, so it stays.
+        if let Some((id, text)) = role.sending.take() {
+            role.queued.entry(id).or_insert(text);
         }
-        role.flush_queued_after_watch |= role.queued.is_some();
+        role.flush_queued_after_watch |= !role.queued.is_empty();
         let about = kept && self.crew_ui.about;
         let about_tab = if kept {
             self.crew_ui.about_tab

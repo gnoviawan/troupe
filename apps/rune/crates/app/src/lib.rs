@@ -177,6 +177,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_role_saves_tests;
+#[cfg(test)]
 mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
@@ -327,6 +329,8 @@ mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
+#[cfg(test)]
+mod history_relink_tests;
 mod host;
 mod host_motion;
 mod host_fetch;
