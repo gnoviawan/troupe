@@ -56,6 +56,10 @@ fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
 #[test]
 fn two_meshes_in_one_frame_draw_where_they_should() {
     let Some((device, queue)) = device() else {
+        assert!(
+            std::env::var_os("TROUPE_REQUIRE_GPU").is_none(),
+            "TROUPE_REQUIRE_GPU is set and no adapter was found"
+        );
         eprintln!("skipped: no wgpu adapter on this machine");
         return;
     };
