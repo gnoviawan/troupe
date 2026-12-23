@@ -382,7 +382,7 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
     } else if run.unnamed() {
         "Give everyone a name.".to_owned()
     } else if let Some(agent) = s.crew_run_agent() {
-        format!("Everyone starts on {} and asks you before anything leaves this computer. Change either per member later.", agent.name)
+        format!("Everyone starts on {} and is set to Ask me first. Change either per member later.", agent.name)
     } else {
         let set_up = Button::new("Set up an AI").variant(ButtonVariant::Secondary).size(ButtonSize::Xs).build(t).key("crew-meet-set-up-ai").on_press(
             |s: &mut State| {

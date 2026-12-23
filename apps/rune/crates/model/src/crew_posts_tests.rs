@@ -29,3 +29,25 @@ fn what_a_person_wrote_is_never_a_post() {
         }
     }
 }
+
+#[test]
+fn an_agent_switch_leaves_who_wrote_a_message_as_it_was() {
+    let asked = "From Nina\n\nStock";
+    for id in ["switch-splice:old:turn:crew-2f1c", "switch-splice:new:switch-splice:old:turn:crew-2f1c"] {
+        assert_eq!(read(id, asked).map(|post| post.name), Some("From Nina"), "{id}");
+    }
+    for id in ["switch-splice:old:turn:2f1c", "switch-splice:old:turn:crew-edit-r1", "switch-splice:old:msg-3"] {
+        assert_eq!(read(id, asked), None, "{id}");
+    }
+}
+
+#[test]
+fn a_chat_that_went_on_after_a_limit_says_so() {
+    let moved = "Troupe moved this chat from Claude account J. Doe to Home because J. Doe reached its weekly limit. Continue the task.";
+    for id in ["turn:claude-limit-1", "turn:codex-limit-1", "turn:antigravity-limit-1", "switch-splice:old:turn:claude-limit-1"] {
+        let post = notice(id, moved).expect("a notice");
+        assert_eq!((post.kind, post.name, post.body), (Kind::Notice, "Troupe moved this chat from Claude account J. Doe to Home", moved));
+        assert_eq!(read(id, moved), None, "every chat can have one, so it is not a crew post");
+    }
+    assert_eq!(notice("turn:2f1c", moved), None, "a person can write that too");
+}

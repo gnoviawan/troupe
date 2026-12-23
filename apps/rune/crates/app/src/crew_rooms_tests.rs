@@ -677,6 +677,27 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
 }
 
 #[test]
+fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
+    let mut s = scene(crew::simple_scene);
+    let moved = "Troupe moved this chat from Claude account Work to Home because Work reached its weekly limit.";
+    let item = json!({"kind": "settled", "runId": "r1", "title": "Count the stock", "agentName": "Codex", "state": "completed"});
+    let update = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": [item]}});
+    let posts = json!([
+        {"id": "turn:claude-limit-1", "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": moved}]},
+        {"id": "turn:subagent-wake-1", "role": "user", "streaming": false, "timestamp": 0.0,
+         "blocks": [{"type": "text", "text": "[Troupe] 1 reported back.", "_meta": update}]},
+    ]);
+    let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
+    s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home · "));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "1 sub-agent update · "));
+    assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(says(&rt, "reached its weekly limit") && says(&rt, "- Count the stock"));
+}
+
+#[test]
 fn a_long_job_does_not_shrink_the_face_before_it() {
     let mut s = scene(crew::group_chat_scene);
     let title = "Write the Instagram post for Saturday with the roast date, the price and the cap";

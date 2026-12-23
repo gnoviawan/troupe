@@ -63,22 +63,31 @@ pub fn view(
             .collect::<Vec<_>>()
             .join("\n");
         if message.role == Role::User
-            && let Some(post) = crew_posts::read(&message.id, &words)
+            && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
+        {
+            let name = ui::chat::subagent_update::label(update.items.len());
+            let body = update.items.iter().map(|item| format!("- {}", item.title)).collect::<Vec<_>>().join("\n");
+            let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
+            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            continue;
+        }
+        if message.role == Role::User
+            && let Some(post) = crew_posts::read(&message.id, &words).or_else(|| crew_posts::notice(&message.id, &words))
         {
             content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
             continue;
         }
-        if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
-            if model::crew_intro::hired_marker(&words).is_some() {
-                // A Retry puts the marker on record again, but they were hired once.
-                if std::mem::replace(&mut hired, true) {
-                    continue;
-                }
+        if message.role == Role::User
+            && message.blocks.iter().all(|b| b.get("text").is_some())
+            && model::crew_intro::hired_marker(&words).is_some()
+        {
+            // A Retry puts the marker on record again, but they were hired once.
+            if !std::mem::replace(&mut hired, true) {
                 let words = hired_words(message.timestamp);
                 let marker = marker_row(t, &i::USER_PLUS, words, phone);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
-                continue;
             }
+            continue;
         }
         let prose = ui::markdown::prose(
             t,
@@ -252,13 +261,15 @@ fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool
         )
 }
 
-/// The start of a routine's run, of a turn in a group or of a hand-off: a work row in place of the
-/// message the host posted. Detailed shows what it asked under it.
+/// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
+/// of the message it posted. Detailed shows what it asked under it.
 fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &str, phone: bool) -> El {
     let slug = match post.kind {
         Kind::Routine => "routine",
         Kind::Group => "group",
         Kind::HandOff => "hand-off",
+        Kind::Notice => "notice",
+        Kind::SubAgents => "sub-agent",
     };
     // The detailed view names the kind of turn too (mockup 13).
     let lead = post.kind.word().filter(|_| s.crew.detailed).map(|word| format!("{word} · ")).unwrap_or_default();

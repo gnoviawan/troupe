@@ -13,6 +13,8 @@ pub fn glyph(kind: Kind) -> &'static Icon {
     match kind {
         Kind::Routine => &i::CALENDAR_CLOCK,
         Kind::Group | Kind::HandOff => &i::USERS,
+        Kind::Notice => &i::REFRESH_CW,
+        Kind::SubAgents => &i::BOT,
     }
 }
 

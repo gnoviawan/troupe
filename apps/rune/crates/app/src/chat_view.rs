@@ -374,10 +374,11 @@ fn mcp_install_menus(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 impl State {
     /// The last user message's display blocks, when one has something to send again
     /// (`canRetryLastUserTurn`). Its pill tokens go back on the wire through
-    /// [`ui::composer::retry_wire_blocks`].
+    /// [`ui::composer::retry_wire_blocks`]. None after a post of the host's in a crew member's
+    /// chat: sent again, it would be the person's message.
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
         let messages = self.session.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| model::acp::queries::opens_turn(m))?;
+        let last = messages.iter().rev().find(|m| model::acp::queries::opens_turn(m)).filter(|m| !model::crew_posts::by_host(&m.id))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())

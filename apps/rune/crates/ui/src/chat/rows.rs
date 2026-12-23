@@ -33,11 +33,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 let first = !messages[..*i].iter().any(is_hired_marker);
                 return if first { hired(ctx.t, &m.id, words(m.timestamp), ctx.phone) } else { el() };
             }
-            if model::crew_posts::by_host(&m.id) {
-                let words = message_text(m);
-                if let Some(post) = model::crew_posts::read(&m.id, &words) {
-                    return super::crew_post::view(ctx.t, &m.id, &post, ctx.phone);
-                }
+            if let Some(post) = host_post(ctx, m, last) {
+                return post;
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
@@ -110,6 +107,20 @@ fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
     m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
+}
+
+/// What the host wrote in a crew member's chat, with Copy as the only action.
+fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El> {
+    // A limit notice is in ordinary chats too, and only a member's shows it as a post.
+    let members = ctx.hooks.speaker.is_some();
+    if !members && !model::crew_posts::by_host(&m.id) {
+        return None;
+    }
+    let words = message_text(m);
+    let post = model::crew_posts::read(&m.id, &words).or_else(|| model::crew_posts::notice(&m.id, &words))?;
+    let view = super::crew_post::view(ctx.t, &m.id, &post, ctx.phone);
+    let copy = actions(ctx, &m.id, words.trim().to_owned(), Second::None, last, None);
+    Some(col().w_full().hover_group().child(view).child(copy))
 }
 
 /// The hire as a work row, drawn as the Crew transcript draws it.

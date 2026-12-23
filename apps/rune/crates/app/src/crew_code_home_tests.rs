@@ -514,7 +514,33 @@ fn a_hosts_post_in_code_is_not_the_persons_message() {
         assert_eq!(speakers(&rt), 1);
         let rt = runtime_with(chatting(&[("mine", "user", asked), ("a", "agent", "14 kg.")], false), size);
         assert!(!present(&rt, "crew-post-mine"), "a person can write that too");
+        // The other actions on it are Copy's alone: there is nothing of the person's to edit.
+        assert!(labelled(&rt, "Edit"), "{size:?}");
+        let rt = runtime_with(chatting(&[("turn:crew-1", "user", asked)], false), size);
+        assert!(present(&rt, "copy:message:crew-sari:turn:crew-1-action") && !labelled(&rt, "Edit"), "{size:?}");
     }
+}
+
+fn labelled(rt: &rune::Runtime<State>, label: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some(label))
+}
+
+#[test]
+fn an_agent_switch_keeps_the_hosts_posts_in_code() {
+    let rt = runtime_with(chatting(&[("switch-splice:old:turn:crew-1", "user", "From Nina\n\nStock"), ("a", "agent", "14 kg.")], false), DESKTOP);
+    assert!(present(&rt, "crew-post-switch-splice:old:turn:crew-1"));
+}
+
+#[test]
+fn a_limit_notice_is_a_post_only_in_a_members_chat() {
+    let moved = "Troupe moved this chat from Claude account Work to Home because Work reached its weekly limit. Continue the task.";
+    let messages = [("turn:claude-limit-1", "user", moved), ("a", "agent", "Done.")];
+    let rt = runtime_with(chatting(&messages, false), DESKTOP);
+    assert!(present(&rt, "crew-post-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home"));
+    let mut s = chatting(&messages, false);
+    s.crew.member_chat = model::crew::MemberChat::Idle;
+    s.crew.members.iter_mut().for_each(|m| m.chat_id = None);
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-post-turn:claude-limit-1"));
 }
 
 #[test]

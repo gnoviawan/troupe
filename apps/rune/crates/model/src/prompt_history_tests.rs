@@ -49,6 +49,12 @@ fn skips_prompts_without_text_and_collapses_consecutive_repeats() {
 }
 
 #[test]
+fn skips_what_the_host_wrote_in_a_crew_members_chat() {
+    let messages = [msg("turn:1", "user", "mine"), msg("turn:crew-2", "user", "From Nina\n\nStock"), msg("turn:routine-3", "user", "Routine · Sweep")];
+    assert_eq!(entries(&messages), list(&["mine"]));
+}
+
+#[test]
 fn older_with_no_history_and_newer_while_idle_are_not_for_history() {
     let entries = list(&["newest", "middle", "oldest"]);
     assert_eq!(step(&Nav::default(), &[], Direction::Older, "draft"), None);
