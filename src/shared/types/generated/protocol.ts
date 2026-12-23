@@ -1820,6 +1820,8 @@ export type WsRequestType =
   | 'crew_routine_cancel_run'
   | 'crew_routine_delete'
   | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -2005,6 +2007,8 @@ export const WsRequestTypeValues = [
   'crew_routine_cancel_run',
   'crew_routine_delete',
   'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',

@@ -3184,6 +3184,35 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_app_checks",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_checks",
+      "type": "crew_app_checks",
+      "payload": {
+        "memberId": "ana"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_app_sample",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_sample",
+      "type": "crew_app_sample",
+      "payload": {
+        "memberId": "ana",
+        "serverId": "srv-mail",
+        "tool": "search_mail",
+        "arguments": [{ "name": "query", "value": "to:support" }]
+      }
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_routines",
     "_handwritten": true,
@@ -3644,6 +3673,75 @@
       "ok": true,
       "payload": {
         "chatId": "sess-crew-ana"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_app_checks",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_checks",
+      "ok": true,
+      "payload": {
+        "apps": [
+          {
+            "serverId": "srv-mail",
+            "name": "Mail",
+            "status": "ready",
+            "tools": [
+              {
+                "name": "search_mail",
+                "description": "Search the mailbox.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": { "query": { "type": "string" } }
+                }
+              }
+            ],
+            "notCheckable": 3
+          },
+          {
+            "serverId": "srv-board",
+            "name": "Board",
+            "status": "sign_in_needed",
+            "tools": [],
+            "notCheckable": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_app_sample",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_sample",
+      "ok": true,
+      "payload": {
+        "lists": [
+          {
+            "items": "{{result.messages}}",
+            "count": 2,
+            "keys": ["{{item.id}}"],
+            "times": ["{{item.received_at}}"],
+            "preview": [
+              {
+                "title": "Refund for order 7",
+                "key": "m1",
+                "at": 1766019600000
+              },
+              {
+                "title": "Where is my parcel?",
+                "key": "m2",
+                "at": 1766019300000
+              }
+            ]
+          }
+        ]
       }
     }
   },

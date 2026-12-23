@@ -1,5 +1,5 @@
-//! In-picker agent setup and the sign-in form (`PanelAgentSetup.tsx`, `SignInActions.tsx`). The
-//! phone's setup screen draws the same form.
+//! In-picker agent setup and the sign-in form (`PanelAgentSetup.tsx`, `SignInActions.tsx`), in the
+//! panel and in the phone's sheet.
 
 use crate::overlay::FieldMenu as _;
 use model::selector::SetupPhase;
@@ -7,10 +7,10 @@ use rune::{El, Span, TextEdit, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::rows::{ROW_PX, agent_glyph, tab_icon_data};
+use super::rows::{ROW_PX, Scale, agent_glyph, tab_icon_data};
 use crate::agent_icon::AgentIcons;
 use super::{SelectorAct, SelectorHooks, SetupView, SignInView};
-use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS};
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
 use crate::base::field_edge;
 use crate::{Button, ButtonSize, ButtonVariant, panel_field_state};
 
@@ -21,8 +21,7 @@ fn setup_field(t: &Tokens, edit: &TextEdit, placeholder: &str, touch: bool, disa
 }
 
 /// `SignInActions`: agent and terminal method buttons (agent-run methods first), API-key input
-/// (masked), gateway form, and guidance notes, in the panel's setup view and the phone's
-/// setup screen (`phone`). Secrets are never logged.
+/// (masked), gateway form, and guidance notes. Secrets are never logged.
 pub(super) fn sign_in_form<S: 'static>(
     t: &'static Tokens,
     key: &str,
@@ -272,17 +271,19 @@ pub(super) fn setup_view<S: 'static>(
     key: &str,
     setup: &SetupView<'_>,
     disabled: bool,
-    touch: bool,
+    scale: Scale,
     hooks: &SelectorHooks<S>,
 ) -> El {
     let c = &t.colors;
+    let (phone, words) = (scale.phone, scale.words());
+    let size = if scale.touch { ButtonSize::Touch } else { ButtonSize::Sm };
     let on_back = hooks.act.clone();
     let back = row()
         .key(format!("{key}-setup-back"))
         .role("button")
         .label("Back to agents")
         .w_full()
-        .min_h(if touch { 44.0 } else { 28.0 })
+        .min_h(scale.row())
         .px(ROW_PX)
         .gap(8.0)
         .items_center()
@@ -292,7 +293,7 @@ pub(super) fn setup_view<S: 'static>(
         .child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground).a11y_hidden())
         .child(
             text("Back to agents")
-                .font(TEXT_XS)
+                .font(words)
                 .color(c.muted_foreground),
         )
         .on_press(move |s: &mut S, tx: &mut Tx| on_back(s, SelectorAct::SetupBack, tx));
@@ -316,13 +317,13 @@ pub(super) fn setup_view<S: 'static>(
             )
             .child(
                 text(title)
-                    .font(TEXT_SM_MEDIUM)
+                    .font(if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM })
                     .color(c.foreground),
             );
         if let Some(d) = detail.filter(|s| !s.is_empty()) {
             h = h.child(
                 text(d)
-                    .font(TEXT_XS)
+                    .font(words)
                     .color(c.muted_foreground)
                     .align(rune::Align::Center)
                     .wrap_anywhere()
@@ -338,7 +339,7 @@ pub(super) fn setup_view<S: 'static>(
             let mut act_col = col().w_full().gap(8.0).child(
                 Button::new(format!("Set up {}", setup.tab.name))
                     .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
+                    .size(size)
                     .disabled(disabled || setup.command.is_none())
                     .build(t)
                     .key(format!("{key}-setup-start"))
@@ -350,7 +351,7 @@ pub(super) fn setup_view<S: 'static>(
             if let Some(cmd) = &setup.command {
                 const LEAD: &str = "Runs with ";
                 let command = Span::new(LEAD.len(), LEAD.len() + cmd.len()).color(c.foreground);
-                act_col = act_col.child(centered(t, text(format!("{LEAD}{cmd}.")).spans(vec![command]), false));
+                act_col = act_col.child(centered(t, text(format!("{LEAD}{cmd}.")).spans(vec![command]), phone));
             }
             (
                 hero(
@@ -364,7 +365,7 @@ pub(super) fn setup_view<S: 'static>(
             hero(format!("Set up {}", setup.tab.name), None),
             Button::new("Setting up…")
                 .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
+                .size(size)
                 .disabled(true)
                 .build(t)
                 .w_full(),
@@ -376,7 +377,7 @@ pub(super) fn setup_view<S: 'static>(
             ),
             Button::new("Starting…")
                 .variant(ButtonVariant::Default)
-                .size(ButtonSize::Sm)
+                .size(size)
                 .disabled(true)
                 .build(t)
                 .w_full(),
@@ -389,14 +390,14 @@ pub(super) fn setup_view<S: 'static>(
                     sign,
                     disabled,
                     SelectorAct::SetupRetry,
-                    false,
+                    phone,
                     hooks,
                 ),
                 None => {
                     let on = hooks.act.clone();
                     Button::new("Try again")
                         .variant(ButtonVariant::Default)
-                        .size(ButtonSize::Sm)
+                        .size(size)
                         .disabled(disabled)
                         .build(t)
                         .key(format!("{key}-setup-retry"))
@@ -420,7 +421,7 @@ pub(super) fn setup_view<S: 'static>(
                 hero(title.clone(), Some(detail.clone())),
                 Button::new("Try again")
                     .variant(ButtonVariant::Default)
-                    .size(ButtonSize::Sm)
+                    .size(size)
                     .disabled(disabled)
                     .build(t)
                     .key(format!("{key}-setup-retry"))

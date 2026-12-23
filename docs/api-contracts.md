@@ -616,6 +616,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId, revision?}` cancels its run and returns `{}`, also when it was already deleted; a stale `revision` is `REVISION_CONFLICT` and deletes nothing. |
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
+| `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
+| `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -1316,6 +1318,52 @@ Turning one on (save, approve or set enabled) asks the app first. The refusals a
 10 seconds. An edit of a routine that is on and keeps watching the same is not asked
 for again. The rules that need no app give `event_cadence_out_of_range`,
 `invalid_active_hours` and `invalid_template`.
+
+**What can be watched.** An editor offers the two requests below. Both need Write
+access, take no `command_id`, save nothing and mark nothing as seen.
+
+`crew_app_checks {memberId}` lists the member's apps now, which can take 10 seconds.
+It answers `{apps: [{serverId, name, status, tools, notCheckable}]}`:
+
+- `status` is `ready`, `sign_in_needed` or `unavailable`. An app that fails has no
+  tools and hides no other app. What the app said is not sent.
+- `tools` are `{name, description?, inputSchema?}`, only those with
+  `readOnlyHint: true` and at most 100 per app. `description` is cut at 300
+  characters. `inputSchema` is left out when it is over 16 KiB.
+- `notCheckable` counts the tools without that hint.
+
+`crew_app_sample {memberId, serverId, tool, arguments, items?, key?, time?}` calls the
+tool once, under the same rules and limits as a check. It can take up to about 75
+seconds: 5 for another sample of the member, 10 to list the tools and 60 for the
+call. Neither request holds up the other `crew_*` requests of the connection. It
+answers
+`{lists: [{items, count, keys, times, preview}]}`, the best list first:
+
+- `items`, `keys` and `times` are paths a routine can save as they are, such as
+  `{{result.messages}}` and `{{item.id}}`, the best key first. A field whose name has
+  a dot or a space cannot be used and is left out.
+- A list is an array of objects at most 4 fields down in the result. At most 5 are
+  sent. A key is text or a number that every item has and no two share. A list of
+  one item offers only names of an id: those that end in `id`, `key` or `url`.
+- A time is one that every item has, between the years 2000 and 2100. Names of an id
+  are never offered. Names that say when an item came (`created_at`, `receivedAt`,
+  `date`) are first, and those of another time (`due_at`, `end`, `updated_at`) last.
+- `count: 0` has no keys: wait for a first item. A `count` over 200 has none either:
+  ask the app for fewer. Any other list without keys cannot be watched.
+- `preview` shows the first 5 items as `{title, key?, at?}`. `title` is at most 80
+  characters, with words that look like a secret taken out. `key` is left out when it
+  looks like one; a UUID is shown.
+- With `items`, only that list is answered, after `key` and `time` were tried on it.
+  They come first in `keys` and `times`. `key` and `time` need `items`. Without `key`
+  the best one found is used. A chosen `key` may repeat, for example to run once per
+  thread: only the first item with a value starts a run. The answer does not say so
+  apart from equal `key`s in `preview`.
+
+The refusals are those of turning a routine on, and `app_check_failed` (the tool
+answered with an error, or more than 256 KiB), `app_items_invalid` (`items`, `key` or
+`time` do not fit the answer, or it has more than 200 items) and `invalid_template`.
+A member has one sample at a time. Another one waits up to 5 seconds and is then
+`VALIDATION_ERROR` without issues. `not_found` is an unknown member.
 
 - **First look:** the first check after turning on, within about 30 seconds, only
   takes note of what is there. So does the first one after a change of the server,

@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use model::selector::ListRow;
 use rune::{ElementInfo, Env, Key, El, KeyEvent, Mods, Runtime, col, el, row};
 
 use super::samples::{self, Fields, Sample};
@@ -148,42 +149,137 @@ fn no_state_draws_past_the_panels_sides() {
 }
 
 #[test]
-fn the_hint_under_another_agents_models_wraps() {
-    // #3166: the line ran out of the panel.
-    let rt = shown(Sample::OtherAgent);
-    let hint = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Choose a model to set Effort and Fast mode for Codex.")).expect("the hint");
-    assert!(hint.rect[3] >= 32.0, "two lines: {:?}", hint.rect);
-    assert_inside(&rt, Sample::OtherAgent);
+fn the_panel_and_its_providers_keep_their_place_whatever_the_list_shows() {
+    let place = |rt: &Runtime<S>, part: &str| {
+        let (surface, r) = (at(rt, "agent-menu-content").rect, at(rt, part).rect);
+        [r[0] - surface[0], r[1] - surface[1], r[2], r[3]]
+    };
+    let main = shown(Sample::Main);
+    let surface = at(&main, "agent-menu-content").rect;
+    assert_eq!([surface[2], surface[3]], [PANEL_WIDTH + 2.0, PANEL_HEIGHT + 2.0]);
+    let providers = [samples::CLAUDE, samples::CODEX, samples::GEMINI, samples::DROID].map(|id| format!("tab-{id}"));
+    for sample in Sample::ALL {
+        let rt = shown(sample);
+        let size = at(&rt, "agent-menu-content").rect;
+        assert_eq!([size[2], size[3]], [surface[2], surface[3]], "{sample:?}");
+        for part in ["tab-favorites", "selector-search-band", "selector-strip"].into_iter().chain(providers.iter().map(String::as_str)) {
+            assert_eq!(place(&rt, part), place(&main, part), "{sample:?}: {part}");
+        }
+    }
+}
+
+#[test]
+fn the_panel_stays_where_it_opened_while_the_window_keeps_its_width() {
+    let end = |change: fn(&mut SelectorSpec)| {
+        let mut rt = shown(Sample::Main);
+        rt.state.change = change;
+        rt.update(|_, _| {});
+        settle(&mut rt);
+        let (panel, chip) = (at(&rt, "agent-menu-content").rect, at(&rt, "agent-menu-trigger").rect);
+        assert!((bottom(panel) + 4.0 - chip[1]).abs() <= 1.0, "{panel:?} over {chip:?}");
+        (panel[0] + panel[2], chip[0] + chip[2])
+    };
+    let (panel, chip) = end(|_| {});
+    assert!((panel - chip).abs() <= 1.0, "{panel} at the chip's {chip}");
+    assert_eq!(end(|spec| spec.pinned = Some([600, 900])).0, 600.0);
+    assert_eq!(end(|spec| spec.pinned = Some([600, 800])).0, panel, "another width: back to the chip");
+}
+
+#[test]
+fn a_provider_shows_its_icon_and_says_its_name_under_the_pointer() {
+    let mut rt = shown(Sample::Main);
+    let rail = at(&rt, "selector-rail");
+    assert_eq!((rail.role, rail.rect[2]), ("tablist", 40.0));
+    let words: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with(&format!("{}/", rail.path))).filter_map(|e| e.text).collect();
+    assert!(words.iter().all(|w| w.chars().count() <= 1), "no names in the rail: {words:?}");
+    let codex = format!("tab-{}", samples::CODEX);
+    let tile = at(&rt, &codex);
+    assert_eq!((tile.label.as_deref(), tile.help.as_deref()), (Some("Codex"), Some("Codex")));
+    tap(&mut rt, &codex);
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::SelectTab(samples::CODEX.into())));
+    tap(&mut rt, "tab-favorites");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowFavorites));
+    tap(&mut rt, "tab-more");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowMore));
+    press(&mut rt, Key::Home);
+    assert_eq!(focused(&rt).as_deref(), Some("chat-tab-favorites"));
+    press(&mut rt, Key::Down);
+    assert_eq!(focused(&rt), Some(format!("chat-tab-{}", samples::CLAUDE)));
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowMore), "the arrows open nothing");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::SelectTab(samples::CLAUDE.into())));
+}
+
+#[test]
+fn the_heading_says_whose_models_they_are_and_when_a_pick_takes_effect() {
+    let heading = |sample: Sample| {
+        let rt = shown(sample);
+        let path = at(&rt, "selector-heading").path;
+        rt.elements().into_iter().filter(|e| e.path.starts_with(&path)).filter_map(|e| e.text).take(2).collect::<Vec<_>>()
+    };
+    assert_eq!(heading(Sample::OtherAgent), ["Codex", "· from your next message"]);
+    assert_eq!(heading(Sample::StartsChat), ["Codex", "· starts this chat"]);
+    assert_eq!(heading(Sample::KeepsAgent)[1], "· keeps this agent");
+    assert_eq!(heading(Sample::MoreAgents), ["Add provider"]);
 }
 
 #[test]
 fn a_flyout_opened_in_a_split_pane_takes_presses_past_the_pane() {
     // #3118: the pane clipped the flyout, and the pane beside it covered it.
-    let mut rt = window(Sample::Favorites, (1000.0, 900.0), 420.0);
+    let mut rt = window(Sample::MoreOptions, (1000.0, 900.0), 420.0);
     tap(&mut rt, "opt-style");
-    let choice = at(&rt, "opt-flyout-style-style-Chatty");
+    let choice = at(&rt, "opt-flyout-style-style-Concise");
     assert!(choice.rect[0] + choice.rect[2] / 2.0 > 420.0, "over the other pane: {:?}", choice.rect);
-    tap(&mut rt, "opt-flyout-style-style-Chatty");
-    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::SetOption { option_id: "style".into(), value: "Chatty".into() }));
+    tap(&mut rt, "opt-flyout-style-style-Concise");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::SetOption { option_id: "style".into(), value: "Concise".into() }));
 }
 
 #[test]
-fn the_list_shrinks_to_three_rows_before_the_middle_scrolls() {
-    let sizes = |h: f32| {
+fn options_with_no_room_in_the_strip_wait_behind_more_options() {
+    let mut rt = shown(Sample::ManyModels);
+    assert!(find(&rt, "chat-opt-fast").is_some() && find(&rt, "chat-opt-style").is_none());
+    let strip = at(&rt, "selector-strip").rect;
+    let more = at(&rt, "options-more").rect;
+    assert!(more[0] + more[2] <= strip[0] + strip[2] - 8.0, "{more:?} in {strip:?}");
+    tap(&mut rt, "options-more");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowOptions(true)));
+    assert!(find(&shown(Sample::Main), "chat-options-more").is_none(), "nothing waits when they all fit");
+
+    let mut rt = shown(Sample::MoreOptions);
+    assert!(find(&rt, "chat-selector-list").is_none() && find(&rt, "chat-opt-thinking").is_some(), "they take the list's place, and the strip stays");
+    tap(&mut rt, "opt-verbose");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ToggleOption { option_id: "verbose".into(), checked: true }));
+    tap(&mut rt, "options-back");
+    assert_eq!(rt.state.acts.last(), Some(&SelectorAct::ShowOptions(false)));
+}
+
+#[test]
+fn a_long_list_folds_by_family() {
+    let mut rt = shown(Sample::Families);
+    let fusion = at(&rt, "family-Fusion");
+    assert_eq!(fusion.label.as_deref(), Some("Fusion, 40 models"));
+    assert!(find(&rt, "chat-model-Claude 1").is_some() && find(&rt, "chat-model-Fusion 1").is_none());
+    rt.update(|_, tx| tx.scroll_into_view("chat-family-Fusion"));
+    settle(&mut rt);
+    tap(&mut rt, "family-Fusion");
+    assert!(matches!(rt.state.acts.last(), Some(SelectorAct::ToggleSection { key, open: true }) if key.ends_with(":Fusion")));
+}
+
+#[test]
+fn a_short_window_takes_the_room_from_the_list() {
+    let list = |h: f32| {
         let rt = window(Sample::ManyModels, (900.0, h), 900.0);
         let surface = at(&rt, "agent-menu-content").rect;
         assert!(surface[1] >= 0.0 && bottom(surface) <= h, "{h}: {surface:?}");
-        (at(&rt, "selector-list").rect[3], at(&rt, "account").rect, at(&rt, "selector-middle").rect)
+        for part in ["selector-search-band", "selector-strip"] {
+            let r = at(&rt, part).rect;
+            assert!(r[1] >= surface[1] && bottom(r) <= bottom(surface) + 0.5, "{h}: {part} {r:?} in {surface:?}");
+        }
+        at(&rt, "selector-list").rect[3]
     };
-    let (list, account, middle) = sizes(1000.0);
-    assert_eq!(list, 288.0, "at most 288 high");
-    assert!(bottom(account) <= bottom(middle) + 0.5, "with everything under it in sight");
-    let (list, account, middle) = sizes(700.0);
-    assert!(list < 288.0 && list > 160.0, "a shorter window takes it from the list: {list}");
-    assert!(bottom(account) <= bottom(middle) + 0.5, "and still shows the rest: {account:?} {middle:?}");
-    let (list, account, middle) = sizes(480.0);
-    assert_eq!(list, 160.0, "down to three rows");
-    assert!(bottom(account) > bottom(middle), "then the middle scrolls");
+    let (tall, short) = (list(1000.0), list(360.0));
+    assert_eq!(tall, list(700.0), "one height wherever it fits");
+    assert!(short < tall && short > 56.0, "{short} of {tall}");
 }
 
 #[test]
@@ -194,7 +290,7 @@ fn the_picked_row_is_filled_and_shows_its_star_and_the_others_on_hover() {
     assert_eq!(at(&rt, "model-Opus 4.5-star").opacity, 1.0);
     assert_eq!(at(&rt, "model-Sonnet 4.5-star").opacity, 0.0);
     let r = at(&rt, "model-Sonnet 4.5").rect;
-    rt.pointer_move(r[0] + 40.0, r[1] + 20.0);
+    rt.pointer_move(r[0] + 40.0, r[1] + r[3] / 2.0);
     settle(&mut rt);
     assert_eq!(at(&rt, "model-Sonnet 4.5-star").opacity, 1.0);
     tap(&mut rt, "model-Sonnet 4.5-star");
@@ -202,35 +298,54 @@ fn the_picked_row_is_filled_and_shows_its_star_and_the_others_on_hover() {
 }
 
 #[test]
-fn favorites_and_models_share_one_list() {
-    let rt = shown(Sample::Favorites);
-    let list = at(&rt, "selector-list").path;
-    let labels: Vec<String> = rt.elements().into_iter().filter(|e| e.path.starts_with(&list)).filter_map(|e| e.text).collect();
-    let at_of = |w: &str| labels.iter().position(|l| l == w).unwrap_or_else(|| panic!("{w} in {labels:?}"));
-    assert!(at_of("Favorites") < at_of("GPT-5.2-Codex") && at_of("GPT-5.2-Codex") < at_of("Claude Code"), "{labels:?}");
-    assert_eq!(labels[at_of("GPT-5.2-Codex") + 1], "Codex", "another agent's favorite names its agent");
+fn favorites_list_the_starred_models_of_every_agent() {
+    let mut rt = shown(Sample::Favorites);
+    let row = format!("fav-{}", model::selector::favorite_id(&model::selector::favorite_key(samples::CODEX, "GPT-5.2-Codex", None)));
+    assert_eq!(at(&rt, &format!("{row}-btn")).label.as_deref(), Some("GPT-5.2-Codex · Codex"), "another agent's favorite names its agent");
+    let help = at(&rt, &format!("{row}-btn")).help.expect("a tooltip");
+    assert!(help.starts_with("GPT-5.2-Codex\n\nCodex"), "under the pointer too, since two agents can share a glyph: {help:?}");
+    assert!(at(&rt, "tab-favorites").fill.a > 0.0, "its tile is the open one");
+    tap(&mut rt, &format!("{row}-btn"));
+    let picked = |act: Option<&SelectorAct>| matches!(act, Some(SelectorAct::PickModel { config_id: Some(id), model_id, .. }) if id == samples::CODEX && model_id == "GPT-5.2-Codex");
+    assert!(picked(rt.state.acts.last()));
+    assert!(says(&shown(Sample::NoFavorites), "No favorites yet."));
 }
 
 #[test]
-fn a_model_missing_from_the_list_is_pinned_under_it() {
-    let rt = shown(Sample::PinnedModel);
-    assert!(says(&rt, "Current model"));
-    let row = at(&rt, "pinned-row");
-    assert!(row.fill.a > 0.0 && row.rect[1] >= bottom(at(&rt, "selector-list").rect));
-    assert!(find(&shown(Sample::Main), "chat-pinned-row").is_none());
-}
-
-#[test]
-fn the_search_shows_only_results_with_their_agents_and_a_count() {
-    let rt = shown(Sample::Search);
-    assert_eq!(at(&rt, "selector-count").text.as_deref(), Some("5"));
-    let part = |p: &str| find(&rt, &format!("{KEY}-{p}"));
-    for gone in ["selector-tabs", "account", "opt-thinking", "pinned-row"] {
-        assert!(part(gone).is_none(), "{gone} waits for the search to end");
+fn the_strip_names_the_model_in_use_whatever_the_list_shows() {
+    assert_eq!(at(&shown(Sample::PinnedModel), "strip-model").text.as_deref(), Some("Opus 4.1"), "also one the list does not have");
+    for sample in [Sample::OtherAgent, Sample::Search, Sample::MoreAgents, Sample::Setup, Sample::Accounts] {
+        let rt = shown(sample);
+        assert_eq!(at(&rt, "strip-model").text.as_deref(), Some("Opus 4.5"), "{sample:?}");
+        assert!(find(&rt, "chat-opt-thinking").is_some(), "{sample:?}");
     }
-    assert!(find(&rt, "selector-context-summary").is_none());
+    assert!(says(&shown(Sample::NoOptions), "No effort levels for this model"));
+}
+
+#[test]
+fn a_search_groups_its_matches_by_agent_counts_them_and_dims_the_rest() {
+    let rt = shown(Sample::Search);
+    assert_eq!(at(&rt, "selector-count").text.as_deref(), Some("5 matches"));
+    assert!(says(&rt, "Claude Code") && says(&rt, "Factory Droid"));
     assert_eq!(at(&rt, "search-own-Sonnet 4.5-btn").label.as_deref(), Some("Sonnet 4.5 · Claude Code"));
     assert_eq!(at(&rt, &format!("search-other-{}-Sonnet 4.5-btn", samples::DROID)).label.as_deref(), Some("Sonnet 4.5 · Factory Droid"));
+    let dimmed = |id: &str| {
+        let tile = at(&rt, &format!("tab-{id}")).path;
+        rt.elements().into_iter().any(|e| e.path.starts_with(&format!("{tile}/")) && e.opacity < 0.5)
+    };
+    assert!(dimmed(samples::CODEX), "no match there");
+    assert!(!dimmed(samples::CLAUDE) && !dimmed(samples::DROID));
+    assert!(!dimmed(samples::GEMINI), "its models are not listed yet, so nobody knows");
+}
+
+#[test]
+fn a_search_says_which_providers_it_waits_for_and_which_it_could_not_look_through() {
+    assert!(says(&shown(Sample::Search), "Loading models from Gemini…"), "under the matches it has");
+    let none = shown(Sample::NoMatch);
+    assert!(says(&none, "No models or providers match."));
+    assert!(says(&none, "Not searched: Gemini. Open a provider to load its models."));
+    let noted = |t: &String| t.starts_with("Not searched") || t.starts_with("Loading models");
+    assert!(!texts(&shown(Sample::Main)).iter().any(noted), "only a search");
 }
 
 #[test]
@@ -246,11 +361,11 @@ fn the_composers_own_agent_carries_a_dot_while_another_is_viewed() {
 }
 
 #[test]
-fn a_busy_chat_asks_under_the_list_and_keeps_its_question_in_sight() {
+fn a_busy_chat_asks_in_the_strips_place() {
     let mut rt = shown(Sample::Busy);
     assert!(at(&rt, "other-GPT-5.2-Codex").fill.a > 0.0, "the model it asks about is marked");
     assert!(at(&rt, "busy").rect[1] >= bottom(at(&rt, "selector-list").rect));
-    assert!(says(&rt, "Claude Code is working on a turn."));
+    assert!(says(&rt, "Claude Code is still replying. Switch to Codex?"));
     tap(&mut rt, "busy-cancel");
     assert_eq!(rt.state.acts.last(), Some(&SelectorAct::CancelTurnAndSwitch));
     let mut rt = shown(Sample::BusyWait);
@@ -270,26 +385,26 @@ fn an_agent_that_needs_a_sign_in_offers_it_and_a_retry() {
 }
 
 #[test]
-fn the_account_row_shows_name_pin_and_usage_and_warns_on_the_chip() {
+fn the_heading_shows_the_account_and_its_usage_and_the_chip_warns() {
     let rt = shown(Sample::Main);
     assert!(says(&rt, "Work") && says(&rt, "5h 42%"));
     assert!(find(&rt, "account-dot").is_none(), "no dot on the chip while all is well");
     let t = theme::tokens(theme::DEFAULT_FAMILY, true);
     let rt = shown(Sample::AccountWarning);
-    let reading = find(&rt, "reading-0").expect("the reading");
+    let reading = find(&rt, "reading").expect("the reading");
     assert_eq!((reading.text.as_deref(), reading.text_color), (Some("5h 86%"), Some(t.colors.warning)));
     assert_eq!(find(&rt, "account-dot").expect("the chip's dot").fill, t.colors.warning);
     assert!(at(&rt, "agent").label.is_some_and(|l| l.contains("this chat only")), "and says why");
-    for hidden in [Sample::OtherAgent, Sample::NoOptions, Sample::KeepsAgent, Sample::MoreAgents, Sample::Setup] {
+    for hidden in [Sample::OtherAgent, Sample::NoOptions, Sample::KeepsAgent, Sample::MoreAgents, Sample::Setup, Sample::Search, Sample::Favorites] {
         assert!(find(&shown(hidden), "chat-account").is_none(), "{hidden:?}");
     }
 }
 
 #[test]
-fn the_account_row_opens_the_list_and_every_row_of_it_works() {
+fn the_account_opens_the_list_and_every_row_of_it_works() {
     let mut rt = shown(Sample::Main);
     tap(&mut rt, "account");
-    assert!(find(&rt, "chat-selector-search").is_none(), "the list takes the panel's place");
+    assert!(find(&rt, "chat-selector-list").is_none(), "the accounts take the models' place");
     assert!(says(&rt, "Account for this chat"));
     assert_eq!(focused(&rt).as_deref(), Some("chat-account-row-follow"), "on the one in use");
     assert!(at(&rt, "account-row-client").disabled, "a signed-out account");
@@ -312,7 +427,7 @@ fn the_account_row_opens_the_list_and_every_row_of_it_works() {
     // Escape goes back to the models, not out of the panel.
     press(&mut rt, Key::Home);
     press(&mut rt, Key::Escape);
-    assert!(find(&rt, "chat-selector-search").is_some());
+    assert!(find(&rt, "chat-selector-list").is_some());
     assert_eq!(focused(&rt).as_deref(), Some("chat-account"));
     press(&mut rt, Key::Right);
     assert_eq!(focused(&rt).as_deref(), Some("chat-account-row-follow"), "Right opens it too");
@@ -359,17 +474,19 @@ fn an_effort_level_says_what_it_does_or_why_it_is_off() {
 
 #[test]
 fn the_highlight_shows_on_the_selected_model_too() {
-    let row = |highlight: usize| {
+    fn select(spec: &mut SelectorSpec<'_>, highlight: usize) {
+        spec.projection.highlight = Some(highlight);
+        let ListRow::Model(first) = &mut spec.projection.list[0].rows[0] else { panic!("a model") };
+        first.active = true;
+    }
+    let row = |change: fn(&mut SelectorSpec<'_>)| {
         let mut rt = shown(Sample::Search);
-        let change: fn(&mut SelectorSpec<'_>) = match highlight {
-            0 => |spec| (spec.model_value, spec.highlight) = (Some("Sonnet 4.5".to_owned()), 0),
-            _ => |spec| (spec.model_value, spec.highlight) = (Some("Sonnet 4.5".to_owned()), 1),
-        };
         rt.update(|s, _| s.change = change);
         settle(&mut rt);
         at(&rt, "search-own-Sonnet 4.5").fill.a
     };
-    assert!(row(0) > row(1) + 0.02 && row(1) > 0.0, "{} {}", row(0), row(1));
+    let (on, off) = (row(|spec| select(spec, 0)), row(|spec| select(spec, 1)));
+    assert!(on > off + 0.02 && off > 0.0, "{on} {off}");
 }
 
 #[test]
@@ -407,58 +524,19 @@ fn the_handoff_line_names_the_agent_the_next_message_goes_to() {
 }
 
 #[test]
-fn no_agent_name_is_cut_in_the_tabs() {
-    let whole = |rt: &Runtime<S>, case: &str| {
-        let strip = at(rt, "selector-tabs");
-        let inside: Vec<ElementInfo> = rt.elements().into_iter().filter(|e| e.path.starts_with(&strip.path) && !e.exiting).collect();
-        let more = at(rt, "tab-more").rect;
-        assert!(more[0] + more[2] <= strip.rect[0] + strip.rect[2] + 0.5, "{case}: the last tab leaves the row");
-        for name in inside.iter().filter(|e| e.text.is_some()) {
-            assert!(!name.text_cut, "{case}: {:?} is cut", name.text);
+fn a_provider_name_too_long_for_the_heading_is_cut_inside_it() {
+    let mut rt = shown(Sample::ManyModels);
+    rt.update(|s, _| s.change = |spec| {
+        for tab in &mut spec.projection.all_tabs {
+            tab.name = "An agent whose name alone is wider than the panel it sits in".to_owned();
         }
-    };
-    for sample in Sample::ALL {
-        let rt = shown(sample);
-        if find(&rt, "chat-selector-tabs").is_some() {
-            whole(&rt, &format!("{sample:?}"));
-        }
-    }
-    let rt = window(Sample::LongName, (400.0, 900.0), 400.0);
-    whole(&rt, "a narrow pane");
-    for shown in [samples::CLAUDE, samples::GEMINI] {
-        assert!(find(&rt, &format!("chat-tab-{shown}")).is_some(), "the chat's agent and the viewed one stay");
-    }
-    assert!(find(&rt, &format!("chat-tab-{}", samples::DROID)).is_none(), "the rest wait in More agents");
-}
-
-#[test]
-fn a_name_too_long_for_the_row_is_cut_and_the_chats_agent_keeps_its_own() {
-    fn draw(fields: &Fields, _: &mut rune::Cx<Fields>) -> El {
-        let mut spec = samples::spec(Sample::LongName, KEY, fields);
-        for tab in &mut spec.projection.tabs.visible {
-            if tab.config_id == samples::GEMINI {
-                tab.name = "An agent whose name alone is wider than the panel it sits in".to_owned();
-            }
-        }
-        let act: SelectorHooks<Fields> = SelectorHooks {
-            act: Rc::new(|_, _, _| {}),
-            search_edit: Rc::new(|f| &mut f.search),
-            api_key_edit: Rc::new(|f| &mut f.empty),
-            gateway_url_edit: Rc::new(|f| &mut f.empty),
-            gateway_key_edit: Rc::new(|f| &mut f.empty),
-            factory_key_edit: Rc::new(|f| &mut f.empty),
-        };
-        col().child(col().w(340.0).child(selector_panel(theme::tokens(theme::DEFAULT_FAMILY, true), &spec, &act, &mut Vec::new())))
-    }
-    let mut rt = Runtime::new(Fields::of(Sample::LongName), draw, (600.0, 700.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    let all = rt.elements();
-    let by = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
-    let (strip, more) = (by("chat-selector-tabs").rect, by("chat-tab-more").rect);
-    assert!(more[0] + more[2] <= strip[0] + strip[2] + 0.5, "More agents stays in the row");
-    let cut = |words: &str| all.iter().find(|e| e.key.as_deref() == Some("name") && e.text.as_deref().is_some_and(|t| t.starts_with(words))).expect("the name").text_cut;
-    assert!(cut("An agent"));
-    assert!(!cut("Claude Code"));
+    });
+    settle(&mut rt);
+    assert_inside(&rt, Sample::ManyModels);
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|t| t.starts_with("An agent"))).expect("the heading");
+    assert!(title.text_cut);
+    let account = at(&rt, "account").rect;
+    assert!(title.rect[0] + title.rect[2] <= account[0], "clear of the account: {:?} {account:?}", title.rect);
 }
 
 #[test]
@@ -497,38 +575,25 @@ fn an_agent_on_its_way_says_the_step_it_is_at() {
         assert!(button(sample, words), "{sample:?}: {words} waits");
     }
     assert!(!button(Sample::FactoryKey, "Cancel"));
-    assert!(says(&shown(Sample::StartsChat), "Starts this chat on Codex."));
+    assert!(says(&shown(Sample::StartsChat), "· starts this chat"));
     assert!(says(&shown(Sample::Unavailable), "Cursor Agent is not available"));
 }
 
 #[test]
-fn the_context_line_warns_as_it_nears_the_limit() {
-    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
-    let mut rt = shown(Sample::Main);
-    let ink = |rt: &Runtime<S>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("selector-context-words")).expect("the context line").text_color;
-    assert_eq!(ink(&rt), Some(c.muted_foreground));
-    let near: fn(&mut SelectorSpec<'_>) = |spec| spec.context_summary.as_mut().expect("a context").percent = 79.6;
-    let full: fn(&mut SelectorSpec<'_>) = |spec| spec.context_summary.as_mut().expect("a context").percent = 100.0;
-    for (change, want) in [(near, c.warning), (full, c.destructive)] {
-        rt.update(|s, _| s.change = change);
-        settle(&mut rt);
-        assert_eq!(ink(&rt), Some(want));
-    }
+fn a_list_on_its_way_keeps_the_place_of_its_rows() {
+    let rt = shown(Sample::Loading);
+    let list = at(&rt, "selector-list");
+    let wait = rt.elements().into_iter().find(|e| e.role == "status" && e.path.starts_with(&list.path)).expect("the wait");
+    assert_eq!(wait.label.as_deref(), Some("Loading Claude Code models…"));
+    assert_eq!(wait.rect[3], 6.0 * 28.0 + 5.0);
 }
 
 #[test]
-fn one_wait_has_one_spinner() {
-    let spinners = |sample| shown(sample).elements().into_iter().filter(|e| !e.exiting && e.loop_phase.is_some()).count();
-    assert_eq!(spinners(Sample::Loading), 1);
-}
-
-#[test]
-fn a_picked_models_detail_reads_on_its_fill() {
-    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+fn a_models_description_shows_under_the_pointer() {
     let rt = shown(Sample::Main);
-    let picked = rt.elements().into_iter().find(|e| e.fill == c.foreground.alpha(crate::overlay::menu::MENU_PICKED) && e.rect[3] == 44.0).expect("the picked model");
-    let inks: Vec<_> = rt.elements().into_iter().filter(|e| e.text.is_some() && e.path.starts_with(&format!("{}/", picked.path))).filter_map(|e| e.text_color).collect();
-    assert!(inks.len() >= 2 && inks.iter().all(|ink| *ink == c.foreground), "its name and its detail: {inks:?}");
+    let row = at(&rt, "model-Opus 4.5-btn");
+    assert_eq!((row.rect[3], row.help.as_deref()), (28.0, Some("Opus 4.5\n\nMost capable for hard work")));
+    assert!(!says(&rt, "Most capable for hard work"));
 }
 
 #[test]
@@ -537,7 +602,7 @@ fn an_agents_badge_is_quiet() {
     fn draw(_: &(), _: &mut rune::Cx<()>) -> El {
         let t = theme::tokens(theme::DEFAULT_FAMILY, true);
         let tab = model::selector::tabs::AgentTab { config_id: "a".into(), name: "Cursor".into(), config: None, entry: None };
-        super::rows::agent_row(t, None, "row".into(), &tab, Some("Needs Node"), false, false, false, |_: &mut (), _| {})
+        super::rows::agent_row(t, None, "row".into(), &tab, Some("Needs Node"), false, false, super::rows::Scale { touch: false, phone: false }, |_: &mut (), _| {})
     }
     let mut rt = Runtime::new((), draw, (280.0, 100.0), Env::new(true, 1.0));
     rt.frame(0.0);

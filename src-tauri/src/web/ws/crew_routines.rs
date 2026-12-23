@@ -89,8 +89,8 @@ struct AskPayload {
 }
 
 /// A refused request: the code, the message and what else the client needs.
-struct Refusal {
-    code: &'static str,
+pub(super) struct Refusal {
+    pub(super) code: &'static str,
     message: String,
     details: Option<Value>,
 }
@@ -112,7 +112,7 @@ impl Refusal {
         Self::new("not_found", format!("no crew member is named {id}"))
     }
 
-    fn reply(self, id: String) -> WsReply {
+    pub(super) fn reply(self, id: String) -> WsReply {
         let mut reply = WsReply::err_with_code(id, self.code, self.message);
         if let Some(error) = reply.err.as_mut() {
             error.details = self.details;
@@ -165,7 +165,7 @@ pub(super) fn unavailable(id: String) -> WsReply {
     )
 }
 
-fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
     // The error may quote what was sent, so it goes back and is not logged.
     serde_json::from_value(payload.clone())
         .map_err(|error| Refusal::invalid(format!("malformed routine request: {error}")))
@@ -176,7 +176,7 @@ fn member_id(id: &str) -> Result<MemberId, Refusal> {
 }
 
 /// `id` as a member who is on the crew now.
-fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
+pub(super) fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
     let member = member_id(id)?;
     if crew.state().member(id).is_none() {
         return Err(Refusal::unknown_member(id));
