@@ -143,6 +143,18 @@ pub(super) fn day_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, _)| date(at))
 }
 
+/// "Thursday 17 December".
+pub(super) fn long_day(ms: i64) -> String {
+    const LONG: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    local(ms).map_or_else(String::new, |(at, _)| {
+        let month = LONG.get(usize::from(at.month).wrapping_sub(1)).unwrap_or(&"");
+        format!("{} {} {month}", weekday(ms), at.day)
+    })
+}
+
 /// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
 pub(super) fn date_at(ms: i64) -> String {
     date_at_from(ms, crate::ids::now_ms() as i64)

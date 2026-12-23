@@ -27,6 +27,8 @@ pub mod consent_arm;
 pub mod crew;
 pub mod crew_activity;
 pub mod crew_face;
+pub mod crew_intro;
+pub mod crew_first_run;
 pub mod crew_groups;
 pub mod crew_mentions;
 pub mod crew_requests;

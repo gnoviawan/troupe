@@ -91,6 +91,7 @@ impl State {
                 wire,
                 Some(SendOptions {
                     display_blocks: display,
+                    ..Default::default()
                 }),
             ),
         };

@@ -177,9 +177,13 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_apps_tests;
+#[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
 mod crew_approvals_tests;
+#[cfg(test)]
+mod crew_intro_tests;
 #[cfg(test)]
 mod crew_members_tests;
 #[cfg(test)]
@@ -188,6 +192,8 @@ mod crew_code_rail_tests;
 mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
+#[cfg(test)]
+mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
@@ -722,6 +728,8 @@ pub struct State {
     /// Code vs Crew, each place, and the authoritative host member view.
     pub crew: model::crew::State,
     pub(crate) crew_ui: crew::members::Ui,
+    /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
+    pub(crate) crew_apps: crew::apps::Ui,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -899,6 +907,7 @@ impl Default for State {
             rail: rail::RailUi::default(),
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
+            crew_apps: crew::apps::Ui::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1334,8 +1343,10 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_routines_tick();
     changed |= state.crew_rooms_tick();
+    changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
+    changed |= state.crew_apps_tick();
     let waits = [
         next_saved_draft,
         next_terminal_layout,
@@ -1460,6 +1471,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
             ("crew-hire", crew::hire_scene),
+            ("crew-hire-apps", crew::hire_apps_scene),
+            ("crew-hire-no-apps", crew::hire_no_apps_scene),
+            ("crew-hire-no-agent", crew::hire_no_agent_scene),
+            ("crew-first-chat", crew::first_chat_scene),
+            ("crew-today-first-day", crew::today_first_day_scene),
             ("crew-member-phone", crew::phone_scene),
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),
@@ -1493,6 +1509,27 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-approval-edit", crew::approval_edit_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),
+            ("crew-welcome", crew::welcome_scene),
+            ("crew-welcome-code", crew::welcome_code_scene),
+            ("crew-welcome-off", crew::welcome_off_scene),
+            ("crew-first-ai", crew::ai_ready_scene),
+            ("crew-first-ai-failed", crew::ai_failed_scene),
+            ("crew-first-ai-installing", crew::ai_installing_scene),
+            ("crew-first-meet", crew::meet_scene),
+            ("crew-first-suggested", crew::suggested_scene),
+            ("crew-first-hiring", crew::hiring_scene),
+            ("crew-first-apps", crew::apps_step_scene),
+            ("crew-first-apps-empty", crew::first_apps_empty_scene),
+            ("crew-zero", crew::zero_scene),
+            ("crew-apps", crew::apps_scene),
+            ("crew-apps-all", crew::apps_all_scene),
+            ("crew-apps-searching", crew::apps_searching_scene),
+            ("crew-apps-empty", crew::apps_empty_scene),
+            ("crew-apps-failed", crew::apps_failed_scene),
+            ("crew-apps-sheet", crew::apps_sheet_scene),
+            ("crew-apps-connect", crew::apps_connect_scene),
+            ("crew-apps-who", crew::apps_who_scene),
+            ("crew-apps-sign-in", crew::apps_sign_in_scene),
             ("crew-group-new", crew::group_new_scene),
             ("crew-group-new-phone", crew::group_new_phone_scene),
             ("crew-group-about", crew::group_about_scene),

@@ -44,3 +44,10 @@ fn the_words_follow_react() {
     let results = Results { query: "git".into(), rows: vec![], total: 1, next_cursor: None, updated_at: None, sample: false };
     assert_eq!(summary(&results), "1 match");
 }
+
+#[test]
+fn a_saved_name_is_the_one_the_host_makes_of_a_title() {
+    assert_eq!(saved_name("Google Calendar", "com.example/calendar"), "google-calendar");
+    assert_eq!(saved_name("  GoBiz (GoFood) ", "com.example/gobiz"), "gobiz-gofood");
+    assert_eq!(saved_name("カレンダー", "com.example/My_Calendar"), "my-calendar", "a title with no ASCII letter falls back to the listing's name");
+}

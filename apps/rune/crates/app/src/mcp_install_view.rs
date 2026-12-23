@@ -13,7 +13,9 @@ use ui::type_::{LABEL_SECTION, MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
+use crate::crew::apps_install;
 use crate::mcp_catalog::CatalogStatus;
+use crate::mcp_install::For;
 use crate::settings_mcp_dialog::DIALOG_CHROME;
 
 const KEY: &str = "mcp-install-dialog";
@@ -227,9 +229,14 @@ pub(crate) fn install_form(s: &State, t: &'static Tokens, form: &FormKey, fields
     out
 }
 
-fn step(t: &'static Tokens, title: String, height: f32, body: Vec<El>, footer: Vec<El>, layer: &mut Vec<El>) {
+/// `header` is Crew's own, with the app's tile; without it the dialog draws the title.
+fn step(t: &'static Tokens, title: String, header: Option<El>, height: f32, body: Vec<El>, footer: Vec<El>, layer: &mut Vec<El>) {
     let content = col().key("install-body").w_full().gap(16.0).items_stretch().children(body);
-    let mut d = Dialog::new(KEY, title).width(512.0).child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }));
+    let mut d = Dialog::new(KEY, title).width(if header.is_some() { apps_install::WIDTH } else { 512.0 });
+    if let Some(header) = header {
+        d = d.header(header);
+    }
+    d = d.child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }));
     for f in footer {
         d = d.footer(f);
     }
@@ -247,14 +254,31 @@ fn describe(t: &Tokens, words: &str) -> El {
 }
 
 /// `McpCatalogInstallDialog`: the step the flow is at.
-pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, layer: &mut Vec<El>) {
+pub fn install_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mut Vec<El>) {
     let flow = &s.mcp_ui.install.flow;
+    let who = &s.mcp_ui.install.who;
+    let crew = *who != For::Settings;
+    // Settings says "Install notes"; Crew says for whom, over the app's tile.
+    let titled = |app: &str, line: &str| {
+        if crew {
+            let title = apps_install::title(s, who, app);
+            let header = apps_install::header(s, t, app, &title, line);
+            (title, Some(header))
+        } else {
+            (format!("Install {app}"), None)
+        }
+    };
     match flow {
         Flow::Idle => {}
-        Flow::Consent { plan, .. } | Flow::Committing { plan, .. } => {
+        Flow::Consent { filling, plan } | Flow::Committing { filling, plan } => {
             let busy = matches!(flow, Flow::Committing { .. });
             let verb = if plan["source"]["kind"] == "import" { "Import" } else { "Install" };
-            let mut body = col().key("consent").w_full().gap(16.0).items_stretch().child(review(t, &plan["consentView"], plan["launchDigest"].as_str().unwrap_or_default()));
+            let view = &plan["consentView"];
+            let mut body = col().key("consent").w_full().gap(16.0).items_stretch();
+            if crew {
+                body = body.child(apps_install::facts(t, view, phone));
+            }
+            body = body.child(review(t, view, plan["launchDigest"].as_str().unwrap_or_default()));
             let sync_off = matches!(&s.mcp_ui.catalog.status, CatalogStatus::Ready { catalog, .. } if model::settings::mcp_catalog::sync_state(catalog) == "disabled");
             if sync_off {
                 body = body.child(
@@ -267,9 +291,17 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
                         .child(Button::new("Turn on sync").variant(ButtonVariant::Outline).size(ButtonSize::Xs).build(t).key("turn-on-sync").on_press(|s: &mut State| s.catalog_set_sync(true))),
                 );
             }
-            Dialog::new(KEY, format!("{verb} {}", plan["name"].as_str().unwrap_or_default()))
-                .description("Review exactly what will run. Nothing is saved until you approve.")
-                .width(576.0)
+            let dialog = if crew {
+                let app = &filling.target.title;
+                let title = apps_install::title(s, who, app);
+                let header = apps_install::header(s, t, app, &title, &apps_install::publisher(view));
+                Dialog::new(KEY, title).header(header).width(apps_install::WIDTH)
+            } else {
+                Dialog::new(KEY, format!("{verb} {}", plan["name"].as_str().unwrap_or_default()))
+                    .description("Review exactly what will run. Nothing is saved until you approve.")
+                    .width(576.0)
+            };
+            dialog
                 .child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
                 .footer(button(t, "cancel", "Cancel", true, busy, State::install_dismiss))
                 .footer(button(t, "approve", if busy { "Installing…" } else { "Approve" }, false, busy, State::install_approve))
@@ -285,26 +317,31 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
             };
             let mut menus = Vec::new();
             let form = install_form(s, t, &FormKey::Catalog, &filling.fields, &filling.values, &errors, planning, &mut menus);
-            let mut body = vec![describe(t, "Fill in what this server needs. Next, you review exactly what will run."), form];
+            let thing = if crew { "app" } else { "server" };
+            let mut body = vec![describe(t, &format!("Fill in what this {thing} needs. Next, you review exactly what will run.")), form];
             if let Some(e) = error {
                 body.push(toned_notice(t, "form-error", Tone::Danger, &e));
             }
             let footer = vec![button(t, "cancel", "Cancel", true, false, State::install_dismiss), button(t, "review", if planning { "Checking…" } else { "Review" }, false, planning, State::install_submit)];
-            step(t, format!("Install {}", filling.target.title), height, body, footer, layer);
+            let (title, header) = titled(&filling.target.title, "From the app catalog");
+            step(t, title, header, height, body, footer, layer);
             layer.extend(menus);
         }
         Flow::Describing(target) => {
-            let body = vec![pending(t, "describing", "Loading what this server needs…")];
-            step(t, format!("Install {}", target.title), height, body, vec![button(t, "cancel", "Cancel", true, false, State::install_dismiss)], layer);
+            let body = vec![pending(t, "describing", if crew { "Loading what this app needs…" } else { "Loading what this server needs…" })];
+            let (title, header) = titled(&target.title, "From the app catalog");
+            step(t, title, header, height, body, vec![button(t, "cancel", "Cancel", true, false, State::install_dismiss)], layer);
         }
-        Flow::Probing { server, .. } | Flow::Done { server, .. } => {
-            let name = server["name"].as_str().unwrap_or_default();
+        Flow::Probing { target, server } | Flow::Done { target, server, .. } => {
+            let name = if crew { target.title.as_str() } else { server["name"].as_str().unwrap_or_default() };
             let id = server["id"].as_str().unwrap_or_default();
             let status = match flow {
                 Flow::Done { probe: Probe::SignInRequired, .. } => {
                     let acp = &s.session.chat.acp;
                     if s.mcp_flag(&acp.mcp_oauth_connected, id) {
                         toned_notice(t, "probe", Tone::Success, "Signed in.")
+                    } else if crew {
+                        apps_install::sign_in(s, t, id, s.mcp_flag(&acp.mcp_oauth_connecting, id), &Probe::SignInRequired.text())
                     } else {
                         let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, id);
                         let words = if connecting { "Finish signing in in the browser window that opened.".to_owned() } else { Probe::SignInRequired.text() };
@@ -320,8 +357,15 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
                 Flow::Done { probe, .. } => toned_notice(t, "probe", if matches!(probe, Probe::Connected(_)) { Tone::Success } else { Tone::Warning }, &probe.text()),
                 _ => pending(t, "probing", "Checking that it responds…"),
             };
-            let body = vec![describe(t, "It's in your MCP servers list, turned on."), status];
-            step(t, format!("Installed {name}"), height, body, vec![button(t, "done", "Done", false, false, State::install_dismiss)], layer);
+            let title = format!("Installed {name}");
+            let (header, body) = if crew {
+                let mut body = vec![status];
+                body.extend(apps_install::who_step(s, t, who, id, name, phone));
+                (Some(apps_install::header(s, t, name, &title, "It's in your apps, turned on.")), body)
+            } else {
+                (None, vec![describe(t, "It's in your MCP servers list, turned on."), status])
+            };
+            step(t, title, header, height, body, vec![button(t, "done", "Done", false, false, State::install_dismiss)], layer);
         }
         Flow::Failed { target, failure } => {
             let body = vec![describe(t, "Nothing was saved."), toned_notice(t, "failure", Tone::Danger, &failure.text())];
@@ -329,7 +373,7 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
             if failure.can_start_over() {
                 footer.push(button(t, "start-over", "Start over", false, false, State::install_start_over));
             }
-            step(t, format!("Couldn't install {}", target.title), height, body, footer, layer);
+            step(t, format!("Couldn't install {}", target.title), None, height, body, footer, layer);
         }
     }
 }

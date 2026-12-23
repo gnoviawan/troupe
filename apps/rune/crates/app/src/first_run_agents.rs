@@ -16,10 +16,11 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::ToastKind;
 use ui::settings::{StatusTone, status_word};
-use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
+use crate::crew::first_run::{Path, Step};
 use crate::first_run_view::{back, frame, touch};
 use crate::settings_accounts::Target;
 use crate::settings_agents::AgentsCall;
@@ -33,6 +34,8 @@ pub struct AgentsStep {
     pub show_all: bool,
     /// Rows running an install, by agent id, with the word they show meanwhile.
     pub busy: BTreeMap<String, String>,
+    /// Installs that failed, by agent id, with the host's words. Crew's step keeps them on the row.
+    pub failed: BTreeMap<String, String>,
     /// Rows whose "How to install" guide is open, by agent id.
     pub guides: BTreeSet<String>,
     /// A Codex or Antigravity sign-in waiting for its config's save (`await saveSupportedAgentConfig`).
@@ -41,6 +44,8 @@ pub struct AgentsStep {
     pub(crate) remember_after_save: Option<String>,
     /// The landing waiting for its pick's save (`landOnboarding` awaits it): the project it lands in.
     pub(crate) land_after_save: Option<Option<String>>,
+    /// Crew's Continue waiting for its pick's save: a hire names that config, so Nina waits.
+    pub(crate) meet_after_save: bool,
     /// Configs whose onboarding save is still out: present in `composer.agents` only optimistically.
     pub(crate) saving: BTreeSet<String>,
 }
@@ -134,6 +139,7 @@ impl State {
                 if self.first_run.agents_step.busy.contains_key(agent_id) {
                     return;
                 }
+                self.first_run.agents_step.failed.remove(agent_id);
                 self.first_run.agents_step.busy.insert(agent_id.to_owned(), "Installing…".to_owned());
                 self.command(WsRequestType::InstallAcpAgent, json!({ "agentId": agent_id }), Pending::Agents(AgentsCall::Onboarding(agent_id.to_owned())));
             }
@@ -191,12 +197,19 @@ impl State {
         let step = &mut self.first_run.agents_step;
         step.saving.clear();
         let (sign_in, remember, land) = (step.sign_in_after_save.take(), step.remember_after_save.take(), step.land_after_save.take());
+        let meet = std::mem::take(&mut step.meet_after_save);
         if result.is_ok() {
             if let Some(target) = sign_in {
                 self.accounts_sign_in(target);
             }
             if let Some(id) = remember {
                 self.onboarding_remember(id);
+            }
+        }
+        if meet {
+            match result {
+                Ok(()) => self.crew_step(Step::Meet),
+                Err(why) => self.toast_error("Could not save your AI", why),
             }
         }
         if let Some(project_id) = land {
@@ -228,6 +241,32 @@ impl State {
         false
     }
 
+    /// Crew's Continue: the picked agent is saved, then Nina opens. A failed save stays here,
+    /// because the host would not know the agent the hires name.
+    pub(crate) fn onboarding_crew_agent(&mut self, agent_id: &str) {
+        if self.first_run.agents_step.meet_after_save {
+            return;
+        }
+        let Some(entry) = self.onboarding_entries().into_iter().find(|e| e.id == agent_id) else { return };
+        if self.onboarding_status(&entry) != rules::Status::Ready {
+            return;
+        }
+        let id = entry.config.as_ref().map_or(entry.config_id.clone(), |c| c.id.clone());
+        log::info!("[onboarding] Agent chosen for the crew: {agent_id}");
+        self.first_run.agent = Some(id.clone());
+        match self.onboarding_save_config(agent_id, false) {
+            Saved::Already => {
+                self.onboarding_remember(id);
+                self.crew_step(Step::Meet);
+            }
+            Saved::Pending => {
+                self.first_run.agents_step.remember_after_save = Some(id);
+                self.first_run.agents_step.meet_after_save = true;
+            }
+            Saved::Failed => self.toast_error("Could not save your AI", "Try again."),
+        }
+    }
+
     /// An install from a row answered: the catalog reads again, so the row turns ready.
     pub(crate) fn onboarding_installed(&mut self, agent_id: &str, result: Result<Option<Value>, WsError>) {
         self.first_run.agents_step.busy.remove(agent_id);
@@ -238,6 +277,10 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[onboarding] An agent install failed");
+                self.first_run.agents_step.failed.insert(agent_id.to_owned(), e.message.clone());
+                if self.first_run.crew.path != Path::Code {
+                    return;
+                }
                 let name = self.onboarding_entries().into_iter().find(|e| e.id == agent_id).map_or_else(|| agent_id.to_owned(), |e| e.agent_name);
                 self.toasts.push(self.now, ToastKind::Error, format!("Could not install {name}: {}", e.message), None);
             }
@@ -253,12 +296,16 @@ fn tone(t: Tone) -> StatusTone {
     }
 }
 
-/// `AgentSetupRow`: one pick-one option card. Only a ready agent can be chosen.
-fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, phone: bool) -> El {
+/// `AgentSetupRow`: one pick-one option card. Only a ready agent can be chosen. Crew draws the
+/// rows as one card, names the account, and keeps a failed install on its row.
+fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, phone: bool, crew: bool) -> El {
     let c = &t.colors;
     let status = s.onboarding_status(entry);
     let busy = s.first_run.agents_step.busy.get(&entry.id);
+    let failed = s.first_run.agents_step.failed.get(&entry.id).filter(|_| crew && busy.is_none() && status == rules::Status::Installable);
     let word = busy.map_or_else(|| rules::word(status), |label| rules::Word::busy(label));
+    let account = s.onboarding_account(&entry.id);
+    let (name_font, detail_font) = if crew && phone { (sans(15.0, 500.0, 20.0), sans(13.0, 400.0, 18.0)) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let selectable = status == rules::Status::Ready;
     let icon_data = ui::agent_icon::AgentIconData {
         agent_id: Some(entry.config_id.clone()),
@@ -267,20 +314,30 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         icon: entry.config.as_ref().and_then(|c| c.icon.clone()),
         definition_icon: None,
     };
-    let tile = row().key("icon").size(32.0, 32.0).center().radius(8.0).fill(c.muted).child(crate::agent_icons::view(s, t, &icon_data, 16.0));
+    let tile = if crew { row().key("icon").size(24.0, 24.0) } else { row().key("icon").size(32.0, 32.0).radius(8.0).fill(c.muted) };
+    let tile = tile.center().child(crate::agent_icons::view(s, t, &icon_data, 16.0));
+    let mut name = row().w_full().min_w(0.0).gap(4.0).child(text(entry.agent_name.clone()).font(name_font).color(c.foreground).single_line().truncate());
+    if let Some(account) = account.as_ref().filter(|a| crew && status == rules::Status::Ready && !a.name.is_empty()) {
+        name = name.child(text(format!("· {}", account.name)).key("account").font(detail_font).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+    }
+    let detail = failed.cloned().unwrap_or_else(|| rules::detail(entry, status));
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(text(entry.agent_name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate())
-        .child(text(rules::detail(entry, status)).key("detail").font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
+        .child(name)
+        .child(text(detail).key("detail").font(detail_font).color(c.muted_foreground).single_line().truncate());
     let lead = row().key("lead").grow(1.0).min_w(192.0).gap(12.0).items_center().child(tile).child(words);
-    let mut end = row().key("end").gap(12.0).items_center().child(status_word(t, "status", tone(word.tone), &word.label, word.pending));
-    let has_account = s.onboarding_account(&entry.id).is_some();
-    if let Some(act) = rules::action(status, busy.is_some(), has_account) {
+    let status_el = match failed {
+        Some(_) => status_word(t, "status", StatusTone::Danger, "Didn't finish", false),
+        None => status_word(t, "status", tone(word.tone), &word.label, word.pending),
+    };
+    let mut end = row().key("end").gap(12.0).items_center().child(status_el);
+    if let Some(act) = rules::action(status, busy.is_some(), account.is_some()) {
         let id = entry.id.clone();
         let variant = if matches!(act, Action::Install | Action::SignIn) { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
-        let mut button = Button::new(act.label()).variant(variant).size(ButtonSize::Xs).build(t).key(format!("onboarding-agent-action-{}", entry.id));
+        let label = if failed.is_some() { "Try again".to_owned() } else { act.label() };
+        let mut button = Button::new(label).variant(variant).size(ButtonSize::Xs).build(t).key(format!("onboarding-agent-action-{}", entry.id));
         if let Action::GetRuntime(_) = act {
             button = button.child(icon(glyph("ExternalLink"), 12.0).color(c.foreground).ml(4.0));
         }
@@ -290,17 +347,25 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         end = end.child(touch(button.on_press(move |s: &mut State, tx: &mut rune::Tx| s.onboarding_act(&id, act, tx)), phone));
     }
     let check = row().key("check").size(16.0, 16.0).center();
-    end = end.child(if chosen { check.child(icon(glyph("Check"), 14.0).color(c.foreground).label("Default")) } else { check });
+    // Crew's buttons sit at the card's edge; only rows that can be picked keep room for the check.
+    if !crew || selectable {
+        end = end.child(if chosen { check.child(icon(glyph("Check"), 14.0).color(c.foreground).label("Default")) } else { check });
+    }
     let mut card = col()
         .key(format!("agent-{}", entry.id))
         .role("option")
         .label(entry.agent_name.clone())
-        .w_full()
-        .radius(8.0)
-        .clip_rounded(8.0)
-        .fill(if chosen { c.foreground.alpha(0.03) } else { c.card })
-        .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
-        .child(row().w_full().min_h(56.0).flex_wrap().px(12.0).py(10.0).gap(12.0).items_center().child(lead).child(end));
+        .w_full();
+    card = if crew {
+        card.fill(c.foreground.alpha(if chosen { 0.03 } else { 0.0 }))
+    } else {
+        card.radius(8.0)
+            .clip_rounded(8.0)
+            .fill(if chosen { c.foreground.alpha(0.03) } else { c.card })
+            .border(1.0, if chosen { c.foreground.alpha(0.12) } else { c.border })
+    };
+    card = card
+        .child(row().w_full().min_h(56.0).flex_wrap().px(if crew { 14.0 } else { 12.0 }).py(10.0).gap(12.0).items_center().child(lead).child(end));
     if s.first_run.agents_step.guides.contains(&entry.id) && status == rules::Status::ManualInstall {
         let command = rules::manual_command(entry, s.session.composer.selector.acp_catalog.as_ref());
         card = card.child(
@@ -324,8 +389,46 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
     card
 }
 
-/// The step: its group of rows, then Back and Continue.
-pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// What Code and Crew say and do differently around the same agent rows.
+pub(crate) struct Spec {
+    pub heading: &'static str,
+    pub body: &'static str,
+    /// The words beside a Continue that has nobody to continue with.
+    pub hint: &'static str,
+    /// Crew's look: the rows in one card, and "Set up later" always in reach.
+    pub crew: bool,
+    /// Continue, with the picked agent's catalog id and config id.
+    pub next: fn(&mut State, &str, &str),
+    /// "Set up later".
+    pub later: fn(&mut State),
+    /// Puts the step's content and footer in its screen, after the heading and body.
+    pub place: fn(&State, &'static Tokens, bool, &Spec, El, El) -> El,
+}
+
+/// Code's step (`AgentsStep.tsx`).
+pub(crate) const CODE: Spec = Spec {
+    heading: "Check your agents",
+    body: "Troupe runs the coding agents you already use. Pick the one new chats start with. You can add more later.",
+    hint: "Install or sign in to one agent to continue",
+    crew: false,
+    next: |s, id, config_id| {
+        log::info!("[onboarding] Agent chosen: {id}");
+        s.first_run.agent = Some(config_id.to_owned());
+        s.onboarding_step(2);
+    },
+    later: |s| {
+        s.first_run.agent = None;
+        log::info!("[onboarding] Agent chosen: none");
+        s.onboarding_step(2);
+    },
+    place: |_, t, phone, spec, content, end| {
+        let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
+        frame(t, 1, spec.heading, spec.body, true, content, footer)
+    },
+};
+
+/// The step: its group of rows, then its way on.
+pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> El {
     let c = &t.colors;
     let ui = &s.first_run.agents_step;
     let entries = s.onboarding_entries();
@@ -367,13 +470,17 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(text("Looking for agents on this computer").font(TEXT_XS).color(c.muted_foreground))
             .child(status_word(t, "status", StatusTone::Muted, "Checking…", true))
     } else {
-        let mut list = col().key("onboarding-agents-list").w_full().gap(8.0).role("listbox").label("Agents");
         let visible = featured.iter().chain(if ui.show_all { rest.iter() } else { [].iter() });
-        for &i in visible {
+        let rows = visible.map(|&i| {
             let entry = &entries[i];
-            list = list.child(agent_row(s, t, entry, chosen.is_some_and(|c| c.config_id == entry.config_id), phone));
-        }
-        list
+            agent_row(s, t, entry, chosen.is_some_and(|c| c.config_id == entry.config_id), phone, spec.crew)
+        });
+        let list = if spec.crew {
+            ui::settings::card(t, "onboarding-agents-list", rows.collect())
+        } else {
+            col().key("onboarding-agents-list").w_full().gap(8.0).children(rows)
+        };
+        list.role("listbox").label("Agents")
     };
     let mut content = col().w_full().gap(12.0).child(head).child(body);
     if !rest.is_empty() {
@@ -386,50 +493,39 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         content = content.child(touch(toggle, phone));
     }
     let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
-    if !ui.checking && chosen.is_none() {
-        end = end
-            .child(text("Install or sign in to one agent to continue").font(TEXT_XS).color(c.muted_foreground))
-            .child(touch(
-                Button::new("Set up later")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .build(t)
-                    .key("onboarding-later")
-                    .on_press(|s: &mut State| {
-                        s.first_run.agent = None;
-                        log::info!("[onboarding] Agent chosen: none");
-                        s.onboarding_step(2);
-                    }),
-                phone,
-            ));
+    let nobody = !ui.checking && chosen.is_none();
+    if nobody {
+        end = end.child(text(spec.hint).font(TEXT_XS).color(c.muted_foreground));
+    }
+    if nobody || spec.crew {
+        let later = spec.later;
+        end = end.child(touch(
+            Button::new("Set up later")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .build(t)
+                .key("onboarding-later")
+                .on_press(move |s: &mut State| later(s)),
+            phone,
+        ));
     }
     let next = chosen.map_or("Continue".to_owned(), |a| format!("Continue with {}", a.agent_name));
     let chosen_id = chosen.map(|a| (a.config_id.clone(), a.id.clone()));
+    let on_next = spec.next;
     end = end.child(touch(
         Button::new(next)
             .size(ButtonSize::Sm)
-            .disabled(chosen.is_none())
+            .disabled(chosen.is_none() || ui.meet_after_save)
             .build(t)
             .key("onboarding-continue")
             .on_press(move |s: &mut State| {
-                if let Some((config_id, id)) = chosen_id.clone() {
-                    log::info!("[onboarding] Agent chosen: {id}");
-                    s.first_run.agent = Some(config_id);
-                    s.onboarding_step(2);
+                if let Some((config_id, id)) = &chosen_id {
+                    on_next(s, id, config_id);
                 }
             }),
         phone,
     ));
-    let footer = row().w_full().justify_between().items_center().child(back(t, 0, phone)).child(end);
-    frame(
-        t,
-        1,
-        "Check your agents",
-        "Troupe runs the coding agents you already use. Pick the one new chats start with. You can add more later.",
-        true,
-        content,
-        footer,
-    )
+    (spec.place)(s, t, phone, spec, content, end)
 }
 
 #[cfg(test)]

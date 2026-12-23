@@ -482,6 +482,7 @@ impl State {
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
         rooms.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
+        let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
@@ -500,10 +501,12 @@ impl State {
             groups,
             rooms,
             feeds,
+            intro,
             approvals,
             approval,
             ..Default::default()
         };
+        self.crew_hires_relinked();
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -1024,7 +1027,10 @@ impl State {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
                 crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
-                _ => self.crew_watched(state),
+                _ => {
+                    self.crew_hires_view_read();
+                    self.crew_watched(state);
+                }
             },
             Output::WatchState {
                 watch: WsWatchName::Projects,
@@ -1124,7 +1130,10 @@ impl State {
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);
                         }
-                        _ => self.crew_watch_failed(&error),
+                        _ => {
+                            self.crew_hires_view_read();
+                            self.crew_watch_failed(&error);
+                        }
                     }
                 }
             }

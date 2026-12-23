@@ -67,7 +67,9 @@ async function runeClick(page: Page, words: string | RegExp): Promise<boolean> {
 }
 
 async function rune(page: Page): Promise<void> {
-  if (!(await runeClick(page, 'Get started'))) throw new Error('Rune: no Get started')
+  // Rune's welcome screen asks for Crew or Code first; the agents step is Code's.
+  if (!(await runeClick(page, 'Code'))) throw new Error('Rune: no Code card')
+  if (!(await runeClick(page, 'Continue with Code'))) throw new Error('Rune: no Continue')
   const found = await poll(async () => (await mirrorPoint(page, 'Found', false)) !== null, 30_000)
   if (!found) throw new Error('Rune: the agents step never listed the catalog')
   await Bun.sleep(1500)
@@ -105,7 +107,7 @@ try {
   const session = await openRuneWeb({
     browser,
     url: `${served.url}/`,
-    ready: 'Welcome to Troupe',
+    ready: 'How do you want to use Troupe?',
     viewport: VIEWPORT,
     storage: { 'termul.webAuthToken': TOKEN, 'termul.deviceId': 'proof-rune' }
   })

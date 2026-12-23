@@ -12,11 +12,11 @@ use ui::{Button, ButtonSize, ButtonVariant};
 /// Overlay key of the face picker.
 pub const FACE_POPOVER: &str = "crew-face-popover";
 
-/// The live face, large and animated, beside the Name field. The face is the picker's only
+/// The live, animated face beside the Name field. The face is the picker's only
 /// visible control: a press opens the picker and gives a hello as it does.
-pub(super) fn header(s: &State, phone: bool, name: El) -> El {
+pub(super) fn header(s: &State, name: El) -> El {
     let e = s.crew_ui.editor.as_ref().expect("open editor");
-    let side = if phone { 96.0 } else { 112.0 };
+    let side = 72.0;
     let preview = el()
         .size(side, side)
         .child(s.crew_faces.view(
@@ -35,8 +35,8 @@ pub(super) fn header(s: &State, phone: bool, name: El) -> El {
         .on_press(|s: &mut State| s.toggle_crew_face_picker());
     row()
         .w_full()
-        .gap(16.0)
-        .items_center()
+        .gap(14.0)
+        .items_end()
         .child(preview)
         .child(col().grow(1.0).min_w(0.0).child(name))
 }

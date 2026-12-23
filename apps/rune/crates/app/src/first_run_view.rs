@@ -12,6 +12,7 @@ use ui::type_::{MONO_SM, MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, T
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
+use crate::crew::first_run::Path;
 use crate::first_run::Gate;
 
 pub const HOST_SELECT: &str = "setup-host";
@@ -46,12 +47,13 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     if f.auth == AuthGate::Unauthorized {
         return Some(crate::first_run_fleet::home(s, t, phone, layer).unwrap_or_else(|| token_gate(s, t, phone)));
     }
-    let screen = s.onboarding_shown().then(|| onboarding(s, t, phone));
-    if screen.is_some() {
-        // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
-        crate::settings_accounts_dialogs::dialogs(s, t, layer);
+    if !s.onboarding_shown() {
+        return None;
     }
-    screen
+    let screen = onboarding(s, t, phone, layer);
+    // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
+    crate::settings_accounts_dialogs::dialogs(s, t, layer);
+    Some(screen)
 }
 
 fn page(t: &Tokens, key: &str) -> El {
@@ -540,10 +542,13 @@ pub(crate) fn touch(button: El, phone: bool) -> El {
     if phone { button.min_h(44.0) } else { button }
 }
 
-fn onboarding(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+    if let Path::Crew(step) = s.first_run.crew.path {
+        return crate::crew::first_run_view::screen(s, t, step, phone, layer);
+    }
     let body = match s.first_run.step {
-        0 => welcome(s, t, phone),
-        1 => crate::first_run_agents::step(s, t, phone),
+        0 => return crate::crew::first_run_view::welcome(s, t, phone),
+        1 => crate::first_run_agents::step(s, t, phone, &crate::first_run_agents::CODE),
         _ => project(s, t, phone),
     };
     col()
@@ -553,96 +558,6 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool) -> El {
         .fill(t.colors.background)
         .child(col().w_full().grow(1.0).min_h(0.0).px(24.0).py(40.0).items_center().justify_center().child(body))
         .scroll(rune::ScrollSpec { stick_bottom: false })
-}
-
-fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let c = &t.colors;
-    let mut outline = col().w_full().radius(8.0).clip_rounded(8.0).border(1.0, c.border).fill(c.card);
-    for (i, item) in setup::OUTLINE.iter().enumerate() {
-        let mut line = row()
-            .w_full()
-            .min_h(40.0)
-            .px(12.0)
-            .py(8.0)
-            .gap(12.0)
-            .items_center()
-            .child(
-                text(format!("{}", i + 1))
-                    .font(TEXT_XS)
-                    .color(c.muted_foreground)
-                    .size(20.0, 20.0)
-                    .radius(10.0)
-                    .fill(c.muted)
-                    .center(),
-            )
-            .child(text((*item).to_owned()).font(TEXT_XS).color(c.foreground));
-        if i > 0 {
-            line = line.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-        }
-        outline = outline.child(line);
-    }
-    let dark = s.dark;
-    let segment = |label: &'static str, mode: &'static str, on: bool| {
-        let fill = if on { c.background } else { c.muted.alpha(0.0) };
-        row()
-            .key(format!("appearance-{mode}"))
-            .role("radio")
-            .label(label)
-            .h(if phone { 44.0 } else { 28.0 })
-            .px(12.0)
-            .radius(6.0)
-            .center()
-            .fill(fill)
-            .child(text(label).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }))
-            .on_press(move |s: &mut State| s.set_setting("appearanceMode", serde_json::json!(mode)))
-    };
-    let track = row()
-        .role("radiogroup")
-        .label("Appearance")
-        .padding(2.0)
-        .radius(8.0)
-        .fill(c.muted)
-        .child(segment("Dark", "dark", dark))
-        .child(segment("Light", "light", !dark));
-    col()
-        .key("onboarding-welcome")
-        .w_full()
-        .max_w(420.0)
-        .gap(32.0)
-        .items_center()
-        .child(
-            col()
-                .gap(20.0)
-                .items_center()
-                .child(icon(&ui::shell::TROUPE_MARK, 56.0).color(c.secondary_foreground))
-                .child(
-                    col()
-                        .gap(8.0)
-                        .items_center()
-                        .child(title(t, "Welcome to Troupe"))
-                        .child(
-                            text("Run Claude Code, Codex and other coding agents side by side, in your own projects. Setup takes about a minute.")
-                                .font(TEXT_SM)
-                                .color(c.muted_foreground)
-                                .wrap()
-                                .w_full(),
-                        ),
-                ),
-        )
-        .child(outline)
-        .child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .gap(12.0)
-                .items_center()
-                .justify_between()
-                .child(row().gap(12.0).items_center().child(text("Appearance").font(TEXT_XS).color(c.muted_foreground)).child(track))
-                .child(touch(
-                    Button::new("Get started").size(ButtonSize::Sm).build(t).key("onboarding-start").on_press(|s: &mut State| s.onboarding_step(1)),
-                    phone,
-                )),
-        )
 }
 
 pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, content: El, footer: El) -> El {
