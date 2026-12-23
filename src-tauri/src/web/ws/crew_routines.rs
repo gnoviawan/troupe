@@ -90,6 +90,7 @@ struct AskPayload {
 }
 
 /// A refused request: the code, the message and what else the client needs.
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) code: &'static str,
     message: String,

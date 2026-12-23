@@ -179,8 +179,9 @@ impl ClaudeAgentService {
     }
 
     /// The fullest plan window of the Account a one-shot of this agent runs on,
-    /// in percent; `None` when it cannot be read.
-    pub async fn plan_used(&self) -> Option<f64> {
+    /// in percent, and when it was read (epoch ms); `None` when it cannot be
+    /// read.
+    pub async fn plan_used(&self) -> Option<(f64, i64)> {
         let account = self
             .resolve_account(None, &super::LaunchChat::None)
             .account_id;
@@ -188,10 +189,12 @@ impl ClaudeAgentService {
         let read = usage
             .into_iter()
             .find(|usage| usage.account_id == account)?;
-        read.windows
+        let fullest = read
+            .windows
             .iter()
             .map(|window| window.percent)
-            .reduce(f64::max)
+            .reduce(f64::max)?;
+        Some((fullest, read.checked_at))
     }
 }
 

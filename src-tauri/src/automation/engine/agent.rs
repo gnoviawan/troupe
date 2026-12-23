@@ -75,6 +75,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         project_id: Some(scope.run.project_id.to_string()),
         tools: allowlist(spec.tools),
         mcp_servers,
+        forbid_tools: false,
     };
     let started = tokio::select! {
         started = tokio::time::timeout_at(deadline, OneShotSession::start(&engine.acp, request)) => started,
