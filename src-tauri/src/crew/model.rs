@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::store::now_ms;
@@ -196,11 +197,14 @@ pub struct CrewGroup {
 }
 
 impl CrewGroup {
-    /// A new revision for a change. It follows the clock, so a group made
-    /// again under the id of a deleted one does not start at one of its
-    /// revisions.
+    /// A new revision for a change. It follows the clock and is past every
+    /// one this process handed out, so a group made again under the id of a
+    /// deleted one does not start at one of its revisions.
     pub(super) fn touch(&mut self) {
-        self.revision = now_ms().max(self.revision.saturating_add(1));
+        static LAST: Mutex<u64> = Mutex::new(0);
+        let mut last = LAST.lock();
+        *last = now_ms().max(self.revision.max(*last).saturating_add(1));
+        self.revision = *last;
     }
 }
 

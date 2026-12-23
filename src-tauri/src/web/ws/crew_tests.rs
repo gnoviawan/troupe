@@ -106,6 +106,7 @@ async fn upsert_succeeds_when_the_member_chat_has_no_history() {
 
 #[test]
 fn a_stale_group_edit_answers_the_revision_the_group_is_at() {
+    crate::crew::installed_for_test();
     let upsert = |name: &str, base: Value| {
         // A client that sends back all it read sends the revision too.
         let group = json!({ "id": "ws-revision", "name": name, "revision": 7 });

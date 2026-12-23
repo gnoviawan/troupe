@@ -674,7 +674,6 @@ fn an_edit_never_brings_back_or_replaces_a_group_made_under_the_same_id() {
     assert_eq!(gone.unwrap_err().code(), "not_found");
     assert!(store.state().groups.is_empty());
 
-    std::thread::sleep(std::time::Duration::from_millis(5));
     store.upsert_group(renamed("Made again", None)).unwrap();
     let stale = store.upsert_group(renamed("Edited", Some(read)));
     assert_eq!(stale.unwrap_err().code(), "REVISION_CONFLICT");
