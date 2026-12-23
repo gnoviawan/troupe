@@ -1,6 +1,7 @@
 pub mod agent_usage;
 pub mod catalog;
 pub mod crash;
+pub mod debug_image;
 pub mod exception;
 pub mod heartbeat;
 pub mod model_kind;
@@ -17,6 +18,8 @@ mod agent_usage_tests;
 mod catalog_tests;
 #[cfg(test)]
 mod crash_tests;
+#[cfg(test)]
+mod debug_image_tests;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
@@ -465,7 +468,7 @@ impl Telemetry {
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
         self.allows(Tier::Errors)
-            && exception::ExceptionReport::frontend(error)
+            && exception::ExceptionReport::frontend(error, exception::source_maps_uploaded())
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 

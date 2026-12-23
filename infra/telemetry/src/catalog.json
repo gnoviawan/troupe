@@ -1,5 +1,6 @@
 {
   "$exception": {
+    "$debug_images": "debug_images",
     "$exception_list": "exception_list"
   },
   "active_day": {},
