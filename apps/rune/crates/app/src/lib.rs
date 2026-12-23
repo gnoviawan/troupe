@@ -70,6 +70,9 @@ mod cards_tests;
 mod chat;
 mod chat_chips;
 mod chat_diagrams;
+mod chat_docks;
+#[cfg(test)]
+mod chat_docks_tests;
 mod chat_clips;
 mod pending_prompts;
 #[cfg(test)]
@@ -83,6 +86,7 @@ mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_lightbox;
+mod chat_notices;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -342,6 +346,8 @@ mod mcp_install_view;
 mod media_read;
 mod model_sheet;
 #[cfg(test)]
+mod model_sheet_install_tests;
+#[cfg(test)]
 mod model_sheet_tests;
 mod new_chat;
 #[cfg(test)]
@@ -374,6 +380,8 @@ mod palette_launch;
 mod phone;
 mod phone_editors;
 mod phone_files;
+mod phone_header;
+mod phone_header_sheets;
 mod phone_recents;
 mod phone_terminal_sheet;
 mod phone_terminals;
@@ -524,6 +532,10 @@ mod ssh_view;
 mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
+#[cfg(test)]
+mod past_agents_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 mod subagent_panel_view;
 mod subagent_tick;
 #[cfg(test)]
@@ -1174,7 +1186,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
-    state.sync_subagent_sheet();
+    if let Some(row) = state.sync_subagent_sheet() {
+        tx.focus_when_shown(row, tx.focus_visible());
+    }
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
@@ -1193,14 +1207,13 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.explorer_name_blur(focused.as_deref());
         changed |= state.session.editors.frontmatter_blur(focused.as_deref());
     }
-    changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.selector_setup_tick();
     changed |= state.drain_attachments();
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
-        state.refocus_field_quietly(&host, tx);
+        state.refocus_field(&host, tx);
     }
     changed |= state.new_project_tick();
     state.new_project_flush();

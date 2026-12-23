@@ -455,11 +455,9 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
         .role("dialog")
         .label("Working copies")
         .w(320.0)
-        .clip_rounded(12.0)
-        .child(band)
-        .child(body)
         .focus_return(format!("project-item-{project}"));
-    let surface = ui::paint::shadows(surface.radius(12.0).fill(c.popover).border(1.0, c.border), &t.shadows.elevation_lg)
+    let surface = ui::paint::clipped(surface, 12.0, col().child(band).child(body));
+    let surface = ui::paint::shadows(surface.fill(c.popover).border(1.0, c.border), &t.shadows.elevation_lg)
         .modal_surface(true, |s: &mut State| s.close_worktree_switcher());
     let anchor = format!("project-item-{project}");
     let surface = if collapsed {

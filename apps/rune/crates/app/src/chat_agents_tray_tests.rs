@@ -22,7 +22,7 @@ fn texts(rt: &Runtime<State>) -> Vec<String> {
 
 /// Gives `rt`'s chat a user turn that launched subagent `a` (running) and `b` (failed), and a
 /// background command left running.
-fn launch_agents(rt: &mut Runtime<State>) {
+pub(crate) fn launch_agents(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         let user = json!({ "id": "u-1", "role": "user", "blocks": [{ "type": "text", "text": "go" }], "streaming": false, "timestamp": 1000.0, "seq": 1.0 });
         s.session.chat.acp.messages.entry(CHAT.into()).or_default().push(serde_json::from_value(user).expect("message"));
@@ -47,7 +47,7 @@ fn launch_agents(rt: &mut Runtime<State>) {
     }
 }
 
-fn busy_chat() -> Runtime<State> {
+pub(crate) fn busy_chat() -> Runtime<State> {
     let mut rt = claude_chat();
     launch_agents(&mut rt);
     rt
@@ -227,11 +227,11 @@ fn the_transcript_draws_no_inline_subagent_cards() {
 
 // The phone.
 
-fn phone_chat() -> Runtime<State> {
+pub(crate) fn phone_chat(size: (f32, f32)) -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
     s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    let mut rt = Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
     rt.update_if(|s, _| {
         if s.session.host.is_none() {
@@ -260,7 +260,7 @@ fn phone_chat() -> Runtime<State> {
 
 #[test]
 fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
-    let mut rt = phone_chat();
+    let mut rt = phone_chat((390.0, 844.0));
     assert!(element(&rt, TOGGLE).is_some(), "the phone shows the strip too");
     tap_settled(&mut rt, TOGGLE);
     assert_eq!(rt.state.session.chat.agents_sheet.as_deref(), Some(CHAT));
@@ -272,7 +272,7 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     assert!((title.rect[0] + title.rect[2] / 2.0 - 195.0).abs() < 1.0, "a root sheet's title is centred in its header: {:?}", title.rect);
     let stop = element(&rt, "agents-sheet-stop-a").expect("a running row's Stop");
     assert_eq!((stop.rect[2], stop.rect[3]), (44.0, 44.0), "a 44-point target around the 36-point ring");
-    tap(&mut rt, "agents-sheet-stop-a");
+    tap_settled(&mut rt, "agents-sheet-stop-a");
     assert_eq!(rt.state.session.chat.subagent_stop_ask, Some(ui::chat::agents_tray::StopAsk { session: CHAT.into(), subagent_id: "sub-a".into() }));
     assert!(texts(&rt).iter().any(|t| t == "Stop agent?") && texts(&rt).iter().any(|t| t == "Its work so far is kept."));
     tap(&mut rt, "cancel");
@@ -284,9 +284,9 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
 
 #[test]
 fn a_stop_confirm_for_a_subagent_that_settled_goes_away() {
-    let mut rt = phone_chat();
+    let mut rt = phone_chat((390.0, 844.0));
     tap_settled(&mut rt, TOGGLE);
-    tap(&mut rt, "agents-sheet-stop-a");
+    tap_settled(&mut rt, "agents-sheet-stop-a");
     assert!(rt.state.session.chat.subagent_stop_ask.is_some());
     rt.update_if(|s, _| {
         let tools = s.session.chat.acp.tool_calls.get_mut(CHAT).unwrap();

@@ -46,6 +46,7 @@ pub use label::{label, label_for};
 pub use marker::{Marker, MarkerVariant};
 pub use marquee_text::{marquee_text, marquee_text_paused};
 pub use message::{Message, MessageAlign};
+pub(crate) use panel_styles::field_edge;
 pub use panel_styles::{
     Segmented, panel_field, panel_field_disabled, panel_field_state, panel_header, panel_icon_button, panel_icon_button_press,
     panel_icon_toggle, panel_icon_toggle_press, pressed_toggle, quiet_icon_button, quiet_icon_button_press,

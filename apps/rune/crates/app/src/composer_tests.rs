@@ -271,6 +271,33 @@ fn a_phone_shows_the_chat_the_launcher_started() {
 }
 
 #[test]
+fn a_phones_draft_sends_once_a_host_is_connected() {
+    let host = Host::Chat("chat-1".into());
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.draft_mut(&host).edit.insert("hello");
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    let send = format!("{}-send", host.key());
+    let shown = |rt: &mut rune::Runtime<crate::State>| {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(send.as_str())).expect("Send")
+    };
+    assert!(shown(&mut rt).disabled, "nothing to send to");
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    assert!(!shown(&mut rt).disabled);
+    crate::tests::tap(&mut rt, &send);
+    assert_eq!(prompts(&rt.state).len(), 1);
+}
+
+#[test]
 fn a_prompt_goes_out_ledgered_so_a_reconnect_resends_it() {
     let (mut s, host) = chat();
     s.draft_mut(&host).edit.insert("hello");
@@ -336,6 +363,9 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         true
     });
     rt.frame(0.05);
+    // The chip glides to its new place as its label grows.
+    rt.settle_all();
+    rt.frame(0.1);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-agent");
     assert!(
         crate::tests::present(&rt, "composer-launcher-p-a-tab-cfg-b"),
@@ -794,27 +824,6 @@ fn the_raised_card_is_flush_with_the_tray() {
     assert!((card[0] - tray[0]).abs() <= 1.0 && (card[1] - tray[1]).abs() <= 1.0, "no inset: tray {tray:?}, card {card:?}");
     assert!((card[2] - tray[2]).abs() <= 2.0, "as wide as the tray: tray {tray:?}, card {card:?}");
     assert!(card[3] < tray[3] - 30.0, "the foot row stays under the card");
-}
-
-/// A running turn lights the desktop composer along the raised card's top and sides too: the
-/// card is opaque and flush with the tray, so the tray's own beam would only show by the foot.
-#[test]
-fn a_running_turn_lights_the_flush_card_too() {
-    let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.install_new_chat("chat-1", "agent-1");
-    s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
-    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
-    rt.frame(0.0);
-    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.contains("beam") && !k.contains("sweep") && !k.contains("cover")).collect();
-    let card_beam = keys.iter().find(|k| k.ends_with("-card-beam")).unwrap_or_else(|| panic!("no beam on the card: {keys:?}"));
-    let card_key = card_beam.trim_end_matches("-beam");
-    let (beam, _) = rt.presented(card_beam).expect("drawn");
-    let (card, _) = rt.presented(card_key).expect("the card");
-    assert_eq!(beam, card, "the card's beam spans the card");
-    assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
 }
 
 /// `ComposerWorktreeLabel`: a worktree chat names its worktree folder and branch, never the

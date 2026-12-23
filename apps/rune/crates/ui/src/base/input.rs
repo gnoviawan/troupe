@@ -65,9 +65,8 @@ impl<'a> Input<'a> {
 }
 
 /// The field surface `Input` and `Textarea` share: `px-3 py-2` plus the 1 px border, which a
-/// Rune border does not make room for, hence 13 and 9. Hover steps the edge up to
-/// `field-border` (`not-disabled:not-focus-within:hover:border-field-border`); while focused the
-/// focus hairline covers that edge.
+/// Rune border does not make room for, hence 13 and 9. Its edge is
+/// `field-border`, 3:1 at rest; while focused the focus hairline covers it.
 pub(crate) fn field(
     t: &Tokens,
     edit: &TextEdit,
@@ -84,7 +83,7 @@ pub(crate) fn field(
         .color(c.foreground)
         .w_full()
         .fill(c.card)
-        .border(1.0, if disabled { c.border } else { c.border.alpha(0.6) })
+        .border(1.0, if disabled { c.border } else { c.field_border })
         // A text field matches `:focus-visible` on any focus, a click or a dialog's autofocus
         // included, so the edge shows whenever the caret is in it, not only after Tab. It is the
         // 1 px hairline itself (`FIELD_FOCUS_CLASS`), drawn over the border.
@@ -96,5 +95,5 @@ pub(crate) fn field(
     if let Some(l) = label {
         e = e.label(l);
     }
-    if disabled { e.opacity(0.6).read_only(true) } else { e.hover_border(c.field_border) }
+    if disabled { e.opacity(0.6).read_only(true) } else { e }
 }

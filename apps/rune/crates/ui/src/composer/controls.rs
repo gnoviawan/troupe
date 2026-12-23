@@ -1,15 +1,19 @@
-//! The chat composer's own controls: the mode chip right of `+` with its menu (`ModeChip`,
-//! `ModeMenuList`) and the context ring on the field's first line with its card
-//! (`ContextUsageIndicator`, `ContextUsageDetails`).
+//! The composer's own controls in the row under the card: the shell every chip there shares, the
+//! mode chip and the context ring with its card
+//! (`ContextUsageDetails`).
 
 use std::rc::Rc;
 
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use model::settings::accounts::{UsageTone, usage_tone};
 
+use super::foot_fit::text_width;
 use crate::overlay::{Placement, Popover};
+use crate::{Button, ButtonSize, ButtonVariant};
 use crate::base::diff_stat_counts::tabular;
+use crate::pointer::{self, TOUCH_TARGET};
 use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// How much a mode lets the agent do without asking (`ModeRisk`).
@@ -24,15 +28,15 @@ pub enum Risk {
 /// `MODE_KINDS`: the known modes' risk and glyph.
 pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
     match id {
-        "default" => (Risk::Ask, &i::HAND),
-        "plan" => (Risk::Ask, &i::MAPS),
+        "default" => (Risk::Ask, &super::glyphs::SHIELD),
+        "plan" => (Risk::Ask, &i::LIST_CHECKS),
         "ask" => (Risk::Ask, &i::MESSAGE_QUESTION),
         "read-only" => (Risk::Ask, &i::EYE),
         "acceptEdits" => (Risk::Act, &i::FILE_EDIT),
         "auto" => (Risk::Act, &i::SPARKLES),
         "agent" => (Risk::Act, &i::BOT),
         "workspace-write" => (Risk::Act, &i::FOLDER_EDIT),
-        "bypassPermissions" | "agent-full-access" => (Risk::Danger, &i::SHIELD_ALERT),
+        "bypassPermissions" | "agent-full-access" => (Risk::Danger, &super::glyphs::SHIELD_OFF),
         _ => (Risk::Other, &i::BOT),
     }
 }
@@ -50,6 +54,8 @@ pub struct ModeView {
     pub modes: Vec<ModeRow>,
     pub agent_name: Option<String>,
     pub open: bool,
+    /// The mode cannot change now: a read-only chat, or one that is starting.
+    pub disabled: bool,
 }
 
 /// The context window the agent reports (`SessionUsage`).
@@ -79,116 +85,94 @@ pub type OnControl<S> = Rc<dyn Fn(&mut S, ControlAct)>;
 
 /// `modeChipLabel`.
 pub fn chip_label(id: &str, name: &str) -> String {
-    if id == "default" { "Ask first".into() } else { name.to_owned() }
-}
-
-fn group_label(risk: Risk, agent: Option<&str>) -> String {
-    match risk {
-        Risk::Ask => "Ask first".into(),
-        Risk::Act => agent.map_or_else(|| "Let the agent act".into(), |a| format!("Let {a} act")),
-        Risk::Danger => "Use with care".into(),
-        Risk::Other => "Other modes".into(),
+    match id {
+        "default" => "Ask first".into(),
+        "bypassPermissions" => "Bypass".into(),
+        _ => name.to_owned(),
     }
 }
 
-/// `ModeChip` with `ModeMenuList`: the current mode's glyph and label; the menu groups the
-/// modes by risk, each with its glyph, name and description, the picked one tinted. `compact`
-/// (the composer at rest) draws a square with the glyph only; the name stays its label and help.
-pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, compact: bool, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
+/// A chip of the row under the card: 28 points, quiet until hovered, lit while its menu is open.
+/// A finger reaches 44 points of it without the row growing.
+pub(super) fn chip(t: &Tokens, key: String, label: String, open: bool) -> El {
     let c = &t.colors;
-    let current = view.modes.iter().find(|m| m.id == view.current);
-    let (risk, glyph) = mode_kind(&view.current);
-    let label = chip_label(&view.current, current.map_or("Agent", |m| m.name.as_str()));
-    let danger = risk == Risk::Danger;
-    let toggle = on.clone();
-    let open = view.open;
-    let ink = if danger { c.warning } else { c.muted_foreground };
-    // `ComposerPill`: 32 points tall; the warning pill 28.
-    let side = if danger { 28.0 } else { 32.0 };
-    let mut chip = row()
-        .key(format!("{key}-mode"))
+    let (h, my) = if pointer::coarse() { (TOUCH_TARGET, (CHIP_H - TOUCH_TARGET) / 2.0) } else { (CHIP_H, 0.0) };
+    let chip = row()
+        .key(key)
         .role("button")
-        .label(label.clone())
-        .h(side)
+        .label(label)
+        .focusable(true)
+        .press_on_return()
+        .h(h)
+        .my(my)
+        .px(6.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
-        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-        .child(icon(glyph, 14.0).color(ink))
-        .on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open)));
-    chip = if compact {
-        chip.w(side).justify_center().help(label)
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(crate::base::button::GHOST_PRESS));
+    if open { chip.fill(c.foreground.alpha(CHIP_OPEN)) } else { chip }
+}
+
+const CHIP_H: f32 = 28.0;
+/// The wash of a control whose menu is open.
+pub(super) const CHIP_OPEN: f32 = 0.1;
+
+/// A chip that takes no press now.
+pub(super) fn off(chip: El) -> El {
+    chip.disabled(true).opacity(0.5)
+}
+
+/// The chevron that ends a chip with a menu.
+pub(super) fn chevron(ink: rune::Color) -> El {
+    icon(&i::CHEVRON_DOWN, 14.0).color(ink).a11y_hidden()
+}
+
+/// The words of the mode chip, and whether the mode asks for nothing.
+pub(super) fn mode_words(view: &ModeView) -> (String, bool) {
+    let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
+    (chip_label(&view.current, name), mode_kind(&view.current).0 == Risk::Danger)
+}
+
+/// How wide the pill of a mode that asks for nothing draws.
+pub(super) fn warning_width(view: &ModeView) -> f32 {
+    56.0 + text_width(&mode_words(view).0, TEXT_XS)
+}
+
+/// The current mode's glyph and label with its menu. A mode that asks for nothing is a warning
+/// pill, which always says its name; another is its glyph alone where the row has no room (not
+/// `named`).
+pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, named: bool, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
+    let (_, glyph) = mode_kind(&view.current);
+    let (words, danger) = mode_words(view);
+    let toggle = on.clone();
+    let open = view.open;
+    let ink = if danger {
+        c.warning
+    } else if open {
+        c.foreground
     } else {
-        chip.px(if danger { 10.0 } else { 6.0 }).child(text(label).font(TEXT_XS).color(ink))
+        c.muted_foreground
     };
+    let mut chip = chip(t, format!("{key}-mode"), words.clone(), open)
+        .child(icon(glyph, 14.0).color(ink))
+        .children(named.then(|| text(words.clone()).font(TEXT_XS).color(ink).single_line().truncate().min_w(0.0)))
+        .child(chevron(ink))
+        .shrink()
+        .min_w(0.0);
+    chip = if view.disabled { off(chip) } else { chip.on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open))) };
+    if !named {
+        chip = chip.help(format!("Mode: {words}"));
+    }
     if danger {
-        chip = chip.fill(c.warning.alpha(0.12));
-    }
-    let groups = [Risk::Ask, Risk::Act, Risk::Danger, Risk::Other];
-    let present: Vec<Risk> = groups.into_iter().filter(|r| view.modes.iter().any(|m| mode_kind(&m.id).0 == *r)).collect();
-    let mut list = col().key(format!("{key}-mode-menu")).w_full().role("menu").label("Mode");
-    for (n, group) in present.iter().enumerate() {
-        if *group == Risk::Danger && n > 0 {
-            list = list.child(el().h(0.5).mx(4.0).my(4.0).fill(c.border));
-        }
-        if present.len() > 1 && *group != Risk::Danger {
-            list = list.child(
-                text(group_label(*group, view.agent_name.as_deref()))
-                    .font(TEXT_XS_MEDIUM)
-                    .color(c.muted_foreground)
-                    .px(8.0)
-                    .pt(6.0)
-                    .pb(4.0),
-            );
-        }
-        for mode in view.modes.iter().filter(|m| mode_kind(&m.id).0 == *group) {
-            let (_, glyph) = mode_kind(&mode.id);
-            let picked = mode.id == view.current;
-            let description = match (group, mode.description.as_deref().map(str::trim).filter(|d| !d.is_empty())) {
-                (Risk::Danger, None) => Some("Use with care.".to_owned()),
-                (Risk::Danger, Some(d)) => {
-                    Some(format!("{d}{} Use with care.", if d.ends_with(['.', '!', '?']) { "" } else { "." }))
-                }
-                (_, d) => d.map(str::to_owned),
-            };
-            let mut words = col().grow(1.0).min_w(0.0).child(
-                text(mode.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate(),
-            );
-            if let Some(d) = description {
-                words = words.child(text(d).font(TEXT_XS).color(c.muted_foreground).wrap());
-            }
-            let (pick, id) = (on.clone(), mode.id.clone());
-            let mut item = row()
-                .key(format!("{key}-mode-{}", mode.id))
-                .role("menuitemradio")
-                .label(mode.name.clone())
-                .w_full()
-                .gap(8.0)
-                .px(8.0)
-                .py(6.0)
-                .items_start()
-                .radius(6.0)
-                .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-                .focusable(true)
-                .child(icon(glyph, 16.0).color(if *group == Risk::Danger { c.warning } else { c.muted_foreground }))
-                .child(words)
-                .on_press(move |s: &mut S| pick(s, ControlAct::Mode(id.clone())));
-            if picked {
-                item = item.fill(c.foreground.alpha(0.1));
-            }
-            list = list.child(item);
+        chip = chip.radius(6.0).mx(2.0).fill(c.warning.alpha(0.1)).help(name.to_owned());
+        if !pointer::coarse() {
+            chip = chip.h(24.0);
         }
     }
-    let close = on.clone();
-    Popover::new(format!("{key}-mode-popover"), chip)
-        .label("Mode")
-        .child(list)
-        .open(view.open)
-        .placement(Placement::TopStart)
-        .width(300.0)
-        .padding(4.0)
-        .on_close(move |s: &mut S| close(s, ControlAct::ModeMenu(false)))
-        .build(t, layer)
+    super::mode_menu::mode_menu(t, key, view, placement, on, layer, chip)
 }
 
 /// `formatTokenCount`: whole tokens under a thousand, else one decimal with K or M.
@@ -232,13 +216,24 @@ impl UsageView {
     }
 }
 
-/// `ContextUsageIndicator`: a 16-point ring (the share used, clockwise from the top) in a
-/// 32-point button; it opens the context card.
+/// How wide [`context_ring`] draws.
+pub(super) fn ring_width(usage: &UsageView) -> f32 {
+    let percent = usage.percent().round();
+    if usage_tone(percent) == UsageTone::Normal { 26.0 } else { 36.0 + text_width(&format!("{percent}%"), tabular(TEXT_XS)) }
+}
+
+/// `ContextUsageIndicator`: a 14-point ring (the share used, clockwise from the top) that opens
+/// the context card. Near the limit it takes its tone and says the percentage.
 pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let percent = usage.percent();
-    let warning = percent.round() >= 80.0;
-    let ink = if warning { c.warning } else { c.muted_foreground };
+    let tone = usage_tone(percent.round());
+    let near = tone != UsageTone::Normal;
+    let ink = match tone {
+        UsageTone::Normal => c.muted_foreground,
+        UsageTone::Warning => c.warning,
+        UsageTone::Critical => c.destructive,
+    };
     let circumference = std::f32::consts::PI * 14.0;
     let filled = (percent as f32 / 100.0 * circumference).clamp(0.01, circumference - 0.01);
     let ring = el()
@@ -255,15 +250,17 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         );
     let size = usage.size.max(0.0);
     let used = usage.used.max(0.0).min(size);
-    let label = format!("Context {}%, {} of {} tokens{}", percent.round(), token_count(used), token_count(size), if warning { ", nearing the limit" } else { "" });
+    let limit = match tone {
+        UsageTone::Normal => "",
+        UsageTone::Warning => ", nearing the limit",
+        UsageTone::Critical => ", at the limit",
+    };
+    let label = format!("Context {}%, {} of {} tokens{limit}", percent.round(), token_count(used), token_count(size));
     let (toggle, open) = (on.clone(), usage.open);
-    let button = row()
-        .key(format!("{key}-context"))
-        .role("button")
-        .label(label)
-        .size(32.0, 32.0)
-        .center()
+    let button = chip(t, format!("{key}-context"), label, open)
+        .px(if near { 8.0 } else { 6.0 })
         .child(ring)
+        .children(near.then(|| text(format!("{}%", percent.round())).font(tabular(TEXT_XS)).color(ink)))
         .on_press(move |s: &mut S| toggle(s, ControlAct::Usage(!open)));
     let setup = usage.baseline.max(0.0).min(used);
     let conversation = used - setup;
@@ -274,8 +271,8 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .gap(2.0)
         .radius(3.0)
         .fill(c.muted)
-        .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.foreground.alpha(0.35)))
-        .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if warning { c.warning } else { c.foreground }));
+        .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.muted_foreground))
+        .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if near { ink } else { c.foreground }));
     let line = |dot: rune::Color, name: &str, n: f64| {
         row()
             .w_full()
@@ -283,7 +280,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
             .items_center()
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot))
             .child(text(name.to_owned()).font(TEXT_XS).color(c.muted_foreground).grow(1.0))
-            .child(text(token_count(n)).font(tabular(TEXT_XS)).color(c.muted_foreground))
+            .child(text(token_count(n)).font(tabular(TEXT_XS)).color(c.foreground))
     };
     // A live readout. `motion.md`: "A value changes in a figure → no animation", so the new
     // value lands at once; tabular figures keep its width steady as the digits change.
@@ -297,39 +294,33 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .w_full()
                 .items_center()
                 .child(text("Context window").font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
-                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), c.muted_foreground)),
+                .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), ink)),
         )
         .child(bar)
         .child(
             col()
                 .w_full()
                 .gap(4.0)
-                .child(line(c.foreground.alpha(0.35), "Setup", setup))
-                .child(line(if warning { c.warning } else { c.foreground }, "Conversation", conversation)),
-        )
-        ;
+                .child(line(c.muted_foreground, "Setup", setup))
+                .child(line(if near { ink } else { c.foreground }, "Conversation", conversation)),
+        );
     let card = match usage.compact {
         Some(compact) => {
             let pending = compact.phase == model::compact::CompactPhase::Pending;
             let off = pending || compact.blocked;
-            let label = if pending { "Compacting…" } else { "Compact" };
-            let mut b = row()
-                .key(format!("{key}-compact"))
-                .role("button")
-                .label(label)
-                .disabled(off)
-                .w_full()
-                .h(28.0)
-                .center()
-                .radius(6.0)
-                .border(1.0, c.border.alpha(0.6))
-                .focusable(!off)
-                .child(text(label).font(TEXT_XS_MEDIUM).color(if off { c.disabled_foreground } else { c.foreground }));
-            if !off {
-                let press = on.clone();
-                b = b.hover(c.muted).on_press(move |s: &mut S| press(s, ControlAct::Compact));
-            }
-            card.child(b)
+            let press = on.clone();
+            card.child(
+                Button::new(if pending { "Compacting…" } else { "Compact" })
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .icon(&i::MINIMIZE2)
+                    .glyph(14.0)
+                    .disabled(off)
+                    .build(t)
+                    .w_full()
+                    .key(format!("{key}-compact"))
+                    .on_press(move |s: &mut S| press(s, ControlAct::Compact)),
+            )
         }
         None => card,
     };
@@ -354,8 +345,12 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
         .child(rolling(
             format!("{key}-context-left"),
-            if warning { format!("Nearing the limit · {left} left") } else { format!("{left} left") },
-            if warning { c.warning } else { c.muted_foreground },
+            match tone {
+                UsageTone::Normal => format!("{left} left"),
+                UsageTone::Warning => format!("Nearing the limit · {left} left"),
+                UsageTone::Critical => format!("At the limit · {left} left"),
+            },
+            ink,
         ));
     if usage.compact.is_some_and(|k| k.phase == model::compact::CompactPhase::Failed) {
         foot = foot.child(
@@ -373,9 +368,9 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .label("Context window")
         .child(card)
         .open(usage.open)
-        .placement(Placement::BottomStart)
-        .width(224.0)
-        .padding(12.0)
+        .placement(Placement::TopEnd)
+        .width(280.0)
+        .padding(14.0)
         .on_close(move |s: &mut S| close(s, ControlAct::Usage(false)))
         .build(t, layer)
 }

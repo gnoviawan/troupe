@@ -2,11 +2,11 @@
 //! variant; `default` is the filled one, and `composer` is the same fill reserved for send, stop
 //! and launch.
 
-use rune::{Color, El, Icon, el, icon, row, text};
+use rune::{Color, El, Icon, Transition, el, icon, row, text};
 use theme::Tokens;
 
 use super::spinner::Spinner;
-use crate::motion::quick;
+use crate::motion::{quick, reduced_motion};
 use crate::paint::shadows;
 use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS_MEDIUM};
@@ -17,6 +17,8 @@ pub const PRESS_SCALE: f32 = 0.97;
 pub const ICON_XS_HIT: f32 = 40.0;
 /// The leading slot a glyph or spinner takes (`[&_svg]:size-4`).
 const SLOT: f32 = 16.0;
+/// The spinner in place of an icon-only button's glyph.
+const ICON_SPINNER: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -239,9 +241,11 @@ pub struct Button {
     ink: Option<Color>,
     rest_ink: Option<Color>,
     side: Option<f32>,
+    reach: Option<f32>,
     glyph: Option<f32>,
     trailing: Option<El>,
     round: bool,
+    wrap: bool,
 }
 
 impl Button {
@@ -262,9 +266,11 @@ impl Button {
             ink: None,
             rest_ink: None,
             side: None,
+            reach: None,
             glyph: None,
             trailing: None,
             round: false,
+            wrap: false,
         }
     }
 
@@ -291,6 +297,12 @@ impl Button {
         self.icon = Some(i);
         self
     }
+    /// A label someone else wrote (an agent's option): one wider than the container wraps and
+    /// the button grows taller, so the whole choice stays readable.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
     /// Any element before the label. For a wait, prefer [`Self::loading`], which keeps the
     /// button one width whether it waits or not.
     pub fn leading(mut self, e: El) -> Self {
@@ -299,7 +311,8 @@ impl Button {
     }
     /// A button that may wait: it always keeps a 16 px leading slot, empty at rest and a spinner
     /// in the ink while `on`, so starting and ending the wait never changes its width. The slot
-    /// stands in for [`Self::leading`] while the spinner shows.
+    /// stands in for [`Self::leading`] while the spinner shows. On an icon-only button the glyph
+    /// and the spinner share the glyph's place and cross-fade.
     pub fn loading(mut self, on: bool) -> Self {
         self.loading = Some(on);
         self
@@ -338,6 +351,12 @@ impl Button {
         self.side = Some(side);
         self
     }
+    /// How far a finger reaches a square icon size, past its drawing and without moving its
+    /// neighbours; `icon-xs` has a reach of its own.
+    pub fn reach(mut self, side: f32) -> Self {
+        self.reach = Some(side);
+        self
+    }
     /// A quieter ink at rest that still lights to the variant's hover ink (or `foreground`) under
     /// the pointer: `text-muted-foreground hover:text-foreground`. [`Self::ink`] instead fixes the
     /// ink in every state.
@@ -367,7 +386,7 @@ impl Button {
         self
     }
 
-    pub fn build(self, t: &Tokens) -> El {
+    pub fn build(mut self, t: &Tokens) -> El {
         let mut look = look(t, self.variant, self.disabled);
         let primary = matches!(self.variant, ButtonVariant::Default | ButtonVariant::Composer);
         let live = !self.disabled;
@@ -418,10 +437,11 @@ impl Button {
         // through [`Self::side`], never after `build`.
         let slop = match self.size {
             ButtonSize::IconXs => Some((((if coarse() { TOUCH_TARGET } else { ICON_XS_HIT }) - h) / 2.0).max(0.0)),
-            _ => None,
+            _ => self.reach.filter(|_| px.is_none()).map(|reach| (reach - h) / 2.0).filter(|&d| d > 0.0),
         };
         let wrapped = slop.is_some();
-        let mut v = row().h(h).gap(8.0).center().radius(radius);
+        let v = if self.wrap { row().min_h(h).max_w_full().py((h - font.line_height) / 2.0) } else { row().h(h) };
+        let mut v = v.gap(8.0).center().radius(radius);
         v = match px {
             // `has-[>svg]:px-*`: the glyph side sits 2 px tighter than the text side.
             // An icon-only touch button is the 44 px square, not a padded pill.
@@ -491,6 +511,19 @@ impl Button {
             Some(c) if live => el.color(look.ink).group_color(c),
             _ => el.color(look.ink),
         };
+        if let (false, Some(_), Some(i)) = (self.show_label, self.loading, self.icon) {
+            let glyph = self.glyph.unwrap_or(SLOT);
+            let mark = if spinning {
+                Spinner::new().size(ICON_SPINNER).decorative().build(t.colors.muted_foreground, false)
+            } else {
+                ink(icon(i, glyph))
+            };
+            let swap = if reduced_motion() { Transition::opacity() } else { Transition::scale(0.9) };
+            let mark = row().center().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).key(if spinning { "waits" } else { "rests" }).child(mark);
+            v = v.child(el().w(glyph).h(glyph).child(mark.transition(swap).transition_motion(quick(t), quick(t))));
+            self.loading = None;
+            self.icon = None;
+        }
         match (self.loading, self.leading) {
             (Some(_), lead) => {
                 let slot = row().w(SLOT).h(SLOT).center().a11y_hidden();
@@ -513,7 +546,11 @@ impl Button {
         if self.show_label {
             let label = ink(text(self.label.clone()).font(font));
             // Beside a trailing element the label gives way first, cut with "…".
-            let label = if has_trailing { label.shrink().truncate().min_w(0.0) } else { label };
+            let label = match (self.wrap, has_trailing) {
+                (true, _) => label.wrap_anywhere().shrink().min_w(0.0),
+                (false, true) => label.shrink().truncate().min_w(0.0),
+                (false, false) => label,
+            };
             v = v.child(if look.hover_underline && (live || underline_at_rest) {
                 // `underline-offset-4`: a 1 px rule at the foot of the 20 px line, 4 px under the
                 // baseline, out of flow so the button keeps its size.
@@ -529,7 +566,7 @@ impl Button {
         }
         // The interactive element: the drawing itself, or the hit box around it with its focus
         // ring drawn back at the drawing's edge.
-        // Only `icon-xs`, a square, is wrapped, so the drawing is `h`×`h`.
+        // Only a square is wrapped, so the drawing is `h`×`h`.
         let mut e = match slop {
             Some(d) => hit_area(v, h, h, h + 2.0 * d, h + 2.0 * d).focus_ring(2.0, -d, t.colors.focus_ring).focus_ring_radius(radius + 2.0),
             // `focus-visible:ring-2 ring-focus-ring`: one 2 px ring, no offset (FOCUS_RING_CLASS).
