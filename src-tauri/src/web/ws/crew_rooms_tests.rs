@@ -169,6 +169,19 @@ async fn a_message_is_posted_once_answered_and_paged() {
     assert_eq!(page["hasMore"], false);
 }
 
+/// Escaping makes the reply larger than what the command ledger keeps.
+#[tokio::test]
+async fn a_large_message_sent_again_answers_its_entries() {
+    let host = host("rm-large");
+    let env = &host.env;
+    let text = "\\".repeat(crate::crew::rooms::model::MAX_MESSAGE_BYTES);
+    let message = json!({ "groupId": "rm-large-group", "text": text, "mentions": [] });
+    let sent = ok(env, "crew_group_send", Some("large-1"), message.clone()).await;
+    let done = ended(env, "rm-large-group", &sent["entries"][1]["id"]).await;
+    let again = ok(env, "crew_group_send", Some("large-1"), message).await;
+    assert_eq!(again["entries"], json!([sent["entries"][0], done]));
+}
+
 #[tokio::test]
 async fn a_stopped_turn_is_tried_again() {
     let (_never, release) = tokio::sync::oneshot::channel();

@@ -1377,8 +1377,9 @@ turn.
 `crew_group_messages` needs View access, the others Write. The two commands need an
 envelope `command_id` and replay through the command ledger with their reply;
 clients should send one with `crew_turn_stop` too. The same command sent again after a
-host restart does nothing twice either: it answers the stored message with its turns, or
-the stored new turn, in the state they have by then:
+host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
+twice either: it answers the stored message with its turns, or the stored new turn, in the
+state they have by then:
 
 ```json
 {
@@ -1468,14 +1469,15 @@ How it runs:
 - **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
   stops its turns and deletes its entries. An **archived** group refuses messages and
   retries; open turns go on.
-- A group keeps its newest 5000 entries.
+- A group keeps its newest 5000 entries, and a message for as long as one of its turns.
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
 that is not `failed` or `stopped`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
 `CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message or
 a retry, it could not yet save the end of the turns that a restart cut off; it tries again
-every 30 seconds).
+every 30 seconds). A host that saves no chat history could not keep a member's answer: it
+refuses messages and retries with it too, and keeps queued turns for a host that does.
 
 `watch {watch:"crew", scope:"groups"}` sends every group as its initial state and as each
 replacement delta:

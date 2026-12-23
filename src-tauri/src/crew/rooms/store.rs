@@ -516,8 +516,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     Ok(id)
 }
 
-/// Drops the oldest entries past the cap. A turn that is not over stays, and
-/// so does the message it is for.
+/// Drops the oldest entries past the cap. A turn that is not over stays. A
+/// message goes with the last of its turns, which need it to be tried again,
+/// so a few entries more than the cap may be left.
 fn prune(tx: &Transaction<'_>, group: &str) -> Result<()> {
     let held: i64 = tx.query_row(
         "SELECT COUNT(*) FROM entry WHERE group_id = ?1",
@@ -528,12 +529,16 @@ fn prune(tx: &Transaction<'_>, group: &str) -> Result<()> {
         return Ok(());
     }
     let dropped = tx.execute(
-        "DELETE FROM entry WHERE seq IN (
+        "WITH old AS (
              SELECT seq FROM entry WHERE group_id = ?1
              AND (state IS NULL OR state NOT IN ('queued', 'running'))
              AND id NOT IN (SELECT request_id FROM entry
                             WHERE state IN ('queued', 'running') AND group_id = ?1)
-             ORDER BY seq LIMIT ?2)",
+             ORDER BY seq LIMIT ?2)
+         DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
+         AND NOT (kind = 'message' AND EXISTS (
+             SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
+             AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))",
         params![group, held - MAX_ENTRIES],
     )?;
     log::info!("[crew-rooms] dropped the {dropped} oldest entries of {group}");

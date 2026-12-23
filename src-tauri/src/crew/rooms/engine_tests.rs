@@ -21,6 +21,9 @@ use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 
+#[path = "engine/queue_tests.rs"]
+mod queue_tests;
+
 const GROUP: &str = "launch";
 
 type Prompts = Arc<Mutex<Vec<Vec<ContentBlock>>>>;
@@ -76,6 +79,17 @@ fn start_with(
     persistence: Option<Arc<SessionPersistence>>,
     resolve: OwnedResolver,
 ) -> Host {
+    let host = with_closed_queue(dir, crew, persistence, resolve);
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    host
+}
+
+fn with_closed_queue(
+    dir: tempfile::TempDir,
+    crew: Arc<CrewStore>,
+    persistence: Option<Arc<SessionPersistence>>,
+    resolve: OwnedResolver,
+) -> Host {
     let sink = RoomsSink::new();
     let (relay, acp) = match persistence {
         Some(persistence) => {
@@ -98,7 +112,6 @@ fn start_with(
         sink,
         resolve,
     );
-    engine.start_queue(&tokio::runtime::Handle::current());
     Host {
         engine,
         crew,
