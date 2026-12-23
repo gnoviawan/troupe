@@ -57,6 +57,79 @@ fn spawn_conpty_assigns_job_and_kills_tree_on_close() {
     assert!(!alive, "child pid {} leaked after job handle close", pid);
 }
 
+/// #3121: `troupe-server` runs with stdout redirected to its log file. A shell
+/// it spawns must still talk to the pseudo console, not to that file. The test
+/// runs itself again with redirected stdio, so it does not depend on how the
+/// test runner was started.
+#[cfg(target_os = "windows")]
+#[test]
+fn spawn_conpty_output_reaches_the_pty_when_the_host_stdio_is_redirected() {
+    use std::process::{Command, Stdio};
+
+    const REDIRECTED: &str = "TROUPE_TEST_CONPTY_REDIRECTED";
+    if std::env::var_os(REDIRECTED).is_some() {
+        return assert_conpty_echoes();
+    }
+
+    let module = module_path!().split_once("::").expect("a crate path").1;
+    let test =
+        format!("{module}::spawn_conpty_output_reaches_the_pty_when_the_host_stdio_is_redirected");
+    let output = Command::new(std::env::current_exe().expect("test exe path"))
+        .args([test.as_str(), "--exact", "--nocapture"])
+        .env(REDIRECTED, "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("rerun the test with redirected stdio");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "the shell did not write to its pseudo console\nstdout: {stdout}\nstderr: {stderr}"
+    );
+}
+
+#[cfg(target_os = "windows")]
+fn assert_conpty_echoes() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    const MARKER: &str = "conpty-marker-3121";
+    let env = std::env::vars().collect();
+    let command = format!("cmd.exe /d /c echo {MARKER}");
+    let (mut reader, _writer, _pid, process_handle, job_handle, _conpty) =
+        super::spawn_conpty(&command, None, 80, 24, &env).expect("spawn_conpty failed");
+
+    // The pipe read blocks for as long as the pseudo console lives, so it runs
+    // on its own thread and the deadline is kept here.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut seen = Vec::new();
+    while !String::from_utf8_lossy(&seen).contains(MARKER) {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(chunk) => seen.extend(chunk),
+            Err(_) => break,
+        }
+    }
+    unsafe {
+        winapi::um::handleapi::CloseHandle(process_handle);
+        winapi::um::handleapi::CloseHandle(job_handle);
+    }
+
+    let seen = String::from_utf8_lossy(&seen);
+    assert!(
+        seen.contains(MARKER),
+        "the pseudo console only got {seen:?}"
+    );
+}
+
 #[cfg(target_os = "windows")]
 fn is_process_alive(pid: u32) -> bool {
     unsafe {
