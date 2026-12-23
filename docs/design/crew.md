@@ -15,6 +15,22 @@ Mode lives in Rune's client-local device record `crew/workspace`. It is not stor
 
 Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
 
+## First run
+
+A host with no projects opens on "How do you want to use Troupe?". Crew is picked; **Code** goes on to the three steps both clients share. This screen is Rune-only, part of the same exception: React still opens on "Welcome to Troupe". The Crew card says "Loading…" until the host sends its crew. A host that cannot hire turns the card off with its reason, and Code is picked.
+
+Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
+
+1. **Connect the AI your crew thinks with.** The rows, actions and dialogs of Code's agents step in one card, with the account name beside a ready agent. "Set up later" goes to Crew's empty Today, because a hire needs an agent.
+2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest. After a dropped or replaced link the row says it is waiting for the connection. The fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
+3. **Give your crew their apps.** Who may use each app, then notifications and the phone, each shown only where it works.
+
+The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
+
+Today with nobody hired asks the same question. Its answer opens the same people inside Crew, and Today comes back once they are hired.
+
+Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-apps`, `crew-first-apps-empty`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
+
 ## Schedule and Activity
 
 **Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member.
@@ -24,6 +40,28 @@ Members are not on the host yet. The shell draws `CrewMemberView` with an empty 
 The host lists at most 100 runs and 50 resolved requests, Code chats' included. When that may leave out part of what a page shows, Activity and Schedule say "Shows the last …", counts read "3+" or "At least 3", and an empty segment speaks only of what was listed. A full list that reaches back past the page's days is not cut, and nothing is said. A host without the ledger shows runs only, and one without routines shows requests only.
 
 On a phone both pages sit under the shell's header and above its tab bar. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`.
+
+## Apps
+
+Crew Settings → Apps lists the host's MCP servers as apps. **Installed** shows what is in, **All** searches the MCP catalog; there are no categories, because the catalog has none. A card carries one state: On with the members who use the app, Add, Sign in again, or Off. A card shows the catalog's title. The registry keeps that title beside the server's saved name (`google-calendar`), and a server the user renames shows its own name. A card opens a side sheet with the sign-in and a switch per member, which edits that member's `mcpServers`.
+
+The page is Crew's own. Which Settings page is open stays in memory, never in `crew/workspace`: an older build could not read a new page there. The catalog searches and polls only while this page or the MCP page of Settings is on screen, and never at boot. An open install or add dialog stays on screen when a shortcut switches to Code.
+
+"Add an app" in a member's Abilities opens the page for that member. An app added from there, from the catalog, by link or as JSON, is switched on for them once the host has saved it. If the host refuses that change, the app stays, and the install dialog says so (for a link or JSON, a toast does). From the page itself, the last step asks "Who can use it?" with every switch off. The install dialog keeps the full consent review and puts the plan's facts in plain words above it. Snapshot scenes: `crew-apps`, `crew-apps-all`, `crew-apps-searching`, `crew-apps-empty`, `crew-apps-failed`, `crew-apps-sheet`, `crew-apps-connect`, `crew-apps-who`, `crew-apps-sign-in`.
+
+## Groups
+
+A group is two or more members who share one chat. The rail lists groups with the faces of their first two members, the lead first. "New group" is off while the crew is read-only, on a view-only device, and until the crew has two members; its help says which. The form asks for a name, who is in it, who answers a message that mentions nobody, how many hand-offs members may make before they ask, and whether they ask before they act.
+
+**About this group** opens from the group's page and is not a page of its own in the saved place, so a restart opens the conversation. Every control there saves on its own and shows at once. Presses made while a save is on its way go out together after it. A refusal puts the control back and says why. What everyone in the group knows (8 KiB) saves only on Save: a change from another device never replaces words being typed, and unsaved words stay with their group while the user looks elsewhere.
+
+The client makes a group's id from its name and numbers it when it is taken. An edit sends the whole group back, unknown fields included. An odd group in the host's view is read as far as it can be and never hides the crew. A host that lists groups without `approvals` does not know that setting or archiving, so neither is offered there.
+
+An archived group leaves the rail for the "Archived" row under it, which opens the list to bring one back. Deleting asks first, then turns the group's controls off until the host answers: the host adds a group it is sent and does not have, so a late change would bring it back. A group that was open and is gone, deleted here or elsewhere, gives way to Today. Letting a member go names the groups they leave, and the ones nobody leads after that.
+
+When a group asks first but a member's agent is in a mode that never asks, About this group names that member. It can only tell from a mode the crew record holds; an agent on its own default is not named.
+
+Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: `crew-group-new`, `crew-group-about`, `crew-group-empty-rail`.
 
 ## Shortcuts
 

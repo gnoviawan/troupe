@@ -388,6 +388,7 @@ impl State {
         };
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
+        self.catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
@@ -476,7 +477,10 @@ impl State {
             crate::crew::routines::RoutinesUi::default()
         };
         routines.relink();
+        let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
+        groups.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
+        let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
@@ -492,11 +496,14 @@ impl State {
             role,
             memory,
             routines,
+            groups,
             feeds,
+            intro,
             approvals,
             approval,
             ..Default::default()
         };
+        self.crew_hires_relinked();
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -574,6 +581,7 @@ impl State {
                 if let model::crew::CrewPage::Member { id } = self.crew.crew_page.clone() {
                     if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.open_crew_member(&id); }
                 }
+                self.leave_gone_group();
             }
             return;
         }
@@ -1009,7 +1017,10 @@ impl State {
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
-                _ => self.crew_watched(state),
+                _ => {
+                    self.crew_hires_view_read();
+                    self.crew_watched(state);
+                }
             },
             Output::WatchState {
                 watch: WsWatchName::Projects,
@@ -1105,7 +1116,10 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
-                        _ => self.crew_watch_failed(&error),
+                        _ => {
+                            self.crew_hires_view_read();
+                            self.crew_watch_failed(&error);
+                        }
                     }
                 }
             }

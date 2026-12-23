@@ -1,18 +1,19 @@
-//! The rail while Crew Settings is open: Back to Crew, then the settings pages. Approvals is
-//! Crew's own page; the pages the app already has open there; the rest are not built yet.
+//! The rail while Crew Settings is open: Back to Crew, then the settings pages. Approvals and
+//! Apps are Crew's own; the pages the app already has open there; the rest are not built yet.
 
-use model::crew::CrewPage;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::paint::shadows;
 use ui::shell::{COLLAPSED_RAIL, TOP_ROW};
 use ui::type_::sans;
 
+use super::apps::SettingsPage;
 use crate::State;
 
 #[derive(Clone, Copy)]
 enum Goes {
-    Approvals,
+    /// A page Crew draws itself.
+    Crew(SettingsPage),
     /// A page of the app's Settings window.
     App(&'static str),
     Soon,
@@ -21,10 +22,10 @@ enum Goes {
 const ROWS: [(&str, &str, Goes); 8] = [
     ("SlidersHorizontal", "General", Goes::App("preferences")),
     ("Users", "Crew mode", Goes::Soon),
-    ("ShieldCheck", "Approvals", Goes::Approvals),
+    ("ShieldCheck", "Approvals", Goes::Crew(SettingsPage::Approvals)),
     ("Compass", "Initiative", Goes::Soon),
     ("KeyRound", "Accounts", Goes::App(crate::settings_accounts::PAGE)),
-    ("Plug", "Apps", Goes::App(crate::settings_mcp::PAGE)),
+    ("Plug", "Apps", Goes::Crew(SettingsPage::Apps)),
     ("MonitorSmartphone", "Remote access", Goes::App(crate::settings_remote_access::PAGE)),
     // The app keeps its notification switches on Preferences.
     ("Bell", "Notifications", Goes::App("preferences")),
@@ -32,7 +33,7 @@ const ROWS: [(&str, &str, Goes); 8] = [
 
 /// `head` is the phone drawer's header; without it the top keeps room for the window's own
 /// buttons (`lights`).
-pub(super) fn body(t: &'static Tokens, collapsed: bool, lights: f32, head: Option<El>) -> El {
+pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, head: Option<El>) -> El {
     let phone = head.is_some();
     let top = head.unwrap_or_else(|| {
         el().w_full().h(if lights > 0.0 { TOP_ROW } else { 12.0 }).window_drag()
@@ -49,11 +50,12 @@ pub(super) fn body(t: &'static Tokens, collapsed: bool, lights: f32, head: Optio
         )
         .child(el().h(10.0));
     for (glyph, label, goes) in ROWS {
-        let active = matches!(goes, Goes::Approvals);
+        let active = matches!(goes, Goes::Crew(page) if page == s.crew_apps.page);
         let r = nav_row(t, glyph, label, collapsed, phone, active, !matches!(goes, Goes::Soon))
             .key(format!("crew-settings-nav-{}", label.to_lowercase().replace(' ', "-")));
         nav = nav.child(match goes {
-            Goes::Approvals => r.on_press(|s: &mut State| s.open_crew_page(CrewPage::Settings)),
+            Goes::Crew(SettingsPage::Approvals) => r.on_press(|s: &mut State| s.open_crew_approvals()),
+            Goes::Crew(SettingsPage::Apps) => r.on_press(|s: &mut State| s.open_crew_apps(None)),
             Goes::App(page) => r.on_press(move |s: &mut State| s.open_settings(Some(page))),
             Goes::Soon => r.help(format!("{label} is coming soon")),
         });

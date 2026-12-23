@@ -1,0 +1,152 @@
+//! Snapshot scenes of Crew's first run and of Today with nobody hired.
+
+use model::crew::WorkspaceMode;
+use model::settings::accounts::Provider;
+use model::setup::Decision;
+use rune::TextEdit;
+use serde_json::{Value, json};
+
+use super::first_run::{Hire, Path, Step};
+use crate::State;
+use crate::composer::AgentConfig;
+
+const ANSWER: &str = "Kopi Arunika, we roast and sell coffee beans online and on WhatsApp. Emails, customer chats, Instagram and matching payments.";
+
+/// Onboarding on a host with an empty crew.
+fn first_run(s: &mut State) {
+    super::shell_scene(s);
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.apply_watch(json!({"members": []})).expect("scene crew");
+    s.first_run.latched = Some(Decision::Show);
+}
+
+/// `--scene crew-welcome`: Crew picked.
+pub fn welcome_scene(s: &mut State) {
+    first_run(s);
+}
+
+pub fn welcome_code_scene(s: &mut State) {
+    first_run(s);
+    s.first_run.crew.choice = Some(WorkspaceMode::Code);
+}
+
+/// A host without Crew: its card says why, and Code is picked.
+pub fn welcome_off_scene(s: &mut State) {
+    first_run(s);
+    s.crew.loaded = false;
+    s.crew.watch_failed("Update Troupe on this computer to use Crew.");
+}
+
+fn ai(s: &mut State, claude: Value) {
+    first_run(s);
+    s.first_run.crew.path = Path::Crew(Step::Ai);
+    s.acp_catalog_fetched(Ok(json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
+              "installed": { "command": "/bin/claude", "args": [], "version": "0.9.0" },
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+            { "id": "codex-acp", "name": "Codex", "status": "install-required",
+              "distribution": { "binary": { "linux-x86_64": { "archive": "https://example.com/codex.tar.gz", "cmd": "codex-acp" } } } },
+            { "id": "gemini", "name": "Gemini CLI", "status": "needs-runtime",
+              "distribution": { "npx": { "package": "@google/gemini-cli" } } },
+            { "id": "opencode", "name": "OpenCode", "status": "install-required",
+              "distribution": { "binary": { "linux-x86_64": { "archive": "https://example.com/opencode.tar.gz", "cmd": "opencode" } } } },
+        ],
+    })));
+    s.account_group_mut(Provider::Claude).snapshot = Some(claude);
+}
+
+/// Claude is signed in, so Continue is on.
+pub fn ai_ready_scene(s: &mut State) {
+    ai(s, json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "dina@kopiarunika.id", "signedIn": true }] }));
+}
+
+fn signed_out() -> Value {
+    json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Default", "signedIn": false }] })
+}
+
+/// Nobody is ready, and an install failed.
+pub fn ai_failed_scene(s: &mut State) {
+    ai(s, signed_out());
+    s.first_run.agents_step.failed.insert("codex-acp".into(), "The download stopped before it finished".into());
+}
+
+pub fn ai_installing_scene(s: &mut State) {
+    ai(s, signed_out());
+    s.first_run.agents_step.busy.insert("codex-acp".into(), "Installing…".into());
+}
+
+/// Nina's question, nothing typed yet.
+pub fn meet_scene(s: &mut State) {
+    first_run(s);
+    s.session.composer.agents.push(AgentConfig {
+        id: "assistant".into(),
+        name: "Assistant".into(),
+        raw: json!({"id":"assistant","name":"Assistant"}),
+    });
+    s.first_run.crew.path = Path::Crew(Step::Meet);
+}
+
+pub fn suggested_scene(s: &mut State) {
+    meet_scene(s);
+    s.first_run.crew.answer = TextEdit::new(ANSWER);
+    s.suggest_crew();
+}
+
+/// Two hired, one refused, one on the way and one in line.
+pub fn hiring_scene(s: &mut State) {
+    suggested_scene(s);
+    s.first_run.crew.running = true;
+    let states = [
+        Hire::Hired,
+        Hire::Hired,
+        Hire::Failed("The crew record changed. Try again.".into()),
+        Hire::Hiring,
+        Hire::Waiting,
+    ];
+    for (person, state) in s.first_run.crew.people.iter_mut().zip(states) {
+        person.hire = state;
+    }
+}
+
+/// Everyone hired, on a host with apps, in a browser that can push.
+pub fn apps_step_scene(s: &mut State) {
+    first_apps_empty_scene(s);
+    let acp = &mut s.session.chat.acp;
+    let app = |id: &str, name: &str| json!({ "id": id, "name": name, "url": "https://example.com/mcp", "enabled": true });
+    acp.mcp_servers = [app("mail", "Gmail"), app("chat", "WhatsApp Business"), app("sheets", "Google Sheets")]
+        .into_iter()
+        .filter_map(|v| v.as_object().cloned())
+        .collect();
+    acp.mcp_probe_status.insert("mail".into(), json!("connected"));
+    acp.mcp_probe_status.insert("chat".into(), json!("authRequired"));
+    acp.mcp_probe_status.insert("sheets".into(), json!("connected"));
+}
+
+pub fn first_apps_empty_scene(s: &mut State) {
+    first_run(s);
+    s.crew
+        .apply_watch(json!({"members": [
+            {"id":"leo","name":"Leo","avatar":"face2:3.2.2.0.0","title":"Inbox","brain":{"agentId":"assistant"},"mcpServers":["mail"]},
+            {"id":"mia","name":"Mia","avatar":"face2:0.1.0.1.1","title":"Customer chat","brain":{"agentId":"assistant"},"mcpServers":["mail","chat"]}
+        ]}))
+        .expect("scene crew");
+    s.first_run.crew.path = Path::Crew(Step::Apps);
+    s.session.chat.acp.mcp_servers_loaded = true;
+    s.first_run.remote_policy = Some("unrestricted".into());
+    let env = &mut s.push.env;
+    env.is_web = true;
+    env.secure_context = true;
+    env.service_worker = true;
+    env.push_manager = true;
+    env.notification = true;
+    env.permission = crate::push_state::PermissionState::Default;
+}
+
+/// `--scene crew-zero`: Today with nobody hired, ready to hire.
+pub fn zero_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    s.crew.apply_watch(json!({"members": []})).expect("scene crew");
+}

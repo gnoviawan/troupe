@@ -577,6 +577,9 @@ impl State {
             }
             ConnectFetch::NoticePolicy => {
                 // The same `/health` `remotePolicy` About reads; a failed read leaves it as is.
+                if let Err(e) = &result {
+                    log::warn!("[troupe-connect] the administrator's policy is unreadable: {e}");
+                }
                 if let Some(policy) = result.ok().and_then(|data| data["remotePolicy"].as_str().map(str::to_owned))
                     && self.first_run.remote_policy.as_deref() != Some(policy.as_str())
                 {

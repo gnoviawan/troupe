@@ -60,8 +60,11 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    pub(crate) groups: super::groups::GroupsUi,
     /// What Schedule and Activity show of the week.
     pub(crate) feeds: Feeds,
+    /// The first message a member's chat gets, and Today's field.
+    pub(crate) intro: super::intro::IntroUi,
     pub mutation_pending: bool,
     /// How wide the desktop main pane is this frame, for a page that splits only with room.
     pub(crate) pane_width: std::cell::Cell<f32>,
@@ -92,6 +95,8 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
+    pub apps: Vec<String>,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -129,6 +134,8 @@ pub(crate) enum Call {
         id: String,
         editor: bool,
     },
+    /// A first-run hire, by member id. It opens nobody (`first_run`).
+    Hire(String),
     /// Pause (true) or resume (false) the whole crew.
     Pause(bool),
     LetGo(String),
@@ -140,6 +147,7 @@ pub(crate) enum Call {
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
     Approval(super::approvals::ApprovalCall),
+    Group(super::groups::GroupCall),
 }
 
 impl State {
@@ -169,6 +177,7 @@ impl State {
             return;
         }
         self.drop_gone_routines(&before);
+        self.crew_groups_watched();
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -292,10 +301,14 @@ impl State {
             face,
             face_opened: face,
             job: None,
+            apps: Vec::new(),
             error: None,
             suggestion: None,
             saving: false,
         });
+        if id.is_none() {
+            self.retry_about_abilities();
+        }
         log::info!("[crew] opened member editor");
     }
 
@@ -350,6 +363,9 @@ impl State {
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
         if e.id.is_none() || e.face != e.face_opened {
             member["avatar"] = json!(e.face.encode());
+        }
+        if e.id.is_none() {
+            member["mcpServers"] = json!(e.apps);
         }
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
@@ -447,6 +463,10 @@ impl State {
                 self.crew_settings_reply(settings.clone(), result);
                 return;
             }
+            Call::Hire(id) => {
+                self.crew_hire_reply(id, result);
+                return;
+            }
             Call::MemoryRead(id, call) => {
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;
@@ -461,6 +481,10 @@ impl State {
             }
             Call::Approval(approval) => {
                 self.crew_approval_reply(approval.clone(), result);
+                return;
+            }
+            Call::Group(group) => {
+                self.crew_group_reply(group.clone(), result);
                 return;
             }
             _ => {}
@@ -560,8 +584,12 @@ impl State {
                                 &self.crew.crew_page,
                                 CrewPage::Member { id: open } if open == &id
                             );
+                        let hired = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none());
                         super::editor::close_editor(self);
                         self.open_crew_member(&id);
+                        if hired {
+                            self.greet_new_hire(&id);
+                        }
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {

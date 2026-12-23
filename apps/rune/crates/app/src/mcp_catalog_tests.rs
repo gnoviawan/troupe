@@ -100,6 +100,27 @@ fn typing_searches_after_the_debounce_and_an_older_answer_is_dropped() {
 }
 
 #[test]
+fn a_search_lost_with_its_link_is_sent_again() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.connect(crate::host::Host::quiet()));
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 1, "the link itself asks nothing of the catalog");
+    edit(&mut rt, |s| {
+        let now = s.now;
+        s.catalog_tick(now);
+        s.catalog_tick(now);
+    });
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 2, "one new search for the lost one");
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["io.github/alpha"], None, 1)));
+    edit(&mut rt, |s| {
+        s.connect(crate::host::Host::quiet());
+        let now = s.now;
+        s.catalog_tick(now);
+    });
+    assert_eq!(sent(&rt, "/mcp-catalog/search").len(), 2, "answered rows stay through a new link");
+}
+
+#[test]
 fn nine_words_ask_for_fewer_without_a_request() {
     let mut rt = opened();
     edit(&mut rt, |s| s.mcp_ui.catalog.query = TextEdit::new("a b c d e f g h i"));

@@ -153,8 +153,8 @@ pub struct Stepper<'a> {
 }
 
 /// `SettingsStepper`: −, value, + on the field surface, 32 px tall (44 on a coarse pointer), then an optional Reset. The
-/// minus is keyed `{key}-dec`, the plus `{key}-inc`, the reset `{key}-reset`; the caller adds
-/// their handlers through `wire(key, el)`.
+/// minus is keyed `{key}-dec`, the plus `{key}-inc`, the reset `{key}-reset`, the number
+/// `{key}-value`; the caller adds the handlers through `wire(key, el)`.
 pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El {
     let c = &t.colors;
     // `h-8 pointer-coarse:h-11`: the field and its steps reach the touch floor on a finger.
@@ -210,7 +210,7 @@ pub fn stepper(t: &Tokens, s: Stepper<'_>, wire: impl Fn(&str, El) -> El) -> El 
                 .items_center()
                 .justify_center()
                 .border_sides([0.0, 1.0, 0.0, 1.0], c.border)
-                .child(text(s.value).font(TEXT_XS_MEDIUM).color(c.foreground)),
+                .child(text(s.value).key(format!("{}-value", s.key)).font(TEXT_XS_MEDIUM).color(c.foreground)),
         )
         .child(step("Plus", s.increment, format!("{}-inc", s.key), s.at_max));
     let mut out = row().key(s.key.to_owned()).gap(8.0).items_center().child(field);

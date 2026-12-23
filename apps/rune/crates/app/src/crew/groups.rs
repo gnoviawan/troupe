@@ -1,0 +1,520 @@
+//! Groups in the app: the new group form, what is open on a group's page, and the two host
+//! commands. The host owns the groups. A change shows at once, and the host's answer or the next
+//! Crew frame settles it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::crew::{CrewPage, WorkspaceMode, clip_bytes};
+use model::crew_groups::{
+    Change, CrewGroupView, DEFAULT_HOPS, MAX_BRIEF_BYTES, MAX_MEMBERS, MAX_NAME_CHARS, NEW_GROUP_MEMBERS, group_id,
+    host_knows_approvals,
+};
+use rune::TextEdit;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsError};
+
+use super::members::Call;
+use crate::State;
+use crate::sync::{CLOSED, Pending};
+
+const UPSERT: &str = "crew_group_upsert";
+const DELETE: &str = "crew_group_delete";
+const CANNOT_CHANGE: &str = "This device can't change groups";
+const CANNOT_ALLOW: &str = "This device can't turn that on";
+const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
+const TOO_FEW: &str = "A group needs at least 2 members.";
+
+/// Overlay keys of the menus on the group surfaces.
+pub(super) const NEW_ANSWERS: &str = "crew-group-new-answers";
+pub(super) const NEW_HOPS: &str = "crew-group-new-hops";
+pub(super) const ANSWERS: &str = "crew-group-answers";
+pub(super) const ADD: &str = "crew-group-add";
+
+/// Who answers a message that mentions nobody, as the form has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Answers {
+    /// Whoever was picked first.
+    #[default]
+    First,
+    Member(String),
+    /// Only a member who is mentioned.
+    Nobody,
+}
+
+/// The new group form.
+pub(crate) struct Draft {
+    pub name: TextEdit,
+    /// Member ids in the order they were picked.
+    pub picked: Vec<String>,
+    pub answers: Answers,
+    pub hops: u8,
+    pub just_do_it: bool,
+    pub error: Option<String>,
+    pub saving: bool,
+    /// The id this group was sent under, until the host refuses it. A retry after a dropped
+    /// link sends the same id, so the group is never made twice.
+    id: Option<String>,
+}
+
+impl Draft {
+    fn new() -> Self {
+        Self {
+            name: TextEdit::new(""),
+            picked: Vec::new(),
+            answers: Answers::First,
+            hops: DEFAULT_HOPS,
+            just_do_it: false,
+            error: None,
+            saving: false,
+            id: None,
+        }
+    }
+
+    pub fn lead(&self) -> Option<&String> {
+        match &self.answers {
+            Answers::Nobody => None,
+            Answers::Member(id) if self.picked.contains(id) => Some(id),
+            _ => self.picked.first(),
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        name_ok(&self.name.text) && (NEW_GROUP_MEMBERS..=MAX_MEMBERS).contains(&self.picked.len())
+    }
+
+    pub fn toggle(&mut self, id: &str) {
+        self.error = None;
+        if let Some(at) = self.picked.iter().position(|picked| picked == id) {
+            self.picked.remove(at);
+        } else if self.picked.len() < MAX_MEMBERS {
+            self.picked.push(id.to_owned());
+        }
+    }
+}
+
+/// What everyone in a group knows, as it is being typed.
+pub(crate) struct Brief {
+    pub edit: TextEdit,
+    /// The host's text the edit started from.
+    opened: String,
+}
+
+impl Brief {
+    pub fn dirty(&self) -> bool {
+        self.edit.text.trim() != self.opened.trim()
+    }
+
+    /// Another device changed the text while this one was typing.
+    pub fn changed_elsewhere(&self, host: &str) -> bool {
+        self.dirty() && host.trim() != self.opened.trim()
+    }
+
+    /// Take the host's text, unless there is typing it would replace.
+    fn follow(&mut self, host: &str) {
+        if self.edit.text.trim() == host.trim() {
+            self.opened = host.to_owned();
+        } else if !self.dirty() {
+            *self = Self::of(host);
+        }
+    }
+
+    fn of(host: &str) -> Self {
+        Self { edit: TextEdit::new(host), opened: host.to_owned() }
+    }
+
+    fn clip(&mut self) {
+        let clipped = clip_bytes(&self.edit.text, MAX_BRIEF_BYTES);
+        if clipped.len() != self.edit.text.len() {
+            let clipped = clipped.to_owned();
+            self.edit.amend_text(clipped);
+        }
+    }
+}
+
+/// A group command on the wire.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GroupCall {
+    Create(String),
+    Change,
+    Delete(String),
+}
+
+#[derive(Default)]
+pub(crate) struct GroupsUi {
+    pub draft: Option<Draft>,
+    /// About is open on the group's page.
+    pub about: bool,
+    /// The group's name while it is being edited.
+    pub name: Option<TextEdit>,
+    /// The member row whose menu is open.
+    pub menu: Option<String>,
+    /// The group the delete question asks about.
+    pub delete: Option<String>,
+    pub archived_open: bool,
+    /// Unsaved words stay with their group while the user looks elsewhere.
+    briefs: BTreeMap<String, Brief>,
+    /// Takes a key press that lands after its field closed.
+    pub scratch: TextEdit,
+    /// Changes the host has not taken yet, by group. `sending` is on the wire and `waiting`
+    /// goes after it, so quick presses never send a group without the press before.
+    sending: Vec<(String, Change)>,
+    waiting: Vec<(String, Change)>,
+    /// Groups whose delete the host has not answered. The host adds a group it is sent and does
+    /// not have, so a change after the delete would bring one back.
+    deleting: BTreeSet<String>,
+    /// The last command and its id, until the host answers it.
+    unanswered: Option<(&'static str, Value, String)>,
+    /// The host refused a change from this device.
+    view_only: bool,
+}
+
+impl GroupsUi {
+    /// The link was replaced. Commands in flight settle as `closed`.
+    pub fn relink(&mut self) {
+        self.view_only = false;
+    }
+
+    pub fn brief(&self, group: &str) -> Option<&Brief> {
+        self.briefs.get(group)
+    }
+
+    pub fn saving_brief(&self, group: &str) -> bool {
+        self.pending().any(|(id, change)| id == group && matches!(change, Change::Brief(_)))
+    }
+
+    fn pending(&self) -> impl Iterator<Item = &(String, Change)> {
+        self.sending.iter().chain(&self.waiting)
+    }
+}
+
+pub(super) fn name_ok(name: &str) -> bool {
+    (1..=MAX_NAME_CHARS).contains(&name.trim().chars().count())
+}
+
+fn words(error: &WsError) -> String {
+    match error.code.as_str() {
+        CLOSED => NOT_ANSWERED.to_owned(),
+        "APPROVE_NOT_ALLOWED" => CANNOT_ALLOW.to_owned(),
+        "forbidden" => CANNOT_CHANGE.to_owned(),
+        code if error.message.is_empty() => code.to_owned(),
+        _ => error.message.clone(),
+    }
+}
+
+impl State {
+    /// Why this device cannot change groups, if it cannot.
+    pub(crate) fn groups_locked(&self) -> Option<String> {
+        self.crew.hire_blocked().or_else(|| {
+            let watching = self.crew_ui.groups.view_only
+                || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly);
+            watching.then(|| CANNOT_CHANGE.to_owned())
+        })
+    }
+
+    /// Why New group is off, if it is.
+    pub(crate) fn new_group_blocked(&self) -> Option<String> {
+        self.groups_locked().or_else(|| (self.crew.members.len() < NEW_GROUP_MEMBERS).then(|| TOO_FEW.to_owned()))
+    }
+
+    /// Whether to offer what an older host does not know: approvals and Archive.
+    pub(crate) fn group_approvals_offered(&self) -> bool {
+        host_knows_approvals(&self.crew.groups) != Some(false)
+    }
+
+    /// The group as the user left it, before the host has answered.
+    pub(crate) fn shown_group(&self, id: &str) -> Option<CrewGroupView> {
+        let mut group = self.crew.groups.iter().find(|group| group.id == id)?.clone();
+        for (_, change) in self.crew_ui.groups.pending().filter(|(of, _)| of == id) {
+            group.apply(change);
+        }
+        Some(group)
+    }
+
+    /// The group whose page is open.
+    pub(crate) fn open_group(&self) -> Option<CrewGroupView> {
+        match &self.crew.crew_page {
+            CrewPage::Group { id } => self.shown_group(id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn new_group(&mut self) {
+        if self.new_group_blocked().is_none() {
+            self.close_drawer_raw();
+            self.crew_ui.groups.draft = Some(Draft::new());
+        }
+    }
+
+    /// Close the form. A save on the wire still lands.
+    pub(crate) fn close_new_group(&mut self) {
+        self.crew_ui.groups.draft = None;
+        self.close(NEW_ANSWERS);
+        self.close(NEW_HOPS);
+    }
+
+    pub(crate) fn crew_create_group(&mut self) {
+        if self.groups_locked().is_some() {
+            return;
+        }
+        let approvals = self.group_approvals_offered();
+        let Some(draft) = &mut self.crew_ui.groups.draft else { return };
+        if draft.saving || !draft.ready() {
+            return;
+        }
+        let name = draft.name.text.trim().to_owned();
+        let id = draft.id.clone().unwrap_or_else(|| group_id(&name, &self.crew.groups));
+        let mut group = CrewGroupView::new(id.clone(), name, draft.picked.clone());
+        group.lead = draft.lead().cloned();
+        group.hop_cap = draft.hops;
+        if approvals {
+            group.apply(&Change::JustDoIt(draft.just_do_it));
+        }
+        draft.id = Some(id.clone());
+        draft.saving = true;
+        draft.error = None;
+        self.send_group(UPSERT, json!({ "group": group }), GroupCall::Create(id));
+    }
+
+    pub(crate) fn group_deleting(&self, id: &str) -> bool {
+        self.crew_ui.groups.deleting.contains(id)
+    }
+
+    /// Change one thing about a group.
+    pub(crate) fn change_group(&mut self, id: &str, change: Change) {
+        if self.groups_locked().is_some() || self.group_deleting(id) {
+            return;
+        }
+        self.crew_ui.groups.waiting.push((id.to_owned(), change));
+        self.send_group_changes();
+    }
+
+    /// Send every waiting change of one group as one save, once the last save is answered.
+    fn send_group_changes(&mut self) {
+        while self.crew_ui.groups.sending.is_empty() {
+            let ui = &mut self.crew_ui.groups;
+            let Some((id, _)) = ui.waiting.first().cloned() else { return };
+            let (now, later) = std::mem::take(&mut ui.waiting).into_iter().partition(|(of, _)| *of == id);
+            ui.waiting = later;
+            let Some(stored) = self.crew.groups.iter().find(|group| group.id == id) else { continue };
+            let mut group = stored.clone();
+            for (_, change) in &now {
+                group.apply(change);
+            }
+            if group != *stored {
+                self.crew_ui.groups.sending = now;
+                self.send_group(UPSERT, json!({ "group": group }), GroupCall::Change);
+            }
+        }
+    }
+
+    pub(crate) fn delete_group(&mut self) {
+        let Some(id) = self.crew_ui.groups.delete.take() else { return };
+        if self.groups_locked().is_some() || self.group_deleting(&id) {
+            return;
+        }
+        let ui = &mut self.crew_ui.groups;
+        ui.waiting.retain(|(of, _)| *of != id);
+        ui.deleting.insert(id.clone());
+        self.send_group(DELETE, json!({ "groupId": id }), GroupCall::Delete(id));
+    }
+
+    /// Send one command. The very same command again, while the last one was never answered,
+    /// reuses its id.
+    fn send_group(&mut self, kind: &'static str, payload: Value, call: GroupCall) {
+        let command = match &self.crew_ui.groups.unanswered {
+            Some((sent, same, id)) if *sent == kind && *same == payload => id.clone(),
+            _ => crate::ids::uuid(),
+        };
+        self.crew_ui.groups.unanswered = Some((kind, payload.clone(), command.clone()));
+        log::info!("[crew.groups] sending {kind}");
+        self.raw_call_with_command_id(kind, payload, command, |_| Pending::Crew(Call::Group(call)));
+    }
+
+    pub(crate) fn crew_group_reply(&mut self, call: GroupCall, result: Result<Option<Value>, WsError>) {
+        let closed = matches!(&result, Err(e) if e.code == CLOSED);
+        let ui = &mut self.crew_ui.groups;
+        if !closed {
+            ui.unanswered = None;
+        }
+        if call == GroupCall::Change {
+            ui.sending.clear();
+        }
+        if let GroupCall::Delete(id) = &call {
+            ui.deleting.remove(id);
+        }
+        match result {
+            Ok(view) => {
+                log::info!("[crew.groups] saved");
+                if let Some(view) = view {
+                    self.crew_watched(view);
+                }
+                if let GroupCall::Create(id) = call
+                    && self.crew_ui.groups.draft.as_ref().is_some_and(|draft| draft.id.as_ref() == Some(&id))
+                {
+                    self.group_created(id);
+                }
+            }
+            Err(e) => {
+                log::warn!("[crew.groups] refused: {}", e.code);
+                ui.view_only |= e.code == "forbidden";
+                self.group_refused(&call, &e);
+            }
+        }
+        self.send_group_changes();
+    }
+
+    /// Say why a command failed: in the form it came from, or as a notice.
+    fn group_refused(&mut self, call: &GroupCall, error: &WsError) {
+        let ui = &mut self.crew_ui.groups;
+        // What was pressed after it was built on a change that did not land.
+        if *call == GroupCall::Change {
+            ui.waiting.clear();
+        }
+        if let GroupCall::Create(id) = call
+            && let Some(draft) = ui.draft.as_mut().filter(|draft| draft.id.as_ref() == Some(id))
+        {
+            draft.saving = false;
+            draft.error = Some(words(error));
+            if error.code != CLOSED {
+                draft.id = None;
+            }
+            return;
+        }
+        let title = match call {
+            GroupCall::Create(_) => "Could not create the group",
+            GroupCall::Change => "Could not change the group",
+            GroupCall::Delete(_) => "Could not delete the group",
+        };
+        self.toast_error(title, &words(error));
+    }
+
+    fn group_created(&mut self, id: String) {
+        self.close_new_group();
+        // The user may be in Code by now.
+        if self.crew.mode == WorkspaceMode::Crew {
+            self.open_crew_page(CrewPage::Group { id });
+        }
+    }
+
+    /// A Crew frame arrived. What is being typed stays; what is gone closes.
+    pub(crate) fn crew_groups_watched(&mut self) {
+        let (groups, members) = (&self.crew.groups, &self.crew.members);
+        let ui = &mut self.crew_ui.groups;
+        ui.briefs.retain(|id, _| groups.iter().any(|group| group.id == *id));
+        for group in groups {
+            if let Some(brief) = ui.briefs.get_mut(&group.id) {
+                brief.follow(&group.brief);
+            }
+        }
+        let gone = |id: &String| !groups.iter().any(|group| group.id == *id);
+        if ui.delete.as_ref().is_some_and(gone) {
+            ui.delete = None;
+        }
+        // The save that lost its answer had landed.
+        let landed = ui.draft.as_ref().filter(|draft| !draft.saving).and_then(|draft| draft.id.clone());
+        let landed = landed.filter(|id| !gone(id));
+        if let Some(draft) = &mut ui.draft {
+            draft.picked.retain(|id| members.iter().any(|m| m.id == *id));
+        }
+        if let Some(id) = landed {
+            self.group_created(id);
+        }
+        if !self.any_archived() {
+            self.crew_ui.groups.archived_open = false;
+        }
+        self.leave_gone_group();
+    }
+
+    /// Every group surface over the page: the form, the archived list, the delete question, then
+    /// the menus.
+    pub(super) fn group_layer(&self, t: &'static theme::Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<rune::El>) {
+        let mut menus = Vec::new();
+        super::group_rail::archived(self, t, phone, layer);
+        super::group_new::build(self, t, phone, layer, &mut menus);
+        super::group_settings::delete_dialog(self, t, phone.is_some(), layer);
+        layer.extend(menus);
+    }
+
+    /// The open group was deleted, here or on another device.
+    pub(crate) fn leave_gone_group(&mut self) {
+        let CrewPage::Group { id } = &self.crew.crew_page else { return };
+        let gone = self.crew.loaded && !self.crew.groups.iter().any(|group| group.id == *id);
+        if gone && self.crew.mode == WorkspaceMode::Crew {
+            log::info!("[crew.groups] the open group is gone");
+            self.show_crew_page(CrewPage::Today);
+        }
+    }
+
+    pub(crate) fn open_group_about(&mut self, id: &str) {
+        let Some(group) = self.crew.groups.iter().find(|group| group.id == id) else { return };
+        let ui = &mut self.crew_ui.groups;
+        ui.briefs.entry(group.id.clone()).or_insert_with(|| Brief::of(&group.brief));
+        ui.about = true;
+    }
+
+    /// Close About and everything open on it. Unsaved words stay.
+    pub(crate) fn close_group_about(&mut self) {
+        let ui = &mut self.crew_ui.groups;
+        ui.about = false;
+        ui.name = None;
+        ui.menu = None;
+        ui.delete = None;
+        self.close(ANSWERS);
+        self.close(ADD);
+    }
+
+    pub(crate) fn save_group_name(&mut self, id: &str) {
+        let Some(name) = self.crew_ui.groups.name.as_ref().map(|edit| edit.text.trim().to_owned()) else { return };
+        if name_ok(&name) {
+            self.crew_ui.groups.name = None;
+            self.change_group(id, Change::Name(name));
+        }
+    }
+
+    pub(crate) fn save_group_brief(&mut self, id: &str) {
+        let Some(brief) = self.crew_ui.groups.briefs.get(id).filter(|brief| brief.dirty()) else { return };
+        let brief = Change::Brief(brief.edit.text.trim().to_owned());
+        self.change_group(id, brief);
+    }
+
+    /// Give up the typing for what another device saved.
+    pub(crate) fn use_saved_group_brief(&mut self, id: &str) {
+        if let Some(group) = self.crew.groups.iter().find(|group| group.id == id) {
+            self.crew_ui.groups.briefs.insert(group.id.clone(), Brief::of(&group.brief));
+        }
+    }
+
+    pub(crate) fn clip_group_brief(&mut self, id: &str) {
+        if let Some(brief) = self.crew_ui.groups.briefs.get_mut(id) {
+            brief.clip();
+        }
+    }
+
+    /// The brief field's text, or a spare one when the group closed under a key press.
+    pub(crate) fn group_brief_edit(&mut self) -> &mut TextEdit {
+        let ui = &mut self.crew_ui.groups;
+        match &self.crew.crew_page {
+            CrewPage::Group { id } if ui.briefs.contains_key(id) => {
+                &mut ui.briefs.get_mut(id).expect("checked above").edit
+            }
+            _ => &mut ui.scratch,
+        }
+    }
+
+    /// Archive a group and leave its page, or bring one back.
+    pub(crate) fn archive_group(&mut self, id: &str, archived: bool) {
+        if self.groups_locked().is_some() || self.group_deleting(id) {
+            return;
+        }
+        self.change_group(id, Change::Archived(archived));
+        if archived {
+            self.open_crew_page(CrewPage::Today);
+        } else if !self.any_archived() {
+            self.crew_ui.groups.archived_open = false;
+        }
+    }
+
+    pub(crate) fn any_archived(&self) -> bool {
+        self.crew.groups.iter().any(|group| self.shown_group(&group.id).is_some_and(|group| group.archived))
+    }
+}

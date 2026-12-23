@@ -17,6 +17,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::State;
 use crate::mcp_host::{OnReject, Poll};
+use crate::mcp_install::For;
 use crate::settings_profiles::Undo;
 
 /// The page id.
@@ -32,8 +33,8 @@ pub enum Action {
     /// Undo of a Remove.
     Restore,
     Toggle,
-    /// The dialog's Add, with how many servers it adds.
-    Add(usize),
+    /// The dialog's Add: the servers it adds, and whom for.
+    Add { ids: Vec<String>, who: For },
     Edit,
     /// A catalog install's commit, saved into the registry.
     Install,
@@ -46,7 +47,7 @@ impl Action {
             Action::Delete(_) => "Could not delete the MCP server. Your previous settings were restored.",
             Action::Restore => "Could not restore the MCP server. Add it again from JSON.",
             Action::Toggle => "Could not update the MCP server. Your previous setting was restored.",
-            Action::Add(_) => "Could not save the MCP servers. Your previous settings were restored.",
+            Action::Add { .. } => "Could not save the MCP servers. Your previous settings were restored.",
             Action::Edit => "Could not save the MCP server. Your previous settings were restored.",
             Action::Install => "Troupe couldn't save the server after you approved it. Start over to try again.",
         }
@@ -71,7 +72,11 @@ pub struct McpUi {
     /// The model may run a queued registry write in this step: a page write or a registry answer.
     pub registry_step: bool,
     pub polls: Vec<Poll>,
+    /// Why the last sign-in of a server failed, by server id. Crew shows it on the app's row.
+    pub sign_in_errors: std::collections::BTreeMap<String, String>,
     pub dialog: Option<crate::settings_mcp_dialog::ServerDialog>,
+    /// Whom the open Add dialog adds servers for.
+    pub add_for: For,
     pub paste: crate::settings_mcp_dialog::PasteUi,
     /// The catalog under the added servers.
     pub catalog: crate::mcp_catalog::CatalogUi,
@@ -129,7 +134,7 @@ impl State {
     }
 
     fn mcp_page_open(&self) -> bool {
-        self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE
+        self.crew_apps_open() || (self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE)
     }
 
     /// The page opened: read the registry once, then probe what it lists.
@@ -139,7 +144,7 @@ impl State {
             log::info!("[settings.McpServersSettings] reading the MCP registry");
             self.acp_step(Event::LoadMcpServers(Vec::new()));
         }
-        if self.mcp_ui.catalog.active {
+        if self.mcp_ui.catalog.active && !self.mcp_ui.catalog.reload {
             self.catalog_refresh();
         } else {
             self.catalog_opened();
@@ -193,10 +198,16 @@ impl State {
             }
             Action::Restore => log::info!("[settings.McpServersSettings] MCP server restored by undo"),
             Action::Toggle => {}
-            Action::Add(count) => {
+            Action::Add { ids, who } => {
+                let count = ids.len();
                 let plural = if count == 1 { "" } else { "s" };
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, format!("Added {count} MCP server{plural}"), None);
                 self.close_mcp_dialog();
+                if let For::Member(member) = who {
+                    for id in &ids {
+                        self.crew_apps_give(&member, id);
+                    }
+                }
             }
             Action::Edit => {
                 self.toasts.push(self.now, ui::overlay::ToastKind::Success, "MCP server updated", None);
@@ -234,11 +245,12 @@ impl State {
     }
 
     pub(crate) fn connect_mcp(&mut self, id: &str) {
+        self.mcp_ui.sign_in_errors.remove(id);
         let project = self.mcp_project();
         self.acp_step(Event::ConnectMcpOAuth(project, id.to_owned()));
     }
 
-    fn disconnect_mcp(&mut self, id: &str) {
+    pub(crate) fn disconnect_mcp(&mut self, id: &str) {
         let project = self.mcp_project();
         self.acp_step(Event::DisconnectMcpOAuth(project, id.to_owned()));
     }

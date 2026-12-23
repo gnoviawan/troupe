@@ -16,6 +16,7 @@ use crate::State;
 pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, layer: &mut Vec<El>) -> Vec<El> {
     super::editor::layer(s, t, false, layer);
     super::routine_panel::layer(s, t, None, layer);
+    s.group_layer(t, None, layer);
     let width = s.layout.record.rail_width as f32;
     let expanded = s.layout.record.rail_expanded;
     let rail_w = if expanded { width } else { COLLAPSED_RAIL };
@@ -94,6 +95,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     }
     super::editor::layer(s, t, true, layer);
     super::routine_panel::layer(s, t, Some(window), layer);
+    s.group_layer(t, Some(window), layer);
     frame
 }
 
@@ -114,11 +116,12 @@ fn in_chat(s: &State) -> bool {
     match &s.crew.crew_page {
         CrewPage::Chat { .. } => true,
         CrewPage::Member { .. } => !(s.crew_ui.about && open_member(s).is_some()),
+        CrewPage::Group { .. } => !s.crew_ui.groups.about && s.open_group().is_some(),
         _ => false,
     }
 }
 
-/// The phone's header, or none where the page draws its own (a member's chat and About).
+/// The phone's header, or none where the page draws its own (a member's or a group's).
 fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
     if hiring(s) {
         let close = mobile::icon_button(t, &theme::icons::X, "Close")
@@ -130,7 +133,7 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
             });
         return Some(phone_bar(t, "Hire someone", Some(close), false));
     }
-    if open_member(s).is_some() {
+    if open_member(s).is_some() || s.open_group().is_some() {
         return None;
     }
     if in_chat(s) {
@@ -261,6 +264,7 @@ fn phone_title(s: &State) -> String {
             let tab = today::chat_tab(session_id);
             crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned())
         }
+        model::crew::CrewPage::Settings if s.crew_apps_open() => "Apps".to_owned(),
         model::crew::CrewPage::Settings => "Approvals".to_owned(),
         model::crew::CrewPage::Member { id } => s
             .crew
@@ -268,7 +272,7 @@ fn phone_title(s: &State) -> String {
             .iter()
             .find(|m| &m.id == id)
             .map_or_else(|| "Teammate".to_owned(), |m| m.name.clone()),
-        model::crew::CrewPage::Group { id } => id.clone(),
+        model::crew::CrewPage::Group { .. } => s.open_group().map_or_else(|| "Group".to_owned(), |group| group.name),
         model::crew::CrewPage::Today => "Today".to_owned(),
         model::crew::CrewPage::Schedule => "Schedule".to_owned(),
         model::crew::CrewPage::Activity => "Activity".to_owned(),

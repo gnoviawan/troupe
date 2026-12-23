@@ -110,6 +110,8 @@ fn a_first_run_with_no_projects_shows_onboarding_and_skip_lands_on_the_workspace
     let mut rt = Runtime::new(s, view, (1280.0, 800.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.frame(0.016);
+    // Crew is the default pick, and it waits for the host's crew.
+    crate::tests::tap(&mut rt, "onboarding-choose-code");
     crate::tests::tap(&mut rt, "onboarding-start");
     crate::tests::tap(&mut rt, "onboarding-later");
     assert!(crate::tests::present(&rt, "onboarding-project"));
