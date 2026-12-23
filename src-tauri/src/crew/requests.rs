@@ -1,6 +1,7 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
-//! text kept is the redacted title. A pending request also holds the member's
-//! draft, in memory only.
+//! text kept is the redacted title, and the text of an edit until it reached
+//! the chat. A pending request also holds the member's draft, in memory only.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
+use super::secrets::contains_secret;
 use super::store::now_ms;
 use super::CrewError;
 use crate::acp::atomic_file;
@@ -89,6 +91,12 @@ impl ApprovalRequest {
         view
     }
 
+    /// When the text of a queued edit is given up; `None` when none is queued.
+    pub(super) fn edit_deadline(&self) -> Option<u64> {
+        let answer = self.answer.as_ref()?;
+        (answer.follow_up == Some(FollowUp::Queued)).then(|| answer.at.saturating_add(MAX_EDIT_AGE_MS))
+    }
+
     fn resolved_at(&self) -> u64 {
         self.resolved_at.unwrap_or_else(|| self.answer.as_ref().map_or(self.created_at, |answer| answer.at))
     }
@@ -103,6 +111,11 @@ impl ApprovalRequest {
 struct Ledger {
     version: u32,
     requests: Vec<ApprovalRequest>,
+    /// The text of each edit whose follow-up is still queued, by request id,
+    /// so a restart can send it. Never part of [`RequestStore::view`], and
+    /// left out when it may hold a secret.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    edits: BTreeMap<String, String>,
 }
 
 type Listener = Box<dyn Fn(&Value) + Send + Sync>;
@@ -115,6 +128,9 @@ pub struct RequestStore {
 }
 
 const LEDGER_VERSION: u32 = 1;
+
+/// How long after its answer an edit may still be sent.
+const MAX_EDIT_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Most draft text all pending requests hold together, as JSON. Every change
 /// sends every pending request to every watcher.
@@ -132,7 +148,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
 }
 
 fn empty() -> Ledger {
-    Ledger { version: LEDGER_VERSION, requests: vec![] }
+    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new() }
 }
 
 /// Load the ledger. It is history only, so it never blocks delivery: a file
@@ -181,7 +197,8 @@ fn make_private(path: &Path) {
 }
 
 /// Keep all pending and the newest 500 resolved entries for at most seven
-/// days. A resolved entry loses its draft.
+/// days. A resolved entry loses its draft, and an edit its text once its
+/// follow-up is no longer queued.
 fn prune(ledger: &mut Ledger) {
     for request in &mut ledger.requests {
         if request.state != RequestState::Pending { request.draft = None; }
@@ -196,6 +213,24 @@ fn prune(ledger: &mut Ledger) {
         resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
     });
     ledger.requests.reverse();
+    let Ledger { requests, edits, .. } = ledger;
+    edits.retain(|id, _| requests.iter().any(|r| r.request_id == *id && r.edit_deadline().is_some()));
+}
+
+/// Boot: a queued edit whose text was not kept, or whose time is over, will
+/// not be sent any more. Returns how many.
+fn give_up_edits(ledger: &mut Ledger, now: u64) -> usize {
+    let mut lost = 0;
+    let Ledger { requests, edits, .. } = ledger;
+    for request in requests {
+        let Some(deadline) = request.edit_deadline() else { continue };
+        if deadline > now && edits.contains_key(&request.request_id) { continue; }
+        if let Some(answer) = &mut request.answer {
+            answer.follow_up = Some(FollowUp::NotDelivered);
+            lost += 1;
+        }
+    }
+    lost
 }
 
 impl RequestStore {
@@ -211,12 +246,13 @@ impl RequestStore {
                 expired += 1;
             }
         }
+        let lost = give_up_edits(&mut ledger, now_ms());
         let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]) };
-        if expired > 0 {
+        if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
             }
-            log::info!("[crew-approvals] expired {expired} requests at boot");
+            log::info!("[crew-approvals] boot: expired {expired} requests, gave up {lost} edited follow-ups");
         }
         store
     }
@@ -294,7 +330,15 @@ impl RequestStore {
         }
     }
 
-    /// Note what became of an edit's replacement prompt.
+    /// The edits still to be sent, with their text.
+    pub(super) fn queued_edits(&self) -> Vec<(ApprovalRequest, String)> {
+        let ledger = self.ledger.lock();
+        ledger.requests.iter().filter(|r| r.edit_deadline().is_some())
+            .filter_map(|r| Some((r.clone(), ledger.edits.get(&r.request_id)?.clone()))).collect()
+    }
+
+    /// Note what became of an edit's replacement prompt. Its text is dropped
+    /// with the write unless it is still queued.
     pub fn set_follow_up(&self, id: &str, state: FollowUp) {
         let update = |ledger: &mut Ledger| {
             if let Some(answer) = ledger.requests.iter_mut().find(|r| r.request_id == id).and_then(|r| r.answer.as_mut()) {
@@ -307,8 +351,15 @@ impl RequestStore {
         }
     }
 
-    pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edited: bool) -> Result<(), CrewError> {
+    /// Record an answer. `edit` is the text that replaces the draft; it is
+    /// saved in the same write that says its follow-up is queued.
+    pub fn answer(&self, id: &str, option: Option<String>, device: Option<(String, Option<String>)>, edit: Option<&str>) -> Result<(), CrewError> {
         if !self.ledger.lock().requests.iter().any(|r| r.request_id == id) { return Ok(()); }
+        let edited = edit.is_some();
+        let kept = edit.filter(|text| !contains_secret(text));
+        if edited && kept.is_none() {
+            log::info!("[crew-approvals] edited text not saved; it may hold a secret");
+        }
         let update = |ledger: &mut Ledger| {
             if let Some(request) = ledger.requests.iter_mut().find(|r| r.request_id == id) {
                 if request.state == RequestState::Pending {
@@ -327,6 +378,7 @@ impl RequestStore {
                         answer.follow_up.get_or_insert(FollowUp::Queued);
                     }
                 }
+                if let Some(text) = kept { ledger.edits.insert(id.to_string(), text.to_string()); }
             }
         };
         let result = self.change(|ledger| { update(ledger); Ok(()) });

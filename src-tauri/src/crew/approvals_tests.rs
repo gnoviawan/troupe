@@ -118,7 +118,7 @@ fn boot_expires_pending_and_preserves_device_and_edit_answer() {
     let dir = tempfile::tempdir().unwrap(); let store = RequestStore::open(dir.path());
     let entry = request(); store.insert(entry.clone()).unwrap();
     let mut answered = entry; answered.request_id = "answered".into(); store.insert(answered).unwrap();
-    store.answer("answered", Some("no".into()), Some(("device".into(), Some("Phone".into()))), true).unwrap();
+    store.answer("answered", Some("no".into()), Some(("device".into(), Some("Phone".into()))), Some("Use this")).unwrap();
     let store = RequestStore::open(dir.path());
     assert!(store.pending("permission-one").is_err());
     let view = store.view();
@@ -202,7 +202,7 @@ fn recently_answered_old_requests_stay_in_the_resolved_window() {
     let before = store.view();
     assert_eq!(before["requests"][0]["requestId"], "permission-one");
     assert_eq!(before["requests"].as_array().unwrap().len(), 51);
-    store.answer("permission-one", Some("once".into()), None, false).unwrap();
+    store.answer("permission-one", Some("once".into()), None, None).unwrap();
     let after = store.view();
     assert_eq!(after["requests"].as_array().unwrap().len(), 50);
     assert_eq!(after["requests"][0]["requestId"], "permission-one");
@@ -242,7 +242,7 @@ fn expiry_stays_visible_when_its_disk_write_fails() {
     assert!(store.is_expired("permission-one"));
     assert_eq!(store.view()["requests"][0]["state"], "expired");
     assert!(store.pending("permission-one").is_err());
-    store.answer("permission-one", Some("once".into()), None, false).unwrap_err();
+    store.answer("permission-one", Some("once".into()), None, None).unwrap_err();
     assert_eq!(store.view()["requests"][0]["answer"], Value::Null);
 }
 
@@ -283,7 +283,7 @@ fn handed_off_answers_stay_visible_after_attribution_write_failure() {
     store.insert(request()).unwrap();
     let path = dir.path().join("crew-requests.json");
     std::fs::remove_file(&path).unwrap(); std::fs::create_dir(&path).unwrap();
-    assert!(store.answer("permission-one", Some("no".into()), Some(("phone".into(), Some("Phone".into()))), true).is_err());
+    assert!(store.answer("permission-one", Some("no".into()), Some(("phone".into(), Some("Phone".into()))), Some("Use this")).is_err());
     assert!(store.pending("permission-one").is_err());
     let view = store.view();
     assert_eq!(view["requests"][0]["answer"]["edited"], true);
@@ -664,7 +664,7 @@ fn drafts_stay_in_memory_and_only_while_pending() {
     }
     // A caller that outlives the wait does not keep the text.
     assert_eq!(store.pending("waiting").unwrap().draft, None);
-    store.answer("answered", Some("no".into()), None, true).unwrap();
+    store.answer("answered", Some("no".into()), None, Some("Use this")).unwrap();
     store.expire(&["expired".into()]).unwrap();
     on_disk();
     assert_eq!(shown("answered"), None);
@@ -687,7 +687,7 @@ fn a_draft_is_dropped_even_when_the_ledger_cannot_be_written() {
     std::fs::create_dir(dir.path().join("crew-requests.json")).unwrap();
     store.record_delivery(drafted("one", "private words"), || true);
     assert_eq!(store.view()["requests"][0]["draft"], "private words");
-    store.answer("one", Some("once".into()), None, false).unwrap_err();
+    store.answer("one", Some("once".into()), None, None).unwrap_err();
     assert_eq!(store.view()["requests"][0]["draft"], Value::Null);
 }
 
@@ -703,7 +703,7 @@ fn pending_drafts_share_one_size_limit() {
     };
     assert_eq!(store.view()["requests"].as_array().unwrap().len(), 10);
     assert_eq!(count(&store), 8);
-    store.answer("r0", None, None, false).unwrap();
+    store.answer("r0", None, None, None).unwrap();
     assert_eq!(count(&store), 7);
     store.insert(drafted("later", &text)).unwrap();
     assert_eq!(count(&store), 8);

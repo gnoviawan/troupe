@@ -87,7 +87,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
     if store.requests.is_expired(request_id) {
         return invalid(id, "request expired before its response could be handed off");
     }
-    if store.requests.answer(request_id, option, device, edited).is_err() {
+    if store.requests.answer(request_id, option, device, parsed.text.as_deref().filter(|_| edited)).is_err() {
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
     if let Some(rule) = rule { return WsReply::ok(id, Some(json!({"rule": rule}))); }

@@ -205,7 +205,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
                     if let Some(store) = crate::crew::installed() {
                         let request_id = req.payload["requestId"].as_str().unwrap_or_default();
                         let option = req.payload["optionId"].as_str().map(str::to_string);
-                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
+                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), None).is_err() {
                             log::warn!("[crew-approvals] device attribution could not be saved");
                         }
                     }

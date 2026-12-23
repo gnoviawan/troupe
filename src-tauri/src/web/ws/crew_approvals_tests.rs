@@ -149,7 +149,7 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let reply = super::super::subscribe::handle_respond_permission("dead".into(), &json!({"requestId":entry.request_id,"optionId":"no"}), &relay, ClientId::new()).await;
     assert!(reply.ok, "ordinary browser acknowledgement stays compatible");
     assert!(store.requests.is_expired(&entry.request_id));
-    store.requests.answer(&entry.request_id, Some("no".into()), None, false).unwrap();
+    store.requests.answer(&entry.request_id, Some("no".into()), None, None).unwrap();
     let view = store.requests.view();
     let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
     assert_eq!(request["answer"], Value::Null);
