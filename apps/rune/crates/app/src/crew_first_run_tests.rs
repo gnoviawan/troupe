@@ -521,3 +521,28 @@ fn the_apps_step_names_who_uses_each_app_and_what_this_device_can_do() {
     assert!(!present(&rt, "crew-alerts-phone"));
     assert!(present(&rt, "crew-alerts-awake"));
 }
+
+#[test]
+fn an_agent_nobody_could_check_is_not_ready_and_not_the_crews_default() {
+    let mut s = State::default();
+    crew::ai_ready_scene(&mut s);
+    s.acp_catalog_fetched(Ok(json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "codex-acp", "name": "Codex", "status": "ready",
+              "installed": { "command": "/bin/codex", "args": [], "version": "1.0.0" },
+              "distribution": { "npx": { "package": "codex" } } },
+            { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
+              "installed": { "command": "/bin/claude", "args": [], "version": "0.9.0" },
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+        ],
+    })));
+    let mut rt = runtime_with(s, DESKTOP);
+    for words in ["Can't check sign-in", "Ready", "Found 1 ready on this computer", "Continue with Claude Agent"] {
+        assert!(shows(&rt, words), "missing {words:?}");
+    }
+    tap(&mut rt, "agent-codex-acp");
+    assert!(shows(&rt, "Continue with Codex"), "it can still be picked");
+    edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = None);
+    assert!(shows(&rt, "Found 2 on this computer"));
+}

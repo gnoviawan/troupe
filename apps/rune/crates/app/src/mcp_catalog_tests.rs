@@ -1,6 +1,7 @@
 use client::http::HttpError;
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
+use troupe_protocol::ws::DeviceAccess;
 
 use super::{CatalogFetch, CatalogStatus, overflow};
 use crate::State;
@@ -74,6 +75,23 @@ fn install_waits_for_the_server_list_and_never_for_a_project() {
     edit(&mut rt, |s| s.session.chat.acp.mcp_servers_loaded = true);
     assert_eq!(rt.state.catalog_block(), None);
     assert!(!present(&rt, "install-block"));
+}
+
+#[test]
+fn a_device_that_only_watches_gets_no_working_install_and_the_reason() {
+    let mut rt = opened();
+    edit(&mut rt, |s| s.session.chat.acp.mcp_servers_loaded = true);
+    let g = generation(&rt);
+    answer(&mut rt, CatalogFetch::Search { generation: g, query: String::new(), append: false }, Ok(page(&["io.github/alpha"], None, 1)));
+    let install_off = |rt: &Runtime<State>| {
+        let install = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("install"));
+        install.expect("the card's Install").disabled
+    };
+    assert!(!install_off(&rt));
+    edit(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
+    assert!(install_off(&rt));
+    let words = "This connection can't make changes on the host, so it can't install servers.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(words)));
 }
 
 #[test]

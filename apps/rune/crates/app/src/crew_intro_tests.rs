@@ -399,6 +399,21 @@ fn an_idea_fills_the_field_and_sends_nothing() {
 }
 
 #[test]
+fn an_idea_goes_to_the_member_whose_job_it_came_from() {
+    let mut s = State::default();
+    crew::today_first_day_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    let shows = |rt: &rune::Runtime<State>, words: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(words));
+    assert!(shows(&rt, "Goes to Nina"), "typed words go to the chief of staff");
+    let chip = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-today-try-1")).expect("the idea");
+    assert_eq!(chip.label.as_deref(), Some("Try: A post for this week, goes to Raka"));
+    tap(&mut rt, "crew-today-try-1");
+    assert!(shows(&rt, "Goes to Raka"));
+    tap(&mut rt, "crew-today-ask-send");
+    assert_eq!(opens(&rt.state), [json!({"memberId": "raka"})]);
+}
+
+#[test]
 fn an_idea_never_replaces_typed_words() {
     let mut s = State::default();
     crew::today_first_day_scene(&mut s);

@@ -303,7 +303,11 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
     let status = s.onboarding_status(entry);
     let busy = s.first_run.agents_step.busy.get(&entry.id);
     let failed = s.first_run.agents_step.failed.get(&entry.id).filter(|_| crew && busy.is_none() && status == rules::Status::Installable);
-    let word = busy.map_or_else(|| rules::word(status), |label| rules::Word::busy(label));
+    let word = match busy {
+        Some(label) => rules::Word::busy(label),
+        None if crew => rules::crew_word(status, s.onboarding_sign_in(&entry.id)),
+        None => rules::word(status),
+    };
     let account = s.onboarding_account(&entry.id);
     let (name_font, detail_font) = if crew && phone { (sans(15.0, 500.0, 20.0), sans(13.0, 400.0, 18.0)) } else { (TEXT_XS_MEDIUM, TEXT_XS) };
     let selectable = status == rules::Status::Ready;
@@ -435,8 +439,15 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> E
     let saved: Vec<String> = s.session.composer.agents.iter().map(|a| a.id.clone()).collect();
     let (featured, rest) = rules::featured(&entries, &saved);
     let ready: Vec<&SupportedEntry> = entries.iter().filter(|e| s.onboarding_status(e) == rules::Status::Ready).collect();
-    let chosen = rules::chosen(&ready, s.first_run.agent.as_deref());
     let loading = ui.checking && entries.is_empty();
+    let picked = s.first_run.agent.as_deref();
+    let (chosen, title) = if spec.crew {
+        let signed_in: Vec<&SupportedEntry> =
+            ready.iter().copied().filter(|e| s.onboarding_sign_in(&e.id) == Some(SignIn::Ready)).collect();
+        (rules::crew_chosen(&ready, &signed_in, picked), rules::crew_heading(loading, signed_in.len(), ready.len()))
+    } else {
+        (rules::chosen(&ready, picked), rules::heading(loading, ready.len()))
+    };
     let check_again = Button::new("Check again")
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Xs)
@@ -452,7 +463,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> E
         .gap(12.0)
         .items_center()
         .justify_between()
-        .child(text(rules::heading(loading, ready.len())).key("onboarding-agents-heading").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
+        .child(text(title).key("onboarding-agents-heading").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
         .child(touch(check_again, phone));
     let body = if loading {
         row()

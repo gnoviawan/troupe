@@ -53,6 +53,8 @@ pub(crate) struct IntroUi {
     pub sent: BTreeMap<String, Sent>,
     /// The field on Today. It keeps its words until they are sent.
     pub ask: TextEdit,
+    /// Who the words go to when an idea from their job put them there, until the field empties.
+    ask_to: Option<String>,
     pub ask_failed: bool,
 }
 
@@ -90,10 +92,18 @@ impl State {
         self.start_first(member, First::Hello);
     }
 
+    /// Who the words on Today go to: whoever the idea came from, else the crew's own target.
+    fn ask_target(&self) -> Option<&CrewMemberView> {
+        let picked = self.crew_ui.intro.ask_to.as_ref();
+        picked
+            .and_then(|id| self.crew.members.iter().find(|m| m.id == *id))
+            .or_else(|| crew_intro::today_target(&self.crew))
+    }
+
     /// Today's field: open the chat of whoever it goes to, and send the words once it has loaded.
     pub(crate) fn send_today_ask(&mut self) {
         let words = self.crew_ui.intro.ask.text.trim().to_owned();
-        let target = crew_intro::today_target(&self.crew).map(|m| m.id.clone());
+        let target = self.ask_target().map(|m| m.id.clone());
         let Some(member) = target.filter(|_| !words.is_empty() && !self.routines_locked()) else {
             return;
         };
@@ -195,6 +205,7 @@ impl State {
             self.crew_ui.intro.ask_failed = rejected;
             if !rejected {
                 self.crew_ui.intro.ask = TextEdit::default();
+                self.crew_ui.intro.ask_to = None;
             }
         }
         if let Some(turn) = self.latest_turn(&chat).filter(|turn| before.as_ref() != Some(turn)) {
@@ -219,6 +230,8 @@ impl State {
         if let First::Ask(words) = sent.first {
             self.crew_ui.intro.ask_failed = true;
             if self.crew_ui.intro.ask.text.trim().is_empty() {
+                let to = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(sent.chat.as_str()));
+                self.crew_ui.intro.ask_to = to.or_else(|| self.crew_member_for_chat(&sent.chat)).map(|m| m.id.clone());
                 self.crew_ui.intro.ask = TextEdit::new(words);
             }
             return;
@@ -346,7 +359,7 @@ pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     if ideas.is_empty() {
         return None;
     }
-    let chips = ideas.into_iter().enumerate().map(|(n, idea)| chip(s, t, n, idea, phone));
+    let chips = ideas.into_iter().enumerate().map(|(n, (idea, member))| chip(s, t, n, idea, member, phone));
     Some(
         col()
             .key("crew-today-try")
@@ -357,14 +370,16 @@ pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     )
 }
 
-fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, phone: bool) -> El {
+fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMemberView, phone: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 32.0 };
     let locked = s.idea_blocked();
+    let to = member.id.clone();
+    let words = |words: &str| text(words.to_owned()).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).single_line();
     let chip = row()
         .key(format!("crew-today-try-{n}"))
         .role("button")
-        .label(format!("Try: {}", idea.words))
+        .label(format!("Try: {}, goes to {}", idea.words, member.name))
         .focusable(!locked)
         .disabled(locked)
         .h(side)
@@ -375,17 +390,14 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, phone: bool) -> El 
         .fill(c.card)
         .hover(c.muted)
         .child(icon(super::rail::glyph(idea.icon), 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(
-            text(idea.words)
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(c.foreground)
-                .single_line(),
-        )
+        .child(words(idea.words).color(c.foreground))
+        .child(words(&member.name).color(c.muted_foreground).truncate().shrink().min_w(0.0).max_w(120.0))
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if s.idea_blocked() {
                 return;
             }
             s.crew_ui.intro.ask = TextEdit::new(idea.words);
+            s.crew_ui.intro.ask_to = Some(to.clone());
             s.crew_ui.intro.ask_failed = false;
             tx.focus(ASK_FIELD, true);
         });
@@ -396,7 +408,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, phone: bool) -> El 
 pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.intro;
-    let target = crew_intro::today_target(&s.crew);
+    let target = s.ask_target();
     let locked = s.routines_locked() || target.is_none();
     let who = target.map_or("your crew", |m| m.name.as_str());
     let field = Input::new(&ui.ask)
@@ -412,7 +424,13 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
         .hover_border(c.popover.alpha(0.0))
         .focus_within_ring(0.0, 0.0, c.focus_ring)
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.intro.ask)
-        .on_input_change(|s: &mut State, _| s.crew_ui.intro.ask_failed = false)
+        .on_input_change(|s: &mut State, _| {
+            let intro = &mut s.crew_ui.intro;
+            intro.ask_failed = false;
+            if intro.ask.text.trim().is_empty() {
+                intro.ask_to = None;
+            }
+        })
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.send_today_ask());
     let send = Button::icon_only(&i::ARROW_UP, format!("Send to {who}"), ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
