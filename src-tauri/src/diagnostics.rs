@@ -628,3 +628,5 @@ fn ci_match_len(text: &str, idx: usize, needle: &[char]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod issue_url_props_tests;
