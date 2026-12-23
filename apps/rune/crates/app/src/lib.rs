@@ -189,6 +189,8 @@ mod crew_members_tests;
 #[cfg(test)]
 mod crew_code_rail_tests;
 #[cfg(test)]
+mod crew_code_home_tests;
+#[cfg(test)]
 mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
@@ -1001,6 +1003,9 @@ impl State {
         self.projects_step(projects::Event::SelectProject(id.to_owned()));
         // A project leaves the quick chat view (`leaveQuickChatView`).
         self.leave_quick_view("select-project");
+        self.close_code_page();
+        // A member's chat still on its way must not land as a tab of this project.
+        self.crew_ui.code_open = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();
@@ -1341,6 +1346,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
@@ -1469,6 +1475,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-members", crew::members_scene),
             ("code-crew-expanded", crew::code_expanded_scene),
             ("code-crew-collapsed", crew::code_collapsed_scene),
+            ("code-crew-menu", crew::code_menu_scene),
+            ("code-crew-home-empty", crew::code_home_empty_scene),
+            ("code-crew-home", crew::code_home_scene),
+            ("code-crew-hire-profile", crew::code_hire_profile_scene),
+            ("code-crew-first-chat", crew::code_first_chat_scene),
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
             ("crew-hire", crew::hire_scene),

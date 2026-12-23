@@ -117,7 +117,8 @@ impl State {
         let Some(member) = self.crew_ui.intro.pending.as_ref().map(|p| p.member.clone()) else {
             return false;
         };
-        let here = self.in_crew() && matches!(&self.crew.crew_page, CrewPage::Member { id } if *id == member);
+        let here = self.code_shows_member(&member)
+            || self.in_crew() && matches!(&self.crew.crew_page, CrewPage::Member { id } if *id == member);
         let (chat, mut refused) = match &self.crew.member_chat {
             MemberChat::Open { member_id, chat_id } if *member_id == member => (Some(chat_id.clone()), false),
             MemberChat::Error { member_id, .. } => (None, *member_id == member),

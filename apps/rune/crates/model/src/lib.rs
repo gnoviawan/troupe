@@ -31,6 +31,7 @@ pub mod crew_intro;
 pub mod crew_first_run;
 pub mod crew_groups;
 pub mod crew_mentions;
+pub mod crew_profile;
 pub mod crew_requests;
 pub mod crew_room_words;
 pub mod crew_rooms;

@@ -252,7 +252,9 @@ impl State {
         if !self.crew.loaded {
             return false;
         }
-        if !self.crew_ui.rooms.watching_all && self.in_crew() && !self.crew.groups.is_empty() {
+        // Crew's page in Code lists the groups too.
+        let listed = self.in_crew() || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        if !self.crew_ui.rooms.watching_all && listed && !self.crew.groups.is_empty() {
             self.crew_ui.rooms.watching_all = true;
             self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: GROUPS_SCOPE.to_owned() });
         }

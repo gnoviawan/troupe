@@ -12,12 +12,21 @@ use ui::{Button, ButtonSize, ButtonVariant};
 /// Overlay key of the face picker.
 pub const FACE_POPOVER: &str = "crew-face-popover";
 
-/// The live, animated face beside the Name field. The face is the picker's only
-/// visible control: a press opens the picker and gives a hello as it does.
+/// The live, animated face beside the Name field.
 pub(super) fn header(s: &State, name: El) -> El {
+    row()
+        .w_full()
+        .gap(14.0)
+        .items_end()
+        .child(preview(s, 72.0))
+        .child(col().grow(1.0).min_w(0.0).child(name))
+}
+
+/// The face is the picker's only visible control: a press opens the picker and gives a hello
+/// as it does.
+pub(super) fn preview(s: &State, side: f32) -> El {
     let e = s.crew_ui.editor.as_ref().expect("open editor");
-    let side = 72.0;
-    let preview = el()
+    el()
         .size(side, side)
         .child(s.crew_faces.view(
             e.face,
@@ -32,13 +41,7 @@ pub(super) fn header(s: &State, name: El) -> El {
         .label(format!("{}, change face", e.face.label()))
         .expanded(s.overlays.is_open(FACE_POPOVER))
         .focusable(true)
-        .on_press(|s: &mut State| s.toggle_crew_face_picker());
-    row()
-        .w_full()
-        .gap(14.0)
-        .items_end()
-        .child(preview)
-        .child(col().grow(1.0).min_w(0.0).child(name))
+        .on_press(|s: &mut State| s.toggle_crew_face_picker())
 }
 
 fn locked(s: &State) -> bool {

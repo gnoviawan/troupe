@@ -323,7 +323,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
                     .min_h(if touch { 44.0 } else { 28.0 })
                     .on_press(move |s: &mut State| {
                         close(s);
-                        s.open_crew_member(&member);
+                        s.open_member_here(&member);
                     }),
             );
         }

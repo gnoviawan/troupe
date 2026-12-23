@@ -33,11 +33,21 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     if listed.is_empty() {
         out.push(zero_row(t, "No groups yet", collapsed, phone));
     }
-    out.extend(listed.into_iter().map(|group| group_row(s, t, group, collapsed, phone)));
+    out.extend(listed.into_iter().map(|group| {
+        let open = matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
+        let id = group.id.clone();
+        group_row(s, t, group, open, collapsed, phone)
+            .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
+    }));
     if !archived.is_empty() && !collapsed {
         out.push(archived_row(t, archived.len(), phone));
     }
     out
+}
+
+/// The groups that are not archived, as the user left them.
+pub(super) fn listed(s: &State) -> Vec<CrewGroupView> {
+    shown(s).into_iter().filter(|group| !group.archived).collect()
 }
 
 fn shown(s: &State) -> Vec<CrewGroupView> {
@@ -68,7 +78,8 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bool, phone: bool) -> El {
+/// One group with its faces. Code's rail has the same row.
+pub(super) fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, open: bool, collapsed: bool, phone: bool) -> El {
     let mut out = line(t, &group.name, collapsed, phone)
         .key(format!("crew-rail-group-{}", group.id))
         .child(faces(s, group, 24.0, if phone { t.colors.background } else { t.colors.rail_ground }));
@@ -84,11 +95,7 @@ fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bo
                 .key(format!("crew-rail-group-{}-busy", group.id)),
         );
     }
-    if matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id) {
-        out = out.fill(t.colors.foreground.alpha(0.10));
-    }
-    let id = group.id.clone();
-    out.on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
+    if open { out.fill(t.colors.foreground.alpha(0.10)) } else { out }
 }
 
 fn archived_row(t: &'static Tokens, count: usize, phone: bool) -> El {

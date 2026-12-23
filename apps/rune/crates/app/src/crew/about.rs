@@ -6,7 +6,7 @@
 mod job;
 #[path = "about_brain.rs"]
 mod brain;
-pub(super) use brain::runs_on;
+pub(super) use brain::{cached_options, level_name, levels, model_label, runs_on};
 #[path = "about_abilities.rs"]
 mod abilities;
 #[path = "about_memory.rs"]

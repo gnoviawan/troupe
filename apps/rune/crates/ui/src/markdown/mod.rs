@@ -167,6 +167,9 @@ pub struct Hooks<S> {
     pub chat_media: Option<ChatMedia<S>>,
     /// The bubble chips' skill index and note colours. Chat transcripts set it.
     pub chips: Option<crate::chat::user_chips::ChipHooks>,
+    /// The words of a crew member's "Hired" row, from its host time. A member's chat sets it;
+    /// without it the marker reads as the user's message.
+    pub hired: Option<Rc<dyn Fn(f64) -> String>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
     /// A configured MCP server's icon, by the name a tool call parsed.
@@ -234,6 +237,7 @@ impl<S> Clone for Hooks<S> {
             visible_rows: self.visible_rows.clone(),
             chat_media: self.chat_media.clone(),
             chips: self.chips.clone(),
+            hired: self.hired.clone(),
             diagrams: self.diagrams.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
@@ -261,6 +265,7 @@ impl<S> Default for Hooks<S> {
             visible_rows: None,
             chat_media: None,
             chips: None,
+            hired: None,
             diagrams: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),

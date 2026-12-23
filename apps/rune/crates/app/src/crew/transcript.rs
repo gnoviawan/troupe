@@ -73,7 +73,7 @@ pub fn view(
                 if std::mem::replace(&mut hired, true) {
                     continue;
                 }
-                let words = hired_on(message.timestamp as i64, crate::ids::now_ms() as i64);
+                let words = hired_words(message.timestamp);
                 let marker = marker_row(t, &i::USER_PLUS, words, phone);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
                 continue;
@@ -222,9 +222,10 @@ fn clock(ms: f64) -> String {
     }
 }
 
-/// "Hired today", or "Hired 17 Dec" on a later day.
-fn hired_on(at: i64, now: i64) -> String {
-    if super::local_time::days_from(at, now) == 0 {
+/// "Hired today", or "Hired 17 Dec" on a later day. `at` is host time in ms.
+pub(crate) fn hired_words(at: f64) -> String {
+    let at = at as i64;
+    if super::local_time::days_from(at, crate::ids::now_ms() as i64) == 0 {
         "Hired today".to_owned()
     } else {
         format!("Hired {}", super::local_time::day_date(at))

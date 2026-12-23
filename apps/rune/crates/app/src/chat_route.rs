@@ -290,6 +290,7 @@ impl State {
             let quick = self.session.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
             if quick || self.session.workspace.ready {
                 self.session.chat_route.pending = None;
+                self.close_code_page();
                 if self.routed_chat().as_deref() != Some(id.as_str()) {
                     log::info!("[route] opening the routed chat");
                     self.route = Route::Workspace;

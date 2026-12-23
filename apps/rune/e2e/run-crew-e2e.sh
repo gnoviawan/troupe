@@ -27,6 +27,7 @@ fi
 
 fixture_pid=
 app_pid=
+app_env=()
 status=1
 
 # Ends one process of ours: a term, a second to finish, then a kill.
@@ -98,17 +99,20 @@ start_fixture() {
 }
 
 # start_app <data-dir> <port> <socket> <log>
+# Its environment stays in app_env, for a drive that restarts the app itself.
 start_app() {
   local data=$1 port=$2 sock=$3 app_log=$4
   mkdir -p "$data"
   rm -f "$sock"
-  TROUPE_SERVER_URL="http://127.0.0.1:${port}" \
-  TROUPE_SERVER_TOKEN="$TOKEN" \
-  TROUPE_RUNE_DATA_DIR="$data" \
-  RUNE_DRIVE_SOCK="$sock" \
-  RUNE_CPU_FIRST=off \
-  RUST_LOG=info \
-  "$APP_BIN" >>"$app_log" 2>&1 &
+  app_env=(
+    TROUPE_SERVER_URL="http://127.0.0.1:${port}"
+    TROUPE_SERVER_TOKEN="$TOKEN"
+    TROUPE_RUNE_DATA_DIR="$data"
+    RUNE_DRIVE_SOCK="$sock"
+    RUNE_CPU_FIRST=off
+    RUST_LOG=info
+  )
+  env "${app_env[@]}" "$APP_BIN" >>"$app_log" 2>&1 &
   app_pid=$!
 }
 
@@ -116,9 +120,13 @@ start_app() {
 drive_crew() {
   start_fixture "$OUT/server" "$PORT" "$OUT/fixture.log" 0 || return 1
   start_app "$OUT/app-data" "$PORT" "$OUT/driver.sock" "$OUT/app-stdout.log"
-  E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
+  local restarted_log="$OUT/app-stdout-restarted.log"
+  rm -f "$restarted_log"
+  # The drive's last step restarts the app, and the drive ends that one itself.
+  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" \
+    node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
   local drove=$?
-  if [[ $drove -ne 0 ]] && ! kill -0 "$app_pid" 2>/dev/null; then
+  if [[ $drove -ne 0 && ! -f "$restarted_log" ]] && ! kill -0 "$app_pid" 2>/dev/null; then
     echo "troupe-rune exited during the drive" >&2
   fi
   return "$drove"

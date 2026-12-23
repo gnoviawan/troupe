@@ -491,6 +491,14 @@ impl State {
         };
         approvals.relink();
         approval.relink();
+        // The page over Code's panes and the hire half-filled on it wait for the new link too.
+        let code_page = self.crew_ui.code_page.take().filter(|_| kept);
+        let mut hiring = self.crew_ui.editor.take().filter(|e| code_page.is_some() && e.in_code);
+        if let Some(e) = &mut hiring {
+            e.link_lost();
+        }
+        let mut profiles = if kept { std::mem::take(&mut self.crew_ui.profiles) } else { Default::default() };
+        profiles.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
@@ -504,6 +512,10 @@ impl State {
             intro,
             approvals,
             approval,
+            more_open: hiring.is_some() && self.crew_ui.more_open,
+            editor: hiring,
+            code_page,
+            profiles,
             ..Default::default()
         };
         self.crew_hires_relinked();

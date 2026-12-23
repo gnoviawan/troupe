@@ -254,7 +254,7 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: 
                 .size(if phone { ButtonSize::Touch } else { ButtonSize::Default })
                 .build(t)
                 .key(format!("crew-approval-open-{id}"))
-                .on_press(move |s: &mut State| s.open_crew_member(&member))
+                .on_press(move |s: &mut State| s.open_member_here(&member))
         }));
     }
     actions(s, t, r, phone, place)
