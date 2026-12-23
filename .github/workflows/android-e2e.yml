@@ -18,6 +18,16 @@ on:
       - 'tests/e2e/fake-longrun-agent.ts'
       - 'tests/e2e/seeded-server-args.ts'
       - 'apps/rune/crates/term/tests/fixtures/**'
+  # A push runs only the server job. It saves the binary in the trunk's cache, the
+  # one cache every PR into feat/android can restore. A PR's own cache is
+  # invisible to other PRs.
+  push:
+    branches: [feat/android]
+    paths:
+      - '.github/workflows/android-e2e.yml'
+      - 'apps/android/**'
+      - 'src-tauri/**'
+      - 'crates/**'
   workflow_dispatch:
     inputs:
       flows:
@@ -91,7 +101,7 @@ jobs:
   terminal-live:
     name: Terminal core against troupe-server
     needs: [server]
-    if: ${{ !inputs.flows || contains(inputs.flows, 'terminal-live') }}
+    if: ${{ github.event_name != 'push' && (!inputs.flows || contains(inputs.flows, 'terminal-live')) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -173,6 +183,7 @@ jobs:
 
   apk:
     name: Build the staging APK
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -210,6 +221,7 @@ jobs:
   # job stays under its 20 min budget. A dispatch that names flows runs them in one job.
   plan:
     name: Split the flows into shards
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
