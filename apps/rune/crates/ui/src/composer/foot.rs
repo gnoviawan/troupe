@@ -102,8 +102,9 @@ pub struct Workspace {
 /// The working copy a composer shows under its card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
-    /// A Crew home folder has no checkout or connectors.
-    Member { name: String },
+    /// A Crew member's home folder, which has no checkout. `connectors` is off in the Crew
+    /// workspace, whose chats read as conversations.
+    Member { name: String, connectors: bool },
     /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
@@ -384,7 +385,7 @@ fn strip<S: 'static>(t: &Tokens, key: &str, branch: Option<&str>, w: &Workspace,
 pub(super) fn worktree<S: 'static>(t: &Tokens, key: &str, foot: &Foot, on: &OnWorkspace<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     match foot {
-        Foot::Member { name } => row().key("crew-member-folder").h(28.0).px(6.0).gap(8.0).items_center()
+        Foot::Member { name, .. } => row().key("crew-member-folder").h(28.0).px(6.0).gap(8.0).items_center()
             .child(icon(&i::FOLDER,14.0).color(c.muted_foreground))
             .child(text(format!("{name}'s folder")).font(TEXT_XS).color(c.muted_foreground)),
         Foot::Chat { worktree, branch } => {

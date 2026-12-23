@@ -346,8 +346,8 @@ fn an_approval_is_in_its_turn_and_only_there() {
     let mut rt = runtime_with(scene(crew::group_approval_scene), DESKTOP);
     assert_eq!(count(&rt, "crew-approval-perm-raka"), 1);
     assert!(!present(&rt, "crew-group-stray-perm-raka"));
-    let (card, turn) = (rect(&rt, "crew-approval-perm-raka"), rect(&rt, "crew-group-turn-t-raka"));
-    assert!(card[1] >= turn[1] && card[1] + card[3] <= turn[1] + turn[3] + 1.0, "{card:?} in {turn:?}");
+    let (card, row) = (rect(&rt, "crew-approval-perm-raka"), rect(&rt, "crew-group-turn-t-raka"));
+    assert!(card[1] >= row[1] && card[1] + card[3] <= row[1] + row[3] + 1.0, "{card:?} in {row:?}");
     assert!(says(&rt, "Needs you"));
 
     let mut list = ledger(&rt.state);
