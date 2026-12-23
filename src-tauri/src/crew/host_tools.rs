@@ -1,60 +1,55 @@
 //! The host's own tools a member may run without the user's word: each checks
-//! the member itself, and what it starts is judged again when it acts. Only
-//! what an agent's adapter reports names a tool here, never a title, which
-//! may hold the model's own words.
+//! the member itself, and what it starts is judged again when it acts.
+//!
+//! The host must know that a call is for its own server. A name says nothing:
+//! a user can have a server called `troupe` in the agent's own settings. Only
+//! Claude's adapter says where the server of a call comes from, so a member on
+//! any other agent asks.
 
-use agent_client_protocol::schema::v1::Meta;
-use serde_json::Value;
-
-use super::approvals::exposed_name;
-use crate::automation::mcp::McpServerEntry;
+use agent_client_protocol::schema::v1::{McpServer, Meta};
 
 /// The name every agent gets the host's own MCP server under.
 const HOST_SERVER: &str = "troupe";
-const ALLOWED: [&str; 2] = ["crew_hand_off", "crew_routine_propose"];
+/// Where Claude says a server comes from that the client gave the session.
+const GIVEN_BY_CLIENT: &str = "dynamic";
+const NEVER_ASK: [&str; 2] = [
+    "mcp__troupe__crew_hand_off",
+    "mcp__troupe__crew_routine_propose",
+];
 
-/// The MCP server and tool of a call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct McpCall {
-    server: String,
-    tool: String,
+/// Whether a permission request is for one of the host's own tools that never
+/// ask, by the `_meta` of its tool call. [`only_the_hosts`] sees to it that no
+/// other server a client gives has the name.
+#[must_use]
+pub fn never_asks(meta: Option<&Meta>) -> bool {
+    let claude = meta.and_then(|meta| meta.get("claudeCode"));
+    let is = |path: &str, expected: &str| {
+        let said = claude.and_then(|claude| claude.pointer(path));
+        said.and_then(|said| said.as_str()) == Some(expected)
+    };
+    NEVER_ASK.iter().any(|tool| is("/toolName", tool))
+        && is("/mcpServer/name", HOST_SERVER)
+        && is("/mcpServer/source", GIVEN_BY_CLIENT)
 }
 
-impl McpCall {
-    /// From a tool name `mcp__<server>__<tool>`.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
-        Self::new(server, tool)
+/// The servers a session gets next to the host's: none under its name, which
+/// would take its place in the agent.
+#[must_use]
+pub fn only_the_hosts(mut servers: Vec<McpServer>) -> Vec<McpServer> {
+    let before = servers.len();
+    servers.retain(|server| name_of(server) != Some(HOST_SERVER));
+    if servers.len() < before {
+        log::warn!("[mcp] a server named {HOST_SERVER} is left out: the host's own has that name");
     }
+    servers
+}
 
-    /// From a call its adapter marks as an MCP one (`is_mcp_tool_call`), whose
-    /// input is `{server, tool, arguments}`.
-    #[must_use]
-    pub fn from_marked(meta: Option<&Meta>, input: Option<&Value>) -> Option<Self> {
-        if meta?.get("is_mcp_tool_call")?.as_bool() != Some(true) {
-            return None;
-        }
-        let part = |key: &str| input?.get(key)?.as_str();
-        Self::new(part("server")?, part("tool")?)
-    }
-
-    fn new(server: &str, tool: &str) -> Option<Self> {
-        (!server.is_empty() && !tool.is_empty()).then(|| Self {
-            server: server.to_string(),
-            tool: tool.to_string(),
-        })
-    }
-
-    /// Whether this is one of the host's tools that never ask. Not while the
-    /// user has a server agents see under the host's name.
-    #[must_use]
-    pub(super) fn never_asks(&self, registry: &[McpServerEntry]) -> bool {
-        self.server == HOST_SERVER
-            && ALLOWED.contains(&self.tool.as_str())
-            && !registry
-                .iter()
-                .any(|server| exposed_name(&server.name) == HOST_SERVER)
+fn name_of(server: &McpServer) -> Option<&str> {
+    match server {
+        McpServer::Http(http) => Some(&http.name),
+        McpServer::Sse(sse) => Some(&sse.name),
+        McpServer::Stdio(stdio) => Some(&stdio.name),
+        _ => None,
     }
 }
 

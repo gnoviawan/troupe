@@ -59,77 +59,42 @@ fn a_group_that_asks_outranks_allow_all_but_not_a_rule_and_a_guard_outranks_all(
 #[test]
 fn the_hosts_own_tools_are_allowed_once_and_leave_no_entry() {
     let (_dir, store) = store(SubagentApprovals::Ask);
-    let decide = |tool: Option<&str>,
-                  context: &GuardContext,
-                  registry: &[crate::automation::mcp::McpServerEntry]| {
+    let decide = |context: GuardContext| {
         let mut entry = request();
         entry.kind = Some("other".into());
-        entry.tool_name = tool.map(str::to_string);
-        entry.mcp_server = tool.and_then(mcp_server);
+        entry.tool_name = Some("mcp__troupe__crew_hand_off".into());
+        entry.mcp_server = Some("troupe".into());
         let option = store
-            .approve_request(&mut entry, context, registry, true)
+            .approve_request(&mut entry, &context, &registry(), true)
             .unwrap();
         assert_eq!(entry.state, RequestState::Pending);
         option
     };
     // Also without the arguments, and with words a guard looks for.
-    for context in [
-        plain(),
-        GuardContext::default(),
-        GuardContext {
-            payment_title: true,
-            ..plain()
-        },
+    for (context, payment_title) in [
+        (plain(), false),
+        (GuardContext::default(), false),
+        (plain(), true),
     ] {
-        for tool in [
-            "mcp__troupe__crew_hand_off",
-            "mcp__troupe__crew_routine_propose",
-        ] {
-            assert_eq!(
-                decide(Some(tool), &context, &registry()).as_deref(),
-                Some("once"),
-                "{tool}"
-            );
-        }
+        let own = GuardContext {
+            own_tool: true,
+            payment_title,
+            ..context
+        };
+        assert_eq!(decide(own).as_deref(), Some("once"));
     }
-    let marked = serde_json::from_value(json!({ "is_mcp_tool_call": true })).unwrap();
-    let input = json!({ "server": "troupe", "tool": "crew_hand_off", "arguments": {} });
-    let unnamed = GuardContext {
-        mcp_call: McpCall::from_marked(Some(&marked), Some(&input)),
-        ..plain()
-    };
-    assert_eq!(decide(None, &unnamed, &registry()).as_deref(), Some("once"));
-    // A name the agent gives is the one that counts.
-    assert_eq!(
-        decide(Some("mcp__mail__reply"), &unnamed, &registry()),
-        None
-    );
-
-    for tool in [
-        "mcp__troupe__browser",
-        "mcp__mail__crew_hand_off",
-        "crew_hand_off",
-    ] {
-        assert_eq!(decide(Some(tool), &plain(), &registry()), None, "{tool}");
-    }
-    let taken = crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[
-        {"id":"mine","name":"troupe","command":"my-mcp"},
-    ]}));
-    assert_eq!(
-        decide(Some("mcp__troupe__crew_hand_off"), &plain(), &taken),
-        None
-    );
+    // The name alone is not enough.
+    assert_eq!(decide(plain()), None);
     assert_eq!(store.requests.view()["requests"], json!([]));
 
     let mut forever = request();
-    forever.tool_name = Some("mcp__troupe__crew_hand_off".into());
     forever.options = vec![json!({"kind":"allow_always","optionId":"forever"})];
-    assert_eq!(
-        store
-            .approve_request(&mut forever, &plain(), &registry(), false)
-            .unwrap(),
-        None
-    );
+    let own = GuardContext {
+        own_tool: true,
+        ..plain()
+    };
+    let option = store.approve_request(&mut forever, &own, &registry(), false);
+    assert_eq!(option.unwrap(), None);
 }
 
 #[test]

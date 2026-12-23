@@ -5,6 +5,9 @@ use super::*;
 use crate::web::prompt_turn::PromptTurnError;
 use crate::web::sink::EventSink;
 
+#[path = "moved_work_tests.rs"]
+mod moved_work_tests;
+
 impl Host {
     /// The host goes on with what the member's chat did, in the turn `id`.
     async fn goes_on(&self, member: &str, id: &str) {

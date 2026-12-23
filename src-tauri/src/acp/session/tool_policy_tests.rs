@@ -379,23 +379,6 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
 }
 
 #[test]
-fn a_request_without_a_name_keeps_the_mcp_call_its_adapter_reported() {
-    use crate::crew::host_tools::McpCall;
-    let marked = serde_json::from_value(json!({ "is_mcp_tool_call": true })).unwrap();
-    let input = json!({ "server": "troupe", "tool": "crew_hand_off", "arguments": {} });
-    let reported = McpCall::from_marked(Some(&marked), Some(&input)).unwrap();
-    let mut policies = ToolPolicies::default();
-    policies.note_crew_call("chat", "one", Some(ToolKind::Execute), None, Some("A tool"), Some(&input));
-    policies.note_crew_mcp_call("chat", "one", reported.clone());
-    policies.note_crew_call("chat", "one", None, None, None, Some(&json!({})));
-    let (_, name, _, guard) = policies.details("chat", &tool_call("one", Some("execute"), &[]));
-    assert_eq!(name, None);
-    assert_eq!(guard.mcp_call, Some(reported));
-    let (.., other) = policies.details("chat", &tool_call("two", Some("execute"), &[]));
-    assert_eq!(other.mcp_call, None);
-}
-
-#[test]
 fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
     let mut policies = ToolPolicies::default();
     for i in 0..4097 {

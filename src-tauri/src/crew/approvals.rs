@@ -2,7 +2,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::host_tools::McpCall;
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
@@ -68,8 +67,9 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
-    /// The MCP call, for an adapter that gives no tool name.
-    pub mcp_call: Option<McpCall>,
+    /// The call is for one of the host's own tools that never ask
+    /// ([`never_asks`](super::host_tools::never_asks)).
+    pub own_tool: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
@@ -298,7 +298,7 @@ fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[
     if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
 }
 
-pub(super) fn exposed_name(name: &str) -> String {
+fn exposed_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
@@ -396,8 +396,7 @@ impl CrewStore {
     pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
-        let call = request.tool_name.as_deref().map_or_else(|| context.mcp_call.clone(), McpCall::from_name);
-        if let Some(option) = request.option("allow_once").filter(|_| call.is_some_and(|call| call.never_asks(registry))) {
+        if let Some(option) = request.option("allow_once").filter(|_| context.own_tool) {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }

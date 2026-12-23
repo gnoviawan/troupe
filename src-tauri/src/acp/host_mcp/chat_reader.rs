@@ -212,20 +212,41 @@ pub async fn turn_reply(
     .map_err(|error| ReadChatError::Failed(error.to_string()))
 }
 
-/// What `chat_id` saved of the turn `turn_id` after its prompt, so far. Empty
-/// when the chat has no such turn.
+/// What `chat_id` saved of the work the turn `turn_id` began, so far, with the
+/// seq of its prompt. Empty when the chat has no such turn. With that seq as
+/// `known`, only the records from there on are read.
 pub async fn turn_records(
     persistence: &Arc<SessionPersistence>,
     chat_id: &str,
     turn_id: &str,
-) -> Result<Vec<PersistedEventRecord>, ReadChatError> {
-    let mut chat = match load(persistence, chat_id).await {
-        Ok(chat) => chat,
-        Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
-        Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+    known: Option<u64>,
+) -> Result<(Vec<PersistedEventRecord>, Option<u64>), ReadChatError> {
+    let continues = |record: &PersistedEventRecord| {
+        turn_of_prompt(record).is_some_and(crate::crew::rooms::goes_on)
     };
-    let turn = place_of_turn(&chat.records, turn_id).unwrap_or_default();
-    Ok(chat.records.drain(turn).collect())
+    let before = known.map_or(0, |prompt| prompt.saturating_sub(1));
+    // A log that was repaired may have the prompt elsewhere.
+    let cursors = if before > 0 { vec![before, 0] } else { vec![0] };
+    for cursor in cursors {
+        let mut chat = match load_after(persistence, chat_id, cursor).await {
+            Ok(chat) => chat,
+            Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
+            Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+        };
+        if let Some(work) = place_of_prompt(&chat.records, turn_id, continues) {
+            let prompt = chat.records[work.start - 1].seq;
+            return Ok((chat.records.drain(work).collect(), Some(prompt)));
+        }
+    }
+    Ok((Vec::new(), None))
+}
+
+fn is_prompt(record: &PersistedEventRecord) -> bool {
+    record.type_ == "user_prompt"
+}
+
+fn turn_of_prompt(record: &PersistedEventRecord) -> Option<&str> {
+    record.payload.get("turnId").and_then(Value::as_str)
 }
 
 /// The records of the turn `turn_id`: those after its prompt, up to the next
@@ -234,12 +255,23 @@ fn place_of_turn(
     records: &[PersistedEventRecord],
     turn_id: &str,
 ) -> Option<std::ops::Range<usize>> {
-    let is_prompt = |record: &PersistedEventRecord| record.type_ == "user_prompt";
-    let prompt = records.iter().rposition(|record| {
-        is_prompt(record) && record.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
-    })?;
+    place_of_prompt(records, turn_id, |_| false)
+}
+
+/// The records after the prompt of `turn_id`, up to the next prompt that does
+/// not continue it.
+fn place_of_prompt(
+    records: &[PersistedEventRecord],
+    turn_id: &str,
+    continues: impl Fn(&PersistedEventRecord) -> bool,
+) -> Option<std::ops::Range<usize>> {
+    let prompt = records
+        .iter()
+        .rposition(|record| is_prompt(record) && turn_of_prompt(record) == Some(turn_id))?;
     let start = prompt + 1;
-    let len = records[start..].iter().position(is_prompt);
+    let len = records[start..]
+        .iter()
+        .position(|record| is_prompt(record) && !continues(record));
     Some(start..len.map_or(records.len(), |len| start + len))
 }
 
@@ -271,6 +303,15 @@ async fn load(
     persistence: &Arc<SessionPersistence>,
     chat_id: &str,
 ) -> Result<Loaded, SessionPersistenceError> {
+    load_after(persistence, chat_id, 0).await
+}
+
+/// [`load`] with only the records after the seq `cursor`.
+async fn load_after(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    cursor: u64,
+) -> Result<Loaded, SessionPersistenceError> {
     let stale = match persistence.flush_session(chat_id).await {
         Ok(()) => false,
         Err(
@@ -293,7 +334,7 @@ async fn load(
     };
     let metadata = persistence.metadata(chat_id)?;
     let records = persistence
-        .replay_after_async(chat_id.to_string(), 0)
+        .replay_after_async(chat_id.to_string(), cursor)
         .await?;
     Ok(Loaded {
         metadata,

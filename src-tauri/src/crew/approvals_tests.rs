@@ -429,7 +429,7 @@ fn a_members_subagent_start_children_stay_under_its_guard() {
     store.set_member_chat(&crate::crew::MemberId::parse("ana").unwrap(), hired, Some("chat-ana")).unwrap();
     let origin = |root: &str, parent: &str| crate::acp::manager::ChildOrigin {
         root_session_id: root.into(), parent_session_id: parent.into(), parent_dispatch_id: None,
-        dispatch_id: "termul-subagent:run".into(), depth: 1, auto_approve: true,
+        dispatch_id: "termul-subagent:run".into(), depth: 1, auto_approve: true, work: Default::default(),
     };
     // Each orchestrated child runs on its own private agent connection.
     let mut child_state = DriverState::new();

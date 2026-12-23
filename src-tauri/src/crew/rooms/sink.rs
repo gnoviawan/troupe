@@ -58,8 +58,12 @@ enum Stage {
 
 /// One turn of a member's chat and those the host started to continue it.
 struct Work {
-    /// The turn that began it.
+    /// The turn that began it. The id of one that goes on with earlier work
+    /// when the host does not know what: it restarted since.
     root: String,
+    /// The turn whose group says whether the member asks first, when that is
+    /// not `root`: the host woke the chat for a sub-agent of that turn.
+    asks_as: Option<String>,
     /// The newest turn of it.
     turn: String,
     stage: Stage,
@@ -74,6 +78,7 @@ impl Work {
     fn begin(root: &str) -> Self {
         Self {
             root: root.to_string(),
+            asks_as: None,
             turn: root.to_string(),
             stage: Stage::Runs,
             followed: false,
@@ -123,6 +128,9 @@ struct Chats {
     running: HashMap<String, Option<String>>,
     /// The members' chats.
     works: HashMap<String, Work>,
+    /// The wake turn about to start in a chat, and the turn whose sub-agent
+    /// it is for.
+    wakes: HashMap<String, (String, String)>,
     ended: Vec<EndedWork>,
 }
 
@@ -196,10 +204,40 @@ impl RoomsSink {
             .get(chat)
             .filter(|work| work.is_open() && work.turn == turn);
         Some(Running {
-            root: work.map(|work| work.root.clone()),
+            root: work
+                .map(|work| work.root.clone())
+                .filter(|root| !goes_on(root)),
             stopping: work.is_some_and(|work| work.stopping),
             turn,
         })
+    }
+
+    /// The turn that says for whom `chat` works: the first one of its newest
+    /// work, also while the chat is moved and once the work is over. A turn
+    /// that goes on with work when the host does not know which
+    /// ([`goes_on`]).
+    pub(super) fn works_for(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        match chats.works.get(chat) {
+            Some(work) => Some(work.asks_as.as_ref().unwrap_or(&work.root).clone()),
+            None => chats.running.get(chat).cloned().flatten(),
+        }
+    }
+
+    /// The first turn of what `chat` works on now, also while it is moved.
+    pub(super) fn open_root(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat).filter(|work| work.is_open())?;
+        Some(work.root.clone())
+    }
+
+    /// The host is about to wake `chat` in the turn `wake` for a sub-agent of
+    /// the turn `asks_as`, which may be of earlier work than the chat's newest.
+    pub(super) fn wakes_for(&self, chat: &str, wake: &str, asks_as: String) {
+        let mut chats = self.chats.lock();
+        chats
+            .wakes
+            .insert(chat.to_string(), (wake.to_string(), asks_as));
     }
 
     /// The chat and the first turn of all work that is not over.
@@ -334,13 +372,19 @@ impl RoomsSink {
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
-        let continues = turn.is_some_and(|id| origin == TurnOrigin::Host && goes_on(id));
-        if continues {
-            let work = chats.works.get_mut(chat)?;
+        let woken_for = chats.wakes.remove(chat);
+        if let Some(id) = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id)) {
+            let work = chats
+                .works
+                .entry(chat.to_string())
+                .or_insert_with(|| Work::begin(id));
             // A stop is for the work it found open, not for what comes later.
             work.stopping &= work.is_open();
-            work.turn = turn.unwrap_or_default().to_string();
+            work.turn = id.to_string();
             work.stage = Stage::Runs;
+            if let Some((_, asks_as)) = woken_for.filter(|(wake, _)| wake == id) {
+                work.asks_as = Some(asks_as);
+            }
             return work.stopping.then(|| work.root.clone());
         }
         chats.end_replaced(chat);
@@ -354,7 +398,7 @@ impl RoomsSink {
 
 /// Whether a turn the host starts goes on with what the chat did before.
 /// Every other one brings work of its own.
-fn goes_on(turn: &str) -> bool {
+pub(crate) fn goes_on(turn: &str) -> bool {
     turn.starts_with(WAKE_TURN_PREFIX) || is_notice_turn(turn)
 }
 

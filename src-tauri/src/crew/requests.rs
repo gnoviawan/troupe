@@ -49,9 +49,9 @@ pub struct ApprovalRequest {
     pub request_id: String,
     pub agent_id: String,
     pub session_id: String,
-    /// The turn the chat was on when its agent asked: `crew-<turnId>` for a
-    /// group's turn or a hand-off. `None` outside a turn, and in entries of
-    /// older hosts.
+    /// The turn that began the work the agent asked in: `crew-<turnId>` for a
+    /// group's turn or a hand-off. `None` when the host knows of no turn, and
+    /// in entries of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub member_id: Option<String>,
@@ -261,6 +261,12 @@ impl RequestStore {
             self.apply_live(expire);
         }
         result
+    }
+
+    /// The turn the request `id` was raised for. `None` when it is not here.
+    pub fn turn_of(&self, id: &str) -> Option<Option<String>> {
+        let ledger = self.ledger.lock();
+        ledger.requests.iter().find(|r| r.request_id == id).map(|r| r.turn_id.clone())
     }
 
     pub fn is_expired(&self, id: &str) -> bool {

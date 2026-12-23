@@ -25,9 +25,10 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 pub use engine::{HandOffError, RoomsEngine};
+pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 
-pub(crate) use engine::{asks_first, chat_turn_of};
+pub(crate) use engine::{asks_first, chat_turn_of, wakes_for, work_turn};
 
 use crate::acp::AcpManager;
 use crate::web::WsRelaySink;

@@ -115,6 +115,7 @@ impl WakeHarness {
             created_ms: 1,
             workspace,
             base_commit: None,
+            work: Default::default(),
             body: RunBody::Live {
                 child_agent: AgentId(format!("agent-child-{}", run.as_str())),
                 session: SessionId(format!("child-sess-{}", run.as_str())),

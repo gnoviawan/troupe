@@ -23,6 +23,7 @@ use crate::acp::orchestrator::run::{
     CallerRef, ChildRun, MessageParentError, RunId, RunState, StopOrigin,
 };
 use crate::acp::subagents::SubagentWorkspace;
+use crate::acp::work_turn::WorkTurn;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
@@ -709,6 +710,19 @@ impl OrchestratorEngine {
         });
     }
 
+    /// The turn one of the reported runs worked for that has the chat ask
+    /// first: the chat may have done other work since.
+    fn asks_as(&self, notices: &[WakeNotice]) -> Option<String> {
+        let works: Vec<_> = {
+            let ledger = self.ledger.lock();
+            let runs = notices
+                .iter()
+                .filter_map(|notice| ledger.runs.get(notice.run_id()));
+            runs.map(|run| run.work.clone()).collect()
+        };
+        works.iter().find_map(WorkTurn::asking)
+    }
+
     async fn try_deliver(self: Arc<Self>, root: String) {
         let Some(relay) = self.relay.clone() else {
             return;
@@ -754,6 +768,9 @@ impl OrchestratorEngine {
             let Some(taken) = self.wake.take_for_delivery(&root, turn_id.clone()) else {
                 return;
             };
+            if let Some(turn) = self.asks_as(&taken.notices) {
+                crate::crew::rooms::wakes_for(&root, &turn_id, turn);
+            }
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
             let record_content = vec![ContentBlock::Text(

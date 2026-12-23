@@ -387,6 +387,7 @@ fn a_routed_child_update_nudges_the_childs_own_turn() {
         dispatch_id: format!("termul-subagent:{RUN}"),
         depth: 1,
         auto_approve: false,
+        work: Default::default(),
     };
     state.lock().seed_child_route(&origin, "child-1");
     let idle = state.lock().try_begin_turn("child-1").expect("turn").idle_rx;

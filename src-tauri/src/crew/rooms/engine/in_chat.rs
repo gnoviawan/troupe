@@ -1,34 +1,80 @@
 //! What happens in a member's chat during a turn: whether its group has the
 //! member ask first, the question it waits on, and the steps it took.
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 use serde_json::{json, Value};
 
-use super::{RoomError, RoomsEngine};
+use super::{RoomError, RoomsEngine, Turn};
 use crate::acp::host_mcp::chat_reader::{turn_records, ReadChatError};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::crew::follow_up::EDIT_TURN;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::turn_of_chat_turn;
+use crate::crew::rooms::model::{turn_of_chat_turn, TurnState};
+use crate::crew::rooms::sink::goes_on;
 use crate::crew::rooms::steps::{steps, Step};
+use crate::crew::rooms::store::cut;
+use crate::crew::CrewStore;
 
-/// Whether a member asks in the chat turn `turn_id` even when it is allowed
-/// everything: the turn is for a group that has its members ask first, or
-/// what the group says cannot be read.
+/// Whether a member asks in work the chat turn `turn_id` began even when it is
+/// allowed everything: the turn is for a group that has its members ask first,
+/// or the host cannot tell what it is for.
 #[must_use]
 pub fn asks_first(turn_id: &str) -> bool {
-    // An edited draft goes to the member as the user's own message.
-    if turn_id.starts_with(EDIT_TURN) {
-        return false;
+    if let Some(request) = turn_id.strip_prefix(EDIT_TURN) {
+        return edit_asks_first(request);
+    }
+    // The first turn of the work is lost.
+    if goes_on(turn_id) {
+        return true;
     }
     turn_of_chat_turn(turn_id)
         .is_some_and(|turn| installed().is_none_or(|rooms| rooms.turn_asks_first(turn)))
 }
 
-/// The id of the turn `chat` runs. A sub-agent that outlives the turn it was
-/// started in gets the one its chat is on now.
+/// An edited draft goes on with the work whose request the user edited.
+fn edit_asks_first(request: &str) -> bool {
+    match crew().and_then(|crew| crew.requests.turn_of(request)) {
+        Some(turn) => turn.is_some_and(|turn| asks_first(&turn)),
+        None => true,
+    }
+}
+
+/// The turn that began the work `chat` does, or did last when it is idle. One
+/// that goes on with earlier work when the host does not know which.
 #[must_use]
 pub fn chat_turn_of(chat: &str) -> Option<String> {
-    installed()?.sink.running_turn(chat)
+    installed()?.sink.works_for(chat).map(before_edit)
+}
+
+/// The turn whose request the user edited when `turn` hands the edit over.
+fn before_edit(turn: String) -> String {
+    let request = turn.strip_prefix(EDIT_TURN);
+    let edited = request.and_then(|request| crew()?.requests.turn_of(request)?);
+    edited.unwrap_or(turn)
+}
+
+fn crew() -> Option<Arc<CrewStore>> {
+    let rooms = installed().map(|rooms| Arc::clone(&rooms.crew));
+    rooms.or_else(crate::crew::installed)
+}
+
+/// [`chat_turn_of`] for a chat whose agent says that it runs `active`.
+#[must_use]
+pub fn work_turn(chat: &str, active: Option<String>) -> Option<String> {
+    match active {
+        Some(turn) if !goes_on(&turn) => Some(before_edit(turn)),
+        active => chat_turn_of(chat).or(active),
+    }
+}
+
+/// Tells that the turn `wake`, about to start in `chat`, reports a sub-agent
+/// that the turn `asks_as` started.
+pub fn wakes_for(chat: &str, wake: &str, asks_as: String) {
+    if let Some(rooms) = installed() {
+        rooms.sink.wakes_for(chat, wake, asks_as);
+    }
 }
 
 impl RoomsEngine {
@@ -54,12 +100,12 @@ impl RoomsEngine {
     }
 
     /// A question was raised, answered or withdrawn in `chat`: the turn it
-    /// runs shows the oldest one that waits.
+    /// works on shows the oldest one of its own that waits.
     pub(crate) fn question_changed(&self, chat: &str) {
-        let Some(running) = self.sink.running_turn(chat) else {
+        let Some(root) = self.sink.open_root(chat) else {
             return;
         };
-        let Some(turn) = turn_of_chat_turn(&running) else {
+        let Some(turn) = turn_of_chat_turn(&root) else {
             return;
         };
         let changed = {
@@ -68,9 +114,8 @@ impl RoomsEngine {
             let waiting = self
                 .relay
                 .question_rendezvous()
-                .and_then(|questions| questions.pending_requests(chat).into_iter().next());
-            let question = waiting.as_ref().map(question);
-            self.store.set_question(turn, question.as_ref())
+                .and_then(|questions| questions.oldest_of_turn(chat, &root));
+            self.show_question(turn, waiting.as_ref().map(question))
         };
         match changed {
             Ok(Some(changed)) => self.send_changes(&[changed]),
@@ -79,6 +124,16 @@ impl RoomsEngine {
                 log::warn!("[crew-rooms] the question of turn {turn} was not saved: {error}");
             }
         }
+    }
+
+    /// Most calls change nothing, and a write that finds that out still takes
+    /// the database.
+    fn show_question(&self, turn: &str, question: Option<Value>) -> rusqlite::Result<Option<Turn>> {
+        let shown = self.store.turn(turn)?;
+        if shown.is_none_or(|t| t.state != TurnState::Running || t.question == question) {
+            return Ok(None);
+        }
+        self.store.set_question(turn, question.as_ref())
     }
 
     /// The tools the member used in the turn `id`, oldest first, as far as
@@ -90,8 +145,14 @@ impl RoomsEngine {
         else {
             return Ok(Vec::new());
         };
-        match turn_records(&persistence, &chat, &chat_turn).await {
-            Ok(records) => Ok(steps(&records)),
+        let known = self.prompts.lock().get(&chat_turn);
+        match turn_records(&persistence, &chat, &chat_turn, known).await {
+            Ok((records, prompt)) => {
+                if let Some(prompt) = prompt {
+                    self.prompts.lock().keep(chat_turn, prompt);
+                }
+                Ok(steps(&records))
+            }
             Err(ReadChatError::NotFound) => Ok(Vec::new()),
             Err(ReadChatError::Failed(error)) => {
                 log::warn!("[crew-rooms] the steps of turn {id} could not be read: {error}");
@@ -101,11 +162,49 @@ impl RoomsEngine {
     }
 }
 
+/// Where the turns somebody read the steps of begin in their chats, newest
+/// last, so that following a turn does not read the whole chat each time.
+#[derive(Default)]
+pub(super) struct Prompts(VecDeque<(String, u64)>);
+
+impl Prompts {
+    const MOST: usize = 64;
+
+    fn get(&self, chat_turn: &str) -> Option<u64> {
+        let known = self.0.iter().find(|(turn, _)| turn == chat_turn)?;
+        Some(known.1)
+    }
+
+    fn keep(&mut self, chat_turn: String, seq: u64) {
+        self.0.retain(|(turn, _)| *turn != chat_turn);
+        if self.0.len() == Self::MOST {
+            self.0.pop_front();
+        }
+        self.0.push_back((chat_turn, seq));
+    }
+}
+
+/// The most a question takes in a turn, which every delta and page repeats.
+const MAX_QUESTION_BYTES: usize = 4096;
+const MAX_OPTIONS: usize = 20;
+const MAX_OPTION_BYTES: usize = 256;
+
 /// A `question_request` as a turn shows it. An option has a `value` when that
-/// is not its label: it is what an answer sends.
-fn question(request: &Value) -> Value {
-    let options = request["options"].as_array();
-    let options = options.map_or(&[][..], Vec::as_slice);
+/// is not its label: it is what an answer sends. `truncated` is there when the
+/// member's chat shows more.
+pub(super) fn question(request: &Value) -> Value {
+    let all = request["options"].as_array();
+    let all = all.map_or(&[][..], Vec::as_slice);
+    let too_long = |text: &Value| text.as_str().is_some_and(|t| t.len() > MAX_OPTION_BYTES);
+    // An answer needs the whole value, so an option with a long one goes.
+    let options: Vec<&Value> = all
+        .iter()
+        .filter(|option| !too_long(&option["label"]) && !too_long(&option["value"]))
+        .take(MAX_OPTIONS)
+        .collect();
+    let whole = request["question"].as_str().unwrap_or_default();
+    let text = cut(whole, MAX_QUESTION_BYTES);
+    let mut truncated = options.len() < all.len() || text.len() < whole.len();
     let several = request["multiSelect"].as_bool().unwrap_or(false)
         || options
             .iter()
@@ -114,8 +213,9 @@ fn question(request: &Value) -> Value {
         .iter()
         .map(|option| {
             let mut shown = json!({ "label": option["label"] });
-            if option["description"].is_string() {
-                shown["description"] = option["description"].clone();
+            if let Some(description) = option["description"].as_str() {
+                truncated |= description.len() > MAX_OPTION_BYTES;
+                shown["description"] = json!(cut(description, MAX_OPTION_BYTES));
             }
             if option["value"].is_string() && option["value"] != option["label"] {
                 shown["value"] = option["value"].clone();
@@ -123,12 +223,16 @@ fn question(request: &Value) -> Value {
             shown
         })
         .collect();
-    json!({
+    let mut question = json!({
         "questionId": request["questionId"],
         "agentId": request["agentId"],
-        "text": request["question"],
+        "text": text,
         "options": shown,
         "multiSelect": several,
         "allowFreeText": request["allowFreeText"].as_bool().unwrap_or(false),
-    })
+    });
+    if truncated {
+        question["truncated"] = json!(true);
+    }
+    question
 }

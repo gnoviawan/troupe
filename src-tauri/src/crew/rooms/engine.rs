@@ -25,7 +25,7 @@ mod clean_up;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
-pub(crate) use in_chat::{asks_first, chat_turn_of};
+pub(crate) use in_chat::{asks_first, chat_turn_of, wakes_for, work_turn};
 mod moves;
 
 use super::model::{
@@ -88,6 +88,7 @@ pub struct RoomsEngine {
     resolve: OwnedResolver,
     /// Held to read what a chat waits on and store it.
     questions: Mutex<()>,
+    prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
     /// The queue may have a turn to start.
@@ -125,6 +126,7 @@ impl RoomsEngine {
             sink,
             resolve,
             questions: Mutex::default(),
+            prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
             groups_due: Arc::default(),

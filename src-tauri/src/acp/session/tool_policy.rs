@@ -42,8 +42,6 @@ use agent_client_protocol::schema::v1::{
     SelectedPermissionOutcome, ToolCallUpdate, ToolKind,
 };
 
-use crate::crew::host_tools::McpCall;
-
 /// Claude's tool that starts a sub-agent.
 pub(crate) const SUBAGENT_TOOL: &str = "Agent";
 
@@ -133,7 +131,6 @@ struct SeenCall {
     paths: Vec<PathBuf>,
     name: Option<String>,
     title: Option<String>,
-    mcp_call: Option<McpCall>,
     guard: crate::crew::approvals::GuardContext,
 }
 
@@ -240,14 +237,6 @@ impl ToolPolicies {
         if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
     }
 
-    /// The MCP call `id` of `session` is. A call never becomes another one, so
-    /// an update that does not say keeps it.
-    pub(super) fn note_crew_mcp_call(&mut self, session: &str, id: &str, call: McpCall) {
-        if let Some(seen) = self.crew_calls.get_mut(session).and_then(|calls| calls.get_mut(id)) {
-            seen.mcp_call = Some(call);
-        }
-    }
-
     pub(super) fn forget_crew(&mut self, session: &str) {
         self.crew_calls.remove(session);
         self.crew_order.retain(|(owner, _)| owner != session);
@@ -255,10 +244,9 @@ impl ToolPolicies {
 
     pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
-        let mut guard = if call.fields.raw_input.is_some() {
+        let guard = if call.fields.raw_input.is_some() {
             crate::crew::approvals::GuardContext::from_raw(call.fields.raw_input.as_ref())
         } else { seen.map(|s| s.guard.clone()).unwrap_or_default() };
-        guard.mcp_call = McpCall::from_marked(call.meta.as_ref(), call.fields.raw_input.as_ref()).or_else(|| seen.and_then(|s| s.mcp_call.clone()));
         (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
          claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
          call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)

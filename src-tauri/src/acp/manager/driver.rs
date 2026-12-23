@@ -821,12 +821,17 @@ pub(super) async fn drive_connection(
                     let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
                     store.member_for_chats(&chats)
                 }).map(|id| id.to_string());
-                let turn_id = perm_state.lock().active_turn_id(&session_string);
-                // A `subagent_start` child runs on a connection of its own,
-                // which knows nothing of its chat's turn.
-                let turn_id = turn_id.or_else(|| crate::crew::rooms::chat_turn_of(&session_string));
+                // The turn that began the work: a sub-agent's own, or that of
+                // what the chat does or did last, for the host goes on with a
+                // turn under other ids and work outlives its turn.
+                let (child_work, active) = {
+                    let state = perm_state.lock();
+                    (state.subagent_work(session_id.0.as_ref()), state.active_turn_id(&session_string))
+                };
+                let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
                 let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
                 let raw_title = title.unwrap_or_default();
                 // The ledger and default rule labels keep only a redacted title;

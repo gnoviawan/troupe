@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use crate::acp::work_turn::WorkTurn;
+
 /// Children kept per connection. A long chat can spawn many subagents; past
 /// this bound the oldest ended routes go first.
 const MAX_CHILD_ROUTES: usize = 1024;
@@ -25,6 +27,8 @@ pub(crate) struct ChildRoute {
     pub parent_dispatch_id: Option<String>,
     /// The child reported an end state.
     pub ended: bool,
+    /// The chat turn the child works for.
+    pub work: WorkTurn,
 }
 
 #[derive(Default)]
@@ -66,6 +70,7 @@ impl SubagentRoutes {
             dispatch_id: origin.dispatch_id.clone(),
             parent_dispatch_id: origin.parent_dispatch_id.clone(),
             ended: false,
+            work: origin.work.clone(),
         };
         self.evict_if_full();
         self.children.insert(child.to_string(), route.clone());
@@ -91,12 +96,13 @@ impl SubagentRoutes {
         if let Some(existing) = self.children.get(child) {
             return Some(existing.clone());
         }
-        let (root_session_id, parent_dispatch_id) = match self.children.get(parent) {
+        let (root_session_id, parent_dispatch_id, work) = match self.children.get(parent) {
             Some(parent_route) => (
                 parent_route.root_session_id.clone(),
                 Some(parent_route.dispatch_id.clone()),
+                parent_route.work.clone(),
             ),
-            None => (parent.to_string(), None),
+            None => (parent.to_string(), None, WorkTurn::of_chat(parent)),
         };
         let route = ChildRoute {
             root_session_id,
@@ -104,6 +110,7 @@ impl SubagentRoutes {
             dispatch_id: dispatch_id_for(child),
             parent_dispatch_id,
             ended: false,
+            work,
         };
         self.evict_if_full();
         self.children.insert(child.to_string(), route.clone());
@@ -267,7 +274,12 @@ impl super::DriverState {
 
     /// Mark an ended native subagent session running again.
     pub(crate) fn resume_subagent(&mut self, child: &str) -> Option<ChildRoute> {
-        self.subagents.mark_running(child)
+        let route = self.subagents.mark_running(child)?;
+        // The chat gave it more to do.
+        if let Some(turn) = WorkTurn::of_chat(&route.root_session_id).asking() {
+            route.work.ask_as(turn);
+        }
+        Some(route)
     }
 
     /// The subagent records of every chat on this connection.
@@ -278,6 +290,11 @@ impl super::DriverState {
     /// The route of a native subagent session, `None` for a chat session.
     pub(crate) fn subagent_route(&self, session_id: &str) -> Option<ChildRoute> {
         self.subagents.route(session_id).cloned()
+    }
+
+    /// The chat turn the subagent `session_id` works for, `None` for a chat.
+    pub(crate) fn subagent_work(&self, session_id: &str) -> Option<String> {
+        self.subagents.route(session_id)?.work.get()
     }
 
     /// The chat session that owns `session_id`: the root of a native
