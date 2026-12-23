@@ -868,9 +868,12 @@ impl State {
 
     /// Cache one complete loaded session payload under the active remote host for offline reading.
     /// Paginated history slices (`exhausted` present) are never full session snapshots and must
-    /// not overwrite or shrink a cached full transcript.
+    /// not overwrite or shrink a cached full transcript. A crew member's chat is not saved, as in
+    /// [`Self::cache_listed_chats`].
     pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
-        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some() {
+        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some()
+            || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
+        {
             return;
         }
         let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {

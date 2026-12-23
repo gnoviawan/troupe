@@ -227,6 +227,29 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     }
 }
 
+#[tokio::test]
+async fn acp_history_list_says_a_members_chat_is_a_crew_chat() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = crate::crew::listing::listing_tests::sessions_with_member_chat(
+        dir.path(),
+        "desktop-list-ana",
+        "chat-desktop-list-ana",
+    )
+    .await;
+    let app = tauri::test::mock_app();
+    app.manage(HostHistoryStore(Some(sessions)));
+    app.manage(crate::acp::ChatHistoryStore::open(dir.path().join("legacy")).unwrap());
+
+    let reply = acp_history_list(app.state(), app.state()).await.unwrap();
+
+    let rows = serde_json::to_value(reply.data.unwrap().sessions).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["id"], "chat-desktop-list-ana");
+    assert_eq!(rows[0]["kind"], "crew");
+    assert_eq!(rows[0]["projectId"], "");
+}
+
 #[test]
 fn sanitize_log_field_escapes_newlines_and_strips_controls() {
     // Newlines/CR/tab are escaped so injected content stays on one line.

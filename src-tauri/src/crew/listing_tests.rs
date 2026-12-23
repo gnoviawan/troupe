@@ -19,6 +19,23 @@ use crate::web::watch::{chat_history_state, WatchKind};
 use crate::web::ws::{outbound_channel, HistoryMode, Outbound};
 use crate::web::WsRelaySink;
 
+/// Saved chats that hold only `member`'s home chat `chat`. The member is on
+/// the store every host list reads, so each test uses its own names.
+pub(crate) async fn sessions_with_member_chat(
+    dir: &Path,
+    member: &str,
+    chat: &str,
+) -> Arc<SessionPersistence> {
+    let store = crate::crew::installed_for_test();
+    let home = hire(&store, member);
+    let sessions = SessionPersistence::open(dir.join("sessions"))
+        .await
+        .unwrap();
+    home_chat(&sessions, chat, &home).await;
+    record_chat(&store, member, chat);
+    sessions
+}
+
 fn id(raw: &str) -> MemberId {
     MemberId::parse(raw).unwrap()
 }
@@ -199,14 +216,10 @@ async fn chats_outside_the_crew_folder_are_listed_as_stored() {
 /// project, and still carries the chat's folder.
 #[tokio::test]
 async fn the_chat_history_state_tells_clients_the_chat_is_a_crew_chat() {
-    let store = crate::crew::installed_for_test();
-    let home = hire(&store, "listing-ana");
     let dir = tempfile::tempdir().unwrap();
-    let sessions = SessionPersistence::open(dir.path().join("sessions"))
-        .await
-        .unwrap();
-    home_chat(&sessions, "chat-listing-ana", &home).await;
-    record_chat(&store, "listing-ana", "chat-listing-ana");
+    let sessions = sessions_with_member_chat(dir.path(), "listing-ana", "chat-listing-ana").await;
+    let homes = crate::crew::installed_for_test();
+    let home = std::fs::canonicalize(homes.homes().home_dir(&id("listing-ana"))).unwrap();
     let relay = WsRelaySink::with_persistence(8, Arc::clone(&sessions));
 
     let state = chat_history_state(&relay, HistoryMode::Server);

@@ -193,11 +193,12 @@ impl Chats {
         self.rev
     }
 
-    /// The project's chats, newest first.
+    /// The project's chats, newest first. The unassigned sentinel gives a quick chat's `@` menu
+    /// the other chats with no project; a crew chat has it too, and is not one of them.
     pub fn of_project<'a>(&'a self, project_id: &'a str) -> impl Iterator<Item = &'a Chat> + 'a {
         self.list
             .iter()
-            .filter(move |c| c.project_id.as_deref() == Some(project_id))
+            .filter(move |c| c.project_id.as_deref() == Some(project_id) && !c.is_crew())
     }
 
     pub fn quick(&self) -> impl Iterator<Item = &Chat> {

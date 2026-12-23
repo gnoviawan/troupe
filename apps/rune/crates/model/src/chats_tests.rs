@@ -57,6 +57,8 @@ fn a_crew_members_chat_is_known_but_in_no_list() {
     );
     chats.replace(list);
     assert!(chats.quick().all(|c| c.session_id != "ada"));
+    let mentioned_in_a_quick_chat: Vec<&str> = chats.of_project("__unassigned__").map(|c| c.session_id.as_str()).collect();
+    assert_eq!(mentioned_in_a_quick_chat, ["quick", "legacy"]);
     let ada = chats.get("ada").expect("Crew still finds the chat's row");
     assert!(ada.is_crew() && !ada.is_quick());
     assert_eq!(ada.cwd.as_deref(), Some("/state/crew/members/ada"));

@@ -718,6 +718,8 @@ mod canvas_tests;
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
+mod crew_chat_list_tests;
+#[cfg(test)]
 pub(crate) mod harness;
 #[cfg(test)]
 mod host_local_tests;

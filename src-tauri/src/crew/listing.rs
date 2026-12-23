@@ -79,4 +79,4 @@ pub(super) fn let_go_chats(view: &CrewView) -> BTreeSet<String> {
 
 #[cfg(test)]
 #[path = "listing_tests.rs"]
-mod listing_tests;
+pub(crate) mod listing_tests;

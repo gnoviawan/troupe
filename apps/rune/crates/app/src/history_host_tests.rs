@@ -136,12 +136,17 @@ fn showing_saved_alpha() -> State {
 }
 
 #[test]
-fn a_listed_crew_chat_is_not_saved_for_offline_reading() {
+fn a_crew_chat_is_not_saved_for_offline_reading_when_listed_or_read() {
     let mut s = showing_saved_alpha();
     s.chats_listed(Ok(Some(json!([
         { "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Notes", "lastActivityAt": 2 },
         { "sessionId": "ada", "kind": "crew", "title": "Ada", "lastActivityAt": 3 }
     ]))));
+    let read = json!({
+        "metadata": { "id": "ada", "title": "Ada", "kind": "quick", "lastActivityAt": 3 },
+        "messages": [{ "id": "m1", "seq": 1, "role": "user", "content": "Hello" }]
+    });
+    s.history_payload_read(history("ada"), false, Ok(Some(read)));
     let saved: Vec<String> = s.offline_chats.list_host("host-alpha").into_iter().map(|c| c.chat_id).collect();
     assert_eq!(saved, ["q1"]);
 }
