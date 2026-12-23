@@ -106,7 +106,9 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
         let button = stop_button(t, format!("agents-sheet-stop-{id}"), format!("Stop {name}"), stopping, PHONE_STOP, spec.still);
         if stopping { button } else { button.on_press(move |s: &mut S| ask(s, Some(StopAsk { session: session.clone(), subagent_id: sid.clone() }))) }
     });
-    card_row(t, format!("agents-sheet-row-{id}"), name, last, open, stop)
+    // The mark is decoration, so the label says the state.
+    let state_word = if waiting { "Needs input" } else { r.status.word() };
+    card_row(t, format!("agents-sheet-row-{id}"), format!("{name}, {state_word}"), last, open, stop)
 }
 
 fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, last: bool, actions: &Actions<S>) -> El {
