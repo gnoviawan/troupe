@@ -38,7 +38,7 @@ use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
-use crate::telemetry::{ConsentChange, TelemetryView};
+use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
 use crate::web::automation_api as automation;
@@ -169,7 +169,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
         .json::<ConsentChange>()
         .ipc::<TelemetryView>()
-        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. Turning usage off sends one final `telemetry_opted_out` event."),
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one and deletes unsent events that carry the old one. Turning usage off sends one final `telemetry_opted_out` event. Send the `consent_count` of the view the user acted on with a grant: the host ignores a grant of a field that was refused after it and returns the current state. A refusal always applies."),
+    ApiRoute::post("/api/telemetry/onboarding-step", Tag::Host, "Report leaving an onboarding step")
+        .json::<OnboardingStepReport>()
+        .describe("Records one `onboarding_step` usage event. It is dropped unless usage stats are allowed, so before the notice nothing leaves. Any device with the host token may report; it changes no host state."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")

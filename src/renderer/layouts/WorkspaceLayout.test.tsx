@@ -160,6 +160,9 @@ vi.mock('@/components/onboarding/onboarding-gate', () => ({
 vi.mock('@/components/onboarding/Onboarding', () => ({
   Onboarding: () => <div>Welcome to Troupe</div>
 }))
+vi.mock('@/components/settings/privacy/PrivacyNoticeCard', () => ({
+  PrivacyNoticeCard: () => null
+}))
 
 vi.mock('@/stores/app-settings-store', () => ({
   useAppSettingsStore: vi.fn((selector?: (state: Record<string, unknown>) => unknown) => {

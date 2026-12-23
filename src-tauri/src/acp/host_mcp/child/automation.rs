@@ -15,14 +15,18 @@ use crate::acp::host_mcp::automation_tools::{
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
-/// Service calls are local SQLite reads and writes.
+/// Most service calls are local SQLite reads and writes.
 const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// `automation_capabilities` also lists the project's MCP servers, so it
-/// waits past their listing deadline and still answers `unavailable`.
-fn round_trip(tool: AutomationTool) -> std::time::Duration {
+/// `automation_capabilities` also lists the project's MCP servers, and
+/// `crew_routine_propose` the tools of the app a routine is to watch. Both
+/// wait past the listing deadline, so they still answer what is wrong with a
+/// server that does not.
+pub(super) fn round_trip(tool: AutomationTool) -> std::time::Duration {
     match tool {
-        AutomationTool::Capabilities => crate::automation::mcp::LISTING_DEADLINE + ROUND_TRIP,
+        AutomationTool::Capabilities | AutomationTool::ProposeRoutine => {
+            crate::automation::mcp::LISTING_DEADLINE + ROUND_TRIP
+        }
         _ => ROUND_TRIP,
     }
 }

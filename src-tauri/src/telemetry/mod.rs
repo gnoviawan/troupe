@@ -119,10 +119,14 @@ struct Pending {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TelemetryView {
+    /// The random id usage stats and error reports carry. Not the host id.
+    pub install_id: String,
     pub anonymous: bool,
     pub usage: Choice,
     pub errors: Choice,
     pub noticed_at_ms: Option<i64>,
+    /// Consent changes this host has taken. Send it back with a grant.
+    pub consent_count: u64,
     /// Set when an off switch overrides every choice.
     pub disabled_by: Option<DisabledBy>,
     /// The variable that switched telemetry off, such as `DO_NOT_TRACK`,
@@ -143,7 +147,39 @@ pub struct ConsentChange {
     /// `true` records that the one-time notice was shown.
     #[serde(default)]
     pub noticed: Option<bool>,
+    /// `true` replaces the install id with a fresh random one and deletes
+    /// whatever still carries the old one.
+    #[serde(default)]
+    pub reset_install_id: Option<bool>,
+    /// The `consent_count` of the view this change acted on. A grant of a
+    /// field refused after it is ignored. Absent: every answer applies.
+    #[serde(default)]
+    pub consent_count: Option<u64>,
 }
+
+/// A client reports that the user left an onboarding step forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardingStepReport {
+    pub step: catalog::OnboardingStep,
+    pub outcome: catalog::StepOutcome,
+}
+
+impl OnboardingStepReport {
+    pub fn event(self) -> TelemetryEvent {
+        TelemetryEvent::OnboardingStep {
+            step: self.step,
+            outcome: self.outcome,
+        }
+    }
+}
+
+pub const SERVER_NOTICE: &str = "Troupe sends an anonymous daily ping. Usage stats \
+(which features and agents are used, tied to a random install ID) start once a paired Troupe \
+app has shown this notice. The anonymous ping and usage stats never contain your code, prompts, \
+file paths or project names. Error reports are sent only if someone turns them on. Choose in \
+Settings > Privacy, or set TROUPE_TELEMETRY=off to turn everything off. What is collected: \
+https://usetroupe.dev/docs/telemetry";
 
 pub fn start(
     state_dir: &Path,
@@ -154,7 +190,7 @@ pub fn start(
     INSTALLED
         .get_or_init(|| {
             Arc::new(Telemetry::open(
-                state_dir.join("telemetry"),
+                state::telemetry_dir(state_dir),
                 sessions_dir,
                 surface,
                 config_off,
@@ -247,6 +283,12 @@ fn start_of_utc_day(day: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(day * 86_400, 0).unwrap_or_default()
 }
 
+fn remove_or_warn(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path) {
+        tracing::warn!(target: "telemetry", path = %path.display(), %error, "could not delete a telemetry file");
+    }
+}
+
 /// Whether a queued or spooled event may still leave after a consent change.
 /// The final `telemetry_opted_out` always may; it exists because a tier went off.
 fn may_still_leave(spec: &EventSpec, state: &TelemetryState, env: &EnvSwitches) -> bool {
@@ -306,10 +348,12 @@ impl Telemetry {
         let state = self.state.lock();
         let off = self.env.lock().off;
         TelemetryView {
+            install_id: state.install_id.to_wire(),
             anonymous: state.anonymous,
             usage: state.usage,
             errors: state.errors,
             noticed_at_ms: state.noticed_at_ms,
+            consent_count: state.consent_count,
             disabled_by: off.map(policy::OffSwitch::disabled_by),
             disabled_by_var: off
                 .and_then(policy::OffSwitch::variable)
@@ -326,8 +370,11 @@ impl Telemetry {
         policy::allowed(Tier::Errors, &state, &env).then_some(state.install_id)
     }
 
-    fn errors_allowed(&self) -> bool {
-        policy::allowed(Tier::Errors, &self.state.lock(), &self.env.lock())
+    /// The ID a crash report must carry to leave now. `None` while error
+    /// reports are off.
+    fn error_reports_id(&self) -> Option<InstallId> {
+        let state = self.state.lock();
+        policy::allowed(Tier::Errors, &state, &self.env.lock()).then_some(state.install_id)
     }
 
     fn spooled_event_allowed(&self, name: &str) -> bool {
@@ -374,7 +421,7 @@ impl Telemetry {
 
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
-        self.errors_allowed()
+        self.allows(Tier::Errors)
             && exception::ExceptionReport::frontend(error)
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
@@ -393,26 +440,31 @@ impl Telemetry {
         self.wake.notify_one();
     }
 
+    pub fn print_notice_if_unrecorded(&self) -> bool {
+        let view = self.view();
+        if view.noticed_at_ms.is_some() || view.disabled_by.is_some() {
+            return false;
+        }
+        eprintln!("{SERVER_NOTICE}");
+        true
+    }
+
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
         let env = *self.env.lock();
         let mut state = self.state.lock();
         let usage_before = policy::allowed(Tier::Usage, &state, &env);
         let errors_before = policy::allowed(Tier::Errors, &state, &env);
         let mut next = state.clone();
-        if let Some(anonymous) = change.anonymous {
-            next.anonymous = anonymous;
-        }
-        if let Some(usage) = change.usage {
-            next.usage = usage;
-        }
-        if let Some(errors) = change.errors {
-            next.errors = errors;
-        }
-        if change.noticed == Some(true) && next.noticed_at_ms.is_none() {
-            next.noticed_at_ms = Some(Utc::now().timestamp_millis());
+        let stale_grant = next.apply(change, Utc::now().timestamp_millis());
+        let reset = change.reset_install_id == Some(true);
+        if reset {
+            next.reset_install_id();
         }
         state::save(&self.dir, &next)?;
         *state = next.clone();
+        if reset {
+            self.forget_old_install_id();
+        }
         drop(state);
         tracing::info!(
             target: "telemetry",
@@ -420,13 +472,17 @@ impl Telemetry {
             usage = ?next.usage,
             errors = ?next.errors,
             noticed = next.noticed_at_ms.is_some(),
+            install_id_reset = reset,
+            consent_count = next.consent_count,
+            stale_grant_ignored = stale_grant,
             "consent changed"
         );
         let mut pending = self.pending.lock();
         let mut dropped_ping = false;
         let mut dropped_once = Vec::new();
         pending.queue.retain(|queued| {
-            let keep = may_still_leave(queued.event.spec(), &next, &env);
+            let keep = queued.is_current(next.install_id)
+                && may_still_leave(queued.event.spec(), &next, &env);
             dropped_ping |= !keep && matches!(queued.event, TelemetryEvent::DailyPing(_));
             if !keep {
                 dropped_once.extend(Once::of(queued));
@@ -436,6 +492,9 @@ impl Telemetry {
         pending
             .once_queued
             .retain(|once| !dropped_once.contains(once));
+        if reset {
+            pending.once_queued = pending.queue.iter().filter_map(Once::of).collect();
+        }
         if dropped_ping {
             pending.ping_queued_for = None;
         }
@@ -452,6 +511,24 @@ impl Telemetry {
             crash::clear(&self.spool_dir());
         }
         Ok(self.view())
+    }
+
+    /// Called with the state lock held, so [`Self::spool_unsent`] cannot write
+    /// the old ID back after this.
+    fn forget_old_install_id(&self) {
+        let spool_dir = self.spool_dir();
+        spool::retain(&spool_dir, |name| {
+            catalog::CATALOG
+                .iter()
+                .any(|spec| spec.name == name && spec.tier == Tier::Anonymous)
+        });
+        crash::clear(&spool_dir);
+        state::remove_corrupt_copies(&self.dir);
+        let mut tally = self.tally.lock();
+        *tally = Tally::default();
+        if let Err(error) = heartbeat::save(&self.dir, &tally) {
+            tracing::warn!(target: "telemetry", %error, "could not write heartbeat.json");
+        }
     }
 
     pub async fn run(self: Arc<Self>) {
@@ -494,7 +571,8 @@ impl Telemetry {
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
                     let keep = |name: &str| self.spooled_event_allowed(name);
                     let crashes =
-                        crash::drain(&self.spool_dir(), &transport, || self.errors_allowed()).await;
+                        crash::drain(&self.spool_dir(), &transport, || self.error_reports_id())
+                            .await;
                     if crashes.stalled
                         || spool::drain(&self.spool_dir(), &transport, keep)
                             .await
@@ -551,8 +629,8 @@ impl Telemetry {
             let ok = match transport.post(&body).await {
                 SendOutcome::Delivered => true,
                 SendOutcome::Retry(reason) => {
-                    match spool::write(&self.spool_dir(), &body) {
-                        Ok(_) => {
+                    match self.spool_unsent(&batch) {
+                        Ok(()) => {
                             tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled")
                         }
                         Err(error) => {
@@ -572,6 +650,20 @@ impl Telemetry {
             }
             flushed = Flushed::Delivered;
         }
+    }
+
+    /// Leaves out events whose install ID was reset while they were in flight.
+    fn spool_unsent(&self, batch: &[Queued]) -> std::io::Result<()> {
+        let state = self.state.lock();
+        let current: Vec<Queued> = batch
+            .iter()
+            .filter(|queued| queued.is_current(state.install_id))
+            .cloned()
+            .collect();
+        if current.is_empty() {
+            return Ok(());
+        }
+        spool::write(&self.spool_dir(), &sender::batch_body(&current)).map(drop)
     }
 
     fn tick_heartbeat(&self, now: DateTime<Utc>) {
@@ -601,11 +693,15 @@ impl Telemetry {
             .iter()
             .find(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
             .map(|queued| utc_day(queued.timestamp));
-        let once: Vec<Once> = batch.iter().filter_map(Once::of).collect();
+        let mut state = self.state.lock();
+        let once: Vec<Once> = batch
+            .iter()
+            .filter(|queued| queued.is_current(state.install_id))
+            .filter_map(Once::of)
+            .collect();
         if ping_day.is_none() && once.is_empty() {
             return;
         }
-        let mut state = self.state.lock();
         if ping_day.is_some() {
             state.last_ping_day = ping_day;
         }

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::{TimeZone, Utc};
 
+use super::events::{self, EventTrigger};
 use super::graph;
 use super::mcp::{agent_servers, find_server, McpServerEntry};
 use super::model::{
@@ -122,6 +123,9 @@ pub fn trigger_summary(trigger: &Trigger) -> String {
         Trigger::Schedule {
             schedule: Schedule::At { at },
         } => format!("once at {}", instant(*at)),
+        Trigger::Event {
+            event: EventTrigger::AppItems(source),
+        } => events::summary(source, None),
     }
 }
 
@@ -136,7 +140,7 @@ fn failure_policy() -> String {
     format!("backoff {}", rungs.join("/"))
 }
 
-fn duration(ms: u64) -> String {
+pub(super) fn duration(ms: u64) -> String {
     const UNITS: [(u64, &str); 5] = [
         (86_400_000, "d"),
         (3_600_000, "h"),

@@ -65,7 +65,8 @@ A report contains an error message and a stack trace. Before a report leaves you
 | `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |
 | `install_first_seen` | Usage stats | Once, the first time usage stats are on | `first_version` |
 | `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |
-| `mcp_installed` | Usage stats | Each time you install an MCP server | `source` (`registry` or `custom`) |
+| `mcp_installed` | Usage stats | Each time you install an MCP server from the catalog or from a chat | `source` (`registry` or `custom`) |
+| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
 | `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |
 | `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |
@@ -103,7 +104,7 @@ PostHog keeps events for 12 months, then deletes them.
 
 ## Delete your data
 
-**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID. If you then link the computer to Troupe Connect again, the old and the new install ID share an owner hash and can be tied together. To have events under an old install ID or your owner hash deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
+**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID, and deletes unsent events that carry it. A computer that is already tied to your Troupe Connect account is not tied to it again under the new ID until you link it again. If you then link the computer to Troupe Connect again, the old and the new install ID share an owner hash and can be tied together. To have events under an old install ID or your owner hash deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
 
 ## Turn it off
 

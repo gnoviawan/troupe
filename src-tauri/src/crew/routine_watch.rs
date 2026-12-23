@@ -31,7 +31,8 @@ pub fn routine_view(
 ) -> Option<CrewRoutine> {
     let member = Scope::member(&routine.project_id)?;
     let name = crew.member(member.as_str()).map(|m| m.name.as_str());
-    CrewRoutine::of(routine, name, service.engine().now_ms())
+    let view = CrewRoutine::of(routine, name, service.engine().now_ms())?;
+    Some(service.with_events(view, routine))
 }
 
 /// The routines of `member`, or of everyone: in the crew's member order,

@@ -8,13 +8,14 @@
 //! `POST /mcp-servers/oauth/status` — check for stored token.
 //! `POST /mcp-servers/oauth/disconnect` — delete stored token.
 //!
-//! Every request names the `projectId` it acts for; an unknown, archived or
-//! pathless project is refused `NOT_FOUND`. `start` authorizes the server URL
-//! against the host's one MCP server list (`web::mcp_registry`). The token
-//! store stays keyed by server URL and host-global (`acp::mcp_oauth`): a token
-//! belongs to the host's credential for that URL, not to a project, so
-//! `status`/`disconnect` validate the project but read and delete the one
-//! URL-keyed token.
+//! Every request carries a `projectId`. An empty one means the host itself, for
+//! a user with no project; a non-empty one must name a project the host has, so
+//! an unknown, archived or pathless project is refused `NOT_FOUND`. `start`
+//! authorizes the server URL against the host's one MCP server list
+//! (`web::mcp_registry`) either way. The token store stays keyed by server URL
+//! and host-global (`acp::mcp_oauth`): a token belongs to the host's credential
+//! for that URL, not to a project, so `status`/`disconnect` validate the
+//! project but read and delete the one URL-keyed token.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -38,9 +39,9 @@ use crate::web::store::WebStore;
 use crate::web::ws::AppState;
 
 /// The `NOT_FOUND` refusal for an unknown, archived or pathless project, or
-/// one whose folder is gone.
+/// one whose folder is gone. An empty id is the host itself and passes.
 fn check_project<T>(registry: &ProjectRegistry, project_id: &str) -> Result<(), IpcBody<T>> {
-    if !project_id.is_empty() && registry.canonical_root(project_id).is_some() {
+    if project_id.is_empty() || registry.canonical_root(project_id).is_some() {
         return Ok(());
     }
     tracing::warn!("MCP OAuth request names an unknown, archived or pathless project");

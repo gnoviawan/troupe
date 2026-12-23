@@ -4350,3 +4350,113 @@ describe('Device trust parity (desktop, web, shared-live, standalone server)', (
     expect(readFileSync(join(remoteAccess, 'DevicesGroup.tsx'), 'utf-8')).toContain('useDeviceList')
   })
 })
+
+describe('Privacy consent parity (React, Rune)', () => {
+  const ROOT = join(LIB_DIR, '..', '..', '..')
+  const SRC_TAURI = join(ROOT, 'src-tauri', 'src')
+  const RUNE_PRIVACY = join(ROOT, 'apps', 'rune', 'crates', 'model', 'src', 'privacy.rs')
+  const RUNE_APP = join(ROOT, 'apps', 'rune', 'crates', 'app', 'src')
+  const rustCopyPairs = (src: string): Map<string, string> => {
+    const out = new Map<string, string>()
+    const table = src.match(/PRIVACY_COPY[^=]*=\s*&\[([\s\S]*?)\n\s*\];/)
+    if (!table) return out
+    const pair = /\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/g
+    for (const m of table[1].matchAll(pair)) {
+      out.set(m[1], m[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\'))
+    }
+    return out
+  }
+
+  it('the facade reads and changes consent through telemetry_get/telemetry_set and /api/telemetry', () => {
+    const facade = readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')
+    expect(facade).toContain("invokeIpc('telemetry_get')")
+    expect(facade).toContain("invokeIpc('telemetry_set', { change })")
+    expect(facade).toContain("const ROUTE = '/api/telemetry'")
+    expect(facade).toMatch(/isTauriContext\(\) \? desktopTelemetryApi : webTelemetryApi/)
+    const lib = readFileSync(join(SRC_TAURI, 'lib.rs'), 'utf-8')
+    expect(lib).toContain('commands::telemetry_get,')
+    expect(lib).toContain('commands::telemetry_set,')
+    expect(readFileSync(join(SRC_TAURI, 'web', 'telemetry_api.rs'), 'utf-8')).toContain(
+      '"/api/telemetry"'
+    )
+  })
+
+  it('React asks in onboarding, on the notice card and in Settings > Privacy', () => {
+    const components = join(LIB_DIR, '..', 'components')
+    expect(readFileSync(join(components, 'onboarding', 'OnboardingFrame.tsx'), 'utf-8')).toContain(
+      "['welcome', 'agents', 'privacy', 'project']"
+    )
+    expect(readFileSync(join(LIB_DIR, '..', 'layouts', 'WorkspaceLayout.tsx'), 'utf-8')).toContain(
+      '<PrivacyNoticeCard />'
+    )
+    expect(
+      readFileSync(join(LIB_DIR, '..', 'pages', 'app-preferences', 'categories.tsx'), 'utf-8')
+    ).toContain('id: PRIVACY_PAGE_ID')
+    expect(readFileSync(join(components, 'setup', 'ServerSetupWizard.tsx'), 'utf-8')).toContain(
+      '<ServerSetupPrivacy'
+    )
+  })
+
+  it('the CLI wizard prints the same privacy sentences as privacy-copy.ts', async () => {
+    const copy = await import('../../components/settings/privacy/privacy-copy')
+    const cli = readFileSync(join(SRC_TAURI, 'onboard', 'privacy.rs'), 'utf-8')
+    for (const sentence of [
+      copy.NEVER_IN_PING_OR_USAGE,
+      copy.PING,
+      copy.ERROR_REPORTS,
+      copy.OFF_SWITCHES
+    ]) {
+      expect(cli).toContain(`"${sentence}"`)
+    }
+  })
+
+  it('Rune PRIVACY_COPY matches privacy-copy.ts string for string', async () => {
+    const { PRIVACY_COPY } = await import('../../components/settings/privacy/privacy-copy')
+    const rust = rustCopyPairs(readFileSync(RUNE_PRIVACY, 'utf-8'))
+    expect(Object.fromEntries(rust)).toEqual({ ...PRIVACY_COPY })
+  })
+
+  it('Rune reads and changes consent through /api/telemetry with the same fields', () => {
+    const model = readFileSync(RUNE_PRIVACY, 'utf-8')
+    expect(model).toContain('ROUTE: &str = "/api/telemetry"')
+    for (const field of [
+      'noticed',
+      'usage',
+      'errors',
+      'anonymous',
+      'reset_install_id',
+      'consent_count'
+    ]) {
+      expect(model).toMatch(new RegExp(`pub ${field}: Option<`))
+    }
+    const key = '"troupe.telemetry.unsavedUsageRefusal"'
+    expect(model).toContain(`UNSAVED_REFUSAL_KEY: &str = ${key}`)
+    expect(readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')).toContain(
+      `UNSAVED_REFUSAL_KEY = ${key.replaceAll('"', "'")}`
+    )
+    const app = readFileSync(join(RUNE_APP, 'privacy.rs'), 'utf-8')
+    expect(app).toContain('HttpRequest::get(ROUTE)')
+    expect(app).toContain('method: Method::Put')
+    expect(app).toContain('format!("{ROUTE}/onboarding-step")')
+  })
+
+  it('Rune asks in the setup wizard, in onboarding, on the notice and in Settings > Privacy', () => {
+    const setup = join(ROOT, 'apps', 'rune', 'crates', 'model', 'src', 'setup', 'mod.rs')
+    expect(readFileSync(setup, 'utf-8')).toContain('["welcome", "agents", "privacy", "project"]')
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::step('
+    )
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::setup_questions('
+    )
+    expect(readFileSync(RUNE_PRIVACY, 'utf-8')).toContain(
+      '{ "usageStats": self.usage, "errorReports": self.errors }'
+    )
+    expect(readFileSync(join(RUNE_APP, 'view.rs'), 'utf-8')).toContain(
+      'crate::privacy_notice::build('
+    )
+    expect(readFileSync(join(RUNE_APP, 'settings_pages.rs'), 'utf-8')).toContain(
+      'model::privacy::PAGE => crate::settings_privacy::page('
+    )
+  })
+})

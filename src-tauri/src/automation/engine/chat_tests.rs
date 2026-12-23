@@ -148,7 +148,7 @@ async fn a_run_links_to_its_chat_while_it_works_and_after_a_crash() {
 /// A routine whose only slot is `HOUR`.
 fn once() -> RoutineDraft {
     RoutineDraft {
-        when: Schedule::At { at: HOUR },
+        when: Schedule::At { at: HOUR }.into(),
         ..hourly("Digest", "hi")
     }
 }
@@ -306,7 +306,7 @@ async fn a_missed_one_time_routine_that_skips_is_over() {
     let a = routine(
         &te,
         RoutineDraft {
-            when: Schedule::At { at: HOUR },
+            when: Schedule::At { at: HOUR }.into(),
             missed: Missed::Skip,
             ..hourly("Digest", "hi")
         },

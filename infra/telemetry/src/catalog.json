@@ -199,6 +199,10 @@
   "mcp_installed": {
     "source": ["registry", "custom"]
   },
+  "onboarding_step": {
+    "outcome": ["completed", "skipped"],
+    "step": ["welcome", "agents", "privacy", "project"]
+  },
   "telemetry_opted_out": {},
   "update_failed": {
     "stage": ["check", "download", "install"],

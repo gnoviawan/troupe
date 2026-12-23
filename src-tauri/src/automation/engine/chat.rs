@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
+use crate::automation::events::arrived_text;
 use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
@@ -27,6 +28,9 @@ pub trait MemberChats: Send + Sync {
     /// The member's home folder; `None` when no such member is on the crew
     /// or the folder is unusable.
     fn home(&self, member: &MemberId) -> Option<PathBuf>;
+
+    /// Whether the host may start no turn for the member now.
+    fn paused(&self, member: &MemberId) -> bool;
 
     /// Starts one turn in the member's home chat, opening the chat first
     /// when needed, and waits for the turn to end. `started` gets the chat
@@ -109,7 +113,11 @@ pub(super) async fn run(
     let Some(member) = Scope::member(scope.run.project_id) else {
         return Err(NodeError::failed("chat_outside_crew"));
     };
-    let text = render_text(message, &scope.render_context(None))?;
+    let mut text = render_text(message, &scope.render_context(None))?;
+    if let Some(event) = &run.event {
+        text.push_str("\n\n");
+        text.push_str(&arrived_text(event));
+    }
     let routine_name = match engine.store.get(&run.automation_id) {
         Ok(Some(automation)) => automation.name,
         // Deleted since the run started: its cancel is on the way.

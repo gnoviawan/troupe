@@ -243,6 +243,7 @@ mod first_run;
 #[cfg(test)]
 mod first_run_tests;
 mod first_run_view;
+mod first_run_privacy;
 mod first_run_fleet;
 mod first_run_direct;
 #[cfg(test)]
@@ -390,6 +391,8 @@ mod plan_motion_tests;
 mod poll_idle_tests;
 #[cfg(test)]
 mod pointer_cursor_tests;
+mod privacy;
+mod privacy_notice;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -499,6 +502,7 @@ mod settings_remote_access_view;
 #[cfg(test)]
 mod settings_pairing_tests;
 mod settings_policy;
+mod settings_privacy;
 mod settings_policy_view;
 mod settings_profiles;
 mod settings_search;
@@ -853,6 +857,7 @@ impl Default for State {
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
+                privacy: privacy::PrivacyUi::default(),
                 #[cfg(test)]
                 race_host: None,
             },
@@ -1252,6 +1257,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    let (privacy_changed, next_privacy) = state.privacy_tick(now);
+    changed |= privacy_changed;
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
@@ -1338,6 +1345,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_device_trust,
         next_catalog,
         next_troupe_mcp,
+        next_privacy,
         next_troupe_connect,
         next_remote_access,
         next_add_computer,

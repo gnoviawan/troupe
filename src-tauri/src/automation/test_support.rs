@@ -163,6 +163,10 @@ impl MemberChats for FakeChats {
         self.home.clone()
     }
 
+    fn paused(&self, _: &MemberId) -> bool {
+        matches!(&*self.reply.lock(), Some(Err(RoutinePostError::Paused)))
+    }
+
     fn post(
         &self,
         member: &MemberId,
@@ -217,7 +221,8 @@ pub fn hourly(name: &str, message: &str) -> RoutineDraft {
         when: Schedule::Every {
             every_ms: 3_600_000,
             anchor_ms: 0,
-        },
+        }
+        .into(),
         missed: Missed::RunOnce,
     }
 }
@@ -345,6 +350,25 @@ mod engine_support {
             none,
             crate::automation::mcp::test_support::FakeMcp::new(),
             chats,
+        )
+    }
+
+    /// An engine on `store` whose members have `servers`, reached through
+    /// `client`, and chat in `chats`.
+    pub fn test_engine_with_apps(
+        store: Arc<AutomationStore>,
+        chats: Arc<dyn MemberChats>,
+        servers: ProjectMcpServers,
+        client: Arc<dyn McpClient>,
+    ) -> TestEngine {
+        build(
+            store,
+            std::env::temp_dir(),
+            Arc::new(MemoryVault::default()),
+            HttpConfig::default(),
+            servers,
+            client,
+            Some(chats),
         )
     }
 

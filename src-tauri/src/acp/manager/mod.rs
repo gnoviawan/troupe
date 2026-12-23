@@ -92,6 +92,8 @@ mod prompt_suggestions;
 mod prompt_suggestions_tests;
 mod reopen;
 mod reopen_gate;
+#[cfg(test)]
+mod wire_error_props_tests;
 pub use reopen_gate::HostMove;
 pub use discard_empty::EmptyChatDiscard;
 mod sign_in;
@@ -108,6 +110,8 @@ mod time_limits;
 pub use time_limits::*;
 mod timeouts;
 mod turn;
+#[cfg(test)]
+mod race_turn_props_tests;
 mod wire;
 mod worktree_branch;
 

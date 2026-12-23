@@ -9,6 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::events::{AppItems, EventTrigger, RunEvent};
 use super::scope::{default_chat_timeout_ms, Missed};
 
 /// The serde name of a unit enum variant, e.g. `RunStatus::CatchUp` -> `catch_up`.
@@ -209,8 +210,29 @@ impl Automation {
 
     pub fn schedule(&self) -> Option<&Schedule> {
         match &self.trigger {
-            Trigger::Manual => None,
+            Trigger::Manual | Trigger::Event { .. } => None,
             Trigger::Schedule { schedule } => Some(schedule),
+        }
+    }
+
+    pub fn event(&self) -> Option<&AppItems> {
+        match &self.trigger {
+            Trigger::Event {
+                event: EventTrigger::AppItems(source),
+            } => Some(source),
+            Trigger::Manual | Trigger::Schedule { .. } => None,
+        }
+    }
+
+    /// When the host has to look at it: its schedule, or how often its app
+    /// is checked.
+    pub fn cadence(&self) -> Option<Schedule> {
+        match self.event() {
+            Some(source) => Some(Schedule::Every {
+                every_ms: source.every_ms,
+                anchor_ms: self.created_at,
+            }),
+            None => self.schedule().cloned(),
         }
     }
 }
@@ -263,6 +285,8 @@ pub enum Isolation {
 pub enum Trigger {
     Manual,
     Schedule { schedule: Schedule },
+    /// Something new in an app; only in a crew member's routine.
+    Event { event: EventTrigger },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -678,6 +702,10 @@ pub enum IssueCode {
     ChatOutsideCrew,
     NodeNotAllowedInRoutine,
     WorktreeInRoutine,
+    /// An event trigger in a project's automation.
+    EventOutsideCrew,
+    EventCadenceOutOfRange,
+    InvalidActiveHours,
     /// Added by the service, which owns the agent registry.
     UnknownAgent,
     /// Added by the service: only Claude Agent ACP runs sub-agents the host
@@ -690,6 +718,8 @@ pub enum IssueCode {
     McpToolsPending,
     McpServerUnavailable,
     UnknownMcpTool,
+    /// A routine may only check an app with a tool that says it only reads.
+    McpToolNotReadOnly,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -734,6 +764,8 @@ pub enum RunTrigger {
     Scheduled,
     CatchUp,
     Manual,
+    /// Something new in an app.
+    Event,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -757,6 +789,9 @@ pub struct Run {
     /// parked run's status stays `running`.
     #[serde(default)]
     pub parked: Option<Parked>,
+    /// What started an event run; left out of every other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<RunEvent>,
 }
 
 /// The step a `running` run is parked on and when its park ends (epoch ms).

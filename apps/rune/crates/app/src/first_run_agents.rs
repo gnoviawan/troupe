@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use model::privacy::StepOutcome;
 use model::selector::SupportedEntry;
 use model::settings::accounts::{Provider, Readiness};
 use model::settings::project_accounts::default_account;
@@ -398,7 +399,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .on_press(|s: &mut State| {
                         s.first_run.agent = None;
                         log::info!("[onboarding] Agent chosen: none");
-                        s.onboarding_step(2);
+                        s.leave_onboarding_step(StepOutcome::Skipped);
                     }),
                 phone,
             ));
@@ -415,7 +416,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
                 if let Some((config_id, id)) = chosen_id.clone() {
                     log::info!("[onboarding] Agent chosen: {id}");
                     s.first_run.agent = Some(config_id);
-                    s.onboarding_step(2);
+                    s.leave_onboarding_step(StepOutcome::Completed);
                 }
             }),
         phone,

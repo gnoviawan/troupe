@@ -265,7 +265,8 @@ fn on_the_phone_the_strip_opens_the_sheet_and_stop_asks_before_it_stops() {
     tap_settled(&mut rt, TOGGLE);
     assert_eq!(rt.state.session.chat.agents_sheet.as_deref(), Some(CHAT));
     assert!(!rt.state.session.chat.reader.is_tray_open(CHAT), "the phone's strip never expands the rows");
-    assert!(present(&rt, "agents-sheet-row-a"), "the sheet lists the subagent");
+    let row = element(&rt, "agents-sheet-row-a").expect("the sheet lists the subagent");
+    assert_eq!(row.label.as_deref(), Some("Task a, Working"), "a screen reader hears the state the mark draws");
     let title = element(&rt, "title").expect("the sheet's title");
     assert_eq!(title.text.as_deref(), Some("1 working"));
     assert!((title.rect[0] + title.rect[2] / 2.0 - 195.0).abs() < 1.0, "a root sheet's title is centred in its header: {:?}", title.rect);

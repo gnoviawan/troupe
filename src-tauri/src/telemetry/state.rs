@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::ConsentChange;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InstallId(Uuid);
@@ -44,6 +46,21 @@ pub struct TelemetryState {
     /// `None` until this install first records milestones.
     #[serde(default)]
     pub reached: Option<Reached>,
+    /// Changes that answered at least one consent field. Each adds exactly
+    /// one, so a client can tell its own changes from another device's.
+    #[serde(default)]
+    pub consent_count: u64,
+    #[serde(default)]
+    pub refused_at: RefusedAt,
+}
+
+/// The `consent_count` of the last refusal of each field. 0 is never.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RefusedAt {
+    pub anonymous: u64,
+    pub usage: u64,
+    pub errors: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,11 +107,90 @@ impl TelemetryState {
             last_ping_day: None,
             last_active_day: None,
             reached: None,
+            consent_count: 0,
+            refused_at: RefusedAt::default(),
+        }
+    }
+
+    /// The new ID starts without the old one's milestones and active day.
+    pub fn reset_install_id(&mut self) {
+        self.install_id = InstallId::mint();
+        self.reached = Some(Reached::default());
+        self.last_active_day = None;
+    }
+
+    pub fn answer(&mut self, usage: bool, errors: bool, now_ms: i64) {
+        self.apply(
+            &ConsentChange {
+                usage: Some(Choice::answered(usage)),
+                errors: Some(Choice::answered(errors)),
+                noticed: Some(true),
+                ..ConsentChange::default()
+            },
+            now_ms,
+        );
+    }
+
+    /// Records the notice and the answers. A refusal always applies. A grant
+    /// does not when its field was refused after the count the client acted
+    /// on. Returns whether a grant was left out for that.
+    pub fn apply(&mut self, change: &ConsentChange, now_ms: i64) -> bool {
+        if change.noticed == Some(true) {
+            self.noticed_at_ms.get_or_insert(now_ms);
+        }
+        // A count above ours was read before state.json was replaced.
+        let acted_on = change
+            .consent_count
+            .map(|count| if count > self.consent_count { 0 } else { count });
+        let refused_since = |refused_at: u64| acted_on.is_some_and(|count| refused_at > count);
+        if change.anonymous.is_some() || change.usage.is_some() || change.errors.is_some() {
+            self.consent_count += 1;
+        }
+        let count = self.consent_count;
+        let mut left_out = false;
+        match change.anonymous {
+            Some(false) => {
+                self.anonymous = false;
+                self.refused_at.anonymous = count;
+            }
+            Some(true) if refused_since(self.refused_at.anonymous) => left_out = true,
+            Some(true) => self.anonymous = true,
+            None => {}
+        }
+        for (kept, refused_at, answer) in [
+            (&mut self.usage, &mut self.refused_at.usage, change.usage),
+            (&mut self.errors, &mut self.refused_at.errors, change.errors),
+        ] {
+            match answer {
+                Some(Choice::Denied) => {
+                    *kept = Choice::Denied;
+                    *refused_at = count;
+                }
+                Some(_) if refused_since(*refused_at) => left_out = true,
+                Some(granted) => *kept = granted,
+                None => {}
+            }
+        }
+        left_out
+    }
+}
+
+impl Choice {
+    pub fn answered(yes: bool) -> Self {
+        if yes {
+            Self::Granted
+        } else {
+            Self::Denied
         }
     }
 }
 
 pub const STATE_FILE: &str = "state.json";
+const CORRUPT_PREFIX: &str = "state.json.corrupt-";
+
+pub fn telemetry_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join("telemetry")
+}
 
 pub fn state_path(dir: &Path) -> PathBuf {
     dir.join(STATE_FILE)
@@ -142,7 +238,7 @@ pub fn load_or_create(dir: &Path) -> Loaded {
     }
     let state = recover(&text);
     let millis = chrono::Utc::now().timestamp_millis();
-    let kept = dir.join(format!("{STATE_FILE}.corrupt-{millis}"));
+    let kept = dir.join(format!("{CORRUPT_PREFIX}{millis}"));
     let kept_note = match std::fs::rename(&path, &kept) {
         Ok(()) => kept.display().to_string(),
         Err(error) => format!("not kept: {error}"),
@@ -162,6 +258,22 @@ pub fn load_or_create(dir: &Path) -> Loaded {
     }
 }
 
+/// Deletes the copies [`load_or_create`] kept of files that did not parse.
+pub fn remove_corrupt_copies(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(CORRUPT_PREFIX)
+        {
+            super::remove_or_warn(&entry.path());
+        }
+    }
+}
+
 /// Rebuilds a state from a file that did not parse. A field that parses is
 /// kept; a consent field that does not is off, so a damaged file never
 /// turns sending back on.
@@ -175,6 +287,8 @@ fn recover(text: &str) -> TelemetryState {
         last_ping_day: field(text, "last_ping_day"),
         last_active_day: field(text, "last_active_day"),
         reached: field(text, "reached"),
+        consent_count: field(text, "consent_count").unwrap_or(0),
+        refused_at: field(text, "refused_at").unwrap_or_default(),
     }
 }
 
@@ -208,4 +322,16 @@ pub fn save(dir: &Path, state: &TelemetryState) -> std::io::Result<()> {
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
     std::fs::rename(&tmp, state_path(dir))
+}
+
+pub fn save_answers(
+    state_dir: &Path,
+    usage: bool,
+    errors: bool,
+) -> std::io::Result<TelemetryState> {
+    let dir = telemetry_dir(state_dir);
+    let mut state = load_or_create(&dir).state;
+    state.answer(usage, errors, chrono::Utc::now().timestamp_millis());
+    save(&dir, &state)?;
+    Ok(state)
 }
