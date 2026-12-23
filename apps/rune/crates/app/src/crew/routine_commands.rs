@@ -241,17 +241,8 @@ impl State {
             Act::Move { then, old, revision } => {
                 let saved = result.is_ok();
                 self.routine_saved(then, tag, result);
-                // Another device may have approved the old one since. Then it is no proposal to
-                // replace but a routine somebody wants, so both stay.
-                let stored = self.crew_ui.routines.list.get(&old);
-                let kept = stored.filter(|r| saved && !r.proposed).map(|r| r.name.clone());
-                if saved && stored.is_some_and(|r| r.proposed) {
-                    let payload = json!({"routineId": old, "revision": revision});
-                    self.routine_command("crew_routine_delete", payload, Act::Replace(old));
-                } else if let Some(name) = kept {
-                    log::info!("[crew.routines] the replaced proposal was approved elsewhere; keeping it");
-                    let words = format!("{name} was approved elsewhere, so the old one stays too");
-                    self.toasts.push(self.now, ToastKind::Info, words, None);
+                if saved {
+                    self.drop_replaced(old, revision, false);
                 }
             }
             Act::Enable(id) => {
@@ -286,7 +277,9 @@ impl State {
                 Ok(_) => self.routine_deleted(&id),
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
             },
-            Act::Replace(id) => match result {
+            Act::Replace { id, revision, again } => match result {
+                // It may have reached the host: the next list says whether to send it again.
+                Err(e) if e.code == CLOSED && !again => self.crew_ui.routines.unanswered.push((id, revision)),
                 Err(e) if e.code != "not_found" => self.replaced_stays(&id, &e),
                 _ => self.routine_deleted(&id),
             },
@@ -303,6 +296,21 @@ impl State {
         }
     }
 
+    /// Delete the proposal `old`, whose copy another member now has. Another device may have
+    /// approved it since. Then it is no proposal to replace but a routine somebody wants, so both
+    /// stay.
+    pub(super) fn drop_replaced(&mut self, old: String, revision: i64, again: bool) {
+        let Some(stored) = self.crew_ui.routines.list.get(&old) else { return };
+        if stored.proposed {
+            let payload = json!({"routineId": old, "revision": revision});
+            self.routine_command("crew_routine_delete", payload, Act::Replace { id: old, revision, again });
+            return;
+        }
+        log::info!("[crew.routines] the replaced proposal was approved elsewhere; keeping it");
+        let words = format!("{} was approved elsewhere, so the old one stays too", stored.name);
+        self.toasts.push(self.now, ToastKind::Info, words, None);
+    }
+
     /// The proposal another member's copy took the place of is still there: say why, and leave it
     /// to the user.
     fn replaced_stays(&mut self, id: &str, error: &WsError) {
@@ -311,6 +319,8 @@ impl State {
             format!("{name} is on both teammates. Taking it off the first one needs a newer Troupe server.")
         } else if error.code == "REVISION_CONFLICT" {
             format!("{name} just changed, so the first one stays too. Check it before you remove it.")
+        } else if error.code == CLOSED {
+            format!("The connection dropped twice, so {name} may still be on both teammates.")
         } else {
             words(error)
         };

@@ -13,6 +13,7 @@ use ui::overlay::ToastKind;
 
 use super::about_state::{AboutTab, MemoryStatus, memory_failure};
 use super::members::Call;
+use super::routine_app::needs_run;
 use super::routine_ask::AskNote;
 use super::routine_commands::{TIME_PASSED, words};
 use super::routine_draft::{Draft, Field};
@@ -55,6 +56,13 @@ pub(crate) struct Runs {
     stale: bool,
 }
 
+impl Runs {
+    /// Read, and nothing has changed since.
+    pub(super) fn current(&self) -> bool {
+        self.loaded && !self.failed && self.call.is_none() && !self.stale
+    }
+}
+
 /// What follows a save or an approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Then {
@@ -85,8 +93,9 @@ pub(crate) enum Act {
     RunNow(String),
     Stop,
     Delete(String),
-    /// The delete of a proposal whose copy another member now has.
-    Replace(String),
+    /// The delete of a proposal, seen here at `revision`, whose copy another member now has.
+    /// `again` after a link took the first answer with it.
+    Replace { id: String, revision: i64, again: bool },
     Ask(String),
 }
 
@@ -127,6 +136,9 @@ pub(crate) struct RoutinesUi {
     pub(super) busy: BTreeSet<u64>,
     /// The id each unanswered command was sent under, and when.
     pub(super) commands: BTreeMap<u64, (String, f64)>,
+    /// Replaced proposals whose delete went unanswered, with the revision it named. The next list
+    /// says which are still there.
+    pub(super) unanswered: Vec<(String, i64)>,
     /// The host refused a change from this device.
     pub(super) view_only: bool,
 }
@@ -242,11 +254,16 @@ impl State {
         if week {
             changed |= self.read_runs(RunsOf::Week);
         }
-        // The phone lists the routines on the Job tab too, where a failing one says why.
+        if self.on_schedule() && self.crew_ui.feeds.all_routines {
+            changed |= self.read_reasons(None, &RunsOf::Week);
+        }
+        // The phone lists the routines on the Job tab too, where a run says why one failed.
         let list = &self.crew_ui.routines.list;
-        let why = |id: &String| list.of(id).iter().any(|r| r.is_failing());
+        let why = |id: &String| list.of(id).into_iter().any(needs_run);
         if let Some(id) = about.filter(|id| self.crew_ui.about_tab == AboutTab::Routines || why(id)) {
-            changed |= self.read_runs(RunsOf::Member(id));
+            let of = RunsOf::Member(id.clone());
+            changed |= self.read_runs(of.clone());
+            changed |= self.read_reasons(Some(&id), &of);
         }
         if let Some(id) = panel {
             changed |= self.read_runs(RunsOf::Routine(id.clone()));
@@ -260,7 +277,7 @@ impl State {
         let ui = &self.crew_ui.routines;
         let listed = ui
             .runs(&RunsOf::Routine(id.to_owned()))
-            .is_some_and(|runs| runs.loaded && !runs.failed && runs.call.is_none() && !runs.stale);
+            .is_some_and(Runs::current);
         let last = ui.list.get(id).filter(|r| listed && r.unseen_failures > 0).and_then(|r| r.last_run.as_ref());
         let Some(last) = last.map(|run| run.run_id.clone()) else { return false };
         if ui.seen.get(id) == Some(&last) || self.routines_locked() {
@@ -293,7 +310,7 @@ impl State {
         true
     }
 
-    fn read_runs(&mut self, of: RunsOf) -> bool {
+    pub(super) fn read_runs(&mut self, of: RunsOf) -> bool {
         let runs = self.crew_ui.routines.runs.entry(of.clone()).or_default();
         if runs.call.is_some() || runs.failed || (runs.loaded && !runs.stale) {
             return false;
@@ -357,7 +374,12 @@ impl State {
 
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
-            Ok(proposals) => self.routines_changed(proposals),
+            Ok(proposals) => {
+                self.routines_changed(proposals);
+                for (old, revision) in std::mem::take(&mut self.crew_ui.routines.unanswered) {
+                    self.drop_replaced(old, revision, true);
+                }
+            }
             Err(e) => {
                 log::warn!("[crew.routines] unreadable routines: {e}");
                 self.crew_ui.routines.list.status =

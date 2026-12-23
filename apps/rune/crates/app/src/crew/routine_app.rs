@@ -1,8 +1,8 @@
 //! What an event routine's row and panel say of the app it checks: how often something arrived
 //! today, and why the checks fail, with the button that puts it right.
 
-use model::crew::CrewMemberView;
-use model::crew_routines::{CrewRoutine, Remedy, RoutineRun, RunStatus};
+use model::crew::{CrewMemberView, WorkspaceMode};
+use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus};
 use model::settings::mcp::Object;
 use rune::{El, icon, row, text};
 use theme::Tokens;
@@ -64,6 +64,8 @@ impl State {
     /// registry here has no such app.
     pub(crate) fn fix_routine_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {
         routine_panel::close(self);
+        // The panel opens over Code's Crew page too, and apps are set up in the Crew workspace.
+        self.switch_workspace(WorkspaceMode::Crew);
         // The routine may read another app since, so the name in the reason goes first.
         let fits = |o: &Object| (app == Some(name_of(o)), server == Some(id_of(o)));
         let found = self
@@ -84,6 +86,47 @@ impl State {
         }
         self.select_about_tab(AboutTab::Abilities);
     }
+
+    /// Where others ran more often, the run a routine's row needs is not among the ones `of` lists.
+    /// Once those are read, read the routine's own.
+    pub(super) fn read_reasons(&mut self, member: Option<&str>, of: &RunsOf) -> bool {
+        let ui = &self.crew_ui.routines;
+        let Some(runs) = ui.runs(of).filter(|runs| runs.current()) else { return false };
+        let missing: Vec<String> = ui
+            .list
+            .all()
+            .iter()
+            .filter(|r| member.is_none_or(|id| r.member_id == id) && needs_run(r))
+            .filter(|r| !runs.rows.iter().any(|run| explains(r, run)))
+            .map(|r| r.id.clone())
+            .collect();
+        missing.into_iter().fold(false, |changed, id| self.read_runs(RunsOf::Routine(id)) || changed)
+    }
+}
+
+/// How often something arrived for it today, while it is on and the host counts.
+fn counted(routine: &CrewRoutine) -> Option<u32> {
+    routine.events_today.filter(|_| routine.enabled && !routine.proposed)
+}
+
+fn last_failed(routine: &CrewRoutine) -> Option<&LastRun> {
+    routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed)
+}
+
+/// Whether its row needs one of its runs: to say why its app checks fail, or whether the last run
+/// failed over its app or over something else.
+pub(super) fn needs_run(routine: &CrewRoutine) -> bool {
+    routine.is_failing() || counted(routine).is_some() && last_failed(routine).is_some()
+}
+
+/// Whether `run` is the one that row needs.
+fn explains(routine: &CrewRoutine, run: &RoutineRun) -> bool {
+    run.routine_id == routine.id
+        && if routine.is_failing() {
+            run.app_problem().is_some()
+        } else {
+            last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
+        }
 }
 
 fn times_today(n: u32) -> String {
@@ -94,12 +137,11 @@ fn times_today(n: u32) -> String {
     }
 }
 
-/// How often something arrived for it today, while it is on and the host counts. A failed app check
-/// has its own line, so only a run that failed for another reason keeps the count away.
+/// The count its row and its panel show. A failed app check has its own line, so only a run that
+/// failed for another reason keeps the count away.
 pub(super) fn count_today(s: &State, routine: &CrewRoutine) -> Option<String> {
-    let times = routine.events_today.filter(|_| routine.enabled && !routine.proposed)?;
-    let last = routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed);
-    let told = last.is_none_or(|last| {
+    let times = counted(routine)?;
+    let told = last_failed(routine).is_none_or(|last| {
         routine.is_failing()
             || runs_of(s, routine).any(|run| run.run_id == last.run_id && run.app_problem().is_some())
     });

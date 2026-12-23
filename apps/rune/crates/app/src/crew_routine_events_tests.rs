@@ -1,7 +1,7 @@
 //! Running the version on screen, and what an event routine says of its app: the count, the
 //! reason its checks fail, and the button that puts it right.
 
-use model::crew::CrewPage;
+use model::crew::{CrewPage, WorkspaceMode};
 use rune::Runtime;
 use serde_json::{Value, json};
 
@@ -176,15 +176,82 @@ fn an_app_that_works_again_leaves_only_the_count() {
     assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(failed)));
 }
 
+/// Ten newer runs of Mia's other routine: all her list holds.
+fn busy() -> Value {
+    let run = |n: usize| {
+        let mut run = failed(&format!("b{n}"), "");
+        run["routineId"] = json!("b");
+        run["status"] = json!("succeeded");
+        run["stopReason"] = Value::Null;
+        run
+    };
+    json!({ "runs": (0..10).map(run).collect::<Vec<_>>() })
+}
+
+/// The payloads of the reads of runs so far.
+fn runs_asked(s: &State) -> Vec<Value> {
+    calls(s, "crew_routine_runs").into_iter().map(|call| call.1).collect()
+}
+
 #[test]
-fn the_phones_job_tab_reads_the_runs_of_a_failing_routine_and_only_then() {
-    for (failing, reads) in [(false, 0), (true, 1)] {
+fn a_reason_that_newer_runs_pushed_out_of_the_members_list_is_read_from_the_routines_own() {
+    for failing in [true, false] {
+        let mut a = event("a", 6, failing);
+        a["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": crate::ids::now_ms() as i64 - 60_000});
+        a["unseenFailures"] = json!(1);
+        let mut s = with(&[a, routine("b")]);
+        assert_eq!(runs_asked(&s), [json!({"memberId": "mia", "limit": 10})]);
+        s.crew_routines_tick();
+        assert_eq!(runs_asked(&s).len(), 1, "not before the member's own list is here");
+        answer(&mut s, "crew_routine_runs", Ok(busy()));
+        s.crew_routines_tick();
+        assert_eq!(runs_asked(&s)[1..], [json!({"routineId": "a", "limit": 10})]);
+        answer(&mut s, "crew_routine_runs", Ok(json!({ "runs": [failed("r", "app_sign_in_needed: Mail")] })));
+        s.crew_routines_tick();
+        assert_eq!(runs_asked(&s).len(), 2, "one read says it");
+        let rt = runtime_with(s, DESKTOP);
+        assert!(reads(&rt, "Within 10 minutes · 6 times today"));
+        assert_eq!(reads(&rt, "Mail needs you to sign in"), failing);
+        assert_eq!(present(&rt, "crew-routine-failing-a-fix"), failing);
+    }
+}
+
+#[test]
+fn a_reason_in_the_members_list_needs_no_read_of_its_own() {
+    let mut s = with(&[event("a", 0, true)]);
+    answer(&mut s, "crew_routine_runs", Ok(json!({ "runs": [failed("r", "app_unavailable: Mail")] })));
+    s.crew_routines_tick();
+    assert_eq!(runs_asked(&s).len(), 1);
+}
+
+#[test]
+fn all_routines_reads_a_reason_the_weeks_runs_do_not_have() {
+    let mut s = with(&[event("a", 0, true)]);
+    s.open_crew_page(CrewPage::Schedule);
+    s.crew_routines_tick();
+    answer(&mut s, "crew_routine_runs", Ok(busy()));
+    s.crew_routines_tick();
+    let before = runs_asked(&s).len();
+    s.crew_ui.feeds.all_routines = true;
+    s.crew_routines_tick();
+    assert_eq!(runs_asked(&s)[before..], [json!({"routineId": "a", "limit": 10})]);
+}
+
+#[test]
+fn the_phones_job_tab_reads_runs_only_while_one_has_to_say_how_a_routine_stands() {
+    let broke = |failing: bool| {
+        let mut out = event("a", 0, failing);
+        out["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": crate::ids::now_ms() as i64 - 60_000});
+        out["unseenFailures"] = json!(1);
+        out
+    };
+    for (row, reads) in [(event("a", 0, false), 0), (broke(true), 1), (broke(false), 1)] {
         let mut s = State::default();
         crew::about_scene(&mut s);
         s.session.status = client::link::Status::Live;
         s.select_about_tab(AboutTab::Job);
         s.crew_routines_tick();
-        frame(&mut s, &[event("a", 0, failing)]);
+        frame(&mut s, &[row]);
         s.crew_routines_tick();
         assert_eq!(calls(&s, "crew_routine_runs").len(), reads);
     }
@@ -210,6 +277,26 @@ fn fix_opens_the_app_the_check_named() {
     let mut s = broken(6, true, "app_sign_in_needed: Old name");
     registry(&mut s, json!([{"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"}]));
     s.fix_routine_app("mia", Some("Old name"), Some("mail"));
+    assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
+}
+
+#[test]
+fn an_app_that_works_again_is_no_failure_on_the_phones_job_tab() {
+    let mut s = broken(0, false, "app_sign_in_needed: Mail");
+    s.select_about_tab(AboutTab::Job);
+    let rt = runtime_with(s, PHONE);
+    let elements = rt.elements();
+    let line = elements.iter().find(|e| e.key.as_deref() == Some("crew-routine-line-a")).expect("the row");
+    assert_eq!(line.text.as_deref(), Some("Within 10 minutes"));
+}
+
+#[test]
+fn fix_from_codes_crew_page_goes_to_the_crew_workspace() {
+    let mut s = broken(6, true, "app_sign_in_needed: Mail");
+    registry(&mut s, json!([{"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"}]));
+    s.crew.mode = WorkspaceMode::Code;
+    s.fix_routine_app("mia", Some("Mail"), None);
+    assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Settings));
     assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
 }
 
