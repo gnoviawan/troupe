@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 78, tested 26, todo 756.
+Progress on rows that aren't skipped: no property 3, partial 79, tested 26, todo 755.
 
 ## Rows
 
@@ -110,7 +110,7 @@ Progress on rows that aren't skipped: no property 3, partial 78, tested 26, todo
 | `1ed2b1861` | 2026-12-12 | #2803 | rune | in scope | partial | Rune's MCP registry read, over random asks, answers and failures: at most one read in flight, an ask with none in flight reads at once, asks during a read become one read when it answers (a list or a failure), no read without an ask, and no ask left unserved once every read answered (tested). The composer follow-ups and the MCP-skipped toast detail in the same commit: not covered | `every_ask_is_served_by_one_read_at_a_time` in `apps/rune/crates/model/src/acp/mcp_read_props_tests.rs` | fix(rune): composer follow-ups and the MCP-skipped toast detail (#2803) |
 | `640b10e9a` | 2026-12-12 | #2827 | rune | in scope | todo |  |  | fix(rune): selection bar's Add to context and Save to Notes take clicks (#2827) |
 | `02861b1ee` | 2026-12-12 | #2811 | connect | in scope | todo |  |  | fix(connect): send Connect control-plane requests through the desktop host (#2811) |
-| `c1ab0d98d` | 2026-12-12 | #2794 | rune | in scope | todo |  |  | fix(rune): stream the updater archive and time out on stalls, not total time (#2794) |
+| `c1ab0d98d` | 2026-12-12 | #2794 | rune | in scope | partial | verify_file and unpack_file, which read the archive from its temp file in 64 KiB chunks, reach the same verdict and leave the same files as the in-memory verify and unpack, for archives up to about three chunks long, manifests with an off size or a wrong, uppercased or padded sha256, and tar.gz or zip archives with allowed, unexpected, nested, ./ and repeated names, sometimes cut short; a model of the allowed archive fixes the expected result. The connect and per-read stall timeouts and the streamed download in fetch.rs: example tests only | `archive_file_props_tests` (2 properties) in `crates/troupe-update/src/archive_file_props_tests.rs` | fix(rune): stream the updater archive and time out on stalls, not total time (#2794) |
 | `5f70fe034` | 2026-12-12 | #2795 | rune | in scope | todo |  |  | fix(rune): settings select height, palette glyphs and sentence-case copy (#2795) |
 | `2dcb3c591` | 2026-12-12 | #2792 | rune | in scope | todo |  |  | fix(rune): profile picker options, note card meta, tool strip badges and agent form paste icon (#2792) |
 | `f580a3f69` | 2026-12-12 | #2809 | connect | needs review | todo |  |  | fix(connect): call the platform fetch unbound in the Cloudflare tunnel provider (#2809) |
