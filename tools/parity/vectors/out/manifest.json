@@ -166,7 +166,7 @@
     "git-routes": {
       "sources": {
         "src/renderer/lib/git-api.ts": "a359c581abb4405f9bb9e71035999d72670afe6a",
-        "src/renderer/lib/web-server-api.ts": "ad63a9bb318ca83d018f67a2d2765ebdde65828d",
+        "src/renderer/lib/web-server-api.ts": "eaa25686f9e61cbb312e8794e998fa2433b5fd87",
         "src/renderer/lib/ipc/http.ts": "f5de6c1cdc350ec32785a72c1bf339bd40ada7b1"
       },
       "vectors": [
@@ -248,7 +248,7 @@
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-server-draft.ts": "2aa122699a92f39b69b4823481d8972177d7f6ce",
         "src/renderer/components/settings/mcp-server-view.ts": "ec9facf5f655b71f2b8a9e6c2af42d1af7c311d9",
-        "src/renderer/lib/mcp-catalog-copy.ts": "6b08decdad83daa9a080f337ee749dfe44ef8d35",
+        "src/renderer/lib/mcp-catalog-copy.ts": "b3bdaa970f405b2d0087d573b46e6d9bcea3d40d",
         "src/renderer/lib/mcp-json-import.ts": "56003bee079e54465084e2d799cac3df38c6b075",
         "src/renderer/components/settings/McpInstallForm.tsx": "88478a57885ef71bd11f0b7322b86cc70e066c11",
         "src/renderer/hooks/use-mcp-catalog-install.ts": "7eb3c6c4c97999e5d566edd0cfc56d2753b6850d"

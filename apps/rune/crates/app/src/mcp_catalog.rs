@@ -312,13 +312,7 @@ impl State {
 
     /// Why Install is off for every row, if it is.
     fn catalog_block(&self) -> Option<Block> {
-        if self.active_project().is_none() {
-            Some(Block::NoProject)
-        } else if !self.session.chat.acp.mcp_servers_loaded {
-            Some(Block::Loading)
-        } else {
-            None
-        }
+        (!self.session.chat.acp.mcp_servers_loaded).then_some(Block::Loading)
     }
 }
 
