@@ -57,6 +57,8 @@ pub enum Fetch {
     TroupeConnect(crate::settings_troupe_connect::ConnectFetch),
     /// A Settings → Troupe MCP read or change.
     TroupeMcp(crate::settings_troupe_mcp::McpFetch),
+    /// The host's telemetry consent, or the report of an onboarding step (`/api/telemetry`).
+    Privacy(crate::privacy::PrivacyFetch),
     /// `/shells`: the shells the host found.
     Shells,
     /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.

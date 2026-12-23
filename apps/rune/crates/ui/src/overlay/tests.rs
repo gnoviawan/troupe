@@ -875,3 +875,40 @@ fn a_capped_menu_stops_at_its_max_height() {
     let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
     assert!(menu[3] <= 384.5 && menu[3] >= 380.0, "the menu stops at its cap: {menu:?}");
 }
+
+/// The widths, in points, of the borders drawn on the edge of the element keyed `key`.
+fn edges<S>(rt: &Runtime<S>, key: &str, scale: f32) -> Vec<f32> {
+    let rect = rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0.map(|v| v * scale);
+    rt.instances().iter().filter(|i| i.rect == rect && i.params[0] > 0.0 && i.border[3] > 0.0).map(|i| i.params[0] / scale).collect()
+}
+
+#[test]
+fn a_popover_has_one_thin_edge() {
+    let mut rt = Runtime::new(S::default(), view, (800.0, 600.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    tap(&mut rt, "opener");
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(edges(&rt, "menu-menu", 2.0), [0.5]);
+    let line = |t: &Tokens| popover_shadow(t).iter().any(|s| s.blur == 0.0);
+    for (family, dark) in [("termul", true), ("termul", false), ("ayu", true)] {
+        assert!(!line(theme::tokens(family, dark)), "{family}: no second line in the shadow");
+    }
+    let light = popover_shadow(theme::tokens("termul", false));
+    assert!(light.iter().all(|s| s.color.a < 0.3), "a light theme keeps a light shadow: {light:?}");
+}
+
+#[test]
+fn a_field_and_a_select_show_the_field_edge_at_rest() {
+    fn form(edit: &rune::TextEdit, _: &mut Cx<rune::TextEdit>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        let select = Select::new("select", &["One", "Two"]).build(t, &mut layer);
+        root(col().padding(20.0).child(crate::Input::new(edit).build(t).key("input")).child(select), layer)
+    }
+    let mut rt = Runtime::new(rune::TextEdit::new(""), form, (400.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let edge = theme::tokens("termul", true).colors.field_border;
+    let edged: Vec<_> = rt.elements().into_iter().filter(|e| e.border_color == Some(edge)).map(|e| e.role).collect();
+    assert_eq!(edged.len(), 2, "both: {edged:?}");
+}

@@ -1,7 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'playwright/test'
-import { chatTab, launchChat, openWorkspace, selectProject } from './ui'
+import {
+  agentsTray,
+  chatTab,
+  expandAgentsTray,
+  launchChat,
+  openWorkspace,
+  selectProject,
+  subagentRow
+} from './ui'
 
 /**
  * The fake agent's background-work and sub-agent-start prompt markers:
@@ -18,8 +26,8 @@ import { chatTab, launchChat, openWorkspace, selectProject } from './ui'
  *
  * Every case asserts the agent's wire frames from WIRE_LOG (the spec reads
  * the seeded `fake-wire.log`, `OUT:` lines are the agent's outbound frames)
- * and the visible UI: the status rail's Background segment, the composer's
- * Stop/Send toggle, or the sub-agent row's Working → Done.
+ * and the visible UI: the agents tray's background command count, the
+ * composer's Stop/Send toggle, or the sub-agent row's Working → Done.
  *
  * Chats live in proj-c, the least contested seeded project (see
  * elicitation.spec.ts).
@@ -57,11 +65,17 @@ test('[BG_SHELL] reports a background command that ends on terminal_exit', async
   await launchChat(page, `${title} [BG_SHELL:6]`)
   const pane = page.locator('[data-pane-content]').filter({ has: chatTab(page, title) })
 
-  const segment = pane.getByRole('button', { name: /^Background commands: / })
-  await expect(segment).toHaveAccessibleName(/^Background commands: 1 running$/)
-  await expect(segment).toHaveAccessibleName(/^Background commands: 1 ended$/, {
-    timeout: 20_000
-  })
+  const tray = agentsTray(pane)
+  await expect(tray).toHaveAccessibleName(/^1 command running$/)
+  await expandAgentsTray(pane)
+  await expect(pane.getByText('The agent gets each result when the command ends.')).toBeVisible()
+  await expect(
+    pane.getByRole('button', { name: /^Run the e2e background command.*Running/ })
+  ).toBeVisible()
+  await expect(tray).toHaveAccessibleName(/^1 command ended$/, { timeout: 20_000 })
+  await expect(
+    pane.getByRole('button', { name: /^Run the e2e background command.*Ended/ })
+  ).toBeVisible()
 
   const log = wireLogSince(logOffset)
   // Claude `run_in_background` shape: terminal announced, final status
@@ -78,11 +92,12 @@ test('[BG_OPEN] keeps an open tool call running after its turn ends', async ({ p
   await launchChat(page, `${title} [BG_OPEN:6]`)
   const pane = page.locator('[data-pane-content]').filter({ has: chatTab(page, title) })
 
-  const segment = pane.getByRole('button', { name: /^Background commands: / })
-  await expect(segment).toHaveAccessibleName(/^Background commands: 1 running$/)
-  await expect(segment).toHaveAccessibleName(/^Background commands: 1 ended$/, {
-    timeout: 20_000
-  })
+  const tray = agentsTray(pane)
+  await expect(tray).toHaveAccessibleName(/^1 command running$/)
+  await expandAgentsTray(pane)
+  await expect(pane.getByRole('button', { name: /^Run the e2e open call.*Running/ })).toBeVisible()
+  await expect(tray).toHaveAccessibleName(/^1 command ended$/, { timeout: 20_000 })
+  await expect(pane.getByRole('button', { name: /^Run the e2e open call.*Ended/ })).toBeVisible()
 
   const log = wireLogSince(logOffset)
   const endIdx = log.indexOf('"stopReason":"end_turn"')
@@ -132,11 +147,13 @@ test('[SPAWN] starts a real sub-agent through the host MCP server', async ({ pag
       .filter({ visible: true })
   ).toBeVisible({ timeout: 60_000 })
 
-  // The orchestrated run's row works, then settles when the child's
+  // The orchestrated run works in the agents tray, then settles when the child's
   // [DURATION:5] turn ends.
-  const pill = pane.getByRole('button', { name: /^Subagents: / })
-  await expect(pill).toHaveAccessibleName(/1 working/)
-  await expect(pill).toHaveAccessibleName(/1 done/, { timeout: 90_000 })
+  const tray = agentsTray(pane)
+  await expect(tray).toHaveAccessibleName(/^1 working$/)
+  await expect(tray).toHaveAccessibleName(/^1 done$/, { timeout: 90_000 })
+  await expandAgentsTray(pane)
+  await expect(subagentRow(pane, 'Fake Longrun', 'Done')).toBeVisible()
 
   const log = wireLogSince(logOffset)
   expect(log).toContain('"method":"tools/call"')

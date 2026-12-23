@@ -666,19 +666,22 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
 }
 
 /// `RevealRing`: the outline over a card the agents tray revealed (Wonder "S15 Background
-/// Command Revealed"), a `primary` ring with its soft glow over the card's bounds. An overlay
+/// Command Revealed"), a `primary` ring with its soft glow round the card's bounds. The glow is
+/// widening rings: a blurred shadow would also tint the text inside, as this overlay has no fill. An overlay
 /// whose opacity moves (150 ms in, 1.2 s hold, 400 ms out), never an animated shadow; under
 /// reduced motion it shows at full opacity, with no fades. It takes no room and no pointer.
 fn reveal_ring(t: &Tokens, key: &str, nonce: u64) -> El {
     let c = &t.colors;
-    let ring = el()
+    let ring = [2.0, 4.0, 6.0, 8.0].into_iter().fold(el(), |ring, spread| {
+        ring.box_shadow(rune::Shadow { spread, color: c.primary.alpha(0.04), ..rune::Shadow::default() })
+    });
+    let ring = ring
         .key(format!("{key}-ring-{nonce}"))
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .radius(12.0)
         .border(1.0, c.primary)
-        .box_shadow(rune::Shadow { blur: 16.0, color: c.primary.alpha(0.15), ..rune::Shadow::default() })
         .a11y_hidden();
     match super::tray_motion::reveal_ring_sequence(crate::base::shimmer_text::reduced_motion()) {
         Some(fade) => ring.sequence(fade),
@@ -701,44 +704,48 @@ fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
     col().key(format!("{key}-answer")).min_w(0.0).ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
-/// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`
-/// order of first match.
-fn category(tool: &Object) -> (&'static str, &'static str) {
+/// `ACTIVITY_PHRASES`: each category's settled verb, running verb, and one and many forms, in
+/// `ACTIVITY_CATEGORY_RULES` order of first match.
+type Category = [&'static str; 4];
+
+fn category(tool: &Object) -> Category {
     let created = || {
         let diffs: Vec<&Value> = content(tool).iter().filter(|c| is_diff(c)).collect();
         !diffs.is_empty() && diffs.iter().all(|d| d.get("oldText").is_none_or(Value::is_null))
     };
     let background = tool.get("subagent").and_then(|s| s.get("background")).and_then(Value::as_bool) == Some(true);
     match kind(tool) {
-        _ if is_subagent_control(tool) => ("sent 1 agent command", "sent {} agent commands"),
-        _ if background => ("ran 1 background agent", "ran {} background agents"),
-        _ if is_subagent(tool) => ("ran 1 agent", "ran {} agents"),
-        "execute" => ("ran 1 command", "ran {} commands"),
-        "read" => ("read 1 file", "read {} files"),
-        "edit" if created() => ("created 1 file", "created {} files"),
-        "edit" => ("edited 1 file", "edited {} files"),
-        "delete" => ("deleted 1 file", "deleted {} files"),
-        "move" => ("moved 1 file", "moved {} files"),
-        "search" => ("ran 1 search", "ran {} searches"),
-        "fetch" => ("fetched 1 page", "fetched {} pages"),
-        "switch_mode" => ("switched mode", "switched mode {} times"),
-        _ => ("used 1 tool", "used {} tools"),
+        _ if is_subagent_control(tool) => ["sent", "sending", "1 agent command", "{} agent commands"],
+        _ if background => ["ran", "running", "1 background agent", "{} background agents"],
+        _ if is_subagent(tool) => ["ran", "running", "1 agent", "{} agents"],
+        "execute" => ["ran", "running", "1 command", "{} commands"],
+        "read" => ["read", "reading", "1 file", "{} files"],
+        "edit" if created() => ["created", "creating", "1 file", "{} files"],
+        "edit" => ["edited", "editing", "1 file", "{} files"],
+        "delete" => ["deleted", "deleting", "1 file", "{} files"],
+        "move" => ["moved", "moving", "1 file", "{} files"],
+        "search" => ["ran", "running", "1 search", "{} searches"],
+        "fetch" => ["fetched", "fetching", "1 page", "{} pages"],
+        "switch_mode" => ["switched", "switching", "mode", "mode {} times"],
+        _ => ["used", "using", "1 tool", "{} tools"],
     }
 }
 
 /// `summarizeToolActivity`: "Thought 2 times, ran 3 commands" and the summed `+N −M`; past
-/// four phrases the rest count as "and N more". None with neither calls nor thoughts.
-pub fn summarize(calls: &[&Object], thoughts: usize) -> Option<(String, usize, usize)> {
+/// four phrases the rest count as "and N more". None with neither calls nor thoughts. The calls
+/// that still run (`running`) count apart, in the present: "ran 2 commands, running 1 command".
+pub fn summarize(calls: &[&Object], thoughts: usize, running: impl Fn(&Object) -> bool) -> Option<(String, usize, usize)> {
     if calls.is_empty() && thoughts == 0 {
         return None;
     }
-    let mut counts: Vec<((&str, &str), usize)> = Vec::new();
+    let mut counts: Vec<((&str, &str, &str), usize)> = Vec::new();
     let (mut added, mut removed) = (0, 0);
     for call in calls {
-        let cat = category(call);
-        match counts.iter_mut().find(|(c, _)| *c == cat) {
+        let [settled, present, one, many] = category(call);
+        let phrase = (if running(call) { present } else { settled }, one, many);
+        match counts.iter_mut().find(|(c, _)| *c == phrase) {
             Some((_, n)) => *n += 1,
-            None => counts.push((cat, 1)),
+            None => counts.push((phrase, 1)),
         }
         if let Some((a, r)) = describe(call).diff_stat {
             added += a;
@@ -746,9 +753,12 @@ pub fn summarize(calls: &[&Object], thoughts: usize) -> Option<(String, usize, u
         }
     }
     if thoughts > 0 {
-        counts.insert(0, (("thought", "thought {} times"), thoughts));
+        counts.insert(0, (("thought", "", "{} times"), thoughts));
     }
-    let phrase = |((one, many), n): &((&str, &str), usize)| if *n == 1 { (*one).to_owned() } else { many.replace("{}", &n.to_string()) };
+    let phrase = |((verb, one, many), n): &((&str, &str, &str), usize)| {
+        let what = if *n == 1 { (*one).to_owned() } else { many.replace("{}", &n.to_string()) };
+        format!("{verb} {what}").trim_end().to_owned()
+    };
     let mut label = counts.iter().take(4).map(phrase).collect::<Vec<_>>().join(", ");
     let hidden: usize = counts.iter().skip(4).map(|(_, n)| n).sum();
     if hidden > 0 {

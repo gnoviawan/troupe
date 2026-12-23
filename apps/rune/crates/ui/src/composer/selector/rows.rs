@@ -1,47 +1,88 @@
-//! Rows, status blocks, agent setup and sign-in widgets for the
-//! desktop `SelectorPanelV2` (`DenseModelRow.tsx`, `SelectorRows.tsx`,
-//! `SelectorOptionRows.tsx`, `PanelAgentSetup.tsx`, `SignInActions.tsx`).
+//! The rows of the selector's list, and the sizes every part of the panel and the phone's sheet
+//! shares.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
-use model::selector::{
-    AgentTab, ChoiceSection, edit_button_accessible_name,
-    row_accessible_name, sections_label, thinking_label,
-};
-use rune::{Color, El, Key, KeyEvent, Spring, SpringPair, Transition, Tx, col, el, icon, row, text};
+use model::selector::{AgentTab, row_accessible_name, row_tooltip};
+use rune::{Color, El, Icon, Key, KeyEvent, TextStyle, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::options::{FlyoutList, edit_flyout_id, first_choice, open_choices, option_flyout};
-use super::{ContextSummaryView, SelectorAct, SelectorHooks};
+use super::{SelectorAct, SelectorHooks, SelectorSpec};
 use crate::agent_icon::{AgentIconData, AgentIcons};
-use crate::composer::controls::token_count;
-use crate::base::diff_stat_counts::tabular;
-use crate::type_::{LABEL_SECTION, TEXT_XS, TEXT_XS_MEDIUM};
-use crate::Spinner;
+use crate::base::badge::{Badge, BadgeVariant};
+use crate::base::button::GHOST_PRESS;
+use crate::base::{IconActionButton, IconActionSize};
+use crate::overlay::menu::{MENU_HIGHLIGHT, MENU_PICKED};
+use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
 
-pub(super) fn section_label(t: &Tokens, label: impl Into<String>) -> El {
-    let label = label.into();
-    row()
-        .w_full()
-        .h(28.0)
-        .px(8.0)
-        .items_center()
-        .child(
-            text(label)
-                .font(LABEL_SECTION)
-                .color(t.colors.muted_foreground)
-                .single_line()
-                .truncate(),
-        )
+/// A menu's own edge, and a row's inset inside it: text starts 16 px in.
+pub(super) const PANEL_PAD: f32 = 6.0;
+pub(super) const ROW_PX: f32 = 10.0;
+
+/// How large the parts draw: for a mouse, for a finger over the desktop panel, and in the
+/// phone's sheet, whose words are larger too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Scale {
+    pub touch: bool,
+    pub phone: bool,
+}
+
+impl Scale {
+    pub fn of(spec: &SelectorSpec<'_>) -> Self {
+        Self { touch: spec.touch || spec.phone_sheet, phone: spec.phone_sheet }
+    }
+
+    /// A row's height, and any other target's.
+    pub fn row(self) -> f32 {
+        if self.touch { 44.0 } else { 28.0 }
+    }
+
+    pub fn rail_width(self) -> f32 {
+        if self.touch { 56.0 } else { 40.0 }
+    }
+
+    pub fn words(self) -> TextStyle {
+        if self.phone { TEXT_TOUCH } else { TEXT_XS }
+    }
+
+    pub fn heading(self) -> TextStyle {
+        if self.phone { TEXT_TOUCH_MEDIUM } else { LABEL_SECTION }
+    }
+
+    pub fn icon_button(self) -> IconActionSize {
+        if self.touch { IconActionSize::Default } else { IconActionSize::Sm }
+    }
+}
+
+/// Up, Down, Home and End move focus over `stops` from `me`, stopping at the ends.
+pub(super) fn move_focus(stops: &[String], me: &str, k: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(at) = stops.iter().position(|s| s == me) else { return false };
+    let last = stops.len() - 1;
+    let next = match k.key {
+        Key::Up => at.saturating_sub(1),
+        Key::Down => (at + 1).min(last),
+        Key::Home => 0,
+        Key::End => last,
+        _ => return false,
+    };
+    tx.focus(stops[next].clone(), true);
+    true
+}
+
+/// The star of a favorite, filled (`fill-current`).
+static STAR_FILLED: LazyLock<Icon> = LazyLock::new(|| Icon {
+    body: Box::leak(i::STAR.body.replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into_boxed_str()),
+    ..i::STAR
+});
+
+pub(super) fn section_label(t: &Tokens, scale: Scale, label: impl Into<String>) -> El {
+    text(label.into()).font(scale.heading()).color(t.colors.muted_foreground).single_line().truncate().shrink().min_w(0.0)
 }
 
 pub(super) fn divider(t: &Tokens) -> El {
-    el().w_full().h(0.5).fill(t.colors.border)
-}
-
-pub(super) fn inset_divider(t: &Tokens) -> El {
-    el().mx(8.0).my(4.0).h(0.5).fill(t.colors.border)
+    el().mx(ROW_PX).my(4.0).h(0.5).fill(t.colors.border)
 }
 
 /// `TabGlyph` (`EntryGlyph`): the tab's stored custom icon, then its template's registry
@@ -57,31 +98,6 @@ pub fn tab_icon_data(tab: &AgentTab) -> AgentIconData {
         name: Some(tab.name.clone()),
         icon: config.and_then(|c| c.icon.clone()).filter(|s| !s.is_empty()),
         definition_icon: None,
-    }
-}
-
-/// The selector's agent glyphs: the shared `ui::agent_icon` resolver over the panel's tabs.
-#[derive(Clone, Copy)]
-pub(super) struct Glyphs<'a> {
-    pub icons: Option<&'a AgentIcons>,
-    pub tabs: &'a [AgentTab],
-}
-
-impl Glyphs<'_> {
-    /// A config's glyph identity: its tab's, else the bare id the resolver still maps.
-    pub fn data(&self, config_id: &str) -> AgentIconData {
-        self.tabs
-            .iter()
-            .find(|t| t.config_id == config_id)
-            .or_else(|| self.tabs.iter().find(|t| model::selector::agent_tab_selected(t, Some(config_id))))
-            .map_or_else(
-                || AgentIconData { agent_id: Some(config_id.to_owned()), ..AgentIconData::default() },
-                tab_icon_data,
-            )
-    }
-
-    pub fn view(&self, t: &Tokens, data: &AgentIconData, size: f32, colour: Color) -> El {
-        agent_glyph(t, self.icons, data, size, colour)
     }
 }
 
@@ -103,260 +119,117 @@ pub(super) fn agent_glyph_or_bot(t: &Tokens, icons: Option<&AgentIcons>, data: &
     }
 }
 
-/// `PICKER_EDIT_MOTION`: a pick brings Edit onto its new row 6 points from the right as it fades
-/// in, and the old row's Edit slides 4 points right as it fades out. The exit reads
-/// `--duration-quick`; the entrance keeps React's 200 ms (`PICKER_EDIT_MOTION`), which no token
-/// holds, so the two clients move alike. A `Transition` runs on springs only, so critically
-/// damped smooth springs of those durations stand in for the CSS curves, as `flyout_motion`
-/// does. Reduced motion: neither.
-fn edit_motion(t: &Tokens) -> Transition {
-    if crate::motion::reduced_motion() {
-        return Transition::none();
-    }
-    let slide = |x: f32| Transition::offset(x, 0.0).combined(Transition::opacity());
-    Transition::asymmetric(slide(6.0), slide(4.0))
-        .springs(SpringPair::new(Spring::smooth(EDIT_IN_SECS, 0.0), Spring::smooth(secs(t.numbers.duration_quick), 0.0)))
-}
-
-/// React's `PICKER_EDIT_MOTION` entrance, 200 ms: between `--duration-quick` and `--duration-fast`.
-const EDIT_IN_SECS: f32 = 0.2;
-
-/// A token's milliseconds as a spring's seconds.
-fn secs(ms: f32) -> f32 {
-    (ms / 1000.0).max(0.001)
+/// The button that adds a model to the favorites or takes it out: a filled star in the text's ink
+/// for a favorite, else a quiet outline.
+pub(super) fn favorite_star(t: &Tokens, starred: bool, disabled: bool, size: IconActionSize) -> El {
+    let c = &t.colors;
+    let label = if starred { "Remove from favorites" } else { "Add to favorites" };
+    let star = IconActionButton::new(&i::STAR, label).size(size).disabled(disabled);
+    let ink = if disabled { c.disabled_foreground } else { c.foreground };
+    if starred { star.icon_element(icon(&*STAR_FILLED, 14.0).color(ink)) } else { star }.build(t)
 }
 
 /// The agent, model and option values a star toggles.
 pub(super) type FavoriteTarget = (String, String, Option<BTreeMap<String, String>>);
 
-/// Parameters for one [`dense_model_row`].
-pub(super) struct DenseRowArgs<'a> {
+/// One [`model_row`].
+pub(super) struct ModelRow {
     pub key: String,
     pub name: String,
+    /// Whose model it is, for a reader, when the list holds more than one agent's.
     pub agent_name: Option<String>,
+    /// The agent's glyph, where no heading names it.
+    pub glyph: Option<AgentIconData>,
+    /// What the agent says about the model, under the pointer.
+    pub description: Option<String>,
     pub selected: bool,
     pub highlighted: bool,
-    pub disabled: bool,
-    pub touch: bool,
     pub in_favorites: bool,
-    pub favorite_key: Option<FavoriteTarget>,
+    pub favorite: Option<FavoriteTarget>,
     pub starred: bool,
-    pub edit_sections: Option<&'a [ChoiceSection]>,
-    /// The panel's open flyout; the row's Edit flyout shows when it is [`edit_flyout_id`].
-    pub open_flyout: Option<&'a str>,
-    pub pick_config: Option<String>,
-    pub pick_model: String,
-    pub pick_values: Option<BTreeMap<String, String>>,
+    pub pick: SelectorAct,
 }
 
-/// `DenseModelRow`: 28px (44px touch) model row with agent glyph, name, star toggle, and
-/// on the active model an Edit button whose flyout (Thinking, Context and Fast mode) opens
-/// beside the row into `layer` (`EditableRow`).
-pub(super) fn dense_model_row<S: 'static>(
-    t: &'static Tokens,
-    glyphs: Glyphs<'_>,
-    args: DenseRowArgs<'_>,
-    hooks: &SelectorHooks<S>,
-    layer: &mut Vec<El>,
-) -> El {
+/// A model on one line, and its star. A finger has no hover help, so there the description is a
+/// second line. The star of a model that is neither in use nor a favorite
+/// shows under the pointer.
+pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, args: ModelRow, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
-    let h = if args.touch { 44.0 } else { 28.0 };
-    let label = row_accessible_name(&args.name, args.agent_name.as_deref());
-    let editable = args.edit_sections.is_some_and(|s| !s.is_empty());
-    let thinking = args.edit_sections.and_then(thinking_label);
-    let fly_id = edit_flyout_id(&args.key);
-    let flyout_open = editable && args.open_flyout == Some(fly_id.as_str());
-    let list_key = format!("{}-flyout", args.key);
-    let first = args.edit_sections.and_then(|s| first_choice(&list_key, s, args.disabled));
-    let glyph = args
-        .pick_config
-        .as_deref()
-        .map(|cid| glyphs.view(t, &glyphs.data(cid), 14.0, c.foreground.alpha(0.8)));
-
-    let on_pick = hooks.act.clone();
-    let pick_act = SelectorAct::PickModel {
-        config_id: args.pick_config,
-        model_id: args.pick_model,
-        values: args.pick_values,
-    };
-    let mut main_btn = row()
+    let (scale, disabled) = (Scale::of(spec), spec.disabled);
+    let name = args.name.trim().to_owned();
+    let glyph = args.glyph.as_ref().map(|data| row().w(16.0).center().child(agent_glyph(t, spec.agent_icons, data, 16.0, c.foreground.alpha(0.8))));
+    let mut words = text(name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().min_w(0.0);
+    let description = args.description.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != name);
+    // Favorites mixes agents, and two of them can share a glyph.
+    let agent = args.agent_name.as_deref().filter(|_| args.in_favorites);
+    let said = description.is_some() || agent.is_some();
+    if !said {
+        words = words.help_when_truncated(name.clone());
+    }
+    let lines = (scale.touch && said).then(|| agent.into_iter().chain(description).collect::<Vec<_>>().join(" · "));
+    let two_lines = lines.is_some();
+    if let Some(d) = lines {
+        words = col().child(words).child(text(d).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
+    }
+    let height = if two_lines && scale.phone { 56.0 } else { scale.row() };
+    let mut main = row()
         .key(format!("{}-btn", args.key))
         .role("button")
-        .label(label)
+        .label(row_accessible_name(&name, args.agent_name.as_deref()))
+        .checked(args.selected)
         .grow(1.0)
+        .shrink()
         .min_w(0.0)
-        .h(h)
-        .px(8.0)
-        .gap(8.0)
+        .h(height)
+        .pl(ROW_PX)
+        .pr(8.0)
+        .gap(ROW_PX)
         .items_center()
         .radius(6.0)
-        .focusable(!args.disabled)
-        .disabled(args.disabled)
-        .child(row().w(16.0).center().children(glyph))
-        .child(
-            text(args.name.trim().to_owned())
-                .font(TEXT_XS)
-                .color(c.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(agent_name) = &args.agent_name {
-        main_btn = main_btn.child(
-            text(agent_name.clone())
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
-                .single_line()
-                .truncate()
-                .max_w(84.0),
-        );
+        .focusable(!disabled)
+        .disabled(disabled)
+        .children(glyph)
+        .child(words.grow(1.0).shrink().min_w(0.0));
+    if said && !scale.touch {
+        main = main.help(row_tooltip(&name, agent, description));
     }
-    if !args.disabled {
-        main_btn = main_btn.on_press(move |s: &mut S, tx: &mut Tx| {
-            on_pick(s, pick_act.clone(), tx);
-        });
-        // Right on the active model's row opens its Edit flyout, as Edit does (not on touch).
-        if editable && !args.touch {
-            let on_open = hooks.act.clone();
-            let open_id = fly_id.clone();
-            let open_first = first.clone();
-            main_btn = main_btn.on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
-                if k.key != Key::Right {
-                    return false;
-                }
-                open_choices(&on_open, s, open_id.clone(), open_first.as_deref(), true, tx);
-                true
-            });
-        }
+    if !disabled {
+        let (on, pick) = (hooks.act.clone(), args.pick);
+        main = main.on_press(move |s: &mut S, tx: &mut Tx| on(s, pick.clone(), tx));
     }
-
-    let mut box_row = row()
+    let mut out = row()
         .key(args.key.clone())
         .w_full()
-        .min_h(h)
+        .min_h(height)
         .items_center()
         .radius(6.0)
-        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        .hover(c.foreground.alpha(if args.selected { 0.0 } else { 0.06 }))
+        .press(c.foreground.alpha(GHOST_PRESS))
         .hover_group()
-        .child(main_btn);
-
-    if args.selected {
-        box_row = box_row.fill(c.foreground.alpha(0.10));
-    } else if args.highlighted || flyout_open {
-        box_row = box_row.fill(c.foreground.alpha(0.06));
-    }
-
-    if let Some((cfg, mid, opts)) = args.favorite_key {
-        let on_fav = hooks.act.clone();
-        let fav_act = SelectorAct::ToggleFavorite {
-            config_id: cfg,
-            model_id: mid,
-            options: opts,
-            in_favorites: args.in_favorites,
-        };
-        let star_w = if args.touch { 44.0 } else { 22.0 };
-        let star_ink = if args.starred {
-            c.warning
-        } else {
-            c.muted_foreground
-        };
-        let mut star = row()
-            .key(format!("{}-star", args.key))
-            .role("button")
-            .label(if args.starred {
-                "Remove from favorites"
-            } else {
-                "Add to favorites"
-            })
-            .w(star_w)
-            .h(h)
-            .center()
-            .radius(6.0)
-            .focusable(!args.disabled)
-            .disabled(args.disabled)
-            .hover(c.foreground.alpha(0.08)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
-            .child(icon(&i::STAR, 13.0).color(star_ink).a11y_hidden());
-        if !args.starred && !args.touch {
+        .child(main);
+    // The keyboard highlight lies over the picked fill, as it does in a menu.
+    out = match (args.selected, args.highlighted) {
+        (true, true) => out.fill(c.foreground.alpha(MENU_PICKED + MENU_HIGHLIGHT * (1.0 - MENU_PICKED))),
+        (true, false) => out.fill(c.foreground.alpha(MENU_PICKED)),
+        (false, true) => out.fill(c.foreground.alpha(MENU_HIGHLIGHT)),
+        (false, false) => out,
+    };
+    if let Some((config_id, model_id, options)) = args.favorite {
+        let on = hooks.act.clone();
+        let toggle = SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: args.in_favorites };
+        let mut star = favorite_star(t, args.starred, disabled, scale.icon_button()).key(format!("{}-star", args.key));
+        if !args.starred && !args.selected && !scale.touch {
             star = star.group_opacity(0.0, 1.0);
         }
-        if !args.disabled {
-            star = star.on_press(move |s: &mut S, tx: &mut Tx| {
-                on_fav(s, fav_act.clone(), tx);
-            });
+        if !disabled {
+            star = star.on_press(move |s: &mut S, tx: &mut Tx| on(s, toggle.clone(), tx));
         }
-        box_row = box_row.child(star);
+        out = out.pr(if scale.touch { 0.0 } else { 4.0 }).child(star);
     }
-
-    if editable {
-        let sections = args.edit_sections.unwrap_or(&[]);
-        let sec_label = sections_label(sections);
-        let aria = edit_button_accessible_name(
-            &args.name,
-            thinking.as_deref(),
-            &sec_label,
-            args.in_favorites,
-        );
-        let on_fly = hooks.act.clone();
-        let next_fly = if flyout_open { None } else { Some(fly_id.clone()) };
-        // `EditableRow`'s Edit: the level (or "Edit") and a right chevron; open, it is raised
-        // like the open tab (`keycap`).
-        let ink = if flyout_open || args.selected { c.foreground } else { c.muted_foreground };
-        let mut edit_btn = row()
-            .key(format!("{}-edit", args.key))
-            .role("button")
-            .label(aria)
-            .expanded(flyout_open)
-            .h(if args.touch { 44.0 } else { 28.0 })
-            .pl(6.0)
-            .pr(4.0)
-            .gap(2.0)
-            .items_center()
-            .radius(6.0)
-            .focusable(!args.disabled)
-            .disabled(args.disabled)
-            .transition(edit_motion(t))
-            .child(
-                text(thinking.unwrap_or_else(|| "Edit".to_owned()))
-                    .font(TEXT_XS)
-                    .color(ink)
-                    .single_line(),
-            )
-            .child(icon(&i::CHEVRON_RIGHT, 12.0).color(ink).a11y_hidden());
-        if flyout_open {
-            edit_btn = crate::paint::shadows(edit_btn.fill(c.keycap_fill), &t.shadows.keycap_shadow);
-        }
-        if !args.disabled {
-            edit_btn = edit_btn.on_press(move |s: &mut S, tx: &mut Tx| match &next_fly {
-                Some(id) => open_choices(&on_fly, s, id.clone(), first.as_deref(), false, tx),
-                None => on_fly(s, SelectorAct::ToggleFlyout(None), tx),
-            });
-        }
-        box_row = box_row.child(edit_btn);
-        if flyout_open {
-            let list = FlyoutList {
-                key: list_key,
-                label: sec_label,
-                title: args.name.trim().to_owned(),
-                sections,
-                back_to: format!("{}-btn", args.key),
-            };
-            option_flyout(t, &args.key, list, args.disabled, args.touch, hooks, layer);
-        }
-    } else if args.selected {
-        box_row = box_row.child(
-            row()
-                .w(20.0)
-                .pr(4.0)
-                .center()
-                .child(icon(&i::CHECK, 13.0).color(c.foreground).a11y_hidden()),
-        );
-    }
-
-    box_row
+    out
 }
 
-/// `AgentRow`: an agent in "More" or search results.
+/// An agent behind "Add provider" or in the search results, with its state as a badge.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn agent_row<S: 'static>(
     t: &'static Tokens,
@@ -366,144 +239,38 @@ pub(super) fn agent_row<S: 'static>(
     badge: Option<&str>,
     highlighted: bool,
     disabled: bool,
-    touch: bool,
+    scale: Scale,
     on_pick: impl Fn(&mut S, &mut Tx) + 'static,
 ) -> El {
     let c = &t.colors;
-    let h = if touch { 44.0 } else { 28.0 };
     let mut r = row()
         .key(key)
         .role("button")
         .label(tab.name.clone())
         .w_full()
-        .min_h(h)
-        .px(8.0)
-        .gap(8.0)
+        .min_h(scale.row())
+        .px(ROW_PX)
+        .gap(ROW_PX)
         .items_center()
         .radius(6.0)
-        .hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(GHOST_PRESS))
         .focusable(!disabled)
         .disabled(disabled)
-        .child(row().w(16.0).center().child(agent_glyph(t, icons, &tab_icon_data(tab), 14.0, c.foreground.alpha(0.8))))
-        .child(
-            text(tab.name.clone())
-                .font(TEXT_XS)
-                .color(c.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
+        .child(row().w(16.0).center().child(agent_glyph(t, icons, &tab_icon_data(tab), 16.0, c.foreground.alpha(0.8))))
+        .child(text(tab.name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().grow(1.0).shrink().min_w(0.0));
     if highlighted {
-        r = r.fill(c.foreground.alpha(0.06));
+        r = r.fill(c.foreground.alpha(MENU_HIGHLIGHT));
     }
     if let Some(badge) = badge {
-        r = r.child(
-            row()
-                .h(20.0)
-                .px(8.0)
-                .center()
-                .radius(10.0)
-                .fill(c.muted)
-                .child(
-                    text(badge.to_owned())
-                        .font(TEXT_XS)
-                        .color(c.muted_foreground)
-                        .single_line(),
-                ),
-        );
+        r = r.child(if scale.phone {
+            text(badge.to_owned()).font(scale.words()).color(c.muted_foreground).single_line()
+        } else {
+            Badge::new(badge).variant(BadgeVariant::Neutral).build(t)
+        });
     }
     if !disabled {
         r = r.on_press(on_pick);
     }
     r
-}
-
-pub(super) fn hint_row(t: &Tokens, words: String) -> El {
-    row()
-        .w_full()
-        .px(8.0)
-        .pt(6.0)
-        .pb(4.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(&i::ARROW_RIGHT_LEFT, 12.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(
-            text(words)
-                .font(TEXT_XS)
-                .color(t.colors.muted_foreground)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-}
-
-pub(super) fn list_message(t: &Tokens, title: String, detail: Option<&str>, loading: bool) -> El {
-    let c = &t.colors;
-    let mut lead = row().gap(6.0).items_center();
-    if loading {
-        lead = lead.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
-    }
-    lead = lead.child(
-        text(title)
-            .font(TEXT_XS)
-            .color(c.foreground)
-            .wrap(),
-    );
-    let mut box_el = col()
-        .role("status")
-        .w_full()
-        .min_h(64.0)
-        .justify_center()
-        .gap(2.0)
-        .px(8.0)
-        .py(6.0)
-        .child(lead);
-    if let Some(detail) = detail.filter(|d| !d.is_empty()) {
-        box_el = box_el.child(
-            text(detail.to_owned())
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
-                .wrap(),
-        );
-    }
-    box_el
-}
-
-pub(super) fn context_summary(t: &Tokens, usage: &ContextSummaryView, touch: bool) -> El {
-    let c = &t.colors;
-    let h = if touch { 44.0 } else { 32.0 };
-    row()
-        .key("selector-context-summary")
-        .help(usage.title())
-        .w_full()
-        .min_h(h)
-        .px(12.0)
-        .gap(8.0)
-        .items_center()
-        .justify_between()
-        .child(
-            text("Context")
-                .font(TEXT_XS)
-                .color(c.muted_foreground),
-        )
-        .child(
-            row()
-                .gap(4.0)
-                .items_center()
-                .child(
-                    text(format!(
-                        "{} / {}",
-                        token_count(usage.conversation_used),
-                        token_count(usage.conversation_size)
-                    ))
-                    .font(tabular(TEXT_XS))
-                    .color(c.muted_foreground),
-                )
-                .child(
-                    text(format!("· {}%", usage.percent.round() as i64))
-                        .font(tabular(TEXT_XS_MEDIUM))
-                        .color(c.foreground),
-                ),
-        )
 }

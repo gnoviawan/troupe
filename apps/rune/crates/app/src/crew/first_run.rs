@@ -8,6 +8,7 @@ use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode, clip_role_bytes, suggested_id};
 use model::crew_face::Face;
 use model::crew_first_run::{self as rules, NINA, Person};
+use model::privacy::StepOutcome;
 use model::setup::Decision;
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -186,7 +187,7 @@ impl State {
         match self.first_run_choice() {
             WorkspaceMode::Code => {
                 self.first_run.crew.path = Path::Code;
-                self.onboarding_step(1);
+                self.leave_onboarding_step(StepOutcome::Completed);
             }
             WorkspaceMode::Crew if self.crew_card() == CrewCard::On => self.crew_step(Step::Ai),
             WorkspaceMode::Crew => {}

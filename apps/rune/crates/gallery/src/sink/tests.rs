@@ -74,6 +74,33 @@ fn draws_every_primitive() {
     assert!(missing.is_empty(), "the kitchen sink draws no {missing:?}: add a cell for each");
 }
 
+/// The agents tray's cells draw the same nested runs on the desktop and on the phone.
+#[test]
+fn draws_the_nested_agents_tray_and_its_sheet() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let left = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[0]);
+    let steps = |of: &dyn Fn(&str) -> String| ["audit", "parity", "diff", "fonts"].map(|run| left(&of(run)).unwrap_or_else(|| panic!("no {run}")));
+    let words = steps(&|run| format!("subagent-termul-subagent:{run}-detail"));
+    assert!(words.windows(2).all(|w| w[1] > w[0]), "each level steps in on the desktop: {words:?}");
+    let words = steps(&|run| format!("agents-sheet-termul-subagent:{run}-detail"));
+    assert!(words.windows(2).all(|w| w[1] > w[0]), "and on the phone: {words:?}");
+    assert!(left("subagent-update-wake-0-open").is_some(), "an update opens a run the chat holds");
+    assert!(left("subagent-update-wake-1").is_some() && left("subagent-update-wake-1-open").is_none(), "and one it dropped is plain");
+}
+
+/// A past turn's subagents: the desktop and the phone cell show the open line and the folded one.
+#[test]
+fn draws_the_subagents_of_past_turns() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let labels: Vec<String> = rt.elements().into_iter().filter_map(|e| e.label).collect();
+    let count = |label: &str| labels.iter().filter(|l| *l == label).count();
+    for label in ["Ran 4 agents", "Ran 1 agent", "Check parity snapshots, Done", "Review composer copy, Failed", "Find flaky composer tests, Stopped"] {
+        assert!(count(label) >= 2, "{label}: {labels:?}");
+    }
+}
+
 #[test]
 fn builds_in_both_appearances() {
     for light in [false, true] {
@@ -81,5 +108,28 @@ fn builds_in_both_appearances() {
         let mut rt = Runtime::new(state, view, (1440.0, 900.0), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("sink")), "light {light}");
+    }
+}
+
+/// Every listed sample draws its menu, and a press opens each of the menus that take the keyboard.
+#[test]
+fn draws_every_composer_menu() {
+    let mut rt = Runtime::new(State::default(), view, (1440.0, 900.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let drawn = |rt: &Runtime<State>, key: &str| rt.elements().iter().any(|e| e.key.as_deref() == Some(key));
+    for (name, over) in super::menus::STATES {
+        let key = format!("sink-menu-{}-menu", name.replace(' ', "-"));
+        assert_eq!(drawn(&rt, &key), *over > 0.0, "{key}");
+    }
+    for part in ["add", "mode", "connectors"] {
+        rt.update_if(|s, _| {
+            s.overlays.open(super::menus::open_key(part, part));
+            true
+        });
+        rt.frame(0.1);
+        let surface = if part == "add" { "add-menu-menu".to_owned() } else { format!("{part}-menu") };
+        assert!(drawn(&rt, &format!("sink-menu-{part}-{surface}")), "{part}");
+        rt.update_if(|s, _| s.overlays.pop().is_some());
+        rt.frame(0.1);
     }
 }

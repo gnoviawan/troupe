@@ -14,6 +14,8 @@ use super::catalog::CatalogModel;
 
 pub const MAX_VISIBLE_AGENT_TABS: usize = 4;
 pub const MORE_AGENTS_VIEW: &str = "\0more";
+/// The rail's Favorites.
+pub const FAVORITES_VIEW: &str = "\0favorites";
 
 /// V2 track geometry, in px (`AGENT_TRACK` in `selector-model.ts`).
 pub const TRACK_LIST_MAX_HEIGHT: usize = 288; // max-h-72 = 72 * 4
@@ -650,6 +652,19 @@ pub fn stable_agent_tabs(source: &AgentTabSource<'_>, capacity: usize) -> TabSpl
     let group_of = |tab: &AgentTab| agent_group(tab, source.agent_configs, source.current_config_id);
     let ordered = order_agent_tabs(&all, group_of);
     split_agent_tabs(&ordered, capacity, group_of)
+}
+
+/// The rail's agents and the ones behind "Add provider", each in [`order_agent_tabs`]'s order.
+/// The rail holds the agents that are set up, plus the chat's own, the armed and the open one
+/// whatever their state. Its order never follows what is open, so no tile moves on a press.
+#[must_use]
+pub fn rail_agent_tabs(source: &AgentTabSource<'_>) -> TabSplit {
+    let group_of = |tab: &AgentTab| agent_group(tab, source.agent_configs, source.current_config_id);
+    let held = [source.current_config_id, source.armed_config_id, source.view_config_id];
+    let (visible, overflow) = order_agent_tabs(&all_agent_tabs(source), group_of)
+        .into_iter()
+        .partition(|tab| group_of(tab) == AgentGroup::Ready || held.iter().any(|id| agent_tab_selected(tab, *id)));
+    TabSplit { visible, overflow }
 }
 
 /// `tabTrackCapacity`.

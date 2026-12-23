@@ -12,7 +12,7 @@ use model::settings::agents::{
 };
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{AuthMethodView, SetupView, SignInView};
+use ui::composer::selector::{AuthMethodView, SelectorAct, SetupView, SignInView};
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -136,7 +136,7 @@ impl State {
     fn setup_tab(&self, host: &Host) -> Option<sel::AgentTab> {
         let id = self.draft(host)?.selector.setup_config_id.clone()?;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         tab_in(&projection, &id)
     }
 
@@ -215,7 +215,7 @@ impl State {
             return;
         }
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let Some(entry) = tab_in(&projection, config_id)
             .and_then(|tab| tab.entry)
             .filter(|e| e.installable)
@@ -401,24 +401,20 @@ impl State {
         }
     }
 
-    /// `PanelAgentSetup`'s `onReady`: once the agent's models are known, an open desktop panel
-    /// leaves the setup screen and shows them (the phone sheet's routes do this in
-    /// `model_sheet_tick`). Whether a panel changed.
+    /// `PanelAgentSetup`'s `onReady`: once the agent's models are known, an open panel or sheet
+    /// leaves the setup screen and shows them. Whether one changed.
     pub(crate) fn selector_setup_tick(&mut self) -> bool {
         let ready: Vec<(Host, String)> = self
-            .session
-            .composer
-            .drafts
-            .iter()
-            .filter(|(_, draft)| draft.agent_open && draft.selector.setup_config_id.is_some())
-            .filter_map(|(host, draft)| {
-                let setup = self.selector_setup_view(host, draft)?;
-                (setup.phase == SetupPhase::Ready).then(|| (host.clone(), setup.tab.config_id))
+            .open_selector_hosts()
+            .into_iter()
+            .filter_map(|host| {
+                let setup = self.selector_setup_view(&host, self.draft(&host)?)?;
+                (setup.phase == SetupPhase::Ready).then_some((host, setup.tab.config_id))
             })
             .collect();
         for (host, config_id) in &ready {
             log::info!("[composer] an agent is set up from the selector; showing its models");
-            self.draft_mut(host).selector.setup_config_id = None;
+            self.selector_act_plain(host, SelectorAct::SetupBack);
             self.selector_open_agent(host, config_id);
         }
         !ready.is_empty()
@@ -663,7 +659,7 @@ impl State {
     ) -> Option<SetupView<'a>> {
         let id = draft.selector.setup_config_id.clone()?;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, false);
+        let projection = self.selector_projection(host, &ctx);
         let tab = tab_in(&projection, &id)?;
         let stored = self.session.composer.agents.iter().any(|a| a.id == tab.config_id);
         let status = self.session.chat.acp.prepare_status(&tab.config_id, &ctx.cwd);
@@ -707,7 +703,7 @@ impl State {
         })
     }
 
-    fn sign_in_view<'a>(
+    pub(crate) fn sign_in_view<'a>(
         &self,
         host: &Host,
         config_id: &str,
@@ -811,4 +807,4 @@ impl State {
 
 #[cfg(test)]
 #[path = "composer_selector_setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;

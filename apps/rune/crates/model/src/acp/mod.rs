@@ -712,6 +712,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::RetargetWarmPool(config_id, cwd, project_id) => {
             state.retarget_warm_pool(&config_id, &cwd, project_id, &mut fx);
         }
+        Event::ListAgentModels(config_id, cwd, project_id) => state.list_agent_models(config_id, cwd, project_id, &mut fx),
         Event::BrowserStopChanged(event) => approvals::on_browser_stop_changed(&event, &mut fx),
         Event::SetSwitchPendingOption(session_id, patch) => {
             state.set_switch_pending_option(&session_id, patch, &mut fx);

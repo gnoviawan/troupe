@@ -27,12 +27,19 @@ pub use version::{compare_versions, is_newer, normalize_version};
 #[path = "fetch_tests.rs"]
 mod fetch_tests;
 
+// The model names the Unix exes; Windows archives name `.exe` files.
+#[cfg(all(test, not(windows)))]
+#[path = "archive_file_props_tests.rs"]
+mod archive_file_props_tests;
 #[cfg(test)]
 #[path = "archive_tests.rs"]
 mod archive_tests;
 #[cfg(test)]
 #[path = "swap_tests.rs"]
 mod swap_tests;
+#[cfg(test)]
+#[path = "signature_props_tests.rs"]
+mod signature_props_tests;
 #[cfg(test)]
 #[path = "version_tests.rs"]
 mod version_tests;

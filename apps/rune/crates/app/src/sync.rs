@@ -929,6 +929,7 @@ impl State {
                 crate::host::Fetch::Strip(tag) => self.strip_fetched(tag, result),
                 crate::host::Fetch::TroupeConnect(tag) => self.troupe_connect_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
+                crate::host::Fetch::Privacy(tag) => self.privacy_fetched(tag, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv {
                     request,

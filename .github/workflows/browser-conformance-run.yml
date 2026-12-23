@@ -69,7 +69,9 @@ jobs:
           workspaces: src-tauri
           shared-key: ${{ runner.os == 'Windows' && 'rust-windows-check' || 'rust-checks' }}
           cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'macOS' }}
+          # PR Validation's dev runs save the Linux and Windows caches. A macOS cache
+          # would evict one of them from the 10 GB cap to serve a few dev runs a day.
+          save-if: false
 
       - name: Cargo clippy
         working-directory: src-tauri

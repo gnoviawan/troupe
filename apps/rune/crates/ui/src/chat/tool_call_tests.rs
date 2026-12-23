@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::tool_call::{Summary, describe, readable_output};
+use super::tool_call::{Summary, describe, is_running, readable_output};
 
 fn obj(v: Value) -> model::acp::types::Object {
     serde_json::from_value(v).unwrap()
@@ -54,9 +54,20 @@ fn a_run_rolls_up_by_category() {
     .map(obj)
     .collect();
     let refs: Vec<&model::acp::types::Object> = calls.iter().collect();
-    assert_eq!(super::tool_call::summarize(&refs[..5], 0), Some(("Read 1 file, edited 1 file, ran 2 commands, ran 1 search".into(), 1, 1)));
-    assert_eq!(super::tool_call::summarize(&refs, 2), Some(("Thought 2 times, read 1 file, edited 1 file, ran 2 commands, and 2 more".into(), 1, 1)));
-    assert_eq!(super::tool_call::summarize(&[], 0), None);
+    assert_eq!(super::tool_call::summarize(&refs[..5], 0, is_running), Some(("Read 1 file, edited 1 file, ran 2 commands, ran 1 search".into(), 1, 1)));
+    assert_eq!(super::tool_call::summarize(&refs, 2, is_running), Some(("Thought 2 times, read 1 file, edited 1 file, ran 2 commands, and 2 more".into(), 1, 1)));
+    assert_eq!(super::tool_call::summarize(&[], 0, is_running), None);
+}
+
+/// A call still running counts apart from the settled ones, in the present.
+#[test]
+fn a_running_call_reads_in_the_present() {
+    let call = |kind: &str, status: &str| obj(json!({ "toolCallId": "x", "kind": kind, "status": status }));
+    let words = |calls: &[model::acp::types::Object]| super::tool_call::summarize(&calls.iter().collect::<Vec<_>>(), 0, is_running).unwrap().0;
+    assert_eq!(words(&[call("execute", "in_progress")]), "Running 1 command");
+    assert_eq!(words(&[call("execute", "completed"), call("execute", "failed"), call("execute", "pending")]), "Ran 2 commands, running 1 command");
+    assert_eq!(words(&[call("read", "in_progress"), call("read", "in_progress")]), "Reading 2 files");
+    assert_eq!(words(&[call("switch_mode", "in_progress")]), "Switching mode");
 }
 
 /// `formatDuration`.
@@ -271,7 +282,9 @@ mod drawn {
         let find = |rt: &Runtime<S>, key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
         let card = find(&rt, "tool-x").expect("the card");
         assert_eq!((card.radius, card.fill), (12.0, t.colors.card), "a filled card at radius 12");
-        assert!(card.clips, "the output's corners follow the card's");
+        assert!(!card.clips, "a clip on the card itself cuts the reveal glow");
+        let layer = rt.elements().into_iter().find(|e| e.path == format!("{}/#0", card.path)).expect("what the card holds");
+        assert!(layer.clips && layer.rect[2] == card.rect[2], "the output's corners follow the card's");
         assert_eq!(find(&rt, "tool-x-toggle").expect("the header").rect[3], 40.0, "h-10");
         assert!(find(&rt, "tool-x-output").is_none(), "closed: the header alone");
         let (rt, _) = draw(tool.clone(), None, Some(bg.clone()), true);
@@ -358,6 +371,18 @@ mod drawn {
         let (plain, _) = draw(json!({ "toolCallId": "x", "kind": "execute", "status": "in_progress", "rawInput": { "command": "bun run dev" } }), None, None, false);
         assert!(plain.elements().iter().all(|e| !e.key.as_deref().is_some_and(|k| k.contains("-ring-"))), "an unrevealed card has no ring");
         assert_eq!(plain.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x")).expect("the card").rect, card, "the ring takes no room");
+    }
+
+    /// The glow stays round the card: a blurred shadow of this overlay would tint the text under it.
+    #[test]
+    fn the_rings_glow_leaves_the_card_clear() {
+        let mut rt = ringed(true);
+        let card = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("tool-x")).expect("the card").rect;
+        rt.frame(0.0);
+        let blurred = rt.instances().iter().filter(|i| i.params[2] > 0.0 && i.rect[0] <= card[0] && i.rect[1] <= card[1]).count();
+        assert_eq!(blurred, 0, "no blurred shadow over the card");
+        let outside = rt.instances().iter().filter(|i| i.rect[0] < card[0] && i.clip[0] < card[0]).count();
+        assert!(outside >= 4, "the glow is drawn outside the card and not cut: {outside}");
     }
 
     /// 150 ms in, a 1.2 s hold at full opacity, 400 ms out.
