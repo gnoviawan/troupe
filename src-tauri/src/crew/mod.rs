@@ -52,6 +52,7 @@ pub use model::{
 };
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub use store::{CrewStore, CrewView};
+pub(crate) use tool_name::word_parts;
 pub use turns::PausedTurn;
 
 use crate::web::watch::WatchKind;

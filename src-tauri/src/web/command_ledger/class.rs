@@ -132,6 +132,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_routine_cancel_run", CommandClass::idempotent()),
     ("crew_routine_delete", CommandClass::idempotent()),
     ("crew_routine_ask", CommandClass::command(Replay::Payload)),
+    // They change nothing here, but start the member's apps: Write access.
+    ("crew_app_checks", CommandClass::read()),
+    ("crew_app_sample", CommandClass::read()),
     ("crew_list", CommandClass::read()),
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
