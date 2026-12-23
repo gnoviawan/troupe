@@ -78,7 +78,7 @@ iteration's P90 came out at either about 140 ms or about 340 ms.
 
 ## Running it
 
-- **On `feat/android`:** automatic for every push that touches `apps/android/**`,
+- **On `feat/android` and `dev`:** automatic for every push that touches `apps/android/**`,
   `tools/perf-android/**` or the workflow. Base is the push before it, so a red run names the merge
   that made the app slower.
 - **On a PR:** automatic only when the PR changes the workflow or a perf harness. To measure another
