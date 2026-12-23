@@ -10,11 +10,19 @@ export const START_MARKER = '{/* telemetry-events:start */}'
 export const END_MARKER = '{/* telemetry-events:end */}'
 
 const SYSTEM_PREFIX = '$'
-const EXCEPTION_LIST = 'exception_list'
+const STRUCTURED_TYPES: Record<string, string> = {
+  exception_list: 'error message and stack trace',
+  debug_images: 'build ID, memory address and size of the crashed program'
+}
 const MAX_LISTED_CHOICES = 8
 
+function structuredText(type: PropertyType): string | undefined {
+  return typeof type === 'string' ? STRUCTURED_TYPES[type] : undefined
+}
+
 function describeProperty(key: string, type: PropertyType): string {
-  if (type === EXCEPTION_LIST) return `\`${key}\` (error message and stack trace)`
+  const structured = structuredText(type)
+  if (structured) return `\`${key}\` (${structured})`
   if (typeof type === 'string' || 'list' in type) return `\`${key}\``
   if (type.length > MAX_LISTED_CHOICES) return `\`${key}\` (one of ${type.length} fixed values)`
   const values = type.map((value) => `\`${value}\``)
@@ -34,7 +42,7 @@ export function renderTable(catalog: Catalog, docs: EventDocs): string {
   }
   const rows = events.map((event) => {
     const keys = Object.keys(catalog[event])
-      .filter((key) => !key.startsWith(SYSTEM_PREFIX) || catalog[event][key] === EXCEPTION_LIST)
+      .filter((key) => !key.startsWith(SYSTEM_PREFIX) || structuredText(catalog[event][key]))
       .sort()
     const properties =
       keys.length === 0

@@ -163,7 +163,7 @@ impl EventSink for WakeSink {
         }
     }
 
-    fn note_prompt_accepted(&self, session_id: &str, turn_id: Option<&str>) {
+    fn note_prompt_accepted(&self, session_id: &str, turn_id: Option<&str>, _origin: TurnOrigin) {
         if let Some(engine) = self.engine.get().and_then(Weak::upgrade) {
             engine.on_root_prompt_accepted(session_id, turn_id);
         }

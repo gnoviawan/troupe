@@ -1,3 +1,4 @@
+use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::catalog::TelemetryEvent;
+use super::debug_image;
 use super::exception::ExceptionReport;
 use super::sender::{Queued, SendOutcome, Transport};
 use super::state::InstallId;
@@ -32,6 +34,34 @@ pub struct Panic {
     pub location: String,
     pub message: String,
     pub backtrace: String,
+    /// The same frames with their addresses, for [`ExceptionReport::panic`].
+    pub addressed_backtrace: String,
+}
+
+/// Room for well over the frames a report keeps. A backtrace starts at the
+/// panic, so the cut takes the outermost frames.
+const MAX_ADDRESSED_BYTES: usize = 64 * 1024;
+
+struct Capped(String);
+
+impl fmt::Write for Capped {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.0.len() + text.len() > MAX_ADDRESSED_BYTES {
+            return Err(fmt::Error);
+        }
+        self.0.push_str(text);
+        Ok(())
+    }
+}
+
+/// The `{:#}` form is the only one in which std prints addresses.
+pub(super) fn addressed(backtrace: &std::backtrace::Backtrace) -> String {
+    let mut out = Capped(String::new());
+    if write!(out, "{backtrace:#}").is_err() {
+        let whole_lines = out.0.rfind('\n').unwrap_or(0);
+        out.0.truncate(whole_lines);
+    }
+    out.0
 }
 
 impl Panic {
@@ -46,6 +76,7 @@ impl Panic {
             .map(|s| (*s).to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "<non-string panic payload>".to_string());
+        let backtrace = std::backtrace::Backtrace::force_capture();
         Self {
             thread: std::thread::current()
                 .name()
@@ -53,7 +84,8 @@ impl Panic {
                 .to_string(),
             location,
             message,
-            backtrace: std::backtrace::Backtrace::force_capture().to_string(),
+            backtrace: backtrace.to_string(),
+            addressed_backtrace: addressed(&backtrace),
         }
     }
 
@@ -66,6 +98,7 @@ impl Panic {
 }
 
 pub fn install_panic_hook(log: fn(&Panic)) {
+    debug_image::locate();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let panic = Panic::capture(info);
@@ -93,7 +126,12 @@ pub(super) fn record(telemetry: &super::Telemetry, panic: &Panic) {
     if WRITTEN_THIS_RUN.fetch_add(1, Ordering::Relaxed) >= MAX_FILES {
         return;
     }
-    let report = ExceptionReport::panic(&panic.message, &panic.location, &panic.backtrace);
+    let report = ExceptionReport::panic(
+        &panic.message,
+        &panic.location,
+        &panic.addressed_backtrace,
+        debug_image::located(),
+    );
     let now = Utc::now();
     let record = CrashRecord {
         captured_at_ms: now.timestamp_millis(),
