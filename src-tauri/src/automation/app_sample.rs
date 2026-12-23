@@ -212,9 +212,8 @@ fn read_sample(
 /// Whether the text of the answer was over the size cap, so it is no longer
 /// the JSON it may have been.
 fn was_cut(answer: &Value) -> bool {
-    answer
-        .as_object()
-        .is_some_and(|fields| fields.len() == 2 && fields.contains_key("text"))
+    answer.as_object().is_some_and(|fields| fields.len() == 2)
+        && answer["text"].is_string()
         && answer["truncated"] == Value::Bool(true)
 }
 

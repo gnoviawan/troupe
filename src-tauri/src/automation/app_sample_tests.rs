@@ -376,6 +376,11 @@ async fn an_answer_that_cannot_be_read_is_refused_without_its_words() {
         assert_eq!(code, IssueCode::AppCheckFailed);
         assert!(message.starts_with("Mail gave no answer"), "{message}");
     }
+
+    // An app's own fields of these names do not mean that text was cut.
+    host.answers(json!({ "text": [{ "id": "m1" }], "truncated": true }));
+    let sampled = host.sample(request()).await.unwrap();
+    assert_eq!(sampled.lists[0].items.as_str(), "{{result.text}}");
 }
 
 #[tokio::test]

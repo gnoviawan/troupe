@@ -150,16 +150,24 @@ async fn a_refusal_names_its_issue_and_calls_nothing() {
 
 #[tokio::test]
 async fn a_view_only_device_is_refused() {
-    let host = host("ac-view");
+    let mut host = host("ac-view");
     let view_only = ConnectionAccess::granted(test_policy([127, 0, 0, 1], false, true));
+    let mut conn = ConnState::authenticated(view_only);
+    let exec = KeyedExecutor::new(CancellationToken::new());
     for (request, payload) in [
         ("crew_app_checks", json!({ "memberId": "ac-view" })),
         ("crew_app_sample", sample_of("ac-view", "search_mail")),
     ] {
         assert!(matches!(ws_requirement(request), Requirement::Write));
-        let refused = forbidden_reply("r", request, &payload, &view_only, None);
-        assert_eq!(refused.unwrap().err.unwrap().code, "forbidden", "{request}");
+        let frame = json!({ "id": "r", "type": request, "payload": payload }).to_string();
+        assert!(dispatch_connection_text(&frame, &mut conn, &host.env, &exec).await);
+        let Some(Outbound::Reply(refused)) = host.out.recv().await else {
+            panic!("no reply to {request}");
+        };
+        assert_eq!(refused.err.unwrap().code, "forbidden", "{request}");
     }
+    assert_eq!(host.app.list_count(), 0);
+    assert!(host.app.calls.lock().is_empty());
 }
 
 /// All three go through one connection's request queue.

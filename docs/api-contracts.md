@@ -1345,8 +1345,8 @@ answers
 - `count: 0` has no keys: wait for a first item. A `count` over 200 has none either:
   ask the app for fewer. Any other list without keys cannot be watched.
 - `preview` shows the first 5 items as `{title, key?, at?}`. `title` is at most 80
-  characters with secrets removed, and `key` is left out when it looks like a secret.
-  A UUID is shown.
+  characters, with words that look like a secret taken out. `key` is left out when it
+  looks like one; a UUID is shown.
 - With `items`, only that list is answered, after `key` and `time` were tried on it.
   They come first in `keys` and `times`. `key` and `time` need `items`. Without `key`
   the best one found is used. A chosen `key` may repeat, for example to run once per
