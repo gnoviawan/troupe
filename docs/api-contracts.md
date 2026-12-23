@@ -1632,13 +1632,27 @@ Members hand work to each other:
   its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
   When the host does not know that turn any more, because it restarted since, a hand-off is
   refused with `no_turn`.
-- **A group's work stays in the group.** A hand-off is refused with `group_work` when the
-  turn is for a group but does not go on directly with that group's turn: the host started it
-  after a group's sub-agent reported and the chat did other work meanwhile, or it hands over
-  an edited draft of a group's turn. When the host cannot tell whose draft it was, the code is
-  `no_turn`. While a sub-agent of a group's turn runs inside the member's own agent, turns of
-  the chat outside that group are refused too, because the host cannot tell which of the two
-  calls the tool.
+- **A group's work stays in the group.** A hand-off counts for the chat's newest work. It is
+  refused with `group_work` when the turn is for a group and that newest work is not in the
+  same group:
+  - the host started the turn after a group's sub-agent reported, and the chat has done work
+    outside that group since. After another turn of the same group the hand-off is allowed
+    and counts for that newer turn;
+  - the turn hands over an edited draft of a group's turn. When the host cannot tell whose
+    draft it was, the code is `no_turn`.
+
+  While a sub-agent of a group's turn runs inside the member's own agent, hand-offs outside
+  that group are refused with the same code, because the host cannot tell which of the two
+  calls the tool. They work again once the sub-agent has ended. When its end is never
+  reported, they work again once the member's agent process stops.
+
+  The host cannot see two ways out of the group:
+  - a sub-agent of an agent that does not report its sub-agents (recent Claude and Codex
+    adapters do), when it calls the tool while the user talks to the member about something
+    else;
+  - the member's own agent, when it goes on by itself, in a later turn that is not the
+    group's, with what a finished sub-agent or a background command of the group's turn
+    brought.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
   the group's lead, or to the member with the request's first turn. It tells the user what

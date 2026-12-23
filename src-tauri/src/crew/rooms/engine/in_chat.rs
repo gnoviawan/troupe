@@ -151,9 +151,16 @@ impl RoomsEngine {
     pub(super) fn check_stays_in_group(&self, chat: &str, root: &str) -> Result<(), HandOffError> {
         let for_whom = |turn: &str| work_for(Some(self), Some(self.crew.as_ref()), turn);
         let began = self.sink.works_for(chat).ok_or(HandOffError::NoTurn)?;
+        let here = for_whom(root);
+        // An edited draft goes out in a turn that is stored without a group,
+        // also when the draft was a group's.
+        let stays_in = |group: &str| {
+            !root.starts_with(EDIT_TURN) && matches!(&here, WorkFor::Group(here) if here == group)
+        };
         if began != root || root.starts_with(EDIT_TURN) {
             match for_whom(&began) {
                 WorkFor::NoGroup => {}
+                WorkFor::Group(group) if stays_in(&group) => {}
                 WorkFor::Group(_) => return Err(HandOffError::GroupWork),
                 WorkFor::Unknown => return Err(HandOffError::LostTurn),
             }
@@ -161,18 +168,13 @@ impl RoomsEngine {
         // A sub-agent inside the member's agent calls the tool as the member,
         // so one that works for another group may be who asks.
         let helpers = self.sink.helpers_of(chat);
-        let mut others = helpers.iter().filter(|turn| *turn != root).peekable();
-        if others.peek().is_none() {
-            return Ok(());
-        }
-        let here = for_whom(root);
-        let elsewhere = others.any(|turn| match (for_whom(turn), &here) {
-            (WorkFor::NoGroup, _) => false,
-            (WorkFor::Group(other), WorkFor::Group(here)) => other != *here,
-            _ => true,
+        let elsewhere = helpers.iter().any(|turn| match for_whom(turn) {
+            WorkFor::NoGroup => false,
+            WorkFor::Group(group) => !stays_in(&group),
+            WorkFor::Unknown => true,
         });
         if elsewhere {
-            return Err(HandOffError::GroupWork);
+            return Err(HandOffError::GroupHelper);
         }
         Ok(())
     }

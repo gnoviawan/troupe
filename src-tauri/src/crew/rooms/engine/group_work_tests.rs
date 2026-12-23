@@ -79,6 +79,53 @@ async fn a_wake_for_a_groups_sub_agent_after_other_work_hands_nothing_off() {
     release(&mut ends);
 }
 
+/// The chat's newest turn is of the same group, so nothing leaves it.
+#[tokio::test]
+async fn a_wake_after_another_turn_of_the_group_hands_off_in_the_group() {
+    let (host, mut ends) = ana_asks_ben();
+    let first = host.group_turn_ended(&mut ends).await;
+    let newest = host.send("And this", &["ana"]).remove(0);
+    host.runs(&newest).await;
+    release(&mut ends);
+    host.ended(&newest.id).await;
+
+    let woken_for_the_first = |wake: &str| {
+        let sink = &host.engine.sink;
+        sink.wakes_for(&chat_of("ana"), wake, first.clone());
+    };
+    woken_for_the_first("subagent-wake-1");
+    host.ana_runs("subagent-wake-1").await;
+    let handed = host.may_ana_ask_ben().unwrap();
+    assert_eq!(handed.group_id.as_deref(), Some(GROUP));
+    assert_eq!(handed.from_turn_id, Some(newest.id));
+    assert_eq!(handed.hop, 1);
+    release(&mut ends);
+    let replies = host.first(Cause::Replies).await;
+    host.runs(&replies).await;
+    release(&mut ends);
+    host.ended(&replies.id).await;
+
+    // The newest turn is of another group.
+    let other = json!({
+        "id": "other", "name": "Other", "members": ["ana", "ben"], "lead": "ana", "brief": ""
+    });
+    let other: CrewGroup = serde_json::from_value(other).unwrap();
+    host.crew.upsert_group(other).unwrap();
+    let sent = host.engine.send("other", "Go", &[], None).unwrap();
+    let turn = sent.into_iter().find_map(|entry| match entry {
+        Entry::Turn(turn) => Some(*turn),
+        Entry::Message(_) => None,
+    });
+    let turn = turn.unwrap();
+    host.runs(&turn).await;
+    release(&mut ends);
+    host.ended(&turn.id).await;
+    woken_for_the_first("subagent-wake-2");
+    host.ana_runs("subagent-wake-2").await;
+    assert_eq!(host.may_ana_ask_ben().unwrap_err(), REFUSED);
+    release(&mut ends);
+}
+
 #[tokio::test]
 async fn an_edited_draft_of_a_groups_turn_hands_nothing_off() {
     let (host, mut ends) = ana_asks_ben();
@@ -125,6 +172,9 @@ async fn nothing_leaves_the_group_while_its_sub_agent_runs_in_the_members_agent(
 
     host.ana_runs("own-1").await;
     agent.register_subagent(&chat, "of-own").unwrap();
+    let handed = host.engine.hand_off(&chat, "ben", TITLE, "Hi");
+    let told = handed.map(|_| ()).unwrap_err().to_string();
+    assert!(told.contains("once that sub-agent has ended"), "{told}");
     assert_eq!(host.may_ana_ask_ben().unwrap_err(), REFUSED);
     agent.end_subagent("helper").unwrap();
     assert_eq!(host.may_ana_ask_ben().unwrap_err(), REFUSED, "nested runs");

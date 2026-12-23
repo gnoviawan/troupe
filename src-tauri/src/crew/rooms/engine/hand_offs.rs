@@ -28,6 +28,9 @@ pub enum HandOffError {
     LostTurn,
     /// It is, or may be, for a group that the new turn would not be in.
     GroupWork,
+    /// A sub-agent that works for such a group runs in the chat's agent and
+    /// may be who asks.
+    GroupHelper,
     Room(RoomError),
 }
 
@@ -38,7 +41,7 @@ impl HandOffError {
         match self {
             Self::NotAMemberChat => "not_a_member_chat",
             Self::NoTurn | Self::LostTurn => "no_turn",
-            Self::GroupWork => "group_work",
+            Self::GroupWork | Self::GroupHelper => "group_work",
             Self::Room(error) => error.code(),
         }
     }
@@ -61,6 +64,11 @@ impl std::fmt::Display for HandOffError {
                 "this chat still does earlier work of a group, which hands nothing off from this \
                  turn, so nothing was handed off; do it yourself, or tell the user to ask in the \
                  group",
+            ),
+            Self::GroupHelper => f.write_str(
+                "a sub-agent in this chat still does work of a group, and Troupe cannot tell \
+                 whether it or you asked, so nothing was handed off; this works again once that \
+                 sub-agent has ended, so try again then, do it yourself, or tell the user",
             ),
             Self::Room(error) => write!(f, "{error}"),
         }
