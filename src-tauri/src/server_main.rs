@@ -792,6 +792,9 @@ fn main() -> ExitCode {
             server_config_file::telemetry_config(&data_paths.state_dir)
                 .is_some_and(|config| !config.enabled),
         );
+        if !launch.desktop {
+            telemetry.print_notice_if_unrecorded();
+        }
         tokio::spawn(telemetry.run());
         termul_manager_lib::telemetry::crash::test_panic_if_requested();
         match serve(
