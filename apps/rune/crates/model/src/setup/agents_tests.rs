@@ -167,7 +167,8 @@ fn the_crews_default_is_an_agent_known_to_be_signed_in() {
     assert_eq!(id(crew_chosen(&ready, &[], None)).as_deref(), Some("codex-acp"), "one nobody could check beats none");
     assert_eq!(id(crew_chosen(&[], &[], None)), None);
     assert_eq!(crew_heading(false, 1, 2), "Found 1 ready on this computer");
-    assert_eq!(crew_heading(false, 0, 2), "Found 2 on this computer");
+    assert_eq!(crew_heading(false, 0, 2), "2 agents can run on this computer");
+    assert_eq!(crew_heading(false, 0, 1), "1 agent can run on this computer");
     assert_eq!(crew_heading(false, 0, 0), "Found 0 ready on this computer");
     assert_eq!(crew_heading(true, 0, 0), "Looking for agents…");
 }

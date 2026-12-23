@@ -430,7 +430,11 @@ impl State {
         self.session.status = Status::Connecting;
         // The host's Crew view and pending edits are read again on every link. This
         // device's place survives a reconnect to the same host, so the screen keeps it.
-        let kept = self.crew.relink(&self.host_switcher.active_host_id);
+        let unsaved = self.unsaved_jobs();
+        let kept = self.crew.relink(&self.crew_computer());
+        if !kept {
+            self.warn_jobs_left_behind(&unsaved);
+        }
         // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new

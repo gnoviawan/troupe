@@ -379,7 +379,7 @@ fn a_computer_that_tells_its_id_keeps_its_people() {
     let mut s = suggested();
     let was = s.host_switcher.active_host_id.clone();
     s.host_switcher.active_host_id = "host-1".into();
-    s.crew_hires_host_named(&was, "host-1");
+    s.crew_host_named(&was, "host-1");
     s.first_run_tick(1.0);
     assert_eq!(s.first_run.crew.people.len(), 5);
 }
@@ -547,5 +547,14 @@ fn an_agent_nobody_could_check_is_not_ready_and_not_the_crews_default() {
     tap(&mut rt, "agent-codex-acp");
     assert!(shows(&rt, "Continue with Codex"), "it can still be picked");
     edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = None);
-    assert!(shows(&rt, "Found 2 on this computer"));
+    assert!(shows(&rt, "2 agents can run on this computer"));
+
+    edit(&mut rt, |s| {
+        s.first_run.agent = None;
+        s.account_group_mut(model::settings::accounts::Provider::Claude).loading = true;
+    });
+    assert!(!shows(&rt, "Continue with Codex"), "Claude may still turn out to be the one signed in");
+    assert!(shows(&rt, "Continue"));
+    edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).loading = false);
+    assert!(shows(&rt, "Continue with Codex"), "no answer: one nobody could check is offered");
 }

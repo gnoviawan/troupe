@@ -1,12 +1,13 @@
 //! Every typed role reaches the host: each member's newest text waits its turn, a refused save
 //! keeps its text, and a replaced link neither drops a text nor brings an older one back.
 
-use client::ws::Output;
+use client::ws::{AuthenticatedReply, Output};
 use serde_json::json;
-use troupe_protocol::ws::WsError;
+use troupe_protocol::ws::{AuthHost, WsError};
 
 use crate::State;
 use crate::crew_about_tests::{about, last_upsert_call, settle_last_upsert, upserts};
+use crate::host::Host;
 
 const HOST_ROLE: &str = "Help customers. Ask before sending replies.";
 
@@ -167,4 +168,89 @@ fn a_waiting_text_that_meets_someone_elses_change_says_so() {
     s.open_crew_about("mia");
     assert_eq!(s.crew_ui.role.edit.text, "Mine.");
     assert!(s.about_role_conflict(), "the Job tab offers both");
+}
+
+/// Mia's Job tab on a computer that opened without an id and said "host-a" when it signed the
+/// link in.
+fn on_host_a() -> State {
+    let mut s = about();
+    s.crew.host = Some(s.host_switcher.active_host_id.clone());
+    s.apply(Output::Authenticated(AuthenticatedReply {
+        host: Some(AuthHost {
+            id: "host-a".into(),
+            display_name: "Studio".into(),
+            public_spki: "spki-a".into(),
+            generation: 1,
+        }),
+        ..Default::default()
+    }));
+    s
+}
+
+/// What a switch through Troupe Connect does to the crew: the link moves, `active_host_id` stays.
+/// The commands sent before it are no longer listed.
+fn open_computer(s: &mut State, host_id: &str) {
+    s.crew_opens_computer(host_id);
+    s.reset_for_host_switch();
+    s.connect(Host::quiet_for(host_id, &format!("https://relay.example/{host_id}")));
+    s.crew_watched(crew(json!({"mia": HOST_ROLE})));
+}
+
+#[test]
+fn the_text_of_a_removed_member_goes_with_them() {
+    let mut s = about();
+    s.set_member_field("mia", "notify", json!("quiet"));
+    write_role(&mut s, "mia", "Mia, not sent yet.");
+    write_role(&mut s, "leo", "Leo sorts the inbox.");
+    // Another window lets Mia go while both texts wait.
+    let mut left = crew(json!({}));
+    left["members"].as_array_mut().expect("members").remove(0);
+    s.crew_watched(left);
+    settle_last_upsert(&mut s);
+    assert_eq!(pairs(&saves(&s)), [("leo", "Leo sorts the inbox.")]);
+    assert!(toasts(&s).is_empty(), "there is no job to open and choose in");
+    let role = &s.crew_ui.role;
+    assert!(!role.queued.contains_key("mia") && !role.drafts.contains_key("mia") && !role.unanswered.contains_key("mia"));
+}
+
+#[test]
+fn a_computer_that_tells_its_id_keeps_the_texts_typed_before() {
+    let mut s = on_host_a();
+    write_role(&mut s, "mia", "Mia, first try.");
+    s.connect(Host::quiet());
+    s.crew_watched(crew(json!({"mia": HOST_ROLE})));
+    let sent = saves(&s);
+    assert_eq!(pairs(&sent[1..]), [("mia", "Mia, first try.")], "sent again on the new link");
+    assert!(toasts(&s).is_empty());
+}
+
+#[test]
+fn a_waiting_text_is_not_written_to_the_same_member_of_another_computer() {
+    let mut s = on_host_a();
+    write_role(&mut s, "mia", "Mia of host-a.");
+    write_role(&mut s, "leo", "Leo of host-a.");
+    let active = s.host_switcher.active_host_id.clone();
+
+    open_computer(&mut s, "host-b");
+    assert_eq!(s.host_switcher.active_host_id, active, "the switch does not say so");
+    assert!(saves(&s).is_empty(), "host-b's Mia and Leo keep their jobs");
+    s.open_crew_member("mia");
+    s.open_crew_about("mia");
+    assert_eq!(s.crew_ui.role.edit.text, HOST_ROLE);
+    assert_eq!(
+        toasts(&s),
+        [(
+            "2 jobs may not be saved".to_owned(),
+            Some("You opened another computer first. Check it when you come back to this one.".to_owned())
+        )]
+    );
+}
+
+#[test]
+fn pairing_again_with_the_same_computer_keeps_the_waiting_text() {
+    let mut s = on_host_a();
+    write_role(&mut s, "mia", "Mia, first try.");
+    open_computer(&mut s, "host-a");
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
+    assert!(toasts(&s).is_empty());
 }

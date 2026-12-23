@@ -251,6 +251,7 @@ impl State {
             self.troupe_connect.switch_seq += 1;
             self.overlays.close(crate::settings_view::APP);
             self.route = Route::Workspace;
+            self.crew_opens_computer(host_id);
             self.reset_for_host_switch();
             self.session.server = local_cfg.base_url.clone();
             self.session.remote_host = None;
@@ -347,6 +348,7 @@ impl State {
 
         self.overlays.close(crate::settings_view::APP);
         self.route = Route::Workspace;
+        self.crew_opens_computer(host_id);
         self.reset_for_host_switch();
         self.session.server = base_url.clone();
         let race_host = remote_host.as_ref().map(|h| h.id.clone());
@@ -397,6 +399,7 @@ impl State {
             self.troupe_connect.remote_connect_repos.clone(),
             &self.troupe_connect.local_host_repos,
         );
+        self.follow_waiting_chats();
         self.session.sync = Default::default();
         // The sidebar layout's record, queued edits and read flags were the last host's: the
         // next host's first frame must not replay them (a same-host reconnect keeps them).

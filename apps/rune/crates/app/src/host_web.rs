@@ -77,6 +77,11 @@ impl Host {
         &self.config.client_instance_id
     }
 
+    /// The computer and route this link was made for.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
     pub fn set_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
         crate::host_plaintext::set_verdict(self, verdict);

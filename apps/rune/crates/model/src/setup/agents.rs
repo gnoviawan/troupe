@@ -270,7 +270,11 @@ pub fn heading(loading: bool, ready: usize) -> String {
 /// Crew's title: `signed_in` of the `usable` agents are ready for sure.
 #[must_use]
 pub fn crew_heading(loading: bool, signed_in: usize, usable: usize) -> String {
-    if !loading && signed_in == 0 && usable > 0 { format!("Found {usable} on this computer") } else { heading(loading, signed_in) }
+    match usable {
+        1 if !loading && signed_in == 0 => "1 agent can run on this computer".to_owned(),
+        2.. if !loading && signed_in == 0 => format!("{usable} agents can run on this computer"),
+        _ => heading(loading, signed_in),
+    }
 }
 
 /// The footnote's toggle, shown only when some agents sit behind it.

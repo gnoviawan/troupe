@@ -795,7 +795,7 @@ impl State {
                         || self.host_switcher.active_host_id == current.id)
                 {
                     let was = std::mem::replace(&mut self.host_switcher.active_host_id, current.id.clone());
-                    self.crew_hires_host_named(&was, &current.id);
+                    self.crew_host_named(&was, &current.id);
                 }
                 self.host_switcher.offline_reconnecting = false;
                 self.host_switcher.blocked_route_reason = None;

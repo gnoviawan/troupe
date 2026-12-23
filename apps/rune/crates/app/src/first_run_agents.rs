@@ -441,10 +441,16 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> E
     let ready: Vec<&SupportedEntry> = entries.iter().filter(|e| s.onboarding_status(e) == rules::Status::Ready).collect();
     let loading = ui.checking && entries.is_empty();
     let picked = s.first_run.agent.as_deref();
+    let mut undecided = false;
     let (chosen, title) = if spec.crew {
         let signed_in: Vec<&SupportedEntry> =
             ready.iter().copied().filter(|e| s.onboarding_sign_in(&e.id) == Some(SignIn::Ready)).collect();
-        (rules::crew_chosen(&ready, &signed_in, picked), rules::crew_heading(loading, signed_in.len(), ready.len()))
+        // A sign-in check that still runs may find the agent to start on, so none is offered yet.
+        undecided = picked.is_none()
+            && signed_in.is_empty()
+            && entries.iter().any(|e| s.onboarding_sign_in(&e.id) == Some(SignIn::Checking));
+        let chosen = rules::crew_chosen(&ready, &signed_in, picked).filter(|_| !undecided);
+        (chosen, rules::crew_heading(loading, signed_in.len(), ready.len()))
     } else {
         (rules::chosen(&ready, picked), rules::heading(loading, ready.len()))
     };
@@ -504,7 +510,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> E
         content = content.child(touch(toggle, phone));
     }
     let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
-    let nobody = !ui.checking && chosen.is_none();
+    let nobody = !ui.checking && !undecided && chosen.is_none();
     if nobody {
         end = end.child(text(spec.hint).font(TEXT_XS).color(c.muted_foreground));
     }

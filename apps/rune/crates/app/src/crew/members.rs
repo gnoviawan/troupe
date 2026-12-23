@@ -250,6 +250,7 @@ impl State {
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
             self.hire_landed(&id);
         }
+        self.drop_gone_roles();
         self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);

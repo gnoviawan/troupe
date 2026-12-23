@@ -63,6 +63,13 @@ pub(crate) struct RoleDraft {
     locked: bool,
 }
 
+impl RoleDraft {
+    /// The user changed the host's text.
+    pub(crate) fn changed(&self) -> bool {
+        self.edit.text != self.opened
+    }
+}
+
 pub(crate) struct RoleEdit {
     pub member: Option<String>,
     pub edit: TextEdit,
@@ -396,6 +403,7 @@ impl State {
             self.crew_ui.role.flush_queued_after_watch |= !self.crew_ui.role.queued.is_empty();
             return;
         }
+        self.drop_gone_roles();
         while let Some((id, role)) = self.crew_ui.role.queued.pop_first() {
             if self.role_write_conflicted(&id, &role) {
                 self.warn_role_not_saved(&id);
@@ -405,6 +413,20 @@ impl State {
             if self.crew_ui.mutation_pending {
                 return;
             }
+        }
+    }
+
+    /// The texts of members who left the crew go with them.
+    pub(crate) fn drop_gone_roles(&mut self) {
+        let members = &self.crew.members;
+        let here = |id: &String| members.iter().any(|m| m.id == *id);
+        let role = &mut self.crew_ui.role;
+        let waiting = role.queued.len();
+        role.queued.retain(|id, _| here(id));
+        role.drafts.retain(|id, _| here(id));
+        role.unanswered.retain(|id, _| here(id));
+        if role.queued.len() < waiting {
+            log::info!("[crew.about] dropped {} waiting ROLE.md save(s) of removed members", waiting - role.queued.len());
         }
     }
 

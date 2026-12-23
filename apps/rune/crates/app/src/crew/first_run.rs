@@ -123,7 +123,7 @@ pub struct CrewRun {
     /// The app whose "who may use it" menu is open.
     pub app: Option<String>,
     /// The computer these people are for: another one never gets their hires.
-    host: Option<String>,
+    pub(super) host: Option<String>,
     /// Stands in for a field whose row is gone.
     spare: TextEdit,
 }
@@ -256,12 +256,13 @@ impl State {
         log::info!("[crew] suggested {} people, matched={}", found.people.len(), found.matched);
         let nina = !self.crew.members.iter().any(|m| m.job == NINA.job);
         let people = nina.then_some(&NINA).into_iter().chain(found.people);
+        let host = self.crew_computer();
         let run = &mut self.first_run.crew;
         // Someone the user added by hand stays when they change the answer.
         let by_hand = std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none());
         run.people = people.map(Candidate::suggested).chain(by_hand).collect();
         run.asked = Some(Asked { answer, matched: found.matched });
-        run.host = Some(self.host_switcher.active_host_id.clone());
+        run.host = Some(host);
         if !self.onboarding_shown() {
             self.first_run.crew.in_crew = true;
         }
@@ -357,14 +358,6 @@ impl State {
         self.first_run.crew.stale = false;
     }
 
-    /// The computer opened as `was` told its id. It is the same one, so its people stay.
-    pub(crate) fn crew_hires_host_named(&mut self, was: &str, id: &str) {
-        let run = &mut self.first_run.crew;
-        if run.host.as_deref() == Some(was) {
-            run.host = Some(id.to_owned());
-        }
-    }
-
     /// Hires are held until the link and the host's crew are back.
     pub(super) fn crew_hires_offline(&self) -> bool {
         let run = &self.first_run.crew;
@@ -374,7 +367,7 @@ impl State {
     /// Sends the next hire in line once nothing else is writing the crew. Runs after each
     /// answer and on every poll, so the line goes on after a busy write or a dropped link.
     pub(crate) fn crew_hire_next(&mut self) {
-        if self.first_run.crew.host.as_ref().is_some_and(|h| *h != self.host_switcher.active_host_id) {
+        if self.first_run.crew.host.as_ref().is_some_and(|h| *h != self.crew_computer()) {
             log::info!("[crew] another computer opened: its crew gets none of these hires");
             self.first_run.crew = CrewRun::default();
             return;

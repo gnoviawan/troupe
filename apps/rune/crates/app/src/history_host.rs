@@ -214,18 +214,36 @@ impl State {
         }
     }
 
-    /// The reads that opens in flight wait on. The client of a replaced link never answers them.
+    /// The window leaves for another computer, and the lookups the deferred chats wait on go with
+    /// the link. They are followed here, from the end of their transcript, so that none of them is
+    /// asked of the next computer.
+    pub(crate) fn follow_waiting_chats(&mut self) {
+        for follow in std::mem::take(&mut self.session.chat.deferred_history_follows).into_values() {
+            if self.deferred_history_follow_current(&follow) {
+                self.follow_history(&follow.session_id, follow.log_epoch);
+            }
+        }
+        self.session.chat.unfollowed.clear();
+    }
+
+    /// The reads a chat in the window waits on: the ones of its open, and the older page the
+    /// reader scrolled up for. The client of a replaced link never answers them.
     pub(crate) fn history_open_reads(&self) -> Vec<CallId> {
         let mut reads: Vec<CallId> = self
             .session.sync
             .pending
             .iter()
             .filter(|(_, pending)| match pending {
-                Pending::Payload(effect) | Pending::Agent(effect) => matches!(
+                Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect) => matches!(
                     &**effect,
                     Effect::ListHostAgents { .. }
                         | Effect::ReadSessionPayload {
-                            read: PayloadRead::HistoryTail(_) | PayloadRead::History(_) | PayloadRead::Walk(_),
+                            read: PayloadRead::HistoryTail(_)
+                                | PayloadRead::History(_)
+                                | PayloadRead::Walk(_)
+                                | PayloadRead::Older { .. }
+                                | PayloadRead::OlderAt { .. }
+                                | PayloadRead::OlderBand(_),
                             ..
                         }
                 ),
@@ -243,10 +261,10 @@ impl State {
     /// like it lost its agent.
     pub(crate) fn ask_history_reads_again(&mut self, reads: Vec<CallId>) {
         if !reads.is_empty() {
-            log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat's open waits on", reads.len());
+            log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat waits on", reads.len());
         }
         for call in reads {
-            let Some(Pending::Payload(effect) | Pending::Agent(effect)) = self.session.sync.pending.remove(&call) else {
+            let Some(Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = self.session.sync.pending.remove(&call) else {
                 continue;
             };
             if let Some(effect) = self.run_history_effect(*effect) {
