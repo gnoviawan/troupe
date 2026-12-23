@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::events::{day_start, AppItems, EventTrigger};
 use super::initiative::{
     holding, topic_key, Answer, Facts, Hire, Holding, Hours, Idea, IdeaState, Level, Settings,
-    SettingsChange, MAX_LOOKS_PER_MEMBER,
+    SettingsChange, StartOutcome, MAX_LOOKS_PER_MEMBER,
 };
 use super::model::{
     Automation, AutomationId, Edge, EdgeSource, Graph, Node, NodeId, NodeSpec, Port, Purpose,
@@ -214,6 +214,7 @@ impl AutomationService {
             &Facts {
                 now_ms,
                 looks_on: looks.iter().any(Automation::armed),
+                agent_unsupported: on && self.engine().agent_unsupported(hire),
                 paused: paused.is_some(),
                 paused_until: paused.and_then(|paused| paused.until),
                 looks_today: counted.looks_today,
@@ -292,9 +293,7 @@ impl AutomationService {
         let store = self.engine().store();
         let saved = store.set_initiative(hire, base_revision, change, self.engine().now_ms())?;
         if saved.settings.level == Level::Quiet {
-            for look in store.looks(hire)? {
-                self.engine().cancel_automation(&look.id);
-            }
+            self.stop_looks(hire)?;
         }
         log::info!(
             "[Automation] initiative of {} saved at revision {} ({:?})",
@@ -306,7 +305,16 @@ impl AutomationService {
         Ok(())
     }
 
-    /// Makes or changes a look of `hire`. The app is asked first when the
+    /// Stops the looks of `hire` that run now.
+    pub fn stop_looks(&self, hire: &Hire) -> ServiceResult<()> {
+        for look in self.engine().store().look_ids(hire)? {
+            self.engine().cancel_automation(&look);
+        }
+        Ok(())
+    }
+
+    /// Makes or changes a look of `hire`. A change stops a run that began
+    /// before it. The app is asked first when the
     /// look will be on and did not watch the same list before.
     pub async fn save_look(
         &self,
@@ -376,6 +384,9 @@ impl AutomationService {
             hire.member,
             saved.revision
         );
+        if base.is_some() {
+            self.engine().cancel_automation(&saved.id);
+        }
         self.changed(&saved);
         Ok(saved)
     }
@@ -390,15 +401,19 @@ impl AutomationService {
         let Some(look) = store.get(id)? else {
             return Ok(());
         };
-        if look.revision != revision {
-            return Err(ServiceError::RevisionConflict {
-                current: look.revision,
-            });
+        if !store.delete_look(id, revision, self.engine().now_ms())? {
+            // Changed, or deleted by somebody else just now.
+            return match store.get(id)? {
+                Some(look) => Err(ServiceError::RevisionConflict {
+                    current: look.revision,
+                }),
+                None => Ok(()),
+            };
         }
-        match self.delete_loaded(&look) {
-            Err(ServiceError::NotFound(_)) => Ok(()),
-            result => result,
-        }
+        self.engine().cancel_automation(id);
+        log::info!("[Automation] deleted look {id}");
+        self.changed(&look);
+        Ok(())
     }
 
     pub fn answer_idea(&self, id: &str, answer: Answer) -> Result<Idea, IdeaRefusal> {
@@ -412,10 +427,10 @@ impl AutomationService {
         self.idea_changed(self.engine().store().claim_idea(id, text, now))
     }
 
-    /// Ends the start of an idea: it went to `chat_id`, or waits again.
-    pub fn end_start(&self, id: &str, chat_id: Option<String>) -> Result<Idea, IdeaRefusal> {
+    /// Ends the start of an idea: it was sent, or waits again.
+    pub fn end_start(&self, id: &str, outcome: StartOutcome) -> Result<Idea, IdeaRefusal> {
         let now = self.engine().now_ms();
-        self.idea_changed(self.engine().store().end_start(id, chat_id, now))
+        self.idea_changed(self.engine().store().end_start(id, outcome, now))
     }
 
     pub fn unmute_topic(&self, hire: &Hire, topic: &str) -> ServiceResult<()> {

@@ -14,7 +14,7 @@ use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
 use crate::acp::config::AgentConfig;
 use crate::automation::events::arrived_text;
-use crate::automation::initiative::Hire;
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
 use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
@@ -44,9 +44,13 @@ pub trait MemberChats: Send + Sync {
     /// What `agent_id` starts from; `None` when it is not installed here.
     fn agent(&self, agent_id: &str) -> Option<AgentConfig>;
 
-    /// How full the plan is that `agent` runs on, in percent; `None` when it
-    /// cannot be read.
-    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<f64>>;
+    /// How full the plan is that `agent` runs on; `None` when it cannot be
+    /// read.
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>>;
+
+    /// Whether the chat that is the home chat of `hire` when this is called
+    /// holds the turn `turn_id`: never [`StartOutcome::Sent`].
+    fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome>;
 
     /// Starts one turn in the member's home chat, opening the chat first
     /// when needed, and waits for the turn to end. `started` gets the chat

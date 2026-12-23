@@ -18,8 +18,9 @@ use crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID;
 use crate::acp::claude_limit::CLAUDE_CONFIG_ID;
 use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
 use crate::acp::config::AgentConfig;
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::AcpManager;
-use crate::automation::initiative::Hire;
+use crate::automation::initiative::{turn_id, Hire, PlanReading, StartOutcome};
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
@@ -80,8 +81,17 @@ pub fn view(
     let mut ideas = Vec::new();
     let hires = crew.members.iter().filter_map(hire);
     for hire in hires.filter(|hire| only.is_none_or(|only| *only == hire.member)) {
-        members.push(member_view(service, crew, &hire)?);
-        ideas.extend(service.member_ideas(&hire)?);
+        let read = member_view(service, crew, &hire)
+            .and_then(|member| Ok((member, service.member_ideas(&hire)?)));
+        match read {
+            Ok((member, its)) => {
+                members.push(member);
+                ideas.extend(its);
+            }
+            Err(error) if only.is_some() => return Err(error),
+            // One member that cannot be read hides no other.
+            Err(error) => log::warn!("[crew-initiative] {} is left out: {error}", hire.member),
+        }
     }
     ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
     Ok(InitiativeView { members, ideas })
@@ -98,6 +108,51 @@ pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
         }
     });
     json!(view)
+}
+
+/// Stops the looks of every member who is paused now.
+pub(super) fn stop_paused(service: &AutomationService, crew: &CrewState) {
+    let paused = crew
+        .members
+        .iter()
+        .filter(|member| paused(crew, member).is_some());
+    for hire in paused.filter_map(hire) {
+        if let Err(error) = service.stop_looks(&hire) {
+            log::warn!(
+                "[crew-initiative] the looks of {} not stopped: {error}",
+                hire.member
+            );
+        }
+    }
+}
+
+/// Whether `chat` holds the turn `turn_id`. The host records a turn when the
+/// agent accepts it, so one that a crash cut short is found too.
+pub(super) async fn find_turn(
+    history: Option<Arc<SessionPersistence>>,
+    chat: Option<String>,
+    turn_id: String,
+) -> StartOutcome {
+    let (Some(history), Some(chat)) = (history, chat) else {
+        return StartOutcome::NotSent;
+    };
+    match history.replay_after_async(chat.clone(), 0).await {
+        Ok(records) => {
+            let held = records.iter().any(|record| {
+                record.type_ == "user_prompt" && record.payload["turnId"] == turn_id.as_str()
+            });
+            if held {
+                StartOutcome::Found(chat)
+            } else {
+                StartOutcome::NotSent
+            }
+        }
+        Err(SessionPersistenceError::SessionNotFound) => StartOutcome::NotSent,
+        Err(_) => {
+            log::warn!("[crew-initiative] the chat of an unfinished start cannot be read");
+            StartOutcome::Unknown
+        }
+    }
 }
 
 /// What the member gets, and the transcript shows, when a person starts an
@@ -143,12 +198,13 @@ pub async fn start_idea(
         .service
         .claim_idea(id, text)
         .map_err(IdeaStartError::Refused)?;
+    let service = Arc::clone(&host.service);
     let started = tokio::spawn(async move {
         let text = idea_text(&idea.body.title, &idea.body.text);
         let turn = Turn {
             content: text.clone(),
             record: text,
-            turn_id: format!("idea-{}", idea.id),
+            turn_id: turn_id(&idea.id),
             origin: TurnOrigin::User,
             max_wait: host.busy_wait,
         };
@@ -164,8 +220,12 @@ pub async fn start_idea(
             &never,
         )
         .await;
-        let chat = started.as_ref().ok().map(|started| started.chat.0.clone());
-        match host.service.end_start(&idea.id, chat) {
+        let outcome = match &started {
+            Ok(started) if started.running.is_some() => StartOutcome::Sent(started.chat.0.clone()),
+            Ok(started) => StartOutcome::Found(started.chat.0.clone()),
+            Err(_) => StartOutcome::NotSent,
+        };
+        match host.service.end_start(&idea.id, outcome) {
             // Not found: let go meanwhile, and its ideas with it.
             Ok(_) | Err(IdeaRefusal::NotFound) => {}
             Err(error) => log::error!(
@@ -185,28 +245,33 @@ pub async fn start_idea(
         log::info!("[crew-initiative] idea {} went to {member}", idea.id);
         Ok::<_, StartError>(started.chat.0)
     });
-    started
-        .await
-        .unwrap_or(Err(StartError::Unavailable("start_failed")))
-        .map_err(IdeaStartError::Chat)
+    let started = started.await.unwrap_or_else(|_| {
+        // It panicked, and nothing else would end the start before a restart.
+        if let Err(error) = service.end_start(id, StartOutcome::Unknown) {
+            log::error!("[crew-initiative] the start of idea {id} not ended: {error:?}");
+        }
+        Err(StartError::Unavailable("start_failed"))
+    });
+    started.map_err(IdeaStartError::Chat)
 }
 
 /// The fullest plan window of the account `agent` runs on without a project,
-/// in percent. `None` when nothing says: another agent, or one that brings a
-/// login of its own.
-pub async fn plan_used(acp: &AcpManager, agent: &AgentConfig) -> Option<f64> {
+/// with when it was read. `None` when nothing says: another agent, or one that
+/// brings a login of its own.
+pub async fn plan_used(acp: &AcpManager, agent: &AgentConfig) -> Option<PlanReading> {
     let own_login = |name: &str| {
         agent
             .env
             .get(name)
             .is_some_and(|value| !value.trim().is_empty())
     };
-    match agent.config_id.as_deref()? {
+    let (percent, at) = match agent.config_id.as_deref()? {
         CLAUDE_CONFIG_ID if !own_login("CLAUDE_CONFIG_DIR") => acp.claude_agent().plan_used().await,
         CODEX_ACP_CONFIG_ID if !own_login(CODEX_HOME_ENV) => acp.codex_agent().plan_used().await,
         ANTIGRAVITY_ACP_CONFIG_ID if !own_login(GEMINI_HOME_ENV) => {
             acp.antigravity_agent().plan_used()
         }
         _ => None,
-    }
+    }?;
+    Some(PlanReading { percent, at })
 }

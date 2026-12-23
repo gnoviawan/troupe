@@ -143,6 +143,7 @@ CREATE TABLE automation_event_seen (
 );
 "#, r#"
 ALTER TABLE automation ADD COLUMN purpose TEXT NOT NULL DEFAULT 'routine';
+ALTER TABLE automation_run ADD COLUMN thought_at INTEGER;
 CREATE TABLE crew_initiative (
     member_id TEXT NOT NULL,
     hire INTEGER NOT NULL,

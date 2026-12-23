@@ -20,6 +20,7 @@ use crate::acp::AcpManager;
 use crate::automation::engine::{
     Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
 use crate::web::WsRelaySink;
 
@@ -251,8 +252,18 @@ impl MemberChats for HostMemberChats {
         (self.resolve)(agent_id)
     }
 
-    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<f64>> {
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>> {
         super::initiative::plan_used(&self.acp, agent).boxed()
+    }
+
+    fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome> {
+        let crew = super::installed().map(|crew| crew.state());
+        let chat = crew
+            .as_ref()
+            .and_then(|crew| crew.member(hire.member.as_str()))
+            .filter(|member| super::initiative::hire(member).as_ref() == Some(hire))
+            .and_then(|member| member.chat_id.clone());
+        super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
     }
 
     fn post(

@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::agents::AgentRegistry;
-use super::initiative::Hire;
+use super::initiative::{turn_id, Hire, StartOutcome};
 use super::looks::is_look_graph;
 use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
@@ -41,6 +41,7 @@ use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
 pub use chat::{Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use executor::WalkResult;
+use look::PlanRead;
 use crate::acp::AcpManager;
 
 pub const TICK: Duration = Duration::from_secs(30);
@@ -132,7 +133,7 @@ pub struct Engine {
     /// Held while a look thinks: one at a time on the whole host.
     thinking: tokio::sync::Semaphore,
     /// How full each member's plan was when last read, for what Crew shows.
-    plan_reads: Mutex<HashMap<Hire, Option<f64>>>,
+    plan_reads: Mutex<HashMap<Hire, PlanRead>>,
 }
 
 impl Engine {
@@ -222,9 +223,7 @@ impl Engine {
         if let Err(error) = self.store.reconcile_stranded(now) {
             log::error!("[Automation] boot reconcile failed: {error}");
         }
-        if let Err(error) = self.store.reset_starting() {
-            log::error!("[Automation] unfinished starts of ideas not reset: {error}");
-        }
+        self.settle_starts();
         self.arm_parked();
         self.fire_due(RunTrigger::CatchUp);
         self.prune(now);
@@ -254,6 +253,47 @@ impl Engine {
         }
         if let Err(error) = self.store.prune_ideas(now) {
             log::warn!("[Automation] prune of ideas failed: {error}");
+        }
+    }
+
+    /// Ends the starts a dead process left unfinished. Until the chat was
+    /// read an idea stays `starting`: its turn may have run.
+    fn settle_starts(self: &Arc<Self>) {
+        let ideas = match self.store.starting_ideas() {
+            Ok(ideas) => ideas,
+            Err(error) => {
+                log::error!("[Automation] unfinished starts of ideas not read: {error}");
+                return;
+            }
+        };
+        for idea in ideas {
+            // Asked now, before anything gives the member another chat.
+            let turn = self
+                .member_chats
+                .as_ref()
+                .map(|chats| chats.find_turn(&idea.hire, turn_id(&idea.id)));
+            let engine = Arc::clone(self);
+            self.tasks.spawn(async move {
+                let outcome = match turn {
+                    Some(turn) => turn.await,
+                    None => StartOutcome::Unknown,
+                };
+                let ended = engine.store.end_start(&idea.id, outcome, engine.now_ms());
+                match ended {
+                    Ok(ended) => {
+                        log::info!(
+                            "[Automation] the unfinished start of idea {} is now {:?}",
+                            ended.id,
+                            ended.state
+                        );
+                        engine.notify(&Scope::member_key(&ended.hire.member), None);
+                    }
+                    Err(error) => log::error!(
+                        "[Automation] the start of idea {} not ended: {error:?}",
+                        idea.id
+                    ),
+                }
+            });
         }
     }
 
@@ -476,7 +516,7 @@ impl Engine {
         cancel: CancellationToken,
     ) {
         if is_look_graph(&run.graph) {
-            self.run_look(&run, &cancel).await;
+            self.run_look(&run, &project_id, &cancel).await;
             self.release_active(&run);
             self.notify(&project_id, Some(&run.automation_id));
             return;

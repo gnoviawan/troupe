@@ -6,14 +6,14 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use super::runs::{settle_in, Cadence, CANCELLED_REASON};
+use super::runs::{get_run, settle_in, Cadence, CANCELLED_REASON};
 use super::{
     create_in, events, from_i64, from_wire, get_live, read_automation, save_approved_in, to_i64,
     AutomationStore, SettleOutcome, StoreError, StoreResult,
 };
-use crate::automation::events::EventTrigger;
+use crate::automation::events::{day_start, EventTrigger};
 use crate::automation::initiative::{
-    Answer, Draft, Hire, Idea, IdeaBody, IdeaState, Level, Settings, SettingsChange,
+    Answer, Draft, Hire, Idea, IdeaBody, IdeaState, Level, Settings, SettingsChange, StartOutcome,
     IDEA_LIFETIME_MS, MAX_IDEAS_PER_LOOK, MAX_LOOKS_PER_MEMBER, MAX_OPEN_IDEAS, REPEAT_WINDOW_MS,
     RESTORE_WINDOW_MS,
 };
@@ -41,7 +41,7 @@ pub struct StoredInitiative {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LookFacts {
-    /// Looks that got items since the day began.
+    /// Looks that thought, or run, since the day began.
     pub looks_today: u32,
     pub open_ideas: usize,
 }
@@ -92,7 +92,8 @@ impl AutomationStore {
     /// Changes the settings of `hire` if they are still at `base_revision`. A
     /// new cadence moves the looks with it. Looks start over when the member
     /// stops being quiet: what is there by then is not new. A person's save
-    /// also ends the wait after failed looks.
+    /// also ends the wait after failed looks. A look that cannot be read stays
+    /// as it is: it must not keep a person from turning the member off.
     pub fn set_initiative(
         &self,
         hire: &Hire,
@@ -153,6 +154,39 @@ impl AutomationStore {
         looks_in(&*self.conn()?, hire)
     }
 
+    /// The ids of [`Self::looks`] and of looks that cannot be read.
+    pub fn look_ids(&self, hire: &Hire) -> StoreResult<Vec<AutomationId>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare(&format!(
+            "SELECT id FROM automation WHERE deleted_at IS NULL AND {LOOKS}"
+        ))?;
+        let rows = stmt.query_map(params![Scope::member_key(&hire.member), hire.at], |r| {
+            r.get::<_, String>(0)
+        })?;
+        let ids = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok(ids.into_iter().map(AutomationId::from).collect())
+    }
+
+    /// Deletes the look `id` while it is at `revision`; whether it did.
+    pub fn delete_look(&self, id: &AutomationId, revision: u64, now_ms: i64) -> StoreResult<bool> {
+        let changed = self.conn()?.execute(
+            "UPDATE automation SET deleted_at = ?1, enabled = 0, next_run_at = NULL, updated_at = ?1
+             WHERE id = ?2 AND revision = ?3 AND deleted_at IS NULL",
+            params![now_ms, id.as_str(), to_i64(revision)],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Notes that the look `run` begins to think: from now on it counts
+    /// toward the day.
+    pub fn mark_thought(&self, run: &RunId, now_ms: i64) -> StoreResult<()> {
+        self.conn()?.execute(
+            "UPDATE automation_run SET thought_at = ?1 WHERE id = ?2",
+            params![now_ms, run.as_str()],
+        )?;
+        Ok(())
+    }
+
     /// Stores a look of `hire`: a new one without `base_revision`. It checks
     /// as often as the member's settings say when this writes. `None` when
     /// the member has as many looks as it can.
@@ -193,7 +227,7 @@ impl AutomationStore {
         let looks_today = db.query_row(
             &format!(
                 "SELECT COUNT(*) FROM automation_run
-                 WHERE event_json IS NOT NULL AND status != 'skipped' AND started_at >= ?3
+                 WHERE (status = 'running' OR thought_at IS NOT NULL) AND started_at >= ?3
                    AND (?4 IS NULL OR id != ?4)
                    AND automation_id IN (SELECT id FROM automation WHERE {LOOKS})"
             ),
@@ -228,29 +262,9 @@ impl AutomationStore {
                 hire.at,
                 i64::try_from(limit).unwrap_or(i64::MAX)
             ],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, u32>(5)?,
-                ))
-            },
+            read_ended_look,
         )?;
-        rows.map(|row| {
-            let (run_id, look_id, at, status, reason, ideas) = row?;
-            Ok(EndedLook {
-                run_id: run_id.into(),
-                look_id: look_id.into(),
-                at,
-                status: from_wire(status)?,
-                reason,
-                ideas,
-            })
-        })
-        .collect()
+        readable(rows, "ended look")
     }
 
     /// When the last check of `look` that worked was.
@@ -268,7 +282,8 @@ impl AutomationStore {
 
     /// Ends the look `run` with what it thought of: keeps the ideas that pass
     /// the rules and settles the run, in one write. Answers how many it kept.
-    /// Nothing is kept once the look is deleted or its member is quiet.
+    /// Nothing is kept once the look is off, deleted or was changed since the
+    /// run began, or its member is quiet.
     pub fn finish_look(
         &self,
         hire: &Hire,
@@ -280,7 +295,9 @@ impl AutomationStore {
         let db = self.conn()?;
         let tx = db.unchecked_transaction()?;
         let quiet = read_initiative(&tx, hire)?.settings.level == Level::Quiet;
-        let live = get_live(&tx, look)?.filter(|_| !quiet);
+        let began_at = get_run(&tx, run)?.map(|run| run.revision);
+        let live = get_live(&tx, look)?
+            .filter(|look| !quiet && look.armed() && Some(look.revision) == began_at);
         let (status, reason) = match live {
             Some(_) => (SettledStatus::Succeeded, None),
             None => (SettledStatus::Cancelled, Some(CANCELLED_REASON)),
@@ -300,7 +317,7 @@ impl AutomationStore {
     }
 
     /// Ends the look `run` as failed, which gives its items back, and counts
-    /// the failure.
+    /// the failure. The first of a day begins a new count.
     pub fn fail_look(
         &self,
         hire: &Hire,
@@ -320,10 +337,13 @@ impl AutomationStore {
             Cadence::Follow,
         )?;
         if matches!(settled, SettleOutcome::Settled(_)) {
+            let day = day_start(read_initiative(&tx, hire)?.settings.hours.tz(), now_ms);
             tx.execute(
-                "UPDATE crew_initiative SET failures = failures + 1, failed_on = ?3
+                "UPDATE crew_initiative
+                 SET failures = CASE WHEN failed_on >= ?4 THEN failures + 1 ELSE 1 END,
+                     failed_on = ?3
                  WHERE member_id = ?1 AND hire = ?2",
-                params![hire.member.as_str(), hire.at, now_ms],
+                params![hire.member.as_str(), hire.at, now_ms, day],
             )?;
         }
         tx.commit()?;
@@ -352,7 +372,7 @@ impl AutomationStore {
             ],
             read_idea,
         )?;
-        let mut ideas = rows.map(|r| r?).collect::<StoreResult<Vec<Idea>>>()?;
+        let mut ideas = readable(rows, "idea")?;
         // The open ones had to be inside the limit; this is their place.
         ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
         Ok(ideas)
@@ -394,12 +414,12 @@ impl AutomationStore {
         })
     }
 
-    /// Ends a start: `started` in the chat it went to, or, without one, back
-    /// to waiting.
+    /// Ends a start: `started` in the chat it went to, or back to waiting. A
+    /// turn that ran before shows the text it ran with, not a later edit.
     pub fn end_start(
         &self,
         id: &str,
-        chat_id: Option<String>,
+        outcome: StartOutcome,
         now_ms: i64,
     ) -> Result<Idea, IdeaRefusal> {
         self.change_idea(id, now_ms, |_, idea| {
@@ -407,14 +427,25 @@ impl AutomationStore {
             if !matches!(idea.state, IdeaState::Starting | IdeaState::New) {
                 return Err(IdeaRefusal::Closed(idea.state));
             }
-            let started = chat_id.is_some();
-            idea.state = if started {
-                IdeaState::Started
-            } else {
-                IdeaState::New
-            };
-            idea.answered_at = started.then_some(now_ms);
-            idea.body.chat_id = chat_id;
+            let body = &mut idea.body;
+            (idea.state, idea.answered_at) = (IdeaState::New, None);
+            match outcome {
+                StartOutcome::Sent(chat) => body.chat_id = Some(chat),
+                StartOutcome::Found(chat) => {
+                    body.chat_id = Some(chat);
+                    if let Some((text, edited)) = body.maybe_sent.take() {
+                        (body.text, body.edited) = (text, edited);
+                    }
+                }
+                StartOutcome::NotSent => return Ok(()),
+                StartOutcome::Unknown => {
+                    body.maybe_sent
+                        .get_or_insert_with(|| (body.text.clone(), body.edited));
+                    return Ok(());
+                }
+            }
+            (idea.state, idea.answered_at) = (IdeaState::Started, Some(now_ms));
+            body.maybe_sent = None;
             Ok(())
         })
     }
@@ -435,7 +466,8 @@ impl AutomationStore {
                 (Answer::Restore, IdeaState::Dismissed | IdeaState::Muted)
                     if idea
                         .answered_at
-                        .is_some_and(|at| now_ms - at <= RESTORE_WINDOW_MS) =>
+                        .is_some_and(|at| now_ms - at <= RESTORE_WINDOW_MS)
+                        && now_ms < idea.expires_at =>
                 {
                     if idea.body.muted_topic {
                         unmute(tx, &idea.hire, &idea.topic)?;
@@ -482,13 +514,12 @@ impl AutomationStore {
         Ok(idea)
     }
 
-    /// Ideas whose start a dead process left unfinished wait again. Their
-    /// turn id keeps the next start from running twice.
-    pub fn reset_starting(&self) -> StoreResult<usize> {
-        Ok(self.conn()?.execute(
-            "UPDATE crew_idea SET state = 'new', answered_at = NULL WHERE state = 'starting'",
-            [],
-        )?)
+    /// Every idea whose start has not ended.
+    pub fn starting_ideas(&self) -> StoreResult<Vec<Idea>> {
+        let db = self.conn()?;
+        let mut stmt = db.prepare("SELECT * FROM crew_idea WHERE state = 'starting'")?;
+        let rows = stmt.query_map([], read_idea)?;
+        readable(rows, "idea")
     }
 
     /// Closes waiting ideas that are too old; answers whose they were.
@@ -583,6 +614,7 @@ fn keep_ideas(
             edited: false,
             chat_id: None,
             muted_topic: false,
+            maybe_sent: None,
         };
         tx.execute(
             "INSERT INTO crew_idea (id, member_id, hire, look_id, run_id, topic, title_hash,
@@ -631,7 +663,24 @@ fn looks_in(db: &Connection, hire: &Hire) -> StoreResult<Vec<Automation>> {
         params![Scope::member_key(&hire.member), hire.at],
         read_automation,
     )?;
-    rows.map(|r| r?).collect()
+    readable(rows, "look")
+}
+
+/// The rows that can be read. One that a newer build wrote stays where it is
+/// and hides no other.
+fn readable<T>(
+    rows: impl Iterator<Item = rusqlite::Result<StoreResult<T>>>,
+    what: &str,
+) -> StoreResult<Vec<T>> {
+    let mut read = Vec::new();
+    for row in rows {
+        match row? {
+            Ok(row) => read.push(row),
+            // The error may quote the row.
+            Err(_) => log::warn!("[Automation] left out: the row of one {what} cannot be read"),
+        }
+    }
+    Ok(read)
 }
 
 fn set_cadence(look: &mut Automation, every_ms: u64) {
@@ -664,7 +713,14 @@ fn read_initiative(db: &Connection, hire: &Hire) -> StoreResult<StoredInitiative
     };
     Ok(StoredInitiative {
         revision: from_i64(revision),
-        settings: serde_json::from_str(&settings)?,
+        // Quiet, until a person sets it again.
+        settings: serde_json::from_str(&settings).unwrap_or_else(|_| {
+            log::warn!(
+                "[Automation] the initiative of {} cannot be read; it is quiet",
+                hire.member
+            );
+            Settings::default()
+        }),
         failures,
         failed_on,
     })
@@ -678,6 +734,23 @@ fn get_idea(db: &Connection, id: &str) -> StoreResult<Option<Idea>> {
     )
     .optional()?
     .transpose()
+}
+
+fn read_ended_look(row: &Row<'_>) -> rusqlite::Result<StoreResult<EndedLook>> {
+    let run_id: String = row.get(0)?;
+    let look_id: String = row.get(1)?;
+    let at = row.get(2)?;
+    let status: String = row.get(3)?;
+    let reason = row.get(4)?;
+    let ideas = row.get(5)?;
+    Ok(from_wire(status).map(|status| EndedLook {
+        run_id: run_id.into(),
+        look_id: look_id.into(),
+        at,
+        status,
+        reason,
+        ideas,
+    }))
 }
 
 fn read_idea(row: &Row<'_>) -> rusqlite::Result<StoreResult<Idea>> {

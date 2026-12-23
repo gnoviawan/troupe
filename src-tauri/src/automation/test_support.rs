@@ -4,7 +4,7 @@ use super::engine::{
     Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
 use super::graph::apply_ops;
-use super::initiative::{Day, Hire, Hours, Level, SettingsChange};
+use super::initiative::{Day, Hire, Hours, Level, PlanReading, SettingsChange, StartOutcome};
 use super::model::{
     Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, RunTrigger, Schedule,
     Trigger,
@@ -148,8 +148,10 @@ pub struct FakeChats {
     /// What looks think with, notes and plan included.
     pub agent: parking_lot::Mutex<Option<AgentConfig>>,
     pub notes: parking_lot::Mutex<Notes>,
-    pub plan: parking_lot::Mutex<Option<f64>>,
+    pub plan: parking_lot::Mutex<Option<PlanReading>>,
     pub plan_reads: std::sync::atomic::AtomicUsize,
+    /// What the home chat says about the turn of an unfinished start.
+    pub turn: parking_lot::Mutex<StartOutcome>,
 }
 
 impl FakeChats {
@@ -163,6 +165,7 @@ impl FakeChats {
             notes: parking_lot::Mutex::default(),
             plan: parking_lot::Mutex::default(),
             plan_reads: std::sync::atomic::AtomicUsize::new(0),
+            turn: parking_lot::Mutex::new(StartOutcome::NotSent),
         })
     }
 
@@ -203,11 +206,19 @@ impl MemberChats for FakeChats {
         self.agent.lock().clone()
     }
 
-    fn plan_used<'a>(&'a self, _: &'a AgentConfig) -> futures::future::BoxFuture<'a, Option<f64>> {
+    fn plan_used<'a>(
+        &'a self,
+        _: &'a AgentConfig,
+    ) -> futures::future::BoxFuture<'a, Option<PlanReading>> {
         self.plan_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let used = *self.plan.lock();
         Box::pin(async move { used })
+    }
+
+    fn find_turn(&self, _: &Hire, _: String) -> futures::future::BoxFuture<'static, StartOutcome> {
+        let turn = self.turn.lock().clone();
+        Box::pin(async move { turn })
     }
 
     fn post(

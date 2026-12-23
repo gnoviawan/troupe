@@ -105,7 +105,8 @@ pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
 
 /// Sends the routines and the initiative to their watchers after each change
 /// of one, a burst of changes as one delta. The initiative also follows the
-/// crew: who is on it and who is paused. Returns when the service is gone.
+/// crew: who is on it and who is paused, and the looks of a member who was
+/// paused stop. Returns when the service is gone.
 pub async fn forward_changes(
     mut changes: broadcast::Receiver<AutomationChanged>,
     service: std::sync::Weak<AutomationService>,
@@ -143,6 +144,7 @@ pub async fn forward_changes(
         let (Some(service), Some(crew)) = (service.upgrade(), super::installed()) else {
             return;
         };
+        initiative::stop_paused(&service, &crew.state());
         let watches = relay.watches();
         if automations {
             watches.publish(WatchKind::Crew, ROUTINES_SCOPE, || {

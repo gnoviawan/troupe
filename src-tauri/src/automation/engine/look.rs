@@ -1,6 +1,8 @@
 //! Looks: whether a crew member may look at an app now, and the thinking
 //! about what is new there. The agent thinks with no tools, no MCP servers
-//! and an empty folder, so all it can do is answer. What it answers becomes
+//! and an empty folder, so all it can do is answer. Only an agent the host can
+//! start that way is used, and one that shows a tool call anyway fails the
+//! look. What it answers becomes
 //! ideas a person may start; nothing here starts one. Logs carry ids, counts
 //! and reasons, never what an app, a note or an idea says.
 
@@ -17,12 +19,14 @@ use super::agent::converse;
 use super::chat::{Looker, Notes, MEMBER_GONE};
 use super::nodes::NodeError;
 use super::Engine;
+use crate::acp::config::AgentConfig;
+use crate::acp::manager::is_claude_agent_acp;
 use crate::acp::oneshot::{OneShotError, OneShotRequest, OneShotSession};
 use crate::acp::session::ToolAllowlist;
 use crate::automation::events::{arrived_text, day_start, RunEvent};
 use crate::automation::initiative::{
-    holding, Draft, Facts, Hire, HoldReason, Idea, IdeaState, Level, Settings, MAX_IDEAS_PER_LOOK,
-    MAX_TEXT_CHARS, MAX_TITLE_CHARS, MAX_TOPIC_CHARS, MAX_WHY_CHARS,
+    holding, Draft, Facts, Hire, HoldReason, Idea, IdeaState, Level, PlanReading, Settings,
+    MAX_IDEAS_PER_LOOK, MAX_TEXT_CHARS, MAX_TITLE_CHARS, MAX_TOPIC_CHARS, MAX_WHY_CHARS,
 };
 use crate::automation::model::{Automation, Purpose, Run, RunId, SettledStatus};
 use crate::automation::schema;
@@ -45,6 +49,22 @@ pub(super) enum LookGate {
     Quiet,
     Held,
     Open,
+}
+
+/// What a look last learned about a member's plan.
+pub(super) struct PlanRead {
+    /// Of which agent; another one runs on another plan.
+    agent_id: String,
+    /// The last reading that worked, while it counts.
+    reading: Option<PlanReading>,
+}
+
+/// Whether a look may think with `config`. What an app says could steer the
+/// agent, so the host must be able to start it without a single tool. Only
+/// Claude Agent ACP takes the list of its tools from the host; refusing a
+/// tool when asked is no substitute, since an agent may not ask.
+fn starts_without_tools(config: &AgentConfig) -> bool {
+    is_claude_agent_acp(config)
 }
 
 /// A member that may look around, and what decides whether it does now.
@@ -82,7 +102,21 @@ impl Engine {
     /// How full the plan of `hire` was when a look last asked: `None` before
     /// that, `Some(None)` when it could not be read.
     pub fn last_plan_read(&self, hire: &Hire) -> Option<Option<f64>> {
-        self.plan_reads.lock().get(hire).copied()
+        let reads = self.plan_reads.lock();
+        let read = reads.get(hire)?;
+        Some(read.reading.map(|reading| reading.percent))
+    }
+
+    /// Whether the agent of `hire` is one no look may think with. One that is
+    /// not installed is left to the look, which fails and says so.
+    pub fn agent_unsupported(&self, hire: &Hire) -> bool {
+        self.member_chats.as_ref().is_some_and(|chats| {
+            chats
+                .looker(&hire.member)
+                .filter(|looker| looker.hire == *hire)
+                .and_then(|looker| chats.agent(&looker.agent_id))
+                .is_some_and(|config| !starts_without_tools(&config))
+        })
     }
 
     /// Whether `look` may ask its app now. The `first` check only takes note
@@ -141,6 +175,9 @@ impl Engine {
             facts: Facts {
                 now_ms,
                 looks_on: true,
+                agent_unsupported: chats
+                    .agent(&looker.agent_id)
+                    .is_some_and(|config| !starts_without_tools(&config)),
                 paused: chats.paused(&member),
                 paused_until: None,
                 looks_today: counted.looks_today,
@@ -160,15 +197,28 @@ impl Engine {
         if let Some(reason) = standing.held() {
             return Some(reason);
         }
-        let used = self.read_plan(&standing.looker).await;
-        self.plan_reads
-            .lock()
-            .insert(standing.looker.hire.clone(), used);
-        standing.facts.plan_used = used;
+        let looker = &standing.looker;
+        let new = self.read_plan(looker).await;
+        let now_ms = self.now_ms();
+        let mut reads = self.plan_reads.lock();
+        // A reading that fails must not let a look through that the one
+        // before it held back.
+        let last = reads
+            .get(&looker.hire)
+            .filter(|read| read.agent_id == looker.agent_id)
+            .and_then(|read| read.reading);
+        let reading = new.or(last).filter(|reading| reading.fresh(now_ms));
+        let read = PlanRead {
+            agent_id: looker.agent_id.clone(),
+            reading,
+        };
+        reads.insert(looker.hire.clone(), read);
+        drop(reads);
+        standing.facts.plan_used = reading.map(|reading| reading.percent);
         standing.held()
     }
 
-    async fn read_plan(&self, looker: &Looker) -> Option<f64> {
+    async fn read_plan(&self, looker: &Looker) -> Option<PlanReading> {
         let chats = self.member_chats.as_ref()?;
         let agent = chats.agent(&looker.agent_id)?;
         tokio::select! {
@@ -177,10 +227,23 @@ impl Engine {
         }
     }
 
+    /// Whether the member of the look `run` was paused meanwhile.
+    fn look_paused(&self, project: &str) -> bool {
+        Scope::member(project)
+            .zip(self.member_chats.as_ref())
+            .is_some_and(|(member, chats)| chats.paused(&member))
+    }
+
     /// Runs one look: thinks about its items and leaves the ideas.
-    pub(super) async fn run_look(&self, run: &Run, cancel: &CancellationToken) {
+    pub(super) async fn run_look(&self, run: &Run, project: &str, cancel: &CancellationToken) {
         let began = Instant::now();
-        let ended = self.think(run, cancel).await;
+        let ended = match self.think(run, cancel).await {
+            // A pause gives the items back: nobody read what it thought.
+            Ok(_) | Err(End::Cancelled) if !self.host_stopped(run) && self.look_paused(project) => {
+                Err(End::Held(HoldReason::Paused))
+            }
+            ended => ended,
+        };
         let (id, now) = (&run.id, self.now_ms());
         let settle = |status, reason: &str| {
             self.store
@@ -206,7 +269,7 @@ impl Engine {
             }
             Err(End::Held(reason)) => {
                 log::info!(
-                    "[Automation] look run {id} did not think: {}",
+                    "[Automation] look run {id} left no ideas: {}",
                     reason.name()
                 );
                 settle(SettledStatus::Skipped, reason.name())
@@ -246,7 +309,9 @@ impl Engine {
             .store
             .get(&run.automation_id)
             .map_err(unreadable)?
-            .filter(|look| look.purpose == Purpose::Look)
+            .filter(|look| {
+                look.purpose == Purpose::Look && look.armed() && look.revision == run.revision
+            })
             .ok_or(End::Cancelled)?;
         let mut standing = self
             .standing(&look, Some(&run.id))
@@ -255,6 +320,9 @@ impl Engine {
         if let Some(reason) = self.held(&mut standing).await {
             return Err(End::Held(reason));
         }
+        self.store
+            .mark_thought(&run.id, self.now_ms())
+            .map_err(unreadable)?;
         let Standing {
             looker, settings, ..
         } = standing;
@@ -292,6 +360,7 @@ impl Engine {
             project_id: None,
             tools: ToolAllowlist::default(),
             mcp_servers: Vec::new(),
+            forbid_tools: true,
         };
         let started = tokio::select! {
             started = tokio::time::timeout_at(deadline, OneShotSession::start(&self.acp, request)) => started,
@@ -354,6 +423,7 @@ fn start_failure(error: &OneShotError) -> &'static str {
         OneShotError::AuthRequired(_) => "agent_sign_in_needed",
         OneShotError::ModelUnavailable(_) => "model_unavailable",
         OneShotError::Timeout(_) => "agent_timeout",
+        OneShotError::ToolUsed => "agent_used_tool",
         OneShotError::Cancelled | OneShotError::Agent(_) => "agent_failed",
     }
 }
@@ -364,6 +434,7 @@ fn turn_failure(message: &str) -> &'static str {
         ("agent_timeout", "agent_timeout"),
         ("agent_output_invalid", "agent_output_invalid"),
         ("agent_failed: agent needs sign-in", "agent_sign_in_needed"),
+        ("agent_failed: agent used a tool", "agent_used_tool"),
     ]
     .into_iter()
     .find(|(start, _)| message.starts_with(start))

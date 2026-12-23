@@ -3498,7 +3498,12 @@
               "kind": "app_items",
               "server_id": "srv-mail",
               "tool": "search_mail",
-              "arguments": [{ "name": "query", "value": "to:support" }],
+              "arguments": [
+                {
+                  "name": "query",
+                  "value": "to:support"
+                }
+              ],
               "items": "{{result.messages}}",
               "key": "{{item.id}}",
               "time": "{{item.received_at}}",
@@ -4074,10 +4079,7 @@
       "ok": false,
       "err": {
         "code": "CREW_IDEA_CLOSED",
-        "message": "this idea was already answered",
-        "details": {
-          "state": "started"
-        }
+        "message": "this idea was already answered"
       }
     }
   },
@@ -4270,8 +4272,16 @@
                 "lastCheckedAt": 1766019600000
               }
             ],
-            "looksToday": 1,
+            "looksToday": 2,
             "lastLooks": [
+              {
+                "runId": "run-10",
+                "lookId": "look-1",
+                "at": 1766021400000,
+                "outcome": "failed",
+                "reason": "agent_used_tool",
+                "ideas": 0
+              },
               {
                 "runId": "run-9",
                 "lookId": "look-1",
@@ -4280,7 +4290,10 @@
                 "ideas": 1
               }
             ],
-            "mutedTopics": ["newsletters"]
+            "mutedTopics": ["newsletters"],
+            "holding": {
+              "reason": "agent_not_supported"
+            }
           },
           {
             "memberId": "ben",

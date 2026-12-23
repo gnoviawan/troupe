@@ -441,7 +441,7 @@ pub(super) fn insert_run_in(db: &Connection, run: &Run) -> StoreResult<()> {
     Ok(())
 }
 
-fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
+pub(super) fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
     db.query_row(
         &format!("{SELECT_RUN} WHERE r.id = ?1"),
         params![id.as_str()],

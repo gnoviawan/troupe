@@ -34,6 +34,8 @@ pub const IDEA_LIFETIME_MS: i64 = 3 * DAY_MS;
 pub const RESTORE_WINDOW_MS: i64 = 10 * 60 * 1000;
 /// A title is not suggested again for this long.
 pub const REPEAT_WINDOW_MS: i64 = 30 * DAY_MS;
+/// How long a plan reading counts; without a newer one the plan is unknown.
+pub const PLAN_READING_LIFETIME_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 const EVERY_MS: std::ops::RangeInclusive<u64> = 15 * 60 * 1000..=24 * 60 * 60 * 1000;
@@ -319,10 +321,29 @@ impl SettingsChange {
     }
 }
 
+/// How full a plan was when somebody asked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanReading {
+    /// The fullest window, in percent.
+    pub percent: f64,
+    /// Epoch ms.
+    pub at: i64,
+}
+
+impl PlanReading {
+    /// Whether it still says how full the plan is. An older one could hold
+    /// looks back after a window began again, or let them use up a full one.
+    pub fn fresh(&self, now_ms: i64) -> bool {
+        now_ms.saturating_sub(self.at) <= PLAN_READING_LIFETIME_MS
+    }
+}
+
 /// Why no look runs now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HoldReason {
+    /// The host cannot start the member's agent without its tools.
+    AgentNotSupported,
     Paused,
     OutsideHours,
     DailyLimit,
@@ -336,6 +357,7 @@ impl HoldReason {
     /// The stop reason of a look that was held after it had begun.
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::AgentNotSupported => "agent_not_supported",
             Self::Paused => "paused",
             Self::OutsideHours => "outside_hours",
             Self::DailyLimit => "daily_limit",
@@ -360,6 +382,8 @@ pub struct Facts {
     pub now_ms: i64,
     /// Whether the member has a look that is on.
     pub looks_on: bool,
+    /// Whether the member's agent is one the host cannot keep from tools.
+    pub agent_unsupported: bool,
     pub paused: bool,
     /// When a pause of the whole crew ends.
     pub paused_until: Option<i64>,
@@ -379,6 +403,9 @@ pub fn holding(settings: &Settings, facts: &Facts) -> Option<Holding> {
     let tomorrow = || next_day(tz, facts.now_ms);
     if !facts.looks_on {
         return hold(HoldReason::NoLooks, None);
+    }
+    if facts.agent_unsupported {
+        return hold(HoldReason::AgentNotSupported, None);
     }
     if facts.paused {
         return hold(HoldReason::Paused, facts.paused_until);
@@ -448,6 +475,27 @@ pub struct IdeaBody {
     /// Muting this idea is what muted its topic, so restoring it undoes that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted_topic: bool,
+    /// The text of a start nobody knows the end of, and whether a person had
+    /// edited it. The next start may find that turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maybe_sent: Option<(String, bool)>,
+}
+
+/// How the start of an idea ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartOutcome {
+    /// The member's agent took the turn, in this chat.
+    Sent(String),
+    /// This chat already held the turn: an earlier start was accepted.
+    Found(String),
+    NotSent,
+    /// Nobody can tell whether the turn was accepted.
+    Unknown,
+}
+
+/// The id of the turn that starts `idea`. Always the same, so it runs once.
+pub fn turn_id(idea: &str) -> String {
+    format!("idea-{idea}")
 }
 
 /// What a person answers an idea with, besides Start.
@@ -470,9 +518,14 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// The draft without control characters; `None` when a field is empty or
-    /// too long. Nothing is cut: a shortened order may say something else.
+    /// The draft without control characters; `None` when a field is empty, too
+    /// long or hides something. Nothing is cut: a shortened order may say
+    /// something else, and a person must see all that Start sends.
     pub fn checked(self) -> Option<Self> {
+        let fields = [&self.title, &self.text, &self.why, &self.topic];
+        if fields.into_iter().any(|text| hides_something(text)) {
+            return None;
+        }
         let fits = |text: &str, max: usize| text.chars().count() <= max;
         let draft = Self {
             title: one_line(&self.title),
@@ -500,21 +553,102 @@ pub fn topic_key(topic: &str) -> String {
     one_line(topic).to_lowercase()
 }
 
-/// `text` on one line, without characters that show nothing or change the
-/// order others are read in: a person must see all that Start sends.
+/// `text` on one line, without control characters.
 fn one_line(text: &str) -> String {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(
-                c,
-                '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}'
-            )
-    };
-    let shown: String = text
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !hidden(*c))
-        .collect();
-    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+    let words = text.split(|c: char| c.is_whitespace());
+    let shown = words.map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>());
+    shown
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The flags of England, Scotland and Wales, the only emoji that need tag
+/// characters.
+const TAGGED_FLAGS: [&str; 3] = [
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+/// Whether `text` holds a character that shows nothing or reorders others,
+/// anywhere but where an emoji or a script needs it.
+fn hides_something(text: &str) -> bool {
+    let text = TAGGED_FLAGS.iter().fold(text.to_string(), |text, flag| {
+        text.replace(flag, "\u{1f3f4}")
+    });
+    let chars: Vec<char> = text.chars().collect();
+    chars.iter().enumerate().any(|(at, c)| {
+        let before = at.checked_sub(1).map(|at| chars[at]);
+        let after = chars.get(at + 1).copied();
+        let both = |fits: fn(char) -> bool| before.is_some_and(fits) && after.is_some_and(fits);
+        match c {
+            // How an emoji shows, or a digit in a keycap.
+            '\u{fe0e}' | '\u{fe0f}' => {
+                let keycap = before.is_some_and(|c| matches!(c, '0'..='9' | '#' | '*'))
+                    && after == Some('\u{20e3}');
+                !(keycap || before.is_some_and(is_pictograph))
+            }
+            '\u{200d}' => {
+                let joins = |c: char| is_pictograph(c) || c == '\u{fe0f}';
+                !(before.is_some_and(joins) && after.is_some_and(is_pictograph)
+                    || both(joins_letters))
+            }
+            '\u{200c}' => !both(joins_letters),
+            _ => is_invisible(*c),
+        }
+    })
+}
+
+/// Characters that show nothing or change the order of others. The joiners
+/// and the two selectors emoji use are judged by what is next to them.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// Symbols and emoji, skin tones included.
+fn is_pictograph(c: char) -> bool {
+    matches!(
+        c,
+        '\u{a9}' | '\u{ae}' | '\u{203c}' | '\u{2049}' | '\u{2122}' | '\u{2139}'
+            | '\u{2190}'..='\u{21ff}' | '\u{2300}'..='\u{23ff}' | '\u{2460}'..='\u{24ff}'
+            | '\u{25a0}'..='\u{27bf}' | '\u{2900}'..='\u{297f}' | '\u{2b00}'..='\u{2bff}'
+            | '\u{3030}' | '\u{303d}' | '\u{3297}' | '\u{3299}' | '\u{1f000}'..='\u{1faff}'
+    )
+}
+
+/// Arabic, the scripts of South and Southeast Asia, and others whose letters
+/// change shape next to a joiner.
+fn joins_letters(c: char) -> bool {
+    c.is_alphanumeric()
+        && matches!(c, '\u{600}'..='\u{109f}' | '\u{1780}'..='\u{1cff}' | '\u{a800}'..='\u{abff}'
+            | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
+        || is_virama(c)
+}
+
+/// The signs that join two consonants in Indic scripts; they are no letters.
+fn is_virama(c: char) -> bool {
+    matches!(
+        c,
+        '\u{94d}'
+            | '\u{9cd}'
+            | '\u{a4d}'
+            | '\u{acd}'
+            | '\u{b4d}'
+            | '\u{bcd}'
+            | '\u{c4d}'
+            | '\u{ccd}'
+            | '\u{d4d}'
+            | '\u{dca}'
+            | '\u{1039}'
+            | '\u{103a}'
+            | '\u{17d2}'
+    )
 }
