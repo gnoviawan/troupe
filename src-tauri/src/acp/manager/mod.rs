@@ -110,6 +110,8 @@ mod time_limits;
 pub use time_limits::*;
 mod timeouts;
 mod turn;
+#[cfg(test)]
+mod race_turn_props_tests;
 mod wire;
 mod worktree_branch;
 

@@ -15,7 +15,7 @@ use super::{Lenses, Reader};
 
 type Object = model::acp::types::Object;
 
-struct NoIds;
+pub(super) struct NoIds;
 
 impl model::Ids for NoIds {
     fn next_id(&mut self) -> String {
@@ -24,11 +24,11 @@ impl model::Ids for NoIds {
 }
 
 #[derive(Default)]
-struct S {
-    acp: acp::State,
-    reader: Reader,
-    open: bool,
-    sheet: bool,
+pub(super) struct S {
+    pub(super) acp: acp::State,
+    pub(super) reader: Reader,
+    pub(super) open: bool,
+    pub(super) sheet: bool,
     stopped: Vec<(String, String)>,
     revealed: Vec<String>,
     opened: Vec<String>,
@@ -36,7 +36,7 @@ struct S {
     still: bool,
 }
 
-fn lenses() -> Lenses<S> {
+pub(super) fn lenses() -> Lenses<S> {
     Lenses {
         acp: |s: &S| &s.acp,
         reader: |s: &S| &s.reader,
@@ -64,11 +64,11 @@ fn lenses() -> Lenses<S> {
     }
 }
 
-fn obj(v: Value) -> Object {
+pub(super) fn obj(v: Value) -> Object {
     serde_json::from_value(v).unwrap()
 }
 
-fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
+pub(super) fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
     let mut record = json!({
         "id": format!("sub-{id}"), "title": format!("Task {id}"), "background": false, "source": "acp-rfd",
         "activity": "running", "caps": { "stop": "session-cancel", "transcript": "none", "liveProgress": false, "usage": false },
@@ -79,7 +79,7 @@ fn dispatch(id: &str, seq: f64, rec: Value) -> Object {
     obj(json!({ "toolCallId": id, "title": "Task", "status": "in_progress", "seq": seq, "timestamp": seq * 1000.0, "subagent": record }))
 }
 
-fn settled(id: &str, seq: f64, reason: &str) -> Object {
+pub(super) fn settled(id: &str, seq: f64, reason: &str) -> Object {
     dispatch(id, seq, json!({ "activity": "idle", "end": { "reason": reason }, "startedAt": 1_000.0, "endedAt": 62_000.0 }))
 }
 
@@ -142,7 +142,7 @@ fn draw(s: &S, phone: bool) -> El {
     root.children(layer)
 }
 
-fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
+pub(super) fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
     // The root's pointer look (`pointer_look` in the app): a hand over every pressable, the
     // arrow over a disabled one.
     cx.press_cursor(rune::Cursor::Pointer);
@@ -150,7 +150,7 @@ fn view_fn(s: &S, cx: &mut Cx<S>) -> El {
     draw(s, false)
 }
 
-fn phone_view_fn(s: &S, _cx: &mut Cx<S>) -> El {
+pub(super) fn phone_view_fn(s: &S, _cx: &mut Cx<S>) -> El {
     draw(s, PHONE)
 }
 
@@ -176,17 +176,17 @@ fn running_chat_stopping(open: bool, stopping: bool) -> Runtime<S> {
     rt
 }
 
-fn settle(rt: &mut Runtime<S>) {
+pub(super) fn settle(rt: &mut Runtime<S>) {
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
+pub(super) fn find(rt: &Runtime<S>, key: &str) -> Option<rune::ElementInfo> {
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key))
 }
 
-fn tap(rt: &mut Runtime<S>, key: &str) {
+pub(super) fn tap(rt: &mut Runtime<S>, key: &str) {
     let e = find(rt, key).unwrap_or_else(|| panic!("no {key}"));
     let (x, y) = (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0);
     rt.pointer_down(x, y);
@@ -194,7 +194,7 @@ fn tap(rt: &mut Runtime<S>, key: &str) {
     settle(rt);
 }
 
-fn texts(rt: &Runtime<S>) -> Vec<String> {
+pub(super) fn texts(rt: &Runtime<S>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
 }
 
@@ -354,6 +354,9 @@ fn the_stack_shows_three_avatars_then_plus_n_then_the_terminal() {
         let avatar = find(&rt, &format!("agents-tray-c1-stack-t{n}")).expect("an avatar");
         assert_eq!((avatar.rect[2], avatar.rect[3]), (16.0, 16.0), "16-point stack avatars");
     }
+    let (first, second) = (find(&rt, "agents-tray-c1-stack-t0").unwrap().rect, find(&rt, "agents-tray-c1-stack-t1").unwrap().rect);
+    // A 10-point glyph ends 3 points in; the next tile and its 1.5-point ring stay off it.
+    assert!(second[0] - 1.5 >= first[0] + 13.0, "no glyph is cut: {first:?} {second:?}");
     let more = find(&rt, "agents-tray-c1-stack-more").expect("then +N");
     assert_eq!(more.rect[3], 16.0, "a 16-point chip");
     assert!(find(&rt, "agents-tray-c1-stack-commands").is_some(), "then the terminal for commands");
@@ -407,12 +410,46 @@ fn on_the_phone_the_strip_opens_the_sheet_with_the_same_sections() {
     }
     assert!(shown.iter().any(|t| t == "1m 40s · 14 tools · 48.2k tok"), "a running row leads with its elapsed time and its usage: {shown:?}");
     assert!(shown.iter().any(|t| t == "bun run dev · 1m 40s"), "a command's line: {shown:?}");
+    let small: Vec<_> = rt.elements().into_iter().filter(|e| e.path.contains("agents-sheet") && e.text.is_some() && e.text_style.as_ref().is_some_and(|s| s.size < 15.0)).map(|e| e.text).collect();
+    assert!(small.is_empty(), "the phone's text size: {small:?}");
     let stop = find(&rt, "agents-sheet-stop-a").expect("a running row's Stop");
     assert_eq!((stop.rect[2], stop.rect[3]), (44.0, 44.0), "a 44-point target");
     let visual = find(&rt, "agents-sheet-stop-a-visual").expect("the ring");
     assert_eq!((visual.rect[2], visual.rect[3]), (36.0, 36.0), "P5: a 36-point Stop");
     assert!(find(&rt, "agents-sheet-stop-w").is_some());
     assert!(find(&rt, "agents-sheet-stop-d").is_none(), "none on a settled row");
+}
+
+/// The mark on the avatar is decoration, so every row's name says its state, shown as a word or not.
+#[test]
+fn every_row_names_its_state_for_a_screen_reader() {
+    let tools = || vec![dispatch("a", 2.0, json!({})), dispatch("w", 3.0, json!({ "activity": "requires_action" })), settled("d", 4.0, "completed"), settled("f", 5.0, "failed"), settled("s", 6.0, "cancelled")];
+    let want = [("a", "Task a, Working"), ("w", "Task w, Needs input"), ("d", "Task d, Done"), ("f", "Task f, Failed"), ("s", "Task s, Stopped")];
+    let commands = json!([
+        { "toolCallId": "k1", "title": "Dev", "command": "bun dev", "startedAtMs": 0, "state": "running" },
+        { "toolCallId": "k2", "title": "Check", "command": "bun check", "startedAtMs": 0, "endedAtMs": 9_000, "state": "ended" },
+    ]);
+    for (view, size, row, command) in [
+        (view_fn as fn(&S, &mut Cx<S>) -> El, (816.0, 900.0), "subagent-row", "agents-tray-command"),
+        (phone_view_fn, (390.0, 844.0), "agents-sheet-row", "agents-sheet-command"),
+    ] {
+        let s = S { acp: acp_with(tools(), commands.clone(), true), ..S::default() };
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
+        settle(&mut rt);
+        tap(&mut rt, "agents-tray-c1-toggle");
+        let label = |rt: &Runtime<S>, key: String| find(rt, &key).unwrap_or_else(|| panic!("no {key}")).label;
+        for (id, name) in want {
+            assert_eq!(label(&rt, format!("{row}-{id}")).as_deref(), Some(name));
+        }
+        assert_eq!(label(&rt, format!("{command}-k1")).as_deref(), Some("Dev, Running"));
+        assert_eq!(label(&rt, format!("{command}-k2")).as_deref(), Some("Check, Ended"));
+        rt.update_if(|s, _| {
+            s.reader.set_stopping("sub-a", true);
+            true
+        });
+        settle(&mut rt);
+        assert_eq!(label(&rt, format!("{row}-a")).as_deref(), Some("Task a, Stopping"));
+    }
 }
 
 #[test]
@@ -529,4 +566,32 @@ fn the_header_rows_and_stop_show_the_hand_and_a_stopping_one_the_arrow() {
     }
     let mut rt = running_chat_stopping(true, true);
     assert_eq!(cursor_over(&mut rt, "agents-tray-stop-a"), rune::Cursor::Default, "a stop already on its way is disabled");
+}
+
+#[test]
+fn return_opens_the_tray_its_rows_and_its_commands_as_space_does() {
+    let commands = json!([{ "toolCallId": "k1", "title": "Dev", "command": "bun dev", "startedAtMs": 0, "state": "running" }]);
+    let focus_and = |rt: &mut Runtime<S>, key: &str, press: rune::Key| {
+        for _ in 0..40 {
+            rt.key(rune::KeyEvent { key: rune::Key::Tab, mods: rune::Mods::default() });
+            settle(rt);
+            if find(rt, key).is_some_and(|e| e.focused) {
+                rt.key(rune::KeyEvent { key: press.clone(), mods: rune::Mods::default() });
+                settle(rt);
+                return;
+            }
+        }
+        panic!("Tab never reaches {key}: {:?}", rt.elements().into_iter().filter(|e| e.focusable).map(|e| e.key).collect::<Vec<_>>());
+    };
+    for press in [rune::Key::Enter, rune::Key::Text(" ".into())] {
+        let s = S { acp: acp_with(vec![dispatch("a", 2.0, json!({}))], commands.clone(), true), ..S::default() };
+        let mut rt = Runtime::new(s, view_fn, (816.0, 700.0), Env::new(true, 1.0));
+        settle(&mut rt);
+        focus_and(&mut rt, "agents-tray-c1-toggle", press.clone());
+        assert!(rt.state.open, "{press:?} opens the tray");
+        focus_and(&mut rt, "subagent-row-a", press.clone());
+        assert_eq!(rt.state.opened, ["a"], "{press:?} opens the agent");
+        focus_and(&mut rt, "agents-tray-command-k1", press.clone());
+        assert_eq!(rt.state.revealed, ["k1"], "{press:?} shows the command");
+    }
 }

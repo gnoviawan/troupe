@@ -164,16 +164,19 @@ impl State {
     }
 
     /// Keeps the phone panel on the back stack while it shows; the docked desktop panel never
-    /// joins it.
-    pub(crate) fn sync_subagent_sheet(&mut self) {
-        let shown = self.session.chat.motion.phone() && self.chat_on_screen().is_some_and(|id| self.session.chat.reader.subagent_panel(&id).is_some());
-        match (shown, self.overlays.is_open(SUBAGENT_SHEET)) {
+    /// joins it. Once the panel is closed, by any way, gives the chat row it opened from, which
+    /// takes focus back.
+    pub(crate) fn sync_subagent_sheet(&mut self) -> Option<String> {
+        let session_id = self.chat_on_screen();
+        let open = session_id.as_deref().is_some_and(|id| self.session.chat.reader.subagent_panel(id).is_some());
+        match (open && self.session.chat.motion.phone(), self.overlays.is_open(SUBAGENT_SHEET)) {
             (true, false) => self.overlays.open(SUBAGENT_SHEET),
             (false, true) => {
                 self.overlays.close(SUBAGENT_SHEET);
             }
             _ => {}
         }
+        if open { None } else { self.session.chat.reader.take_subagent_opener(&session_id?) }
     }
 
     /// Back closed the phone panel's sheet: the panel closes (`close_subagent`).

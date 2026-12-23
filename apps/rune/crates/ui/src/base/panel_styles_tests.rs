@@ -264,3 +264,84 @@ fn a_panel_field_built_disabled_has_the_disabled_look() {
     rt.frame(0.5);
     assert_eq!(by_key(&rt, "f").border_color, rest.border_color, "the edge holds under the pointer");
 }
+
+/// `Segmented::options`: a setting's values, all the same width, one of them refused.
+mod options {
+    use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+
+    use crate::base::panel_styles::Segmented;
+
+    #[derive(Default)]
+    struct S {
+        picked: Option<usize>,
+    }
+
+    const LEVELS: &[&str] = &["Low", "Medium", "High", "Max"];
+
+    fn view(_: &S, _: &mut Cx<S>) -> El {
+        let t = theme::tokens("termul", true);
+        col().child(col().w(276.0).child(
+            Segmented::new("Effort", LEVELS, 2)
+                .options(&[true, true, true, false])
+                .build(t, "effort", false, |s: &mut S, i| s.picked = Some(i)),
+        ))
+    }
+
+    fn runtime() -> Runtime<S> {
+        let mut rt = Runtime::new(S::default(), view, (400.0, 100.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt
+    }
+
+    fn at(rt: &Runtime<S>, i: usize) -> rune::ElementInfo {
+        let key = Segmented::segment_key("effort", i);
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the segment")
+    }
+
+    fn focused(rt: &Runtime<S>) -> Option<usize> {
+        (0..LEVELS.len()).find(|i| at(rt, *i).focused)
+    }
+
+    #[test]
+    fn the_segments_are_radios_that_share_the_width_evenly() {
+        let rt = runtime();
+        let track = rt.elements().into_iter().find(|e| e.role == "radiogroup").expect("the group");
+        assert_eq!((track.label.as_deref(), track.rect[2]), (Some("Effort"), 276.0));
+        let widths: Vec<f32> = (0..4).map(|i| at(&rt, i).rect[2]).collect();
+        assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "{widths:?}");
+        assert_eq!(at(&rt, 2).role, "radio");
+        let filled: Vec<bool> = (0..4).map(|i| at(&rt, i).fill.a > 0.0).collect();
+        assert_eq!(filled, [false, false, true, false], "the picked one is raised");
+    }
+
+    #[test]
+    fn a_refused_segment_neither_picks_nor_takes_focus() {
+        let mut rt = runtime();
+        assert!(at(&rt, 3).disabled);
+        let r = at(&rt, 3).rect;
+        for i in [3, 1] {
+            let r = if i == 3 { r } else { at(&rt, i).rect };
+            rt.pointer_down(r[0] + r[2] / 2.0, r[1] + 5.0);
+            rt.pointer_up(r[0] + r[2] / 2.0, r[1] + 5.0);
+            rt.frame(0.016);
+            assert_eq!(rt.state.picked, (i == 1).then_some(1));
+        }
+    }
+
+    #[test]
+    fn the_arrows_move_focus_between_the_segments_that_can_be_picked() {
+        let mut rt = runtime();
+        let press = |rt: &mut Runtime<S>, key| {
+            rt.key(KeyEvent { key, mods: Mods::default() });
+            rt.frame(0.016);
+            focused(rt)
+        };
+        rt.update(|_, tx| tx.focus(Segmented::segment_key("effort", 1), true));
+        rt.frame(0.016);
+        assert_eq!(press(&mut rt, Key::Right), Some(2));
+        assert_eq!(press(&mut rt, Key::Right), Some(2), "the refused last one is skipped");
+        assert_eq!(press(&mut rt, Key::Home), Some(0));
+        assert_eq!(press(&mut rt, Key::Left), Some(0));
+        assert_eq!(rt.state.picked, None, "moving picks nothing");
+    }
+}

@@ -1,6 +1,5 @@
 //! Subagent records (`subagent-strip.ts`): status, elapsed time, chips, the detail line, the
-//! avatar fallback, and that a dispatch draws nothing in the transcript (its row is the agents
-//! tray's).
+//! avatar fallback, and that a dispatch the agents tray lists draws nothing in the transcript.
 
 use model::acp;
 use rune::{Cx, El, Env, Runtime};
@@ -257,7 +256,7 @@ const HEADER: &str = "4 subagents: 3 done, 1 failed";
 
 
 #[test]
-fn a_dispatch_draws_nothing_in_the_transcript_folded_or_open() {
+fn a_dispatch_the_tray_lists_draws_nothing_in_the_transcript_folded_or_open() {
     let mut rt = chat();
     let shown = labels(&rt);
     assert!(!shown.iter().any(|l| l.contains("subagents:") || l.starts_with("Task ")), "no group and no row in a folded turn: {shown:?}");
@@ -269,9 +268,11 @@ fn a_dispatch_draws_nothing_in_the_transcript_folded_or_open() {
 }
 
 #[test]
-fn a_turn_of_dispatches_alone_has_no_steps_to_count() {
-    let rows = super::super::rows::units(&[super::super::Item::Tool(0), super::super::Item::Tool(1)], |_| true);
-    assert!(rows.is_empty(), "dispatches are not steps: {rows:?}");
+fn dispatches_the_tray_lists_are_no_step_and_a_group_the_transcript_lists_is_one() {
+    let items = [super::super::Item::Tool(0), super::super::Item::Tool(1)];
+    let rows = super::super::rows::units(&items, |_| true, |_| false);
+    assert!(rows.is_empty(), "dispatches in the tray are not steps: {rows:?}");
+    assert_eq!(super::super::rows::units(&items, |_| true, |_| true).len(), 1, "one line, however many it holds");
 }
 
 #[test]

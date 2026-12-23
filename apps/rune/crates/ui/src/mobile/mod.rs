@@ -3,13 +3,13 @@
 //! section headers and rows, and the 44 px rows of a bottom sheet. Builders return elements
 //! without handlers; the app adds keys and presses.
 
-use rune::{El, Icon, col, icon, row, text};
+use rune::{El, Icon, Shadow, col, icon, row, text};
 use theme::Tokens;
 
 use crate::type_::{TEXT_BASE, TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH_MEDIUM};
 
-/// Height of the phone header (`min-h-14`).
-pub const HEADER: f32 = 56.0;
+/// Height of the phone header.
+pub const HEADER: f32 = 52.0;
 /// The phone's touch floor (`size-11`).
 pub const TOUCH: f32 = 44.0;
 /// What a tap adds over the 6 % hover wash, in `foreground`: a touch has no hover, so this is
@@ -21,7 +21,7 @@ pub fn icon_button(t: &Tokens, glyph: &'static Icon, label: &str) -> El {
     crate::Button::icon_only(glyph, label, crate::ButtonSize::IconLg).variant(crate::ButtonVariant::Ghost).ink(t.colors.foreground).build(t)
 }
 
-/// The header's title block: "Troupe" over the project line with its chevron, which opens
+/// The header's title block: the chat's title over the project line with its chevron, which opens
 /// the project sheet.
 pub fn header_title(t: &Tokens, title: &str, subtitle: El) -> El {
     col()
@@ -57,6 +57,13 @@ pub fn header_subtitle(t: &Tokens, line: &str, label: &str) -> El {
                 .truncate(),
         )
         .child(icon(chevron, 12.0).color(c.muted_foreground))
+}
+
+/// The muted card a sheet's rows sit on.
+pub fn sheet_card(t: &Tokens, content: El) -> El {
+    let c = &t.colors;
+    let ring = Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() };
+    crate::paint::clipped(row().w_full().fill(c.muted).box_shadow(ring), 12.0, content)
 }
 
 /// A drawer section header ("Today", "Quick chats"): 16/500 muted on a 36 px row, with an

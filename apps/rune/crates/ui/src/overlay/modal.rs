@@ -8,7 +8,7 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
-use crate::paint::shadows;
+use crate::paint::{clipped, shadows};
 use crate::type_::sans;
 
 /// `Modal::new("new-group", "Create new group").child(body).footer(buttons).open(..)
@@ -97,21 +97,18 @@ impl Modal {
                     .role("heading"),
             )
             .child(close_button);
-        let mut card = col()
+        let card = col()
             .key(format!("{}-dialog", self.key))
             .role("dialog")
             .label(self.title)
             .w_full()
             .max_w(self.width)
-            .radius(8.0)
-            .clip_rounded(8.0)
             .fill(c.card)
-            .border(1.0, c.border)
-            .child(header);
+            .border(1.0, c.border);
         let body = col().key("body").w_full().padding(16.0).gap(16.0).children(self.body);
-        card = card.child(body);
+        let mut content = col().child(header).child(body);
         if !self.footer.is_empty() {
-            card = card.child(
+            content = content.child(
                 band("footer")
                     .justify_end()
                     .gap(8.0)
@@ -119,6 +116,7 @@ impl Modal {
                     .children(self.footer),
             );
         }
+        let card = clipped(card, 8.0, content);
         let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
         layer.push(centred_layer(format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));

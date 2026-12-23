@@ -16,7 +16,8 @@ vi.mock('./tauri-runtime', async (importOriginal) => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
 vi.mock('./log-api', () => ({ logFrontendError: mockLog }))
 
-import { answersChange, needsNotice, telemetryApi } from './telemetry-api'
+import { setActiveHostId } from './host-context'
+import { answersChange, needsNotice, telemetryApi, unsavedUsageRefusal } from './telemetry-api'
 
 const FRESH: TelemetryView = {
   install_id: '3f9c2e71-8a4d-4b0e-9d6a-1c5f7e0ba21b',
@@ -82,6 +83,34 @@ afterEach(() => {
 })
 
 describe('telemetry facade', () => {
+  it('reports an onboarding step through the Tauri command and the web route with one body', async () => {
+    const reply = { success: true, data: null }
+    mockIsTauriContext.mockReturnValue(true)
+    mockInvoke.mockResolvedValue(reply)
+    expect(
+      await telemetryApi.reportOnboardingStep({ step: 'privacy', outcome: 'skipped' })
+    ).toEqual(reply)
+    expect(mockInvoke).toHaveBeenCalledWith('telemetry_onboarding_step', {
+      report: { step: 'privacy', outcome: 'skipped' }
+    })
+
+    mockIsTauriContext.mockReturnValue(false)
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: () => Promise.resolve(reply)
+    } as Response)
+    vi.stubGlobal('fetch', mockFetch)
+    expect(
+      await telemetryApi.reportOnboardingStep({ step: 'privacy', outcome: 'skipped' })
+    ).toEqual(reply)
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url.replace(/^https?:\/\/[^/]+/, '')).toBe('/api/telemetry/onboarding-step')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ step: 'privacy', outcome: 'skipped' })
+  })
+
   it('returns the same results through the Tauri commands and /api/telemetry', async () => {
     mockIsTauriContext.mockReturnValue(true)
     wire(new FakeHost())
@@ -133,5 +162,23 @@ describe('needsNotice', () => {
     expect(needsNotice(FRESH)).toBe(true)
     expect(needsNotice({ ...FRESH, noticed_at_ms: 1 })).toBe(false)
     expect(needsNotice({ ...FRESH, disabled_by: 'ci', disabled_by_var: 'CI' })).toBe(false)
+  })
+})
+
+describe('unsavedUsageRefusal', () => {
+  afterEach(() => {
+    setActiveHostId('local')
+    localStorage.clear()
+  })
+
+  it('belongs to one computer and lasts until it is cleared', () => {
+    setActiveHostId('desk')
+    unsavedUsageRefusal.keep()
+    setActiveHostId('laptop')
+    expect(unsavedUsageRefusal.read()).toBe(false)
+    setActiveHostId('desk')
+    expect(unsavedUsageRefusal.read()).toBe(true)
+    unsavedUsageRefusal.clear()
+    expect(unsavedUsageRefusal.read()).toBe(false)
   })
 })

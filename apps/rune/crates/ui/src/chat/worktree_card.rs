@@ -129,7 +129,7 @@ pub fn card<S: 'static>(
                 .w_full()
                 .max_h(160.0)
                 .radius(6.0)
-                .fill(c.background.alpha(0.6))
+                .fill(c.muted)
                 .px(8.0)
                 .py(6.0)
                 .scroll(rune::ScrollSpec { stick_bottom: card.running })

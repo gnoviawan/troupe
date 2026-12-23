@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::catalog::TelemetryEvent;
 use super::exception::ExceptionReport;
 use super::sender::{Queued, SendOutcome, Transport};
+use super::state::InstallId;
 
 pub const PREFIX: &str = "crash-";
 pub const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -153,13 +154,16 @@ pub struct CrashDrain {
     pub stalled: bool,
 }
 
-/// `errors_allowed` is asked again before each send, so turning error reports
-/// off stops a drain in progress. A record whose file is gone is not sent: an
-/// ID reset deletes the files, and the record read here carries the old ID.
+/// `current_id` is the install ID, or `None` while error reports are off. It
+/// is asked again before each send, so turning them off stops a drain in
+/// progress. A record of another ID is deleted: a panic during a reset can
+/// write one after the reset cleared the files. A record whose file is gone is
+/// not sent: turning error reports off deletes the files, and they may be on
+/// again by now.
 pub async fn drain(
     dir: &Path,
     transport: &Transport,
-    errors_allowed: impl Fn() -> bool,
+    current_id: impl Fn() -> Option<InstallId>,
 ) -> CrashDrain {
     let mut drained = CrashDrain::default();
     let now_ms = Utc::now().timestamp_millis();
@@ -185,10 +189,15 @@ pub async fn drain(
         drained.removed += 1;
     }
     for (path, record) in kept.into_iter().rev() {
-        if !errors_allowed() {
+        let Some(install_id) = current_id() else {
             break;
-        }
+        };
         if !path.exists() {
+            continue;
+        }
+        if record.event["distinct_id"] != install_id.to_wire() {
+            let _ = std::fs::remove_file(&path);
+            drained.removed += 1;
             continue;
         }
         let body = serde_json::to_vec(&json!({ "batch": [record.event] })).unwrap_or_default();
