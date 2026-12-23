@@ -272,3 +272,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "composer_selector_rejected_props_tests.rs"]
+mod props_tests;

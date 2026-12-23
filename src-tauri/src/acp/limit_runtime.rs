@@ -270,6 +270,18 @@ pub(crate) async fn reopen(
     .map_err(|load_error| format!("resume: {resume_error}; load: {load_error}"))
 }
 
+/// The labels of [`send_notice`], which begin the ids of its turns.
+const NOTICE_LABELS: [&str; 3] = ["claude-limit", "codex-limit", "antigravity-limit"];
+
+/// Whether `turn_id` is that of a turn from [`send_notice`].
+pub(crate) fn is_notice_turn(turn_id: &str) -> bool {
+    NOTICE_LABELS.iter().any(|label| {
+        turn_id
+            .strip_prefix(label)
+            .is_some_and(|rest| rest.starts_with('-'))
+    })
+}
+
 /// Start the continuation turn and return once the agent accepted it, so a
 /// client that waited for the move finds the chat busy on the new agent.
 pub(crate) async fn send_notice(
@@ -280,6 +292,7 @@ pub(crate) async fn send_notice(
     notice: &str,
     label: &str,
 ) {
+    debug_assert!(NOTICE_LABELS.contains(&label));
     let chat = redact_session_id(&session_id.0);
     let blocks = vec![ContentBlock::Text(TextContent::new(notice))];
     let request = PromptTurnRequest {
