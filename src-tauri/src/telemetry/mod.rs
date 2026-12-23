@@ -151,6 +151,23 @@ pub struct ConsentChange {
     pub reset_install_id: Option<bool>,
 }
 
+/// A client reports that the user left an onboarding step forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardingStepReport {
+    pub step: catalog::OnboardingStep,
+    pub outcome: catalog::StepOutcome,
+}
+
+impl OnboardingStepReport {
+    pub fn event(self) -> TelemetryEvent {
+        TelemetryEvent::OnboardingStep {
+            step: self.step,
+            outcome: self.outcome,
+        }
+    }
+}
+
 pub const SERVER_NOTICE: &str = "Troupe sends an anonymous daily ping. Usage stats \
 (which features and agents are used, tied to a random install ID) start once a paired Troupe \
 app has shown this notice. The anonymous ping and usage stats never contain your code, prompts, \

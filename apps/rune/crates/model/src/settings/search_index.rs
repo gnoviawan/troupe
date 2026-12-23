@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 74] = [
+pub const APP: [Entry; 78] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
     // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
@@ -157,6 +157,35 @@ pub const APP: [Entry; 74] = [
             Some("remote-access-workspace-folder"),
         ),
         "remote-access-advanced",
+    ),
+    // Privacy
+    e(
+        "privacy",
+        "Anonymous daily ping",
+        "Version, OS, processor type, release channel and app type, once a day, with a new random ID each time, so pings cannot be linked.",
+        &["privacy", "telemetry", "ping", "anonymous", "analytics", "tracking"],
+        Some("telemetry-anonymous"),
+    ),
+    e(
+        "privacy",
+        "Usage stats",
+        "Which features and agents you use, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.",
+        &["privacy", "telemetry", "usage", "analytics", "statistics", "tracking", "opt out"],
+        Some("telemetry-usage"),
+    ),
+    e(
+        "privacy",
+        "Error reports",
+        "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first, but text it does not recognise, such as a name, a key or part of a file, can still get through.",
+        &["privacy", "telemetry", "crash", "error reports", "bug", "diagnostics"],
+        Some("telemetry-errors"),
+    ),
+    e(
+        "privacy",
+        "Install ID",
+        "A random ID made on this host. It is not your host ID.",
+        &["privacy", "telemetry", "install id", "reset id", "identifier"],
+        Some("telemetry-install-id"),
     ),
     // Troupe MCP
     e(

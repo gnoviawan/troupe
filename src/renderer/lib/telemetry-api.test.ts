@@ -82,6 +82,34 @@ afterEach(() => {
 })
 
 describe('telemetry facade', () => {
+  it('reports an onboarding step through the Tauri command and the web route with one body', async () => {
+    const reply = { success: true, data: null }
+    mockIsTauriContext.mockReturnValue(true)
+    mockInvoke.mockResolvedValue(reply)
+    expect(
+      await telemetryApi.reportOnboardingStep({ step: 'privacy', outcome: 'skipped' })
+    ).toEqual(reply)
+    expect(mockInvoke).toHaveBeenCalledWith('telemetry_onboarding_step', {
+      report: { step: 'privacy', outcome: 'skipped' }
+    })
+
+    mockIsTauriContext.mockReturnValue(false)
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: () => Promise.resolve(reply)
+    } as Response)
+    vi.stubGlobal('fetch', mockFetch)
+    expect(
+      await telemetryApi.reportOnboardingStep({ step: 'privacy', outcome: 'skipped' })
+    ).toEqual(reply)
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url.replace(/^https?:\/\/[^/]+/, '')).toBe('/api/telemetry/onboarding-step')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ step: 'privacy', outcome: 'skipped' })
+  })
+
   it('returns the same results through the Tauri commands and /api/telemetry', async () => {
     mockIsTauriContext.mockReturnValue(true)
     wire(new FakeHost())
