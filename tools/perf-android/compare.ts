@@ -78,7 +78,15 @@ export const MEASURES: Measure[] = [
   { journey: 'loadOlderPages', metric: 'frameOverrunMs', stat: 'P50' },
   { journey: 'loadOlderPages', metric: 'frameOverrunMs', stat: 'P90' },
   { journey: 'loadOlderPages', metric: 'frameOverrunMs', stat: 'P99' },
-  { journey: 'loadOlderPages', metric: 'frames', stat: 'count' }
+  { journey: 'loadOlderPages', metric: 'frames', stat: 'count' },
+  // The slides run with animations on, the other journeys with animations removed.
+  ...['slideOpenLongChat', 'slideBackFromLongChat'].flatMap((journey): Measure[] => [
+    { journey, metric: 'frameDurationCpuMs', stat: 'P50' },
+    { journey, metric: 'frameDurationCpuMs', stat: 'P90' },
+    { journey, metric: 'frameDurationCpuMs', stat: 'P99' },
+    { journey, metric: 'frameOverrunMs', stat: 'P90' },
+    { journey, metric: 'frames', stat: 'count' }
+  ])
 ]
 
 /** `openLongChatPartial` in mode Partial; the benchmark name carries the compilation mode. */

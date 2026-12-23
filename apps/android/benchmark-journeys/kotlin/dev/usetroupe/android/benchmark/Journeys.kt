@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import java.io.File
 import java.util.regex.Pattern
@@ -76,6 +77,25 @@ fun MacrobenchmarkScope.openChat(title: String, readyText: String) {
     ensure(listed) { "\"$title\" is not in the chat list." }
     (device.findObject(row) ?: device.findObject(By.text(title))).click()
     ensure(device.wait(Until.hasObject(By.textContains(readyText)), 20_000L)) { "\"$title\" never drew its transcript." }
+}
+
+/** Leaves the chat with its Back arrow and waits for Home. */
+fun MacrobenchmarkScope.backToHome() {
+    val back = device.findObject(By.desc(CHAT_BACK))
+    ensure(back != null) { "The chat has no Back." }
+    back.click()
+    ensure(device.wait(Until.hasObject(By.desc(HOME)), 10_000L)) { "Back never reached Home." }
+}
+
+/**
+ * Plays animations at their real speed, or removes them. The perf emulator boots with them removed,
+ * so the journeys that measure a screen transition turn them on and put them back.
+ */
+fun animations(on: Boolean) {
+    val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    listOf("animator_duration_scale", "transition_animation_scale", "window_animation_scale").forEach {
+        device.executeShellCommand("settings put global $it ${if (on) 1 else 0}")
+    }
 }
 
 /**

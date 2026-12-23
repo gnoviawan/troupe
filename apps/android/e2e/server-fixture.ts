@@ -28,6 +28,11 @@
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
  *                          one summary line in perf.jsonl. Perf evidence, not a gate: an adb
  *                          failure answers 200 with `error` and is recorded the same way.
+ *   POST /device?animations=1&nav=gestures|buttons|default   the emulator's animation speed (0 removes
+ *                          them, 5 plays them five times slower) and its navigation bar
+ *   POST /swipe?edge=left|right&to=50&end=release|cancel&shot=F/N   a back swipe that stops with the
+ *                          finger down at `to` percent of the width, saves the screen there as
+ *                          <F>/<N>.png, then lets go or goes back to the edge
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
  *                          restarts the server first, since it trusts a signed-in answer for 60 s
@@ -73,7 +78,7 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -704,6 +709,46 @@ async function gfxDump(flow: string, name: string): Promise<Record<string, unkno
   return line
 }
 
+/** The navigation bar the emulator booted with, once a flow has changed it. */
+let bootNav: string | null = null
+
+/** Animations are read at launch (`animationsRemoved`), so a flow sets them before it opens the app. */
+async function setDevice(animations: string | null, nav: string | null): Promise<void> {
+  const commands: string[] = []
+  if (animations !== null) {
+    const scales = ['animator_duration_scale', 'transition_animation_scale', 'window_animation_scale']
+    commands.push(...scales.map((scale) => `settings put global ${scale} ${Number(animations)}`))
+  }
+  if (nav !== null) {
+    if (bootNav === null) {
+      const { stdout } = await run('adb', ['shell', 'cmd', 'overlay', 'list'])
+      bootNav = /\[x\] com\.android\.internal\.systemui\.navbar\.(\w+)/.exec(stdout)?.[1] ?? 'threebutton'
+    }
+    const overlay = { gestures: 'gestural', buttons: 'threebutton' }[nav] ?? bootNav
+    commands.push(
+      `settings put global enable_back_animation ${nav === 'default' ? 0 : 1}`,
+      `cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${overlay}`,
+      'sleep 3'
+    )
+  }
+  await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
+}
+
+async function backSwipe(edge: 'left' | 'right', to: number, cancel: boolean, shot: string): Promise<void> {
+  const { stdout } = await run('adb', ['shell', 'wm', 'size'])
+  const [, width, height] = /(\d+)x(\d+)/.exec(stdout)!.map(Number)
+  const x = (percent: number) => Math.round((width! - 1) * (edge === 'left' ? percent : 100 - percent) * 0.01)
+  const y = Math.round(height! * 0.45)
+  const path = Array.from({ length: 6 }, (_, step) => (to * (step + 1)) / 6)
+  const motion = (action: string, percent: number) => `input motionevent ${action} ${x(percent)} ${y}`
+  const out = `/data/local/tmp/swipe.png`
+  const held = [motion('DOWN', 0), ...path.map((percent) => motion('MOVE', percent)), 'sleep 0.5', `screencap -p ${out}`]
+  const back = cancel ? [...path.slice(0, -1).reverse(), 0.5].map((percent) => motion('MOVE', percent)) : []
+  await run('adb', ['shell', [...held, ...back, motion('UP', cancel ? 0.5 : to)].join('; ')], { timeout: 60_000 })
+  await mkdir(join(OUT, dirname(shot)), { recursive: true })
+  await run('adb', ['pull', out, join(OUT, `${shot}.png`)])
+}
+
 /** A flow or capture name that is safe as one path segment. */
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/
 
@@ -802,6 +847,27 @@ async function main(): Promise<void> {
               return json({ error: 'flow and name must match [A-Za-z0-9_-]+' }, 400)
             }
             return json(await gfxDump(flow, name))
+          }
+          case 'POST /device': {
+            const animations = url.searchParams.get('animations')
+            const nav = url.searchParams.get('nav')
+            if (animations !== null && !/^\d(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 9' }, 400)
+            if (nav !== null && !['gestures', 'buttons', 'default'].includes(nav)) {
+              return json({ error: 'nav is gestures, buttons or default' }, 400)
+            }
+            await setDevice(animations, nav)
+            note(`device animations=${animations} nav=${nav}`)
+            return json({ animations, nav })
+          }
+          case 'POST /swipe': {
+            const edge = url.searchParams.get('edge') === 'right' ? 'right' : 'left'
+            const to = Math.min(Math.max(Number(url.searchParams.get('to') ?? 50), 5), 95)
+            const shot = url.searchParams.get('shot') ?? ''
+            if (shot.split('/').length !== 2 || !shot.split('/').every((part) => SAFE_NAME.test(part))) {
+              return json({ error: 'shot must be <flow>/<name>' }, 400)
+            }
+            await backSwipe(edge, to, url.searchParams.get('end') === 'cancel', shot)
+            return json({ edge, to, shot })
           }
           case 'POST /github/mode': {
             const mode = url.searchParams.get('mode') ?? ''
