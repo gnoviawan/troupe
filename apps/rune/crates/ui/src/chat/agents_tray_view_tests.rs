@@ -286,7 +286,8 @@ fn assert_one_line_rows(rt: &Runtime<S>, rows: &[&str], tallest: f32) {
 fn a_multi_line_command_keeps_every_row_of_the_tray_one_line_tall() {
     let mut rt = Runtime::new(heredoc_chat(), view_fn, (816.0, 700.0), Env::new(true, 1.0));
     settle(&mut rt);
-    assert_one_line_rows(&rt, &["subagent-row-a", "subagent-row-b", "agents-tray-command-k1", "agents-tray-command-k2"], 52.0);
+    // py 8 twice, a 20 point title, a 2 point gap and a 16 point line.
+    assert_one_line_rows(&rt, &["subagent-row-a", "subagent-row-b", "agents-tray-command-k1", "agents-tray-command-k2"], 54.0);
     let shown = texts(&rt);
     assert!(shown.iter().any(|t| t.starts_with("Running python3 - <<'EOF' edits = [(\"\"\" async fn forbidden_tool(&self) { if")), "newlines and indents read as one space: {shown:?}");
     assert!(shown.iter().any(|t| t == "Port the one-shot"), "the title too: {shown:?}");
