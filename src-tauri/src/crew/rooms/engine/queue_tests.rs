@@ -57,3 +57,22 @@ async fn without_chat_history_nothing_starts_and_queued_work_is_kept() {
     assert!(ana.lock().is_empty());
     assert_eq!(host.refusal("Hi", &[]), "CREW_ROOMS_UNAVAILABLE");
 }
+
+/// The queue was read before the crew change and the turn is taken after it.
+#[tokio::test]
+async fn a_member_who_just_left_the_group_does_not_get_the_turn() {
+    let (dir, crew, id) = left_queued();
+    let host = with_closed_queue(dir, crew, None, Box::new(|_| None));
+    let ana = host.agent("ana", vec![]);
+    let before = host.crew.state();
+    host.crew.upsert_group(group(&[], None)).unwrap();
+
+    let queued = host.turn(&id);
+    assert_eq!(host.engine.step(&before, &queued).unwrap(), None);
+    assert_eq!(host.turn(&id).state, TurnState::Queued);
+
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    let turn = host.ended(&id).await;
+    assert_eq!(turn.reason.as_deref(), Some("not_in_group"));
+    assert!(ana.lock().is_empty());
+}

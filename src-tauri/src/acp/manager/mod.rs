@@ -2480,42 +2480,38 @@ impl AcpManager {
         agent_id: &AgentId,
         session_id: SessionId,
     ) -> Result<(), String> {
-        self.send_cancel(agent_id, session_id, None).await?;
-        Ok(())
+        let tx = self.command_tx(agent_id)?;
+        let cancelled_session = session_id.0.clone();
+        let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
+            session_id,
+            turn_id: None,
+            reply,
+        })
+        .await;
+        // The driver resolved every parked approval and question of the session
+        // as cancelled before it replied, whatever the reply says.
+        self.release_session_tickets(&cancelled_session, Some(agent_id));
+        result.map(|_| ())
     }
 
     /// [`Self::cancel_prompt`] for turn `turn_id` only. The driver compares it
     /// with the active turn as it cancels, so a turn that began meanwhile goes
-    /// on. Answers whether the turn was still active.
+    /// on. The relay tickets of the turn go when it ends: once the driver has
+    /// replied, the next turn may have raised some. Answers whether the turn
+    /// was still active.
     pub(crate) async fn cancel_turn(
         &self,
         agent_id: &AgentId,
         session_id: SessionId,
         turn_id: String,
     ) -> Result<bool, String> {
-        self.send_cancel(agent_id, session_id, Some(turn_id)).await
-    }
-
-    async fn send_cancel(
-        &self,
-        agent_id: &AgentId,
-        session_id: SessionId,
-        turn_id: Option<String>,
-    ) -> Result<bool, String> {
         let tx = self.command_tx(agent_id)?;
-        let cancelled_session = session_id.0.clone();
-        let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
+        send_command(&tx, |reply| AcpCommand::CancelPrompt {
             session_id,
-            turn_id,
+            turn_id: Some(turn_id),
             reply,
         })
-        .await;
-        // The driver resolved every parked approval and question of the session
-        // as cancelled before it replied, unless another turn is active.
-        if result != Ok(false) {
-            self.release_session_tickets(&cancelled_session, Some(agent_id));
-        }
-        result
+        .await
     }
 
     /// Stop subagent `subagent_id` of chat `root_session_id`. Converges: a
