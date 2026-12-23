@@ -335,6 +335,27 @@ async fn an_edit_waits_for_the_agent_that_takes_over_its_chat() {
 }
 
 #[tokio::test]
+async fn an_edit_waits_until_the_host_has_moved_its_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat = "moving-chat";
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let store = Arc::new(CrewStore::open(dir.path()));
+    // The new agent has the chat before the interrupted work goes on.
+    let moving = acp.begin_host_move(&SessionId(chat.into())).await;
+    let sent = acp.install_approval_test_agent(AgentId("new-account-agent".into()), chat);
+    answer_with_an_edit(&store, "moving-edit", chat, TEXT);
+    queue_edit(&acp, &relay, &store, chat);
+    a_few_tries().await;
+    assert_eq!(follow_up(&store), "queued");
+    assert!(sent.lock().is_empty());
+
+    drop(moving);
+    until_delivered(&store).await;
+    assert_eq!(sent.lock().len(), 1);
+}
+
+#[tokio::test]
 async fn the_edits_of_a_chat_are_sent_in_the_order_they_were_answered() {
     let dir = tempfile::tempdir().unwrap();
     let chat = "ordered-chat";

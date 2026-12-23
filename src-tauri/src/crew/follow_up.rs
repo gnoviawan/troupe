@@ -93,7 +93,9 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         if !store.requests.is_edit_queued(&entry.request_id) { return None; }
         let left = deadline.saturating_sub(now_ms());
         if left == 0 { return Some(FollowUp::NotDelivered); }
-        if let Some(agent_id) = owner {
+        // While the host moves the chat to another account, the next turn is
+        // the one that goes on with the interrupted work.
+        if let Some(agent_id) = owner.filter(|_| !acp.is_host_moving(&entry.session_id)) {
             let request = PromptTurnRequest {
                 agent_id, session_id: session_id.clone(),
                 content: blocks.clone(), record_content: blocks.clone(),

@@ -1806,7 +1806,7 @@ It answers `reject_once` (or cancel), records `edited:true`, then queues a user
 follow-up through shared prompt admission on the same chat with the exact prefix
 `Use this version instead of what you drafted:\n\n`, with `followUp:"queued"`.
 The host keeps trying for 24 hours after the answer while the chat is busy, has no
-running agent or refuses the turn, and sends the edits of one chat in the order they
+running agent, moves to another account or refuses the turn, and sends the edits of one chat in the order they
 were answered. A turn that a group or a routine starts in the same chat waits for
 the edit, unless the chat refused it. The outcome is recorded as
 `followUp:"delivered"` once the chat took the message, or `"not_delivered"` when the
