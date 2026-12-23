@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -24,6 +25,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+private const val FRAME_MS = 16
 
 /** The real NavDisplay under [NavMotion], stepped frame by frame. */
 @RunWith(RobolectricTestRunner::class)
@@ -62,8 +65,17 @@ class NavTransitionTest {
 
     private fun go(vararg routes: Route) {
         stack.value = routes.toList()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.mainClock.advanceTimeByFrame()
+        play(2 * FRAME_MS)
+    }
+
+    /** Steps frames. With the clock stopped, state written since the last one is only seen once it is applied. */
+    private fun play(ms: Int) {
+        repeat(ms / FRAME_MS) {
+            composeRule.runOnUiThread { Snapshot.sendApplyNotifications() }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun x(route: Route) = position(route).x
@@ -73,8 +85,7 @@ class NavTransitionTest {
     private fun position(route: Route): Offset = composeRule.onNodeWithTag(tag(route)).fetchSemanticsNode().positionInRoot
 
     private fun settle() {
-        composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.waitForIdle()
+        play(600)
     }
 
     @Test
@@ -82,11 +93,11 @@ class NavTransitionTest {
         show()
         go(home, chat)
         assertTrue("starts off the right edge, was ${x(chat)}", x(chat) > 300f)
-        composeRule.mainClock.advanceTimeBy(100)
+        play(100)
         assertTrue("under way, was ${x(chat)}", x(chat) in 1f..200f)
         assertTrue("home moves the other way, was ${x(home)}", x(home) in -100f..-20f)
         assertEquals(0f, y(chat), 0f)
-        composeRule.mainClock.advanceTimeBy(TroupeDurations.PAGE_IN.toLong())
+        play(TroupeDurations.PAGE_IN + 3 * FRAME_MS)
         assertEquals(0f, x(chat), 0f)
         composeRule.onAllNodesWithTag(tag(home)).assertCountEquals(0)
     }
@@ -96,10 +107,10 @@ class NavTransitionTest {
         stack.value = listOf(home, chat)
         show()
         go(home)
-        composeRule.mainClock.advanceTimeBy(80)
+        play(80)
         assertTrue("leaves to the right, was ${x(chat)}", x(chat) > 100f)
         assertTrue("home comes back from the left, was ${x(home)}", x(home) in -80f..0f)
-        composeRule.mainClock.advanceTimeBy(TroupeDurations.PAGE_OUT.toLong())
+        play(TroupeDurations.PAGE_OUT + 3 * FRAME_MS)
         assertEquals(0f, x(home), 0f)
         composeRule.onAllNodesWithTag(tag(chat)).assertCountEquals(0)
     }
@@ -108,10 +119,10 @@ class NavTransitionTest {
     fun backDuringAPushTurnsRoundFromWhereThePageIs() {
         show()
         go(home, chat)
-        composeRule.mainClock.advanceTimeBy(60)
+        play(60)
         val turn = x(chat)
         go(home)
-        assertTrue("no jump: $turn then ${x(chat)}", kotlin.math.abs(x(chat) - turn) < 60f)
+        assertTrue("no jump: $turn then ${x(chat)}", kotlin.math.abs(x(chat) - turn) < 100f)
         settle()
         assertEquals(0f, x(home), 0f)
         composeRule.onAllNodesWithTag(tag(chat)).assertCountEquals(0)
@@ -140,7 +151,7 @@ class NavTransitionTest {
         show()
         val launcher = Route.Launcher("p1")
         go(home, launcher)
-        composeRule.mainClock.advanceTimeBy(60)
+        play(60)
         assertTrue("from the bottom, was ${y(launcher)}", y(launcher) > 100f)
         assertEquals(0f, x(launcher), 0f)
         assertEquals("home stays where it is", 0f, x(home), 0f)

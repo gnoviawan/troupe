@@ -1,13 +1,16 @@
 package dev.usetroupe.android.core.design
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -31,6 +34,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+private const val FRAME_MS = 16
+
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w400dp-h800dp-mdpi")
 class SheetMotionTest {
@@ -39,7 +44,15 @@ class SheetMotionTest {
 
     private fun bodyTop() = composeRule.onNodeWithTag("body").fetchSemanticsNode().positionInRoot.y
 
-    private fun frames(count: Int) = repeat(count) { composeRule.mainClock.advanceTimeByFrame() }
+    /** Steps [count] frames. With the clock stopped, state written since the last one is only seen once it is applied. */
+    private fun frames(count: Int) {
+        repeat(count) {
+            composeRule.runOnUiThread { Snapshot.sendApplyNotifications() }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeByFrame()
+        }
+        composeRule.waitForIdle()
+    }
 
     @Test
     fun aSheetDismissedWhileItOpensTurnsRoundWithoutAJump() {
@@ -62,7 +75,7 @@ class SheetMotionTest {
         open.value = false
         frames(2)
         assertTrue("$rising then ${bodyTop()}", kotlin.math.abs(bodyTop() - rising) < 80f)
-        composeRule.mainClock.advanceTimeBy(TroupeDurations.SHEET_CLOSE + 50L)
+        frames(TroupeDurations.SHEET_CLOSE / FRAME_MS + 6)
         composeRule.onAllNodesWithTag("body").assertCountEquals(0)
     }
 
@@ -87,7 +100,7 @@ class SheetMotionTest {
         state.value = null
         frames(4)
         assertTrue("on its way down from $open, was ${bodyTop()}", bodyTop() > open)
-        composeRule.mainClock.advanceTimeBy(TroupeDurations.SHEET_CLOSE + 50L)
+        frames(TroupeDurations.SHEET_CLOSE / FRAME_MS + 6)
         composeRule.onAllNodesWithTag("body").assertCountEquals(0)
 
         composeRule.mainClock.autoAdvance = true
@@ -103,6 +116,8 @@ class SheetMotionTest {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 Box(Modifier.fillMaxSize()) {
+                    // Out of touch mode the window hands dropped focus to its first focusable, which must not be the composer.
+                    Box(Modifier.size(10.dp).focusable())
                     BasicTextField("", {}, Modifier.testTag("composer"))
                     TroupeMobileSheet(visible = open.value, onDismissRequest = {}, title = "Sheet") {
                         if (withField.value) {
@@ -144,7 +159,7 @@ class SheetMotionTest {
         val open = bodyTop()
         composeRule.mainClock.autoAdvance = false
         restoration.emulateSavedInstanceStateRestore()
-        composeRule.mainClock.advanceTimeByFrame()
+        frames(1)
         assertEquals(open, bodyTop(), 1f)
     }
 }
