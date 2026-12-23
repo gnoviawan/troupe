@@ -13,6 +13,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::first_run_view::{heading, named, note};
 use crate::State;
 use crate::first_run_view::touch;
+use crate::notify::Permission;
 use crate::push_state::PushStatus;
 use crate::settings_mcp::{enabled, id_of, name_of};
 
@@ -180,20 +181,14 @@ fn alert_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let lead = |name: &str| Some(icon(glyph(name), 14.0).color(t.colors.muted_foreground).a11y_hidden());
     let mut rows =
         vec![line("crew-alerts-awake", lead("Clock"), named(t, "Routines need this computer on.", phone), None, None)];
-    let push = s.push_status();
-    // The desktop app shows its own notifications, and a browser without push has none to allow.
-    if !matches!(push, PushStatus::Native | PushStatus::Unsupported) {
-        let why = push.disabled_reason(s.push.approval).map(str::to_owned).or_else(|| s.push.error.clone());
-        let word = |tone, words: &str, pending| Some(status_word(t, "status", tone, words, pending));
-        let end = match push {
-            PushStatus::Off => Some(small_button(t, "crew-alerts-push", "Allow notifications", phone, |s| s.push_toggle())),
-            PushStatus::Subscribing => word(StatusTone::Muted, "Turning on…", true),
-            PushStatus::On => word(StatusTone::Success, "On", false),
-            PushStatus::Unsubscribing => word(StatusTone::Muted, "Turning off…", true),
-            _ => word(StatusTone::Muted, "Off", false),
-        };
-        let detail = why.unwrap_or_else(|| "Your computer asks once for permission".to_owned());
-        rows.push(line("crew-alerts-notify", lead("Bell"), named(t, "Tell me when someone needs me", phone), Some(note(t, detail, phone)), end));
+    let notices = match s.push_status() {
+        PushStatus::Native => system_notices(s, t, phone),
+        // A browser without push has none to allow.
+        PushStatus::Unsupported => None,
+        push => Some(push_notices(s, t, push, phone)),
+    };
+    if let Some((detail, end)) = notices {
+        rows.push(line("crew-alerts-notify", lead("Bell"), named(t, "Tell me when someone needs me", phone), detail.map(|d| note(t, d, phone)), Some(end)));
     }
     if !phone && s.remote_controls_allowed() {
         rows.push(line(
@@ -205,4 +200,37 @@ fn alert_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
         ));
     }
     rows
+}
+
+const ASKS_ONCE: &str = "Your computer asks once for permission";
+
+/// What the notifications row says under its title, and its control.
+type Notices = (Option<String>, El);
+
+/// The desktop app's own notifications; none until the system answered, or where it shows none.
+fn system_notices(s: &State, t: &'static Tokens, phone: bool) -> Option<Notices> {
+    let button = |label: &str| small_button(t, "crew-alerts-allow", label, phone, |s| s.allow_needs_you_notices());
+    Some(match s.notify.permission? {
+        Permission::Unavailable => return None,
+        Permission::NotAsked => (Some(ASKS_ONCE.to_owned()), button("Allow notifications")),
+        Permission::Denied => {
+            (Some("Allow Troupe in your computer's notification settings".to_owned()), status_word(t, "status", StatusTone::Muted, "Off", false))
+        }
+        Permission::Allowed if s.notifies_needs_you() => (None, status_word(t, "status", StatusTone::Success, "On", false)),
+        Permission::Allowed => (Some("Turned off in Settings".to_owned()), button("Turn on")),
+    })
+}
+
+/// A browser's push notifications.
+fn push_notices(s: &State, t: &'static Tokens, push: PushStatus, phone: bool) -> Notices {
+    let why = push.disabled_reason(s.push.approval).map(str::to_owned).or_else(|| s.push.error.clone());
+    let word = |tone, words: &str, pending| status_word(t, "status", tone, words, pending);
+    let end = match push {
+        PushStatus::Off => small_button(t, "crew-alerts-push", "Allow notifications", phone, |s| s.push_toggle()),
+        PushStatus::Subscribing => word(StatusTone::Muted, "Turning on…", true),
+        PushStatus::On => word(StatusTone::Success, "On", false),
+        PushStatus::Unsubscribing => word(StatusTone::Muted, "Turning off…", true),
+        _ => word(StatusTone::Muted, "Off", false),
+    };
+    (Some(why.unwrap_or_else(|| ASKS_ONCE.to_owned())), end)
 }

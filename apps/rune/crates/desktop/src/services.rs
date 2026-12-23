@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use rune::{AppHandle, FileDialogOptions, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
-use troupe_app::State;
+use troupe_app::{NotificationPermission, State};
 use ui::overlay::ToastKind;
 
 use crate::logs;
@@ -154,6 +154,75 @@ pub fn notify_notice(notice: &troupe_app::notifications::Notice) {
     post(&notice.title, &notice.body, target);
 }
 
+/// Reads whether the system lets Troupe show notifications, after asking the user when `ask`
+/// and the system has a prompt (macOS). The window hears the answer
+/// (`troupe_app::set_permission_reader`).
+pub fn read_notification_permission(ask: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if ask {
+            rune_notify::request_permission(|p| tell_permission(permission_of(p)));
+        } else {
+            rune_notify::permission(|p| tell_permission(permission_of(p)));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ask;
+        // Off the window's thread: the system's notification service can be slow to answer.
+        let spawned = std::thread::Builder::new().name("notify-permission".into()).spawn(system_permission);
+        if let Err(e) = spawned {
+            log::warn!("[notify] no permission thread: {e}");
+        }
+    }
+}
+
+fn tell_permission(permission: NotificationPermission) {
+    let Some(handle) = CLICKS.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    handle.update(move |s, _| s.notification_permission(permission));
+}
+
+/// Linux has no permission: a notification server shows them, or there is none.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn system_permission() {
+    tell_permission(match notify_rust::get_server_information() {
+        Ok(_) => NotificationPermission::Allowed,
+        Err(e) => {
+            log::info!("[notify] no notification server: {e}");
+            NotificationPermission::Unavailable
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn system_permission() {
+    if registered() {
+        rune_notify::permission(|p| tell_permission(permission_of(p)));
+    } else {
+        tell_permission(NotificationPermission::Unavailable);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn permission_of(permission: rune_notify::Permission) -> NotificationPermission {
+    match permission {
+        rune_notify::Permission::Allowed | rune_notify::Permission::Provisional => NotificationPermission::Allowed,
+        rune_notify::Permission::NotDetermined => NotificationPermission::NotAsked,
+        rune_notify::Permission::Denied => NotificationPermission::Denied,
+        _ => NotificationPermission::Unavailable,
+    }
+}
+
+/// Windows shows notifications only for an app it knows: registers Troupe once.
+#[cfg(target_os = "windows")]
+fn registered() -> bool {
+    static REGISTERED: OnceLock<bool> = OnceLock::new();
+    *REGISTERED.get_or_init(|| {
+        let identity = rune_notify::Identity::new("com.termul-manager.rune", "Troupe Rune");
+        rune_notify::register(&identity).inspect_err(|e| log::warn!("[notify] {e}")).is_ok()
+    })
+}
+
 /// Per click target, the id of the Linux notice on screen and waited on. Its newer ping replaces
 /// it in place (`replaces_id`), so one waiting thread and one D-Bus connection serve each target,
 /// as one `troupe-rune-{target}` notice does on macOS and Windows.
@@ -224,12 +293,8 @@ fn post(title: &str, body: &str, target: Option<String>) -> bool {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         #[cfg(target_os = "windows")]
-        {
-            static REGISTERED: OnceLock<bool> = OnceLock::new();
-            let identity = rune_notify::Identity::new("com.termul-manager.rune", "Troupe Rune");
-            if !*REGISTERED.get_or_init(|| rune_notify::register(&identity).inspect_err(|e| log::warn!("[notify] {e}")).is_ok()) {
-                return false;
-            }
+        if !registered() {
+            return false;
         }
         // One notification per chat or terminal: its newer ping replaces the older one.
         let id = target.as_deref().map_or_else(|| "troupe-rune".to_owned(), |t| format!("troupe-rune-{t}"));

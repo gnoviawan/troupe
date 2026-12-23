@@ -99,7 +99,8 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     frame
 }
 
-fn hiring(s: &State) -> bool {
+/// The hire page covers whichever page is open under it.
+pub(super) fn hiring(s: &State) -> bool {
     s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none())
 }
 

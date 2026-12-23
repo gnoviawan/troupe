@@ -51,6 +51,9 @@ pub fn body(
     } else {
         header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
     };
+    // The hire page is none of the rail's places: only its "+" shows as on.
+    let hiring = super::shell::hiring(s);
+    let open = (!hiring).then_some(&s.crew.crew_page);
     let side = if phone { 44.0 } else { 28.0 };
     let cell = if phone { 44.0 } else { 32.0 };
     let mut nav = col()
@@ -63,7 +66,7 @@ pub fn body(
         t,
         &i::SUN,
         "Today",
-        matches!(s.crew.crew_page, CrewPage::Today),
+        open == Some(&CrewPage::Today),
         collapsed && !phone,
         CrewPage::Today,
     );
@@ -81,14 +84,14 @@ pub fn body(
             t,
             glyph(glyph_name),
             label,
-            s.crew.crew_page == page,
+            open == Some(&page),
             collapsed && !phone,
             page,
         ));
     }
     nav = nav.children(super::group_rail::rows(s, t, collapsed && !phone, side, phone));
     let blocked = s.crew.hire_blocked().is_some();
-    let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, false)
+    let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, hiring)
         .key("crew-hire-add")
         .disabled(blocked);
     let add = if blocked {
@@ -103,7 +106,7 @@ pub fn body(
         for member in &s.crew.members {
             let id = member.id.clone();
             let selected =
-                matches!(&s.crew.crew_page, CrewPage::Member { id: open } if open == &member.id);
+                matches!(open, Some(CrewPage::Member { id: shown }) if shown == &member.id);
             nav = nav.child(member_row(
                 s,
                 t,
@@ -117,7 +120,7 @@ pub fn body(
             ));
         }
     }
-    let settings_on = matches!(s.crew.crew_page, CrewPage::Settings);
+    let settings_on = open == Some(&CrewPage::Settings);
     let footer = nav_item(
         phone,
         t,

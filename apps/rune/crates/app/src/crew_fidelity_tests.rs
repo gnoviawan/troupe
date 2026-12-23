@@ -1,5 +1,6 @@
 //! Second Crew design pass: the review's bugs and the frames' visible states.
 use client::ws::{Command, Output};
+use model::crew::CrewPage;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -66,6 +67,30 @@ fn clicking_a_rail_row_leaves_the_hire_page() {
     assert!(rt.state.crew_ui.editor.is_none());
     assert!(!present(&rt, "crew-hire-dialog"));
     assert!(present(&rt, "crew-member-chat"));
+}
+
+#[test]
+fn the_hire_page_marks_no_place_in_the_rail() {
+    let fill = |rt: &Runtime<State>, key: &str| {
+        rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key}")).fill.a
+    };
+    let mut s = State::default();
+    crew::members_scene(&mut s);
+    s.open_crew_page(CrewPage::Today);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    assert!(fill(&rt, "crew-nav-Today") > 0.0);
+    assert_eq!(fill(&rt, "crew-hire-add"), 0.0);
+    rt.update_if(|s, _| {
+        s.edit_crew_member(None);
+        true
+    });
+    rt.frame(0.1);
+    rt.settle_all();
+    assert!(present(&rt, "crew-hire-dialog"));
+    for key in ["crew-nav-Today", "crew-nav-Schedule", "crew-nav-Activity", "crew-member-mia", "crew-nav-Settings"] {
+        assert_eq!(fill(&rt, key), 0.0, "{key}");
+    }
+    assert!(fill(&rt, "crew-hire-add") > 0.0, "the way in stays lit");
 }
 
 #[test]

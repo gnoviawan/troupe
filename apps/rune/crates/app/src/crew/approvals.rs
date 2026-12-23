@@ -123,8 +123,10 @@ impl State {
         }
         // The card on screen stays open when this frame brings a newer request.
         self.crew_today_pin();
+        let waiting = self.crew_waiting_ids();
         match self.crew_ui.approvals.apply(value) {
             Ok(resolved) => {
+                self.crew_notify_new_requests(waiting);
                 let pending = self.crew_ui.approvals.pending_count();
                 log::debug!("[crew.approvals] ledger: {pending} pending, {} resolved", resolved.len());
                 self.crew_approvals_probe();

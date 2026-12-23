@@ -75,7 +75,7 @@ fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bo
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
     }
-    if matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id) {
+    if !super::shell::hiring(s) && matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id) {
         out = out.fill(t.colors.foreground.alpha(0.10));
     }
     let id = group.id.clone();

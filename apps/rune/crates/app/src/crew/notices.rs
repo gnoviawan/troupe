@@ -1,0 +1,68 @@
+//! Crew's system notifications: a request that starts waiting on you, and where a click on a
+//! crew notice goes. The chat notifier (`crate::notify`) only knows the chats this device has
+//! loaded; the approvals ledger lists every member's requests.
+
+use std::collections::BTreeSet;
+
+use model::crew::{CrewPage, WorkspaceMode};
+use model::notify::chat::Event as ChatEvent;
+use serde_json::Value;
+
+use crate::State;
+
+impl State {
+    /// The requests waiting now, or none before the host's first ledger: what already waited
+    /// when the app started does not ping.
+    pub(super) fn crew_waiting_ids(&self) -> Option<BTreeSet<String>> {
+        let approvals = &self.crew_ui.approvals;
+        approvals.loaded.then(|| approvals.pending().map(|r| r.request_id.clone()).collect())
+    }
+
+    /// Pings for each member's request that was not waiting `before` this ledger.
+    pub(super) fn crew_notify_new_requests(&mut self, before: Option<BTreeSet<String>>) {
+        let Some(before) = before.filter(|_| self.notifies_needs_you()) else { return };
+        let fresh: Vec<(ChatEvent, String)> = self
+            .crew_ui
+            .approvals
+            .pending()
+            .filter(|r| r.member_id.is_some() && !before.contains(&r.request_id) && !self.crew_request_covered(&r.session_id))
+            .map(|r| {
+                let event = ChatEvent::NeedsApproval { session_id: r.session_id.clone(), request_id: r.request_id.clone() };
+                (event, self.crew_approval_name(r))
+            })
+            .collect();
+        for (event, name) in fresh {
+            let notice = crate::push::chat_notice(&event, None, Some(&name), self.push.hide_content);
+            self.post_notice(notice);
+        }
+    }
+
+    /// The chat notifier pings for this chat, or the user is looking at the request.
+    fn crew_request_covered(&self, session: &str) -> bool {
+        let loaded = self.session.chat.acp.sessions.get(session);
+        if loaded.and_then(|s| s.rest.get("projectId")).and_then(Value::as_str).is_some_and(|project| !project.is_empty()) {
+            return true;
+        }
+        self.window_watched()
+            && self.in_crew()
+            && (self.crew.crew_page == CrewPage::Today || self.crew_chat_session().as_deref() == Some(session))
+    }
+
+    /// A click on a notice about `session`: its member's chat, or Today when it waits in a chat
+    /// that is no member's own. False when it is not Crew's.
+    pub(crate) fn open_crew_notice(&mut self, session: &str) -> bool {
+        let member = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session)).map(|m| m.id.clone());
+        let asked = self.crew_ui.approvals.pending().any(|r| r.member_id.is_some() && r.session_id == session);
+        if member.is_none() && !asked {
+            return false;
+        }
+        log::info!("[crew] a notification click opens {}", if member.is_some() { "its member" } else { "Today" });
+        self.route = crate::Route::Workspace;
+        self.switch_workspace(WorkspaceMode::Crew);
+        match member {
+            Some(id) => self.open_crew_member(&id),
+            None => self.open_crew_page(CrewPage::Today),
+        }
+        true
+    }
+}

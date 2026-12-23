@@ -201,6 +201,7 @@ impl State {
             Step::Meet => {}
             // The registry is read with the link; ask again only if that read failed.
             Step::Apps => {
+                self.read_notification_permission(false);
                 let acp = &self.session.chat.acp;
                 if !acp.mcp_servers_loaded && !acp.mcp_read_pending {
                     self.retry_about_abilities();

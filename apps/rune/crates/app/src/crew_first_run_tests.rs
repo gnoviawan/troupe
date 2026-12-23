@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::notify::Permission;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
 use crate::{State, crew};
@@ -520,7 +521,44 @@ fn the_apps_step_names_who_uses_each_app_and_what_this_device_can_do() {
     s.push.env.is_web = false;
     s.first_run.remote_policy = None;
     let rt = runtime_with(s, DESKTOP);
-    assert!(!present(&rt, "crew-alerts-notify"), "the desktop app shows its own notifications");
+    assert!(!present(&rt, "crew-alerts-notify"), "nothing to allow before the system answers");
     assert!(!present(&rt, "crew-alerts-phone"));
     assert!(present(&rt, "crew-alerts-awake"));
+}
+
+#[test]
+fn the_desktop_app_asks_the_system_for_notifications_and_shows_its_answer() {
+    let native = |permission| {
+        let mut s = State::default();
+        crew::apps_step_scene(&mut s);
+        s.push.env.is_web = false;
+        s.notify.permission = Some(permission);
+        s
+    };
+    let mut rt = runtime_with(native(Permission::NotAsked), DESKTOP);
+    assert!(shows(&rt, "Tell me when someone needs me") && shows(&rt, "Your computer asks once for permission"));
+    tap(&mut rt, "crew-alerts-allow");
+    assert_eq!(rt.state.notify.permission_reads, [true], "the system asks");
+    edit(&mut rt, |s| s.notification_permission(Permission::Allowed));
+    assert!(present(&rt, "crew-alerts-notify") && !present(&rt, "crew-alerts-allow"));
+
+    let rt = runtime_with(native(Permission::Denied), DESKTOP);
+    assert!(shows(&rt, "Allow Troupe in your computer's notification settings"));
+    assert!(!present(&rt, "crew-alerts-allow"), "the system does not ask twice");
+    let rt = runtime_with(native(Permission::Unavailable), DESKTOP);
+    assert!(!present(&rt, "crew-alerts-notify"));
+
+    let mut s = native(Permission::Allowed);
+    s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(false));
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-alerts-allow");
+    assert_eq!(rt.state.settings.get("notifyOnAgentChatNeedsYou"), &Value::Bool(true));
+    assert!(rt.state.notify.permission_reads.is_empty(), "already allowed: nothing to ask");
+}
+
+#[test]
+fn the_apps_step_reads_the_permission_without_asking() {
+    let mut s = suggested();
+    s.crew_step(Step::Apps);
+    assert_eq!(s.notify.permission_reads, [false]);
 }

@@ -53,6 +53,7 @@ pub use intro_scenes::{
 mod local_time;
 mod member_view;
 pub(crate) mod members;
+mod notices;
 mod rail;
 pub(crate) mod routine_ask;
 mod routine_dialog;
