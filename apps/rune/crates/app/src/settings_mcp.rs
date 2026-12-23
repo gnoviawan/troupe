@@ -144,7 +144,7 @@ impl State {
             log::info!("[settings.McpServersSettings] reading the MCP registry");
             self.acp_step(Event::LoadMcpServers(Vec::new()));
         }
-        if self.mcp_ui.catalog.active {
+        if self.mcp_ui.catalog.active && !self.mcp_ui.catalog.reload {
             self.catalog_refresh();
         } else {
             self.catalog_opened();

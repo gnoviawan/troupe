@@ -429,7 +429,10 @@ fn the_apps_step_reads_the_policy_the_phone_row_needs() {
     assert_eq!((&tag, request.path.as_str()), (&ConnectFetch::NoticePolicy, "/health"));
     let mut rt = runtime_with(s, DESKTOP);
     assert!(!present(&rt, "crew-alerts-phone"));
-    edit(&mut rt, |s| s.troupe_connect_fetched(tag, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" }))));
+    // The reply as the host sends it: bare JSON, with no `{success, data}` around it.
+    assert!(crate::host::bare_health(&request), "read as a bare body");
+    let reply = crate::host::decode_bare_health(br#"{"status":"ok","remotePolicy":"unrestricted"}"#);
+    edit(&mut rt, |s| s.troupe_connect_fetched(tag, reply));
     assert!(present(&rt, "crew-alerts-phone"));
 }
 

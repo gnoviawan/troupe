@@ -167,13 +167,21 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         spec.accounts.clear();
         spec.usage = None;
         spec.fold = view::Fold::Off;
-        spec.foot = view::Foot::Member { name: member.name.clone() };
+    }
+    // A member's home chat names the member and their folder in Code too, where the composer
+    // keeps its other controls.
+    let home = match host {
+        Host::Chat(id) => member.or_else(|| s.crew_home_member(id)),
+        Host::Launcher(_) => None,
+    };
+    if let Some(home) = home {
+        spec.foot = view::Foot::Member { name: home.name.clone(), connectors: member.is_none() };
         if ordinary && spec.suggestion.is_none() {
-            let asks = matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
+            let asks = member.is_some() && matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
             spec.placeholder = if asks {
-                format!("Or tell {} what to change…", member.name)
+                format!("Or tell {} what to change…", home.name)
             } else {
-                format!("Message {}", member.name)
+                format!("Message {}", home.name)
             };
         }
     }

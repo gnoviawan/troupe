@@ -1,6 +1,7 @@
 //! Code's Crew section reuses the authoritative watch, member rows and open attempt.
 use super::code_hire::Start;
 use super::code_home::{ADD_MENU, Kind};
+use super::rail;
 use crate::State;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use rune::{El, col, icon, row, text};
@@ -55,8 +56,17 @@ impl State {
     }
 }
 
-/// Member and group rows the Code rail shows before its Crew band scrolls.
-const MAX_ROWS: f32 = 5.0;
+/// How tall the Crew band grows before it scrolls: seven rows, or five of the taller rows of a
+/// phone and of the folded rail.
+fn band(narrow: bool, phone: bool) -> f32 {
+    match (narrow, phone) {
+        (_, true) => 5.0 * 64.0,
+        (true, false) => 5.0 * 44.0,
+        (false, false) => 7.0 * rail::CODE_ROW + 6.0 * ROW_GAP,
+    }
+}
+
+const ROW_GAP: f32 = 1.0;
 
 /// The phone drawer and desktop rail share the same controls and states.
 pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Option<El> {
@@ -71,14 +81,15 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         row()
             .items_center()
             .gap(2.0)
-            .child(toggle(s, t, size))
             .child(home_button(s, t, false, phone))
+            .child(toggle(s, t, size))
             .child(add_button(s, t, size))
     };
     let mut section = col()
         .key("code-crew-section")
         .w_full()
         .px(if narrow { 0.0 } else { 8.0 })
+        .pt(if narrow || phone { 0.0 } else { 20.0 })
         .child(head.w_full());
     if collapsed {
         return Some(section);
@@ -87,15 +98,13 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         section = section.child(new_member_row(s, t, phone));
     }
     let page = s.code_page_on().is_some();
+    let code = !narrow && !phone;
     // A long crew scrolls inside its own band, so Projects below always keeps its room.
     let mut rows = col()
         .key("code-crew-rows")
         .w_full()
-        .max_h(if phone {
-            MAX_ROWS * 64.0
-        } else {
-            MAX_ROWS * 44.0
-        })
+        .gap(if code { ROW_GAP } else { 0.0 })
+        .max_h(band(narrow, phone))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
@@ -105,20 +114,17 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         let selected = !page && member.chat_id.as_ref().is_some_and(|chat| {
             s.active_code_tab_id().as_deref() == Some(format!("chat-{chat}").as_str())
         });
-        rows = rows.child(super::rail::member_row(
-            s,
-            t,
-            member,
-            selected,
-            narrow,
-            phone,
-            move |s: &mut State| s.open_code_crew_member(&id),
-        ));
+        let open = move |s: &mut State| s.open_code_crew_member(&id);
+        rows = rows.child(if code {
+            rail::code_member_row(s, t, member, selected, open)
+        } else {
+            rail::member_row(s, t, member, selected, narrow, phone, open)
+        });
     }
     for group in super::group_rail::listed(s) {
         let id = group.id.clone();
         rows = rows.child(
-            super::group_rail::group_row(s, t, &group, false, narrow, phone)
+            super::group_rail::group_row(s, t, &group, false, narrow, phone, code)
                 .on_press(move |s: &mut State| s.open_group_from_code(&id)),
         );
     }
@@ -162,7 +168,7 @@ fn home_button(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> El {
             .grow(1.0)
             .min_w(0.0)
             .h(size)
-            .px(4.0)
+            .px(12.0)
             .items_center()
             .radius(6.0)
             .hover(t.colors.row_hover)
@@ -216,7 +222,7 @@ fn new_member_row(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .color(t.colors.muted_foreground),
         )
         .on_press(|s: &mut State| s.open_code_hire(Start::Job));
-    super::rail::hire_help(s, out)
+    rail::hire_help(s, out)
 }
 
 /// A member's chat on its way, or why it did not open.

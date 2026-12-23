@@ -379,6 +379,20 @@ fn the_card_says_how_the_member_really_acts() {
 }
 
 #[test]
+fn a_members_chat_in_code_names_them_and_lines_up_with_their_card() {
+    let mut s = State::default();
+    crew::code_first_chat_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Sari's folder") && !says(&rt, "Current checkout"));
+    let rect = |key: &str| {
+        let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+        found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
+    };
+    let (card, composer) = (rect("code-crew-card-sari"), rect("composer-chat-crew-sari-tray"));
+    assert!((card[0] - composer[0]).abs() <= 1.5 && (card[2] - composer[2]).abs() <= 1.5, "{card:?} over {composer:?}");
+}
+
+#[test]
 fn the_members_table_counts_todays_runs_and_settings_open_in_crew() {
     let mut s = code();
     s.session.status = Status::Live;

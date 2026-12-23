@@ -982,7 +982,7 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
             .items_center()
             .justify_between()
             .child(worktree(t, &spec.key, &spec.foot, &hooks.workspace, layer))
-            .children((!matches!(spec.foot, Foot::Member { .. })).then(|| super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer)));
+            .children((!matches!(spec.foot, Foot::Member { connectors: false, .. })).then(|| super::connectors::button(t, &spec.key, &spec.connectors, &hooks.connectors, layer)));
         col()
             .key(format!("{}-tray", spec.key))
             .w_full()

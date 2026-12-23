@@ -105,6 +105,15 @@ class Fixture {
     )
     // First run shows only on a host with no projects.
     if (!FIRST_RUN) await this.seedProject()
+    // The app catalog is the sample built into the server. With sync on, a fresh
+    // host crawls the public registry (100k+ rows), and the debug build then needs
+    // about as long as the drive waits to read them back for the first search.
+    const catalog = join(this.stateDir, 'mcp-catalog')
+    await mkdir(catalog)
+    await writeFile(
+      join(catalog, 'config.json'),
+      JSON.stringify({ schemaVersion: 1, syncEnabled: false })
+    )
     await this.start()
     await this.seedAgent()
     if (!FIRST_RUN) await this.seedProfile()

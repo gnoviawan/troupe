@@ -286,7 +286,7 @@ impl crate::host_plaintext::GatedHost for Host {
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let result = if bare_health(&tag) {
+            let result = if bare_health(&request) {
                 client::web::http_get_bytes_with(&config, "/health", &extra)
                     .await
                     .and_then(|bytes| decode_bare_health(&bytes))
