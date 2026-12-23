@@ -25,6 +25,7 @@ pub use engine::RoomsEngine;
 pub use sink::RoomsSink;
 
 use crate::acp::AcpManager;
+use crate::automation::service::AutomationService;
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
@@ -60,13 +61,17 @@ pub fn install(
     }
 }
 
-/// Starts on the queue of the installed transcripts. Call it once the
-/// automation service is installed or known to be unavailable: a member's
-/// chat reads its apps from that service when it opens.
+/// Installs the automation service, `None` when it did not open, then starts
+/// on the queue of the installed transcripts. Both hosts start them here and
+/// in this order: a member's chat reads its apps from that service when it
+/// opens.
 ///
 /// Without saved chat history a turn would end without its answer, so nothing
 /// starts, what is queued stays, and messages are refused.
-pub fn start_queue(runtime: &tokio::runtime::Handle) {
+pub fn start_queue(automations: Option<Arc<AutomationService>>, runtime: &tokio::runtime::Handle) {
+    if let Some(service) = automations {
+        crate::automation::service::install(service);
+    }
     let Some(engine) = installed() else {
         return;
     };

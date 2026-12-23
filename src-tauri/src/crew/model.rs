@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::store::now_ms;
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::web::auth::devices::{APPROVE_NOT_ALLOWED_CODE, APPROVE_NOT_ALLOWED_MESSAGE};
 
@@ -188,6 +189,19 @@ pub struct CrewGroup {
     /// Takes no new messages; everything else stays.
     #[serde(default)]
     pub archived: bool,
+    /// Grows with every change. Set by the host only; 0 in a record from
+    /// before it had one.
+    #[serde(default)]
+    pub revision: u64,
+}
+
+impl CrewGroup {
+    /// A new revision for a change. It follows the clock, so a group made
+    /// again under the id of a deleted one does not start at one of its
+    /// revisions.
+    pub(super) fn touch(&mut self) {
+        self.revision = now_ms().max(self.revision.saturating_add(1));
+    }
 }
 
 /// A group as a client sends it: a field an older client does not know keeps
@@ -201,6 +215,10 @@ pub struct CrewGroupEdit {
     pub approvals: Option<SubagentApprovals>,
     #[serde(default)]
     pub archived: Option<bool>,
+    /// The revision the edit was made over, from beside the group in the
+    /// request. Without one the edit replaces whatever is stored.
+    #[serde(skip)]
+    pub base_revision: Option<u64>,
 }
 
 impl CrewGroupEdit {
@@ -214,6 +232,7 @@ impl CrewGroupEdit {
             archived: self
                 .archived
                 .unwrap_or_else(|| stored.is_some_and(|group| group.archived)),
+            revision: stored.map_or(0, |group| group.revision),
             ..self.group
         }
     }
@@ -224,6 +243,7 @@ impl From<CrewGroup> for CrewGroupEdit {
         Self {
             approvals: Some(group.approvals),
             archived: Some(group.archived),
+            base_revision: None,
             group,
         }
     }
@@ -294,10 +314,14 @@ impl CrewState {
             member.can_ask.retain(|other| other != id);
         }
         for group in &mut self.groups {
+            if !group.members.iter().any(|other| other == id) {
+                continue;
+            }
             group.members.retain(|other| other != id);
             if group.lead.as_deref() == Some(id) {
                 group.lead = None;
             }
+            group.touch();
         }
         true
     }
@@ -315,6 +339,10 @@ pub enum CrewError {
     },
     UnknownMember(String),
     UnknownGroup(String),
+    /// The group is no longer at the revision the edit was made over.
+    RevisionConflict {
+        current: u64,
+    },
     /// The record is kept as found and never written: it was saved by a
     /// newer Troupe, or it could not be read or backed up.
     ReadOnly {
@@ -333,6 +361,10 @@ impl std::fmt::Display for CrewError {
             Self::TooLarge { what, limit } => write!(f, "{what} is over the limit of {limit}"),
             Self::UnknownMember(id) => write!(f, "no crew member is named {id}"),
             Self::UnknownGroup(id) => write!(f, "no crew group is named {id}"),
+            Self::RevisionConflict { current } => write!(
+                f,
+                "the group changed since it was read: it is at revision {current}"
+            ),
             Self::ReadOnly { reason } => write!(f, "the crew is read-only: {reason}"),
             Self::ApproveNotAllowed => f.write_str(APPROVE_NOT_ALLOWED_MESSAGE),
         }
@@ -348,6 +380,7 @@ impl CrewError {
         match self {
             Self::Invalid(_) | Self::TooLarge { .. } => "VALIDATION_ERROR",
             Self::UnknownMember(_) | Self::UnknownGroup(_) => "not_found",
+            Self::RevisionConflict { .. } => "REVISION_CONFLICT",
             Self::ReadOnly { .. } => "CREW_READ_ONLY",
             Self::Io(_) => "CREW_WRITE_FAILED",
             Self::ApproveNotAllowed => APPROVE_NOT_ALLOWED_CODE,
