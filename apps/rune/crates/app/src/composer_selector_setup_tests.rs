@@ -556,7 +556,7 @@ fn search(s: &mut crate::State, host: &Host, query: &str) {
 
 fn view_of(s: &crate::State, host: &Host) -> PanelView {
     let ctx = s.selector_ctx(host);
-    s.selector_projection(host, &ctx, false).view
+    s.selector_projection(host, &ctx).view
 }
 
 /// Issue 3335: the launcher's `Install` row cleared the search and did nothing.

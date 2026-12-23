@@ -37,6 +37,7 @@ pub(crate) mod replay_import;
 mod sign_in;
 mod subagents;
 mod tool_policy;
+mod turn_models;
 mod unprompted;
 pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
@@ -199,6 +200,7 @@ pub(crate) struct DriverState {
     background_commands: BackgroundCommands,
     /// Plan limits reported as turn text (Antigravity).
     quota_hits: quota_hits::QuotaHits,
+    turn_models: turn_models::TurnModels,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -337,6 +339,10 @@ impl DriverState {
 
     pub(crate) fn quota_hits(&mut self) -> &mut quota_hits::QuotaHits {
         &mut self.quota_hits
+    }
+
+    pub(crate) fn turn_models(&mut self) -> &mut turn_models::TurnModels {
+        &mut self.turn_models
     }
 
     pub(crate) fn unprompted(&mut self) -> &mut UnpromptedWork {
@@ -700,6 +706,7 @@ impl DriverState {
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);
+        self.turn_models.forget(session_id);
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);

@@ -173,6 +173,10 @@ pub struct ConnectConfigFile {
     /// for links made before the event existed, so those are recorded too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner_link_reported: bool,
+    /// The current link was made by a process without telemetry, such as
+    /// `troupe-server connect`, so the server still has to count it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_uncounted: bool,
     /// Remote revocations still owed to a control plane, kept apart from the
     /// active link so linking elsewhere cannot drop them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -479,6 +483,7 @@ impl Default for ConnectConfigFile {
             max_hosts: None,
             active_hosts: None,
             owner_link_reported: false,
+            link_uncounted: false,
             pending_unlinks: Vec::new(),
         }
     }

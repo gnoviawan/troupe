@@ -1,5 +1,5 @@
-//! The account at the foot of the panel: a row with the account the chat (or the project) runs
-//! and its usage, which opens the list that picks another one in the panel's place.
+//! The account in the list's heading: a button with the account the chat (or the project) runs
+//! and its usage, which opens the accounts in the list's place.
 
 use std::rc::Rc;
 
@@ -8,14 +8,14 @@ use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::rows::{ROW_PX, divider};
+use super::list::scroller;
+use super::rows::{ROW_PX, Scale, divider, move_focus};
 use super::{SelectorAct, SelectorHooks};
 use crate::Spinner;
 use crate::base::button::GHOST_PRESS;
-use crate::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, dot};
-use crate::type_::{LABEL_SECTION, TEXT_XS};
+use crate::composer::account_chip::{AccountAct, AccountChipView, AccountRow, ChipDot, dot, main_reading};
 
-/// The key of the row that opens the list.
+/// The key of the button that opens the list.
 pub(super) fn row_key(key: &str) -> String {
     format!("{key}-account")
 }
@@ -30,13 +30,13 @@ pub(super) fn chip_dot(t: &Tokens, view: &AccountChipView) -> Option<El> {
 }
 
 /// The account's status: its dot, or a spinner while it changes.
-pub(super) fn status(t: &Tokens, view: &AccountChipView) -> El {
+fn status(t: &Tokens, view: &AccountChipView) -> El {
     let c = &t.colors;
     if view.switching { Spinner::new().size(14.0).decorative().build(c.muted_foreground, false) } else { dot(t, view.dot) }
 }
 
 /// The mark of an account picked for this chat only.
-pub(super) fn pin(t: &Tokens) -> El {
+fn pin(t: &Tokens) -> El {
     icon(&i::PIN, 12.0).color(t.colors.muted_foreground).a11y_hidden()
 }
 
@@ -62,38 +62,41 @@ fn plain_row(t: &Tokens, h: f32) -> El {
         .press(c.foreground.alpha(GHOST_PRESS))
 }
 
-/// The account and its usage: `5h 86% · Wk 81%`, each reading in its own tone.
-pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, disabled: bool, hooks: &SelectorHooks<S>) -> El {
+/// How wide the button grows before the account's name is cut.
+const BUTTON_MAX: f32 = 150.0;
+
+/// The account and the reading nearest its limit, in that reading's tone. The list has the rest.
+pub(super) fn account_button<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, disabled: bool, scale: Scale, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
-    let mut name = row().gap(6.0).items_center().min_w(0.0).child(text(view.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().min_w(0.0));
-    if view.chat_only {
-        name = name.child(pin(t));
-    }
-    let mut usage = row().min_w(0.0);
-    if let Some(reason) = view.not_ready {
-        usage = usage.child(text(reason).font(TEXT_XS).color(c.muted_foreground).single_line());
-    } else {
-        for (n, r) in view.readings.iter().enumerate() {
-            let ink = reading_ink(t, r.tone);
-            let sep = if n > 0 { " · " } else { "" };
-            usage = usage.child(
-                text(format!("{sep}{} {}%", r.short, r.percent)).key(format!("reading-{n}")).font(TEXT_XS.features("'tnum' 1")).color(ink).single_line(),
-            );
-        }
-    }
-    // While the account changes the row does nothing but still holds focus: a pick in the list
+    let reading = match (view.not_ready, main_reading(&view.readings)) {
+        (Some(reason), _) => Some((reason.to_owned(), c.muted_foreground)),
+        (None, Some(r)) => Some((format!("{} {}%", r.short, r.percent), reading_ink(t, r.tone))),
+        (None, None) => None,
+    };
+    let reading = reading.map(|(words, ink)| text(words).key("reading").font(scale.words().features("'tnum' 1")).color(ink).single_line());
+    // While the account changes the button does nothing but still holds focus: a pick in the list
     // sends focus back to it. Its name says why.
     let inert = disabled || view.switching;
-    let mut out = plain_row(t, 44.0)
+    let mut out = row()
         .key(row_key(key))
         .role("button")
         .label(if view.switching { format!("{}. Changing account", view.aria) } else { view.aria.clone() })
+        .help(view.aria.clone())
         .expanded(false)
         .focusable(!disabled)
         .disabled(disabled)
-        .child(row().w(16.0).center().child(status(t, view)))
-        .child(col().grow(1.0).min_w(0.0).child(name).child(usage))
-        .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden());
+        .h(if scale.touch { 44.0 } else { 24.0 })
+        .max_w(BUTTON_MAX)
+        .px(6.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(GHOST_PRESS))
+        .child(status(t, view))
+        .child(text(view.name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
+        .children(view.chat_only.then(|| pin(t)))
+        .children(reading);
     if inert {
         out = out.hover(c.foreground.alpha(0.0)).press(c.foreground.alpha(0.0));
     } else {
@@ -118,7 +121,7 @@ pub(super) fn account_row<S: 'static>(t: &'static Tokens, key: &str, view: &Acco
 
 /// The accounts to pick from: the project's (or the default) first, a signed-out one off, and
 /// Manage accounts last. Escape, Left and the header go back to the models.
-pub(super) fn account_list<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, touch: bool, hooks: &SelectorHooks<S>) -> El {
+pub(super) fn account_list<S: 'static>(t: &'static Tokens, key: &str, view: &AccountChipView, scale: Scale, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
     let provider = view.provider;
     let act = |a: AccountAct| {
@@ -136,62 +139,41 @@ pub(super) fn account_list<S: 'static>(t: &'static Tokens, key: &str, view: &Acc
     let stops: Rc<[String]> = stops.into();
     let nav = |me: String, e: El| -> El {
         let stops = stops.clone();
-        e.on_key(move |_: &mut S, k: &KeyEvent, tx: &mut Tx| {
-            let Some(at) = stops.iter().position(|s| *s == me) else { return false };
-            let last = stops.len() - 1;
-            let next = match k.key {
-                Key::Up => at.saturating_sub(1),
-                Key::Down => (at + 1).min(last),
-                Key::Home => 0,
-                Key::End => last,
-                _ => return false,
-            };
-            tx.focus(stops[next].clone(), true);
-            true
-        })
+        e.on_key(move |_: &mut S, k: &KeyEvent, tx: &mut Tx| move_focus(&stops, &me, k, tx))
     };
-    let line = if touch { 44.0 } else { 28.0 };
-    let header = plain_row(t, line)
+    let header = plain_row(t, if scale.touch { 44.0 } else { 32.0 })
         .key(format!("{key}-account-back"))
         .role("button")
         .label("Back to models")
         .focusable(true)
         .child(row().w(16.0).center().child(icon(&i::CHEVRON_LEFT, 14.0).color(c.muted_foreground).a11y_hidden()))
-        .child(text(view.heading.clone()).font(LABEL_SECTION).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+        .child(text(view.heading.clone()).font(scale.heading()).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .on_press(act(AccountAct::Open(false)));
-    let mut list = col()
-        .key(format!("{key}-account-list"))
-        .role("menu")
-        .label(view.heading.clone())
-        .w_full()
-        .max_h(288.0)
-        .min_h(0.0)
-        .shrink()
-        .gap(1.0)
-        .scroll(rune::ScrollSpec { stick_bottom: false });
+    let mut list = scroller(format!("{key}-account-list")).role("menu").label(view.heading.clone()).gap(1.0);
     for r in &view.rows {
         let me = item_key(key, r.id.as_deref());
-        let item = option(t, r).key(me.clone());
+        let item = option(t, r, scale).key(me.clone());
         list = list.child(if r.disabled { item } else { nav(me, item.on_press(act(AccountAct::Choose(r.id.clone())))) });
     }
-    let manage = plain_row(t, line)
+    let manage = plain_row(t, scale.row())
         .key(manage_key.clone())
         .role("button")
         .label("Manage accounts")
         .focusable(true)
-        .child(text("Manage accounts").font(TEXT_XS).color(c.foreground).grow(1.0))
+        .child(text("Manage accounts").font(scale.words()).color(c.foreground).grow(1.0))
         .child(icon(&i::EXTERNAL_LINK, 14.0).color(c.muted_foreground).a11y_hidden())
         .on_press(act(AccountAct::Manage));
     let back = act(AccountAct::Open(false));
     col()
         .key(format!("{key}-accounts"))
         .w_full()
-        .min_h(0.0)
+        .grow(1.0)
         .shrink()
+        .min_h(0.0)
         .child(header)
         .child(list)
         .child(divider(t))
-        .child(nav(manage_key, manage))
+        .child(row().w_full().px(4.0).pb(4.0).child(nav(manage_key, manage)))
         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
             if !matches!(k.key, Key::Escape | Key::Left) {
                 return false;
@@ -201,14 +183,14 @@ pub(super) fn account_list<S: 'static>(t: &'static Tokens, key: &str, view: &Acc
         })
 }
 
-fn option(t: &Tokens, r: &AccountRow) -> El {
+fn option(t: &Tokens, r: &AccountRow, scale: Scale) -> El {
     let c = &t.colors;
     let words = col()
         .grow(1.0)
         .min_w(0.0)
-        .child(text(r.title.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate())
-        .child(text(r.detail.clone()).font(TEXT_XS).color(if r.checked { c.foreground } else { c.muted_foreground }).single_line().truncate().help_when_truncated(r.detail.clone()));
-    let mut out = plain_row(t, 44.0)
+        .child(text(r.title.clone()).font(scale.words()).color(c.foreground).single_line().truncate())
+        .child(text(r.detail.clone()).font(scale.words()).color(if r.checked { c.foreground } else { c.muted_foreground }).single_line().truncate().help_when_truncated(r.detail.clone()));
+    let mut out = plain_row(t, if scale.phone { 56.0 } else { 44.0 })
         .role("menuitemradio")
         .label(format!("{}, {}", r.title, r.detail))
         .checked(r.checked)

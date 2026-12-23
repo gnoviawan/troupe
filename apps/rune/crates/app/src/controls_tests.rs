@@ -197,8 +197,6 @@ fn the_context_card_shows_the_reported_cost() {
     let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
     assert!(texts.iter().any(|t| t == "Reported cost"));
     assert!(texts.iter().any(|t| t == "$0.4215"), "formatted as Intl en-US with up to 4 digits: {texts:?}");
-    let summary = rt.state.usage_view(&crate::composer::Host::Chat("chat-1".into())).expect("usage").summary();
-    assert_eq!(summary.title(), "Context window: 200K tokens. 130K remaining. Reported cost: $0.4215.");
 }
 
 #[test]

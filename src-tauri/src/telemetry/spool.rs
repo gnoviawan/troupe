@@ -62,7 +62,7 @@ fn prune(dir: &Path, max: usize) {
 
 /// Cuts every waiting batch down to the events `keep` admits and deletes
 /// half-written ones. Crash records are left to `crash::clear`.
-pub fn retain(dir: &Path, keep: impl Fn(&str) -> bool) {
+pub fn retain(dir: &Path, keep: impl Fn(&str, &str) -> bool) {
     for path in pending(dir) {
         let kept = std::fs::read(&path)
             .ok()
@@ -103,14 +103,12 @@ pub struct Drained {
 
 /// The batch with only the events `keep` admits, `None` when none is left
 /// or the file is not a batch.
-fn consented(body: &[u8], keep: &impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+fn consented(body: &[u8], keep: &impl Fn(&str, &str) -> bool) -> Option<Vec<u8>> {
     let mut parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
     let batch = parsed.get_mut("batch")?.as_array_mut()?;
     batch.retain(|event| {
-        event
-            .get("event")
-            .and_then(|name| name.as_str())
-            .is_some_and(keep)
+        let text = |key: &str| event.get(key).and_then(serde_json::Value::as_str);
+        text("event").is_some_and(|name| keep(name, text("distinct_id").unwrap_or_default()))
     });
     if batch.is_empty() {
         return None;
@@ -118,23 +116,26 @@ fn consented(body: &[u8], keep: &impl Fn(&str) -> bool) -> Option<Vec<u8>> {
     serde_json::to_vec(&parsed).ok()
 }
 
-/// `keep` decides per event name under the consent in force now, so a
-/// batch spooled before a tier was turned off never sends that tier.
-pub async fn drain(dir: &Path, transport: &Transport, keep: impl Fn(&str) -> bool) -> Drained {
+/// `keep` decides per event name and distinct ID under the consent in force
+/// now, so a batch spooled before a tier was turned off never sends that tier.
+pub async fn drain(
+    dir: &Path,
+    transport: &Transport,
+    keep: impl Fn(&str, &str) -> bool,
+) -> Drained {
     let mut drained = Drained::default();
     remove_tmp(dir, ORPHAN_TMP_AGE);
     for path in pending(dir) {
         let Ok(body) = std::fs::read(&path) else {
             continue;
         };
-        let Some(body) = consented(&body, &keep) else {
-            drained.dropped += 1;
-            let _ = std::fs::remove_file(&path);
-            continue;
-        };
-        match transport.post(&body).await {
+        match transport.post(|| consented(&body, &keep)).await {
             SendOutcome::Delivered => {
                 drained.delivered += 1;
+                let _ = std::fs::remove_file(&path);
+            }
+            SendOutcome::Withheld => {
+                drained.dropped += 1;
                 let _ = std::fs::remove_file(&path);
             }
             SendOutcome::Drop(reason) => {

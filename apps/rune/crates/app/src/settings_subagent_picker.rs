@@ -9,21 +9,29 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::acp::{Event, PrepareOptions, PrepareRequest};
-use model::selector::{self as sel, EscapeOutcome, ModelStatus, PrepareError};
+use model::selector::{self as sel, ModelStatus, PanelProjection, PrepareError};
 use model::settings::subagents::{self as rules, Object};
 use rune::{El, TextEdit, Tx, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
-use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip, ChipRoom};
+use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, pin_panel, selector_chip, ChipRoom};
 use ui::overlay::Placement;
 use ui::type_::TEXT_XS;
 use ui::Button;
 
 use crate::State;
 use crate::composer::edit_access;
-use crate::composer_selector::{SearchRow, fresh_search, search_rows};
-use crate::composer_selector_view::{SelectorCtx, model_config_id, option_of, tab_in};
+use crate::composer_selector::{KeyStep, fresh_search, key_step, reveal_highlight};
+use crate::composer_selector_view::{SelectorCtx, model_config_id, option_of, option_sections, tab_in};
+
+/// The search takes the keys again after a press in the panel; not for a finger, whose keyboard it
+/// would raise.
+fn subagent_focus_search(id: &str, tx: &mut Tx) {
+    if !ui::pointer::coarse() {
+        tx.focus(format!("subagent-profile-{id}-selector-search"), false);
+    }
+}
 
 /// `NO_PROJECT`.
 const NO_PROJECT: &str = "Open a project to load models";
@@ -346,7 +354,7 @@ impl State {
         let closed = sel::PanelUiState::default();
         let panel = if open { &ui.panel } else { &closed };
         let status = self.subagent_model_status(&ctx);
-        let projection = self.project_selector(&ctx, panel, false, Some(&status), false);
+        let projection = self.project_selector(&ctx, panel, false, Some(&status));
         let status_text = if status.loading { Some("Loading model…".to_owned()) } else { status.error.as_ref().map(|e| e.label.clone()) };
         let pill = self.selector_pill(&ctx, &projection, status_text);
         let agent = ctx.current.clone().unwrap_or_default();
@@ -365,23 +373,23 @@ impl State {
             armed_name: None,
             current_config_id: ctx.current.clone(),
             opens_below: false,
+            pinned: panel.pinned,
             account: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
-            context_summary: None,
             capabilities: None,
             pinned_name: pill.model_name.unwrap_or_default(),
             starred_ids: pill.starred_ids,
             open_flyout: panel.open_flyout.clone(),
+            options_open: panel.options_open,
             setup: None,
-            confirm_model: None,
             other_sign_in: None,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
             can_refresh_models: false,
             models_refreshing: false,
-            highlight: panel.highlight,
+            search_loading: BTreeSet::new(),
             empty_chat: false,
             turn_busy: false,
             current_agent_name: pill.agent_name.or_else(|| agent_name.clone()).unwrap_or_else(|| "The agent".to_owned()),
@@ -419,6 +427,7 @@ impl State {
                 self.read_favorites();
                 self.fetch_acp_catalog();
                 self.subagents_model_menu(id, true);
+                pin_panel(&format!("subagent-profile-{id}"), tx, |s: &mut State, at| s.subagents_ui.panel.pinned = Some(at));
                 tx.focus(format!("subagent-profile-{id}-selector-search"), false);
             }
             SelectorAct::Open(false) => self.subagents_close_picker(),
@@ -428,10 +437,39 @@ impl State {
                 self.subagent_selector_announce(id, tx);
             }
             SelectorAct::SearchKey(key) => self.subagent_selector_key(id, key, tx),
-            SelectorAct::SelectTab(config_id) => self.subagent_select_tab(id, &config_id),
-            SelectorAct::ShowMore => self.subagents_ui.panel.show_more(),
-            SelectorAct::PickModel { config_id, model_id, values } => self.subagent_pick_model(id, config_id.as_deref(), &model_id, values),
-            SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
+            SelectorAct::SelectTab(config_id) => {
+                self.subagent_select_tab(id, &config_id);
+                subagent_focus_search(id, tx);
+            }
+            SelectorAct::ShowFavorites | SelectorAct::ShowMore => {
+                self.subagents_ui.search = fresh_search();
+                let panel = &mut self.subagents_ui.panel;
+                if act == SelectorAct::ShowMore { panel.show_more() } else { panel.show_favorites() }
+                subagent_focus_search(id, tx);
+            }
+            SelectorAct::ToggleSection { key, open } => self.subagents_ui.panel.fold_section(key, open),
+            SelectorAct::ShowOptions(open) => {
+                self.subagents_ui.panel.open_flyout = None;
+                self.subagents_ui.panel.options_open = open;
+            }
+            SelectorAct::PickModel { config_id, model_id, values } => {
+                if let Some((before, _)) = self.subagent_projection(id) {
+                    self.subagents_ui.panel.hold_sections(&before);
+                }
+                self.subagent_pick_model(id, config_id.as_deref(), &model_id, values);
+                if let Some((after, _)) = self.subagent_projection(id) {
+                    self.subagents_ui.panel.highlight = after.row_of(config_id.as_deref(), &model_id).filter(|_| after.searching);
+                }
+                subagent_focus_search(id, tx);
+            }
+            SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => {
+                let before = self.subagent_projection(id).map(|(p, _)| p);
+                self.toggle_favorite(config_id, model_id, options);
+                let after = self.subagent_projection(id).map(|(p, _)| p);
+                if let Some(at) = before.zip(after).and_then(|(before, after)| after.highlight_kept(&before)) {
+                    self.subagents_ui.panel.highlight = Some(at);
+                }
+            }
             SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
             SelectorAct::SetOption { option_id, value } => {
                 self.subagents_ui.panel.open_flyout = None;
@@ -485,46 +523,48 @@ impl State {
         }
     }
 
-    /// Escape, the arrows and Enter in the profile panel's search field.
+    /// A key of the profile panel's search field.
     fn subagent_selector_key(&mut self, id: &str, key: NavKey, tx: &mut Tx) {
-        match key {
-            NavKey::Escape => {
-                if self.subagents_ui.panel.on_escape() == EscapeOutcome::ClosePanel {
+        let Some((projection, ctx)) = self.subagent_projection(id) else { return };
+        match key_step(&mut self.subagents_ui.panel, &projection, &option_sections(&ctx).0, key) {
+            KeyStep::None => {}
+            KeyStep::Moved => {
+                if let Some((projection, _)) = self.subagent_projection(id) {
+                    reveal_highlight(&format!("subagent-profile-{id}"), &projection, tx);
+                }
+            }
+            KeyStep::Provider(sel::RailStop::Favorites) => self.subagent_selector_act(id, SelectorAct::ShowFavorites, tx),
+            // A provider opened here is saved to the profile with its defaults: the keys only
+            // reach its tile, and Enter there opens it.
+            KeyStep::Provider(sel::RailStop::Agent(agent)) => tx.focus(format!("subagent-profile-{id}-tab-{agent}"), true),
+            KeyStep::Act(act, words) => {
+                self.subagent_selector_act(id, act, tx);
+                tx.announce(words, rune::LiveRegion::Polite);
+            }
+            KeyStep::Pick(row) => match *row {
+                sel::ListRow::Agent(tab) => self.subagent_select_tab(id, &tab.config_id),
+                sel::ListRow::Model(model) => {
+                    let values = model.favorite.and_then(|fav| fav.favorite.options);
+                    self.subagent_pick_model(id, model.config_id.as_deref(), &model.model.value, values);
                     self.subagents_close_picker();
-                } else if self.subagents_ui.panel.query.is_empty() {
-                    self.subagents_ui.search = fresh_search();
                 }
-            }
-            NavKey::Down | NavKey::Up => {
-                let count = self.subagent_search_rows(id).len();
-                if count == 0 {
-                    return;
-                }
-                let panel = &mut self.subagents_ui.panel;
-                panel.highlight = if key == NavKey::Down { (panel.highlight + 1) % count } else { (panel.highlight + count - 1) % count };
-                self.subagent_selector_announce(id, tx);
-            }
-            NavKey::Enter => match self.subagent_search_rows(id).into_iter().nth(self.subagents_ui.panel.highlight) {
-                Some(SearchRow::Model { config_id, model_id }) => self.subagent_pick_model(id, config_id.as_deref(), &model_id, None),
-                Some(SearchRow::Agent(config_id)) => self.subagent_select_tab(id, &config_id),
-                None => {}
             },
+            KeyStep::Close => self.subagents_close_picker(),
+            KeyStep::Cleared => self.subagents_ui.search = fresh_search(),
         }
     }
 
-    fn subagent_search_rows(&self, id: &str) -> Vec<SearchRow> {
-        let view = self.subagents_view().unwrap_or_default();
-        let all = rules::profiles_of(&view);
-        all.iter().find(|p| p["id"] == json!(id)).map_or_else(Vec::new, |p| search_rows(self.subagent_selector_spec(p, &all).projection))
+    /// The open picker's projection, and the selector it is over.
+    fn subagent_projection(&self, id: &str) -> Option<(PanelProjection, SelectorCtx)> {
+        let (_, ctx) = self.subagent_picker_ctx(id)?;
+        let status = self.subagent_model_status(&ctx);
+        Some((self.project_selector(&ctx, &self.subagents_ui.panel, false, Some(&status)), ctx))
     }
 
     /// `Enter picks <row>` for a screen reader while the search box has focus.
     fn subagent_selector_announce(&self, id: &str, tx: &mut Tx) {
-        let Some(view) = self.subagents_view() else { return };
-        let all = rules::profiles_of(&view);
-        let Some(profile) = all.iter().find(|p| p["id"] == json!(id)) else { return };
-        let spec = self.subagent_selector_spec(profile, &all);
-        if let Some(words) = sel::search_announcement(&spec.projection, spec.highlight) {
+        let projection = self.subagent_projection(id).map(|(projection, _)| projection);
+        if let Some(words) = projection.as_ref().and_then(sel::highlight_announcement) {
             tx.announce(words, rune::LiveRegion::Polite);
         }
     }
@@ -533,17 +573,12 @@ impl State {
     /// defaults, and the panel shows that agent's models, loading them.
     fn subagent_select_tab(&mut self, id: &str, config_id: &str) {
         let Some((profile, ctx)) = self.subagent_picker_ctx(id) else { return };
-        let projection = self.project_selector(&ctx, &self.subagents_ui.panel, false, None, false);
+        let projection = self.project_selector(&ctx, &self.subagents_ui.panel, false, None);
         let Some(tab) = tab_in(&projection, config_id) else { return };
         if sel::agent_group(&tab, &ctx.configs, ctx.current.as_deref()) == sel::AgentGroup::Setup {
             return;
         }
-        let panel = &mut self.subagents_ui.panel;
-        panel.confirm = None;
-        panel.view = None;
-        panel.query.clear();
-        panel.open_flyout = None;
-        panel.highlight = 0;
+        self.subagents_ui.panel.show(None);
         self.subagents_ui.search = fresh_search();
         if profile["agentId"] != json!(tab.config_id) {
             log::info!("[subagents] a profile moved to another agent");
@@ -573,7 +608,7 @@ impl State {
         }
         log::info!("[subagents] a profile moved to another agent with a model");
         self.subagents_edit(id, &rules::with_agent(&target, Some((model, values))));
-        self.subagents_ui.panel.view = None;
+        self.subagents_ui.panel.follow_pick();
         self.subagents_prepare(&target, false);
     }
 

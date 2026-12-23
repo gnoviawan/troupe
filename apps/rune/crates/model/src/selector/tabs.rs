@@ -14,6 +14,8 @@ use super::catalog::CatalogModel;
 
 pub const MAX_VISIBLE_AGENT_TABS: usize = 4;
 pub const MORE_AGENTS_VIEW: &str = "\0more";
+/// The rail's Favorites.
+pub const FAVORITES_VIEW: &str = "\0favorites";
 
 /// V2 track geometry, in px (`AGENT_TRACK` in `selector-model.ts`).
 pub const TRACK_LIST_MAX_HEIGHT: usize = 288; // max-h-72 = 72 * 4
@@ -652,39 +654,16 @@ pub fn stable_agent_tabs(source: &AgentTabSource<'_>, capacity: usize) -> TabSpl
     split_agent_tabs(&ordered, capacity, group_of)
 }
 
-/// The desktop panel's tab row: how wide it is, and what each tab takes of it.
-#[derive(Clone, Copy)]
-pub struct TabRoom<'a> {
-    pub width: f32,
-    pub gap: f32,
-    /// The "More agents" button.
-    pub more: f32,
-    /// A tab with its whole name.
-    pub tab: &'a dyn Fn(&AgentTab) -> f32,
-}
-
-/// The composer's own agent and the viewed one, then as many other ready agents as fit with
-/// their whole names, all in [`order_agent_tabs`]'s order; the rest wait behind "More agents".
+/// The rail's agents and the ones behind "Add provider", each in [`order_agent_tabs`]'s order.
+/// The rail holds the agents that are set up, plus the chat's own, the armed and the open one
+/// whatever their state. Its order never follows what is open, so no tile moves on a press.
 #[must_use]
-pub fn fit_agent_tabs(source: &AgentTabSource<'_>, room: TabRoom<'_>) -> TabSplit {
+pub fn rail_agent_tabs(source: &AgentTabSource<'_>) -> TabSplit {
     let group_of = |tab: &AgentTab| agent_group(tab, source.agent_configs, source.current_config_id);
-    let ordered = order_agent_tabs(&all_agent_tabs(source), group_of);
-    let own = |tab: &AgentTab| {
-        [source.current_config_id, source.view_config_id].iter().any(|id| id.is_some() && agent_tab_selected(tab, *id))
-    };
-    let width = |tab: &AgentTab| (room.tab)(tab) + room.gap;
-    let all_ready = ordered.iter().all(|tab| group_of(tab) == AgentGroup::Ready);
-    if all_ready && ordered.iter().map(width).sum::<f32>() - room.gap <= room.width {
-        return TabSplit { visible: ordered, overflow: Vec::new() };
-    }
-    let mut left = room.width - room.more - ordered.iter().filter(|tab| own(tab)).map(width).sum::<f32>();
-    let (visible, overflow) = ordered.into_iter().partition(|tab| {
-        let fits = own(tab) || (group_of(tab) == AgentGroup::Ready && width(tab) <= left);
-        if fits && !own(tab) {
-            left -= width(tab);
-        }
-        fits
-    });
+    let held = [source.current_config_id, source.armed_config_id, source.view_config_id];
+    let (visible, overflow) = order_agent_tabs(&all_agent_tabs(source), group_of)
+        .into_iter()
+        .partition(|tab| group_of(tab) == AgentGroup::Ready || held.iter().any(|id| agent_tab_selected(tab, *id)));
     TabSplit { visible, overflow }
 }
 

@@ -793,3 +793,47 @@ async fn every_prompt_publishes_one_chat_history_delta() {
     assert_eq!(second.title.as_deref(), Some("hello"), "the title stays");
     complete_prompt_turn(&env.acp, running).await.unwrap();
 }
+
+fn user_turns_recorded() -> usize {
+    use crate::telemetry::catalog::TelemetryEvent;
+    crate::telemetry::RECORDED.with_borrow(|events| {
+        events.iter().filter(|event| **event == TelemetryEvent::FirstTurn).count()
+    })
+}
+
+#[tokio::test]
+async fn an_accepted_user_turn_is_counted_once_even_when_its_caller_left() {
+    let (turn, _release, entered) = hold();
+    let (gate_tx, gate_rx) = oneshot::channel();
+    let env = env_with(|acp, sessions| {
+        acp.install_test_agent_with_gated_accept(
+            AgentId(AGENT.to_string()),
+            sessions,
+            vec![turn],
+            gate_rx,
+        );
+    })
+    .await;
+
+    // The caller is dropped while the acceptance is still on its way.
+    tokio::select! {
+        _ = entered => {}
+        _ = accept_prompt_turn(&env.acp, &env.relay, request(Some("t1"))) => {
+            panic!("the acceptance is withheld")
+        }
+    }
+    assert_eq!(user_turns_recorded(), 0);
+    gate_tx.send(()).unwrap();
+    let counted = async {
+        while user_turns_recorded() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), counted)
+        .await
+        .expect("counted");
+
+    let resend = accept_prompt_turn(&env.acp, &env.relay, request(Some("t1"))).await;
+    assert!(matches!(resend, Ok(PromptAdmission::Receipt(_))));
+    assert_eq!(user_turns_recorded(), 1, "a resend is the same turn");
+}

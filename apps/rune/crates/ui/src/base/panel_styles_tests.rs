@@ -315,6 +315,17 @@ mod options {
     }
 
     #[test]
+    fn a_touch_track_is_as_tall_as_a_finger_needs() {
+        fn view(_: &S, _: &mut Cx<S>) -> El {
+            let track = Segmented::new("Effort", LEVELS, 2).options(&[true; 4]).touch(crate::type_::TEXT_TOUCH_MEDIUM);
+            col().child(col().w(340.0).child(track.build(theme::tokens("termul", true), "effort", false, |_: &mut S, _| {})))
+        }
+        let mut rt = Runtime::new(S::default(), view, (400.0, 100.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(rt.elements().into_iter().find(|e| e.role == "radiogroup").expect("the group").rect[3], 44.0);
+    }
+
+    #[test]
     fn a_refused_segment_neither_picks_nor_takes_focus() {
         let mut rt = runtime();
         assert!(at(&rt, 3).disabled);

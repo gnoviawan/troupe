@@ -14,7 +14,7 @@ The desktop app and `troupe-server` send telemetry. The browser and phone client
 | Tier | Default | What it is for |
 | --- | --- | --- |
 | Anonymous ping | On, from the first start | Count installs, versions and platforms. |
-| Usage stats | On, after a one-time notice | See which features people use and how many people come back. |
+| Usage stats | On, after a one-time notice | See which features and agents people use, how much they use them, and how many people come back. |
 | Error reports | Off until you turn it on | Find and fix crashes, app errors and agent failures. |
 
 Each tier has its own switch. Turning off one tier does not change the others.
@@ -35,6 +35,22 @@ This link is pseudonymous, not anonymous. The Troupe project runs Connect and ho
 
 The event follows the usage stats switch. If you have not seen the notice, or usage stats are off, Troupe sends no event. It sends the event later only if usage stats are on and the computer is still linked.
 
+#### Turns and tokens
+
+After each day ends (UTC), Troupe sends one `agent_usage_daily` event for each agent and model used that day. If Troupe was not running at that time, it sends the event the next time it starts. It drops a day that is more than 28 days old.
+
+The event contains the number of turns. A turn counts when the agent finishes it. This includes turns in Troupe sub-agents and automations, not only your own prompts. A turn that ends in an error, at a plan limit or at a time limit does not count, and neither do its tokens. A turn that you stop can still count.
+
+If the agent reports its token counts, the event also contains the input, output and cache tokens. It contains thinking tokens only if the agent reports them separately.
+
+Some agents, such as Claude Code and Codex, also report which models ran in a turn. Troupe then adds the tokens to each of those models. The turn itself counts once, under the model that did the main work. A model that only helped, for example in a sub-agent inside Claude Code, can have 0 turns. If the agent does not report the models, the turn and its tokens count under the model selected in the chat. The tokens of sub-agents inside such an agent can then be missing.
+
+The token counts are a minimum. Tokens of sub-agents that Claude Code runs in the background, and of sub-agents inside Codex, are not in the counts, because the agent does not report them to Troupe.
+
+The agent and model names come from fixed lists of published names. Troupe sends any other model as `custom`, so the name of a private model or gateway never leaves your computer.
+
+Until it sends them, Troupe keeps the totals in `telemetry/agent_usage.json` in its state folder. Turning off usage stats or using **Reset ID** deletes them.
+
 ### Error reports
 
 Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window), agent failures, and failed saves or updates. Error reports carry the install ID too.
@@ -50,6 +66,7 @@ A report contains an error message and a stack trace. Before a report leaves you
 | `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |
 | `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
 | `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
+| `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
 | `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
 | `automation_run` | Usage stats | Each time an automation runs | None |
 | `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
@@ -92,7 +109,7 @@ The anonymous ping and usage stats never contain:
 - file paths, folder names, or repository names
 - host names or IP addresses
 - email addresses, user names, or account names
-- tokens, passwords, or API keys
+- access tokens, passwords, or API keys
 
 ## Where it goes
 
