@@ -1,6 +1,7 @@
 //! Crew's first run: the welcome choice, connecting an AI, meeting Nina, the hires going out one
 //! at a time, and where it ends.
 
+use client::http::HttpError;
 use client::ws::{Command, Output};
 use model::crew::{CrewPage, WorkspaceMode};
 use rune::{Runtime, TextEdit};
@@ -8,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
 use crate::{State, crew};
@@ -145,6 +147,9 @@ fn code_still_runs_todays_steps() {
     tap(&mut rt, "onboarding-start");
     assert!(shows(&rt, "Check your agents"));
     tap(&mut rt, "onboarding-later");
+    assert!(present(&rt, "onboarding-privacy"));
+    edit(&mut rt, |s| s.privacy_fetched(PrivacyFetch::Consent(1), Err(HttpError::Network("down".into()))));
+    tap(&mut rt, "onboarding-privacy-continue");
     assert!(present(&rt, "onboarding-project"));
     tap(&mut rt, "onboarding-skip");
     assert!(!rt.state.onboarding_shown());

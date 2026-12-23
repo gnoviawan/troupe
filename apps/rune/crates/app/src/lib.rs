@@ -70,6 +70,9 @@ mod cards_tests;
 mod chat;
 mod chat_chips;
 mod chat_diagrams;
+mod chat_docks;
+#[cfg(test)]
+mod chat_docks_tests;
 mod chat_clips;
 mod pending_prompts;
 #[cfg(test)]
@@ -83,6 +86,7 @@ mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_lightbox;
+mod chat_notices;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -274,6 +278,7 @@ mod first_run;
 #[cfg(test)]
 mod first_run_tests;
 mod first_run_view;
+mod first_run_privacy;
 mod first_run_fleet;
 mod first_run_direct;
 #[cfg(test)]
@@ -376,6 +381,8 @@ mod mcp_install_view;
 mod media_read;
 mod model_sheet;
 #[cfg(test)]
+mod model_sheet_install_tests;
+#[cfg(test)]
 mod model_sheet_tests;
 mod new_chat;
 #[cfg(test)]
@@ -408,6 +415,8 @@ mod palette_launch;
 mod phone;
 mod phone_editors;
 mod phone_files;
+mod phone_header;
+mod phone_header_sheets;
 mod phone_recents;
 mod phone_terminal_sheet;
 mod phone_terminals;
@@ -417,6 +426,8 @@ mod plan_motion_tests;
 mod poll_idle_tests;
 #[cfg(test)]
 mod pointer_cursor_tests;
+mod privacy;
+mod privacy_notice;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
@@ -526,6 +537,7 @@ mod settings_remote_access_view;
 #[cfg(test)]
 mod settings_pairing_tests;
 mod settings_policy;
+mod settings_privacy;
 mod settings_policy_view;
 mod settings_profiles;
 mod settings_search;
@@ -555,6 +567,10 @@ mod ssh_view;
 mod subagent_detail_tests;
 #[cfg(test)]
 mod subagent_panel_tests;
+#[cfg(test)]
+mod past_agents_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 mod subagent_panel_view;
 mod subagent_tick;
 #[cfg(test)]
@@ -883,6 +899,7 @@ impl Default for State {
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
+                privacy: privacy::PrivacyUi::default(),
                 #[cfg(test)]
                 race_host: None,
             },
@@ -1219,7 +1236,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
-    state.sync_subagent_sheet();
+    if let Some(row) = state.sync_subagent_sheet() {
+        tx.focus_when_shown(row, tx.focus_visible());
+    }
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
@@ -1239,14 +1258,14 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.session.editors.frontmatter_blur(focused.as_deref());
         changed |= state.crew_about_tick(focused.as_deref());
     }
-    changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.selector_setup_tick();
+    changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
-        state.refocus_field_quietly(&host, tx);
+        state.refocus_field(&host, tx);
     }
     changed |= state.new_project_tick();
     state.new_project_flush();
@@ -1290,6 +1309,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    let (privacy_changed, next_privacy) = state.privacy_tick(now);
+    changed |= privacy_changed;
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
@@ -1385,6 +1406,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_device_trust,
         next_catalog,
         next_troupe_mcp,
+        next_privacy,
         next_troupe_connect,
         next_remote_access,
         next_add_computer,

@@ -108,6 +108,24 @@ fn the_header_shows_how_many_other_chats_need_you() {
 }
 
 #[test]
+fn the_header_is_52_points_and_titles_the_launcher_new_chat() {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    let rt = runtime_with(s, PHONE);
+    assert_eq!(element(&rt, "phone-header").rect[3], 52.0);
+    assert_eq!(texts(&rt)[0], "New chat");
+    for key in ["phone-menu", "phone-new-chat", "phone-more-button"] {
+        let r = element(&rt, key).rect;
+        assert!(r[2] >= 44.0 && r[3] >= 44.0, "{key} is a touch target: {r:?}");
+    }
+    s = rt.state;
+    s.open_chat("c1");
+    let mut rt = runtime_with(s, PHONE);
+    assert_eq!(texts(&rt)[0], "Title c1");
+    tap(&mut rt, "phone-new-chat");
+    assert_eq!(texts(&rt)[0], "New chat", "the launcher over a chat");
+}
+
+#[test]
 fn the_chat_on_screen_is_not_counted() {
     let mut s = seeded(
         &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],

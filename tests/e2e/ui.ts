@@ -245,6 +245,33 @@ export function chatTab(page: Page, title: string) {
 }
 
 /**
+ * The agents tray header of a chat pane (the strip above the composer). Its
+ * accessible name is the count words ("2 working · 1 done", "1 command
+ * running"). The role query skips the trays of earlier chats that stay mounted,
+ * invisible, behind the open tab. Subagent rows start with their title and the
+ * Stop buttons with "Stop", so neither matches.
+ */
+export function agentsTray(pane: Locator): Locator {
+  return pane.getByRole('button', {
+    name: /^\d+ (agents? |commands? )?(working|done|failed|stopped|running|ended)/
+  })
+}
+
+/** Open the tray (desktop) when it is collapsed, so its rows can be read and clicked. */
+export async function expandAgentsTray(pane: Locator): Promise<void> {
+  const header = agentsTray(pane)
+  if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click()
+  await expect(header).toHaveAttribute('aria-expanded', 'true')
+}
+
+/** A tray (or phone sheet) subagent row: its name starts with the title and carries the status word. */
+export function subagentRow(scope: Locator, title: string, status?: string): Locator {
+  return scope.getByRole('button', {
+    name: new RegExp(`^${escapeRegExp(title)}${status ? `.*${status}` : ''}`)
+  })
+}
+
+/**
  * Count of streamed chunk markers currently visible in the page body.
  * `chunk-N` markers are word-bounded (`chunk-10` is NOT a `chunk-1` match).
  */

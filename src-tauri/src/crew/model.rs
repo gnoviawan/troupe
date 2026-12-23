@@ -181,6 +181,52 @@ pub struct CrewGroup {
     /// How many hand-offs a request may take inside the group.
     #[serde(default = "default_hop_cap")]
     pub hop_cap: u8,
+    /// Whether its members ask before they act in the group's turns. Stored
+    /// only, not enforced yet.
+    #[serde(default)]
+    pub approvals: SubagentApprovals,
+    /// Takes no new messages; everything else stays.
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// A group as a client sends it: a field an older client does not know keeps
+/// its stored value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrewGroupEdit {
+    #[serde(flatten)]
+    pub group: CrewGroup,
+    #[serde(default)]
+    pub approvals: Option<SubagentApprovals>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+}
+
+impl CrewGroupEdit {
+    /// The group to store over `stored`.
+    #[must_use]
+    pub fn over(self, stored: Option<&CrewGroup>) -> CrewGroup {
+        CrewGroup {
+            approvals: self
+                .approvals
+                .unwrap_or_else(|| stored.map_or_else(Default::default, |group| group.approvals)),
+            archived: self
+                .archived
+                .unwrap_or_else(|| stored.is_some_and(|group| group.archived)),
+            ..self.group
+        }
+    }
+}
+
+impl From<CrewGroup> for CrewGroupEdit {
+    fn from(group: CrewGroup) -> Self {
+        Self {
+            approvals: Some(group.approvals),
+            archived: Some(group.archived),
+            group,
+        }
+    }
 }
 
 const fn default_hop_cap() -> u8 {
@@ -227,6 +273,11 @@ impl CrewState {
     #[must_use]
     pub fn member(&self, id: &str) -> Option<&CrewMember> {
         self.members.iter().find(|member| member.id == id)
+    }
+
+    #[must_use]
+    pub fn group(&self, id: &str) -> Option<&CrewGroup> {
+        self.groups.iter().find(|group| group.id == id)
     }
 
     /// Remove `id` from the record: the member, its group seats, any lead

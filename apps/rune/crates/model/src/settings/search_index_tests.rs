@@ -3,12 +3,10 @@
 use super::{APP, PROJECT, app, project};
 use crate::settings::search::{Entry, Runtime, search};
 
-/// React's `REMOTE_ACCESS_PAGE_ID`, read from `remote-access-copy.ts` (not assumed).
-fn react_remote_access_page_id() -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../src/renderer/components/settings/remote-access/remote-access-copy.ts");
+fn react_page_id(file: &str, name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../src/renderer/components/settings").join(file);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let rest = text.split("export const REMOTE_ACCESS_PAGE_ID = '").nth(1).expect("REMOTE_ACCESS_PAGE_ID");
+    let rest = text.split(&format!("export const {name} = '")).nth(1).unwrap_or_else(|| panic!("{name}"));
     rest.split('\'').next().unwrap_or_default().to_owned()
 }
 
@@ -20,15 +18,22 @@ fn react_entries(file: &str, marker: &str) -> Vec<(String, String, String, Vec<S
     let list = list.split("\n]").next().expect("its end");
     let quoted = |s: &str| -> Vec<String> { s.split('\'').skip(1).step_by(2).map(str::to_owned).collect() };
     // A value is a quoted string (on its line or the next), `C['key']` from
-    // `remote-access-copy.ts` (mirrored as `remote_access::copy`), or `REMOTE_ACCESS_PAGE_ID`.
+    // `remote-access-copy.ts` (mirrored as `remote_access::copy`), `PRIVACY_COPY['key']` from
+    // `privacy-copy.ts` (mirrored as `privacy::copy`), or one of their page ids.
     let field = |block: &str, name: &str| -> String {
         let Some(at) = block.find(name) else { return String::new() };
         let rest = block[at + name.len()..].trim_start();
         if let Some(key) = rest.strip_prefix("C['") {
             return crate::remote_access::copy(key.split('\'').next().unwrap_or_default()).to_owned();
         }
+        if let Some(key) = rest.strip_prefix("PRIVACY_COPY['") {
+            return crate::privacy::copy(key.split('\'').next().unwrap_or_default()).to_owned();
+        }
         if rest.starts_with("REMOTE_ACCESS_PAGE_ID") {
-            return react_remote_access_page_id();
+            return react_page_id("remote-access/remote-access-copy.ts", "REMOTE_ACCESS_PAGE_ID");
+        }
+        if rest.starts_with("PRIVACY_PAGE_ID") {
+            return react_page_id("privacy/privacy-copy.ts", "PRIVACY_PAGE_ID");
         }
         if !rest.starts_with('\'') {
             return String::new();
@@ -37,8 +42,6 @@ fn react_entries(file: &str, marker: &str) -> Vec<(String, String, String, Vec<S
     };
     list.split("categoryId:")
         .skip(1)
-        // Rune has no Privacy page yet, so its index has no rows for one.
-        .filter(|block| !block.trim_start().starts_with("PRIVACY_PAGE_ID"))
         .map(|block| {
             let block = format!("categoryId:{block}");
             let keywords = block

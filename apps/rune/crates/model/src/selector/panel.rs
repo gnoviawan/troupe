@@ -9,13 +9,14 @@ use serde_json::Value;
 
 use super::aliases::same_config;
 use super::catalog::{CatalogModel, CatalogSource, ModelCatalog, catalog_models};
+use super::list::{ListInputs, ListModel, ListRow, ListSection, list_sections};
 use super::favorites::{
     FavoriteKey, FavoriteModel, favorite_key, resolve_favorites, snapshot_matches,
 };
 use super::tabs::{
-    AgentGroup, AgentStatus, AgentTab, AgentTabGroup, AgentTabSource, MORE_AGENTS_VIEW,
-    StoredConfig, SupportedEntry, TabSplit, agent_group, agent_tab_selected, agent_tab_view_id,
-    build_agent_tabs, group_agent_tabs, is_installed_tab, model_matches, stable_agent_tabs,
+    AgentGroup, AgentStatus, AgentTab, AgentTabGroup, AgentTabSource, FAVORITES_VIEW,
+    MORE_AGENTS_VIEW, StoredConfig, SupportedEntry, TabSplit, agent_group, agent_tab_selected,
+    agent_tab_view_id, group_agent_tabs, is_installed_tab, model_matches, rail_agent_tabs,
     status_badge,
 };
 
@@ -135,7 +136,7 @@ pub struct ModelHit {
     pub model: CatalogModel,
 }
 
-/// A row of the Favorites section (`FavoriteHit`).
+/// A row of Favorites (`FavoriteHit`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FavoriteHit {
@@ -169,6 +170,11 @@ pub enum PanelView {
         agents: Vec<AgentTab>,
         count: usize,
     },
+    /// The starred models of every agent.
+    Favorites {
+        favorites: Vec<FavoriteHit>,
+    },
+    /// The agents that can be added: to set up, then to install.
     More {
         groups: Vec<AgentTabGroup>,
     },
@@ -181,7 +187,6 @@ pub enum PanelView {
     },
     Effective {
         catalog: Option<ModelCatalog>,
-        favorites: Vec<FavoriteHit>,
         stale: Option<ModelStatus>,
     },
     Current {
@@ -213,8 +218,24 @@ pub struct PanelUiState {
     pub setup_save: SaveState,
     /// Open flyout id in desktop V2 (`edit:<row key>` or a rest-section option id).
     pub open_flyout: Option<String>,
-    /// Highlighted row index during keyboard navigation.
-    pub highlight: usize,
+    /// The row the arrows moved to; none until an arrow is pressed.
+    pub highlight: Option<usize>,
+    /// Whether a section of the list is open, for those the user opened, folded or picked beside.
+    pub folds: BTreeMap<String, bool>,
+    /// The options that do not fit the strip show in the list's place.
+    pub options_open: bool,
+    /// The chip's right edge and the window's width as the panel opened, in whole points.
+    pub pinned: Option<[i32; 2]>,
+    /// The agents this panel started to list their models for a search, in that order. A search
+    /// shows their matches last, so a list that arrives moves no row above it.
+    pub late: Vec<String>,
+}
+
+/// Where Alt+Up and Alt+Down go in the rail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RailStop {
+    Favorites,
+    Agent(String),
 }
 
 /// Result of pressing Escape inside the selector panel.
@@ -222,6 +243,7 @@ pub struct PanelUiState {
 pub enum EscapeOutcome {
     ClosedFlyout,
     LeftSetup,
+    LeftOptions,
     ClearedConfirm,
     ClearedQuery,
     ClosePanel,
@@ -232,41 +254,99 @@ impl PanelUiState {
         *self = Self::default();
     }
 
-    pub fn set_query(&mut self, query: String) {
-        self.query = query;
+    /// Drops what belonged to the list that was on screen.
+    fn leave_list(&mut self) {
         self.confirm = None;
         self.setup_config_id = None;
         self.open_flyout = None;
-        self.highlight = 0;
+        self.options_open = false;
+        self.highlight = None;
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.leave_list();
+        self.query = query;
+    }
+
+    /// Shows `view` in the list column, out of any search.
+    pub fn show(&mut self, view: Option<String>) {
+        self.leave_list();
+        self.query.clear();
+        self.view = view;
+    }
+
+    /// The agent whose tile was pressed, if one was.
+    #[must_use]
+    pub fn viewed_agent(&self) -> Option<&str> {
+        self.view.as_deref().filter(|view| ![FAVORITES_VIEW, MORE_AGENTS_VIEW].contains(view))
+    }
+
+    pub fn show_favorites(&mut self) {
+        self.show(Some(FAVORITES_VIEW.to_owned()));
     }
 
     pub fn show_more(&mut self) {
-        self.confirm = None;
-        self.setup_config_id = None;
-        self.open_flyout = None;
-        self.view = Some(MORE_AGENTS_VIEW.to_owned());
-        self.highlight = 0;
+        self.show(Some(MORE_AGENTS_VIEW.to_owned()));
     }
 
     pub fn open_agent_view(&mut self, tab: &AgentTab, current_config_id: Option<&str>) {
-        self.confirm = None;
-        self.setup_config_id = None;
-        self.open_flyout = None;
-        self.view = Some(agent_tab_view_id(tab, current_config_id));
-        self.highlight = 0;
+        self.show(Some(agent_tab_view_id(tab, current_config_id)));
     }
 
+    /// Leaving the setup goes back to the view it opened from.
     pub fn open_setup(&mut self, config_id: String) {
+        self.leave_list();
         self.query.clear();
-        self.confirm = None;
-        self.open_flyout = None;
-        self.view = Some(MORE_AGENTS_VIEW.to_owned());
         self.setup_config_id = Some(config_id);
         self.setup_save = SaveState::Idle;
     }
 
+    /// A pick was made: the list goes on to the agent the next message runs on. Favorites and a
+    /// search stay, for another pick.
+    pub fn follow_pick(&mut self) {
+        self.confirm = None;
+        if self.view.as_deref() != Some(FAVORITES_VIEW) {
+            self.view = None;
+        }
+    }
+
+    pub fn fold_section(&mut self, key: String, open: bool) {
+        self.folds.insert(key, open);
+        self.highlight = None;
+    }
+
+    /// Before a pick: the sections open now stay open, whichever model is in use after it.
+    pub fn hold_sections(&mut self, projection: &PanelProjection) {
+        for section in projection.list.iter().filter(|s| s.open == Some(true)) {
+            self.folds.insert(section.key.clone(), true);
+        }
+    }
+
+    /// Whether something else is in the list's place, so its rows are out of sight.
+    #[must_use]
+    pub fn list_covered(&self) -> bool {
+        self.setup_config_id.is_some() || self.options_open
+    }
+
+    /// Moves the highlight one row of `projection`'s list, wrapping at the ends. The first press
+    /// starts from the model in use.
+    pub fn step_highlight(&mut self, projection: &PanelProjection, down: bool) {
+        let count = projection.rows().count();
+        if count == 0 {
+            return;
+        }
+        let from = projection.highlight.or_else(|| projection.rows().position(|r| matches!(r, ListRow::Model(m) if m.active)));
+        self.highlight = Some(match (from, down) {
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        });
+    }
+
     /// Escape hierarchy matching `SelectorPanelV2` + `usePanelAgentSetup` + `useSelectorPanelState`:
-    /// flyout -> setup -> busy confirm -> search query -> close panel.
+    /// flyout -> setup -> the strip's other options -> busy confirm -> search query -> close
+    /// panel.
     pub fn on_escape(&mut self) -> EscapeOutcome {
         if self.open_flyout.take().is_some() {
             return EscapeOutcome::ClosedFlyout;
@@ -275,12 +355,15 @@ impl PanelUiState {
             self.setup_save = SaveState::Idle;
             return EscapeOutcome::LeftSetup;
         }
+        if std::mem::take(&mut self.options_open) {
+            return EscapeOutcome::LeftOptions;
+        }
         if self.confirm.take().is_some() {
             return EscapeOutcome::ClearedConfirm;
         }
         if !self.query.is_empty() {
             self.query.clear();
-            self.highlight = 0;
+            self.highlight = None;
             return EscapeOutcome::ClearedQuery;
         }
         EscapeOutcome::ClosePanel
@@ -291,17 +374,73 @@ impl PanelUiState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelProjection {
     pub searching: bool,
-    pub showing_more: bool,
     pub effective_id: Option<String>,
     pub view_id: Option<String>,
     pub view_tab: Option<AgentTab>,
+    /// The rail's agents, and those behind "Add provider".
     pub tabs: TabSplit,
     pub all_tabs: Vec<AgentTab>,
-    pub view_in_overflow: bool,
     pub view: PanelView,
+    /// The rows of `view`.
+    pub list: Vec<ListSection>,
+    /// The rail's agents a search could not look through: their models are not listed yet.
+    pub unsearched: Vec<AgentTab>,
+    /// The highlighted row, counted over [`Self::rows`]. A search starts on its first match.
+    pub highlight: Option<usize>,
     pub effective_catalog: Option<ModelCatalog>,
-    pub own_footer: bool,
-    pub other_hint_tab: Option<AgentTab>,
+}
+
+impl PanelProjection {
+    /// The rows on screen, in order.
+    pub fn rows(&self) -> impl Iterator<Item = &ListRow> {
+        self.list.iter().flat_map(|section| section.shown())
+    }
+
+    #[must_use]
+    pub fn highlighted_row(&self) -> Option<&ListRow> {
+        self.rows().nth(self.highlight?)
+    }
+
+    /// Where the row highlighted in `before` is now; none when it is gone, or there was none.
+    #[must_use]
+    pub fn highlight_kept(&self, before: &Self) -> Option<usize> {
+        let row = before.highlighted_row()?;
+        self.rows().position(|now| match (now, row) {
+            (ListRow::Agent(now), ListRow::Agent(row)) => now.config_id == row.config_id,
+            (ListRow::Model(now), ListRow::Model(row)) => {
+                let id = |m: &ListModel| (m.config_id.clone(), m.model.value.clone(), m.favorite.as_ref().map(|f| f.favorite.clone()));
+                id(now) == id(row)
+            }
+            _ => false,
+        })
+    }
+
+    /// The row of `model_id` on the agent `config_id` (the one in use when none).
+    #[must_use]
+    pub fn row_of(&self, config_id: Option<&str>, model_id: &str) -> Option<usize> {
+        let agent = config_id.or(self.effective_id.as_deref());
+        self.rows().position(|row| matches!(row, ListRow::Model(m) if m.model.value == model_id && same_config(m.config_id.as_deref().or(self.effective_id.as_deref()), agent)))
+    }
+
+    /// The rail's stop before or after the open one, if there is one. "Add provider" is not one:
+    /// it is a press away and lists nothing to pick.
+    #[must_use]
+    pub fn rail_step(&self, down: bool) -> Option<RailStop> {
+        let on_favorites = matches!(self.view, PanelView::Favorites { .. });
+        let agent = self.tabs.visible.iter().position(|t| agent_tab_selected(t, self.view_id.as_deref()));
+        let at = if on_favorites { Some(0) } else { agent.map(|n| n + 1) };
+        let last = self.tabs.visible.len();
+        let next = match (at, down) {
+            (Some(at), true) => (at < last).then_some(at + 1)?,
+            (Some(at), false) => at.checked_sub(1)?,
+            (None, true) => 0,
+            (None, false) => last,
+        };
+        Some(match next.checked_sub(1) {
+            None => RailStop::Favorites,
+            Some(n) => RailStop::Agent(self.tabs.visible[n].config_id.clone()),
+        })
+    }
 }
 
 /// Inputs to [`project_panel`].
@@ -323,8 +462,6 @@ pub struct PanelInputs<'a> {
     pub other_catalog: Option<ModelCatalog>,
     pub other_error: Option<&'a PrepareError>,
     pub favorites: &'a [FavoriteModel],
-    pub stable_tab_capacity: Option<usize>,
-    pub reserve_more_tab: bool,
     pub update_agent_ids: &'a BTreeSet<String>,
     pub known_catalog: &'a dyn Fn(&str) -> Option<ModelCatalog>,
     pub cached_options_of: &'a dyn Fn(&str) -> Vec<Value>,
@@ -338,31 +475,21 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         .or(inp.current_config_id)
         .map(str::to_owned);
     let showing_more = inp.ui.view.as_deref() == Some(MORE_AGENTS_VIEW);
-    let view_id = if showing_more {
-        None
-    } else {
-        inp.ui.view.clone().or_else(|| effective_id.clone())
+    let showing_favorites = inp.ui.view.as_deref() == Some(FAVORITES_VIEW);
+    let view_id = match &inp.ui.view {
+        Some(_) => inp.ui.viewed_agent().map(str::to_owned),
+        None => effective_id.clone(),
     };
     let searching = !crate::js_trim(&inp.ui.query).is_empty();
 
     let tab_source = AgentTabSource {
         current_config_id: inp.current_config_id,
         armed_config_id: inp.armed_config_id,
-        view_config_id: view_id.as_deref(),
+        view_config_id: inp.ui.setup_config_id.as_deref().or(view_id.as_deref()),
         entries: inp.entries,
         agent_configs: inp.agent_configs,
     };
-    let tabs = match inp.stable_tab_capacity {
-        Some(cap) => stable_agent_tabs(&tab_source, cap),
-        None => {
-            let first = build_agent_tabs(&tab_source, super::tabs::MAX_VISIBLE_AGENT_TABS);
-            if inp.reserve_more_tab && !first.overflow.is_empty() {
-                build_agent_tabs(&tab_source, 3)
-            } else {
-                first
-            }
-        }
-    };
+    let tabs = rail_agent_tabs(&tab_source);
     let mut all_tabs = tabs.visible.clone();
     all_tabs.extend(tabs.overflow.clone());
 
@@ -374,9 +501,6 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             .or_else(|| all_tabs.iter().find(|t| agent_tab_selected(t, Some(cid))))
             .cloned()
     };
-    let view_in_overflow = view_id
-        .as_deref()
-        .is_some_and(|vid| tabs.overflow.iter().any(|t| agent_tab_selected(t, Some(vid))));
     let group_of = |tab: &AgentTab| agent_group(tab, inp.agent_configs, inp.current_config_id);
     let view_tab = tab_of(view_id.as_deref());
     let name_of = |cid: Option<&str>| -> String {
@@ -424,8 +548,6 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         }
     };
 
-    let show_favorites = !searching && view_kind == "effective" && !inp.favorites.is_empty();
-
     let view = if searching {
         let own: Vec<CatalogModel> = model_choices
             .iter()
@@ -470,6 +592,44 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         PanelView::More {
             groups: group_agent_tabs(&tabs.overflow, group_of),
         }
+    } else if showing_favorites {
+        let catalog_of = |id: &str| -> Option<ModelCatalog> {
+            if same_config(Some(id), effective_id.as_deref()) {
+                effective_catalog.clone()
+            } else {
+                (inp.known_catalog)(id)
+            }
+        };
+        let options_of = |id: &str| {
+            if same_config(Some(id), effective_id.as_deref()) {
+                inp.effective_options.to_vec()
+            } else {
+                (inp.cached_options_of)(id)
+            }
+        };
+        let installed = |id: &str| tab_of(Some(id)).is_some_and(|t| is_installed_tab(&t));
+        let favorites = resolve_favorites(inp.favorites, &catalog_of, installed, options_of)
+            .into_iter()
+            .map(|rf| {
+                let active = same_config(Some(&rf.config_id), effective_id.as_deref())
+                    && inp.model_value == Some(rf.model_id.as_str())
+                    && snapshot_matches(rf.options.as_ref(), inp.live_values);
+                let catalog = catalog_of(&rf.config_id);
+                FavoriteHit {
+                    favorite: FavoriteKey {
+                        config_id: rf.config_id.clone(),
+                        model_id: rf.model_id.clone(),
+                        options: rf.options,
+                    },
+                    config_id: rf.config_id,
+                    catalog,
+                    model: rf.model,
+                    label: rf.label,
+                    active,
+                }
+            })
+            .collect();
+        PanelView::Favorites { favorites }
     } else if view_kind == "effective"
         && let (Some(entry), Some(tab)) = (
             view_entry.clone().filter(|e| e.status != AgentStatus::Ready),
@@ -482,53 +642,9 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         if inp.model_option.is_some()
             || !status.is_some_and(|s| s.loading || s.error.is_some())
         {
-            let catalog_of = |id: &str| -> Option<ModelCatalog> {
-                if same_config(Some(id), effective_id.as_deref()) {
-                    effective_catalog.clone()
-                } else {
-                    (inp.known_catalog)(id)
-                }
-            };
-            let favorites = if inp.model_option.is_some() && show_favorites {
-                resolve_favorites(
-                    inp.favorites,
-                    &catalog_of,
-                    |id| tab_of(Some(id)).is_some_and(|t| is_installed_tab(&t)),
-                    |id| {
-                        if same_config(Some(id), effective_id.as_deref()) {
-                            inp.effective_options.to_vec()
-                        } else {
-                            (inp.cached_options_of)(id)
-                        }
-                    },
-                )
-                .into_iter()
-                .map(|rf| {
-                    let active = same_config(Some(&rf.config_id), effective_id.as_deref())
-                        && inp.model_value == Some(rf.model_id.as_str())
-                        && snapshot_matches(rf.options.as_ref(), inp.live_values);
-                    let catalog = catalog_of(&rf.config_id);
-                    FavoriteHit {
-                        favorite: FavoriteKey {
-                            config_id: rf.config_id.clone(),
-                            model_id: rf.model_id.clone(),
-                            options: rf.options,
-                        },
-                        config_id: rf.config_id,
-                        catalog,
-                        model: rf.model,
-                        label: rf.label,
-                        active,
-                    }
-                })
-                .collect()
-            } else {
-                Vec::new()
-            };
             let stale = status.filter(|s| s.stale && s.error.is_some()).cloned();
             PanelView::Effective {
                 catalog: effective_catalog.clone(),
-                favorites,
                 stale,
             }
         } else if status.is_some_and(|s| s.loading) {
@@ -583,30 +699,43 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         }
     };
 
-    let own_footer =
-        searching || (!showing_more && same_config(view_id.as_deref(), effective_id.as_deref()));
-    let other_hint_tab = if !own_footer
-        && !showing_more
-        && (view_kind == "current" || inp.other_catalog.is_some())
-    {
-        view_tab.clone()
-    } else {
-        None
+    let list = list_sections(
+        &view,
+        &ListInputs {
+            effective_id: effective_id.as_deref(),
+            view_id: view_id.as_deref(),
+            model_value: inp.model_value,
+            confirm_model: inp.ui.confirm.as_ref().map(|(_, pick)| pick.model_id.as_str()),
+            all_tabs: &all_tabs,
+            folds: &inp.ui.folds,
+            late: &inp.ui.late,
+        },
+    );
+    // A list that lost its last rows (a favorite taken out) keeps the highlight on its last one.
+    let rows: usize = list.iter().map(|section| section.shown().len()).sum();
+    let highlight = inp.ui.highlight.or(searching.then_some(0)).map(|at| at.min(rows.saturating_sub(1)));
+    let listed = |id: &str| {
+        if same_config(Some(id), effective_id.as_deref()) {
+            // An agent that answered without a list gives no model choice.
+            inp.model_option.is_some() || !inp.model_status.is_some_and(|s| s.loading || s.error.is_some())
+        } else {
+            (inp.known_catalog)(id).is_some()
+        }
     };
+    let unsearched = tabs.visible.iter().filter(|t| searching && is_installed_tab(t) && !listed(&t.config_id)).cloned().collect();
 
     PanelProjection {
         searching,
-        showing_more,
         effective_id,
         view_id,
         view_tab,
         tabs,
         all_tabs,
-        view_in_overflow,
         view,
+        list,
+        unsearched,
+        highlight,
         effective_catalog,
-        own_footer,
-        other_hint_tab,
     }
 }
 

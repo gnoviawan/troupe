@@ -6,7 +6,7 @@
 //! first when there is none.
 
 use super::*;
-use crate::crew::{CrewError, CrewGroup, CrewMember, CrewStore, CrewView};
+use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
 
 fn no_crew(id: String) -> WsReply {
     WsReply::err(
@@ -143,18 +143,36 @@ fn stop_routines(member: &str, ended: u64) {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct GroupUpsertPayload {
-    group: CrewGroup,
+    group: CrewGroupEdit,
 }
 
-/// `crew_group_upsert` `{ group }` → the view.
-pub(super) fn handle_crew_group_upsert(id: String, payload: &Value) -> WsReply {
+/// `crew_group_upsert` `{ group }` → the view. `refusal` is the reply of a
+/// device that may not approve: it answers a change that lets the group's
+/// members ask less, and nothing of that change is saved.
+pub(super) fn handle_crew_group_upsert(
+    id: String,
+    payload: &Value,
+    refusal: Option<WsReply>,
+) -> WsReply {
     let parsed: GroupUpsertPayload = match parse(&id, payload, "crew_group_upsert", "group") {
         Ok(parsed) => parsed,
         Err(reply) => return *reply,
     };
-    with_store(id, "crew_group_upsert", |store| {
-        store.upsert_group(parsed.group)
-    })
+    let Some(refusal) = refusal else {
+        return with_store(id, "crew_group_upsert", |store| {
+            store.upsert_group(parsed.group)
+        });
+    };
+    let Some(store) = crate::crew::installed() else {
+        return no_crew(id);
+    };
+    match store.upsert_group_keeping_approvals(parsed.group) {
+        Err(CrewError::ApproveNotAllowed) => {
+            info!("[crew] crew_group_upsert refused: the device may not approve");
+            refusal
+        }
+        result => view_reply(id, result, "crew_group_upsert"),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -142,6 +142,32 @@ fn stable_tabs_split_ready_setup_install() {
     assert_eq!(over, vec!["Gemini CLI", "Cursor"]);
 }
 
+/// Two agents set up, one to set up and one to install, with `current` running the chat.
+fn rail_source<'a>(entries: &'a [SupportedEntry], configs: &'a [StoredConfig], view: Option<&'a str>) -> AgentTabSource<'a> {
+    AgentTabSource { current_config_id: Some("acp-registry:codex-acp"), armed_config_id: None, view_config_id: view, entries, agent_configs: configs }
+}
+
+#[test]
+fn the_rail_lists_every_agent_set_up_and_never_reorders() {
+    let c_claude = stored("acp-registry:claude-acp", "Claude Code");
+    let c_codex = stored("acp-registry:codex-acp", "Codex");
+    let configs = vec![c_claude.clone(), c_codex.clone()];
+    let entries = vec![
+        entry("codex-acp", "Codex", AgentStatus::Ready, Some(c_codex)),
+        entry("claude-acp", "Claude Code", AgentStatus::Ready, Some(c_claude)),
+        entry("gemini", "Gemini CLI", AgentStatus::Ready, Some(stored("acp-registry:gemini", "Gemini CLI"))),
+        entry("cursor", "Cursor", AgentStatus::InstallRequired, None),
+    ];
+    let names = |tabs: &[AgentTab]| tabs.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    let split = rail_agent_tabs(&rail_source(&entries, &configs, None));
+    assert_eq!((names(&split.visible), names(&split.overflow)), (vec!["Claude Code".into(), "Codex".into()], vec!["Gemini CLI".into(), "Cursor".into()]));
+    for view in ["acp-registry:claude-acp", "acp-registry:codex-acp"] {
+        assert_eq!(names(&rail_agent_tabs(&rail_source(&entries, &configs, Some(view))).visible), ["Claude Code", "Codex"], "{view}");
+    }
+    let split = rail_agent_tabs(&rail_source(&entries, &configs, Some("acp-registry:cursor")));
+    assert_eq!(names(&split.visible), ["Claude Code", "Codex", "Cursor"], "the open one has a tile while it is open");
+}
+
 #[test]
 fn project_panel_search_and_more() {
     let c_claude = stored("acp-registry:claude-acp", "Claude Code");
@@ -195,14 +221,11 @@ fn project_panel_search_and_more() {
         other_catalog: None,
         other_error: None,
         favorites: &[],
-        stable_tab_capacity: Some(8),
-        reserve_more_tab: false,
         update_agent_ids: &updates,
         known_catalog: &|id| (id == "acp-registry:codex-acp").then(|| codex_cat.clone()),
         cached_options_of: &|_| Vec::new(),
     });
-    assert_eq!(search_announcement(&proj, 0).as_deref(), Some("Enter picks GPT-5 · Codex"), "the highlighted hit names its agent");
-    assert_eq!(search_announcement(&proj, 1), None, "past the last result there is nothing to pick");
+    assert_eq!(highlight_announcement(&proj).as_deref(), Some("Enter picks GPT-5 · Codex"), "a search starts on its first match, which names its agent");
     match proj.view {
         PanelView::Search { own, others, agents, count } => {
             assert!(own.is_empty());
@@ -234,13 +257,11 @@ fn project_panel_search_and_more() {
         other_catalog: None,
         other_error: None,
         favorites: &[],
-        stable_tab_capacity: Some(8),
-        reserve_more_tab: false,
         update_agent_ids: &updates,
         known_catalog: &|_| None,
         cached_options_of: &|_| Vec::new(),
     });
-    assert_eq!(search_announcement(&proj_more, 0), None, "only a search announces");
+    assert_eq!(highlight_announcement(&proj_more), None, "nothing is highlighted until an arrow is pressed");
     match proj_more.view {
         PanelView::More { groups } => {
             assert_eq!(groups.len(), 1);

@@ -145,8 +145,14 @@ impl FakeDriver {
         self.state.lock().is_turn_active(session_id)
     }
 
-    pub(crate) fn cancel(&self, session_id: &str) {
-        self.state.lock().signal_cancel(session_id);
+    /// Mirror of the command loop's `CancelPrompt` arm.
+    pub(crate) fn cancel(&self, session_id: &str, turn_id: Option<&str>) -> bool {
+        let mut state = self.state.lock();
+        if turn_id.is_some() && state.active_turn_id(session_id).as_deref() != turn_id {
+            return false;
+        }
+        state.signal_cancel(session_id);
+        true
     }
 
     /// Mirror of the command loop's `SendPrompt` arm.

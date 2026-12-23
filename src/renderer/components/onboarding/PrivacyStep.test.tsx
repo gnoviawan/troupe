@@ -1,8 +1,8 @@
 import type { TelemetryView } from '@shared/types/telemetry.types'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { unsavedOnboardingAnswers } from '@/lib/telemetry-api'
-import { useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
+import { STALLED_REQUEST_MS, useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
 import { PrivacyStep } from './PrivacyStep'
 
 const mocks = vi.hoisted(() => ({
@@ -51,7 +51,7 @@ describe('PrivacyStep', () => {
   it('Continue untouched records the notice, keeps usage allowed and errors off', async () => {
     const onNext = await renderLoaded()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    await waitFor(() => expect(onNext).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onNext).toHaveBeenCalledWith('completed'))
     expect(mocks.set).toHaveBeenCalledWith({ noticed: true, usage: 'granted', errors: 'denied' })
   })
 
@@ -99,6 +99,45 @@ describe('PrivacyStep', () => {
     expect(onNext).toHaveBeenCalledTimes(1)
     expect(mocks.set).toHaveBeenCalledTimes(1)
     expect(unsavedOnboardingAnswers.read()).toEqual({ usage: true, errors: true })
+  })
+
+  it.each([
+    ['after', 'the user left'],
+    ['before', 'the user leaves']
+  ])('turning usage off wins when the stalled save lands %s %s without saving', async (when) => {
+    const onNext = await renderLoaded()
+    vi.useFakeTimers()
+    try {
+      let land: (value: unknown) => void = () => {}
+      mocks.set.mockReturnValueOnce(
+        new Promise((resolve) => {
+          land = resolve
+        })
+      )
+      const landLate = () =>
+        act(async () => {
+          land({ success: true, data: { ...FRESH, errors: 'denied', noticed_at_ms: 1 } })
+          await vi.advanceTimersByTimeAsync(0)
+        })
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      })
+      fireEvent.click(screen.getByRole('switch', { name: 'Share usage stats' }))
+      if (when === 'before') await landLate()
+      expect(mocks.set).toHaveBeenCalledTimes(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without saving' }))
+      expect(onNext).toHaveBeenCalledWith('skipped')
+      if (when === 'after') await landLate()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+
+      expect(mocks.set).toHaveBeenCalledTimes(2)
+      expect(mocks.set).toHaveBeenLastCalledWith({ usage: 'denied' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a device the host refuses sees view only, disabled switches, and moves on without a grant', async () => {
@@ -159,9 +198,30 @@ describe('PrivacyStep', () => {
       expect(screen.getByRole('switch', { name })).not.toBeChecked()
     }
     fireEvent.click(screen.getByRole('button', { name: 'Continue without saving' }))
-    expect(onNext).toHaveBeenCalledTimes(1)
+    expect(onNext).toHaveBeenCalledWith('skipped')
     expect(mocks.set).not.toHaveBeenCalled()
     expect(unsavedOnboardingAnswers.read()).toBeNull()
+  })
+
+  it('a read that never answers turns into the load error, so the user can move on', async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.get.mockReturnValue(new Promise(() => {}))
+      const onNext = vi.fn()
+      render(<PrivacyStep onBack={vi.fn()} onNext={onNext} />)
+      expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+
+      await act(() => vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS))
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Could not read the privacy settings of this host.'
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Continue without saving' }))
+      expect(onNext).toHaveBeenCalledTimes(1)
+      expect(mocks.set).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('Try again after a failed read shows the host answers', async () => {

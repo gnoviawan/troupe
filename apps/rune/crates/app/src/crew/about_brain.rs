@@ -1,17 +1,17 @@
 //! The Brain tab: the agent and model the member runs on, its thinking level when the
 //! agent exposes one, the chat's sign-in, and how much it may do without asking.
 
-use std::rc::Rc;
-
 use model::crew::{self, CrewMemberView};
 use model::selector as sel;
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::composer::account_chip::{OnAccount, account_chip};
-use ui::composer::view::Place;
+use ui::base::button::GHOST_PRESS;
+use ui::composer::account_chip::{AccountAct, AccountChipView};
+use ui::composer::selector::account::{pin, reading_ink, status};
+use ui::overlay::{Menu, MenuItem, Placement};
 use ui::settings::{self, card};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -232,20 +232,12 @@ fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El>
     ))
 }
 
-/// The sign-in row: the same account chip a chat composer draws, acting on the member's
-/// home chat. None until the provider's account list is read, or when the agent has no
-/// per-chat accounts at all.
+/// The sign-in row: the account the member's home chat runs on, and the ones it can pick. None
+/// until the provider's account list is read, or when the agent has no per-chat accounts at all.
 fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, layer: &mut Vec<El>) -> Option<El> {
-    let chat = member_chat_id(s, m)?;
-    let host = Host::Chat(chat);
-    let view = s.account_chip_views(&host, Place::Chat).into_iter().next()?;
-    let on: OnAccount<State> = {
-        let host = host.clone();
-        Rc::new(move |s: &mut State, provider: &'static str, act| {
-            s.account_chip_act(&host, provider, act);
-        })
-    };
-    let chip = account_chip(t, "crew-brain", &view, &on, layer);
+    let host = Host::Chat(member_chat_id(s, m)?);
+    let view = s.account_view(&host)?;
+    let menu = account_menu(t, &host, &view, layer);
     Some(card(
         t,
         "crew-brain-account-card",
@@ -254,9 +246,68 @@ fn account_section(s: &State, t: &'static Tokens, m: &CrewMemberView, layer: &mu
             "crew-brain-sign-in",
             "Sign-in",
             "",
-            Some(chip),
+            Some(menu),
         )],
     ))
+}
+
+/// The account with its usage, and the menu that picks another one.
+fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let provider = view.provider;
+    let act = |act: AccountAct| {
+        let host = host.clone();
+        move |s: &mut State| s.account_chip_act(&host, provider, act.clone())
+    };
+    let mut trigger = row()
+        .key("crew-brain-account")
+        .role("button")
+        .label(view.aria.clone())
+        .h(32.0)
+        .px(6.0)
+        .gap(6.0)
+        .items_center()
+        .min_w(0.0)
+        .radius(6.0)
+        .hover(c.foreground.alpha(0.06))
+        .press(c.foreground.alpha(GHOST_PRESS))
+        .disabled(view.switching)
+        .child(status(t, view))
+        .child(text(view.name.clone()).font(TEXT_XS).color(c.foreground).single_line().truncate().max_w(160.0));
+    if view.chat_only {
+        trigger = trigger.child(pin(t));
+    }
+    if let Some(reason) = view.not_ready {
+        trigger = trigger.child(text(reason).font(TEXT_XS).color(c.muted_foreground).single_line());
+    } else {
+        for (n, r) in view.readings.iter().enumerate() {
+            trigger = trigger.child(
+                text(format!("{} {}%", r.short, r.percent))
+                    .key(format!("reading-{n}"))
+                    .font(TEXT_XS.features("'tnum' 1"))
+                    .color(reading_ink(t, r.tone))
+                    .single_line(),
+            );
+        }
+    }
+    if !view.switching {
+        trigger = trigger
+            .child(icon(&theme::icons::CHEVRON_DOWN, 12.0).color(c.muted_foreground).a11y_hidden())
+            .on_press(act(AccountAct::Open(!view.open)));
+    }
+    let mut menu = Menu::new("crew-brain-accounts")
+        .panel()
+        .name(view.heading.clone())
+        .label(view.heading.clone())
+        .width(256.0)
+        .placement(Placement::BottomEnd)
+        .open(view.open)
+        .on_close(act(AccountAct::Open(false)));
+    for r in &view.rows {
+        let item = MenuItem::new(r.title.clone()).description(r.detail.clone()).picked(r.checked).disabled(r.disabled);
+        menu = menu.item(if r.disabled { item } else { item.on_select(act(AccountAct::Choose(r.id.clone()))) });
+    }
+    menu.separator().item(MenuItem::new("Manage accounts").on_select(act(AccountAct::Manage))).build(t, layer, trigger)
 }
 
 /// Mode: whether tool permission prompts wait for the user (`approvals`).

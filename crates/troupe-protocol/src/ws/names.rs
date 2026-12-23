@@ -251,10 +251,28 @@ wire_enum! {
         CrewRoutineCancelRun = "crew_routine_cancel_run",
         CrewRoutineDelete = "crew_routine_delete",
         CrewRoutineAsk = "crew_routine_ask",
+        // What an event routine can watch. `checks` `{ memberId }` → `{ apps }`
+        // with the tools marked read-only; `sample` `{ memberId, serverId,
+        // tool, arguments, items?, key?, time? }` calls one of them once →
+        // `{ lists }`. Reads that need Write access: they start the app.
+        // Errors as `crew_routine_save`.
+        CrewAppChecks = "crew_app_checks",
+        CrewAppSample = "crew_app_sample",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
+        // A group's conversation: `crew_group_messages` `{ groupId, before?,
+        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
+        // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
+        // `crew_turn_retry` `{ turnId }` → `{ turn }`.
+        // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
+        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewGroupMessages = "crew_group_messages",
+        CrewGroupSend = "crew_group_send",
+        CrewTurnStop = "crew_turn_stop",
+        CrewTurnRetry = "crew_turn_retry",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
         // opened in its home folder on its brain when it has none. Every turn

@@ -7,6 +7,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::*;
+use crate::acp::config::AgentId;
 use crate::automation::model::RunId;
 
 struct Host {

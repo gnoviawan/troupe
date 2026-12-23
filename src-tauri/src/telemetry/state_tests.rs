@@ -1,4 +1,4 @@
-use super::state::{self, Choice, TelemetryState};
+use super::state::{self, Choice, RefusedAt, TelemetryState};
 
 const INSTALL_ID: &str = "6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11";
 
@@ -195,4 +195,51 @@ fn saved_wizard_answers_land_in_the_telemetry_state_file() {
     assert_eq!(on_disk["errors"], "granted");
     assert_eq!(on_disk["install_id"], saved.install_id.to_wire().as_str());
     assert!(on_disk["noticed_at_ms"].as_i64().is_some());
+}
+
+#[test]
+fn a_state_file_from_before_the_consent_count_loads_as_it_is() {
+    let (state, dir) = load(&format!(
+        r#"{{"install_id":"{INSTALL_ID}","anonymous":true,"usage":"denied","noticed_at_ms":1766000000000,"errors":"denied","last_ping_day":null}}"#
+    ));
+    assert_eq!(corrupt_copies(dir.path()), Vec::<Vec<u8>>::new());
+    assert_eq!(
+        (state.usage, state.errors),
+        (Choice::Denied, Choice::Denied)
+    );
+    assert_eq!(
+        (state.consent_count, state.refused_at),
+        (0, RefusedAt::default())
+    );
+}
+
+#[test]
+fn a_damaged_file_keeps_the_consent_count_that_parses() {
+    let (state, _dir) = load(&format!(
+        r#"{{"install_id":"{INSTALL_ID}","usage":"denied","consent_count":7,"refused_at":{{"usage":6}},}}"#
+    ));
+    assert_eq!(state.consent_count, 7);
+    assert_eq!(
+        state.refused_at,
+        RefusedAt {
+            usage: 6,
+            ..RefusedAt::default()
+        }
+    );
+}
+
+#[test]
+fn a_refusal_in_the_wizard_counts() {
+    let mut state = TelemetryState::fresh();
+    state.answer(false, false, 10);
+    state.answer(true, false, 20);
+    assert_eq!(state.consent_count, 2);
+    assert_eq!(
+        state.refused_at,
+        RefusedAt {
+            anonymous: 0,
+            usage: 1,
+            errors: 2
+        }
+    );
 }

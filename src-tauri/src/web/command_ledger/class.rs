@@ -132,6 +132,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_routine_cancel_run", CommandClass::idempotent()),
     ("crew_routine_delete", CommandClass::idempotent()),
     ("crew_routine_ask", CommandClass::command(Replay::Payload)),
+    // They change nothing here, but start the member's apps: Write access.
+    ("crew_app_checks", CommandClass::read()),
+    ("crew_app_sample", CommandClass::read()),
     ("crew_list", CommandClass::read()),
     ("crew_member_memory", CommandClass::read()),
     ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
@@ -142,6 +145,11 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_member_let_go", CommandClass::command(Replay::Payload)),
     ("crew_group_upsert", CommandClass::idempotent()),
     ("crew_group_delete", CommandClass::idempotent()),
+    ("crew_group_messages", CommandClass::read()),
+    // A resend after a lost reply must not post the message again.
+    ("crew_group_send", CommandClass::command(Replay::Payload)),
+    ("crew_turn_stop", CommandClass::idempotent()),
+    ("crew_turn_retry", CommandClass::command(Replay::Payload)),
     ("crew_set_paused", CommandClass::idempotent()),
     // Answers the member's one home chat; a repeat finds the chat the first
     // opened.
@@ -420,6 +428,8 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "crew_routine_approve" => &["routineId", "revision", "enabled"],
         "crew_routine_run_now" => &["routineId", "revision"],
         "crew_routine_ask" => &["memberId"],
+        "crew_group_send" => &["groupId"],
+        "crew_turn_retry" => &["turnId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
         "device_set_can_approve" => &["deviceId", "canApprove"],
         "answer_question" => &["agentId", "questionId"],

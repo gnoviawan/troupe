@@ -65,7 +65,10 @@ fn a_stopped_chat_docks_resume_and_new_chat_over_a_disabled_composer() {
     tap(&mut rt, "chat-stopped-chat-1-action");
     assert_eq!(calls(&rt.state, WsRequestType::GetSessionPayloadTail).len(), before + 1, "Resume chat reopens the chat from its history");
     assert!(!present(&rt, "chat-stopped-chat-1"), "the dock waits while the chat reopens");
-    assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows");
+    let now = rt.state.now;
+    tick(&mut rt, now);
+    tick(&mut rt, now + crate::chat_lifecycle::RESUME_GRACE_S);
+    assert!(present(&rt, "composer-chat-chat-1-resuming"), "Resuming chat… shows in the composer");
 }
 
 #[test]
@@ -113,7 +116,7 @@ fn reload_stops_the_lone_process_or_asks_first_while_background_work_runs() {
 }
 
 /// What the frame pump does each poll (the test runtime runs no poll).
-fn tick(rt: &mut Runtime<State>, now: f64) -> (bool, Option<f64>) {
+pub(crate) fn tick(rt: &mut Runtime<State>, now: f64) -> (bool, Option<f64>) {
     let mut out = (false, None);
     rt.update_if(|s, _| {
         s.now = now;

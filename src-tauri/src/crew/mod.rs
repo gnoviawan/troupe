@@ -18,6 +18,9 @@
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
 //! and [`routine_watch`] sends their state to watchers.
+//!
+//! A group has a conversation but no agent: [`rooms`] keeps its transcript
+//! and has its members answer in their own home chats.
 
 pub mod approvals;
 pub mod follow_up;
@@ -30,7 +33,9 @@ pub mod home;
 mod load;
 pub mod model;
 pub mod memory;
+pub mod post;
 pub mod reopen;
+pub mod rooms;
 pub mod routine_chat;
 pub mod routine_watch;
 pub mod store;
@@ -42,11 +47,12 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Value;
 
 pub use model::{
-    CrewError, CrewGroup, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
+    CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
 };
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub use store::{CrewStore, CrewView};
+pub(crate) use tool_name::word_parts;
 pub use turns::PausedTurn;
 
 use crate::web::watch::WatchKind;

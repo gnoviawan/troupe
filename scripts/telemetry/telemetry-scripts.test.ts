@@ -20,6 +20,9 @@ describe('gen-docs-table', () => {
       '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
+      '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
+    )
+    expect(rows).toContain(
       '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
     )
     expect(rows).toContain(
@@ -48,6 +51,9 @@ describe('gen-docs-table', () => {
     )
     expect(rows).toContain(
       '| `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |'
+    )
+    expect(rows).toContain(
+      '| `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |'
     )
   })
 

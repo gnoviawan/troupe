@@ -1820,10 +1820,16 @@ export type WsRequestType =
   | 'crew_routine_cancel_run'
   | 'crew_routine_delete'
   | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
+  | 'crew_group_messages'
+  | 'crew_group_send'
+  | 'crew_turn_stop'
+  | 'crew_turn_retry'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
   | 'crew_member_memory'
@@ -2005,10 +2011,16 @@ export const WsRequestTypeValues = [
   'crew_routine_cancel_run',
   'crew_routine_delete',
   'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
+  'crew_group_messages',
+  'crew_group_send',
+  'crew_turn_stop',
+  'crew_turn_retry',
   'crew_set_paused',
   'crew_member_open_chat',
   'crew_member_memory',

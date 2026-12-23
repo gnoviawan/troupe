@@ -60,6 +60,7 @@ pub mod overlay;
 pub mod persistence;
 pub mod phone_shell;
 pub mod prefs;
+pub mod privacy;
 pub mod projects;
 pub mod prompt_history;
 pub mod reported_cost;
