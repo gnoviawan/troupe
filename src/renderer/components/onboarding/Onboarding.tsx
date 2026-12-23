@@ -4,6 +4,7 @@ import { logFrontendError } from '@/lib/log-api'
 import { AgentsStep } from './AgentsStep'
 import { landOnboarding } from './land-onboarding'
 import { ONBOARDING_STEPS, type OnboardingStep, OnboardingWindow } from './OnboardingFrame'
+import { PrivacyStep } from './PrivacyStep'
 import { ProjectStep } from './ProjectStep'
 import { WelcomeStep } from './WelcomeStep'
 
@@ -55,17 +56,20 @@ export function Onboarding({ onClose }: { onClose: () => void }): React.JSX.Elem
               source: 'onboarding',
               message: `Agent chosen: ${picked?.id ?? 'none'}`
             })
-            setStep('project')
+            setStep('privacy')
           }}
         />
       )
+      break
+    case 'privacy':
+      content = <PrivacyStep onBack={() => setStep('agents')} onNext={() => setStep('project')} />
       break
     case 'project':
       content = (
         <ProjectStep
           projectId={projectId}
           onPicked={setProjectId}
-          onBack={() => setStep('agents')}
+          onBack={() => setStep('privacy')}
           hasAgent={agent !== null}
           landing={landing}
           onFinish={finish}

@@ -4,8 +4,7 @@ import { WindowControls } from '@/components/shell/TopRowChrome'
 import { useTopRowPlatform } from '@/components/shell/top-row-context'
 import { cn } from '@/lib/utils'
 
-/** The one list of steps: "Step N of 3" and the dots derive from it. */
-export const ONBOARDING_STEPS = ['welcome', 'agents', 'project'] as const
+export const ONBOARDING_STEPS = ['welcome', 'agents', 'privacy', 'project'] as const
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number]
 
 export const ONBOARDING_TITLE_CLASS =

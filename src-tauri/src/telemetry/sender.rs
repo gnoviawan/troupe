@@ -41,6 +41,12 @@ impl Queued {
         }
     }
 
+    /// False for an event recorded under an install ID that was reset since.
+    /// The ping carries no install ID, so a reset never makes it stale.
+    pub fn is_current(&self, install_id: InstallId) -> bool {
+        self.event.tier() == Tier::Anonymous || self.distinct_id == install_id.to_wire()
+    }
+
     pub fn to_wire(&self) -> Value {
         json!({
             "event": self.event.name(),
