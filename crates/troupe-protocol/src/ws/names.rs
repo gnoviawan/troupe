@@ -251,6 +251,22 @@ wire_enum! {
         CrewRoutineCancelRun = "crew_routine_cancel_run",
         CrewRoutineDelete = "crew_routine_delete",
         CrewRoutineAsk = "crew_routine_ask",
+        // What members suggest by themselves: `crew_initiative` `{ memberId? }`
+        // → `{ members, ideas }`, `set` `{ memberId, baseRevision, level?,
+        // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
+        // model? }` and `topic_unmute` `{ memberId, topic }` → `{ member }`,
+        // `look_save` `{ memberId, lookId?, baseRevision?, enabled?, source }`
+        // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
+        // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
+        // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
+        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        CrewInitiative = "crew_initiative",
+        CrewInitiativeSet = "crew_initiative_set",
+        CrewLookSave = "crew_look_save",
+        CrewLookDelete = "crew_look_delete",
+        CrewIdeaStart = "crew_idea_start",
+        CrewIdeaAnswer = "crew_idea_answer",
+        CrewTopicUnmute = "crew_topic_unmute",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",

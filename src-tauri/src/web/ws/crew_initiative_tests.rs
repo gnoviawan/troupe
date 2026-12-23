@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::acp::manager::FakeTurn;
@@ -26,7 +27,7 @@ use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
 };
-use crate::web::ws::tests::{test_env, test_outbound};
+use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
 struct Host {
     te: TestEngine,
@@ -572,6 +573,28 @@ async fn reads_need_view_and_changes_need_write_and_a_command_id() {
 }
 
 #[tokio::test]
+async fn a_view_only_device_changes_nothing() {
+    let mut host = host("in-view");
+    let access = ConnectionAccess::granted(test_policy([127, 0, 0, 1], false, true));
+    let mut conn = ConnState::authenticated(access);
+    let exec = KeyedExecutor::new(CancellationToken::new());
+    let on = json!({ "memberId": "in-view", "baseRevision": 0, "level": "suggest" });
+    let look = json!({ "memberId": "in-view", "source": source() });
+    for (request, payload) in [("crew_initiative_set", on), ("crew_look_save", look)] {
+        let frame =
+            json!({ "id": "r", "type": request, "command_id": request, "payload": payload })
+                .to_string();
+        assert!(dispatch_connection_text(&frame, &mut conn, &host.env, &exec).await);
+        let Some(Outbound::Reply(refused)) = host.out.recv().await else {
+            panic!("no reply to {request}");
+        };
+        assert_eq!(refused.err.unwrap().code, "forbidden", "{request}");
+    }
+    assert!(host.te.store.initiative_members().unwrap().is_empty());
+    assert_eq!(host.view("in-view").await["members"][0]["level"], "quiet");
+}
+
+#[tokio::test]
 async fn a_watcher_gets_the_state_and_then_each_change() {
     let mut host = host("in-watch");
     let watch = json!({ "watch": "crew", "scope": INITIATIVE_SCOPE });
@@ -587,7 +610,7 @@ async fn a_watcher_gets_the_state_and_then_each_change() {
             .cloned()
             .unwrap()
     };
-    let quiet = of_member(&state.state_value().unwrap());
+    let quiet = of_member(state.state_value().unwrap());
     assert_eq!(quiet["level"], "quiet");
 
     tokio::spawn(forward_changes(
@@ -606,7 +629,7 @@ async fn a_watcher_gets_the_state_and_then_each_change() {
             let view = delta.delta_value().unwrap();
             let ideas = view["ideas"].as_array().unwrap();
             if ideas.iter().any(|idea| idea["memberId"] == "in-watch") {
-                assert_eq!(of_member(&view)["level"], "suggest");
+                assert_eq!(of_member(view)["level"], "suggest");
                 return;
             }
         }

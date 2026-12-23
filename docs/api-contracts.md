@@ -211,6 +211,8 @@ An automation's `project_id` is a project id or `crew:<memberId>`, the scope of 
 
 The `chat` node (`{kind: "chat", message, timeout_ms}`, 1 minute to 24 hours, default 2 hours) starts a turn in the member's home chat and waits for it to end. Its output is `{chat_id, summary}`. In a project automation, ops that add one are `invalid_input`, and one that is there anyway is the issue `chat_outside_crew`. The same goes for the trigger `{kind: "event", event}`, which starts a routine from a member's app (`event_outside_crew`); a run it starts has the trigger `event` and carries `event: {count, items}`.
 
+The `look` node (`{kind: "look"}`) is only for a crew member's looks (see Crew initiative). The host makes those itself. Anywhere else, ops that add one are `invalid_input`, and one that is there anyway is the issue `node_not_allowed_in_routine`. The schema from the capabilities leaves it out, so editors do not offer it.
+
 `Automation.missed` is `run_once` or `skip`, and is left out while it is `run_once`: with `skip`, a slot more than 15 minutes late is recorded as a `skipped` run with stop reason `missed` instead of running.
 
 Every change of a project's automation emits `automation_changed` with the payload `{project_id, automation_id}`. `automation_id` is `null` for a project-wide change, such as a secret name. When a chat agent calls `automation_propose`, the payload also carries `proposed: true` and, when the host knows the agent, `proposed_by` with its display name. A client that has that project on screen opens the Automations tab on the automation and shows a toast. Every client receives it once, as an `agents` watch delta `{event: "automation_changed", payload}`: web, phone, shared-live peers and the desktop renderer over its own channel carrier. There is no separate Tauri event.
@@ -616,6 +618,13 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
+| `crew_initiative` | read | `{memberId?}` → `{members, ideas}`: what members may do unasked, their looks and their ideas (see Crew initiative). |
+| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. |
+| `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
+| `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
+| `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. |
+| `crew_idea_answer` | idempotent | Write access; `{ideaId, answer}` with `dismiss`, `mute` or `restore` returns `{idea}`. |
+| `crew_topic_unmute` | idempotent | Write access; `{memberId, topic}` returns `{member}`. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -1362,6 +1371,129 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
   approval, answers the first.
 - An event `when` with a field that is not listed here is refused, unless it is `null`.
 
+### Crew initiative (C8)
+
+A member can look around in its apps and suggest work. It is off until a person
+turns it on, and nothing an idea says is done until a person starts it. A **look**
+watches one list of one app, as an event routine does. When something new is on it,
+the member's agent thinks about it once and leaves up to three **ideas**.
+
+| Request | Class | Payload | Reply |
+|---|---|---|---|
+| `crew_initiative` | read | `{memberId?}` | `InitiativeView` |
+| `crew_initiative_set` | command | `{memberId, baseRevision, level?, everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?, model?}` | `{member: MemberInitiative}` |
+| `crew_look_save` | command | `{memberId, lookId?, baseRevision?, enabled?, source}` | `{look: CrewLook}` |
+| `crew_look_delete` | idempotent | `{lookId, revision}` | `{}` |
+| `crew_idea_start` | command | `{ideaId, text?}` | `{chatId}` |
+| `crew_idea_answer` | idempotent | `{ideaId, answer: "dismiss" \| "mute" \| "restore"}` | `{idea: CrewIdea}` |
+| `crew_topic_unmute` | idempotent | `{memberId, topic}` | `{member: MemberInitiative}` |
+
+The read needs View access, the others need Write. A field that is not listed is
+refused. Times are epoch ms.
+
+```ts
+InitiativeView = { members: MemberInitiative[], ideas: CrewIdea[] }
+
+MemberInitiative = {
+  memberId, revision,        // 0 = never set
+  level: "quiet" | "suggest" | "act",
+  everyMs, hours: { days: ("mon".."sun")[], from: "HH:MM", to: "HH:MM", timezone },
+  stopAtPercent, maxLooksPerDay, maxActsPerDay, model?,
+  looks: CrewLook[], looksToday, lastLooks: LookRun[],   // the newest 5 that ended
+  mutedTopics: string[],
+  holding?: { reason, until? }, planUnknown?: true
+}
+CrewLook = { id, memberId, revision, enabled, label, source, failing, lastCheckedAt? }
+LookRun = { runId, lookId, at, outcome: "ideas" | "no_ideas" | "skipped" | "failed", reason?, ideas }
+CrewIdea = {
+  id, memberId, title, text, why, topic, source, createdAt, expiresAt,
+  state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
+  answeredAt?, edited?: true, chatId?
+}
+```
+
+| Setting | Values | Default |
+|---|---|---|
+| `level` | `quiet` or `suggest`; `act` is `CREW_ACT_UNAVAILABLE` | `quiet` |
+| `everyMs` | 900000 to 86400000 | 1800000 |
+| `hours` | at least one day; `to` before `from` runs past midnight | Monday to Saturday, 08:00 to 20:00, the host's zone |
+| `stopAtPercent` | 10 to 100 | 80 |
+| `maxLooksPerDay` | 1 to 48 | 12 |
+| `maxActsPerDay` | 1 to 50; nothing uses it yet | 10 |
+| `model` | an option id, or `null` for the agent's own default | the agent's default |
+
+- **Nobody is on by default.** A member without saved settings is `quiet`. The
+  `initiative` field of a member in `crew.json` is not read. `quiet` stops every check
+  and cancels a look that is thinking; looks and ideas stay.
+- **Setting:** what is left out stays. Any save also clears the count of failed looks.
+  Turning a member on starts every look over: its first check only takes note of what
+  is there. `everyMs` moves the member's looks in the same write.
+- **A look's `source`** is the `app_items` object of event routines (see Event
+  routines) without `every_ms` and `active_hours`; one that has either is refused. A
+  member has at most 4 looks. `lookId` changes a look and needs `baseRevision`. A new
+  one is on unless `enabled` is `false`; an edit that leaves it out keeps it. The app is
+  asked first, with the refusals of event routines, when the look will be on and did
+  not watch the same list before. `crew_look_save` and `crew_idea_start` can take a while,
+  so the other crew requests of the connection do not wait for them.
+- **`label`** is the app's name and the tool. `failing` is `true` while the last check of
+  the app failed, and `lastCheckedAt` is the last check that worked. Failed checks also
+  show in `lastLooks` with the reasons of event routines.
+- **No look runs**, no app is called and nothing is marked as seen, while `holding` is
+  there. Its `reason` is the first that applies: `no_looks` (none is on), `paused`,
+  `failing` (3 looks in a row failed; until the next day), `outside_hours`,
+  `daily_limit`, `ideas_waiting` (5 ideas wait for an answer) or `plan_limit` (a plan
+  window of the member's account is at `stopAtPercent`). `until` is there when the time
+  is known. Two things may still happen: the first check of a look takes note of what is
+  there, and a quiet member has no `holding`. What arrives meanwhile is new afterwards,
+  while it is on the app's list.
+- **Plan use** is read just before a check that nothing else holds back, and
+  `plan_limit` and `planUnknown` tell the last reading since the host started. A plan
+  that cannot be read never holds a look back: only the daily limit counts then.
+- **Thinking:** one look at a time on the whole host, at most 120 seconds and two
+  attempts. The agent is the member's own. It gets no tools, no MCP servers and an empty
+  folder that is deleted afterwards. It reads the start of `ROLE.md`, the end of
+  `MEMORY.md`, its last 20 ideas with what became of them, the muted topics, and the new
+  items in the same data block as event routines.
+- **Limits:** a look that thought or tried to counts toward `looksToday`, counted from
+  midnight in the zone of `hours`. One that gave no result gives its items back, and
+  they are tried again at a later check.
+- **`lastLooks`:** `skipped` is a look that was held or cancelled after it began.
+  `reason` on a failed one is `agent_not_installed`, `agent_did_not_start`,
+  `agent_sign_in_needed`, `model_unavailable` (no other model is tried),
+  `agent_timeout`, `agent_failed`, `agent_output_invalid`, `no_work_folder`,
+  `look_without_items`, `look_unreadable`, `member_gone`, `host_stopped`, `stranded` or a failed
+  check.
+- **Ideas:** `title` is 1 to 80 characters, `text` 1 to 240, `why` 0 to 160 and `topic`
+  1 to 40 in lower case, each on one line without hidden characters. An idea that is
+  longer, has a muted topic, repeats a title of the last 30 days or would be the sixth to
+  wait is dropped, never cut. `source` is the look's label. The view has every idea that
+  waits and those answered in the last 7 days, at most 20 per member, newest first.
+- **Start** sends `Idea · <title>`, a blank line and the text as a user turn with the id
+  `idea-<ideaId>`. `text` replaces the idea's own (1 to 2048 bytes, `edited`). The idea is
+  `starting` until the member's agent took the turn, for up to 120 seconds while the chat
+  is busy, and then `started` with its `chatId`. When it could not start it is `new`
+  again and keeps the edited text. Two starts send one turn: the second is
+  `CREW_IDEA_CLOSED`. A host that stopped in between sets the idea back to `new`, and the
+  next start finds the turn that already ran.
+- **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
+  either for 10 minutes. The same answer again changes nothing. An idea nobody answers
+  is `expired` after 3 days.
+- **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
+  hired again with the same id starts `quiet`.
+- **Looks are no routines:** no `crew_routine_*` request lists or changes one, they do not
+  count toward the 32 routines, and the automation routes answer `not_found`.
+
+Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
+(`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
+`CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`,
+`CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
+service). A replayed refusal keeps the code and message but not `err.details`.
+
+`watch {watch:"crew", scope:"initiative"}` sends the `InitiativeView` of all members
+as its initial state and as each replacement delta. Deltas follow a change by about
+500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
+none, so use its `until`.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -1431,7 +1563,7 @@ a valid envelope `command_id` (the client API calls it `commandId`); replay uses
 `watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
 initial state and each replacement delta, with the existing watch revisions.
 Changes publish only at permission lifecycle boundaries. Scope `routines` is
-described under Crew routines. The unscoped `crew`
+described under Crew routines, and `initiative` under Crew initiative. The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 
