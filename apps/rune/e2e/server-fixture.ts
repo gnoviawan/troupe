@@ -48,11 +48,12 @@ export const SEED = {
   },
   // Code opens a chat as a tab only in a project.
   project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
-  /** A sub-agent profile that acts without asking, for a hire that copies one. */
+  /** A sub-agent profile with a mode that a hire must not copy. */
   profile: {
     id: 'reviewer',
     agentId: 'fake-longrun',
     enabled: true,
+    mode: 'auto',
     approvals: 'allowAll',
     description: 'Review changes for bugs before they merge.'
   }

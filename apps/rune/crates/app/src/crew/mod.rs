@@ -14,6 +14,7 @@ mod approval_settings_view;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face};
 pub(crate) mod code_hire;
+mod code_hire_brain;
 mod code_hire_page;
 pub(crate) mod code_home;
 pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};

@@ -83,9 +83,13 @@ fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: S
         .child(time(t, at, phone))
 }
 
-pub(super) fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
+    section(t, "crew-today-coming-up", "Coming up", 0, phone).children(coming_up_rows(s, t, phone))
+}
+
+/// The next runs, or one line on why there are none.
+pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let now = crate::ids::now_ms() as i64;
-    let out = section(t, "crew-today-coming-up", "Coming up", 0, phone);
     let rows: Vec<El> = s
         .crew_ui
         .routines
@@ -108,9 +112,9 @@ pub(super) fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
             (true, true) => "Nothing runs while your crew is paused.",
             (true, false) => "Everyone with a routine coming up is paused.",
         };
-        return out.child(quiet(t, words, phone));
+        return vec![quiet(t, words, phone)];
     }
-    out.children(rows)
+    rows
 }
 
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {

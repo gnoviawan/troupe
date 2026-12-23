@@ -171,7 +171,7 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
 /// The header's subtitle and its label: the project line, or "Quick chat" while the quick
 /// chat view (a chat with no project, or its launcher) covers the panes.
 fn header_subtitle(s: &State) -> (String, String) {
-    if s.new_chat.quick.is_some() {
+    if s.new_chat.quick.is_some() && crate::crew::code_page_title(s).is_none() {
         return (
             "Quick chat".to_owned(),
             "Quick chat, no project, switch project".to_owned(),

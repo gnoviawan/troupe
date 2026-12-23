@@ -8,6 +8,7 @@ use super::code_hire::{Profiles, Start};
 use super::code_home::ADD_MENU;
 use super::intro_scenes::first_chat_scene;
 use super::scenes::{code_expanded_scene, hire_scene};
+use super::routines::RunsOf;
 use super::{approval_scenes, routine_scenes};
 use crate::State;
 
@@ -23,7 +24,7 @@ fn with_project(s: &mut State) {
 
 fn profiles(s: &mut State) {
     let list = json!({"profiles": [
-        {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "approvals": "allowAll",
+        {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "mode": "auto", "approvals": "ask",
          "description": "Review changes for bugs before they merge. Say what breaks and how to see it."},
         {"id": "docs-writer", "agentId": "assistant", "agentName": "Assistant", "approvals": "ask",
          "description": "Keep the docs in step with the code."},
@@ -63,6 +64,13 @@ pub fn code_home_scene(s: &mut State) {
         next("sales", "bima", "December sales", 56),
     ];
     routine_scenes::show(s, rows);
+    let now = crate::ids::now_ms() as i64;
+    let run = |n: usize, member: &str| {
+        json!({"runId": format!("run-{n}"), "routineId": "newsletter", "memberId": member, "status": "succeeded",
+               "startedAt": now, "finishedAt": now})
+    };
+    let runs: Vec<_> = ["leo", "leo", "leo", "mia", "mia", "raka"].into_iter().enumerate().map(|(n, m)| run(n, m)).collect();
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": runs }));
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.rail
@@ -73,7 +81,7 @@ pub fn code_home_scene(s: &mut State) {
     s.open_crew_home();
 }
 
-/// `--scene code-crew-hire-profile`: a hire that copies a profile which acts without asking.
+/// `--scene code-crew-hire-profile`: a hire that copies a profile, but not its lax mode.
 pub fn code_hire_profile_scene(s: &mut State) {
     with_project(s);
     hire_scene(s);
@@ -81,11 +89,18 @@ pub fn code_hire_profile_scene(s: &mut State) {
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     profiles(s);
+    let levels: Vec<_> = [("low", "Quick"), ("medium", "Balanced"), ("high", "Deep")]
+        .into_iter()
+        .map(|(value, name)| json!({"value": value, "name": name}))
+        .collect();
+    let effort = json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium", "options": levels});
+    s.session.chat.acp.agent_options_cache.insert("assistant".into(), json!({ "configOptions": [effort] }));
     s.open_code_hire(Start::Job);
     if let Some(e) = &mut s.crew_ui.editor {
         e.start = Start::Profile;
         e.name = rune::TextEdit::new("Rani");
         e.face = model::crew_face::Face::new(2, 6, 0, 0, 3);
+        e.can_ask = vec!["mia".into()];
     }
     s.pick_hire_profile("reviewer");
 }

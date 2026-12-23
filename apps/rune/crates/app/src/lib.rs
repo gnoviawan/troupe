@@ -993,6 +993,8 @@ impl State {
         // A project leaves the quick chat view (`leaveQuickChatView`).
         self.leave_quick_view("select-project");
         self.close_code_page();
+        // A member's chat still on its way must not land as a tab of this project.
+        self.crew_ui.code_open = None;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
         self.close_drawer_raw();

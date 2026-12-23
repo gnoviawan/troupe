@@ -4,6 +4,7 @@ use crate::{
     sync::{CLOSED, Pending},
 };
 use model::crew::{CrewPage, MemberChat, member_slug, suggested_id};
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -108,6 +109,14 @@ pub struct Editor {
     pub in_code: bool,
     /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
     pub apps: Vec<String>,
+    /// A hire that acts without asking ("Just do it").
+    pub allow: bool,
+    /// The thinking level picked for a hire: the agent's option and its value.
+    pub thinking: Option<(String, String)>,
+    /// Ids of the members a hire may ask.
+    pub can_ask: Vec<String>,
+    /// The id of a hire on its way. It stays after a lost link: the hire may have landed.
+    pub sent: Option<String>,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -122,6 +131,17 @@ impl Editor {
         }
         self.agent = agent.to_owned();
         self.model = TextEdit::new("");
+        self.thinking = None;
+    }
+
+    /// Why a device that may not approve cannot hire them so, naming the mode when that is it.
+    fn asks_less(&self) -> Option<String> {
+        const ELSE: &str = "or hire from a device that can approve.";
+        if self.allow {
+            return Some(format!("This device cannot let a teammate act without asking. Pick Ask me first, {ELSE}"));
+        }
+        let mode = self.profile.as_ref().filter(|p| p.agent_id == self.agent)?.mode.as_ref()?;
+        Some(format!("This device cannot hire a teammate in the {mode} mode. Start from a job, {ELSE}"))
     }
 
     /// The link closed under the form. A save on its way may have landed.
@@ -179,6 +199,28 @@ impl State {
         changed
     }
 
+    /// The host has the new member: open their first chat, which starts with one hello. A user
+    /// who has left Code's form meanwhile stays where they are and is told.
+    fn hire_landed(&mut self, id: &str) {
+        let left = self.left_code_hire();
+        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code
+            && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code);
+        super::editor::close_editor(self);
+        if left {
+            let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
+            let words = format!("{name} joined your crew");
+            self.toasts.push(self.now, ui::overlay::ToastKind::Success, words, None);
+            return;
+        }
+        if in_code {
+            self.close_code_page();
+            self.open_code_crew_member(id);
+        } else {
+            self.open_crew_member(id);
+        }
+        self.greet_new_hire(id);
+    }
+
     pub(crate) fn crew_watched(&mut self, value: Value) {
         let before = self.crew.members.clone();
         self.crew_rules_learned(&value);
@@ -194,6 +236,11 @@ impl State {
             return;
         }
         self.drop_gone_routines(&before);
+        // The link closed on a hire and the crew has them now: it landed.
+        let landed = self.crew_ui.editor.as_ref().filter(|e| e.id.is_none() && !e.saving).and_then(|e| e.sent.clone());
+        if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
+            self.hire_landed(&id);
+        }
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -322,6 +369,10 @@ impl State {
             preview: false,
             in_code: false,
             apps: Vec::new(),
+            allow: false,
+            thinking: None,
+            can_ask: Vec::new(),
+            sent: None,
             error: None,
             suggestion: None,
             saving: false,
@@ -367,6 +418,10 @@ impl State {
             );
             return;
         }
+        if e.id.is_none() && e.start == super::code_hire::Start::Profile && e.profile.is_none() {
+            e.error = Some("Pick a sub-agent profile, or start from a job.".into());
+            return;
+        }
         let id =
             e.id.clone()
                 .or_else(|| if retry { e.suggestion.clone() } else { None })
@@ -399,8 +454,22 @@ impl State {
         } else {
             json!(e.model.text.trim())
         };
-        if let Some(profile) = e.profile.as_ref().filter(|_| e.id.is_none()) {
-            profile.fill(&mut member);
+        if e.id.is_none() {
+            if let Some(profile) = &e.profile {
+                profile.fill(&mut member);
+            }
+            if let Some((option, value)) = &e.thinking {
+                member["brain"]["configOptions"][option.as_str()] = json!(value);
+            }
+            if e.allow {
+                member["approvals"] = json!("allowAll");
+            }
+            // The host refuses a name that has left the crew since.
+            e.can_ask.retain(|id| self.crew.members.iter().any(|m| m.id == *id));
+            if !e.can_ask.is_empty() {
+                member["canAsk"] = json!(e.can_ask);
+            }
+            e.sent = Some(id.clone());
         }
         let mut payload = json!({ "member": member });
         if e.id.is_none() || role_changed {
@@ -590,8 +659,12 @@ impl State {
         }
         self.crew_ui.mutation_pending = false;
         // Only a form save reports into the form; everything else is a toast. A hire whose page
-        // was left while it saved has no form on screen to report into.
-        let form = matches!(call, Call::Save { editor: true, .. }) && (result.is_ok() || !self.drop_left_code_hire());
+        // was left while it saved has no form on screen to report into: it closes.
+        let mut form = matches!(call, Call::Save { editor: true, .. });
+        if form && result.is_err() && self.left_code_hire() {
+            super::editor::close_editor(self);
+            form = false;
+        }
         match result {
             Ok(value) => {
                 if let Some(value) = value {
@@ -599,6 +672,11 @@ impl State {
                 }
                 match call {
                     Call::Save { id, editor: true } => {
+                        if self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
+                            self.hire_landed(&id);
+                            self.flush_queued_about_role();
+                            return;
+                        }
                         // Brain's Change opens this editor over About. A save returns to the
                         // member, but not out of the tab the user was editing from.
                         let was_about = self.crew_ui.about
@@ -606,19 +684,8 @@ impl State {
                                 &self.crew.crew_page,
                                 CrewPage::Member { id: open } if open == &id
                             );
-                        let hired = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none());
-                        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code
-                            && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code);
                         super::editor::close_editor(self);
-                        if in_code {
-                            self.close_code_page();
-                            self.open_code_crew_member(&id);
-                        } else {
-                            self.open_crew_member(&id);
-                        }
-                        if hired {
-                            self.greet_new_hire(&id);
-                        }
+                        self.open_crew_member(&id);
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {
@@ -651,10 +718,12 @@ impl State {
                 log::warn!("[crew] member change refused: {}", e.code);
                 if let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) {
                     editor.saving = false;
+                    editor.sent = None;
                     editor.suggestion = (e.code == "VALIDATION_ERROR")
                         .then(|| suggested_id(&e.message))
                         .flatten();
-                    editor.error = Some(format!("{}: {}", e.code, e.message));
+                    let less = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.asks_less()).flatten();
+                    editor.error = Some(less.unwrap_or_else(|| format!("{}: {}", e.code, e.message)));
                 } else {
                     let title = match call {
                         Call::Pause(true) => PAUSE_REFUSED,

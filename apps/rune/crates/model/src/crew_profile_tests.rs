@@ -34,7 +34,7 @@ fn hired(profile: &Profile, agent: &str) -> Value {
 fn a_profile_fills_the_members_brain_and_says_where_it_came_from() {
     let profile = one(reviewer());
     assert_eq!((profile.model.as_str(), profile.description.as_str()), ("large", "Reviews changes."));
-    assert!(!profile.allows_everything);
+    assert!(profile.left_out.is_empty());
     assert_eq!(
         hired(&profile, "assistant"),
         json!({"id": "sari", "fromProfile": "reviewer", "brain": {"agentId": "assistant", "mode": "plan", "configOptions": {"effort": "high"}}})
@@ -49,25 +49,49 @@ fn another_agent_keeps_none_of_the_profiles_own_settings() {
 }
 
 #[test]
-fn what_a_profile_may_do_without_asking_is_never_copied() {
-    let allowed = with("approvals", json!("allowAll"));
-    let bypass = with("mode", json!("bypassPermissions"));
-    let full = with("mode", json!("agent-full-access"));
-    let option = with("configOptions", json!({"mode": "bypassPermissions", "effort": "high"}));
-    let shortcut = with("configOptions", json!({"skip_permissions": "true", "effort": "high"}));
-    let sandbox = with("configOptions", json!({"sandbox": "off", "effort": "high"}));
-    for profile in [allowed, bypass, full, option, shortcut, sandbox] {
-        assert!(profile.allows_everything);
-        let member = hired(&profile, "assistant");
-        assert!(member.get("approvals").is_none(), "the host starts at ask");
-        let copied = member["brain"].to_string();
-        for word in ["bypass", "full-access", "skip_permissions", "sandbox"] {
-            assert!(!copied.contains(word), "{copied}");
-        }
+fn only_a_mode_known_to_ask_first_is_copied() {
+    for mode in ["default", "plan", "read-only", "https://agent.test/modes#ask"] {
+        let profile = with("mode", json!(mode));
+        assert_eq!((profile.mode.as_deref(), profile.left_out.len()), (Some(mode), 0));
     }
-    let careful = with("configOptions", json!({"sandbox": "on", "skip_permissions": "false"}));
-    assert!(!careful.allows_everything);
-    assert_eq!(careful.options.len(), 2);
+    for mode in ["auto", "acceptEdits", "accept-edits", "smart", "agent", "bypassPermissions", "agent-full-access", "yolo", "brand-new"] {
+        let profile = with("mode", json!(mode));
+        assert_eq!(profile.left_out, [format!("the {mode} mode")]);
+        assert_eq!(hired(&profile, "assistant")["brain"]["mode"], Value::Null, "{mode}");
+    }
+}
+
+#[test]
+fn only_an_approval_option_known_to_ask_first_is_copied() {
+    let lax = [
+        ("mode", "auto"),
+        ("approval_policy", "on-failure"),
+        ("approval_policy", "never"),
+        ("sandbox_mode", "workspace-write"),
+        ("sandbox", "off"),
+        ("skip_permissions", "true"),
+        ("auto_approval", "on"),
+        ("permission_level", "brand-new"),
+    ];
+    for (id, value) in lax {
+        let profile = with("configOptions", json!({"effort": "high", id: value}));
+        assert_eq!(profile.left_out.len(), 1, "{id} {value}");
+        assert_eq!(hired(&profile, "assistant")["brain"]["configOptions"], json!({"effort": "high"}), "{id} {value}");
+    }
+    let careful = json!({"approval_policy": "on-request", "sandbox": "on", "sandbox_mode": "read-only", "skip_permissions": "false", "effort": "auto"});
+    let profile = with("configOptions", careful);
+    assert_eq!((profile.options.len(), profile.left_out.len()), (5, 0));
+}
+
+#[test]
+fn allow_everything_is_left_out_and_a_mode_is_named_once() {
+    let allowed = with("approvals", json!("allowAll"));
+    assert_eq!(allowed.left_out, ["allow everything"]);
+    assert!(hired(&allowed, "assistant").get("approvals").is_none(), "the host starts at ask");
+    let mut twice = reviewer();
+    twice["mode"] = json!("auto");
+    twice["configOptions"] = json!({"mode": "auto"});
+    assert_eq!(one(twice).left_out, ["the auto mode"]);
 }
 
 #[test]

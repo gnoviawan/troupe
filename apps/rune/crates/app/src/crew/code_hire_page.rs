@@ -1,14 +1,14 @@
 //! Hiring on the page over Code's panes (mockup 54): where it starts on top, the form in named
 //! groups, and the new teammate as the crew will see them.
 
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, el, row, text};
 use theme::Tokens;
-use theme::icons as i;
 use ui::crew_face::Motion;
 use ui::type_::sans;
 use ui::{ButtonSize, ButtonVariant};
 
 use super::code_hire::{Start, blank_choice, choice, choices, copied, profile_choice, profile_list, start_label};
+use super::code_hire_brain;
 use super::editor::{self, field, note};
 use super::members::Editor;
 use crate::State;
@@ -35,7 +35,7 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
         .child(rule(group(t, "Who", None, stacked, who(s, t, stacked))))
         .child(rule(group(t, "Role", Some("Sent with every message."), stacked, role(s, t))))
         .child(rule(group(t, "Brain", None, stacked, brain(s, t, locked))))
-        .child(group(t, "Can use", None, stacked, super::hire::apps(s, t, false, locked)));
+        .child(group(t, "Can use", None, stacked, can_use(s, t, locked)));
     let body = row()
         .w_full()
         .px(PAD)
@@ -95,7 +95,7 @@ fn bar(s: &State, t: &'static Tokens, e: &Editor) -> El {
                 .gap(10.0)
                 .items_center()
                 .child(start_label(t, false))
-                .child(row().grow(1.0).min_w(0.0).child(choices(t, "crew-start", starts).shrink().min_w(0.0))),
+                .child(row().grow(1.0).min_w(0.0).child(choices(t, "crew-start", "Start from", starts).shrink().min_w(0.0))),
         )
         .child(editor::cancel_button(s, t, ButtonVariant::Ghost, ButtonSize::Sm))
         .child(editor::save_button(s, t, ButtonSize::Sm))
@@ -162,40 +162,46 @@ fn role(s: &State, t: &'static Tokens) -> El {
         .child(col().w_full().px(16.0).py(14.0).child(editor::role_body(s, t, false)))
 }
 
-fn brain(s: &State, t: &'static Tokens, locked: bool) -> El {
-    let line = |key: &str, title: &str, control: El| {
-        row()
-            .key(key.to_owned())
-            .w_full()
-            .min_h(48.0)
-            .px(14.0)
-            .py(4.0)
-            .gap(16.0)
-            .items_center()
-            .child(
-                text(title.to_owned())
-                    .font(sans(12.0, 500.0, 16.0))
-                    .color(t.colors.foreground)
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(control)
-    };
-    let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
-    let asks = row()
-        .gap(6.0)
+/// One named control of a card.
+fn line(t: &Tokens, key: &str, title: &str, control: El) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(48.0)
+        .px(14.0)
+        .py(4.0)
+        .gap(16.0)
         .items_center()
-        .child(icon(&i::SHIELD_CHECK, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(note(t, "Asks you first", false));
-    let rows = vec![
-        line("code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false, locked))),
-        line("code-hire-model", "Model", wide(editor::model_input(s, t, false))),
-        line("code-hire-asks", "Before acting", asks),
+        .child(
+            text(title.to_owned())
+                .font(sans(12.0, 500.0, 16.0))
+                .color(t.colors.foreground)
+                .grow(1.0)
+                .min_w(0.0),
+        )
+        .child(control)
+}
+
+/// The apps, and under them who they may ask.
+fn can_use(s: &State, t: &'static Tokens, locked: bool) -> El {
+    let asks = code_hire_brain::can_ask(s, t, false)
+        .map(|control| ui::settings::card(t, "code-hire-can-ask-card", vec![line(t, "code-hire-can-ask", "Can ask", control)]));
+    col().w_full().gap(8.0).child(super::hire::apps(s, t, false, locked)).children(asks)
+}
+
+fn brain(s: &State, t: &'static Tokens, locked: bool) -> El {
+    let wide = |e: El| col().w(264.0).shrink().min_w(0.0).child(e);
+    let mut rows = vec![
+        line(t, "code-hire-runs", "Runs on", wide(editor::runs_on(s, t, false, locked))),
+        line(t, "code-hire-model", "Model", wide(editor::model_input(s, t, false))),
     ];
+    rows.extend(code_hire_brain::thinking(s, t, false).map(|control| line(t, "code-hire-thinking", "Thinking", control)));
+    rows.extend(code_hire_brain::acting(s, t, false).map(|control| line(t, "code-hire-asks", "Before acting", control)));
     col()
         .w_full()
         .gap(8.0)
         .child(ui::settings::card(t, "code-hire-brain", rows))
+        .children(code_hire_brain::acting_note(s, t, false))
         .child(editor::runs_on_hint(s, t, false))
 }
 
@@ -214,7 +220,7 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .justify_center()
         .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model.text, false))
         .children((apps > 0).then(|| super::code_chat::apps_tag(t, apps, false)))
-        .child(super::code_chat::asks_tag(t, false));
+        .child(super::code_chat::asks_tag(t, e.allow, false));
     let card = col()
         .w_full()
         .px(16.0)

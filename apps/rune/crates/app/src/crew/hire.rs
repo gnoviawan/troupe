@@ -358,8 +358,7 @@ impl State {
             e.start = if blank { Start::Blank } else { Start::Job };
             e.job = Some(title);
             e.title = rune::TextEdit::new(if blank { "" } else { title });
-            e.role = rune::TextEdit::new(role);
-            e.role_opened = role.to_owned();
+            e.fill_role(role);
             e.face = face;
             // In Code the role opens as it reads, unless it is there to be written.
             if e.in_code {

@@ -13,8 +13,9 @@ use ui::type_::sans;
 
 use super::hire::{line, line_button, quiet};
 use super::members::{Call, Editor, NEW_ROLE, default_agent};
+use super::routines::unknown_read;
 use crate::State;
-use crate::sync::{CLOSED, Pending};
+use crate::sync::Pending;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Start {
@@ -61,11 +62,12 @@ impl Editor {
         if self.agent == profile.agent_id && self.model.text.trim() == profile.model {
             self.agent = agent.to_owned();
             self.model = TextEdit::new("");
+            self.thinking = None;
         }
     }
 
     /// Writes the role, unless the user has typed one.
-    fn fill_role(&mut self, words: &str) {
+    pub(super) fn fill_role(&mut self, words: &str) {
         if self.role.text != self.role_opened {
             return;
         }
@@ -77,7 +79,7 @@ impl Editor {
 
 impl State {
     /// The hire form, while it can still change.
-    fn open_hire(&mut self) -> Option<&mut Editor> {
+    pub(super) fn open_hire(&mut self) -> Option<&mut Editor> {
         self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && !e.saving)
     }
 
@@ -101,7 +103,7 @@ impl State {
     }
 
     /// Copy a profile into the form: its agent, model, mode and options, and its description as
-    /// the role when none was typed. What it may do without asking is not copied.
+    /// the role when none was typed. What is not known to ask first was left out already.
     pub(crate) fn pick_hire_profile(&mut self, id: &str) {
         let Some(profile) = self.crew_ui.profiles.list().iter().find(|p| p.id == id && p.installed()).cloned() else {
             return;
@@ -115,6 +117,7 @@ impl State {
         }
         e.agent = profile.agent_id.clone();
         e.model = TextEdit::new(&profile.model);
+        e.thinking = None;
         e.fill_role(if profile.description.is_empty() { NEW_ROLE } else { &profile.description });
         e.profile = Some(profile);
         log::info!("[crew] a hire copies a sub-agent profile");
@@ -136,10 +139,13 @@ impl State {
     pub(super) fn hire_profiles_reply(&mut self, result: Result<Option<Value>, WsError>) {
         self.crew_ui.profiles = match result {
             Ok(view) => Profiles::Ready(profiles(&view.unwrap_or_default())),
-            Err(e) if e.code == CLOSED => Profiles::Failed,
-            Err(e) => {
+            Err(e) if unknown_read(&e) => {
                 log::warn!("[crew] this host does not list sub-agent profiles: {}", e.code);
                 Profiles::Hidden
+            }
+            Err(e) => {
+                log::warn!("[crew] reading the sub-agent profiles failed: {}", e.code);
+                Profiles::Failed
             }
         };
         if self.crew_ui.profiles == Profiles::Hidden {
@@ -164,11 +170,11 @@ impl State {
 }
 
 /// The strip a set of [`choice`]s sits in.
-pub(super) fn choices(t: &Tokens, key: &str, choices: Vec<El>) -> El {
+pub(super) fn choices(t: &Tokens, key: &str, label: &str, choices: Vec<El>) -> El {
     row()
         .key(key.to_owned())
         .role("group")
-        .label("Start from")
+        .label(label.to_owned())
         .padding(2.0)
         .gap(2.0)
         .flex_wrap()
@@ -178,7 +184,7 @@ pub(super) fn choices(t: &Tokens, key: &str, choices: Vec<El>) -> El {
         .children(choices)
 }
 
-/// One thing to start from; the picked one is a keycap.
+/// One of a few; the picked one is a keycap.
 pub(super) fn choice(t: &Tokens, key: String, words: &str, mark: Option<El>, picked: bool, locked: bool, phone: bool) -> El {
     let c = &t.colors;
     let ink = if picked { c.foreground } else { c.muted_foreground };
@@ -228,7 +234,7 @@ pub(super) fn start_switch(s: &State, t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .flex_wrap()
         .child(start_label(t, phone))
-        .child(choices(t, "crew-start", starts.into_iter().flatten().collect()))
+        .child(choices(t, "crew-start", "Start from", starts.into_iter().flatten().collect()))
 }
 
 pub(super) fn start_label(t: &Tokens, phone: bool) -> El {
@@ -307,13 +313,14 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
 pub(super) fn copied(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let profile = s.crew_ui.editor.as_ref()?.profile.as_ref()?;
     let copy = format!("A copy of {}. Later changes to the profile do not change this teammate.", profile.id);
-    let asks = "The profile acts without asking. That was not copied: this teammate asks you first.";
+    let left_out = (!profile.left_out.is_empty())
+        .then(|| format!("Not copied: {}. This teammate starts by asking you first.", profile.left_out.join(", ")));
     Some(
         col()
             .key("crew-hire-copied")
             .w_full()
             .gap(4.0)
             .child(super::editor::note(t, copy, phone))
-            .children(profile.allows_everything.then(|| super::editor::note(t, asks, phone).key("crew-hire-not-copied"))),
+            .children(left_out.map(|words| super::editor::note(t, words, phone).key("crew-hire-not-copied"))),
     )
 }

@@ -1,6 +1,6 @@
 //! Hiring from a sub-agent profile: what a teammate copies from one. A copy stays a copy: later
-//! edits to the profile do not reach the teammate. What a profile may do without asking is never
-//! copied.
+//! edits to the profile do not reach the teammate. A mode is copied only when it is known to ask
+//! before acting; the rest is left out and named, so the form can say so.
 
 use std::collections::BTreeMap;
 
@@ -16,13 +16,13 @@ pub struct Profile {
     /// The agent's name. None when that agent is not installed on this host.
     pub agent_name: Option<String>,
     pub model: String,
-    /// The session mode. A mode that skips every prompt is left out.
+    /// The session mode, when it is known to ask first.
     pub mode: Option<String>,
-    /// Config options, without one that skips every prompt.
+    /// Config options, without one that decides what runs unasked and is not known to ask.
     pub options: BTreeMap<String, String>,
     pub description: String,
-    /// The profile acts without asking. The teammate still asks first.
-    pub allows_everything: bool,
+    /// What was not copied, in words: "allow everything", "the auto mode".
+    pub left_out: Vec<String>,
 }
 
 fn words(profile: &Object, key: &str) -> String {
@@ -34,27 +34,29 @@ fn normalized(id: &str) -> String {
     id.rsplit('#').next().unwrap_or(id).chars().filter(|c| !matches!(c, '-' | '_' | ' ')).flat_map(char::to_lowercase).collect()
 }
 
-/// A session mode in which the agent asks about nothing: the host's `NEVER_ASKS`
-/// (`src-tauri/src/acp/approval_reach.rs`).
-fn never_asks(mode: &str) -> bool {
-    let mode = normalized(mode);
-    matches!(mode.as_str(), "autopilot" | "autonomous" | "never")
-        || ["bypass", "yolo", "fullaccess", "autoapprove", "dangerous"].iter().any(|part| mode.contains(part))
+/// A session mode or approval policy that asks before acting: the ids the host's `ASKS` level
+/// names (`src-tauri/src/acp/approval_reach.rs`). Agents name modes as they like, so one this
+/// list does not know counts as acting unasked.
+fn asks_first(mode: &str) -> bool {
+    matches!(
+        normalized(mode).as_str(),
+        "default" | "manual" | "normal" | "plan" | "ask" | "readonly" | "onrequest" | "untrusted" | "dontask"
+    )
 }
 
-/// A config option whose value turns asking off, by the host's rule: a shortcut
-/// (`skip_permissions`) does when it is on, a safeguard (`sandbox`) when it is off.
-fn option_never_asks(id: &str, value: &str) -> bool {
+/// Whether a config option may be copied. One that decides when the agent asks must be known to
+/// ask: a shortcut (`skip_permissions`) when it is off, a safeguard (`sandbox`) when it is on.
+fn option_asks_first(id: &str, value: &str) -> bool {
     let id = normalized(id);
     if id != "mode" && !["permission", "approval", "sandbox"].iter().any(|word| id.contains(word)) {
-        return false;
+        return true;
     }
     let on = match normalized(value).as_str() {
         "true" | "on" | "enabled" => true,
         "false" | "off" | "disabled" | "none" => false,
-        _ => return never_asks(value),
+        _ => return asks_first(value),
     };
-    id != "mode" && on == ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word))
+    id != "mode" && on != ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word))
 }
 
 impl Profile {
@@ -74,15 +76,29 @@ impl Profile {
             .flatten()
             .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
             .collect();
-        let options: BTreeMap<String, String> =
-            all.iter().filter(|(key, value)| !option_never_asks(key, value)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let (options, dropped): (BTreeMap<String, String>, BTreeMap<String, String>) =
+            all.into_iter().partition(|(key, value)| option_asks_first(key, value));
         let mode = words(view, "mode");
+        let (mode, lax) = if mode.is_empty() || asks_first(&mode) { (mode, String::new()) } else { (String::new(), mode) };
+        let mut left_out = Vec::new();
+        if words(view, "approvals") == "allowAll" {
+            left_out.push("allow everything".to_owned());
+        }
+        if !lax.is_empty() {
+            left_out.push(format!("the {lax} mode"));
+        }
+        for (key, value) in &dropped {
+            let words = if normalized(key) == "mode" { format!("the {value} mode") } else { format!("{key} {value}") };
+            if !left_out.contains(&words) {
+                left_out.push(words);
+            }
+        }
         Some(Profile {
-            allows_everything: words(view, "approvals") == "allowAll" || never_asks(&mode) || options.len() != all.len(),
             agent_name: view.get("agentName").and_then(Value::as_str).map(str::to_owned),
             model: words(view, "model"),
-            mode: Some(mode).filter(|mode| !mode.is_empty() && !never_asks(mode)),
+            mode: Some(mode).filter(|mode| !mode.is_empty()),
             description: words(view, "description"),
+            left_out,
             id,
             agent_id,
             options,

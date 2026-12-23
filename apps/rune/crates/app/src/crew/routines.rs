@@ -43,7 +43,7 @@ impl RunsOf {
         match self {
             RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
-            RunsOf::Today => json!({"limit": 50}),
+            RunsOf::Today => json!({"limit": routines::RUNS_LISTED}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
         }
     }
@@ -205,7 +205,7 @@ impl RoutinesUi {
 
 /// The host does not know this request type. An older host also takes an unknown type for a
 /// write, so a view-only connection hears `forbidden` for a read.
-fn unknown_read(error: &WsError) -> bool {
+pub(super) fn unknown_read(error: &WsError) -> bool {
     error.code == "unsupported"
         || error.code == "forbidden"
         || matches!(memory_failure(error), MemoryStatus::Unsupported)
@@ -270,7 +270,7 @@ impl State {
         if self.crew_ui.routines.list.status != Status::Ready {
             return changed;
         }
-        if today {
+        if today || home {
             changed |= self.read_runs(RunsOf::Today);
         }
         if week {

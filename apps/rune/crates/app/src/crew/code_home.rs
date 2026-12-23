@@ -13,7 +13,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::code_hire::{Profiles, Start};
-use super::{code_home_view, code_hire_page, editor, hire, routine_panel};
+use super::{code_hire_brain, code_hire_page, code_home_view, editor, hire, routine_dialog, routine_panel};
 use crate::new_chat::QuickView;
 use crate::{Route, State};
 
@@ -36,6 +36,15 @@ pub(crate) struct CodePage {
     /// What was under the page when it opened. Another project, or a tab opened since, closes it.
     project: Option<String>,
     opened: u64,
+    /// The quick chat view it covers. It stays open, and shows again when the page closes.
+    quick: Option<QuickView>,
+}
+
+impl CodePage {
+    /// Whether `now` is the view this page covers. A quick launch under it may still end.
+    fn covers(&self, now: Option<&QuickView>) -> bool {
+        self.quick.as_ref() == now || self.quick == Some(QuickView::Starting) && now.is_some()
+    }
 }
 
 impl State {
@@ -46,7 +55,7 @@ impl State {
         let hiring = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.in_code);
         let on = self.crew.mode == WorkspaceMode::Code
             && self.route == Route::Workspace
-            && self.new_chat.quick.is_none()
+            && page.covers(self.new_chat.quick.as_ref())
             && !(self.ssh.model.workspace_open && self.ssh_available())
             && self.session.workspace.opened == page.opened
             // A new link has no projects for a moment.
@@ -57,7 +66,6 @@ impl State {
 
     fn show_code_page(&mut self, kind: Kind) {
         self.leave_ssh_workspace_if_open();
-        self.leave_quick_view("crew-page");
         self.route = Route::Workspace;
         // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
         self.drawer_end_rename(true);
@@ -70,6 +78,7 @@ impl State {
             pick: Start::Job,
             project: self.active_project().map(|p| p.id.clone()),
             opened: self.session.workspace.opened,
+            quick: self.new_chat.quick.clone(),
         });
     }
 
@@ -106,6 +115,7 @@ impl State {
             return false;
         }
         routine_panel::close(self);
+        routine_dialog::close(self);
         if self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code && !e.saving) {
             editor::close_editor(self);
         }
@@ -119,16 +129,11 @@ impl State {
         }
     }
 
-    /// A refused hire whose page was left has no form on screen to report into: it closes, and
-    /// the refusal is a toast. True when that is so.
-    pub(super) fn drop_left_code_hire(&mut self) -> bool {
-        let left = self.crew.mode == WorkspaceMode::Code
+    /// The user moved on while Code's hire was on its way, so its form is not on screen.
+    pub(super) fn left_code_hire(&self) -> bool {
+        self.crew.mode == WorkspaceMode::Code
             && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code)
-            && self.code_page_on().is_none_or(|page| page.kind != Kind::Hire);
-        if left {
-            editor::close_editor(self);
-        }
-        left
+            && self.code_page_on().is_none_or(|page| page.kind != Kind::Hire)
     }
 
     /// Closes a page something else has covered, and reads what an open one still needs.
@@ -226,7 +231,10 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     add_menu(s, t, phone.is_some(), layer);
     match s.code_page_on().map(|page| page.kind) {
         Some(Kind::Home) => routine_panel::layer(s, t, phone, layer),
-        Some(Kind::Hire) => editor::form_menus(s, t, phone.is_some(), layer),
+        Some(Kind::Hire) => {
+            editor::form_menus(s, t, phone.is_some(), layer);
+            code_hire_brain::ask_menu(s, t, phone.is_some(), layer);
+        }
         None => {}
     }
 }
@@ -309,9 +317,16 @@ fn top_row(s: &State, t: &'static Tokens, kind: Kind, caption: f32) -> El {
     );
     let mut tabs = row().key("code-crew-covered").min_w(0.0).shrink().gap(4.0).items_center().clip_rounded(8.0);
     let tree = s.session.workspace.tree();
-    if let Some(leaf) = find_leaf(s.session.workspace.root(), &tree.active_pane_id).filter(|_| s.workspace_settled()) {
+    if s.new_chat.quick.is_some() {
+        if let Some(tab) = s.quick_chat_tab() {
+            tabs = tabs.child(covered_tab(s, t, &tab).on_press(|s: &mut State| {
+                s.close_code_page();
+            }));
+        }
+    } else if let Some(leaf) = find_leaf(s.session.workspace.root(), &tree.active_pane_id).filter(|_| s.workspace_settled()) {
         for tab in &leaf.tabs {
-            tabs = tabs.child(covered_tab(s, t, &leaf.id, tab));
+            let (pane, id) = (leaf.id.clone(), tab.id().to_owned());
+            tabs = tabs.child(covered_tab(s, t, tab).on_press(move |s: &mut State| s.session.workspace.select(&pane, &id)));
         }
     }
     shell::top_row(
@@ -324,13 +339,12 @@ fn top_row(s: &State, t: &'static Tokens, kind: Kind, caption: f32) -> El {
     .key("code-crew-top")
 }
 
-fn covered_tab(s: &State, t: &'static Tokens, pane: &str, tab: &Tab) -> El {
+fn covered_tab(s: &State, t: &'static Tokens, tab: &Tab) -> El {
     let c = &t.colors;
     let (glyph, title) = ui::workspace::tab_identity(tab, crate::view::tab_title(s, tab), t.dark);
     let mark = crate::view::tab_glyph(s, t, tab).unwrap_or_else(|| icon(glyph, 14.0).color(c.muted_foreground));
-    let (pane, id) = (pane.to_owned(), tab.id().to_owned());
     row()
-        .key(format!("code-crew-under-{id}"))
+        .key(format!("code-crew-under-{}", tab.id()))
         .role("button")
         .label(format!("Open {title}"))
         .focusable(true)
@@ -351,5 +365,4 @@ fn covered_tab(s: &State, t: &'static Tokens, pane: &str, tab: &Tab) -> El {
                 .truncate()
                 .min_w(0.0),
         )
-        .on_press(move |s: &mut State| s.session.workspace.select(&pane, &id))
 }

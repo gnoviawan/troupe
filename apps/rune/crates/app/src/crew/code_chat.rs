@@ -76,9 +76,11 @@ pub(super) fn apps_tag(t: &Tokens, apps: usize, phone: bool) -> El {
     tag(t, mark, format!("{apps} app{}", if apps == 1 { "" } else { "s" }), phone)
 }
 
-pub(super) fn asks_tag(t: &Tokens, phone: bool) -> El {
-    let mark = icon(&i::SHIELD_CHECK, 14.0).color(t.colors.muted_foreground).a11y_hidden();
-    tag(t, mark, "Ask first".to_owned(), phone)
+/// Whether they ask before acting, or everything is allowed.
+pub(super) fn asks_tag(t: &Tokens, allow: bool, phone: bool) -> El {
+    let (mark, words) = if allow { (&i::ZAP, "Just do it") } else { (&i::SHIELD_CHECK, "Ask first") };
+    let mark = icon(mark, 14.0).color(t.colors.muted_foreground).a11y_hidden();
+    tag(t, mark, words.to_owned(), phone).key("crew-asks-tag").label(words)
 }
 
 /// What a member runs on, as [`runs_tag`] draws it.
@@ -109,13 +111,14 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
     let about: Vec<&str> =
         [m.job.as_str(), if hired { "hired just now" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
     let apps = m.rest.get("mcpServers").and_then(Value::as_array).map_or(0, Vec::len);
+    let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
     let tags = (!phone).then(|| {
         row()
             .gap(8.0)
             .items_center()
             .child(member_runs(s, t, m, false))
             .children((apps > 0).then(|| apps_tag(t, apps, false)))
-            .child(asks_tag(t, false))
+            .child(asks_tag(t, allow, false))
     });
     let id = m.id.clone();
     let card = row()
@@ -147,7 +150,9 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                         .single_line()
                         .truncate()
                 }))
-                .children(phone.then(|| row().pt(4.0).child(member_runs(s, t, m, true)))),
+                .children(phone.then(|| {
+                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, true))
+                })),
         )
         .children(tags)
         .child(

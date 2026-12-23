@@ -2,6 +2,7 @@
 //! the user and what runs next (mockup 47). The live parts are Today's own.
 
 use model::crew::CrewMemberView;
+use model::crew_routines::{RunStatus, runs_cut};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -11,6 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::code_hire::{Profiles, Start};
 use super::code_home::{CodePage, crew_shortcut};
+use super::routines::RunsOf;
 use super::{approval_card, local_time, member_view, rail, today, today_routines};
 use crate::State;
 use crate::ids::now_ms;
@@ -20,6 +22,7 @@ const SPLIT: f32 = 860.0;
 /// Under this the table keeps only the name and the status.
 const WIDE_ROWS: f32 = 620.0;
 const RUNS_ON: f32 = 150.0;
+const TODAY: f32 = 70.0;
 const STATUS: f32 = 110.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, page: &CodePage, phone: bool) -> El {
@@ -279,7 +282,11 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .children((!needs.is_empty()).then(|| today::section(s, t, "Needs you", &needs, phone, body)))
         .children(nothing.then(|| quiet(t, "Nothing needs you right now.", phone)))
         .child(table(s, t, !phone && width >= WIDE_ROWS, phone));
-    let next = boxed(t, "code-crew-coming-up").px(16.0).py(14.0).child(today_routines::coming_up(s, t, phone));
+    let next = boxed(t, "code-crew-coming-up").child(card_title(t, "Coming up", phone)).children(
+        today_routines::coming_up_rows(s, t, phone)
+            .into_iter()
+            .map(|line| row().w_full().px(16.0).py(4.0).border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border).child(line.grow(1.0).min_w(0.0))),
+    );
     let columns = if !phone && width >= SPLIT {
         row().gap(20.0).items_start().child(left.grow(1.0)).child(next.w(300.0))
     } else {
@@ -292,11 +299,47 @@ fn boxed(t: &Tokens, key: &str) -> El {
     col().key(key.to_owned()).radius(12.0).fill(t.colors.card).border(1.0, t.colors.border)
 }
 
+fn card_title(t: &Tokens, title: &str, phone: bool) -> El {
+    row().w_full().h(44.0).px(16.0).items_center().child(
+        text(title.to_owned())
+            .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+            .color(t.colors.foreground)
+            .role("heading")
+            .grow(1.0),
+    )
+}
+
+/// How many routine runs `member` started today. Chat turns are not counted anywhere. None
+/// until the runs are read; "3+" when the host's list may not reach back to midnight.
+fn runs_today(s: &State, member: &str) -> Option<String> {
+    let runs = s.crew_ui.routines.runs(&RunsOf::Today).filter(|runs| runs.loaded)?;
+    let midnight = crate::ids::day_start(now_ms()) as i64;
+    let count = runs
+        .rows
+        .iter()
+        .filter(|run| run.member_id == member && run.started_at >= midnight && run.status != RunStatus::Skipped)
+        .count();
+    Some(match (runs_cut(&runs.rows, midnight), count) {
+        (true, count) => format!("{count}+ runs"),
+        (false, 1) => "1 run".to_owned(),
+        (false, count) => format!("{count} runs"),
+    })
+}
+
 fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
     let c = &t.colors;
     let rule = |e: El| e.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-    let title = row().w_full().h(44.0).px(16.0).items_center().child(
-        text("Members").font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).role("heading"),
+    let title = card_title(t, "Members", phone).child(
+        Button::new("Settings")
+            .variant(ButtonVariant::Ghost)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .build(t)
+            .label("Crew settings, in the Crew workspace")
+            .key("code-crew-settings")
+            .on_press(|s: &mut State| {
+                s.switch_workspace(model::crew::WorkspaceMode::Crew);
+                s.open_crew_page(model::crew::CrewPage::Settings);
+            }),
     );
     let head = wide.then(|| {
         let word = |words: &str| text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line();
@@ -304,7 +347,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .child(el().w(24.0))
             .child(word("Name").grow(1.0).flex_basis(0.0))
             .child(word("Runs on").w(RUNS_ON))
-            .child(word("Now").grow(1.0).flex_basis(0.0))
+            .child(word("Today").w(TODAY).align(rune::Align::End))
             .child(word("Status").w(STATUS).align(rune::Align::End))
     });
     let rows = s.crew.members.iter().map(|m| {
@@ -344,7 +387,10 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
         .child(member_view::avatar(s, m, if phone { 32.0 } else { 24.0 }, Motion::Ambient))
         .child(name)
         .children(wide.then(|| row().w(RUNS_ON).child(super::code_chat::member_runs(s, t, m, false).fill(c.card).px(0.0))))
-        .children(wide.then(|| line(now, 400.0, c.muted_foreground).grow(1.0).flex_basis(0.0).min_w(0.0)))
+        .children(wide.then(|| {
+            let runs = runs_today(s, &m.id).unwrap_or_default();
+            line(runs, 400.0, c.muted_foreground).w(TODAY).align(rune::Align::End).key(format!("code-crew-runs-{}", m.id))
+        }))
         .child(row().w(STATUS).justify_end().child(status(t, m, doing, phone)))
         .on_press(move |s: &mut State| s.open_code_crew_member(&id))
 }

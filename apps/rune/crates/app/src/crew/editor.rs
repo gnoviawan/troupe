@@ -16,6 +16,7 @@ pub(crate) fn close_editor(s: &mut State) {
     s.drop_code_hire_page();
     s.close(RUNS_MENU);
     s.close(super::face_picker::FACE_POPOVER);
+    s.close(super::code_hire_brain::ASK_MENU);
 }
 
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
@@ -378,6 +379,9 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         .children(super::code_hire::copied(s, t, phone))
         .child(role)
         .child(field(t, "Runs on", phone, runs_on(s, t, phone, locked)).child(runs_on_hint(s, t, phone)));
+    if e.in_code {
+        body = body.children(super::code_hire_brain::fields(s, t));
+    }
     let editing = e.id.is_some();
     if !editing {
         let open = s.crew_ui.more_open;
