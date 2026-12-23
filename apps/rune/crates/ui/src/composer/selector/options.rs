@@ -165,7 +165,11 @@ impl<S: 'static> Controls<'_, '_, S> {
                 let (value, risky) = current(section);
                 let ink = value_ink(t, risky);
                 let words = text(value).font(scale.words()).color(ink).single_line().a11y_hidden();
-                let button = base.gap(4.0).child(words).child(chevron(ink)).help(title(section).to_owned());
+                let mut button = base.gap(4.0).child(words).child(chevron(ink));
+                // The open menu says the name itself.
+                if self.spec.open_flyout.as_deref() != Some(section.id()) {
+                    button = button.help(title(section).to_owned());
+                }
                 self.choice(section, button, true, layer)
             }
         }

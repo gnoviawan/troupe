@@ -17,7 +17,7 @@ use model::selector::{
 use rune::{TextEdit, Tx};
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
-use ui::composer::selector::{NavKey, SelectorAct};
+use ui::composer::selector::{NavKey, SelectorAct, pin_panel};
 
 use crate::State;
 use crate::composer::Host;
@@ -258,6 +258,8 @@ impl State {
                 self.composer_agent_menu(host, open);
                 if open {
                     self.selector_opened(host);
+                    let opened = host.clone();
+                    pin_panel(&host.key(), tx, move |s: &mut State, at| s.draft_mut(&opened).selector.pinned = Some(at));
                     tx.focus(format!("{}-selector-search", host.key()), false);
                 } else {
                     self.draft_mut(host).selector.reset();

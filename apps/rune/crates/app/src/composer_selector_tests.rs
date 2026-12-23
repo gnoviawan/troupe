@@ -1829,6 +1829,26 @@ fn effort_panel_motion(reduced: bool) -> (rune::Runtime<crate::State>, Host) {
 }
 
 #[test]
+fn the_panel_keeps_its_place_when_a_pick_moves_its_chip() {
+    let (mut rt, host) = effort_panel();
+    let key = host.key();
+    key_in(&mut rt, rune::Key::Escape);
+    assert!(rt.state.draft(&host).is_some_and(|d| !d.agent_open && d.selector.pinned.is_none()));
+    click(&mut rt, &format!("{key}-agent"));
+    let places = |rt: &rune::Runtime<crate::State>| ["menu-content", "menu-trigger"].map(|part| element(rt, &format!("{key}-agent-{part}")).rect);
+    let [panel, chip] = places(&rt);
+    // The mode chip comes after the model's, so the model's moves left.
+    rt.update(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("warm-a").expect("the warm session");
+        session.rest.insert("modes".into(), json!({ "currentModeId": "ask", "availableModes": [{ "id": "ask", "name": "Ask first" }, { "id": "plan", "name": "Plan" }] }));
+    });
+    settle(&mut rt);
+    let [held, moved] = places(&rt);
+    assert!(moved[0] + moved[2] < chip[0] + chip[2] - 20.0, "{moved:?} from {chip:?}");
+    assert_eq!(held, panel);
+}
+
+#[test]
 fn a_model_pick_moves_the_fill_and_nothing_else() {
     for reduced in [false, true] {
         let (mut rt, host) = effort_panel_motion(reduced);

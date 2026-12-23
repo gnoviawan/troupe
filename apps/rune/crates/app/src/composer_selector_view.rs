@@ -455,6 +455,7 @@ impl State {
             armed_name: pill.armed_name,
             current_config_id: ctx.current.clone(),
             opens_below: place == Place::Start,
+            pinned: draft.selector.pinned,
             account: self.account_view(host),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,

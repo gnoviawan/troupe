@@ -31,7 +31,7 @@ use super::account_chip::{AccountAct, AccountChipView};
 use crate::agent_icon::{AgentIconData, AgentIcons};
 
 pub(super) use chip::chip_size;
-pub use chip::{ChipRoom, handoff_line, selector_chip};
+pub use chip::{ChipRoom, handoff_line, pin_panel, selector_chip};
 pub use flyout::flyout_focus_keys;
 pub use list::row_key;
 pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, selector_panel};
@@ -114,6 +114,9 @@ pub struct SelectorSpec<'a> {
     pub current_config_id: Option<String>,
     /// The panel opens under the chip (the launcher, whose composer has the room there).
     pub opens_below: bool,
+    /// The chip's right edge and the window's width as the panel opened. A pick can change the
+    /// chip's words and the chips after it; the panel stays where it opened.
+    pub pinned: Option<[i32; 2]>,
     /// The account the composer's own agent runs; none for an agent without accounts.
     pub account: Option<AccountChipView>,
     /// Effort, Context window and Fast mode of the active model.

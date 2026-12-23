@@ -15,7 +15,7 @@ use rune::{El, TextEdit, Tx, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
-use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip, ChipRoom};
+use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, pin_panel, selector_chip, ChipRoom};
 use ui::overlay::Placement;
 use ui::type_::TEXT_XS;
 use ui::Button;
@@ -373,6 +373,7 @@ impl State {
             armed_name: None,
             current_config_id: ctx.current.clone(),
             opens_below: false,
+            pinned: panel.pinned,
             account: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
@@ -425,6 +426,7 @@ impl State {
                 self.read_favorites();
                 self.fetch_acp_catalog();
                 self.subagents_model_menu(id, true);
+                pin_panel(&format!("subagent-profile-{id}"), tx, |s: &mut State, at| s.subagents_ui.panel.pinned = Some(at));
                 tx.focus(format!("subagent-profile-{id}-selector-search"), false);
             }
             SelectorAct::Open(false) => self.subagents_close_picker(),
