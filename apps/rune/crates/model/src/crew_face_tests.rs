@@ -71,11 +71,27 @@ fn a_member_without_a_face_keeps_the_same_face_forever() {
 fn shuffle_always_changes_character_and_colour() {
     let mut face = Face::new(0, 0, 1, 0, 1);
     for seed in 0..300 {
-        let next = face.shuffled(seed);
+        let next = face.shuffled(seed, &[]);
         assert_ne!(next.kind, face.kind);
         assert_ne!(next.tone, face.tone);
         assert_eq!(Face::parse(&next.encode()), Some(next));
         face = next;
+    }
+}
+
+#[test]
+fn shuffle_never_lands_on_a_taken_face_while_a_free_one_is_left() {
+    let looks: Vec<Face> = (0..48).map(|n| Face::new(n % 6, n / 6, 0, 0, 0)).collect();
+    let face = Face::new(2, 3, 1, 0, 1);
+    for seed in 0..100 {
+        let next = face.shuffled(seed, &looks[..24]);
+        assert!(next.tone > 3 && next.kind != face.kind, "{next:?} is free and has another character");
+        // One look is left, whether or not it shares the character or the colour.
+        for left in &looks {
+            let taken: Vec<Face> = looks.iter().copied().filter(|f| f != left).collect();
+            let next = face.shuffled(seed, &taken);
+            assert_eq!((next.kind, next.tone), (left.kind, left.tone));
+        }
     }
 }
 

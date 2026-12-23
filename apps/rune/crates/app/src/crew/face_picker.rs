@@ -234,11 +234,13 @@ impl State {
         }
     }
 
+    /// Another face, and one nobody has while any is left.
     pub fn shuffle_crew_face(&mut self) {
+        let taken = self.faces_in_use();
         if let Some(e) = &mut self.crew_ui.editor
             && !e.saving
         {
-            e.face = e.face.shuffled(crate::ids::random_u64());
+            e.face = e.face.shuffled(crate::ids::random_u64(), &taken);
             e.face_picked = true;
             log::info!("[crew] shuffled the face");
         }

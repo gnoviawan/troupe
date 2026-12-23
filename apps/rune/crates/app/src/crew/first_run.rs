@@ -152,6 +152,11 @@ impl CrewRun {
         self.people.iter().any(|p| p.to_hire() && p.name.text.trim().is_empty())
     }
 
+    /// The faces of the people whose hire is not answered yet.
+    pub(super) fn faces_on_the_way(&self) -> impl Iterator<Item = Face> + '_ {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Waiting | Hire::Hiring)).map(|p| p.face)
+    }
+
     /// Someone is hired or on the way, so the answer behind the suggestions is settled.
     pub fn started(&self) -> bool {
         self.running || self.hired() > 0
@@ -435,6 +440,10 @@ impl State {
         };
         let run = &self.first_run.crew;
         let p = &run.people[at];
+        // Somebody may have joined with this face since it was suggested.
+        let mut taken = self.member_faces();
+        taken.extend(run.people.iter().enumerate().filter(|(n, _)| *n != at).map(|(_, p)| p.face));
+        let face = p.face.free(&taken);
         let name = p.name.text.trim().to_owned();
         let title = p.job.text.trim().to_owned();
         let id = p.id.clone().unwrap_or_else(|| {
@@ -449,13 +458,14 @@ impl State {
                 "id": id,
                 "name": name,
                 "title": title,
-                "avatar": p.face.encode(),
+                "avatar": face.encode(),
                 "brain": { "agentId": agent, "model": Value::Null },
             },
             "role": rules::role_text(&job, answer),
         });
         let p = &mut self.first_run.crew.people[at];
         p.hire = Hire::Hiring;
+        p.face = face;
         p.id = Some(id.clone());
         self.crew_ui.mutation_pending = true;
         log::info!("[crew] hiring a member from first run");

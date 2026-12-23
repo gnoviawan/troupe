@@ -327,12 +327,19 @@ impl State {
         }
     }
 
-    /// The faces on the crew, for one that is not among them.
-    pub(crate) fn faces_in_use(&self) -> Vec<model::crew_face::Face> {
+    /// The faces on the crew.
+    pub(super) fn member_faces(&self) -> Vec<model::crew_face::Face> {
         let avatar = |m: &model::crew::CrewMemberView| {
             model::crew_face::Face::of_member(&m.id, m.rest.get("avatar").and_then(Value::as_str))
         };
         self.crew.members.iter().map(avatar).collect()
+    }
+
+    /// The faces of the crew and of the people first run is hiring, for one that is not among them.
+    pub(crate) fn faces_in_use(&self) -> Vec<model::crew_face::Face> {
+        let mut faces = self.member_faces();
+        faces.extend(self.first_run.crew.faces_on_the_way());
+        faces
     }
 
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
@@ -407,6 +414,7 @@ impl State {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
         }
+        let taken = self.faces_in_use();
         let Some(e) = &mut self.crew_ui.editor else {
             return;
         };
@@ -456,6 +464,10 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
+        // Somebody may have joined with this face since the form chose it.
+        if e.id.is_none() && !e.face_picked {
+            e.face = e.face.free(&taken);
+        }
         if e.id.is_none() || e.face != e.face_opened {
             member["avatar"] = json!(e.face.encode());
         }

@@ -142,15 +142,24 @@ impl Face {
         face
     }
 
-    /// Shuffle: a different character and colour, and a fresh look, marking and accessory.
+    /// Shuffle: a different character and colour, and a fresh look, marking and accessory. A face
+    /// that looks like one in `taken` is passed over while any other is left, even if that means
+    /// keeping the character or the colour.
     #[must_use]
-    pub fn shuffled(self, seed: u64) -> Face {
+    pub fn shuffled(self, seed: u64, taken: &[Face]) -> Face {
         let next = Face::from_seed(seed);
-        Face {
-            kind: ((u64::from(self.kind) + 1 + u64::from(next.kind) % 5) % 6) as u8,
-            tone: ((u64::from(self.tone) + 1 + u64::from(next.tone) % 7) % 8) as u8,
+        let turn = |n: u64| Face {
+            kind: ((u64::from(self.kind) + 1 + (u64::from(next.kind) + n) % 5) % 6) as u8,
+            tone: ((u64::from(self.tone) + 1 + (u64::from(next.tone) + n) % 7) % 8) as u8,
             ..next
-        }
+        };
+        // 5 and 7 share no factor, so 35 turns go through every such pair once.
+        (0..35).map(turn).find(|face| !face.looks_like_one_of(taken)).unwrap_or_else(|| turn(0).free(taken))
+    }
+
+    /// Whether somebody in `faces` has this character in this colour.
+    fn looks_like_one_of(self, faces: &[Face]) -> bool {
+        faces.iter().any(|f| (f.kind, f.tone) == (self.kind, self.tone))
     }
 
     /// This face, or the nearest one nobody in `taken` has: another colour first, then another
@@ -168,8 +177,7 @@ impl Face {
             }
             face
         };
-        let alike = |face: &Face| taken.iter().any(|t| (t.kind, t.tone) == (face.kind, face.tone));
-        let look = (0..looks).map(nth).find(|face| !alike(face));
+        let look = (0..looks).map(nth).find(|face| !face.looks_like_one_of(taken));
         look.or_else(|| (0..all).map(nth).find(|face| !taken.contains(face))).unwrap_or(self)
     }
 
