@@ -124,23 +124,21 @@ test.describe('phone', () => {
     // subagents settle, so it is found by its rows.
     const sheet = page.getByRole('dialog').filter({ has: page.locator('[data-subagent-row]') })
     const stop = sheet.getByRole('button', { name: 'Stop Review the store' })
-    // The 36px button carries a 44px touch target: its ::after reaches 4px past
-    // each edge. A point 3.9px outside every corner must still hit the button.
-    const box = await stop.boundingBox()
-    if (!box) throw new Error('the row Stop button has no box')
-    const reach = await page.evaluate(
-      ({ x, y, width, height }) =>
-        [
-          [x - 3.9, y - 3.9],
-          [x + width + 3.9, y - 3.9],
-          [x - 3.9, y + height + 3.9],
-          [x + width + 3.9, y + height + 3.9]
-        ].map(
-          ([px, py]) => document.elementFromPoint(px, py)?.closest('[data-subagent-stop]') !== null
-        ),
-      box
-    )
-    expect(reach).toEqual([true, true, true, true])
+    // The touch target is at least 44px square whatever the button's own size:
+    // every corner of that square, centred on the button, must hit this button.
+    // Polled because the sheet slides in from below the screen.
+    const cornersHit = () =>
+      stop.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        const [cx, cy, half] = [x + width / 2, y + height / 2, 21.9]
+        return [
+          [cx - half, cy - half],
+          [cx + half, cy - half],
+          [cx - half, cy + half],
+          [cx + half, cy + half]
+        ].map(([px, py]) => button.contains(document.elementFromPoint(px, py)))
+      })
+    await expect.poll(cornersHit).toEqual([true, true, true, true])
 
     await stop.tap()
     const confirm = page.getByRole('alertdialog', { name: 'Stop agent?' })
