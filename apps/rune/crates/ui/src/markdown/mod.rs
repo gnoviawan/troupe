@@ -95,6 +95,14 @@ pub type VisibleRows<S> = Rc<dyn Fn(&mut S, &str, Vec<String>) -> bool>;
 pub type OnDownload<S> = Rc<dyn Fn(&mut S, Download, &mut rune::Tx)>;
 /// Whether one Copy button is showing its Copied tick in this frame.
 pub type Copied = Rc<dyn Fn(&str) -> bool>;
+/// How a link to a crew member draws as a mention chip.
+#[derive(Clone)]
+pub struct Mentions {
+    /// The chip for a link's destination, or None for any other link.
+    pub pill: Rc<dyn Fn(&str) -> Option<(rune::PillStyle, Option<rune::Pixels>)>>,
+    /// Changes when a chip would look different, so a drawn reply is not drawn again before.
+    pub key: u64,
+}
 /// Copies text and starts the Copy button's tick (`useMessageCopy`).
 pub type OnCopy<S> = Rc<dyn Fn(&mut S, &str, String, &mut rune::Tx)>;
 /// Opens a table Download menu anchored to its trigger.
@@ -174,6 +182,8 @@ pub struct Hooks<S> {
     /// The body's size and line, where a surface sets its own (the subagent detail's 15/24);
     /// None keeps the chat's.
     pub body_font: Option<rune::TextStyle>,
+    /// Members named in a reply. A group's conversation sets it.
+    pub mentions: Option<Mentions>,
 }
 
 /// How a chat reply's images resolve and open.
@@ -229,6 +239,7 @@ impl<S> Clone for Hooks<S> {
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
             body_font: self.body_font,
+            mentions: self.mentions.clone(),
         }
     }
 }
@@ -255,6 +266,7 @@ impl<S> Default for Hooks<S> {
             scope: Rc::from(""),
             href_as_written: false,
             body_font: None,
+            mentions: None,
         }
     }
 }
@@ -431,6 +443,10 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
                 let span = rune::Span::new(0, 0).color(accent).underline(accent).weight(500.0);
                 Some((span, rune::LinkPaint::new().color(accent).underline(accent)))
             });
+    }
+    if let Some(mentions) = hooks.mentions.clone() {
+        let pill = mentions.pill;
+        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key);
     }
     md
 }
