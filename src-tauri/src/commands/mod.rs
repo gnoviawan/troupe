@@ -149,6 +149,9 @@ mod tests;
 mod search_dirs_tests;
 
 #[cfg(test)]
+mod search_rg_line_props_tests;
+
+#[cfg(test)]
 mod search_file_hits_tests;
 
 #[cfg(test)]
