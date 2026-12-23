@@ -46,6 +46,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -181,6 +182,12 @@ fun rememberVoiceInput(vocabulary: () -> List<String> = { emptyList() }): VoiceI
     DisposableEffect(voice) { onDispose(voice::release) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { voice.pause() }
     val running = (voice.phase as? VoicePhase.Listening)?.let { it.problem == null } == true
+    val view = LocalView.current
+    // Talking touches nothing, so the screen would time out and end the dictation.
+    DisposableEffect(view, running) {
+        view.keepScreenOn = running
+        onDispose { view.keepScreenOn = false }
+    }
     LaunchedEffect(running) {
         while (running) {
             voice.tick()

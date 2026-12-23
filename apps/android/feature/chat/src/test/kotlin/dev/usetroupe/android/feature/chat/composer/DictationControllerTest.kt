@@ -190,6 +190,23 @@ class DictationControllerTest {
     }
 
     @Test
+    fun twoMinutesWithoutAWordTurnTheMicrophoneOffAndKeepTheWords() = runTest {
+        val engine = FakeEngine(support = null)
+        val voice = started(engine)
+        engine.send(SpeechEvent.Result("satu"))
+        runCurrent()
+        repeat(12) {
+            assertNull(voice.row.problem)
+            advanceTimeBy(10_000)
+            engine.send(SpeechEvent.SessionEnd)
+            runCurrent()
+        }
+        assertEquals(VoiceProblem.Paused, voice.row.problem)
+        assertFalse(engine.open)
+        assertEquals("satu", voice.use())
+    }
+
+    @Test
     fun aRecognizerThatFailsAtOnceIsNotRestartedForever() = runTest {
         val engine = FakeEngine(support = null)
         val voice = started(engine)

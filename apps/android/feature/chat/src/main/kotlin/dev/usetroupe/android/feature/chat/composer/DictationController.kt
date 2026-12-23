@@ -30,6 +30,9 @@ private const val SUPPORT_WAIT_MS = 600L
 /** Sessions in a row that hear nothing before dictation says so, when there are no words yet. */
 private const val SILENT_LIMIT = 2
 
+/** This long without a word is a phone left on the table, not a pause: the microphone goes off, the words stay. */
+private const val LEFT_ALONE_MS = 120_000L
+
 /** A session over this fast heard nothing because it failed, not because the user paused. */
 private const val RAPID_MS = 1_000L
 private const val RAPID_LIMIT = 3
@@ -84,6 +87,7 @@ internal class DictationController(
     /** The timer runs from [since], on top of the [earlier] time before the last stop. */
     private var since = 0L
     private var earlier = 0L
+    private var lastHeardAt = 0L
 
     private val listening: VoicePhase.Listening? get() = phase as? VoicePhase.Listening
 
@@ -116,6 +120,7 @@ internal class DictationController(
     private fun resume() {
         tries = Tries()
         since = clock()
+        lastHeardAt = since
         update { it.copy(problem = null) }
         open()
     }
@@ -255,6 +260,7 @@ internal class DictationController(
 
     private fun heard(from: Session) {
         from.heard = true
+        lastHeardAt = clock()
         tries = tries.copy(silent = 0, rapid = 0, busy = 0)
     }
 
@@ -268,6 +274,7 @@ internal class DictationController(
         when {
             tries.rapid >= RAPID_LIMIT -> stop(VoiceProblem.Stopped)
             tries.silent >= SILENT_LIMIT && !rapid && listening?.words.isNullOrBlank() -> stop(VoiceProblem.NoSpeech)
+            clock() - lastHeardAt >= LEFT_ALONE_MS -> stop(VoiceProblem.Paused)
             else -> open(if (rapid) RETRY_MS else 0)
         }
     }
