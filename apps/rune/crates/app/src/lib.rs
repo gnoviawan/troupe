@@ -195,6 +195,8 @@ mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
+mod crew_groups_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1525,6 +1527,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-apps-connect", crew::apps_connect_scene),
             ("crew-apps-who", crew::apps_who_scene),
             ("crew-apps-sign-in", crew::apps_sign_in_scene),
+            ("crew-group-new", crew::group_new_scene),
+            ("crew-group-new-phone", crew::group_new_phone_scene),
+            ("crew-group-about", crew::group_about_scene),
+            ("crew-group-about-phone", crew::group_about_phone_scene),
+            ("crew-group-empty-rail", crew::group_empty_rail_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

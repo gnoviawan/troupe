@@ -49,6 +49,20 @@ The page is Crew's own. Which Settings page is open stays in memory, never in `c
 
 "Add an app" in a member's Abilities opens the page for that member. An app added from there, from the catalog, by link or as JSON, is switched on for them once the host has saved it. If the host refuses that change, the app stays, and the install dialog says so (for a link or JSON, a toast does). From the page itself, the last step asks "Who can use it?" with every switch off. The install dialog keeps the full consent review and puts the plan's facts in plain words above it. Snapshot scenes: `crew-apps`, `crew-apps-all`, `crew-apps-searching`, `crew-apps-empty`, `crew-apps-failed`, `crew-apps-sheet`, `crew-apps-connect`, `crew-apps-who`, `crew-apps-sign-in`.
 
+## Groups
+
+A group is two or more members who share one chat. The rail lists groups with the faces of their first two members, the lead first. "New group" is off while the crew is read-only, on a view-only device, and until the crew has two members; its help says which. The form asks for a name, who is in it, who answers a message that mentions nobody, how many hand-offs members may make before they ask, and whether they ask before they act.
+
+**About this group** opens from the group's page and is not a page of its own in the saved place, so a restart opens the conversation. Every control there saves on its own and shows at once. Presses made while a save is on its way go out together after it. A refusal puts the control back and says why. What everyone in the group knows (8 KiB) saves only on Save: a change from another device never replaces words being typed, and unsaved words stay with their group while the user looks elsewhere.
+
+The client makes a group's id from its name and numbers it when it is taken. An edit sends the whole group back, unknown fields included. An odd group in the host's view is read as far as it can be and never hides the crew. A host that lists groups without `approvals` does not know that setting or archiving, so neither is offered there.
+
+An archived group leaves the rail for the "Archived" row under it, which opens the list to bring one back. Deleting asks first, then turns the group's controls off until the host answers: the host adds a group it is sent and does not have, so a late change would bring it back. A group that was open and is gone, deleted here or elsewhere, gives way to Today. Letting a member go names the groups they leave, and the ones nobody leads after that.
+
+When a group asks first but a member's agent is in a mode that never asks, About this group names that member. It can only tell from a mode the crew record holds; an agent on its own default is not named.
+
+Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: `crew-group-new`, `crew-group-about`, `crew-group-empty-rail`.
+
 ## Shortcuts
 
 Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.

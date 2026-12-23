@@ -314,8 +314,8 @@ async function clickElement(el) {
   })
 }
 
-async function fillHireForm() {
-  await typeInto('crew-hire-name', 'Ana')
+async function fillHireForm(name = 'Ana') {
+  await typeInto('crew-hire-name', name)
   // The job card is how the page is meant to be filled: one press writes the
   // title and the role template (and the face). Title and role inputs accept
   // free text too, but they sit behind "More options" and the role carries a
@@ -647,9 +647,58 @@ async function run() {
     return ''
   })
 
+  await step('hire Bo, so there are two to make a group of', async () => {
+    await openHire()
+    await fillHireForm('Bo')
+    await clickKey('crew-hire-save')
+    await poll('Bo in the crew rail', { key: 'crew-member-bo' }, 20_000)
+    await waitForComposerReady()
+    return ''
+  })
+
+  await step('create the group Shop team with both', async () => {
+    await clickKey('crew-group-new')
+    await poll('the new group form', { key: 'crew-group-form-dialog' }, 10_000)
+    await sleep(500)
+    await typeInto('crew-group-name', 'Shop team')
+    await clickKey('crew-group-pick-ana')
+    await clickKey('crew-group-pick-bo')
+    await poll('the first one picked as the lead', { text: 'Ana decides' }, 10_000)
+    const form = await snapSettled('group-new')
+    await clickKey('crew-group-create')
+    await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
+    await poll('Shop team in the rail', { key: 'crew-group-shop-team' }, 10_000)
+    await poll("the group's page", { text: '2 members · Ana leads' }, 10_000)
+    return `${form}, ${await snapSettled('group-page')}`
+  })
+
+  await step('set its hand-offs to 1 on About this group', async () => {
+    await clickKey('crew-group-about')
+    await poll('About this group', { key: 'crew-group-about-page' }, 10_000)
+    const about = await snapSettled('group-about')
+    await clickKey('crew-group-hops-dec')
+    await poll('2 hand-offs', { key: 'crew-group-hops-value', text: '2' }, 10_000)
+    await clickKey('crew-group-hops-dec')
+    await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    // The number outlives the page. It can still be on its way to the host.
+    await clickKey('crew-nav-Today')
+    await clickKey('crew-group-shop-team')
+    await clickKey('crew-group-about')
+    await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    return about
+  })
+
+  await step("go back to Ana's Job tab", async () => {
+    await clickKey('crew-member-ana')
+    await waitForComposerReady()
+    await clickKey('crew-member-about')
+    await poll("Ana's Job tab", { key: 'crew-about-role' }, 10_000)
+    return ''
+  })
+
   await step('pause Ana and show the paused mark', async () => {
-    // The Working switch lives on the About page's Job tab, which the tab walk
-    // left open.
+    // The Working switch lives on the About page's Job tab, which the step
+    // before opened.
     await clickKey('crew-member-pause-switch')
     await poll('the paused mark in the rail', { key: 'crew-member-ana-paused' }, 10_000)
     return await snap('member-paused')
@@ -664,10 +713,12 @@ async function run() {
   await step('let Ana go through the confirmation', async () => {
     await clickKey('crew-member-let-go')
     await poll('the let-go confirmation', { contains: 'Let Ana go?' }, 10_000)
+    await poll('the group Ana leaves', { contains: 'Ana leaves Shop team.' }, 10_000)
     const confirm = await snap('let-go-confirm')
     await clickKey('crew-let-go-confirm')
     await poll('the Today page after letting go', { key: 'crew-today' }, 15_000)
     await pollGone("Ana's rail row", { key: 'crew-member-ana' }, 10_000)
+    await poll('the group she left', { key: 'crew-group-shop-team' }, 10_000)
     return confirm
   })
 

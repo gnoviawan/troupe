@@ -86,34 +86,7 @@ pub fn body(
             page,
         ));
     }
-    nav = nav.child(section(
-        t,
-        "Groups",
-        shell::rail_button(t, &i::PLUS, "New group", side, 14.0, false)
-            .disabled(true)
-            .focusable(false)
-            .opacity(0.4)
-            .help("Group creation is coming soon"),
-        phone,
-    ));
-    if s.crew.groups.is_empty() {
-        nav = nav.child(zero_row(t, "No groups yet", collapsed && !phone, phone));
-    } else {
-        for group in &s.crew.groups {
-            let id = group.id.clone();
-            let selected =
-                matches!(&s.crew.crew_page, CrewPage::Group { id: open } if open == &group.id);
-            nav = nav.child(nav_item(
-                phone,
-                t,
-                &i::USERS,
-                &group.name,
-                selected,
-                collapsed && !phone,
-                CrewPage::Group { id },
-            ));
-        }
-    }
+    nav = nav.children(super::group_rail::rows(s, t, collapsed && !phone, side, phone));
     let blocked = s.crew.hire_blocked().is_some();
     let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, false)
         .key("crew-hire-add")
@@ -206,7 +179,7 @@ pub fn body(
 
 /// A rail section's label and its action: the label sits 18 px from the rail's edge and the
 /// action's glyph lines up with the badges below it (mockup `.rsec`).
-fn section(t: &'static Tokens, title: &str, action: El, phone: bool) -> El {
+pub(super) fn section(t: &'static Tokens, title: &str, action: El, phone: bool) -> El {
     let size = if phone { 15.0 } else { 12.0 };
     row()
         .w_full()
@@ -599,7 +572,7 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
         .on_press(|s: &mut State| s.edit_crew_member(None))
 }
 
-fn zero_row(t: &Tokens, label: &str, collapsed: bool, phone: bool) -> El {
+pub(super) fn zero_row(t: &Tokens, label: &str, collapsed: bool, phone: bool) -> El {
     if collapsed {
         return el().h(8.0);
     }

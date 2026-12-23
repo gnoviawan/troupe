@@ -476,6 +476,8 @@ impl State {
             crate::crew::routines::RoutinesUi::default()
         };
         routines.relink();
+        let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
+        groups.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -493,6 +495,7 @@ impl State {
             role,
             memory,
             routines,
+            groups,
             feeds,
             intro,
             approvals,
@@ -577,6 +580,7 @@ impl State {
                 if let model::crew::CrewPage::Member { id } = self.crew.crew_page.clone() {
                     if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.open_crew_member(&id); }
                 }
+                self.leave_gone_group();
             }
             return;
         }
