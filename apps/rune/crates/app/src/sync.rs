@@ -497,6 +497,7 @@ impl State {
             approval,
             ..Default::default()
         };
+        self.crew_hires_relinked();
         self.session.sync.pre_auth_device = Some(Vec::new());
         // The held requests belong to the link that dropped: their calls fail as it closes.
         self.session.sync.legacy_migration = None;
@@ -1009,7 +1010,10 @@ impl State {
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
-                _ => self.crew_watched(state),
+                _ => {
+                    self.crew_hires_view_read();
+                    self.crew_watched(state);
+                }
             },
             Output::WatchState {
                 watch: WsWatchName::Projects,
@@ -1105,7 +1109,10 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
-                        _ => self.crew_watch_failed(&error),
+                        _ => {
+                            self.crew_hires_view_read();
+                            self.crew_watch_failed(&error);
+                        }
                     }
                 }
             }

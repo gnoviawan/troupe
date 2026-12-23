@@ -22,7 +22,7 @@ A host with no projects opens on "How do you want to use Troupe?". Crew is picke
 Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
 
 1. **Connect the AI your crew thinks with.** The rows, actions and dialogs of Code's agents step in one card, with the account name beside a ready agent. "Set up later" goes to Crew's empty Today, because a hire needs an agent.
-2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest. After a dropped link the fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
+2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest. After a dropped or replaced link the row says it is waiting for the connection. The fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
 3. **Give your crew their apps.** Who may use each app, then notifications and the phone, each shown only where it works.
 
 The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.

@@ -128,8 +128,8 @@ pub fn apps_empty_scene(s: &mut State) {
     first_run(s);
     s.crew
         .apply_watch(json!({"members": [
-            {"id":"leo","name":"Leo","avatar":"face2:0.0.1.1.1","title":"Inbox","brain":{"agentId":"assistant"},"mcpServers":["mail"]},
-            {"id":"mia","name":"Mia","avatar":"face2:1.3.0.0.4","title":"Customer chat","brain":{"agentId":"assistant"},"mcpServers":["mail","chat"]}
+            {"id":"leo","name":"Leo","avatar":"face2:3.2.2.0.0","title":"Inbox","brain":{"agentId":"assistant"},"mcpServers":["mail"]},
+            {"id":"mia","name":"Mia","avatar":"face2:0.1.0.1.1","title":"Customer chat","brain":{"agentId":"assistant"},"mcpServers":["mail","chat"]}
         ]}))
         .expect("scene crew");
     s.first_run.crew.path = Path::Crew(Step::Apps);

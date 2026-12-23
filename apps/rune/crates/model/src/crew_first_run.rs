@@ -42,7 +42,7 @@ pub static PEOPLE: [Person; 10] = [
         job: "Inbox",
         line: "Sorts email, drafts replies, chases late invoices",
         role: "Sort the inbox, draft replies and chase late invoices. Ask before sending an email.",
-        face: Face::new(0, 0, 1, 1, 1),
+        face: Face::new(3, 2, 2, 0, 0),
         words: &["email*", "inbox", "surel"],
     },
     Person {
@@ -50,7 +50,7 @@ pub static PEOPLE: [Person; 10] = [
         job: "Customer chat",
         line: "Answers WhatsApp questions about stock and orders",
         role: "Answer customer messages about stock, prices and orders. Ask before sending a reply.",
-        face: Face::new(1, 3, 0, 0, 4),
+        face: Face::new(0, 1, 0, 1, 1),
         words: &["customer*", "chat", "chats", "whatsapp", "wa", "pelanggan", "pembeli"],
     },
     Person {
@@ -58,7 +58,7 @@ pub static PEOPLE: [Person; 10] = [
         job: "Instagram",
         line: "Writes posts and plans the week",
         role: "Write posts and plan the week on Instagram. Ask before publishing.",
-        face: Face::new(2, 6, 0, 0, 3),
+        face: Face::new(5, 5, 1, 0, 3),
         words: &["instagram", "ig", "social", "sosial", "medsos", "tiktok", "posts", "posting*", "konten"],
     },
     Person {
@@ -66,7 +66,7 @@ pub static PEOPLE: [Person; 10] = [
         job: "Bookkeeping",
         line: "Matches payments to invoices in your sheet",
         role: "Match payments to invoices and keep the sheet up to date. Ask before changing a record.",
-        face: Face::new(3, 1, 0, 2, 0),
+        face: Face::new(2, 2, 0, 0, 2),
         words: &[
             "payment*", "invoic*", "bookkeep*", "accounting", "receipt*", "tax", "taxes", "pembayaran", "faktur",
             "tagihan", "pembukuan", "keuangan", "pajak",

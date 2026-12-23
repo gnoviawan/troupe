@@ -8,7 +8,7 @@ use theme::icons as i;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::first_run_view::{answer_box, face, note, small};
+use super::first_run_view::{answer_box, face, heading, note, small};
 use crate::State;
 use crate::first_run_view::touch;
 
@@ -18,11 +18,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     if let Some(reason) = &s.crew.unavailable {
         return column.child(super::member_view::unavailable(t, reason, phone));
     }
-    let head = col()
-        .w_full()
-        .gap(4.0)
-        .child(text("No one on your crew yet").font(sans(22.0, 500.0, 28.0)).color(c.foreground).wrap().role("heading"))
-        .child(note(t, "Tell Nina what eats your day and she'll suggest people. Or pick a job yourself.", phone).w_full());
+    let head = heading(
+        t,
+        "No one on your crew yet",
+        note(t, "Tell Nina what eats your day and she'll suggest people. Or pick a job yourself.", phone),
+    );
     let mut jobs = row().key("jobs").w_full().gap(4.0).flex_wrap();
     for (job, ..) in JOBS {
         // Custom has nobody to show: the button under the jobs opens a blank hire.
@@ -106,7 +106,7 @@ fn job_tile(s: &State, t: &'static Tokens, job: &'static str, who: model::crew_f
         .hover(c.row_hover)
         .child(face(s, who, 107.0))
         .child(text(job).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).px(4.0))
-        .child(note(t, line, phone).px(4.0).w_full())
+        .child(note(t, line, phone).pl(4.0).w_full())
         .on_press(move |s: &mut State| {
             s.edit_crew_member(None);
             s.crew_job(job);

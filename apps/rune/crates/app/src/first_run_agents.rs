@@ -347,7 +347,10 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         end = end.child(touch(button.on_press(move |s: &mut State, tx: &mut rune::Tx| s.onboarding_act(&id, act, tx)), phone));
     }
     let check = row().key("check").size(16.0, 16.0).center();
-    end = end.child(if chosen { check.child(icon(glyph("Check"), 14.0).color(c.foreground).label("Default")) } else { check });
+    // Crew's buttons sit at the card's edge; only rows that can be picked keep room for the check.
+    if !crew || selectable {
+        end = end.child(if chosen { check.child(icon(glyph("Check"), 14.0).color(c.foreground).label("Default")) } else { check });
+    }
     let mut card = col()
         .key(format!("agent-{}", entry.id))
         .role("option")

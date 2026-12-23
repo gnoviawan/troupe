@@ -3,6 +3,7 @@
 //! same suggestions from its own field. The state lives in `FirstRun`, not `crew_ui`, which is
 //! rebuilt on every link and would lose the answers.
 
+use client::http::HttpRequest;
 use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode, clip_role_bytes, suggested_id};
 use model::crew_face::Face;
@@ -15,6 +16,7 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use super::members::{Call, recommended_agent};
 use crate::State;
 use crate::composer::AgentConfig;
+use crate::settings_troupe_connect::ConnectFetch;
 use crate::sync::{CLOSED, Pending};
 
 /// The host's cap on a member's name and title, in characters.
@@ -116,6 +118,8 @@ pub struct CrewRun {
     pub people: Vec<Candidate>,
     /// Hires are going out.
     pub running: bool,
+    /// The link dropped a hire: the crew here is older than that, so the line waits for a new one.
+    pub(super) stale: bool,
     /// The app whose "who may use it" menu is open.
     pub app: Option<String>,
     /// The computer these people are for: another one never gets their hires.
@@ -200,6 +204,11 @@ impl State {
                 let acp = &self.session.chat.acp;
                 if !acp.mcp_servers_loaded && !acp.mcp_read_pending {
                     self.retry_about_abilities();
+                }
+                // The phone row needs the administrator's policy. The desktop app reads it
+                // nowhere else before Settings opens.
+                if self.first_run.remote_policy.is_none() {
+                    self.troupe_connect_send(ConnectFetch::NoticePolicy, HttpRequest::get("/health"));
                 }
             }
         }
@@ -335,6 +344,33 @@ impl State {
         self.crew_hire_next();
     }
 
+    /// The link was replaced and took a hire's answer with it: that person is back in line.
+    pub(crate) fn crew_hires_relinked(&mut self) {
+        for p in self.first_run.crew.people.iter_mut().filter(|p| p.hire == Hire::Hiring) {
+            log::warn!("[crew] a hire went unanswered: the link was replaced");
+            p.hire = Hire::Waiting;
+        }
+    }
+
+    /// The host answered for its crew on this link, so the line may go on.
+    pub(crate) fn crew_hires_view_read(&mut self) {
+        self.first_run.crew.stale = false;
+    }
+
+    /// The computer opened as `was` told its id. It is the same one, so its people stay.
+    pub(crate) fn crew_hires_host_named(&mut self, was: &str, id: &str) {
+        let run = &mut self.first_run.crew;
+        if run.host.as_deref() == Some(was) {
+            run.host = Some(id.to_owned());
+        }
+    }
+
+    /// Hires are held until the link and the host's crew are back.
+    pub(super) fn crew_hires_offline(&self) -> bool {
+        let run = &self.first_run.crew;
+        run.running && (self.session.status != Status::Live || run.stale)
+    }
+
     /// Sends the next hire in line once nothing else is writing the crew. Runs after each
     /// answer and on every poll, so the line goes on after a busy write or a dropped link.
     pub(crate) fn crew_hire_next(&mut self) {
@@ -343,7 +379,7 @@ impl State {
             self.first_run.crew = CrewRun::default();
             return;
         }
-        if !self.first_run.crew.running || self.session.status != Status::Live {
+        if !self.first_run.crew.running || self.crew_hires_offline() {
             return;
         }
         if let CrewCard::Off(reason) = self.crew_card() {
@@ -438,8 +474,9 @@ impl State {
                 log::warn!("[crew] a hire went unanswered: the link closed");
                 if let Some(at) = at {
                     self.first_run.crew.people[at].hire = Hire::Waiting;
+                    self.first_run.crew.stale = true;
                 }
-                // The next poll goes on once the link is back.
+                // A poll goes on once the link and a fresh crew are here.
                 self.flush_queued_about_role();
                 return;
             }

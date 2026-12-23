@@ -10,7 +10,7 @@
  * Screenshots are `first-run-NN-name.png`; the summary is `first-run-summary.md`.
  */
 
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
 
@@ -57,7 +57,8 @@ function find(elements, match) {
       (match.focused === undefined || el.focused === match.focused) &&
       (match.text === undefined ||
         visible(el.text) === match.text ||
-        visible(el.label) === match.text)
+        visible(el.label) === match.text) &&
+      (!match.starts || visible(el.text).startsWith(match.starts))
   )
 }
 
@@ -82,10 +83,45 @@ async function clickKey(key) {
   await cmd({ cmd: 'click', key })
 }
 
+/**
+ * Waits until the agent rows stop moving. The saved agents show first; the
+ * host's catalog lands later and puts its own rows above them.
+ */
+async function agentRowsSettled() {
+  await poll('the catalog rows', { key: 'agent-codex-acp' }, { timeoutMs: 45_000 })
+  const deadline = Date.now() + 30_000
+  let last = ''
+  let since = Date.now()
+  while (Date.now() - since < 1_500) {
+    if (Date.now() >= deadline) throw new Error('the agent rows kept moving for 30 s')
+    await sleep(150)
+    const rows = JSON.stringify(
+      (await tree()).filter((el) => el.role === 'option').map((el) => [el.key, el.rect])
+    )
+    if (rows !== last) {
+      last = rows
+      since = Date.now()
+    }
+  }
+}
+
+/**
+ * Takes the shot again until two in a row are the same, so a slow runner does
+ * not leave a screen half faded. A blinking caret can keep them apart: the last
+ * shot stands then, and the log says so.
+ */
 async function snap(name) {
-  await sleep(500)
   const file = `first-run-${String(++sequence).padStart(2, '0')}-${name}.png`
-  await cmd({ cmd: 'snap', path: join(out, file) })
+  const path = join(out, file)
+  let last = null
+  for (let tries = 0; tries < 8; tries += 1) {
+    await sleep(500)
+    await cmd({ cmd: 'snap', path })
+    const shot = readFileSync(path)
+    if (last?.equals(shot)) return file
+    last = shot
+  }
+  log(`snap ${name}: the screen never held still`)
   return file
 }
 
@@ -131,17 +167,10 @@ async function firstRun() {
   await step('connect the fake agent', async () => {
     await clickKey('onboarding-start')
     await poll('the AI step', { key: 'onboarding-ai' })
-    const row = await poll(
-      'the fake agent row',
-      { role: 'option', text: 'Fake Longrun' },
-      { timeoutMs: 45_000 }
-    )
-    // The runner may have another agent ready, so the fake one is picked by hand.
-    await cmd({
-      cmd: 'click',
-      x: row.rect[0] + row.rect[2] / 2,
-      y: row.rect[1] + row.rect[3] / 2
-    })
+    // The runner has other agents ready and Troupe picks one of those, so the
+    // fake one is picked by hand, by key, once the rows hold still.
+    await agentRowsSettled()
+    await clickKey('agent-fake-longrun')
     await poll('Continue with the fake agent', { text: 'Continue with Fake Longrun' })
     const shot = await snap('ai')
     await clickKey('onboarding-continue')
@@ -157,14 +186,17 @@ async function firstRun() {
     await poll('the whole answer', { key: 'crew-meet-answer', text: ANSWER })
     await clickKey('crew-meet-suggest')
     await poll('Nina and four people', { text: 'Hire 5' })
+    await poll('the agent they are hired on', { starts: 'Everyone starts on Fake Longrun ' })
     return `${asked}, ${await snap('suggested')}`
   })
 
   await step('switch Raka off and hire the rest', async () => {
+    await poll('Raka among the people', { text: 'Raka · Instagram' })
     await clickKey('crew-meet-switch-3')
     await poll('one fewer hire', { text: 'Hire 4' })
     await clickKey('crew-meet-hire')
     await poll('the apps step', { key: 'onboarding-apps' }, { timeoutMs: 60_000 })
+    await poll('the phone row', { key: 'crew-alerts-phone' })
     return await snap('apps')
   })
 
@@ -173,6 +205,8 @@ async function firstRun() {
     for (const id of ['nina', 'leo', 'mia', 'bima'])
       await poll(`${id} in the rail`, { key: `crew-member-${id}` })
     if (find(await tree(), { key: 'crew-member-raka' })) throw new Error('Raka was hired anyway')
+    await poll('onboarding', { key: 'onboarding' }, { gone: true })
+    await poll('Today', { key: 'crew-today' })
     return await snap('crew')
   })
 }

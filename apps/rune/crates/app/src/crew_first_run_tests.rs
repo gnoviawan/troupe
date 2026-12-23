@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
 use crate::{State, crew};
 
@@ -312,6 +313,37 @@ fn a_dropped_link_never_hires_the_same_person_twice() {
 }
 
 #[test]
+fn a_replaced_link_does_not_leave_a_hire_waiting_for_its_answer() {
+    for landed in [true, false] {
+        let mut s = suggested();
+        s.hire_people();
+        // The old link takes the answer with it: no reply comes, not even `closed`.
+        relink(&mut s, if landed { &["nina"] } else { &[] });
+        assert_eq!(hired_ids(&s), ["nina", if landed { "leo" } else { "nina" }]);
+        answer_last(&mut s, Ok(view_of(&["nina"])));
+        assert_eq!(s.first_run.crew.people[0].hire, Hire::Hired);
+    }
+}
+
+#[test]
+fn a_link_that_comes_back_by_itself_reads_the_crew_before_the_line_goes_on() {
+    let mut s = suggested();
+    s.hire_people();
+    answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
+    s.first_run_tick(1.0);
+    assert_eq!(hired_ids(&s), ["nina"], "the crew here is older than the lost answer");
+    let mut rt = runtime_with(s, DESKTOP);
+    let waiting = "Waiting for the connection. Hiring goes on by itself once it is back.";
+    assert!(shows(&rt, waiting));
+    edit(&mut rt, |s| {
+        crew_sent(s, &["nina"]);
+        s.first_run_tick(2.0);
+    });
+    assert_eq!(hired_ids(&rt.state), ["nina", "leo"]);
+    assert!(!shows(&rt, waiting));
+}
+
+#[test]
 fn a_reconnect_on_meet_keeps_the_answer_and_the_switches() {
     let mut s = suggested();
     s.toggle_candidate(2);
@@ -340,6 +372,29 @@ fn another_computer_gets_none_of_the_hires() {
     s.first_run_tick(1.0);
     assert_eq!(hires(&s).len(), sent);
     assert!(s.first_run.crew.people.is_empty());
+}
+
+#[test]
+fn a_computer_that_tells_its_id_keeps_its_people() {
+    let mut s = suggested();
+    let was = s.host_switcher.active_host_id.clone();
+    s.host_switcher.active_host_id = "host-1".into();
+    s.crew_hires_host_named(&was, "host-1");
+    s.first_run_tick(1.0);
+    assert_eq!(s.first_run.crew.people.len(), 5);
+}
+
+#[test]
+fn the_apps_step_reads_the_policy_the_phone_row_needs() {
+    let mut s = suggested();
+    s.first_run.remote_policy = None;
+    s.crew_step(Step::Apps);
+    let (tag, request) = s.troupe_connect.sent.last().expect("a policy read").clone();
+    assert_eq!((&tag, request.path.as_str()), (&ConnectFetch::NoticePolicy, "/health"));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-alerts-phone"));
+    edit(&mut rt, |s| s.troupe_connect_fetched(tag, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" }))));
+    assert!(present(&rt, "crew-alerts-phone"));
 }
 
 #[test]

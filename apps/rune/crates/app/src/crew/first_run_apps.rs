@@ -3,15 +3,14 @@
 
 use model::crew::member_string_list;
 use model::settings::mcp::{self, Tone};
-use rune::{El, col, icon, row, text};
+use rune::{El, col, icon, row};
 use serde_json::Value;
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
 use ui::settings::{StatusTone, card, letter_tile, status_word};
-use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::first_run_view::{named, note};
+use super::first_run_view::{heading, named, note};
 use crate::State;
 use crate::first_run_view::touch;
 use crate::push_state::PushStatus;
@@ -33,11 +32,11 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     who_menu(s, t, phone, layer);
     // Moving push from another computer asks first; the settings page that asks is not here.
     crate::push_view::move_confirm(s, t, layer);
-    let head = col()
-        .w_full()
-        .gap(4.0)
-        .child(text("Give your crew their apps").font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).wrap().role("heading"))
-        .child(note(t, "Each member only sees the apps you give them. Skip any, they'll ask when they need one.", phone).w_full());
+    let head = heading(
+        t,
+        "Give your crew their apps",
+        note(t, "Each member only sees the apps you give them. Skip any, they'll ask when they need one.", phone),
+    );
     let skip = Button::new("Skip for now")
         .variant(ButtonVariant::Ghost)
         .size(ButtonSize::Sm)
@@ -179,7 +178,8 @@ fn who_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
 
 fn alert_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let lead = |name: &str| Some(icon(glyph(name), 14.0).color(t.colors.muted_foreground).a11y_hidden());
-    let mut rows = Vec::new();
+    let mut rows =
+        vec![line("crew-alerts-awake", lead("Clock"), named(t, "Routines need this computer on.", phone), None, None)];
     let push = s.push_status();
     // The desktop app shows its own notifications, and a browser without push has none to allow.
     if !matches!(push, PushStatus::Native | PushStatus::Unsupported) {
@@ -204,12 +204,5 @@ fn alert_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
             Some(small_button(t, "crew-alerts-phone-set-up", "Set up", phone, |s| s.finish_crew_for_phone())),
         ));
     }
-    rows.push(line(
-        "crew-alerts-awake",
-        lead("Clock"),
-        named(t, "Routines need this computer on.", phone),
-        None,
-        None,
-    ));
     rows
 }

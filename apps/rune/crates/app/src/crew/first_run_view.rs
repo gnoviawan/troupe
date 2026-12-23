@@ -88,11 +88,11 @@ fn page(t: &'static Tokens, key: &str, bar: El, width: f32, top: f32, phone: boo
         )
 }
 
-fn heading(t: &Tokens, words: &str, under: El) -> El {
+pub(super) fn heading(t: &Tokens, words: &str, under: El) -> El {
     col()
         .w_full()
         .gap(4.0)
-        .child(text(words.to_owned()).font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).wrap().role("heading"))
+        .child(text(words.to_owned()).font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(t.colors.foreground).wrap().role("heading"))
         .child(under.w_full())
 }
 
@@ -165,7 +165,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(heading(t, "How do you want to use Troupe?", note(t, under, phone)))
         .child(cards)
         .child(footer().justify_between().child(appearance(s, t, phone)).child(touch(next, phone)));
-    page(t, "onboarding-welcome", top_bar(t, named(t, "Troupe", false), None), 720.0, 120.0, phone, body)
+    page(t, "onboarding-welcome", top_bar(t, named(t, "Troupe", false), None), 736.0, 120.0, phone, body)
 }
 
 /// One radio card. The picked one has the ring; nothing else changes.
@@ -189,7 +189,7 @@ fn choice(t: &'static Tokens, key: &str, name: &str, line: &str, art: El, on: bo
         .child(
             col()
                 .w_full()
-                .gap(4.0)
+                .gap(2.0)
                 .child(text(name.to_owned()).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(if off { c.muted_foreground } else { c.foreground }))
                 .child(note(t, line, phone).key("line").w_full()),
         );
@@ -260,7 +260,7 @@ const AI: Spec = Spec {
             .child(heading(t, spec.heading, note(t, spec.body, phone)))
             .child(content)
             .child(footer().child(end));
-        page(t, "onboarding-ai", step_bar(s, t, 1, phone), 560.0, 56.0, phone, body)
+        page(t, "onboarding-ai", step_bar(s, t, 1, phone), 560.0, 72.0, phone, body)
     },
 };
 
@@ -366,16 +366,18 @@ fn meet(s: &State, t: &'static Tokens, phone: bool) -> El {
     };
     let rows = run.people.iter().enumerate().map(|(at, p)| person_row(s, t, at, p, phone)).collect();
     out.child(nina_says(s, t, "suggestion", false, words, vec![
-        card(t, "crew-meet-people", rows).mt(8.0),
-        foot(s, t, phone).mt(4.0),
-        actions(s, t, phone).mt(8.0),
+        card(t, "crew-meet-people", rows).mt(6.0),
+        foot(s, t, phone).mt(6.0),
+        actions(s, t, phone).mt(14.0),
     ]))
 }
 
 /// What the hires share, or what is in the way of hiring.
 fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
     let run = &s.first_run.crew;
-    let words = if let Some(reason) = s.crew.hire_blocked() {
+    let words = if s.crew_hires_offline() {
+        "Waiting for the connection. Hiring goes on by itself once it is back.".to_owned()
+    } else if let Some(reason) = s.crew.hire_blocked() {
         reason
     } else if run.unnamed() {
         "Give everyone a name.".to_owned()
@@ -540,9 +542,9 @@ pub(super) fn answer_box(s: &State, t: &'static Tokens, phone: bool, key: &'stat
         .px(0.0)
         .py(0.0)
         .radius(0.0)
-        .fill(c.popover.alpha(0.0))
+        .fill(c.card.alpha(0.0))
         .border(0.0, c.border)
-        .hover_border(c.popover.alpha(0.0))
+        .hover_border(c.card.alpha(0.0))
         .focus_within_ring(0.0, 0.0, c.focus_ring)
         .max_len(model::crew::MAX_ROLE_BYTES / 4)
         .on_edit_menu(|s: &mut State| &mut s.first_run.crew.answer)
@@ -564,7 +566,7 @@ pub(super) fn answer_box(s: &State, t: &'static Tokens, phone: bool, key: &'stat
             .pb(10.0)
             .gap(8.0)
             .radius(20.0)
-            .fill(c.popover)
+            .fill(c.card)
             .child(field)
             .child(row().w_full().justify_end().child(send)),
         &t.shadows.shadow_control,
