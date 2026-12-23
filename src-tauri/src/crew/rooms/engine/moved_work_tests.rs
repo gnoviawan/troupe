@@ -2,6 +2,7 @@
 //! another account in the middle of a turn.
 
 use super::*;
+use crate::acp::orchestrator::SubagentApprovals;
 use crate::crew::rooms::test_install;
 use crate::web::permissions::QuestionRendezvous;
 
@@ -95,4 +96,24 @@ async fn the_steps_of_a_moved_turn_are_those_of_both_sides() {
     release(&mut ends);
     assert!(own.await.unwrap());
     assert_eq!(steps(turn.id.clone()).await, ["before", "after"]);
+}
+
+/// A stop does not reach a sub-agent in the background, which reports later.
+#[tokio::test]
+async fn a_wake_after_a_stop_keeps_the_rule_of_the_stopped_turn() {
+    let host = host(&["ana"], Some("ana"));
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    host.set_group_approvals(SubagentApprovals::Ask);
+    let (turns, _ends) = holds(2);
+    host.agent("ana", turns);
+    let turn = host.send("Go", &[]).remove(0);
+    host.runs(&turn).await;
+    assert_eq!(host.engine.stop_turn(&turn.id).unwrap(), 1);
+    assert_eq!(host.ended(&turn.id).await.state, TurnState::Stopped);
+
+    let wake = "subagent-wake-1";
+    host.goes_on("ana", wake).await;
+    let works_for = work_turn(&chat_of("ana"), Some(wake.to_string())).unwrap();
+    assert_eq!(works_for, chat_turn_id(&turn.id));
+    assert!(asks_first(&works_for));
 }
