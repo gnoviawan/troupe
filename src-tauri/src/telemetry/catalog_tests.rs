@@ -11,6 +11,7 @@ use super::catalog::{
     OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
     Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
 };
+use super::debug_image::DebugImage;
 use super::model_kind::ModelKind;
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
@@ -165,7 +166,16 @@ fn samples() -> Vec<TelemetryEvent> {
     vec![
         TelemetryEvent::DailyPing(DailyPing::current(Surface::Server)),
         TelemetryEvent::TelemetryOptedOut,
-        TelemetryEvent::Exception(ExceptionReport::panic("boom", "src/lib.rs:1:1", "")),
+        TelemetryEvent::Exception(ExceptionReport::panic(
+            "boom",
+            "src/lib.rs:1:1",
+            "   0:     0x1010 - app::run",
+            Some(&DebugImage {
+                debug_id: "eec1180a-1c32-ec49-8790-5d1c135c457e".into(),
+                load_address: 0x1000,
+                size: 0x100,
+            }),
+        )),
         TelemetryEvent::AgentFailed(AgentFailure {
             agent: AgentKind::ClaudeAcp,
             class: AgentFailureClass::Timeout,
@@ -236,7 +246,7 @@ fn the_error_rows_list_their_property_types() {
     let catalog = catalog_json();
     assert_eq!(
         catalog["$exception"],
-        json!({ "$exception_list": "exception_list" })
+        json!({ "$debug_images": "debug_images", "$exception_list": "exception_list" })
     );
     assert_eq!(catalog["agent_failed"]["fingerprint"], json!("string"));
     assert_eq!(
