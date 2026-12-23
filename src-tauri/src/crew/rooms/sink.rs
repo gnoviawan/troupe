@@ -253,14 +253,14 @@ impl RoomsSink {
         .unwrap_or(false)
     }
 
-    /// The work `root` is to stop. Answers whether a turn of it runs now; one
+    /// The work `root` is to stop. Answers the turn of it that runs now; one
     /// that starts later is cancelled then.
-    pub(super) fn stop(&self, chat: &str, root: &str) -> bool {
+    pub(super) fn stop(&self, chat: &str, root: &str) -> Option<String> {
         self.with_open(chat, root, |work| {
             work.stopping = true;
-            work.stage == Stage::Runs
+            (work.stage == Stage::Runs).then(|| work.turn.clone())
         })
-        .unwrap_or(false)
+        .flatten()
     }
 
     /// The move that cut off `turn` is over. When no turn followed, its work

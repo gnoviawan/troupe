@@ -32,6 +32,7 @@ const UPGRADED: TelemetryView = {
 let host: FakeTelemetryHost
 
 beforeEach(() => {
+  localStorage.clear()
   useTelemetryConsentStore.setState({ view: null })
   vi.clearAllMocks()
   host = fakeTelemetryHost(UPGRADED)

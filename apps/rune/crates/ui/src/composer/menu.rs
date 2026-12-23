@@ -149,6 +149,9 @@ const MAX_SEARCH_FOLDERS: usize = 20;
 /// Stored recents keep the newest twenty picks (`MENTION_RECENTS_CAP`).
 const MAX_RECENTS: usize = 20;
 
+pub(super) const FILES: &str = "Files";
+pub(super) const FOLDERS: &str = "Folders";
+
 pub const MENTION_SEARCHING: &str = "Searching files and folders…";
 pub const MENTION_EMPTY: &str = "No files or folders match. Try another name.";
 
@@ -315,6 +318,11 @@ pub struct Section {
 }
 
 impl Section {
+    /// Whether it is a line of words alone.
+    pub(super) fn is_note(&self) -> bool {
+        self.heading.is_none() && self.items.is_empty() && self.notice.is_some()
+    }
+
     fn of(heading: Option<String>, items: Vec<Item>) -> Section {
         Section { heading, notice: None, items, rank: 0.0 }
     }
@@ -570,7 +578,7 @@ fn search_sections(matches: &[Entry], filter: &str) -> Vec<Section> {
             files.push(item);
         }
     }
-    [("Files", files), ("Folders", folders)]
+    [(FILES, files), (FOLDERS, folders)]
         .into_iter()
         .filter(|(_, scored)| !scored.is_empty())
         .map(|(heading, scored)| Section {

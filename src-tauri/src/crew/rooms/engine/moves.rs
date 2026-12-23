@@ -86,7 +86,7 @@ impl RoomsEngine {
     /// Cancels what goes on with the turn `root` in `chat`: the turn that
     /// runs now, or the next one while the chat is moved.
     pub(in crate::crew::rooms) fn cancel_work(&self, chat: &str, root: &str) {
-        let runs = self.sink.stop(chat, root);
+        let runs = self.sink.stop(chat, root).is_some();
         let Some(runtime) = self.runtime.get().filter(|_| runs) else {
             return;
         };
@@ -96,11 +96,12 @@ impl RoomsEngine {
             let Some(agent) = live_owner(&acp, &chat).await else {
                 return;
             };
-            // The chat may be on other work by now.
-            if !sink.stop(&chat.0, &root) {
+            // The chat may be on other work by now, and the driver compares
+            // the turn once more.
+            let Some(turn) = sink.stop(&chat.0, &root) else {
                 return;
-            }
-            if acp.cancel_prompt(&agent, chat).await.is_err() {
+            };
+            if acp.cancel_turn(&agent, chat, turn).await.is_err() {
                 log::warn!("[crew-rooms] a turn did not take the cancel");
             }
         });

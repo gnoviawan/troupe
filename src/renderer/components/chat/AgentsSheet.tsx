@@ -70,6 +70,10 @@ function SheetSubagentRowComponent({
         </TrayAvatar>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className={TITLE_CLASS}>{subagentTitle(toolCall)}</span>
+          {/* The mark is decoration: say the state of a row that shows no word for it. */}
+          {!waiting && status !== 'failed' && (
+            <span className="sr-only">{SUBAGENT_STATUS_WORD[status]}</span>
+          )}
           {waiting ? (
             <span className={cn(DETAIL_CLASS, 'font-medium text-warning')}>Needs input</span>
           ) : (

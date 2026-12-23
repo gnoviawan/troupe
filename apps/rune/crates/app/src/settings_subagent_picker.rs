@@ -15,7 +15,8 @@ use rune::{El, TextEdit, Tx, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::composer::controls::{ControlAct, ModeRow, ModeView, OnControl, mode_chip};
-use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip};
+use ui::composer::selector::{NavKey, SelectorAct, SelectorHooks, SelectorSpec, selector_chip, ChipRoom};
+use ui::overlay::Placement;
 use ui::type_::TEXT_XS;
 use ui::Button;
 
@@ -229,9 +230,10 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
                     .collect(),
                 agent_name: Some(agent_name.to_owned()),
                 open: s.subagents_ui.mode_menu.as_deref() == Some(id.as_str()),
+                disabled: false,
             };
             let on: OnControl<State> = Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));
-            vec![row().key("mode-field").child(mode_chip(t, "subagent-profile", &view, false, &on, layer))]
+            vec![row().key("mode-field").child(mode_chip(t, "subagent-profile", &view, true, Placement::TopStart, &on, layer))]
         }
         ModeField::Loading => vec![note("Loading modes…")],
         ModeField::None => vec![note("This agent has no modes.")],
@@ -360,7 +362,10 @@ impl State {
             pill_label: pill.label,
             pill_aria: pill.aria,
             armed: false,
-            pending: false,
+            armed_name: None,
+            current_config_id: ctx.current.clone(),
+            opens_below: false,
+            account: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             context_summary: None,
@@ -369,6 +374,7 @@ impl State {
             starred_ids: pill.starred_ids,
             open_flyout: panel.open_flyout.clone(),
             setup: None,
+            confirm_model: None,
             other_sign_in: None,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
@@ -428,11 +434,7 @@ impl State {
             SelectorAct::ToggleFavorite { config_id, model_id, options, in_favorites: _ } => self.toggle_favorite(config_id, model_id, options),
             SelectorAct::ToggleFlyout(flyout) => self.subagents_ui.panel.open_flyout = flyout,
             SelectorAct::SetOption { option_id, value } => {
-                // A footer option's flyout closes on its pick; the Edit flyout stays open.
-                let panel = &mut self.subagents_ui.panel;
-                if panel.open_flyout.as_deref().is_some_and(|f| !ui::composer::selector::is_edit_flyout(f)) {
-                    panel.open_flyout = None;
-                }
+                self.subagents_ui.panel.open_flyout = None;
                 let Some((_, ctx)) = self.subagent_picker_ctx(id) else { return };
                 let option = ctx.option(&option_id);
                 let context = option.is_some_and(sel::is_context_option);
@@ -475,6 +477,7 @@ impl State {
             | SelectorAct::OpenFactoryKey { .. }
             | SelectorAct::SaveFactoryKey { .. }
             | SelectorAct::CancelFactoryKey
+            | SelectorAct::Account { .. }
             | SelectorAct::Wait
             | SelectorAct::CancelTurnAndSwitch
             | SelectorAct::CancelSwitch
@@ -605,9 +608,9 @@ fn subagent_selector_hooks(id: &str) -> SelectorHooks<State> {
 }
 
 /// The profile's model chip (`AgentModelSelector` on `ProfileRow`): the composer's pill and
-/// `SelectorPanelV2` over the profile's selector.
-pub(crate) fn profile_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer: &mut Vec<El>) -> El {
+/// panel over the profile's selector.
+pub(crate) fn profile_chip(s: &State, t: &'static Tokens, p: &Object, all: &[Object]) -> El {
     let id = p["id"].as_str().unwrap_or_default();
     let spec = s.subagent_selector_spec(p, all);
-    selector_chip(t, &spec, false, &subagent_selector_hooks(id), State::subagents_close_picker, layer)
+    selector_chip(t, &spec, ChipRoom::ALL, &subagent_selector_hooks(id), State::subagents_close_picker)
 }

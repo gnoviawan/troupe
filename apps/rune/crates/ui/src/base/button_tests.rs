@@ -133,3 +133,28 @@ fn a_trailing_element_stays_inside_and_the_label_gives_way() {
     assert!(b.rect[2] <= 160.0, "the button keeps to its room: {:?}", b.rect);
     assert!(chev.rect[0] + chev.rect[2] <= b.rect[0] + b.rect[2], "the chevron stays inside: {:?} in {:?}", chev.rect, b.rect);
 }
+
+#[test]
+fn an_icon_only_wait_swaps_the_glyph_for_the_spinner_in_place() {
+    let icons = |rt: &Runtime<S>| rt.elements().len();
+    let idle = run(|| Button::icon_only(&theme::icons::ARROW_UP, "Send", ButtonSize::IconSm).loading(false));
+    let busy = run(|| Button::icon_only(&theme::icons::ARROW_UP, "Send", ButtonSize::IconSm).loading(true));
+    assert_eq!(info(&idle).rect, info(&busy).rect, "the button keeps its size");
+    assert_eq!(icons(&idle), icons(&busy), "one mark at a time");
+}
+
+#[test]
+fn a_wrapping_button_grows_instead_of_leaving_its_container() {
+    fn narrow(_: &(), _: &mut Cx<()>) -> El {
+        let t = theme::tokens("termul", true);
+        let long = "Yes, and don't ask again for git push commands in this repository";
+        let button = |label: &str, key: &str| Button::new(label).size(ButtonSize::Sm).wrap().build(t).key(key.to_owned());
+        rune::col().items_start().child(rune::col().w(200.0).items_start().child(button(long, "b")).child(button("Allow", "short")))
+    }
+    let mut rt = Runtime::new((), narrow, (400.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let rect = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("the button").rect;
+    let long = rect("b");
+    assert!(long[2] <= 200.0 && long[3] > 36.0, "the long label wraps inside 200 points: {long:?}");
+    assert_eq!(rect("short")[3], 36.0, "one line keeps the size's own height");
+}

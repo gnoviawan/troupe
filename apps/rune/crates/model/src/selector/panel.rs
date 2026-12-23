@@ -323,6 +323,8 @@ pub struct PanelInputs<'a> {
     pub other_catalog: Option<ModelCatalog>,
     pub other_error: Option<&'a PrepareError>,
     pub favorites: &'a [FavoriteModel],
+    /// The desktop panel's tab row; without it `stable_tab_capacity` counts the slots.
+    pub tab_room: Option<super::tabs::TabRoom<'a>>,
     pub stable_tab_capacity: Option<usize>,
     pub reserve_more_tab: bool,
     pub update_agent_ids: &'a BTreeSet<String>,
@@ -352,9 +354,10 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         entries: inp.entries,
         agent_configs: inp.agent_configs,
     };
-    let tabs = match inp.stable_tab_capacity {
-        Some(cap) => stable_agent_tabs(&tab_source, cap),
-        None => {
+    let tabs = match (inp.tab_room, inp.stable_tab_capacity) {
+        (Some(room), _) => super::tabs::fit_agent_tabs(&tab_source, room),
+        (None, Some(cap)) => stable_agent_tabs(&tab_source, cap),
+        (None, None) => {
             let first = build_agent_tabs(&tab_source, super::tabs::MAX_VISIBLE_AGENT_TABS);
             if inp.reserve_more_tab && !first.overflow.is_empty() {
                 build_agent_tabs(&tab_source, 3)

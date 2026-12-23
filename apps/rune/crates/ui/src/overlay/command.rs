@@ -8,7 +8,7 @@ use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::kbd;
-use crate::paint::shadows;
+use crate::paint::{clipped, shadows};
 use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM};
 
 pub struct CommandItem {
@@ -192,12 +192,9 @@ impl<'a> Command<'a> {
             .label("Command palette")
             .w_full()
             .max_w(512.0)
-            .padding(1.0)
-            .radius(16.0)
             .fill(c.card)
-            .border(1.0, c.border)
-            .clip_rounded(16.0)
-            .child(self.shell(t, true));
+            .border(1.0, c.border);
+        let card = clipped(card, 16.0, col().padding(1.0).child(self.shell(t, true)));
         let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
         layer.push(scrim_animated(t, format!("{key}-scrim"), c.overlay.alpha(0.4)));
         layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));

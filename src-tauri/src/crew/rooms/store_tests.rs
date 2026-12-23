@@ -253,11 +253,8 @@ fn a_summary_shows_the_newest_post_and_who_works() {
     assert_eq!((last.text.as_str(), last.at), ("Ready", 9));
 }
 
-#[test]
-fn a_full_transcript_drops_its_oldest_finished_entries() {
-    let (store, _dir) = store();
-    let open = post(&store, "Still open", &["ana"], 1);
-    let held = MAX_ENTRIES;
+/// Stores `count` old messages nobody answers.
+fn fill(store: &RoomStore, count: i64) {
     store
         .db
         .lock()
@@ -265,9 +262,38 @@ fn a_full_transcript_drops_its_oldest_finished_entries() {
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
              INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
              SELECT 'old-' || i, 0, 'message', ?2, 'old-' || i, 'old', 1 FROM n",
-            params![held, GROUP],
+            params![count, GROUP],
         )
         .unwrap();
+}
+
+#[test]
+fn a_message_is_kept_as_long_as_one_of_its_turns() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Try this", &["ana", "ben"], 1);
+    for id in &ids[1..] {
+        run(&store, id);
+        finish(&store, id, End::Failed("turn_failed"));
+    }
+    fill(&store, MAX_ENTRIES - 3);
+
+    // Two entries over the cap: the message and its first turn are the oldest.
+    post(&store, "New", &["ana"], 2);
+    assert!(store.turn(&ids[1]).unwrap().is_none());
+    assert!(store.turn(&ids[2]).unwrap().is_some());
+    let text = store.message_text(&ids[0]).unwrap();
+    assert_eq!(text.as_deref(), Some("Try this"), "for a retry");
+
+    post(&store, "Newer", &[], 3);
+    assert!(store.entries(&ids).unwrap().is_empty());
+}
+
+#[test]
+fn a_full_transcript_drops_its_oldest_finished_entries() {
+    let (store, _dir) = store();
+    let open = post(&store, "Still open", &["ana"], 1);
+    let held = MAX_ENTRIES;
+    fill(&store, held);
     let new = post(&store, "New", &[], 2);
 
     let count = |sql: &str| -> i64 {

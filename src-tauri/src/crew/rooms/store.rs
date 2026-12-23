@@ -596,7 +596,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
 }
 
 /// Drops the oldest entries of a group, or of the hand-offs outside one, past
-/// the cap. What belongs to a request with a turn that is not over stays.
+/// the cap. What belongs to a request with a turn that is not over stays. A
+/// message goes with the last of its turns, which need it to be tried again,
+/// so a few entries more than the cap may be left.
 fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
     let held: i64 = tx.query_row(
         "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
@@ -607,11 +609,15 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let dropped = tx.execute(
-        "DELETE FROM entry WHERE seq IN (
+        "WITH old AS (
              SELECT seq FROM entry WHERE group_id IS ?1
              AND request_id NOT IN (SELECT request_id FROM entry
                                     WHERE state IN ('queued', 'running') AND group_id IS ?1)
-             ORDER BY seq LIMIT ?2)",
+             ORDER BY seq LIMIT ?2)
+         DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
+         AND NOT (kind = 'message' AND EXISTS (
+             SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
+             AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))",
         params![group, held - MAX_ENTRIES],
     )?;
     tx.execute(

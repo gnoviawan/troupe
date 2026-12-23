@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+mod clean_up;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod moves;
@@ -55,6 +56,8 @@ struct Active {
     /// Stops the turn in the member's chat. The row is ended by whoever
     /// cancels it.
     cancel: CancellationToken,
+    /// The chat that took the turn, when that could not be saved.
+    unsaved_chat: Option<String>,
 }
 
 /// What became of one try at a turn.
@@ -68,6 +71,8 @@ enum Outcome {
 /// A try that is over.
 struct Tried {
     turn: String,
+    /// See [`Active::unsaved_chat`].
+    chat: Option<String>,
     outcome: Outcome,
     at: i64,
 }
@@ -92,11 +97,13 @@ pub struct RoomsEngine {
     unsaved: Mutex<Vec<Tried>>,
     /// The groups of the last crew change, to see which ones went.
     groups: Mutex<HashSet<String>>,
+    /// The groups that are gone but could not be cleared. Locked before
+    /// `active`.
+    uncleared: Mutex<HashSet<String>>,
 }
 
 impl RoomsEngine {
-    /// An engine that takes messages. Its turns run after
-    /// [`Self::start_queue`].
+    /// An engine whose queue stays closed until [`Self::start_queue`].
     pub(crate) fn new(
         store: RoomStore,
         crew: Arc<CrewStore>,
@@ -119,6 +126,7 @@ impl RoomsEngine {
             runtime: OnceLock::new(),
             active: Mutex::default(),
             unsaved: Mutex::default(),
+            uncleared: Mutex::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -127,14 +135,20 @@ impl RoomsEngine {
                 engine.crew_changed(view);
             }
         });
-        engine.open();
         engine
     }
 
-    /// Starts due turns from here on. With a crew that is kept as found
-    /// nothing starts and nothing is lost.
+    /// Whether this host can read what a member said: a finished turn keeps
+    /// it, and it comes from the chat's saved history.
+    pub(super) fn can_read_replies(&self) -> bool {
+        self.acp.persistence().is_some()
+    }
+
+    /// Takes messages and starts due turns from here on. With a crew that is
+    /// kept as found nothing starts and nothing is lost.
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
         if self.crew.writable().is_ok() && self.runtime.set(runtime.clone()).is_ok() {
+            self.open();
             runtime.spawn(keep_starting(Arc::downgrade(self), Arc::clone(&self.due)));
             runtime.spawn(keep_sending(
                 Arc::downgrade(self),
@@ -239,6 +253,9 @@ impl RoomsEngine {
             .iter()
             .map(|id| target(&crew, id))
             .collect::<Result<Vec<_>, _>>()?;
+        if !self.is_cleared(group_id) {
+            return Err(RoomError::Unavailable);
+        }
 
         let entries = self
             .store
@@ -251,7 +268,7 @@ impl RoomsEngine {
         }
         let ids: Vec<String> = entries.iter().map(|entry| entry.id().to_string()).collect();
         watch::send_entries(&self.relay, &self.store, group_id, &ids);
-        self.groups_due.notify_one();
+        self.groups_changed();
         self.wake();
         Ok(entries)
     }
@@ -310,13 +327,13 @@ impl RoomsEngine {
         if self.crew.state().group(group).is_some() {
             return Ok(());
         }
-        self.store.delete_group(group)?;
+        self.clear_group(&mut self.uncleared.lock(), group);
         Err(CrewError::UnknownGroup(group.to_string()).into())
     }
 
     /// Ends the open turns of `scope` that `end` has an end for, and stops
-    /// the chats that run one. Holding `active` keeps a queued turn from
-    /// starting in between.
+    /// the chats that run one, also when the end could not be saved. Holding
+    /// `active` keeps a queued turn from starting in between.
     fn end_open(
         &self,
         scope: Scope<'_>,
@@ -332,10 +349,7 @@ impl RoomsEngine {
                 };
                 match self.store.finish(&turn.id, turn.state, end, now()) {
                     Ok(changed) => ended.extend(changed),
-                    Err(error) => {
-                        result = Err(error);
-                        break;
-                    }
+                    Err(error) => result = Err(error),
                 }
                 if let Some(running) = active.get(&turn.member_id) {
                     if running.turn == turn.id {
@@ -353,43 +367,24 @@ impl RoomsEngine {
 
     /// Follows a change of the crew. Runs under the crew's writer lock.
     fn crew_changed(&self, view: &CrewView) {
-        let crew = &view.state;
-        let now_there = group_ids(crew);
+        let now_there = group_ids(&view.state);
         let before = std::mem::replace(&mut *self.groups.lock(), now_there.clone());
-        for group in before.difference(&now_there) {
-            self.group_deleted(group);
-        }
-        for group in now_there.difference(&before) {
-            // A group that had this id and went while no host ran.
-            if let Err(error) = self.store.delete_group(group) {
-                log::warn!("[crew-rooms] old entries of {group} are left: {error}");
+        {
+            let mut uncleared = self.uncleared.lock();
+            for group in before.difference(&now_there) {
+                self.clear_group(&mut uncleared, group);
+                watch::send_deleted(&self.relay, group);
+            }
+            for group in now_there.difference(&before) {
+                // A group that had this id and went while no host ran.
+                self.clear_group(&mut uncleared, group);
             }
         }
-        let let_go = self.end_open(Scope::All, |turn| {
-            hired(crew, turn)
-                .is_none()
-                .then_some(End::Failed("member_gone"))
-        });
-        if let Err(error) = let_go {
-            log::warn!("[crew-rooms] turns of a let-go member are left: {error}");
-        }
+        self.end_let_go();
         if before != now_there {
-            self.groups_due.notify_one();
+            self.groups_changed();
         }
         self.wake();
-    }
-
-    fn group_deleted(&self, group: &str) {
-        let gone = self
-            .end_open(Scope::Group(group), |_| Some(End::Stopped))
-            .and_then(|_| self.store.delete_group(group));
-        match gone {
-            Ok(entries) => {
-                log::info!("[crew-rooms] group {group} is gone with its {entries} entries");
-            }
-            Err(error) => log::warn!("[crew-rooms] entries of {group} are left: {error}"),
-        }
-        watch::send_deleted(&self.relay, group);
     }
 
     /// Starts every queued turn that can start now. Answers how long the
@@ -398,9 +393,10 @@ impl RoomsEngine {
         if self.is_shutting_down() || !self.open() {
             return Some(ROUND);
         }
+        // First: a turn that is over because of the crew keeps that reason.
+        let is_clean = self.clean_up();
         self.save_again();
-        let crew = self.crew.state();
-        let followed = self.follow_up(&crew);
+        let followed = self.follow_up(&self.crew.state());
         let queued = match self.store.queued() {
             Ok(queued) => queued,
             Err(error) => {
@@ -408,10 +404,12 @@ impl RoomsEngine {
                 return Some(ROUND);
             }
         };
-        let idle = self.active.lock().is_empty() && self.unsaved.lock().is_empty();
-        if queued.is_empty() && idle && followed {
+        let is_saved = is_clean && followed && self.unsaved.lock().is_empty();
+        if queued.is_empty() && is_saved && self.active.lock().is_empty() {
             return None;
         }
+        // Read after the queue: a turn made for a new hire has it.
+        let crew = self.crew.state();
         let mut changed = Vec::new();
         for turn in &queued {
             match self.step(&crew, turn) {
@@ -436,17 +434,10 @@ impl RoomsEngine {
     /// Starts, ends or marks one queued turn. Answers the turn when it
     /// changed.
     fn step(self: &Arc<Self>, crew: &CrewState, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
-        let Some(member) = hired(crew, turn) else {
-            return self.give_up(turn, "member_gone");
+        let member = match seat(crew, turn) {
+            Ok(member) => member,
+            Err(reason) => return self.give_up(turn, reason),
         };
-        if let Some(id) = &turn.group_id {
-            let Some(group) = crew.group(id) else {
-                return self.give_up(turn, "group_deleted");
-            };
-            if !group.members.contains(&member.id) {
-                return self.give_up(turn, "not_in_group");
-            }
-        }
         if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
             return self.give_up(turn, "waited_too_long");
         }
@@ -464,8 +455,9 @@ impl RoomsEngine {
                 return self.store.set_waiting(&turn.id, Waiting::Busy);
             }
             // Under the lock: a let-go from here on finds the turn running
-            // and stops it.
-            if hired(&self.crew.state(), turn).is_none() {
+            // and stops it. The crew change that took the seat wakes the
+            // queue, and the next look ends the turn.
+            if seat(&self.crew.state(), turn).is_err() {
                 return Ok(None);
             }
             let Some(taken) = self.store.claim(&turn.id, now())? else {
@@ -479,6 +471,7 @@ impl RoomsEngine {
                 Active {
                     turn: turn.id.clone(),
                     cancel: cancel.clone(),
+                    unsaved_chat: None,
                 },
             );
             taken
@@ -507,15 +500,17 @@ impl RoomsEngine {
             Outcome::Wait(Waiting::Busy) => self.sink.times_freed() != freed,
             Outcome::Wait(Waiting::Paused) => !is_paused(&self.crew.state(), &turn.member_id),
         };
-        let tried = Tried {
-            turn: turn.id,
-            outcome,
-            at: now(),
-        };
-        let saved = {
+        let (tried, saved) = {
             let mut active = self.active.lock();
-            active.remove(&turn.member_id);
-            self.save(&tried)
+            let was = active.remove(&turn.member_id);
+            let tried = Tried {
+                turn: turn.id,
+                chat: was.and_then(|was| was.unsaved_chat),
+                outcome,
+                at: now(),
+            };
+            let saved = self.save(&tried);
+            (tried, saved)
         };
         let saved = self.settle(tried, saved);
         if look_again || !saved {
@@ -524,6 +519,9 @@ impl RoomsEngine {
     }
 
     fn save(&self, tried: &Tried) -> rusqlite::Result<Option<Turn>> {
+        if let Some(chat) = &tried.chat {
+            self.store.accepted(&tried.turn, chat)?;
+        }
         match tried.outcome.clone() {
             Outcome::Ended(end) => {
                 self.store
@@ -597,6 +595,10 @@ impl RoomsEngine {
                     "[crew-rooms] the chat of turn {} was not saved: {error}",
                     turn.id
                 );
+                // Saved with the end instead.
+                if let Some(active) = self.active.lock().get_mut(&turn.member_id) {
+                    active.unsaved_chat = Some(chat.clone());
+                }
             }
         }
         let end = self.sink.end_of(chat, &chat_turn_id(&turn.id));
@@ -674,7 +676,8 @@ impl RoomsEngine {
         })
     }
 
-    /// Cancels the turn in its chat, when that is what the chat runs.
+    /// Cancels the turn in its chat, when that is what the chat runs. The
+    /// chat's driver compares the turn again as it cancels.
     async fn stop_chat(
         &self,
         turn: &Turn,
@@ -684,7 +687,9 @@ impl RoomsEngine {
         if self.sink.running_turn(&chat.0) != Some(chat_turn_id(&turn.id)) {
             return;
         }
-        if self.acp.cancel_prompt(agent, chat.clone()).await.is_err() {
+        let turn_id = chat_turn_id(&turn.id);
+        let cancelled = self.acp.cancel_turn(agent, chat.clone(), turn_id).await;
+        if cancelled.is_err() {
             log::warn!("[crew-rooms] turn {} did not take the cancel", turn.id);
         }
     }
@@ -725,7 +730,17 @@ impl RoomsEngine {
         for (group, ids) in by_group {
             watch::send_entries(&self.relay, &self.store, group, &ids);
         }
-        self.groups_due.notify_one();
+        self.groups_changed();
+    }
+
+    /// The list of groups shows something new. While the queue is closed no
+    /// task sends it.
+    fn groups_changed(&self) {
+        if self.runtime.get().is_some() {
+            self.groups_due.notify_one();
+        } else {
+            watch::send_groups(&self.relay, &self.crew, &self.store);
+        }
     }
 }
 
@@ -766,6 +781,18 @@ async fn keep_starting(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
 fn hired<'a>(crew: &'a CrewState, turn: &Turn) -> Option<&'a CrewMember> {
     crew.member(&turn.member_id)
         .filter(|member| hire(member) == turn.hire)
+}
+
+/// The member `turn` was made for, or why it can no longer take it.
+fn seat<'a>(crew: &'a CrewState, turn: &Turn) -> Result<&'a CrewMember, &'static str> {
+    let member = hired(crew, turn).ok_or("member_gone")?;
+    if let Some(id) = &turn.group_id {
+        let group = crew.group(id).ok_or("group_deleted")?;
+        if !group.members.contains(&member.id) {
+            return Err("not_in_group");
+        }
+    }
+    Ok(member)
 }
 
 fn hire(member: &CrewMember) -> i64 {

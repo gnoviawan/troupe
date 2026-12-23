@@ -21,8 +21,12 @@ use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 
+#[path = "engine/clean_up_tests.rs"]
+mod clean_up_tests;
 #[path = "engine/hand_offs_tests.rs"]
 mod hand_offs_tests;
+#[path = "engine/queue_tests.rs"]
+mod queue_tests;
 
 const GROUP: &str = "launch";
 
@@ -79,6 +83,17 @@ fn start_with(
     persistence: Option<Arc<SessionPersistence>>,
     resolve: OwnedResolver,
 ) -> Host {
+    let host = with_closed_queue(dir, crew, persistence, resolve);
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    host
+}
+
+fn with_closed_queue(
+    dir: tempfile::TempDir,
+    crew: Arc<CrewStore>,
+    persistence: Option<Arc<SessionPersistence>>,
+    resolve: OwnedResolver,
+) -> Host {
     let sink = RoomsSink::new();
     let (relay, acp) = match persistence {
         Some(persistence) => {
@@ -101,7 +116,6 @@ fn start_with(
         sink,
         resolve,
     );
-    engine.start_queue(&tokio::runtime::Handle::current());
     Host {
         engine,
         crew,
@@ -119,11 +133,15 @@ fn host(members: &[&str], lead: Option<&str>) -> Host {
 
 /// Lets no change of a saved turn through, as a full disk does.
 fn fill_disk(dir: &std::path::Path) -> rusqlite::Connection {
+    fail_updates(dir, "UPDATE")
+}
+
+fn fail_updates(dir: &std::path::Path, which: &str) -> rusqlite::Connection {
     let db = rusqlite::Connection::open(dir.join(DB_FILE_NAME)).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER disk_full BEFORE UPDATE ON entry
-         BEGIN SELECT RAISE(ABORT, 'full'); END;",
-    )
+    db.execute_batch(&format!(
+        "CREATE TRIGGER disk_full BEFORE {which} ON entry
+         BEGIN SELECT RAISE(ABORT, 'full'); END;"
+    ))
     .unwrap();
     db
 }

@@ -9,10 +9,11 @@ name: Browser Conformance
 # `src-tauri/tests/browser_conformance/expected/`. Any result that differs
 # from those records fails the job.
 #
-# Draft pull requests run the Linux job only. macOS and Windows are separate
-# jobs because a job `if` cannot read `matrix`. A skipped job reports
-# success. They start when the pull request is not a draft, including on
-# ready_for_review with no new push.
+# Every pull request runs the Linux job. macOS and Windows run on dev after the
+# merge, and on a ready pull request that changes a file with platform or browser code
+# (scripts/ci/native-legs.mjs). They are separate jobs because a job `if` cannot
+# read `matrix`. A skipped job reports success. Dev runs one at a time, so many
+# merges share one run. To run every OS on a branch, dispatch this workflow.
 
 on:
   pull_request:
@@ -22,6 +23,15 @@ on:
       - "src-tauri/**"
       - ".github/workflows/browser-conformance.yml"
       - ".github/workflows/browser-conformance-run.yml"
+      - "scripts/ci/native-legs.mjs"
+  push:
+    branches: [dev]
+    paths:
+      - "src-tauri/**"
+      - ".github/workflows/browser-conformance.yml"
+      - ".github/workflows/browser-conformance-run.yml"
+      - "scripts/ci/native-legs.mjs"
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -29,9 +39,42 @@ permissions:
 
 concurrency:
   group: browser-conformance-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Conformance scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      legs: ${{ steps.legs.outputs.legs }}
+    steps:
+      - name: Checkout
+        if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Decide the OS legs
+        id: legs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            legs=all
+          elif [ "$IS_DRAFT" = "true" ]; then
+            legs=linux
+          else
+            legs=$(node scripts/ci/native-legs.mjs --base "$BASE_SHA" src-tauri .github/workflows/browser-conformance.yml .github/workflows/browser-conformance-run.yml)
+          fi
+          echo "OS legs: $legs"
+          echo "legs=$legs" >> "$GITHUB_OUTPUT"
+
   conformance-linux:
     name: Clippy and conformance (Linux)
     uses: ./.github/workflows/browser-conformance-run.yml
@@ -44,7 +87,8 @@ jobs:
   conformance-macos:
     name: Clippy and conformance (macOS)
     # workflow_call has no draft flag, so a caller still runs this job.
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.legs == 'all'
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:
       contents: read
@@ -54,7 +98,8 @@ jobs:
 
   conformance-windows:
     name: Clippy and conformance (Windows)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.legs == 'all'
     uses: ./.github/workflows/browser-conformance-run.yml
     permissions:
       contents: read

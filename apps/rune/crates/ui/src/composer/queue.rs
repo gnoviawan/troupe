@@ -10,7 +10,10 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::base::{IconActionButton, IconActionSize};
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
+use crate::base::diff_stat_counts::tabular;
+use crate::pointer;
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS};
+use crate::{Button, ButtonSize, ButtonVariant};
 
 pub type OnQueue<S> = Rc<dyn Fn(&mut S, QueueAct, &mut Tx)>;
 
@@ -45,8 +48,9 @@ pub struct QueueSpec<'a> {
     pub phone: bool,
     /// The last reorder's words for the panel's live region (`aria-live="polite"`).
     pub announcement: &'a str,
-    /// The agent takes input into its running turn, so Steer does not stop it.
-    pub steer_joins_turn: bool,
+    /// Steer's offer, none while the chat reopens (nothing can be sent yet): whether the agent
+    /// takes input into its running turn, so Steer does not stop it.
+    pub steer_joins_turn: Option<bool>,
 }
 
 /// The Steer button's tooltip (`PromptQueuePanel`'s `hint`).
@@ -54,19 +58,15 @@ pub fn steer_hint(steer_joins_turn: bool) -> &'static str {
     if steer_joins_turn { "Send this into the running turn" } else { "Stop the turn and send this now" }
 }
 
-/// The row pitch a drag steps by: the row's height and the list's 2-point gap.
-pub fn row_pitch(phone: bool) -> f32 {
-    row_height(phone) + 2.0
-}
-
-fn row_height(phone: bool) -> f32 {
-    if phone { 44.0 } else { 28.0 }
+/// A row's height, which a drag steps by.
+pub fn row_height(phone: bool) -> f32 {
+    if phone { 44.0 } else { 36.0 }
 }
 
 /// The place a handle drag lands on: the place it started from, moved by whole rows of pointer
 /// travel, inside the list.
 pub fn drag_target(from: usize, dy: f32, count: usize, phone: bool) -> usize {
-    let moved = (from as f32 + (dy / row_pitch(phone)).round()).max(0.0);
+    let moved = (from as f32 + (dy / row_height(phone)).round()).max(0.0);
     (moved as usize).min(count.saturating_sub(1))
 }
 
@@ -78,6 +78,15 @@ pub fn key_target(key: &KeyEvent, at: usize, count: usize) -> Option<usize> {
         Key::Down if plain => Some(at + 1).filter(|&to| to < count),
         _ => None,
     }
+}
+
+/// Between a row's actions with a mouse.
+const ACTION_GAP: f32 = 2.0;
+
+/// How far an action's hit box reaches past its 24-point slot. Actions stand that much further
+/// apart, as in `icon_action_group`, so that no box covers another.
+fn finger_reach() -> f32 {
+    if pointer::coarse() { (pointer::TOUCH_TARGET - 24.0) / 2.0 } else { 0.0 }
 }
 
 /// An icon action of a queue row: `IconActionButton` at its 24 px `sm` slot.
@@ -131,26 +140,23 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
     let key = spec.key;
     // On the phone the actions always show, so each names its row.
     let named = |verb: &str| if spec.phone { format!("{verb}: {}", item.summary) } else { verb.to_owned() };
-    let steer = on.clone();
-    let id = item.id.clone();
     // Hidden until the row's hover or keyboard focus; always shown on the phone.
     let on_hover = |action: El| if spec.phone { action } else { action.group_opacity(0.0, 1.0) };
-    let steer_button = row()
-        .key(format!("{key}-queue-steer-{n}"))
-        .h(22.0)
-        .px(8.0)
-        .center()
-        .radius(6.0)
-        .fill(c.muted)
-        .border(0.5, c.border)
-        .role("button")
-        .label(named("Steer"))
-        .help(steer_hint(spec.steer_joins_turn))
-        .child(text("Steer").font(TEXT_XS_MEDIUM).color(c.foreground))
-        .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx));
-    // An agent that takes input mid-turn shows Steer at rest: nothing else says it can.
-    let steer_button = if spec.steer_joins_turn { steer_button } else { on_hover(steer_button) };
-    let mut actions = row().gap(2.0).items_center().child(steer_button);
+    let steer = spec.steer_joins_turn.map(|joins| {
+        let (steer, id) = (on.clone(), item.id.clone());
+        let button = Button::new("Steer").variant(ButtonVariant::Ghost).icon(&super::glyphs::CORNER_DOWN_RIGHT).glyph(12.0);
+        let button = if spec.phone { button.size(ButtonSize::Touch) } else { button.size(ButtonSize::Xs).fill(c.foreground.alpha(0.1)) };
+        let button = button
+            .build(t)
+            .key(format!("{key}-queue-steer-{n}"))
+            .label(named("Steer"))
+            .help(steer_hint(joins))
+            .help_side(rune::Side::Top)
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| steer(s, QueueAct::Steer(id.clone()), tx));
+        // An agent that takes input mid-turn shows Steer at rest: nothing else says it can.
+        if joins { button } else { on_hover(button) }
+    });
+    let mut actions = row().gap(ACTION_GAP + 2.0 * finger_reach()).items_center().children(steer);
     if item.editable {
         actions = actions.child(on_hover(queue_icon(t, format!("{key}-queue-edit-{n}"), &i::EDIT, named("Edit"), "Edit", QueueAct::Edit(item.id.clone()), on)));
     }
@@ -173,8 +179,8 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .key(format!("{key}-queue-row-{}", item.id))
         .w_full()
         .min_h(row_height(spec.phone))
-        .pl(8.0)
-        .pr(3.0)
+        .pl(6.0)
+        .pr(4.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
@@ -183,8 +189,8 @@ fn queue_row<S: 'static>(t: &Tokens, spec: &QueueSpec, n: usize, item: &QueueRow
         .child(lead)
         .child(
             text(item.summary.clone())
-                .font(TEXT_XS)
-                .color(c.muted_foreground)
+                .font(if spec.phone { TEXT_TOUCH } else { TEXT_SM })
+                .color(c.foreground)
                 .truncate()
                 .shrink()
                 .grow(1.0),
@@ -202,20 +208,21 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
     let count = spec.rows.len();
     let toggle = on.clone();
     let clear = queue_icon(t, format!("{key}-queue-clear"), &i::X, "Clear queue".to_owned(), "Clear queue", QueueAct::Clear, on);
+    let head = if spec.phone { row_height(true) } else { 32.0 };
     let header = row()
         .key(format!("{key}-queue-head"))
         .w_full()
-        .min_h(28.0)
-        .pr(3.0)
-        .gap(6.0)
+        .h(head)
+        .pr(4.0)
+        .gap(finger_reach())
         .items_center()
         .child(
             row()
                 .key(format!("{key}-queue-toggle"))
                 .grow(1.0)
                 .min_w(0.0)
-                .h(28.0)
-                .pl(8.0)
+                .h_full()
+                .pl(6.0)
                 .gap(6.0)
                 .items_center()
                 .role("button")
@@ -225,7 +232,7 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
                         icon(if spec.open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground),
                     ),
                 )
-                .child(text(format!("{count} queued")).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
+                .child(text(format!("{count} queued")).font(tabular(if spec.phone { TEXT_TOUCH } else { TEXT_XS })).color(c.muted_foreground))
                 .on_press(move |s: &mut S, tx: &mut rune::Tx| toggle(s, QueueAct::Toggle, tx)),
         )
         .child(clear);
@@ -237,11 +244,11 @@ pub fn queue_panel<S: 'static>(t: &'static Tokens, spec: &QueueSpec, on: &OnQueu
         .live_region(rune::LiveRegion::Polite)
         .size(0.0, 0.0);
     let mut panel =
-        crate::paint::pad(col().key(format!("{key}-queue")).w_full().gap(2.0), [6.0; 4]).child(header).child(live);
+        crate::paint::pad(col().key(format!("{key}-queue")).w_full(), [8.0, 8.0, 6.0, 8.0]).child(header).child(live);
     if spec.open {
         for (n, item) in spec.rows.iter().enumerate() {
             panel = panel.child(queue_row(t, spec, n, item, on));
         }
     }
-    Some(col().w_full().child(panel).child(el().w_full().h(0.5).fill(c.border)))
+    Some(col().w_full().child(panel).child(row().w_full().px(8.0).child(el().w_full().h(0.5).fill(c.border))))
 }

@@ -142,6 +142,22 @@ fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<V
     Ok(json!({ "entries": entries }))
 }
 
+/// The reply of a command that ran before, from what it stored.
+pub(super) fn stored_reply(request: &str, payload: &Value, command: &str) -> Option<Value> {
+    let rooms = crate::crew::rooms::installed()?;
+    let id = |key: &str| payload.get(key).and_then(Value::as_str);
+    if request == "crew_group_send" {
+        let entries = rooms.store().sent(id("groupId")?, command).ok()?;
+        return (!entries.is_empty()).then(|| json!({ "entries": entries }));
+    }
+    let turn = id("turnId")?;
+    let turn = match request {
+        "crew_turn_continue" => rooms.store().went_on(turn, command),
+        _ => rooms.store().retried(turn, command),
+    };
+    Some(json!({ "turn": entry(turn.ok()??) }))
+}
+
 fn stop(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
     let parsed: StopPayload = parse(payload, "one of turnId, requestId")?;
     let stopped = match (parsed.turn_id, parsed.request_id) {

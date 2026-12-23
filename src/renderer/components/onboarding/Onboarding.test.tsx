@@ -17,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   land: vi.fn(),
   log: vi.fn(),
   telemetryGet: vi.fn(),
-  telemetrySet: vi.fn()
+  telemetrySet: vi.fn(),
+  telemetryStep: vi.fn()
 }))
 
 vi.mock('@/hooks/use-resolved-supported-acp-agents', () => ({
@@ -47,7 +48,8 @@ vi.mock('./land-onboarding', () => ({ landOnboarding: mocks.land }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: mocks.log }))
 vi.mock('@/lib/telemetry-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/telemetry-api')>()),
-  telemetryApi: { get: mocks.telemetryGet, set: mocks.telemetrySet }
+  telemetryApi: { get: mocks.telemetryGet, set: mocks.telemetrySet },
+  reportOnboardingStep: mocks.telemetryStep
 }))
 
 const FRESH_HOST = {
@@ -177,6 +179,12 @@ describe('Onboarding', () => {
     expect(mocks.land).toHaveBeenCalledTimes(1)
     expect(mocks.land).toHaveBeenCalledWith({ agent: claude, projectId: 'p-app' }, onClose)
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+    expect(mocks.telemetryStep.mock.calls).toEqual([
+      ['welcome', 'completed'],
+      ['agents', 'completed'],
+      ['privacy', 'completed'],
+      ['project', 'completed']
+    ])
   })
 
   it('installs a row agent from its Install action', async () => {
@@ -211,6 +219,12 @@ describe('Onboarding', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }))
 
     expect(mocks.land).toHaveBeenCalledWith({ agent: null, projectId: null }, onClose)
+    expect(mocks.telemetryStep.mock.calls).toEqual([
+      ['welcome', 'completed'],
+      ['agents', 'skipped'],
+      ['privacy', 'completed'],
+      ['project', 'skipped']
+    ])
   })
 
   it('keeps the agent pick when the user goes back from the privacy step', () => {

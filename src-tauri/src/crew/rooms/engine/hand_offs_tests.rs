@@ -642,6 +642,7 @@ async fn a_hand_off_put_back_after_the_limit_leaves_the_limit_turn() {
 
     let tried = Tried {
         turn: asked.id.clone(),
+        chat: None,
         outcome: Outcome::Wait(Waiting::Busy),
         at: now(),
     };
