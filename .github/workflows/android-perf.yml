@@ -17,6 +17,11 @@ name: Android perf
 #   commit pushed by CI would not trigger the run that checks it).
 #
 # Emulator numbers are noisy: compare them with each other, not with a phone.
+#
+# Both jobs run on every push to feat/android, so each merge is compared with the trunk before it.
+# A PR runs them only when it changes this workflow or a perf harness: one run holds two of the
+# account's 20 runners, one of them for about 45 minutes. To measure a branch before it merges,
+# dispatch the workflow on it with `base_sha` set to its merge base with feat/android.
 
 on:
   pull_request:
@@ -24,7 +29,9 @@ on:
     branches: [feat/android, dev]
     paths:
       - '.github/workflows/android-perf.yml'
-      - 'apps/android/**'
+      - 'apps/android/macrobenchmark/**'
+      - 'apps/android/benchmark-journeys/**'
+      - 'apps/android/baselineprofile/**'
       - 'tools/perf-android/**'
   push:
     branches: [feat/android]
@@ -43,7 +50,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A push compares against the push before it, so each one runs to the end. Cancelling
+  # one would leave its merge unmeasured.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
