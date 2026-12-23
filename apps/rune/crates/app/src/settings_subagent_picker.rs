@@ -389,6 +389,7 @@ impl State {
             update_agent_ids: BTreeSet::new(),
             can_refresh_models: false,
             models_refreshing: false,
+            search_loading: BTreeSet::new(),
             empty_chat: false,
             turn_busy: false,
             current_agent_name: pill.agent_name.or_else(|| agent_name.clone()).unwrap_or_else(|| "The agent".to_owned()),

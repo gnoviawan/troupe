@@ -434,6 +434,7 @@ impl State {
         let models_refreshing = refresh_target
             .as_ref()
             .is_some_and(|target| self.session.chat.acp.prepare_status(target, &ctx.cwd).preparing);
+        let search_loading = self.selector_search_waits(&ctx, &draft.selector, &projection).into_iter().collect();
         // Another agent asks for a sign-in: the panel opens its setup.
         let other_sign_in = match &projection.view {
             PanelView::Error { sign_in_tab: Some(tab), .. } => {
@@ -471,6 +472,7 @@ impl State {
             update_agent_ids: BTreeSet::new(),
             can_refresh_models: refresh_target.is_some(),
             models_refreshing,
+            search_loading,
             empty_chat,
             turn_busy,
             current_agent_name: pill.agent_name.unwrap_or_else(|| "The agent".to_owned()),
