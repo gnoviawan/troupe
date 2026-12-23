@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 77, tested 25, todo 758.
+Progress on rows that aren't skipped: no property 3, partial 78, tested 25, todo 757.
 
 ## Rows
 
@@ -341,7 +341,7 @@ Progress on rows that aren't skipped: no property 3, partial 77, tested 25, todo
 | `5a7b9f631` | 2026-11-11 | #1810 | server | in scope | todo |  |  | fix(server): answer a conditional HEAD with a 304 that has no content-length (#1810) |
 | `5aa381ef7` | 2026-11-11 | #1809 | chat | needs Rune check | todo |  |  | fix(chat): show the real title of a chat opened on a watching device (#1809) |
 | `2d3bd3572` | 2026-11-10 | #1805 | chat-list | needs Rune check | todo |  |  | fix(chat-list): keep the derived title on watching devices when a turn ends (#1805) |
-| `f0ee5db04` | 2026-11-08 | #1792 | bug-report | in scope | todo |  |  | fix(bug-report): accept issue links under both repo names through the rename (#1792) |
+| `f0ee5db04` | 2026-11-08 | #1792 | bug-report | in scope | partial | parse_issue_url takes the first whitespace-separated token shaped https://github.com/gnoviawan/<termul or troupe>/issues/<digits> from random gh output, past decoys (other owners or repos, pull links, empty, lettered, slashed or queried numbers, a capitalized owner, http, bare words) and any whitespace (tested in a harness of the production code and in CI). The gh -R HOST/OWNER/REPO form of the issue repo: example tests only | `the_first_issue_link_under_either_name_is_taken` in `src-tauri/src/diagnostics/issue_url_props_tests.rs` | fix(bug-report): accept issue links under both repo names through the rename (#1792) |
 | `e71aaedc7` | 2026-11-08 | #1769 | browser | in scope | todo |  |  | fix(browser): count a change event as a finished webkit upload (#1769) |
 | `f10be9155` | 2026-11-08 | #1791 | rebrand | skipped | tooling/scripts only |  |  | fix(rebrand): keep the old repo URLs that 0.4.x servers need through the repo rename (#1791) |
 | `fdf7ecaa3` | 2026-11-08 | #1790 | ci | needs review | todo |  |  | fix(ci): stop the Windows conformance build running out of memory (#1790) |
