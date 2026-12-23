@@ -2018,7 +2018,7 @@ pub fn run() {
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));
             let mcp_servers = automation::mcp::store_servers(mcp_store);
-            match automation::service::AutomationService::open(
+            let automations = match automation::service::AutomationService::open(
                 &app_data_dir,
                 Arc::clone(&acp_manager),
                 project_roots,
@@ -2050,11 +2050,14 @@ pub fn run() {
                         Arc::downgrade(&service),
                         Arc::clone(&ws_relay),
                     ));
-                    automation::service::install(service);
+                    Some(service)
                 }
-                Err(error) => log::error!("[Automation] unavailable: {error}"),
-            }
-            crew::rooms::start_queue(tauri::async_runtime::handle().inner());
+                Err(error) => {
+                    log::error!("[Automation] unavailable: {error}");
+                    None
+                }
+            };
+            crew::rooms::start_queue(automations, tauri::async_runtime::handle().inner());
 
             // Host-owned browser policy (allow-list, pre-approvals, global
             // profile switch). The relay sink carries `browser_policy_changed`
