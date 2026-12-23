@@ -2,21 +2,24 @@
 //
 //   node scripts/ci/native-legs.mjs --base <sha> <path>...
 //
-// Prints `all` when the diff from <sha> to HEAD under the given paths changes
-// code that behaves differently per OS, and `linux` when it does not. The legs
-// a PR skips run on dev after the merge. A base that cannot be read prints
-// `all`: a run that cannot tell pays for the legs.
+// Prints `all` when a file changed since <sha> under the given paths holds code
+// that differs per OS, and `linux` when none does. It reads the whole file and
+// not the changed lines, because an edit inside a `#[cfg(windows)]` block does
+// not show the attribute in the diff. The legs a PR skips run on dev after the
+// merge. A base that cannot be read prints `all`: a run that cannot tell pays
+// for the legs.
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 
-const PLATFORM_LINE =
-  /target_os|target_family|target_vendor|\bcfg(_attr)?!?\s*\(.*\b(windows|unix|macos)\b|windows_sys|\bobjc2?\b|std::os::|MAIN_SEPARATOR/
+const PLATFORM_CODE =
+  /\bcfg(_attr)?!?\s*\([^\]]*?\b(windows|unix|macos|target_os|target_family|target_vendor)\b|windows_sys|\bobjc2?\b|std::os::|MAIN_SEPARATOR/
 
-// Dependency and pin bumps, build scripts, workflows, files named for one OS, and
-// the browser code, which drives a different webview engine on each OS.
+// Dependency and pin bumps, build settings, workflows, files named for one OS,
+// and the browser code, which drives a different webview engine on each OS.
 const PLATFORM_FILE = new RegExp(
   [
     '(^|/)(Cargo\\.(toml|lock)|rune\\.pin|build\\.rs)$',
+    '(^|/)\\.cargo/',
     '^\\.github/',
     'windows|win32|macos|darwin|conpty|appkit',
     'webview|webkit|browser_(automation|host|tab|conformance|fixture)'
@@ -24,16 +27,35 @@ const PLATFORM_FILE = new RegExp(
   'i'
 )
 
-export function needsAllLegs(files, diff) {
-  if (files.some((file) => PLATFORM_FILE.test(file))) return true
-  return diff.split('\n').some((line) => /^[+-](?![+-]{2} )/.test(line) && PLATFORM_LINE.test(line))
+function git(...args) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    maxBuffer: 512 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
 }
 
-function git(...args) {
-  return execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
-    encoding: 'utf8',
-    maxBuffer: 512 * 1024 * 1024
-  })
+// `--no-renames` lists a moved file as one deleted and one added path. Status
+// says which side has the file, so a failed read is an error and not "absent".
+function changedFiles(base, paths) {
+  const fields = git('diff', '--name-status', '--no-renames', '-z', base, 'HEAD', '--', ...paths)
+  const parts = fields.split('\0').filter(Boolean)
+  return Array.from({ length: parts.length / 2 }, (_, i) => ({
+    status: parts[2 * i],
+    path: parts[2 * i + 1]
+  }))
+}
+
+function legs(base, paths) {
+  const from = git('merge-base', base, 'HEAD').trim()
+  const files = changedFiles(from, paths)
+  if (files.some(({ path }) => PLATFORM_FILE.test(path))) return 'all'
+  for (const { status, path } of files) {
+    if (!path.endsWith('.rs')) continue
+    if (status !== 'A' && PLATFORM_CODE.test(git('show', `${from}:${path}`))) return 'all'
+    if (status !== 'D' && PLATFORM_CODE.test(git('show', `HEAD:${path}`))) return 'all'
+  }
+  return 'linux'
 }
 
 function main([flag, base, ...paths]) {
@@ -41,13 +63,9 @@ function main([flag, base, ...paths]) {
     throw new Error('usage: native-legs.mjs --base <sha> <path>...')
   }
   try {
-    const range = [`${base}...HEAD`, '--', ...paths]
-    const files = git('diff', '--name-only', '--no-renames', '-z', ...range).split('\0')
-    return needsAllLegs(files.filter(Boolean), git('diff', '-U0', '--no-renames', ...range))
-      ? 'all'
-      : 'linux'
+    return legs(base, paths)
   } catch (error) {
-    console.error(`native-legs: cannot read the diff from "${base}": ${error.message}`)
+    console.error(`native-legs: cannot read the changes since "${base}": ${error.message}`)
     return 'all'
   }
 }

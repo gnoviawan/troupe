@@ -10,7 +10,7 @@ name: Browser Conformance
 # from those records fails the job.
 #
 # Every pull request runs the Linux job. macOS and Windows run on dev after the
-# merge, and on a ready pull request whose diff changes platform or browser code
+# merge, and on a ready pull request that changes a file with platform or browser code
 # (scripts/ci/native-legs.mjs). They are separate jobs because a job `if` cannot
 # read `matrix`. A skipped job reports success. Dev runs one at a time, so many
 # merges share one run. To run every OS on a branch, dispatch this workflow.
@@ -23,12 +23,14 @@ on:
       - "src-tauri/**"
       - ".github/workflows/browser-conformance.yml"
       - ".github/workflows/browser-conformance-run.yml"
+      - "scripts/ci/native-legs.mjs"
   push:
     branches: [dev]
     paths:
       - "src-tauri/**"
       - ".github/workflows/browser-conformance.yml"
       - ".github/workflows/browser-conformance-run.yml"
+      - "scripts/ci/native-legs.mjs"
   workflow_dispatch:
   workflow_call:
 

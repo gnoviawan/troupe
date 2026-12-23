@@ -45,10 +45,11 @@ test('an ordinary Rust change stays on Linux', () => {
 for (const line of [
   '#[cfg(windows)]',
   '#[cfg(all(test, unix))]',
+  '#[cfg(\n    windows\n)]',
   'if cfg!(target_os = "macos") {}',
   'use std::os::unix::fs::PermissionsExt;'
 ]) {
-  test(`adding or removing \`${line}\` needs every OS`, () => {
+  test(`adding or removing ${JSON.stringify(line)} needs every OS`, () => {
     const plain = { 'src/a.rs': 'fn a() {}\n' }
     const gated = { 'src/a.rs': `${line}\nfn a() {}\n` }
     assert.equal(verdict(plain, gated), 'all')
@@ -56,12 +57,18 @@ for (const line of [
   })
 }
 
-test('an untouched platform line next to the change does not count', () => {
+test('an edit inside a block for one OS needs every OS', () => {
+  const windowsJob = (body) => `#[cfg(windows)]\nmod job {\n  fn a() {\n    ${body}\n  }\n}\n`
   assert.equal(
-    verdict(
-      { 'src/a.rs': '#[cfg(windows)]\nfn a() {}\nfn b() {}\n' },
-      { 'src/a.rs': '#[cfg(windows)]\nfn a() {}\nfn b() { c() }\n' }
-    ),
+    verdict({ 'src/a.rs': windowsJob('b();') }, { 'src/a.rs': windowsJob('c();') }),
+    'all'
+  )
+})
+
+test('platform code in a file the change does not touch does not count', () => {
+  const other = { 'src/other.rs': '#[cfg(windows)]\nfn a() {}\n' }
+  assert.equal(
+    verdict({ ...other, 'src/a.rs': 'fn a() {}\n' }, { 'src/a.rs': 'fn b() {}\n' }),
     'linux'
   )
 })
@@ -70,6 +77,7 @@ for (const file of [
   'src/Cargo.lock',
   'src/x/Cargo.toml',
   'src/rune.pin',
+  'src/.cargo/config.toml',
   'src/pty/conpty.rs',
   'src/browser_automation/engine.rs'
 ]) {

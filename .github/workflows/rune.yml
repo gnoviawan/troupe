@@ -2,8 +2,9 @@ name: Rune
 
 # Builds and tests the apps/rune workspace and renders the `hello` window
 # headless, uploading each `hello --snap` PNG as an artifact. Linux runs on every
-# PR; macOS and Windows run on dev after the merge, and on a PR whose diff
-# changes platform code (scripts/ci/native-legs.mjs) or a dispatch with `all_os`. On Linux it also opens `hello` under Xvfb and drives the real
+# PR; macOS and Windows run on dev after the merge, on a PR that changes a file
+# with platform code (scripts/ci/native-legs.mjs), and on a dispatch with
+# `all_os`. On Linux it also opens `hello` under Xvfb and drives the real
 # window through the live driver (scripts/rune/drive-hello.sh), and snapshots one
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
@@ -191,7 +192,10 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'scripts/ci/native-legs*'
       - 'crates/troupe-fuzzy/**'
+      - 'crates/troupe-protocol/**'
+      - 'crates/troupe-update/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
     inputs:
