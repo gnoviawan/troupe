@@ -387,7 +387,7 @@ mod discovery;
 #[path = "server_devices_client.rs"]
 mod client;
 use client::running_command;
-pub(crate) use discovery::{write_control_discovery, remove_control_discovery};
+pub(crate) use discovery::{control_ports, remove_control_discovery, write_control_discovery};
 
 pub(crate) use crate::server_devices_control::{
     control_devices_access, control_devices_approval_get, control_devices_approval_post,

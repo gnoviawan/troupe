@@ -7,7 +7,7 @@ interface SettingsSwitchRowProps {
   /** Control id; the row's id is `rowId(id)` so search can jump to it. */
   id: string
   label: string
-  description: string
+  description?: string
   checked: boolean
   disabled?: boolean
   onToggle: (enabled: boolean) => void
@@ -36,7 +36,7 @@ export function SettingsSwitchRow({
       <Switch
         id={id}
         size={isMobileShell ? 'ios' : 'default'}
-        aria-describedby={settingsDescriptionId(id)}
+        aria-describedby={description ? settingsDescriptionId(id) : undefined}
         checked={checked}
         disabled={disabled}
         onCheckedChange={onToggle}
