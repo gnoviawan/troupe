@@ -760,7 +760,7 @@ async function run() {
   await step("find the group's marker in Bo's own chat", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await poll('the group marker', { contains: 'Group · Shop team' }, 15_000)
+    await poll('the group marker', { keyPrefix: 'crew-group-marker-' }, 15_000)
     return await snapSettled('group-marker')
   })
 

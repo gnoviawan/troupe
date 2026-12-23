@@ -317,3 +317,10 @@ fn work_below_a_hand_off_is_open_until_the_whole_chain_ended() {
     entries[7] = handoff("deep", 8, "again", "Bima", "Leo", done);
     assert!(open(&entries, "bima").is_empty());
 }
+
+#[test]
+fn a_group_turns_post_is_told_from_a_persons_message() {
+    assert_eq!(chat_marker("Group · Shop team\n\nCount the beans."), Some(("Shop team", "Count the beans.")));
+    assert_eq!(chat_marker("Routine · Shop team\n\nCount the beans."), None);
+    assert_eq!(chat_marker("Which Group · is it?"), None);
+}

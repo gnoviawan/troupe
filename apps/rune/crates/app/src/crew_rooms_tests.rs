@@ -625,3 +625,18 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         }
     }
 }
+
+#[test]
+fn a_group_turn_in_the_members_own_chat_is_a_marker() {
+    let mut s = scene(crew::simple_scene);
+    let post = json!({
+        "id": "post", "role": "user", "streaming": false, "timestamp": 0.0,
+        "blocks": [{"type": "text", "text": "Group · Shop team\n\nCount the beans."}],
+    });
+    let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
+    messages.insert(0, serde_json::from_value(post).expect("a message"));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-marker-post") && !says(&rt, "Count the beans."));
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(present(&rt, "crew-group-marker-body-post") && says(&rt, "Count the beans."));
+}
