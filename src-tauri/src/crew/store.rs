@@ -123,7 +123,7 @@ impl CrewStore {
                 ""
             }
         );
-        let asking = Asking::default();
+        let asking = Asking::open(data_dir, &state);
         let asks = asking.view(&state);
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
         Self {

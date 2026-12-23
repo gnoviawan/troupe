@@ -24,6 +24,7 @@
 
 pub mod approvals;
 pub mod asking;
+mod chat_modes;
 pub mod follow_up;
 pub mod requests;
 pub mod chat;

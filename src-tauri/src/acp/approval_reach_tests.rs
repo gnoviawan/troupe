@@ -6,6 +6,7 @@ const CODEX: &str = "acp-registry:codex-acp";
 const CURSOR: &str = "acp-registry:cursor";
 const DEVIN: &str = "acp-registry:devin";
 const ANTIGRAVITY: &str = "acp-registry:antigravity-acp";
+const GOOSE: &str = "acp-registry:goose";
 
 fn in_mode(mode: &str) -> SessionControls {
     SessionControls {
@@ -25,7 +26,7 @@ type AgentModes = (&'static str, &'static str, &'static [(&'static str, u8)]);
 /// so a device that may not approve is held to one that asks.
 #[test]
 fn every_mode_the_agents_report_has_its_level() {
-    let agents: [AgentModes; 5] = [
+    let agents: [AgentModes; 6] = [
         (CLAUDE, "default", &[
             ("default", ASKS), ("acceptEdits", PARTLY), ("plan", ASKS),
             ("auto", SELF_REVIEW), ("bypassPermissions", NEVER_ASKS),
@@ -40,17 +41,22 @@ fn every_mode_the_agents_report_has_its_level() {
             ("plan", ASKS), ("bypass", NEVER_ASKS),
         ]),
         (ANTIGRAVITY, "default", &[("default", ASKS), ("accept-edits", PARTLY), ("plan", ASKS)]),
+        // Its `auto` approves everything, and its start mode is the user's.
+        (GOOSE, "approve", &[
+            ("approve", ASKS), ("smart_approve", SELF_REVIEW), ("auto", NEVER_ASKS), ("chat", ASKS),
+        ]),
     ];
     for (agent, start, modes) in agents {
-        let known = (agent != CLAUDE).then(|| mode_reach(start));
+        let known = (agent != CLAUDE && agent != GOOSE).then(|| mode_reach(start));
         assert_eq!(start_reach(agent), known, "{agent}");
         for (mode, level) in modes {
-            assert_eq!(known_reach(mode), Some(*level), "{agent} {mode}");
+            assert_eq!(rating(agent, mode).map(|r| r.reach), Some(*level), "{agent} {mode}");
+            assert_eq!(mode_reach_on(agent, mode), *level, "{agent} {mode}");
             // From any mode, a device may return to the start level, and
             // never go above it.
             for controls in [None, Some(in_mode("plan")), Some(in_mode(start))] {
                 assert_eq!(
-                    mode_asks_less(controls.as_ref(), agent, mode),
+                    mode_asks_less(controls.as_ref(), agent, start_baseline(agent), mode),
                     *level > mode_reach(start),
                     "{agent} {mode}"
                 );
@@ -73,7 +79,9 @@ fn never_asking_is_recognized_by_its_common_spellings() {
 
 #[test]
 fn a_chat_may_go_back_to_a_looser_mode_it_is_in_but_not_past_it() {
-    let less = |now: &str, agent: &str, mode: &str| mode_asks_less(Some(&in_mode(now)), agent, mode);
+    let less = |now: &str, agent: &str, mode: &str| {
+        mode_asks_less(Some(&in_mode(now)), agent, start_baseline(agent), mode)
+    };
     assert!(!less("plan", CODEX, "agent"));
     assert!(!less("read-only", CODEX, "agent"));
     assert!(less("agent", CODEX, "agent-full-access"));
@@ -89,10 +97,10 @@ fn a_chat_may_go_back_to_a_looser_mode_it_is_in_but_not_past_it() {
 fn the_current_mode_is_the_stricter_of_its_two_reports() {
     let mut both = in_mode("default");
     both.config_options = Some(json!([{ "id": "mode", "currentValue": "bypassPermissions" }]));
-    assert_eq!(current_mode_reach(Some(&both)), ASKS);
+    assert_eq!(current_mode_reach(Some(&both), CLAUDE), ASKS);
     both.modes = None;
-    assert_eq!(current_mode_reach(Some(&both)), NEVER_ASKS);
-    assert_eq!(current_mode_reach(None), ASKS);
+    assert_eq!(current_mode_reach(Some(&both), CLAUDE), NEVER_ASKS);
+    assert_eq!(current_mode_reach(None, CLAUDE), ASKS);
 }
 
 #[test]
@@ -103,7 +111,7 @@ fn a_mode_option_follows_the_mode_and_another_option_its_own_value() {
         { "id": "approval_policy", "currentValue": "on-request" },
         { "id": "model", "category": "model", "currentValue": "small" },
     ]));
-    let less = |id: &str, value: Value| option_asks_less(Some(&now), CLAUDE, id, &value);
+    let less = |id: &str, value: Value| option_asks_less(Some(&now), CLAUDE, ASKS, id, &value);
     assert!(less("access", json!("bypassPermissions")));
     assert!(less("mode", json!("auto")));
     assert!(less("approval_policy", json!("never")));
@@ -114,15 +122,15 @@ fn a_mode_option_follows_the_mode_and_another_option_its_own_value() {
     assert!(!less("model", json!("auto")));
     assert!(!less("effort", json!("auto")));
     // Without a record, the start mode decides.
-    assert!(!option_asks_less(None, CODEX, "mode", &json!("agent")));
-    assert!(option_asks_less(None, CODEX, "mode", &json!("agent-full-access")));
+    assert!(!option_asks_less(None, CODEX, start_baseline(CODEX), "mode", &json!("agent")));
+    assert!(option_asks_less(None, CODEX, start_baseline(CODEX), "mode", &json!("agent-full-access")));
 }
 
 #[test]
 fn an_on_off_option_asks_less_by_what_it_names() {
     for (id, value) in [("sandbox", json!(false)), ("auto_approval", json!(true)), ("skip_permissions", json!(true))] {
-        assert!(option_asks_less(None, CLAUDE, id, &value), "{id}");
-        assert!(!option_asks_less(None, CLAUDE, id, &json!(value == json!(false))), "{id}");
+        assert!(option_asks_less(None, CLAUDE, ASKS, id, &value), "{id}");
+        assert!(!option_asks_less(None, CLAUDE, ASKS, id, &json!(value == json!(false))), "{id}");
     }
 }
 
@@ -194,13 +202,53 @@ fn an_unset_mode_is_told_from_a_known_one_only_where_the_start_is_unknown() {
 
 #[test]
 fn the_best_asking_mode_lets_the_agent_act_once_the_user_agrees() {
-    let best = |modes: &[&'static str]| modes.iter().copied().min_by_key(|mode| asking_rank(mode).unwrap_or(usize::MAX));
-    assert_eq!(best(&["plan", "acceptEdits", "default"]), Some("default"));
-    assert_eq!(best(&["agent", "read-only"]), Some("read-only"));
-    assert_eq!(best(&["plan", "ask", "agent"]), Some("ask"));
-    for mode in ["agent", "auto", "accept-edits", "bypassPermissions", "architect"] {
-        assert_eq!(asking_rank(mode), None, "{mode}");
+    for (agent, mode, read_only) in [
+        (CLAUDE, "default", false),
+        (CODEX, "read-only", false),
+        (GOOSE, "approve", false),
+        (ANTIGRAVITY, "default", false),
+        (CURSOR, "ask", true),
+        (DEVIN, "ask", true),
+        ("opencode", "plan", true),
+        ("opencode-v2", "plan", true),
+        ("kilo", "plan", true),
+        ("cline", "plan", true),
+        ("github-copilot-cli", "plan", true),
+        ("nca", "plan", true),
+    ] {
+        assert_eq!(listed_asking_mode(agent), Some(mode), "{agent}");
+        assert_eq!(rating(agent, mode).map(|r| r.read_only), Some(read_only), "{agent}");
     }
-    assert!(is_read_only("ask") && is_read_only("plan"));
-    assert!(!is_read_only("read-only") && !is_read_only("default"));
+    assert_eq!(listed_asking_mode("someone"), None);
+}
+
+/// The names that mean different things in different agents.
+#[test]
+fn a_mode_is_judged_by_its_agent_and_a_name_alone_only_when_it_is_clear() {
+    let reach = |agent: &str, mode: &str| rating(agent, mode).map(|rating| rating.reach);
+    assert_eq!(reach(GOOSE, "auto"), Some(NEVER_ASKS));
+    assert_eq!(reach(CLAUDE, "auto"), Some(SELF_REVIEW));
+    assert_eq!(reach("nca", "ask"), Some(PARTLY));
+    assert_eq!(reach(CURSOR, "ask"), Some(ASKS));
+    for (agent, mode) in [
+        ("someone", "auto"), ("someone", "agent"), ("someone", "smart"), ("someone", "approve"),
+        ("opencode", "build"), ("cline", "act"), (GOOSE, "architect"),
+    ] {
+        assert_eq!(rating(agent, mode), None, "{agent} {mode}");
+        assert_eq!(asking_rank(agent, mode), None, "{agent} {mode}");
+    }
+    assert_eq!(reach("someone", "default"), Some(ASKS));
+    assert_eq!(reach("someone", "accept-edits"), Some(PARTLY));
+    assert_eq!(reach("someone", "yolo"), Some(NEVER_ASKS));
+    assert!(rating("someone", "plan").is_some_and(|rating| rating.read_only));
+    assert!(rating("someone", "read-only").is_some_and(|rating| !rating.read_only));
+}
+
+/// What the host sets for a member that asks counts as its start.
+#[test]
+fn a_chat_may_go_to_the_mode_its_member_has_anyway() {
+    let less = |start: u8, mode: &str| mode_asks_less(Some(&in_mode("plan")), CLAUDE, start, mode);
+    assert!(!less(PARTLY, "acceptEdits"));
+    assert!(less(PARTLY, "auto"));
+    assert!(less(ASKS, "acceptEdits"));
 }

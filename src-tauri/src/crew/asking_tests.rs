@@ -11,9 +11,11 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
-use crate::acp::limit_runtime::{relaunch, Relaunch};
+use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
+use crate::crew::requests::{ApprovalRequest, FollowUp, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
+use crate::web::sink::{AcpEvent, EventSink, WsRelaySink};
 
 const CLAUDE_LIKE: &str = "bypassPermissions;default,acceptEdits,plan,bypassPermissions";
 
@@ -66,18 +68,18 @@ impl Crew {
             .expect("a live agent")
     }
 
+    /// Someone picks `mode` in the chat.
+    async fn pick(&self, chat: &SessionId, mode: &str) {
+        let agent = self.agent(chat).await;
+        let set = self.host.acp.set_mode(&agent, chat.clone(), mode.into());
+        set.await.unwrap();
+    }
+
     /// The mode the next turn of `chat` runs in, as the agent tells it.
     async fn turn(&self, chat: &SessionId) -> Result<String, PromptTurnError> {
         let agent = owner_for_send(&self.host.acp, chat).await.unwrap();
-        let blocks = vec![ContentBlock::Text(TextContent::new("mode"))];
-        let request = PromptTurnRequest {
-            agent_id: agent,
-            session_id: chat.clone(),
-            content: blocks.clone(),
-            record_content: blocks,
-            turn_id: Some(format!("client-turn-{}", uuid::Uuid::new_v4())),
-            origin: TurnOrigin::User,
-        };
+        let id = format!("client-turn-{}", uuid::Uuid::new_v4());
+        let request = ask_for_mode(&agent, chat, &id, TurnOrigin::User);
         run_prompt_turn(&self.host.acp, &self.host.relay, request).await?;
         let records = self
             .host
@@ -110,6 +112,23 @@ impl Crew {
         let moving = self.host.acp.begin_host_move(chat).await;
         let moved = relaunch(&self.host.acp, &moving, chat, Some(&old), "claude-limit").await;
         assert!(matches!(moved, Ok(Relaunch::Done(new)) if new != old));
+    }
+}
+
+fn ask_for_mode(
+    agent: &AgentId,
+    chat: &SessionId,
+    turn: &str,
+    origin: TurnOrigin,
+) -> PromptTurnRequest {
+    let blocks = vec![ContentBlock::Text(TextContent::new("mode"))];
+    PromptTurnRequest {
+        agent_id: agent.clone(),
+        session_id: chat.clone(),
+        content: blocks.clone(),
+        record_content: blocks,
+        turn_id: Some(turn.to_string()),
+        origin,
     }
 }
 
@@ -175,16 +194,20 @@ async fn a_switch_between_the_two_settings_holds_from_the_next_turn() {
     crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
 
-    // Back on "Just do it" the host answers for the user; the mode of the chat
-    // is the user's to change again.
+    // The chat gets its earlier mode back, also from a host that restarted in
+    // between.
+    let data = tempfile::tempdir().unwrap();
+    let saved = crew.store.asking.modes.get(&chat.0).unwrap();
+    assert_eq!(saved.before.as_deref(), Some("bypassPermissions"));
+    ChatModes::open(data.path(), &HashSet::new()).put(&chat.0, saved.clone());
+    let again = ChatModes::open(data.path(), &HashSet::from([chat.0.as_str()]));
+    assert_eq!(again.get(&chat.0), Some(saved));
+
     crew.set(id, allow);
-    let agent = crew.agent(&chat).await;
-    let set = crew
-        .host
-        .acp
-        .set_mode(&agent, chat.clone(), "bypassPermissions".into());
-    set.await.unwrap();
     assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    // From here on it is the user's to change again.
+    crew.pick(&chat, "acceptEdits").await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
     crew.stop_agents().await;
 }
 
@@ -202,22 +225,16 @@ async fn a_mode_chosen_for_the_member_stays_and_a_stricter_one_picked_in_the_cha
     assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
 
     for (picked, runs) in [("plan", "plan"), ("bypassPermissions", "acceptEdits")] {
-        let agent = crew.agent(&chat).await;
-        let set = crew.host.acp.set_mode(&agent, chat.clone(), picked.into());
-        set.await.unwrap();
+        crew.pick(&chat, picked).await;
         assert_eq!(crew.turn(&chat).await.unwrap(), runs, "after {picked}");
     }
 
-    // On purpose, also when it never asks.
+    // Another choice reaches the open chat, also one that never asks.
+    crew.set(id, |member| member.brain.mode = Some("default".into()));
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
     crew.set(id, |member| {
         member.brain.mode = Some("bypassPermissions".into())
     });
-    let agent = crew.agent(&chat).await;
-    let set = crew
-        .host
-        .acp
-        .set_mode(&agent, chat.clone(), "bypassPermissions".into());
-    set.await.unwrap();
     assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
     assert_eq!(crew.asks(id), asks(AskLevel::Never, "bypassPermissions"));
     crew.stop_agents().await;
@@ -249,7 +266,7 @@ async fn a_turn_whose_mode_cannot_be_set_is_not_sent() {
     let error = crew.turn(&chat).await.unwrap_err();
     assert_eq!(error.kind(), "cannot_ask");
     let message = error.into_message();
-    assert!(message.starts_with("CREW_CANNOT_ASK_FIRST: Member asking-never is set to"));
+    assert!(message.starts_with("CREW_CANNOT_ASK_FIRST: Member asking-never has to ask first"));
     assert_eq!(crew.sent(&chat).await, 0);
     crew.stop_agents().await;
 }
@@ -293,40 +310,6 @@ async fn a_mode_that_is_a_config_option_is_set_as_one() {
     crew.stop_agents().await;
 }
 
-fn modes(current: &str, offered: &[&str]) -> Modes {
-    let list: Vec<Value> = offered.iter().map(|id| json!({ "id": id })).collect();
-    let modes = json!({ "currentModeId": current, "availableModes": list });
-    Modes::read(Some(&modes), None)
-}
-
-/// The modes each agent offers, with the one its new chats start in first.
-#[test]
-fn each_agent_gets_its_best_asking_mode() {
-    let agents: [(&[&str], &str); 5] = [
-        (
-            &[
-                "auto",
-                "default",
-                "acceptEdits",
-                "plan",
-                "bypassPermissions",
-            ],
-            "default",
-        ),
-        (
-            &["agent", "read-only", "workspace-write", "agent-full-access"],
-            "read-only",
-        ),
-        (&["agent", "plan", "ask"], "ask"),
-        (&["accept-edits", "smart", "ask", "plan", "bypass"], "ask"),
-        (&["default", "accept-edits", "plan"], "default"),
-    ];
-    for (offered, asking) in agents {
-        let picked = modes(offered[0], offered).pick(None);
-        assert_eq!(picked, Ok(Some(asking.to_string())), "{offered:?}");
-    }
-}
-
 #[test]
 fn the_view_names_what_an_unset_member_gets_on_each_agent() {
     let view = Asking::default().view(&CrewState::default());
@@ -336,30 +319,236 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         json!({
             "antigravity-acp": { "level": "first", "mode": "default" },
             "claude-acp": { "level": "first", "mode": "default" },
+            "cline": { "level": "first", "mode": "plan", "readOnly": true },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "first", "mode": "ask", "readOnly": true },
             "devin": { "level": "first", "mode": "ask", "readOnly": true },
+            "github-copilot-cli": { "level": "first", "mode": "plan", "readOnly": true },
+            "goose": { "level": "first", "mode": "approve" },
+            "kilo": { "level": "first", "mode": "plan", "readOnly": true },
+            "nca": { "level": "first", "mode": "plan", "readOnly": true },
+            "opencode": { "level": "first", "mode": "plan", "readOnly": true },
         })
     );
 }
 
+/// The view says that an unset member only plans, and says nothing about a
+/// mode it cannot judge once one is chosen.
 #[test]
-fn a_chosen_mode_is_set_again_unless_the_chat_is_in_a_stricter_one() {
-    let claude = ["default", "acceptEdits", "plan", "bypassPermissions"];
-    let pick = |now: &str, chosen: &str| modes(now, &claude).pick(Some(chosen)).unwrap().unwrap();
-    assert_eq!(pick("acceptEdits", "acceptEdits"), "acceptEdits");
-    assert_eq!(pick("bypassPermissions", "acceptEdits"), "acceptEdits");
-    assert_eq!(pick("plan", "acceptEdits"), "plan");
-    // A mode the agent no longer offers cannot be kept: the member asks.
-    assert_eq!(pick("bypassPermissions", "auto"), "default");
-    // A mode the host does not know is the user's choice too.
-    let own = modes("code", &["code", "architect"]);
-    assert_eq!(
-        own.pick(Some("architect")),
-        Ok(Some("architect".to_string()))
+fn choosing_a_mode_is_the_way_out_of_only_planning() {
+    let mut member = test_member("asking-plans");
+    member.brain.agent_id = "acp-registry:opencode".into();
+    assert!(asks_of(&member, None).unwrap().read_only);
+    member.brain.mode = Some("build".into());
+    assert_eq!(asks_of(&member, None), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goose_member_is_put_in_the_mode_that_approves_each_call() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-goose";
+    crew.set(id, |member| {
+        member.brain.agent_id = "acp-registry:goose".into()
+    });
+    let modes = "auto;auto,approve,smart_approve,chat";
+    let mut config = crew
+        .host
+        .mock_agent_config(&[("MOCK_SESSION_IDS", "unique"), ("MOCK_MODES", modes)]);
+    config.config_id = Some("acp-registry:goose".into());
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = open_member_chat(&crew.host.acp, &crew.store, id, &resolve).await;
+    let chat = SessionId(chat.unwrap());
+    assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
+    assert_eq!(crew.asks(id), asks(AskLevel::First, "approve"));
+    crew.stop_agents().await;
+}
+
+/// The host waits for a file to go before it lets the agent switch.
+struct Hold(std::path::PathBuf);
+
+impl Hold {
+    fn in_dir(dir: &std::path::Path) -> Self {
+        Self(dir.join("hold"))
+    }
+
+    fn beside(&self, ending: &str) -> std::path::PathBuf {
+        self.0.with_extension(ending)
+    }
+
+    fn begin(&self) {
+        std::fs::write(&self.0, "").unwrap();
+    }
+
+    /// The agent was asked to switch and does not answer yet.
+    async fn waits(&self) {
+        let seen = self.beside("seen");
+        let began = std::time::Instant::now();
+        while !seen.exists() {
+            assert!(began.elapsed() < SET_LIMIT, "no switch was asked for");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        std::fs::remove_file(seen).unwrap();
+    }
+
+    fn end(&self) {
+        std::fs::remove_file(&self.0).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_while_the_mode_is_set_means_no_prompt_goes_out() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set("asking-stopped", |_| {});
+    let chat = crew.open("asking-stopped", &env).await;
+    let agent = crew.agent(&chat).await;
+
+    hold.begin();
+    let stop = async {
+        hold.waits().await;
+        crew.host.acp.cancel_prompt(&agent, chat.clone()).await
+    };
+    let (turn, stopped) = tokio::join!(crew.turn(&chat), stop);
+    stopped.unwrap();
+    assert!(matches!(turn, Err(PromptTurnError::Stopped)), "{turn:?}");
+    hold.end();
+    assert_eq!(crew.sent(&chat).await, 0);
+    // The chat is free, and the Stop was for that turn only.
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.sent(&chat).await, 1);
+    crew.stop_agents().await;
+}
+
+/// The connection drops while the mode is set, and the client asks for the
+/// same turn again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resend_hears_that_the_first_try_was_refused() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set("asking-resent", |_| {});
+    let chat = crew.open("asking-resent", &env).await;
+    let agent = crew.agent(&chat).await;
+    let send = || {
+        let (acp, relay) = (crew.host.acp.clone(), crew.host.relay.clone());
+        let request = ask_for_mode(&agent, &chat, "client-turn-resent", TurnOrigin::User);
+        tokio::spawn(async move { run_prompt_turn(&acp, &relay, request).await })
+    };
+
+    hold.begin();
+    let first = send();
+    hold.waits().await;
+    first.abort();
+    let second = send();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!second.is_finished(), "the first try is not over");
+    std::fs::write(hold.beside("fail"), "").unwrap();
+    hold.end();
+    let refused = second.await.unwrap();
+    assert!(
+        matches!(refused, Err(PromptTurnError::CannotAsk(_))),
+        "{refused:?}"
     );
-    assert_eq!(own.pick(None), Ok(Some("code".to_string())));
-    assert_eq!(modes("", &[]).pick(None), Ok(None));
+    assert_eq!(crew.sent(&chat).await, 0);
+
+    std::fs::remove_file(hold.beside("fail")).unwrap();
+    assert!(send().await.unwrap().is_ok(), "the turn can be sent again");
+    crew.stop_agents().await;
+}
+
+/// The error notices the chats got.
+#[derive(Default)]
+struct Notices(Mutex<Vec<(Option<String>, String)>>);
+
+impl EventSink for Notices {
+    fn emit(&self, event: &AcpEvent) {
+        if event.type_ == crate::acp::events::EVENT_AGENT_ERROR {
+            let message = event.payload["message"].as_str().unwrap_or_default();
+            let notice = (event.sid.clone(), message.to_string());
+            self.0.lock().push(notice);
+        }
+    }
+}
+
+/// Nobody waits for the answer of a turn the host starts, so the chat says why
+/// it did not run. A client that sent the turn itself gets it as the reply.
+#[tokio::test]
+async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
+    let store = installed_for_test();
+    let view = store
+        .upsert_member(test_member("asking-told"), None)
+        .unwrap();
+    let hire = view.state.member("asking-told").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("asking-told").unwrap();
+    let chat = SessionId("asking-told-chat".into());
+    store.set_member_chat(&member, hire, Some(&chat.0)).unwrap();
+    let modes = json!({ "currentModeId": "yolo", "availableModes": [{ "id": "yolo" }] });
+    let never = Modes::read("claude-acp", Some(&modes), None);
+    store.asking.opened.lock().insert(chat.0.clone(), never);
+
+    let notices = Arc::new(Notices::default());
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone(), notices.clone()]));
+    let agent = AgentId("asking-told-agent".into());
+    let prompts = acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
+    let told = || std::mem::take(&mut *notices.0.lock());
+
+    let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
+    let refused = run_prompt_turn(&acp, &relay, own).await;
+    assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
+    assert!(told().is_empty());
+
+    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
+    let after_a_move = told();
+    let request = ApprovalRequest {
+        request_id: "asking-told-request".into(),
+        agent_id: agent.0.clone(),
+        session_id: chat.0.clone(),
+        member_id: Some("asking-told".into()),
+        created_at: 1,
+        tool_call_id: "draft".into(),
+        kind: None,
+        title: "Draft".into(),
+        tool_name: None,
+        mcp_server: None,
+        options: vec![],
+        preview: String::new(),
+        draft: None,
+        always_asks: None,
+        state: RequestState::Answered,
+        answer: None,
+        resolved_at: None,
+    };
+    let wait = Duration::from_secs(5);
+    let edited = crate::crew::follow_up::deliver(&acp, &relay, &request, "Hi", wait).await;
+    assert_eq!(edited, FollowUp::NotDelivered);
+    for told in [after_a_move, told()] {
+        let [(sid, message)] = told.as_slice() else {
+            panic!("one notice, not {told:?}");
+        };
+        assert_eq!(sid.as_ref(), Some(&chat.0));
+        assert!(
+            message.starts_with("Member asking-told has to ask first"),
+            "{message}"
+        );
+    }
+    assert!(prompts.lock().is_empty());
 }
 
 #[test]

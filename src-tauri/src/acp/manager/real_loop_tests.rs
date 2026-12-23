@@ -30,7 +30,9 @@ def chunk(text, sid="mock-1"):
 
 # MOCK_MODES="<start>;<id>,<id>": the mode every new process starts in, also
 # for a chat it resumes, and the modes it offers. MOCK_MODE_OPTION=1 offers
-# them as a config option, MOCK_SET_MODE_FAIL=1 refuses every switch.
+# them as a config option, MOCK_SET_MODE_FAIL=1 refuses every switch. While
+# the file MOCK_SET_MODE_HOLD exists a switch waits, after writing the file
+# with ".seen" added; it is refused if one with ".fail" added exists.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
@@ -91,7 +93,13 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
     elif method in ("session/set_mode", "session/set_config_option"):
         wanted = msg["params"].get("modeId") or msg["params"].get("value")
-        if os.environ.get("MOCK_SET_MODE_FAIL") == "1" or wanted not in offered:
+        hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
+        if hold and os.path.exists(hold):
+            open(hold + ".seen", "w").close()
+            while os.path.exists(hold):
+                time.sleep(0.02)
+        failed = os.environ.get("MOCK_SET_MODE_FAIL") == "1" or (hold and os.path.exists(hold + ".fail"))
+        if failed or wanted not in offered:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "mock mode refused"}})
         else:
@@ -280,7 +288,7 @@ for line in sys.stdin:
         elif text == "crash":
             chunk("partial")
             sys.exit(3)
-        elif text == "mode":
+        elif text == "mode" or text.endswith("\nmode"):
             chunk("mode=" + mode, msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":

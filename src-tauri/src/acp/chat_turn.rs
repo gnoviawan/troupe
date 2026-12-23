@@ -149,8 +149,9 @@ pub(crate) fn is_busy(error: &PromptTurnError) -> bool {
     match error {
         PromptTurnError::Busy { .. } => true,
         PromptTurnError::Failed(reason) => reason.starts_with("ACP_TURN_IN_PROGRESS"),
-        PromptTurnError::NotOwned | PromptTurnError::Paused(_) | PromptTurnError::CannotAsk(_) => {
-            false
-        }
+        PromptTurnError::NotOwned
+        | PromptTurnError::Paused(_)
+        | PromptTurnError::CannotAsk(_)
+        | PromptTurnError::Stopped => false,
     }
 }

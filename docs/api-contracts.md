@@ -591,8 +591,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `delete_agent_session` | idempotent | Asks the agent to delete one of its sessions. |
 | `dispose_ephemeral_session` | command | Disposes a backend-ephemeral session, such as a warm-pool or utility session. |
 | `promote_session` | command | Turns an ephemeral session into a durable one, so its first real prompt persists. |
-| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member set to "Ask me first" cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). |
-| `cancel_prompt` | idempotent | Cancels the running turn of a session. |
+| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member set to "Ask me first" cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). `TURN_STOPPED_BEFORE_SENT` when `cancel_prompt` came while the host was still getting the chat ready: the agent never got the prompt and nothing is recorded. A resend of a `turnId` in that time waits, and gets the same refusal when the first try is refused. |
+| `cancel_prompt` | idempotent | Cancels the running turn of a session, or the one that is about to start: a `send_prompt` the host is still getting ready is then not sent. |
 | `steer_prompt` | command | Sends user input into the session's running turn (`_session/steering`) without opening a turn. Payload `{agentId, sessionId, text \| content, steerId?}`. Replies `{outcome: "injected"}`, or `{outcome: "promptRequired", reason}` when no turn runs (the client sends it as a prompt). `unsupported` for an agent that does not advertise `_meta.steering.supported`. On `injected` the host records `user_steer` before the agent's next event of the session. |
 | `stop_subagent` | idempotent | Stops one subagent of a chat: `session/cancel` for its child session when the agent offers a stop. Replies `{ outcome: "sent" \| "already_ended" }`; `not_found` or `unsupported` otherwise. |
 | `subagent_settings_get` | read | The orchestrated sub-agent settings: `{ enabled, maxRunning, maxDepth, profiles: [{ id, agentId, agentName, enabled, model, mode, configOptions, approvals, description, implicit }] }`. `agents` is always `[]`, kept so a 0.5.x client does not crash; it goes in 0.7.0. `profiles` lists the stored profiles in the user's order, then an implicit default (`implicit: true`, `id` and `agentId` both the agent's listing key) for each launchable agent that no stored profile points at. `agentName` is `null` when the profile's agent is not installed. `model`, `mode` and `description` are `null` when unset, and `approvals` is `ask` or `allowAll`. Open to view-only peers; `unsupported` on a host without the engine. |
@@ -1668,7 +1668,7 @@ A mode is compared with the looser of two: the current mode (of the chat, member
 
 New chats start in `agent` for Codex and Cursor, in `accept-edits` for Devin and in `default` for Antigravity. The host does not know where any other agent starts: Claude starts in the `permissions.defaultMode` of the user's own settings, which may be `bypassPermissions`. There, such a device is held to a mode that asks. A chat or profile with no mode set still starts where its agent starts.
 
-For a crew member set to "Ask me first" the start mode does not count, in `crew_member_upsert` nor in its home chat: the host puts that chat in a mode that asks, so such a device cannot choose Codex `agent` for it. A mode the host does not know is logged when such a device sets it.
+For a crew member set to "Ask me first" the start mode does not count, in `crew_member_upsert` nor in its home chat: the host puts that chat in a mode that asks, so such a device cannot choose Codex `agent` for it. Nor can it leave the mode open on an agent the host knows no asking mode of. A mode the host does not know is logged when such a device sets it.
 
 Such a device can still pair, approve and promote devices, but it cannot give them approving: the host stores approving explicitly off on a device it pairs or raises to full control. The host itself, or a device that may approve, can turn it on with `device_set_can_approve`. Raising a device that approves already to full control again changes nothing. Setting a device to view-only and back to full control from a device that may not approve does leave its approving off.
 
@@ -1697,12 +1697,37 @@ Not covered yet:
 An agent may start in a mode that acts without asking. It then sends no permission request, so no rule, guard or question sees the action. So before every turn of a member whose `approvals` is `ask`, whoever starts the turn, the host sets the mode of its home chat:
 
 1. The mode chosen for the member (`brain.mode`, or a `mode` entry in `brain.configOptions`), when the chat offers it. This is the user's choice, also when it is a mode that never asks.
-2. Otherwise the best mode the chat offers that asks: `default`, `read-only` and the like before `ask` and `plan`, in which the agent changes nothing at all.
+2. Otherwise the best mode the chat offers that asks. One in which the agent acts after a yes comes before one in which it changes nothing at all.
 3. Otherwise, the strictest one that asks for some things.
 
-A stricter mode that someone picked in the chat stays. A looser one lasts until the next turn; to keep it, choose it for the member. The mode is set each time, because an agent that reopened a chat, or took it over on another account, picks its own mode again. A member that switches between `ask` and `allowAll` follows the new setting from its next turn. Nothing is set for `allowAll`: the chat keeps the mode it is in.
+The host judges a mode by its agent, because names differ: `auto` approves everything in Goose and reviews itself in Claude. It never moves a chat from a mode it does not know to one that is known to act unasked. When it knows no asking mode and does not know the current one, it leaves the chat alone and does not say how much the member asks.
 
-The turn is refused, and nothing is sent or recorded, when every mode the agent offers acts without asking, when the agent does not take the mode, or when the modes cannot be read. `send_prompt` answers `CREW_CANNOT_ASK_FIRST` with a message for the user. A turn in a group and a routine fail with the reason `cannot_ask_first`. An agent that offers no modes, or only modes the host does not know, still runs; the host then does not say how much it asks.
+| Agent | Mode with nothing chosen | What the member does |
+| --- | --- | --- |
+| Claude, Antigravity | `default` | acts after a yes |
+| Codex | `read-only` | acts after a yes |
+| Goose | `approve` | acts after a yes |
+| Cursor, Devin | `ask` | only answers (`readOnly`) |
+| OpenCode, Kilo, Cline, GitHub Copilot, nca | `plan` | only plans (`readOnly`) |
+
+The last two rows have no mode that asks and then acts, so "Ask me first" stays strict there: the member only answers or plans. The way out is to choose a mode for the member. Its next turn runs in it, and the view says what that mode does, or nothing when the host cannot judge it (OpenCode `build` follows the user's own OpenCode settings).
+
+What reaches an open chat, always at its next turn:
+
+- **Another mode chosen for the member**: the chat gets it, for `ask` and for `allowAll`.
+- **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
+- **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in.
+- **A mode picked in the chat itself**: a stricter one stays. A looser one lasts until the next turn of a member that asks; to keep it, choose it for the member. No client says so in the chat yet.
+
+A turn that runs, what is steered into it, and the work an agent goes on with after its turn keep the mode they started in.
+
+The host keeps which mode it set and which one the chat had before in `crew-modes.json` in its data dir, for the home chats of current members. Without the file a chat stays as strict as it is.
+
+A turn that must ask is refused, and nothing is sent or recorded, when the agent has no mode that asks at least for some things, when it does not take the mode within 10 seconds or then reports a looser one, or when the modes cannot be read. An agent that offers no modes at all still runs; the host then does not say how much it asks. Who hears about a refusal:
+
+- `send_prompt` answers `CREW_CANNOT_ASK_FIRST` with a message for the user.
+- A turn in a group and a routine fail with the reason `cannot_ask_first`.
+- When the host started the turn (a routine, a group, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message. The updates of a refused wake go with the chat's next turn.
 
 `asks` in the Crew view:
 
@@ -1717,7 +1742,7 @@ The turn is refused, and nothing is sent or recorded, when every mode the agent 
 ```
 
 - `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
-- `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees.
+- `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It follows from the agent and the mode, not from the mode's name.
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
 - `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. An agent that is not there is not known.
 - A host without `asks` does not set the mode, so on it "Ask me first" is not a promise.

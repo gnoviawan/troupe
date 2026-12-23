@@ -4,14 +4,20 @@
 
 use super::dispatch::approve_capability_refusal;
 use super::*;
-use crate::acp::approval_reach::{mode_asks_less, option_asks_less};
+use crate::acp::approval_reach::{mode_asks_less, option_asks_less, start_baseline};
 use crate::acp::session_payload::SessionControls;
 
-/// The session's saved controls and the registry id of its agent; empty for
-/// an agent that is not running or has no registry id, and for the chat of a
-/// crew member set to "Ask me first", which the host moves out of the mode its
-/// agent starts in.
-async fn chat_state(env: &HandlerEnv, payload: &Value) -> (Option<SessionControls>, String) {
+/// What a switch is measured against.
+struct ChatState {
+    controls: Option<SessionControls>,
+    /// The registry id of the agent; empty when it is not running or has none.
+    agent: String,
+    /// How far the chat acts unasked anyway: as its agent starts, or as the
+    /// host sets it for a crew member set to "Ask me first".
+    start: u8,
+}
+
+async fn chat_state(env: &HandlerEnv, payload: &Value) -> ChatState {
     let agent = payload["agentId"]
         .as_str()
         .and_then(|agent| env.acp.agent_config_id(&crate::acp::AgentId(agent.to_string())))
@@ -20,18 +26,19 @@ async fn chat_state(env: &HandlerEnv, payload: &Value) -> (Option<SessionControl
         (Some(persistence), Some(session)) => persistence.session_controls(session).await,
         _ => None,
     };
-    let asks_first = crate::crew::installed()
+    let member = crate::crew::installed()
         .zip(payload["sessionId"].as_str())
-        .is_some_and(|(crew, chat)| crew.chat_asks_first(chat));
-    (controls, if asks_first { String::new() } else { agent })
+        .and_then(|(crew, chat)| crew.asking_chat_reach(chat));
+    let start = member.unwrap_or_else(|| start_baseline(&agent));
+    ChatState { controls, agent, start }
 }
 
 /// The refusal for a `set_mode` that lets the chat ask less, if any.
 pub(super) async fn set_mode_refusal(id: &str, payload: &Value, env: &HandlerEnv) -> Option<WsReply> {
     let refusal = approve_capability_refusal(id, env)?;
     let mode = payload["modeId"].as_str()?;
-    let (controls, agent) = chat_state(env, payload).await;
-    mode_asks_less(controls.as_ref(), &agent, mode).then_some(refusal)
+    let chat = chat_state(env, payload).await;
+    mode_asks_less(chat.controls.as_ref(), &chat.agent, chat.start, mode).then_some(refusal)
 }
 
 /// The refusal for a `set_config_option` that lets the chat ask less, if any.
@@ -42,6 +49,7 @@ pub(super) async fn set_config_option_refusal(
 ) -> Option<WsReply> {
     let refusal = approve_capability_refusal(id, env)?;
     let option = payload["configId"].as_str()?;
-    let (controls, agent) = chat_state(env, payload).await;
-    option_asks_less(controls.as_ref(), &agent, option, &payload["valueId"]).then_some(refusal)
+    let chat = chat_state(env, payload).await;
+    let value = &payload["valueId"];
+    option_asks_less(chat.controls.as_ref(), &chat.agent, chat.start, option, value).then_some(refusal)
 }

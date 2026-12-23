@@ -11,7 +11,7 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use super::requests::{ApprovalRequest, FollowUp};
 use super::CrewStore;
 use crate::acp::{AcpManager, SessionId};
-use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin};
+use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell_refused, PromptAdmission, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
 /// How long a busy chat is retried before the follow-up gives up.
@@ -44,7 +44,7 @@ pub(crate) async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, ent
             return FollowUp::NotDelivered;
         };
         let request = PromptTurnRequest {
-            agent_id, session_id,
+            agent_id: agent_id.clone(), session_id: session_id.clone(),
             content: blocks.clone(), record_content: blocks.clone(),
             turn_id: Some(format!("crew-edit-{}", entry.request_id)), origin: TurnOrigin::User,
         };
@@ -63,7 +63,8 @@ pub(crate) async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, ent
                 }
                 tokio::time::sleep(RETRY).await;
             }
-            Err(_) => {
+            Err(error) => {
+                tell_refused(acp, &agent_id, &session_id, &error);
                 log::warn!("[crew-approvals] queued edited follow-up could not be admitted");
                 return FollowUp::NotDelivered;
             }

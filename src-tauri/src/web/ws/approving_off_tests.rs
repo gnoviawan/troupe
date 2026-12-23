@@ -45,7 +45,7 @@ fn phone() -> Phone {
         .upsert(dir.path(), device("off-phone", Access::FullControl, Some(false)))
         .unwrap();
     let relay = Arc::new(WsRelaySink::new());
-    let acp = Arc::new(AcpManager::new(vec![]));
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
     let registry = Arc::new(ProjectRegistry::new());
     let (tx, _rx) = test_outbound();
     let subs = Arc::new(Subscriptions::default());
@@ -238,6 +238,68 @@ async fn a_chat_cannot_be_switched_to_a_mode_that_asks_less() {
         let code = send(&phone.env, kind, "n", payload.clone()).await;
         assert!(code.is_some() && !refused(code), "{kind} {payload}");
     }
+}
+
+/// The agent of a chat runs, so the refusal knows which one it is.
+#[tokio::test]
+async fn a_running_agents_mode_is_judged_by_what_it_means_there() {
+    let phone = phone();
+    let env = &phone.env;
+    let chat = |name: &str, kind: &str| {
+        let agent = crate::acp::AgentId(format!("{name}-agent"));
+        env.acp.install_scripted_agent(agent.clone(), name, vec![]);
+        env.acp.set_test_agent_kind(&agent, &format!("acp-registry:{kind}"));
+    };
+    let switch = |name: &str, mode: &str| {
+        let payload = json!({ "agentId": format!("{name}-agent"), "sessionId": name, "modeId": mode });
+        async move { send(env, "set_mode", "m", payload).await }
+    };
+    chat("gate-goose", "goose");
+    for mode in ["auto", "smart_approve"] {
+        assert!(refused(switch("gate-goose", mode).await), "{mode}");
+    }
+    for mode in ["approve", "chat"] {
+        assert_eq!(switch("gate-goose", mode).await, None, "{mode}");
+    }
+    // An ordinary chat may go back to where its agent starts.
+    chat("gate-codex-chat", "codex-acp");
+    assert_eq!(switch("gate-codex-chat", "agent").await, None);
+    assert!(refused(switch("gate-codex-chat", "agent-full-access").await));
+
+    // A member that asks may not, but it may go back to its chosen mode.
+    let store = crate::crew::installed_for_test();
+    for (id, mode, open, shut) in [
+        ("gate-unset", None, "read-only", "agent"),
+        ("gate-chosen", Some("workspace-write"), "workspace-write", "agent"),
+    ] {
+        let mut member = crate::crew::test_member(id);
+        member.brain.agent_id = "acp-registry:codex-acp".into();
+        member.brain.mode = mode.map(str::to_string);
+        let view = store.upsert_member(member, None).unwrap();
+        let hire = view.state.member(id).unwrap().created_at;
+        let member = crate::crew::MemberId::parse(id).unwrap();
+        store.set_member_chat(&member, hire, Some(id)).unwrap();
+        chat(id, "codex-acp");
+        assert_eq!(switch(id, open).await, None, "{id}");
+        assert!(refused(switch(id, shut).await), "{id}");
+    }
+}
+
+/// The host makes a member ask only on an agent it knows an asking mode of.
+#[tokio::test]
+async fn a_member_that_asks_may_not_lose_its_mode_on_an_unknown_agent() {
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("gate-moved");
+    member.brain.mode = Some("default".into());
+    store.upsert_member(member.clone(), None).unwrap();
+    member.brain.mode = None;
+    member.brain.agent_id = "acp-registry:someone".into();
+    let upsert = |member: &crate::crew::CrewMember| json!({ "member": member });
+    let env = &phone.env;
+    assert!(refused(send(env, "crew_member_upsert", "moved-1", upsert(&member)).await));
+    member.brain.agent_id = "acp-registry:goose".into();
+    assert_eq!(send(env, "crew_member_upsert", "moved-2", upsert(&member)).await, None);
 }
 
 #[tokio::test]

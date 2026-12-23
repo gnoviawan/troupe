@@ -93,6 +93,7 @@ pub mod telemetry_api;
 mod release_notes_api_tests;
 pub mod projects_api;
 pub mod prompt_turn;
+pub mod starting_turns;
 #[cfg(test)]
 mod oauth_redirect_base_tests;
 #[cfg(test)]

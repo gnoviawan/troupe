@@ -122,7 +122,18 @@ pub(super) async fn start(
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,
         };
-        match accept_prompt_turn(acp, relay, request).await {
+        let accepting = accept_prompt_turn(acp, relay, request);
+        tokio::pin!(accepting);
+        let accepted = tokio::select! {
+            biased;
+            accepted = &mut accepting => accepted,
+            () = cancel.cancelled() => {
+                // Its answer still tells whether the agent got the prompt.
+                acp.starting_turns().stop(&chat.0, Some(&turn.turn_id));
+                accepting.await
+            }
+        };
+        match accepted {
             Ok(PromptAdmission::Running(running)) => {
                 return Ok(Started {
                     chat,
@@ -141,6 +152,7 @@ pub(super) async fn start(
             Err(PromptTurnError::CannotAsk(_)) => {
                 return Err(StartError::Unavailable("cannot_ask_first"))
             }
+            Err(PromptTurnError::Stopped) => return Err(StartError::Cancelled),
             // An agent that stopped since it was found is reopened by the
             // next try.
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
