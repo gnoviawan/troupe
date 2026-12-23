@@ -267,7 +267,9 @@ fn what_a_hire_may_do_think_and_ask_is_saved() {
     rt.update(|s, _| {
         s.session.chat.acp.agent_options_cache.insert("assistant".into(), json!({ "configOptions": [effort] }));
     });
-    rt.frame(0.016);
+    // The rows under the new one slide down to make room.
+    rt.settle_all();
+    rt.frame(0.048);
     tap(&mut rt, "crew-hire-thinking-high");
     tap(&mut rt, "crew-hire-just-do-it");
     assert!(present(&rt, "crew-hire-acting-note"));
@@ -382,6 +384,8 @@ fn the_card_says_how_the_member_really_acts() {
 fn a_members_chat_in_code_names_them_and_lines_up_with_their_card() {
     let mut s = State::default();
     crew::code_first_chat_scene(&mut s);
+    // Her question has the composer's place while it waits.
+    s.session.chat.acp.pending_questions.clear();
     let rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Sari's folder") && !says(&rt, "Current checkout"));
     let rect = |key: &str| {
