@@ -27,7 +27,7 @@ fn lands_at_once(rt: &mut Runtime<State>, shows: &[&str], gone: &[&str]) {
         for key in gone {
             assert!(all(rt, key).is_empty(), "frame {frame}: {key} left at once");
         }
-        rt.frame(0.016 * f64::from(frame + 4));
+        rt.frame(0.016);
     }
 }
 
