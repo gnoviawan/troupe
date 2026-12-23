@@ -46,29 +46,26 @@ does nothing and passes.
 
 ### 0002: the web mirror drops a terminal grid's text
 
-At `413bddc`, `runtime/web/a11y/tree.rs` `web_a11y_items` has no case for an element with
-`vis.grid`. A `grid` has no `TextSpec` of its own, so the mirror emits nothing for it: a
-terminal's screen never reaches a screen reader or the browser's Find on the web, while the
-native tree reads each row as a `TextRun` (`a11y/text.rs` `a11y_grid_rows`). Repro: a
-`grid(20, 8.0, 19.0, rows)` with rows `"$ ls"` and `"hello  world"`; `web_a11y_items()` is
-empty. Suggested fix, which Troupe carries as a patch: mirror each non-blank row the grid shows
-as a `text` item at its row's rect in the row's font (`GridRow::reading` gives the text), with
-the test `mirrors_a_terminal_grids_rows_as_lines_of_text`.
+At `6e57ad7`, `emit_web_a11y_node` (`rune-runtime-a11y`, `runtime/web/a11y/tree.rs`) has no case for
+an element with `vis.grid`. A `grid` has no `TextSpec` of its own, so the mirror emits nothing for
+it: a terminal's screen never reaches a screen reader or the browser's Find on the web, while the
+native tree reads each row as a `TextRun`. Repro: a `grid(20, 8.0, 19.0, rows)` with rows `"$ ls"`
+and `"hello  world"`; `web_a11y_items()` is empty. Suggested fix, which Troupe carries as a patch:
+mirror each non-blank row the grid shows as a `text` item at its row's rect in the row's font
+(`GridRow::reading` gives the text), with the test
+`mirrors_a_terminal_grids_rows_as_lines_of_text`.
 
 ### 0003: a single-line text field draws its line at the top of its box
 
-At `413bddc`, a `text_input(...).single_line()` with a fixed height taller than its line draws
-the line at the top of its content box. `Measurement::place` (`runtime/anchor/layout.rs`) copies the
-padding-plus-border insets from layout, and the caret (`selection/caret.rs`), selection, hit
-testing and paint all place the line at `top + inset[1]`. A web `<input>` centres its line, so
-every app has to pad each field by hand for each height it uses. Repro: a 200x32 single-line
-field in a 12/16 style; when it is focused, `Runtime::elements()` gives its caret at the field's
-top (0 pt above, 16 pt below). Suggested fix, which Troupe carries as a patch: in `place`, give a
-single-line input's spare height (`h - inset[1] - inset[3] - style.line_px()`, when positive)
-half to `inset[1]` and half to `inset[3]`. The incremental placement paths that also copy insets
-(`commit/inline.rs`, `commit/retained/solve.rs`, `commit/remount/boundary/solve.rs`,
-`commit/live_size/reflow.rs`) need the same step in an upstream fix; the patch covers the full
-`place` only. A field whose line fills its box and a multi-line
-field (a textarea fills from the top) keep their insets. Tests:
+At `6e57ad7`, a `text_input(...).single_line()` with a fixed height taller than its line draws the
+line at the top of its content box. `NodeGeom::inset` (`rune-runtime`, `runtime/types/geom.rs`)
+returns the padding-plus-border insets from layout, and the caret, selection, hit testing and paint
+place the line at `top + inset[1]`. A web `<input>` centres its line, so every app has to pad each
+field by hand for each height it uses. Repro: a 200x32 single-line field in a 12/16 style; when it
+is focused, `Runtime::elements()` gives its caret at the field's top (0 pt above, 16 pt below).
+Suggested fix, which Troupe carries as a patch: in `NodeGeom::inset`, give a single-line input's
+spare height (`h - inset[1] - inset[3] - style.line_px()`, when positive) half to `inset[1]` and
+half to `inset[3]`. A field that is exiting or hidden keeps its stored insets. A field whose line
+fills its box and a multi-line field (a textarea fills from the top) keep their insets too. Tests:
 `runtime/single_line_centre_tests.rs` (`a_tall_single_line_field_centres_its_line`,
 `a_single_line_field_its_line_fills_is_unchanged`, `a_multi_line_field_keeps_its_line_at_the_top`).

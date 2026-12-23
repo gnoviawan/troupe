@@ -192,6 +192,20 @@ describe('public/sw.js isolates the Rune client from the React shell', () => {
     )
   })
 
+  it('keeps one version of each hashed Rune side file', async () => {
+    const worker = loadWorker()
+    await worker.navigate('/rune/app.js', 'cors')
+    await worker.navigate('/rune/mermaid.aaaaaaaaaaaa.wasm', 'cors')
+    await worker.navigate('/rune/highlights.aaaaaaaaaaaa.wasm', 'cors')
+    await worker.navigate('/rune/highlights.bbbbbbbbbbbb.wasm', 'cors')
+    await Bun.sleep(0)
+    expect([...worker.store.keys()].filter((key) => key.includes('/rune/')).sort()).toEqual([
+      `${ORIGIN}/rune/app.js`,
+      `${ORIGIN}/rune/highlights.bbbbbbbbbbbb.wasm`,
+      `${ORIGIN}/rune/mermaid.aaaaaaaaaaaa.wasm`
+    ])
+  })
+
   it('keeps intercepting React navigations whose path only starts with "rune"', async () => {
     const worker = loadWorker()
     await worker.fire('install')
