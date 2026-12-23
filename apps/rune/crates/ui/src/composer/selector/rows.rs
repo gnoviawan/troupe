@@ -158,14 +158,14 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
     let (scale, disabled) = (Scale::of(spec), spec.disabled);
     let name = args.name.trim().to_owned();
     let glyph = args.glyph.as_ref().map(|data| row().w(16.0).center().child(agent_glyph(t, spec.agent_icons, data, 16.0, c.foreground.alpha(0.8))));
-    let mut words = text(name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().grow(1.0).shrink().min_w(0.0);
+    let mut words = text(name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().min_w(0.0);
     let description = args.description.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != name);
     if description.is_none() {
         words = words.help_when_truncated(name.clone());
     }
     let lines = if scale.touch { description } else { None };
     if let Some(d) = lines {
-        words = col().grow(1.0).shrink().min_w(0.0).child(words.grow(0.0)).child(text(d.to_owned()).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
+        words = col().child(words).child(text(d.to_owned()).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
     }
     let height = if lines.is_some() && scale.phone { 56.0 } else { scale.row() };
     let mut main = row()
@@ -185,7 +185,7 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
         .focusable(!disabled)
         .disabled(disabled)
         .children(glyph)
-        .child(words);
+        .child(words.grow(1.0).shrink().min_w(0.0));
     if description.is_some() && !scale.touch {
         main = main.help(row_tooltip(&name, None, description));
     }
