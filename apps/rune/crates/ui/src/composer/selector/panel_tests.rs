@@ -331,8 +331,17 @@ fn a_search_groups_its_matches_by_agent_counts_them_and_dims_the_rest() {
         let tile = at(&rt, &format!("tab-{id}")).path;
         rt.elements().into_iter().any(|e| e.path.starts_with(&format!("{tile}/")) && e.opacity < 0.5)
     };
-    assert!(dimmed(samples::CODEX) && dimmed(samples::GEMINI), "no match there");
+    assert!(dimmed(samples::CODEX), "no match there");
     assert!(!dimmed(samples::CLAUDE) && !dimmed(samples::DROID));
+    assert!(!dimmed(samples::GEMINI), "its models were never listed, so nobody knows");
+}
+
+#[test]
+fn a_search_says_which_providers_it_could_not_look_through() {
+    for sample in [Sample::Search, Sample::NoMatch] {
+        assert!(says(&shown(sample), "Not searched yet: Gemini CLI. Open a provider to load its models."), "{sample:?}");
+    }
+    assert!(!texts(&shown(Sample::Main)).iter().any(|t| t.starts_with("Not searched")), "only a search");
 }
 
 #[test]

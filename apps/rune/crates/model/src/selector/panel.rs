@@ -380,6 +380,8 @@ pub struct PanelProjection {
     pub view: PanelView,
     /// The rows of `view`.
     pub list: Vec<ListSection>,
+    /// The rail's agents a search could not look through: their models were never listed.
+    pub unsearched: Vec<AgentTab>,
     /// The highlighted row, counted over [`Self::rows`]. A search starts on its first match.
     pub highlight: Option<usize>,
     pub effective_catalog: Option<ModelCatalog>,
@@ -692,6 +694,15 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         },
     );
     let highlight = inp.ui.highlight.or(searching.then_some(0));
+    let listed = |id: &str| {
+        if same_config(Some(id), effective_id.as_deref()) {
+            // An agent that answered without a list gives no model choice.
+            inp.model_option.is_some() || !inp.model_status.is_some_and(|s| s.loading || s.error.is_some())
+        } else {
+            (inp.known_catalog)(id).is_some()
+        }
+    };
+    let unsearched = tabs.visible.iter().filter(|t| searching && is_installed_tab(t) && !listed(&t.config_id)).cloned().collect();
 
     PanelProjection {
         searching,
@@ -702,6 +713,7 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
         all_tabs,
         view,
         list,
+        unsearched,
         highlight,
         effective_catalog,
     }

@@ -19,7 +19,7 @@ pub(super) enum Lead {
     Failed,
 }
 
-fn words(copy: impl Into<String>, ink: rune::Color, phone: bool) -> El {
+pub(super) fn words(copy: impl Into<String>, ink: rune::Color, phone: bool) -> El {
     text(copy.into()).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(ink).wrap_anywhere().shrink().min_w(0.0)
 }
 

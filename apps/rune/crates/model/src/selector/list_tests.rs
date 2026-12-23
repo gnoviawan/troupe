@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use super::super::panel::{EscapeOutcome, PanelInputs, PanelProjection, PanelUiState, RailStop, project_panel};
+use super::super::panel::{EscapeOutcome, ModelStatus, PanelInputs, PanelProjection, PanelUiState, RailStop, project_panel};
 use super::super::{AgentStatus, CatalogSource, ModelCatalog, OptionChoice, StoredConfig, SupportedEntry, step_effort};
 use super::super::options::ChoiceSection;
 use super::*;
@@ -169,6 +169,46 @@ fn a_search_groups_its_matches_by_agent_and_starts_on_the_first() {
     let p = panel(&ui, &[model("Opus 5")], "Opus 5");
     assert_eq!(labels(&p), [(Some("Providers"), None, 1)]);
     assert_eq!(row_name(p.highlighted_row()).as_deref(), Some("Codex"));
+}
+
+#[test]
+fn a_search_names_the_agents_whose_models_were_never_listed() {
+    let configs = [stored(CLAUDE, "Claude Code"), stored(CODEX, "Codex")];
+    let entries = [ready(CLAUDE, "Claude Code"), ready(CODEX, "Codex")];
+    let option = json!({ "id": "model", "options": [model("Opus")] });
+    let codex = || ModelCatalog { id: "model".into(), source: CatalogSource::Config, options: vec![model("GPT-5")], current_value: None };
+    let unsearched = |query: &str, codex_listed: bool, loading: bool| {
+        let mut ui = PanelUiState::default();
+        ui.set_query(query.to_owned());
+        let status = ModelStatus { loading, error: None, stale: false, can_sign_in: false, sign_in_label: None, can_retry: false };
+        let p = project_panel(&PanelInputs {
+            ui: &ui,
+            is_draft: false,
+            current_config_id: Some(CLAUDE),
+            armed_config_id: None,
+            blocked: false,
+            installing_config_id: None,
+            entries: &entries,
+            agent_configs: &configs,
+            model_option: Some(&option).filter(|_| !loading),
+            model_value: None,
+            live_catalog: None,
+            live_values: &BTreeMap::new(),
+            effective_options: &[],
+            model_status: Some(&status),
+            other_catalog: None,
+            other_error: None,
+            favorites: &[],
+            update_agent_ids: &BTreeSet::new(),
+            known_catalog: &|id| (codex_listed && id == CODEX).then(codex),
+            cached_options_of: &|_| Vec::new(),
+        });
+        p.unsearched.into_iter().map(|t| t.name).collect::<Vec<_>>()
+    };
+    assert_eq!(unsearched("opus", false, false), ["Codex"]);
+    assert!(unsearched("opus", true, false).is_empty());
+    assert_eq!(unsearched("opus", true, true), ["Claude Code"], "its own list is on its way");
+    assert!(unsearched("", false, false).is_empty(), "only a search");
 }
 
 #[test]
