@@ -308,7 +308,6 @@ pub fn sync_error_text(code: &str) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Block {
     ViewOnly,
-    NoProject,
     Loading,
 }
 
@@ -318,7 +317,6 @@ impl Block {
     pub fn text(self) -> &'static str {
         match self {
             Block::ViewOnly => "This connection can't make changes on the host, so it can't install servers.",
-            Block::NoProject => "Open a project to install servers. This server saves MCP servers per project.",
             Block::Loading => "Install is available once your MCP servers have loaded.",
         }
     }

@@ -39,10 +39,8 @@ import {
   mcpCatalogSyncText,
   mcpCatalogUpdatedText
 } from '@/lib/mcp-catalog-copy'
-import { isTauriContext } from '@/lib/tauri-runtime'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
-import { useProjectStore } from '@/stores/project-store'
 
 const SYNC_TONE: Record<McpCatalogSync['state'], StatusTone> = {
   disabled: 'muted',
@@ -179,7 +177,6 @@ export function McpCatalogBrowser(): React.JSX.Element {
   const hintId = useId()
   const install = useMcpCatalogInstall()
   const admitsWrites = useServerAdmitsRemoteWrites()
-  const activeProjectId = useProjectStore((state) => state.activeProjectId)
   const mcpServers = useAcpStore((state) => state.mcpServers)
   const mcpServersLoaded = useAcpStore((state) => state.mcpServersLoaded)
   const installed = useMemo(
@@ -188,11 +185,9 @@ export function McpCatalogBrowser(): React.JSX.Element {
   )
   const block: McpInstallBlock | null = !admitsWrites
     ? 'view-only'
-    : !isTauriContext() && !activeProjectId
-      ? 'no-project'
-      : !mcpServersLoaded
-        ? 'loading'
-        : null
+    : !mcpServersLoaded
+      ? 'loading'
+      : null
   const cardInstall: CatalogInstall = {
     installed,
     block: block && { reason: block, hintId },

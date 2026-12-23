@@ -116,6 +116,31 @@ async fn turning_error_reports_off_mid_drain_stops_sending() {
 }
 
 #[tokio::test]
+async fn a_crash_deleted_mid_drain_is_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record(2_000, "first")).unwrap();
+    crash::write(dir.path(), &record(1_000, "second")).unwrap();
+    let (ingest, transport) = ingest(200).await;
+    let checks = std::cell::Cell::new(0);
+
+    let drained = crash::drain(dir.path(), &transport, || {
+        checks.set(checks.get() + 1);
+        if checks.get() == 2 {
+            crash::clear(dir.path());
+        }
+        true
+    })
+    .await;
+
+    assert_eq!(checks.get(), 2);
+    assert_eq!(drained.delivered, 1);
+    assert_eq!(
+        *ingest.bodies.lock(),
+        vec![json!({ "batch": [{ "event": "$exception", "tag": "first" }] })]
+    );
+}
+
+#[tokio::test]
 async fn a_crash_older_than_seven_days_is_deleted_unsent() {
     let dir = tempfile::tempdir().unwrap();
     let week_ms = i64::try_from(MAX_AGE.as_millis()).unwrap();

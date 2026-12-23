@@ -18,6 +18,7 @@ describe('appPrefCategories', () => {
       'browser',
       'comu',
       'remote-access',
+      'privacy',
       'troupe-mcp',
       'shortcuts',
       'experimental',
