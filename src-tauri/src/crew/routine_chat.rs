@@ -1,44 +1,33 @@
 //! Turns the host starts in a member's home chat for a routine, and the turn
-//! a person's routine sentence starts. Both open or reopen the chat when it
-//! has no agent and retry a busy one; neither logs what the turn says.
+//! a person's routine sentence starts. Both go through [`super::post`];
+//! neither logs what the turn says.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
+use agent_client_protocol::schema::v1::StopReason;
 use futures::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
-use super::chat::{open_member_chat, AgentResolver, OpenMemberChatError};
-use super::model::{CrewError, MemberId};
-use super::store::{now_ms, CrewStore};
+use super::chat::AgentResolver;
+use super::model::MemberId;
+use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
+use super::store::CrewStore;
 use super::turns::escape_troupe_tags;
-use crate::acp::chat_turn::{is_busy, owner_for_send};
-use crate::acp::config::{AgentConfig, AgentId, SessionId};
+use crate::acp::config::AgentConfig;
 use crate::acp::AcpManager;
 use crate::automation::engine::{
-    MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
-use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
-    RunningPrompt, TurnOrigin,
-};
+use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
 use crate::web::WsRelaySink;
 
-/// How often a busy chat is tried again.
-const RETRY: Duration = Duration::from_secs(1);
 /// How long a routine waits for a busy chat.
 const ROUTINE_BUSY_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How long a person's sentence waits for a busy chat.
 pub const ASK_BUSY_WAIT: Duration = Duration::from_secs(120);
 const MAX_SUMMARY_CHARS: usize = 160;
-
-/// The launch config of a member's `brain.agentId` on this host.
-#[must_use]
-pub fn host_agent(agent: &str) -> Option<AgentConfig> {
-    crate::acp::orchestrator::installed()?.launch_config(agent)
-}
 
 /// What the transcript shows, and the agent reads, for one routine turn. The
 /// first line is the marker clients draw.
@@ -64,141 +53,6 @@ pub fn ask_text(sentence: &str) -> String {
          this block.\n</troupe-routine-request>\n{}",
         escape_troupe_tags(sentence)
     )
-}
-
-/// Why a turn did not start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StartError {
-    Paused,
-    /// The chat was still busy when the wait ran out.
-    Busy,
-    MemberGone,
-    /// Safe to show.
-    Unavailable(&'static str),
-    /// Cancelled before the turn started.
-    Cancelled,
-}
-
-/// A turn to start in a member's home chat.
-struct Turn {
-    content: String,
-    record: String,
-    turn_id: String,
-    origin: TurnOrigin,
-    max_wait: Duration,
-}
-
-/// A turn the member's agent accepted.
-struct Started {
-    chat: SessionId,
-    agent: AgentId,
-    /// `None` when the chat already holds a turn with this id.
-    running: Option<RunningPrompt>,
-}
-
-fn text_blocks(text: String) -> Vec<ContentBlock> {
-    vec![ContentBlock::Text(TextContent::new(text))]
-}
-
-/// Whether the host may start no turn for `member` now. Admission checks it
-/// again; asking first keeps a paused member's agent from being started.
-fn paused(store: &CrewStore, member: &MemberId) -> bool {
-    let state = store.state();
-    state.paused_until.is_some_and(|until| until > now_ms())
-        || state.member(member.as_str()).is_some_and(|m| m.paused)
-}
-
-async fn start(
-    acp: &Arc<AcpManager>,
-    relay: &Arc<WsRelaySink>,
-    store: &Arc<CrewStore>,
-    member: &MemberId,
-    resolve: AgentResolver<'_>,
-    turn: Turn,
-    cancel: &CancellationToken,
-) -> Result<Started, StartError> {
-    if store.state().member(member.as_str()).is_none() {
-        return Err(StartError::MemberGone);
-    }
-    if turn.origin == TurnOrigin::Host && paused(store, member) {
-        return Err(StartError::Paused);
-    }
-    let chat = open_member_chat(acp, store, member.as_str(), resolve)
-        .await
-        .map_err(|error| open_refusal(member, &error))?;
-    let chat = SessionId(chat);
-    let deadline = tokio::time::Instant::now() + turn.max_wait;
-    loop {
-        // Let go while this waited: the chat is no longer the member's.
-        if store.member_of_chat(&chat.0).as_ref() != Some(member) {
-            return Err(StartError::MemberGone);
-        }
-        // Each try asks again: the chat's agent may have stopped meanwhile.
-        let agent = owner_for_send(acp, &chat)
-            .await
-            .map_err(|_| StartError::Unavailable("chat_unavailable"))?;
-        if cancel.is_cancelled() {
-            return Err(StartError::Cancelled);
-        }
-        let request = PromptTurnRequest {
-            agent_id: agent.clone(),
-            session_id: chat.clone(),
-            content: text_blocks(turn.content.clone()),
-            record_content: text_blocks(turn.record.clone()),
-            turn_id: Some(turn.turn_id.clone()),
-            origin: turn.origin,
-        };
-        match accept_prompt_turn(acp, relay, request).await {
-            Ok(PromptAdmission::Running(running)) => {
-                return Ok(Started {
-                    chat,
-                    agent,
-                    running: Some(running),
-                })
-            }
-            Ok(PromptAdmission::Receipt(_)) => {
-                return Ok(Started {
-                    chat,
-                    agent,
-                    running: None,
-                })
-            }
-            Err(PromptTurnError::Paused(_)) => return Err(StartError::Paused),
-            // An agent that stopped since it was found is reopened by the
-            // next try.
-            Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
-                if tokio::time::Instant::now() + RETRY > deadline {
-                    log::info!("[crew-routines] the chat of {member} stayed busy; gave up");
-                    return Err(StartError::Busy);
-                }
-                tokio::select! {
-                    () = tokio::time::sleep(RETRY) => {}
-                    () = cancel.cancelled() => return Err(StartError::Cancelled),
-                }
-            }
-            Err(error) => {
-                log::warn!(
-                    "[crew-routines] the chat of {member} refused a turn ({})",
-                    error.kind()
-                );
-                return Err(StartError::Unavailable("chat_refused_the_turn"));
-            }
-        }
-    }
-}
-
-fn open_refusal(member: &MemberId, error: &OpenMemberChatError) -> StartError {
-    log::warn!(
-        "[crew-routines] the chat of {member} could not be opened ({})",
-        error.code()
-    );
-    match error {
-        OpenMemberChatError::Crew(CrewError::UnknownMember(_)) => StartError::MemberGone,
-        OpenMemberChatError::Crew(_) => StartError::Unavailable("crew_unavailable"),
-        OpenMemberChatError::UnknownAgent(_) => StartError::Unavailable("agent_not_installed"),
-        OpenMemberChatError::AgentDidNotStart(_) => StartError::Unavailable("agent_did_not_start"),
-        OpenMemberChatError::ChatDidNotOpen(_) => StartError::Unavailable("chat_did_not_open"),
-    }
 }
 
 /// Sends a person's routine sentence to `member`'s home chat and answers the
@@ -232,9 +86,6 @@ pub async fn ask(
     log::info!("[crew-routines] a routine request went to {member}");
     Ok(started.chat.0)
 }
-
-/// An [`AgentResolver`] that is kept.
-type OwnedResolver = Box<dyn Fn(&str) -> Option<AgentConfig> + Send + Sync>;
 
 /// The host's [`MemberChats`]: the installed crew's home chats.
 pub struct HostMemberChats {
@@ -367,6 +218,41 @@ impl MemberChats for HostMemberChats {
 
     fn paused(&self, member: &MemberId) -> bool {
         super::installed().is_some_and(|store| paused(&store, member))
+    }
+
+    fn looker(&self, member: &MemberId) -> Option<Looker> {
+        let crew = super::installed()?.state();
+        let member = crew.member(member.as_str())?;
+        Some(Looker {
+            hire: super::initiative::hire(member)?,
+            name: member.name.clone(),
+            agent_id: member.brain.agent_id.clone(),
+        })
+    }
+
+    fn notes(&self, member: &MemberId) -> Notes {
+        let Some(store) = super::installed() else {
+            return Notes::default();
+        };
+        let memory = store.homes().read_memory(member).map_or_else(
+            |error| {
+                log::warn!("[crew] the memory of {member} was not read: {error}");
+                String::new()
+            },
+            |memory| memory.text,
+        );
+        Notes {
+            role: store.homes().read_role(member).text,
+            memory,
+        }
+    }
+
+    fn agent(&self, agent_id: &str) -> Option<AgentConfig> {
+        (self.resolve)(agent_id)
+    }
+
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<f64>> {
+        super::initiative::plan_used(&self.acp, agent).boxed()
     }
 
     fn post(

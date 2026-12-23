@@ -494,6 +494,27 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_routine_ask" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
+        "crew_initiative" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_initiative_set" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_save" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_delete" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_start" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_answer" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_topic_unmute" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => {
             let refusal = approve_capability_refusal(&id, env);

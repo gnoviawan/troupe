@@ -78,6 +78,7 @@ mod commands;
 mod connect;
 mod crew;
 mod crew_approvals;
+mod crew_initiative;
 mod crew_routines;
 mod devices;
 mod http_invoke;

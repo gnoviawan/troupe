@@ -1,13 +1,18 @@
-//! What Crew clients read about routines, and the `routines` scope of the
-//! `crew` watch that keeps it current.
+//! What Crew clients read about routines, the `routines` scope of the `crew`
+//! watch that keeps it current, and what sends that and the `initiative` scope.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::{
+    self,
+    error::{RecvError, TryRecvError},
+};
+use tokio::sync::mpsc;
 
+use super::initiative::{self, INITIATIVE_SCOPE};
 use super::model::{CrewState, MemberId};
 use super::store::CrewStore;
 use crate::automation::model::{Automation, AutomationChanged};
@@ -56,14 +61,18 @@ pub fn routines(
     Ok(listed.into_iter().map(|(_, view)| view).collect())
 }
 
-/// Deletes the routines of members who were let go while no automation
-/// service ran, or whose let-go crashed before it reached them. Call before
-/// the engine starts, so none of them fires. Only what was made before a
-/// proven let-go goes: a leftover routine is hidden and fails harmlessly, a
-/// deleted one is lost.
+/// Deletes the routines, looks and ideas of members who were let go while no
+/// automation service ran, or whose let-go crashed before it reached them.
+/// Call before the engine starts, so none of them fires. Only what was made
+/// before a proven let-go goes: a leftover routine is hidden and fails
+/// harmlessly, a deleted one is lost.
 pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
-    let routines = match service.engine().store().list_member_scopes() {
-        Ok(routines) => routines,
+    let store = service.engine().store();
+    let kept = store
+        .list_member_scopes()
+        .and_then(|routines| Ok((routines, store.initiative_members()?)));
+    let (routines, members) = match kept {
+        Ok(kept) => kept,
         Err(error) => {
             log::warn!("[crew-routines] leftover routines could not be looked for: {error}");
             return;
@@ -72,6 +81,7 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     let owners: HashSet<MemberId> = routines
         .iter()
         .filter_map(|routine| Scope::member(&routine.project_id))
+        .chain(members)
         .collect();
     for member in &owners {
         let Some(let_go_at) = crew.let_go_at(member) else {
@@ -93,34 +103,54 @@ pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
     json!({ "routines": routines })
 }
 
-/// Sends the routines to the watchers after each change of one, a burst of
-/// changes as one delta. Returns when the service is gone.
+/// Sends the routines and the initiative to their watchers after each change
+/// of one, a burst of changes as one delta. The initiative also follows the
+/// crew: who is on it and who is paused. Returns when the service is gone.
 pub async fn forward_changes(
     mut changes: broadcast::Receiver<AutomationChanged>,
     service: std::sync::Weak<AutomationService>,
     relay: Arc<WsRelaySink>,
 ) {
+    let (crew_changed, mut crew_changes) = mpsc::channel(1);
+    if let Some(crew) = super::installed() {
+        // One that waits already says it.
+        crew.on_change(move |_| {
+            let _ = crew_changed.try_send(());
+        });
+    }
+    let of_member = |change: &AutomationChanged| Scope::member(&change.project_id).is_some();
     loop {
-        match changes.recv().await {
-            Ok(change) if Scope::member(&change.project_id).is_none() => continue,
-            // Dropped events may have been a routine's.
-            Ok(_) | Err(RecvError::Lagged(_)) => {}
-            Err(RecvError::Closed) => return,
-        }
+        let mut automations = tokio::select! {
+            change = changes.recv() => match change {
+                Ok(change) if !of_member(&change) => continue,
+                // Dropped events may have been a routine's.
+                Ok(_) | Err(RecvError::Lagged(_)) => true,
+                Err(RecvError::Closed) => return,
+            },
+            Some(()) = crew_changes.recv() => false,
+        };
         // Everything that changes until the wait ends is in the state the
         // delta reads.
         tokio::time::sleep(COALESCE).await;
-        while !matches!(
-            changes.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed)
-        ) {}
+        while crew_changes.try_recv().is_ok() {}
+        loop {
+            match changes.try_recv() {
+                Ok(change) => automations |= of_member(&change),
+                Err(TryRecvError::Lagged(_)) => automations = true,
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            }
+        }
         let (Some(service), Some(crew)) = (service.upgrade(), super::installed()) else {
             return;
         };
-        relay
-            .watches()
-            .publish(WatchKind::Crew, ROUTINES_SCOPE, || {
+        let watches = relay.watches();
+        if automations {
+            watches.publish(WatchKind::Crew, ROUTINES_SCOPE, || {
                 watch_value(&service, &crew.state())
             });
+        }
+        watches.publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
+            initiative::watch_value(&service, &crew.state())
+        });
     }
 }

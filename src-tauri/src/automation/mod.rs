@@ -2,12 +2,14 @@
 //! schedule or on demand. This module holds the model, the pure rules,
 //! the SQLite store, the run engine and the host service the transports
 //! call. A crew member's routines are automations in the member's scope
-//! ([`scope`], [`routines`]).
+//! ([`scope`], [`routines`]), and so are its looks ([`initiative`], [`looks`]).
 
 pub mod agents;
 pub mod engine;
 pub mod events;
 pub mod graph;
+pub mod initiative;
+pub mod looks;
 pub mod mcp;
 pub mod model;
 pub mod policy;
@@ -30,6 +32,8 @@ mod events_tests;
 mod graph_fixture_tests;
 #[cfg(test)]
 mod graph_tests;
+#[cfg(test)]
+mod looks_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]

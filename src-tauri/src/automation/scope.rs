@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::{
-    Automation, Isolation, Issue, IssueCode, Node, NodeKind, NodeSpec, Op, Trigger,
+    Automation, Isolation, Issue, IssueCode, Node, NodeKind, NodeSpec, Op, Purpose, Trigger,
 };
 use crate::crew::model::MemberId;
 
@@ -73,9 +73,9 @@ impl Missed {
 
 pub const MISSED_AFTER_MS: i64 = 15 * 60 * 1000;
 
-/// The rules that depend on the scope: a `chat` node needs a member, and a
-/// member's routine runs only nodes that keep the member's role, apps and
-/// approvals.
+/// The rules that depend on the scope: a `chat` node needs a member, a `look`
+/// node needs a member's look, and a member's routine runs only nodes that
+/// keep the member's role, apps and approvals.
 pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
     let member = Scope::member(&automation.project_id).is_some();
     let mut push = |node: Option<&Node>, code, message: String| {
@@ -97,7 +97,13 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
                 ),
             );
         }
-        if member && !allowed_in_routine(kind) {
+        if kind == NodeKind::Look && !(member && automation.purpose == Purpose::Look) {
+            push(
+                Some(node),
+                IssueCode::NodeNotAllowedInRoutine,
+                format!("{} is a look node; only Troupe makes those", node.id),
+            );
+        } else if member && !allowed(kind, automation.purpose) {
             push(
                 Some(node),
                 IssueCode::NodeNotAllowedInRoutine,
@@ -128,22 +134,23 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
     }
 }
 
-fn allowed_in_routine(kind: NodeKind) -> bool {
+fn allowed(kind: NodeKind, purpose: Purpose) -> bool {
     match kind {
+        NodeKind::Look => purpose == Purpose::Look,
         NodeKind::Chat
         | NodeKind::Condition
         | NodeKind::Transform
         | NodeKind::Wait
         | NodeKind::Fail
         | NodeKind::Merge
-        | NodeKind::Approval => true,
+        | NodeKind::Approval => purpose == Purpose::Routine,
         NodeKind::Agent | NodeKind::Http | NodeKind::McpTool | NodeKind::ForEach => false,
     }
 }
 
-/// Whether `ops` put a `chat` node into a graph. Refused outright for a
-/// project's automation, where it could never be approved and clients built
-/// before the node exists could not read the project's list.
+/// Whether `ops` put a `chat` or `look` node into a graph. Refused outright
+/// for a project's automation, where it could never be approved and clients
+/// built before the node exists could not read the project's list.
 pub(super) fn ops_add_chat(ops: &[Op]) -> bool {
     ops.iter().any(|op| {
         let spec = match op {
@@ -151,7 +158,7 @@ pub(super) fn ops_add_chat(ops: &[Op]) -> bool {
             Op::UpdateNode { spec, .. } => spec.as_ref(),
             _ => None,
         };
-        spec.is_some_and(|spec| spec.kind() == NodeKind::Chat)
+        spec.is_some_and(|spec| matches!(spec.kind(), NodeKind::Chat | NodeKind::Look))
     })
 }
 

@@ -12,7 +12,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
+use crate::acp::config::AgentConfig;
 use crate::automation::events::arrived_text;
+use crate::automation::initiative::Hire;
 use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
@@ -32,6 +34,20 @@ pub trait MemberChats: Send + Sync {
     /// Whether the host may start no turn for the member now.
     fn paused(&self, member: &MemberId) -> bool;
 
+    /// Whose look it is; `None` when no such member is on the crew.
+    fn looker(&self, member: &MemberId) -> Option<Looker>;
+
+    /// What the member keeps about its work. Reads files: call it where
+    /// blocking is fine.
+    fn notes(&self, member: &MemberId) -> Notes;
+
+    /// What `agent_id` starts from; `None` when it is not installed here.
+    fn agent(&self, agent_id: &str) -> Option<AgentConfig>;
+
+    /// How full the plan is that `agent` runs on, in percent; `None` when it
+    /// cannot be read.
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<f64>>;
+
     /// Starts one turn in the member's home chat, opening the chat first
     /// when needed, and waits for the turn to end. `started` gets the chat
     /// once the member's agent took the turn. `cancel` stops the wait and
@@ -43,6 +59,22 @@ pub trait MemberChats: Send + Sync {
         started: TurnStarted,
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
+}
+
+/// The member a look thinks for.
+#[derive(Debug, Clone)]
+pub struct Looker {
+    pub hire: Hire,
+    pub name: String,
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Notes {
+    /// The start of ROLE.md.
+    pub role: String,
+    /// The end of MEMORY.md.
+    pub memory: String,
 }
 
 /// Called with the chat id as soon as a turn runs in it.

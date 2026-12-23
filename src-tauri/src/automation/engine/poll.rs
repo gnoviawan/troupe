@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use super::look::LookGate;
 use super::{mcp, new_run, nodes, Engine};
 use crate::automation::events::{self, AppItems, Found};
 use crate::automation::mcp::{is_literal, literal_argument, Literal, McpFailure, McpServerEntry};
-use crate::automation::model::{Automation, RunTrigger};
+use crate::automation::model::{Automation, Purpose, RunTrigger};
 use crate::automation::scope::{Scope, MISSED_AFTER_MS};
 use crate::automation::store::{PollOutcome, StoreResult};
 use crate::automation::template::RenderContext;
@@ -66,7 +67,13 @@ impl Engine {
         let state = self.store.event_state(id)?;
         // The first check starts nothing, so it does not wait for the hours:
         // what arrives until they begin is then new.
-        if state.baselined_at.is_some() && !self.may_fire(automation, source, now)? {
+        let first = state.baselined_at.is_none();
+        let may_check = if automation.purpose == Purpose::Look {
+            self.may_look(automation, first).await?
+        } else {
+            first || self.may_fire(automation, source, now)?
+        };
+        if !may_check {
             return Ok(());
         }
         let looked = tokio::select! {
@@ -219,9 +226,17 @@ impl Engine {
         let busy = active.contains_key(id) || self.store.has_active_run(id)?;
         let now = self.now_ms();
         // The hours may have ended while the app answered.
-        let over = automation
-            .event()
-            .is_some_and(|source| !source.active_at(now));
+        let over = if automation.purpose == Purpose::Look {
+            match self.look_gate(automation)? {
+                LookGate::Quiet => return Ok(()),
+                LookGate::Held => true,
+                LookGate::Open => false,
+            }
+        } else {
+            automation
+                .event()
+                .is_some_and(|source| !source.active_at(now))
+        };
         // Read again: another check may have been the first one meanwhile.
         if (busy || over) && self.store.event_state(id)?.baselined_at.is_some() {
             return Ok(());

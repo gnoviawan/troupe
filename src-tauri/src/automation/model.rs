@@ -152,6 +152,17 @@ impl Template {
 #[serde(transparent)]
 pub struct JsonSchemaSubset(pub Value);
 
+/// What a crew member's automation is for. Kept in its own column and never
+/// on the wire: clients read looks and routines through different calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    #[default]
+    Routine,
+    /// Looks at an app and leaves ideas (see [`super::initiative`]).
+    Look,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Automation {
     pub id: AutomationId,
@@ -169,6 +180,8 @@ pub struct Automation {
     /// Left out of the wire form while it is the default.
     #[serde(default, skip_serializing_if = "Missed::is_run_once")]
     pub missed: Missed,
+    #[serde(skip)]
+    pub purpose: Purpose,
     pub next_run_at: Option<i64>,
     pub consecutive_errors: u32,
     pub schedule_error_count: u32,
@@ -193,6 +206,7 @@ impl Automation {
             layout: Layout::default(),
             isolation: Isolation::SharedInRoot,
             missed: Missed::RunOnce,
+            purpose: Purpose::Routine,
             next_run_at: None,
             consecutive_errors: 0,
             schedule_error_count: 0,
@@ -398,6 +412,10 @@ pub enum NodeSpec {
         #[serde(default = "default_chat_timeout_ms")]
         timeout_ms: u64,
     },
+    /// Thinks about what is new in a crew member's app and leaves ideas.
+    /// Only in a look, which the host makes itself; no schema offers it.
+    #[schemars(skip)]
+    Look {},
 }
 
 /// A class of tool an agent node may use. When the agent asks to use a
@@ -479,6 +497,7 @@ impl NodeSpec {
             NodeSpec::Approval { .. } => NodeKind::Approval,
             NodeSpec::McpTool { .. } => NodeKind::McpTool,
             NodeSpec::Chat { .. } => NodeKind::Chat,
+            NodeSpec::Look {} => NodeKind::Look,
         }
     }
 
@@ -514,7 +533,7 @@ impl NodeSpec {
                 vec![("message".to_string(), message)]
             }
             NodeSpec::ForEach { items, .. } => vec![("items".to_string(), items)],
-            NodeSpec::Merge { .. } | NodeSpec::Wait { .. } => Vec::new(),
+            NodeSpec::Merge { .. } | NodeSpec::Wait { .. } | NodeSpec::Look {} => Vec::new(),
             NodeSpec::McpTool { arguments, .. } => arguments
                 .iter()
                 .map(|a| (format!("arguments.{}", a.name), &a.value))
@@ -536,6 +555,7 @@ pub enum NodeKind {
     Approval,
     McpTool,
     Chat,
+    Look,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

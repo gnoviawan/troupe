@@ -9,6 +9,7 @@ mod chat;
 mod control;
 mod executor;
 mod http;
+mod look;
 mod mcp;
 mod nodes;
 mod park;
@@ -27,16 +28,18 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::agents::AgentRegistry;
+use super::initiative::Hire;
+use super::looks::is_look_graph;
 use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
     Automation, AutomationChanged, AutomationId, NodeSpec, Run, RunId, RunStatus, RunTrigger,
     Schedule, SettledStatus,
 };
 use super::routines::fixed_message;
-use super::scope::{Missed, Scope, MISSED_AFTER_MS};
+use super::scope::{Missed, Scope, MEMBER_PREFIX, MISSED_AFTER_MS};
 use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
-pub use chat::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
+pub use chat::{Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use executor::WalkResult;
 use crate::acp::AcpManager;
 
@@ -126,6 +129,10 @@ pub struct Engine {
     /// Cancelled at shutdown; park timers stop on it.
     shutdown: CancellationToken,
     last_prune_at: Mutex<Option<i64>>,
+    /// Held while a look thinks: one at a time on the whole host.
+    thinking: tokio::sync::Semaphore,
+    /// How full each member's plan was when last read, for what Crew shows.
+    plan_reads: Mutex<HashMap<Hire, Option<f64>>>,
 }
 
 impl Engine {
@@ -165,6 +172,8 @@ impl Engine {
             tasks: TaskTracker::new(),
             shutdown: CancellationToken::new(),
             last_prune_at: Mutex::new(None),
+            thinking: tokio::sync::Semaphore::new(1),
+            plan_reads: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -213,6 +222,9 @@ impl Engine {
         if let Err(error) = self.store.reconcile_stranded(now) {
             log::error!("[Automation] boot reconcile failed: {error}");
         }
+        if let Err(error) = self.store.reset_starting() {
+            log::error!("[Automation] unfinished starts of ideas not reset: {error}");
+        }
         self.arm_parked();
         self.fire_due(RunTrigger::CatchUp);
         self.prune(now);
@@ -222,6 +234,7 @@ impl Engine {
         self.resume_due();
         self.fire_due(RunTrigger::Scheduled);
         let now = self.now_ms();
+        self.expire_ideas(now);
         let due = self
             .last_prune_at
             .lock()
@@ -238,6 +251,21 @@ impl Engine {
         }
         if let Err(error) = self.store.prune_events(now) {
             log::warn!("[Automation] prune of seen items failed: {error}");
+        }
+        if let Err(error) = self.store.prune_ideas(now) {
+            log::warn!("[Automation] prune of ideas failed: {error}");
+        }
+    }
+
+    /// Closes ideas nobody answered in time and tells whoever shows them.
+    fn expire_ideas(&self, now: i64) {
+        match self.store.expire_ideas(now) {
+            Ok(members) => {
+                for member in members {
+                    self.notify(&format!("{MEMBER_PREFIX}{member}"), None);
+                }
+            }
+            Err(error) => log::warn!("[Automation] old ideas not closed: {error}"),
         }
     }
 
@@ -447,6 +475,12 @@ impl Engine {
         only_slot: bool,
         cancel: CancellationToken,
     ) {
+        if is_look_graph(&run.graph) {
+            self.run_look(&run, &cancel).await;
+            self.release_active(&run);
+            self.notify(&project_id, Some(&run.automation_id));
+            return;
+        }
         let dir = match self.root_of(&project_id) {
             // Crew shows a routine as its message, so nothing else may run.
             Ok(_)
@@ -696,6 +730,8 @@ mod approval_tests;
 mod chat_tests;
 #[cfg(test)]
 mod control_tests;
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod mcp_tests;
 #[cfg(test)]

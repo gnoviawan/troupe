@@ -156,7 +156,7 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
              FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
-             WHERE substr(a.project_id, 1, ?1) = ?2
+             WHERE substr(a.project_id, 1, ?1) = ?2 AND a.purpose = 'routine'
                AND (?3 IS NULL OR a.project_id = ?3)
                AND (?4 IS NULL OR a.id = ?4)
                AND (?5 IS NULL OR q.started_at < ?5

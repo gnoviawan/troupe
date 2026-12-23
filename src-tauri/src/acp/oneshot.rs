@@ -262,6 +262,12 @@ impl OneShotSession {
         }
     }
 
+    /// The tokens in use after the last turn, as the agent reported them.
+    #[must_use]
+    pub fn tokens_used(&self) -> Option<u64> {
+        self.collector.turn.lock().tokens_used
+    }
+
     /// Stop the agent and wait (bounded) for its driver to exit.
     pub async fn dispose(self) {
         let AgentLease { manager, agent_id } = &self.agent;
@@ -425,6 +431,7 @@ struct TurnCapture {
     /// A tool call ended the current message; the next chunk starts another.
     message_closed: bool,
     auth_required: bool,
+    tokens_used: Option<u64>,
 }
 
 impl ReplyCollector {
@@ -481,6 +488,7 @@ impl EventSink for ReplyCollector {
                 }
             }
             events::EVENT_TOOL_CALL => turn.message_closed = true,
+            events::EVENT_USAGE_UPDATE => turn.tokens_used = payload["used"].as_u64(),
             events::EVENT_AGENT_ERROR
                 if payload["code"].as_i64()
                     == Some(i64::from(i32::from(

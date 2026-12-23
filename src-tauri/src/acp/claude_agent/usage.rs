@@ -177,6 +177,22 @@ impl ClaudeAgentService {
             .filter_map(|a| cache.get(&a.id).cloned())
             .collect())
     }
+
+    /// The fullest plan window of the Account a one-shot of this agent runs on,
+    /// in percent; `None` when it cannot be read.
+    pub async fn plan_used(&self) -> Option<f64> {
+        let account = self
+            .resolve_account(None, &super::LaunchChat::None)
+            .account_id;
+        let usage = self.accounts_usage(false).await.ok()?;
+        let read = usage
+            .into_iter()
+            .find(|usage| usage.account_id == account)?;
+        read.windows
+            .iter()
+            .map(|window| window.percent)
+            .reduce(f64::max)
+    }
 }
 
 #[cfg(test)]

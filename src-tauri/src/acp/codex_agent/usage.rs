@@ -178,6 +178,22 @@ impl CodexAgentService {
 }
 
 impl super::CodexAgentService {
+    /// The fullest plan window of the Account a one-shot of this agent runs on,
+    /// in percent; `None` when it cannot be read.
+    pub async fn plan_used(&self) -> Option<f64> {
+        let account = self
+            .resolve_account(None, &crate::acp::claude_agent::LaunchChat::None)
+            .account_id;
+        let usage = self.accounts_usage(false).await.ok()?;
+        let read = usage
+            .into_iter()
+            .find(|usage| usage.account_id == account)?;
+        read.windows
+            .iter()
+            .map(|window| window.percent)
+            .reduce(f64::max)
+    }
+
     /// Drop the cached usage of one Account, so the next read probes it again.
     /// A sign-in calls this: a read taken before the login would otherwise keep
     /// the Account signed out until the cache expires.

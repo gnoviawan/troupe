@@ -17,7 +17,8 @@
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
-//! and [`routine_watch`] sends their state to watchers.
+//! and [`routine_watch`] sends their state to watchers. What members suggest
+//! by themselves is in [`initiative`].
 
 pub mod approvals;
 pub mod follow_up;
@@ -27,9 +28,11 @@ pub mod draft;
 mod secrets;
 mod tool_name;
 pub mod home;
+pub mod initiative;
 mod load;
 pub mod model;
 pub mod memory;
+pub mod post;
 pub mod reopen;
 pub mod routine_chat;
 pub mod routine_watch;

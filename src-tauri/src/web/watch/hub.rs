@@ -121,7 +121,12 @@ impl WatchKind {
             | Self::ChatActivity
             | Self::Ssh
             => scope.is_empty(),
-            Self::Crew => matches!(scope, "" | "requests" | crate::crew::routine_watch::ROUTINES_SCOPE),
+            Self::Crew => matches!(
+                scope,
+                "" | "requests"
+                    | crate::crew::routine_watch::ROUTINES_SCOPE
+                    | crate::crew::initiative::INITIATIVE_SCOPE
+            ),
             Self::Fs | Self::Store | Self::Terminals | Self::BrowserScreencast => {
                 !scope.trim().is_empty() && scope.len() <= MAX_SCOPE_BYTES
             }
