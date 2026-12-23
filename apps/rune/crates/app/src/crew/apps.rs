@@ -4,7 +4,7 @@
 //!
 //! This lives beside `crew_ui`, which a new link rebuilds: an install can outlast a link.
 
-use model::crew::{self, CrewMemberView, CrewPage};
+use model::crew::{self, CrewMemberView, CrewPage, WorkspaceMode};
 use model::settings::mcp::Object;
 use model::settings::mcp_catalog::{Row, saved_name};
 use model::settings::mcp_install::Flow;
@@ -92,6 +92,31 @@ impl State {
         self.open_crew_page(CrewPage::Settings);
         self.mcp_ui.catalog.query = TextEdit::new("");
         self.mcp_page_opened();
+    }
+
+    /// Opens an app one of the members has: its own sheet, or the member's Abilities when the
+    /// registry here has no such app. `server` is its id, and `app` its name, which goes first.
+    pub(crate) fn open_member_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {
+        // The caller may be over Code's Crew page, and apps are set up in the Crew workspace.
+        self.switch_workspace(WorkspaceMode::Crew);
+        let fits = |o: &Object| (app == Some(name_of(o)), server == Some(id_of(o)));
+        let found = self
+            .mcp_servers()
+            .iter()
+            .filter(|o| fits(o) != (false, false))
+            .max_by_key(|o| fits(o))
+            .map(|o| id_of(o).to_owned());
+        log::info!("[crew.apps] opening a member's app, known here: {}", found.is_some());
+        if let Some(id) = found {
+            self.open_crew_apps(None);
+            self.crew_apps.sheet = Some(id);
+            return;
+        }
+        if self.about_member_id().as_deref() != Some(member) {
+            self.open_crew_member(member);
+            self.open_crew_about(member);
+        }
+        self.select_about_tab(AboutTab::Abilities);
     }
 
     pub(crate) fn open_crew_approvals(&mut self) {

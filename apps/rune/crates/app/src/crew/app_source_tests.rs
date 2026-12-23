@@ -1,0 +1,220 @@
+//! Picking what to check, without a host or a routine: what each answer leaves on screen, and
+//! what may be used.
+
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsError;
+
+use super::*;
+use crate::crew::routine_event_scenes::{apps, sample};
+
+fn stored() -> AppSource {
+    AppSource {
+        server_id: "gmail".into(),
+        tool: "search_mail".into(),
+        arguments: vec![
+            NamedTemplate { name: "unread_only".into(), value: "true".into() },
+            NamedTemplate { name: "folder".into(), value: "INBOX".into() },
+            NamedTemplate { name: "gone".into(), value: "kept".into() },
+        ],
+        items: "{{result.messages}}".into(),
+        key: "{{item.id}}".into(),
+        time: Some("{{item.received_at}}".into()),
+    }
+}
+
+fn picker() -> Picker {
+    let mut picker = Picker::new("mia");
+    picker.checks_read(Ok(apps()));
+    picker
+}
+
+/// A picker on Gmail's search, with what it requires filled in.
+fn ready() -> Picker {
+    let mut picker = picker();
+    picker.pick_app("gmail");
+    picker.pick_tool("search_mail");
+    picker.fill("folder", "INBOX");
+    picker
+}
+
+fn refused(code: &str, message: &str) -> WsError {
+    WsError { code: code.into(), message: message.into(), details: None }
+}
+
+fn part(picker: &Picker) -> Option<Part> {
+    picker.error.as_ref().map(|(part, _)| *part)
+}
+
+#[test]
+fn a_new_source_needs_an_app_a_tool_its_details_and_a_look_that_found_a_list() {
+    let mut picker = picker();
+    let needs = |picker: &Picker| picker.source().expect_err("not yet").0;
+    assert_eq!(needs(&picker), Part::App);
+    picker.pick_app("gmail");
+    assert_eq!(needs(&picker), Part::Tool);
+    picker.pick_tool("search_mail");
+    assert_eq!(picker.source().expect_err("a folder").1, "Fill in Folder.");
+    picker.fill("folder", "INBOX");
+    assert_eq!(needs(&picker), Part::Look);
+    picker.sample_read(Ok(sample()));
+    let source = picker.source().expect("a source");
+    assert_eq!(source.arguments, [NamedTemplate { name: "folder".into(), value: "INBOX".into() }]);
+    assert_eq!((source.items.as_str(), source.key.as_str()), ("{{result.messages}}", "{{item.id}}"));
+    assert_eq!(source.time.as_deref(), Some("{{item.received_at}}"));
+    assert_eq!(picker.found_words("Mia").as_deref(), Some("12 there now. Only new ones start this."));
+    picker.fill("folder", "Orders");
+    assert_eq!(needs(&picker), Part::Look, "another folder has other items");
+}
+
+#[test]
+fn a_stored_source_comes_back_the_same_before_and_after_the_app_is_listed() {
+    let mut picker = Picker::new("mia");
+    picker.load(stored(), Some("Gmail"));
+    assert_eq!((picker.source(), picker.differs()), (Ok(stored()), false));
+    assert_eq!(picker.app_name(), Some("Gmail"));
+    picker.checks_read(Ok(apps()));
+    assert_eq!((picker.source(), picker.differs()), (Ok(stored()), false));
+    // Its tool is gone, or its member lost the app: still the stored one.
+    picker.checks_read(Ok(json!({"apps": []})));
+    assert_eq!(picker.source(), Ok(stored()));
+}
+
+#[test]
+fn going_back_to_the_stored_app_and_tool_brings_the_stored_details_back() {
+    let mut picker = Picker::new("mia");
+    picker.load(stored(), None);
+    picker.checks_read(Ok(apps()));
+    picker.pick_tool("list_labels");
+    assert!(picker.differs() && picker.source().is_err());
+    picker.pick_tool("search_mail");
+    assert_eq!(picker.source(), Ok(stored()));
+    picker.pick_app("shopee");
+    assert!(picker.tool.is_none());
+    picker.pick_app("gmail");
+    assert_eq!(picker.source(), Ok(stored()));
+}
+
+#[test]
+fn stored_paths_are_good_for_other_details_of_the_same_tool() {
+    let mut picker = Picker::new("mia");
+    picker.load(stored(), None);
+    picker.checks_read(Ok(apps()));
+    picker.fill("folder", "Orders");
+    let source = picker.source().expect("the paths are stored");
+    assert_eq!(source.arguments[1].value, "Orders");
+    assert!(picker.differs());
+    picker.fill("limit", "ten");
+    assert_eq!(picker.source().expect_err("a number").1, "Limit needs a whole number.");
+}
+
+#[test]
+fn a_switch_a_tool_requires_is_sent_as_off_and_an_optional_one_only_once_touched() {
+    let schema = json!({"type": "object", "required": ["all"], "properties": {
+        "all": {"type": "boolean"}, "archived": {"type": "boolean"},
+    }});
+    let mut picker = Picker::new("mia");
+    picker.checks_read(Ok(json!({"apps": [{"serverId": "shop", "name": "Shop", "status": "ready",
+        "tools": [{"name": "orders", "inputSchema": schema}]}]})));
+    picker.pick_app("shop");
+    assert_eq!(picker.tool.as_deref(), Some("orders"), "the only one is picked");
+    let sent = |picker: &Picker| -> Vec<(String, String)> {
+        picker.arguments().into_iter().map(|a| (a.name, a.value)).collect()
+    };
+    assert_eq!(sent(&picker), [("all".to_owned(), "false".to_owned())]);
+    picker.fill("archived", "true");
+    assert_eq!(sent(&picker)[1], ("archived".to_owned(), "true".to_owned()));
+}
+
+#[test]
+fn what_was_found_is_said_in_words() {
+    let list = |count: usize, keys: Value| json!({"lists": [{"items": "{{result.rows}}", "count": count, "keys": keys, "times": [], "preview": []}]});
+    for (answer, words, advanced) in [
+        (json!({"lists": []}), "Gmail didn't answer with a list. Pick something else to check.", false),
+        (
+            list(0, json!([])),
+            "Nothing there yet. Ask Mia to set it up in chat, or try again when something is there.",
+            false,
+        ),
+        (
+            list(3, json!([])),
+            "Troupe can't tell these apart. Say how under Advanced, or pick something else to check.",
+            true,
+        ),
+        (list(450, json!([])), "450 there now, which is more than Troupe can keep track of. Narrow it down.", false),
+    ] {
+        let mut picker = ready();
+        picker.sample_read(Ok(answer));
+        assert_eq!(picker.found_words("Mia").as_deref(), Some(words));
+        assert_eq!(picker.advanced, advanced, "{words}");
+        assert!(picker.source().is_err(), "{words}");
+    }
+}
+
+#[test]
+fn a_path_written_by_hand_has_to_be_looked_at() {
+    let mut picker = ready();
+    picker.sample_read(Ok(sample()));
+    picker.pick_path(Place::Key, "{{item.thread_id}}");
+    assert_eq!(picker.source().expect("the sample has it").key, "{{item.thread_id}}");
+    picker.write_by_hand(Place::Key);
+    *picker.slot(Slot::Path(Place::Key)).expect("a field") = TextEdit::new("message_id");
+    picker.path_typed();
+    assert_eq!(picker.source().expect_err("nobody looked").0, Part::Advanced);
+    picker.sample_read(Ok(json!({"lists": [{"items": "{{result.messages}}", "count": 1,
+        "keys": ["{{item.message_id}}", "{{item.id}}"], "times": ["{{item.received_at}}"], "preview": []}]})));
+    assert_eq!(picker.source().expect("found").key, "{{item.message_id}}");
+    picker.drop_paths();
+    assert!(picker.path(Place::List).text.is_empty());
+}
+
+#[test]
+fn every_reason_of_the_host_lands_on_its_part() {
+    let issue = |code: &str, message: &str| Issue { code: code.into(), message: message.into() };
+    let mut picker = ready();
+    for (code, message, at) in [
+        ("unknown_mcp_server", "", Part::App),
+        ("mcp_server_unavailable", "", Part::App),
+        ("unknown_mcp_tool", "", Part::Tool),
+        ("mcp_tool_not_read_only", "", Part::Tool),
+        ("invalid_mcp_arguments", "tool search_mail requires argument folder", Part::Details),
+        ("invalid_template", "items: must be one {{result…}}", Part::Advanced),
+        ("invalid_template", "key: unknown root", Part::Advanced),
+        ("invalid_template", "time: unknown root", Part::Advanced),
+        ("invalid_template", "arguments.folder: unknown root", Part::Details),
+        ("app_check_failed", "", Part::Details),
+        ("app_items_invalid", "", Part::Details),
+    ] {
+        let (part, why) = picker.fault(&issue(code, message)).expect(code);
+        assert_eq!(part, at, "{code} {message}");
+        assert!(!why.contains("search_mail") && !why.is_empty(), "{why}");
+    }
+    assert_eq!(picker.fault(&issue("invalid_message", "")), None);
+    picker.path_typed();
+    assert_eq!(picker.fault(&issue("app_items_invalid", "")).map(|(part, _)| part), Some(Part::Advanced));
+    picker.refuse((Part::Advanced, "why".into()));
+    assert!(picker.advanced, "the part with the error is unfolded");
+}
+
+#[test]
+fn reasons_are_read_from_the_details_and_anything_else_is_skipped() {
+    let details = json!({"issues": [{"node_id": null, "code": "invalid_template", "message": "key: no"}, {"message": "no code"}]});
+    assert_eq!(issues_in(&details), [Issue { code: "invalid_template".into(), message: "key: no".into() }]);
+    assert!(issues_in(&Value::Null).is_empty());
+    assert!(issues(&refused("VALIDATION_ERROR", "no")).is_empty());
+}
+
+#[test]
+fn refusals_leave_a_way_on() {
+    let mut picker = ready();
+    picker.sample_read(Err(refused("VALIDATION_ERROR", "Mia is already looking at an app")));
+    assert_eq!(part(&picker), Some(Part::Look));
+    assert_eq!(picker.look, Look::Not, "it can be pressed again");
+    picker.sample_read(Err(refused(CLOSED, "")));
+    assert_eq!(picker.error, Some((Part::Look, DROPPED.to_owned())));
+    picker.checks_read(Err(refused(CLOSED, "")));
+    assert_eq!(picker.checks, Checks::Wanted, "the next link asks again");
+    picker.checks_read(Err(refused("not_implemented", "`crew_app_checks` is not implemented by this server")));
+    assert_eq!(picker.checks, Checks::Unsupported);
+    picker.checks_read(Err(refused("internal", "")));
+    assert_eq!(picker.checks, Checks::Failed("internal".into()));
+}

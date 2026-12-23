@@ -1,24 +1,42 @@
 //! What the routine dialog holds while a person checks or writes a routine: the picker, the
-//! text fields it reads from, and the payload it saves.
+//! text fields it reads from, and the payload it saves. A routine an app starts has its own side
+//! in `routine_event`.
 
 use model::crew_routine_when::{self as when, Repeat, When};
 use model::crew_routines::{CrewRoutine, MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed, clip_bytes, name_from};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+use super::app_source::{Issue, Part};
+use super::routine_event::{Event, Missing};
 use super::routines::Then;
+use crate::chat_strips::user_timezone;
 
 /// Where an error is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
     Name,
     When,
+    /// A part of what an app is checked for.
+    Source(Part),
     What,
     /// Above the buttons.
     Form,
 }
 
 impl Field {
+    /// The field one of the host's reasons is about, and what to say there. The code decides; None
+    /// for one that only its words place.
+    pub(super) fn of_reason(issue: &Issue, event: &Event) -> Option<(Field, String)> {
+        match issue.code.as_str() {
+            "event_cadence_out_of_range" => {
+                Some((Field::When, "An app can be checked every 5 minutes to 24 hours.".to_owned()))
+            }
+            "invalid_active_hours" => Some((Field::When, "Pick two different times, like 08:00 and 20:00.".to_owned())),
+            _ => event.picker.fault(issue).map(|(part, why)| (Field::Source(part), why)),
+        }
+    }
+
     /// The field a host validation message is about.
     pub fn of_issue(message: &str) -> Field {
         let message = message.to_lowercase();
@@ -41,9 +59,20 @@ pub(super) const CHANGED: &str = "This routine just changed. This is the newest 
 /// What it says when the proposal it was moving to another member was approved meanwhile.
 const STAYS: &str = "This routine was just approved, so it stays with its teammate. Check it, then try again.";
 
+/// Said by the buttons for what is wrong further up.
+const ABOVE: &str = "Check the part marked above, then try again.";
+
+/// What starts a routine.
+#[derive(Clone, Debug, PartialEq)]
+enum Starts {
+    Clock(When),
+    /// Something new in an app, as the host stores it.
+    App(Value),
+}
+
 /// The parts of a routine a person can change here, as the host has them.
 struct Stored {
-    when: When,
+    starts: Starts,
     name: String,
     message: String,
     missed: Missed,
@@ -51,8 +80,13 @@ struct Stored {
 
 impl Stored {
     fn of(routine: &CrewRoutine, since: i64) -> Stored {
+        let starts = if routine.is_event() {
+            Starts::App(routine.when.clone())
+        } else {
+            Starts::Clock(with_moment(When::parse(&routine.when), since))
+        };
         Stored {
-            when: with_moment(When::parse(&routine.when), since),
+            starts,
             name: routine.name.clone(),
             message: routine.message.clone(),
             missed: routine.missed,
@@ -89,8 +123,9 @@ pub(crate) struct Draft {
     pub named: bool,
     /// The sentence this device sent the member and got this routine for, to quote.
     pub sentence: Option<String>,
-    /// Started by something arriving: the picker does not apply.
-    pub event: bool,
+    /// Something new in an app starts it, not a clock. Both sides keep what was typed.
+    pub from_app: bool,
+    pub event: Event,
     /// The host's words for a schedule the picker cannot say.
     pub when_label: String,
     pub when: When,
@@ -134,7 +169,8 @@ impl Draft {
             name: TextEdit::default(),
             named: false,
             sentence: None,
-            event: false,
+            from_app: false,
+            event: Event::new(member),
             when_label: String::new(),
             when: When::default(),
             time: TextEdit::default(),
@@ -171,16 +207,14 @@ impl Draft {
     /// Take the stored routine as it stands.
     fn load(&mut self, routine: &CrewRoutine) {
         let stored = Stored::of(routine, self.since);
-        self.slots(routine, self.opened.as_ref().is_some_and(|old| old.when == stored.when));
+        self.slots(routine, self.opened.as_ref().is_some_and(|old| old.starts == stored.starts));
         self.stand(routine);
         self.revision = routine.revision;
-        self.event = routine.is_event();
-        self.when_label = routine.when_label.clone();
         self.name = TextEdit::new(&stored.name);
         self.named = true;
         self.message = TextEdit::new(&stored.message);
         self.missed = stored.missed;
-        self.show(stored.when.clone());
+        self.show_starts(&stored.starts, routine);
         self.opened = Some(stored);
     }
 
@@ -213,6 +247,52 @@ impl Draft {
         }
     }
 
+    fn show_starts(&mut self, starts: &Starts, routine: &CrewRoutine) {
+        self.when_label = routine.when_label.clone();
+        self.from_app = matches!(starts, Starts::App(_));
+        match starts {
+            Starts::Clock(when) => self.show(when.clone()),
+            Starts::App(when) => self.event.load(when, &routine.when_label),
+        }
+    }
+
+    /// Start at a time, or when an app has something new.
+    pub fn set_from_app(&mut self, on: bool) {
+        self.from_app = on;
+        self.error = None;
+        if on {
+            self.event.picker.want();
+        }
+    }
+
+    /// Fold or unfold the When row. What an app offers is asked for once it is on screen.
+    pub fn toggle_when(&mut self) {
+        self.when_open = !self.when_open;
+        if self.when_open && self.from_app {
+            self.event.picker.want();
+        }
+    }
+
+    pub fn set_member(&mut self, member: &str) {
+        self.member = member.to_owned();
+        self.event.picker.set_member(member);
+        self.error = None;
+        self.tried = false;
+    }
+
+    /// Say what is wrong where it is.
+    pub fn refuse(&mut self, field: Field, why: String) {
+        self.when_open |= matches!(field, Field::Source(_)) || (field == Field::When && self.from_app);
+        self.error = Some(match field {
+            Field::Source(part) => {
+                self.event.picker.want();
+                self.event.picker.refuse((part, why));
+                (Field::Form, ABOVE.to_owned())
+            }
+            field => (field, why),
+        });
+    }
+
     fn show(&mut self, when: When) {
         self.time = TextEdit::new(&format!("{:02}:{:02}", when.hour, when.minute));
         self.dates = TextEdit::new(&when::dates_text(&when.dates));
@@ -239,7 +319,7 @@ impl Draft {
     fn merge(&mut self, routine: &CrewRoutine) {
         let Some(old) = self.opened.take() else { return self.load(routine) };
         let new = Stored::of(routine, self.since);
-        self.slots(routine, old.when == new.when);
+        self.slots(routine, old.starts == new.starts);
         let mut kept = false;
         let mut clashes = Vec::new();
         // Whether a part typed here stays, noting it when the host's changed as well.
@@ -253,12 +333,10 @@ impl Draft {
         if !keeps("name", self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
             self.name = TextEdit::new(&new.name);
         }
-        let picked = self.picked().ok();
-        let typed = picked.as_ref() != Some(&old.when);
-        if !keeps("time", typed, new.when != old.when && picked.as_ref() != Some(&new.when)) {
-            self.event = routine.is_event();
-            self.when_label = routine.when_label.clone();
-            self.show(new.when.clone());
+        let starts = self.starts().ok();
+        let typed = starts.as_ref() != Some(&old.starts);
+        if !keeps("time", typed, new.starts != old.starts && starts.as_ref() != Some(&new.starts)) {
+            self.show_starts(&new.starts, routine);
         }
         let typed = self.message.text != old.message;
         if !keeps("message", typed, new.message != old.message && new.message != self.message.text) {
@@ -351,6 +429,17 @@ impl Draft {
         Ok(out)
     }
 
+    /// What starts it, read from the side on screen.
+    fn starts(&self) -> Result<Starts, (Field, String)> {
+        if !self.from_app {
+            return self.picked().map(Starts::Clock).map_err(|why| (Field::When, why.to_owned()));
+        }
+        self.event.when(&user_timezone()).map(Starts::App).map_err(|missing| match missing {
+            Missing::Source((part, why)) => (Field::Source(part), why),
+            Missing::Hours(why) => (Field::When, why),
+        })
+    }
+
     /// Approved, and off at the host: nothing starts it, whatever its schedule says.
     pub fn off(&self) -> bool {
         self.routine.is_some() && !self.proposed && !self.enabled
@@ -374,17 +463,21 @@ impl Draft {
             && self.name.text == stored.name
             && self.message.text == stored.message
             && self.missed == stored.missed
-            && self.picked().is_ok_and(|picked| picked == stored.when)
+            && self.starts().is_ok_and(|starts| starts == stored.starts)
     }
 
     /// The slots ahead of the schedule on screen, or None where only the host could count them.
     pub fn next(&self, now: i64) -> Option<Vec<i64>> {
+        // What an app brings has no next time to show.
+        if self.from_app {
+            return None;
+        }
         let picked = self.picked().ok()?;
         match picked.repeat {
             Repeat::Once => None,
             Repeat::Every => Some(picked.next_every(self.since, now, 2)),
             _ => {
-                self.opened.as_ref().filter(|stored| stored.when == picked)?;
+                self.opened.as_ref().filter(|stored| stored.starts == Starts::Clock(picked.clone()))?;
                 let listed = self.upcoming.as_ref()?;
                 let shown = if picked.repeat == Repeat::Custom { 3 } else { 2 };
                 let ahead: Vec<i64> = listed.iter().copied().filter(|at| *at > now).take(shown).collect();
@@ -433,10 +526,12 @@ impl Draft {
         // The host takes a moment that has passed for a routine that stays off.
         let runs = enabled.unwrap_or(self.enabled && !self.proposed);
         let now = if runs { now } else { i64::MIN };
-        let when = self
-            .picked()
-            .and_then(|picked| picked.compile(zone, now, self.since))
-            .map_err(|error| (Field::When, error.to_owned()))?;
+        let when = match self.starts()? {
+            Starts::Clock(picked) => {
+                picked.compile(zone, now, self.since).map_err(|error| (Field::When, error.to_owned()))?
+            }
+            Starts::App(when) => when,
+        };
         let message = self.message.text.trim();
         if message.is_empty() {
             return Err((Field::What, "Say what to do.".to_owned()));

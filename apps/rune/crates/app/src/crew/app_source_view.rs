@@ -1,0 +1,581 @@
+//! The rows that pick what to check in an app: the app, what to check in it, what the tool wants
+//! to know, what is there now, and how to read the answer when Troupe got that wrong.
+
+use model::automations::tool_arguments::{ArgumentField, ArgumentKind};
+use model::crew_app_source::{AppStatus, CheckableApp, Details, ITEM, RESULT, readable, short_path};
+use rune::{El, col, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::base::panel_styles::{panel_field_disabled, panel_field_h, panel_icon_button_press};
+use ui::base::{Spinner, Switch, SwitchSize};
+use ui::overlay::{Menu, MenuItem};
+use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant, Textarea};
+
+use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, edit};
+use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, under};
+use super::local_time;
+use crate::State;
+
+const APP: &str = "crew-source-app";
+const TOOL: &str = "crew-source-tool";
+const CHOICE: &str = "crew-source-choice";
+const PLACES: [&str; 3] = ["crew-source-list", "crew-source-key", "crew-source-time"];
+
+/// Every menu a picker can open.
+pub(super) const MENUS: [&str; 6] = [APP, TOOL, CHOICE, PLACES[0], PLACES[1], PLACES[2]];
+
+const NOT_SAFE: &str = "Nothing here Troupe can check safely";
+/// The most of an app's own description that is shown.
+const DESCRIBED: usize = 140;
+
+/// What every row is drawn with.
+struct Draw<'a> {
+    s: &'a State,
+    t: &'static Tokens,
+    host: Host,
+    picker: &'a Picker,
+    /// The member's name.
+    name: &'a str,
+    locked: bool,
+    touch: bool,
+}
+
+/// The rows, top to bottom. `name` is the member's. Menus go in `menus`, over every surface.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rows(
+    s: &State,
+    t: &'static Tokens,
+    host: Host,
+    picker: &Picker,
+    name: &str,
+    locked: bool,
+    touch: bool,
+    menus: &mut Vec<El>,
+) -> Vec<El> {
+    let d = Draw { s, t, host, picker, name, locked, touch };
+    let mut out = vec![d.app(menus)];
+    if picker.app.is_some() {
+        out.push(d.tool(menus));
+    }
+    if picker.tool.is_some() {
+        out.extend(d.details(menus));
+        out.push(d.look());
+        out.push(d.advanced(menus));
+    }
+    out
+}
+
+/// The first line of an app's description, cut at a word.
+fn brief(words: &str) -> String {
+    let line = words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    if line.chars().count() <= DESCRIBED {
+        return line.to_owned();
+    }
+    let cut: String = line.chars().take(DESCRIBED).collect();
+    let end = cut.rfind(' ').unwrap_or(cut.len());
+    format!("{}…", cut[..end].trim_end_matches([',', '.', ' ']))
+}
+
+fn trouble(app: &CheckableApp) -> Option<&'static str> {
+    match app.status {
+        AppStatus::SignInNeeded => Some("Needs sign-in"),
+        AppStatus::Unavailable => Some("Didn't answer"),
+        AppStatus::Ready => app.tools.is_empty().then_some(NOT_SAFE),
+    }
+}
+
+impl Draw<'_> {
+    fn button(&self, key: &str, label: &str, press: impl Fn(&mut State) + Clone + 'static) -> El {
+        Button::new(label)
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .disabled(self.locked)
+            .build(self.t)
+            .key(key.to_owned())
+            .min_h(if self.touch { 44.0 } else { 28.0 })
+            .on_press(move |s: &mut State| press(s))
+    }
+
+    /// What is off about a choice, with the button that helps.
+    fn helped(&self, words: &str, button: Option<El>) -> El {
+        let words = note(self.t, words, self.touch).role("status").grow(1.0).shrink().min_w(0.0);
+        under(row().w_full().gap(12.0).items_center().child(words).children(button))
+    }
+
+    fn fault(&self, part: Part) -> Option<El> {
+        let (_, why) = self.picker.error.as_ref().filter(|(at, _)| *at == part)?;
+        Some(under(error(self.t, why, self.touch).key("crew-source-error")))
+    }
+
+    /// The host is on its way to say what the apps offer.
+    fn reading(&self) -> bool {
+        matches!(self.picker.checks, Checks::Wanted | Checks::Asking(_)) && self.s.crew_apps_view_only().is_none()
+    }
+
+    fn app(&self, menus: &mut Vec<El>) -> El {
+        let (t, host, picker) = (self.t, self.host, self.picker);
+        let asking = self.reading();
+        let value = picker.app_name().unwrap_or("Pick an app");
+        let still = self.locked || picker.apps.is_empty();
+        let mut head = line(t, "App", self.touch);
+        if asking {
+            head = head.child(Spinner::new().size(14.0).label("Looking at the apps").build(t.colors.muted_foreground, false));
+        }
+        let open = self.s.overlays.is_open(APP);
+        head = head.child(
+            value_picker(t, "crew-source-app-pick", "App", value, open, still, self.touch)
+                .on_press(|s: &mut State| s.overlays.open(APP)),
+        );
+        if open && !still {
+            let mut menu = Menu::new(APP).name("App").width(280.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(APP));
+            for app in &picker.apps {
+                let id = app.server_id.clone();
+                let mut item = MenuItem::new(app.name.clone())
+                    .picked(picker.app.as_ref() == Some(&id))
+                    .disabled(trouble(app) == Some(NOT_SAFE))
+                    .on_select(move |s: &mut State| {
+                        s.close(APP);
+                        if let Some(picker) = (host.get)(s) {
+                            picker.pick_app(&id);
+                        }
+                    });
+                if let Some(trouble) = trouble(app) {
+                    item = item.description(trouble);
+                }
+                menu = menu.item(item);
+            }
+            menu.overlay(t, menus, "crew-source-app-pick");
+        }
+        let out = col().key("crew-source-app-row").w_full().child(head).children(self.app_note());
+        out.children(self.fault(Part::App))
+    }
+
+    /// Why the app can't be used, or why there is none to pick.
+    fn app_note(&self) -> Option<El> {
+        let (host, picker, name) = (self.host, self.picker, self.name);
+        let again = || {
+            self.button("crew-source-again", "Try again", move |s: &mut State| {
+                if let Some(picker) = (host.get)(s) {
+                    picker.ask_again();
+                }
+            })
+        };
+        let add = || {
+            let member = picker.member.clone();
+            self.button("crew-source-add", "Add an app", move |s: &mut State| {
+                (host.leave)(s);
+                s.open_crew_apps(Some(&member));
+            })
+        };
+        if let Some(why) = self.s.crew_apps_view_only() {
+            return Some(self.helped(why, None));
+        }
+        match &picker.checks {
+            Checks::Unsupported => return Some(self.helped(UNSUPPORTED, None)),
+            Checks::Failed(why) => return Some(self.helped(why, Some(again()))),
+            Checks::Ready => {}
+            Checks::Unread | Checks::Wanted | Checks::Asking(_) => return None,
+        }
+        let Some(id) = &picker.app else {
+            let words = if picker.apps.is_empty() {
+                format!("{name} has no apps yet.")
+            } else if picker.apps.iter().all(|app| trouble(app) == Some(NOT_SAFE)) {
+                format!("None of {name}'s apps has something Troupe can check safely.")
+            } else {
+                return None;
+            };
+            return Some(self.helped(&words, Some(add())));
+        };
+        let called = picker.app_name().unwrap_or(id);
+        let Some(app) = picker.app_now() else {
+            return Some(self.helped(&format!("{name} doesn't have {called}."), Some(add())));
+        };
+        match app.status {
+            AppStatus::SignInNeeded => {
+                let (member, app, server) = (picker.member.clone(), app.name.clone(), id.clone());
+                let sign_in = self.button("crew-source-sign-in", "Sign in", move |s: &mut State| {
+                    (host.leave)(s);
+                    s.open_member_app(&member, Some(&app), Some(&server));
+                });
+                Some(self.helped(&format!("{called} needs you to sign in."), Some(sign_in)))
+            }
+            AppStatus::Unavailable => Some(self.helped(&format!("{called} didn't answer."), Some(again()))),
+            AppStatus::Ready if app.tools.is_empty() => Some(self.helped(&format!("{NOT_SAFE}."), None)),
+            AppStatus::Ready => None,
+        }
+    }
+
+    fn tool(&self, menus: &mut Vec<El>) -> El {
+        let (t, host, picker) = (self.t, self.host, self.picker);
+        let app = picker.app_now();
+        let tools = app.map(|app| app.tools.as_slice()).unwrap_or_default();
+        let picked = picker.tool_name();
+        let still = self.locked || tools.is_empty();
+        let open = self.s.overlays.is_open(TOOL);
+        let head = line(t, "What to check", self.touch).child(
+            value_picker(
+                t,
+                "crew-source-tool-pick",
+                "What to check",
+                picked.as_deref().unwrap_or("Pick what to check"),
+                open,
+                still,
+                self.touch,
+            )
+            .on_press(|s: &mut State| s.overlays.open(TOOL)),
+        );
+        if open && !still {
+            let mut menu =
+                Menu::new(TOOL).name("What to check").width(320.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(TOOL));
+            for tool in tools {
+                let name = tool.name.clone();
+                let mut item = MenuItem::new(readable(&name)).picked(picker.tool.as_ref() == Some(&name)).on_select(
+                    move |s: &mut State| {
+                        s.close(TOOL);
+                        if let Some(picker) = (host.get)(s) {
+                            picker.pick_tool(&name);
+                        }
+                    },
+                );
+                if let Some(words) = tool.description.as_deref().map(brief).filter(|words| !words.is_empty()) {
+                    item = item.description(words);
+                }
+                menu = menu.item(item);
+            }
+            menu.overlay(t, menus, "crew-source-tool-pick");
+        }
+        let words = match picker.tool_now() {
+            Some(tool) => tool.description.as_deref().map(brief).filter(|words| !words.is_empty()),
+            None => app
+                .filter(|app| app.status == AppStatus::Ready && !app.tools.is_empty() && picked.is_some())
+                .map(|app| format!("{} doesn't offer this any more. Pick something else.", app.name)),
+        };
+        col()
+            .key("crew-source-tool-row")
+            .w_full()
+            .child(head)
+            .children(words.map(|words| under(note(t, &words, self.touch).key("crew-source-tool-words"))))
+            .children(self.fault(Part::Tool))
+    }
+
+    /// What the tool wants to know: what it requires first, the rest folded away.
+    fn details(&self, menus: &mut Vec<El>) -> Option<El> {
+        let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
+        let shape = picker.tool_now().map(|tool| tool.details());
+        if shape.is_none() && self.reading() {
+            return None;
+        }
+        let fields = picker.fields();
+        let at = |field: &ArgumentField| picker.details.iter().position(|detail| detail.name.text == field.name);
+        let named = |n: usize| fields.iter().any(|field| at(field) == Some(n));
+        // What is stored and the tool does not name, or anything while the tool is not known.
+        let loose: Vec<usize> = (0..picker.details.len()).filter(|n| !named(*n)).collect();
+        let by_name = shape == Some(Details::Unknown);
+        if fields.is_empty() && loose.is_empty() && !by_name && picker.error.as_ref().is_none_or(|(part, _)| *part != Part::Details) {
+            return None;
+        }
+        let mut body = col().w_full().px(14.0).py(10.0).gap(12.0).child(
+            text("Details").font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.foreground),
+        );
+        for field in fields.iter().filter(|field| field.required) {
+            body = body.children(at(field).map(|n| self.field(n, field, menus)));
+        }
+        body = body.children(loose.iter().map(|n| self.loose(*n)));
+        if by_name {
+            let add = self.button("crew-source-detail-add", "Add a detail", move |s: &mut State| {
+                if let Some(picker) = (host.get)(s) {
+                    picker.details.push(Default::default());
+                }
+            });
+            body = body.child(note(t, "The app doesn't say what it needs. Most checks need nothing here.", touch)).child(add.self_start());
+        }
+        let rest: Vec<&ArgumentField> = fields.iter().filter(|field| !field.required).collect();
+        if !rest.is_empty() {
+            let label = if rest.len() == fields.len() { "Details you can add" } else { "More" };
+            body = body.child(disclosure(t, "crew-source-more", label, picker.more, touch).on_press(move |s: &mut State| {
+                if let Some(picker) = (host.get)(s) {
+                    picker.more = !picker.more;
+                }
+            }));
+            if picker.more {
+                for field in rest {
+                    body = body.children(at(field).map(|n| self.field(n, field, menus)));
+                }
+            }
+        }
+        Some(col().key("crew-source-details-row").w_full().child(body).children(self.fault(Part::Details)))
+    }
+
+    fn label(&self, words: &str) -> El {
+        text(words.to_owned())
+            .font(sans(if self.touch { 15.0 } else { 12.0 }, 400.0, 16.0))
+            .color(self.t.colors.foreground)
+            .wrap()
+            .shrink()
+            .min_w(0.0)
+    }
+
+    fn input(&self, slot: Slot, label: &str, hint: &str) -> El {
+        let (host, touch) = (self.host, self.touch);
+        let Some(value) = self.text_of(slot) else { return col() };
+        let field = panel_field_h(self.t, value, hint, touch, if touch { 44.0 } else { 28.0 }).label(label.to_owned());
+        if self.locked {
+            return panel_field_disabled(self.t, field);
+        }
+        field.on_edit_menu(move |s: &mut State| edit(s, host, slot)).on_input_change(move |s: &mut State, _| {
+            if let Some(picker) = (host.get)(s) {
+                match slot {
+                    Slot::Path(_) => picker.path_typed(),
+                    Slot::Name(_) | Slot::Value(_) => picker.changed(),
+                }
+            }
+        })
+    }
+
+    fn text_of(&self, slot: Slot) -> Option<&rune::TextEdit> {
+        match slot {
+            Slot::Name(at) => self.picker.details.get(at).map(|detail| &detail.name),
+            Slot::Value(at) => self.picker.details.get(at).map(|detail| &detail.value),
+            Slot::Path(place) => Some(self.picker.path(place)),
+        }
+    }
+
+    fn field(&self, at: usize, field: &ArgumentField, menus: &mut Vec<El>) -> El {
+        let (t, host, touch) = (self.t, self.host, self.touch);
+        let label = readable(&field.name);
+        let key = format!("crew-source-detail-{}", field.name);
+        let value = &self.picker.details[at].value;
+        let words = field.description.as_deref().map(brief).filter(|words| !words.is_empty());
+        let words = words.map(|words| note(t, &words, touch));
+        let set = move |s: &mut State, value: &str| {
+            if let Some(picker) = (host.get)(s) {
+                picker.set_detail(at, value);
+            }
+        };
+        let beside = |control: El| {
+            row().w_full().gap(12.0).items_center().child(row().grow(1.0).min_w(0.0).child(self.label(&label))).child(control)
+        };
+        let control = match field.kind {
+            ArgumentKind::Boolean => {
+                let on = value.text.trim() == "true";
+                beside(
+                    Switch::new(on)
+                        .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
+                        .label(label.clone())
+                        .disabled(self.locked)
+                        .build(t)
+                        .key(key)
+                        .on_press(move |s: &mut State| set(s, if on { "false" } else { "true" })),
+                )
+            }
+            ArgumentKind::Enum => {
+                // An optional choice can be taken back.
+                let none = if field.required { None } else { Some("Not set") };
+                let options: Vec<String> = field.options.clone().unwrap_or_default();
+                let shown: Vec<&str> = none.into_iter().chain(options.iter().map(String::as_str)).collect();
+                let picked = match value.text.as_str() {
+                    "" => none.map(|_| 0),
+                    value => shown.iter().position(|option| *option == value),
+                };
+                let words = if value.text.is_empty() { none.unwrap_or("Pick one") } else { value.text.as_str() };
+                let open = self.s.overlays.is_open(CHOICE) && self.picker.choosing == at;
+                if open {
+                    let values: Vec<String> = none.map(|_| String::new()).into_iter().chain(options.iter().cloned()).collect();
+                    choices(self.s, t, CHOICE, &key, &label, &shown, picked, menus, move |s, n| set(s, &values[n]));
+                }
+                beside(value_picker(t, &key, &label, words, open, self.locked, touch).on_press(move |s: &mut State| {
+                    if let Some(picker) = (host.get)(s) {
+                        picker.choosing = at;
+                    }
+                    s.overlays.open(CHOICE);
+                }))
+            }
+            ArgumentKind::Json => {
+                let area = Textarea::new(value).label(label.clone()).placeholder("JSON").rows(3).coarse(touch).disabled(self.locked).build(t);
+                col().w_full().gap(6.0).child(self.label(&label)).child(
+                    area.key(key).w_full().on_edit_menu(move |s: &mut State| edit(s, host, Slot::Value(at))).on_input_change(
+                        move |s: &mut State, _| {
+                            if let Some(picker) = (host.get)(s) {
+                                picker.changed();
+                            }
+                        },
+                    ),
+                )
+            }
+            ArgumentKind::String | ArgumentKind::Number | ArgumentKind::Integer => col()
+                .w_full()
+                .gap(6.0)
+                .child(self.label(&label))
+                .child(self.input(Slot::Value(at), &label, "").key(key).w_full()),
+        };
+        col().w_full().gap(4.0).child(control).children(words)
+    }
+
+    /// A detail by name and value, for a tool that does not say what it takes.
+    fn loose(&self, at: usize) -> El {
+        let host = self.host;
+        let remove = panel_icon_button_press(self.t, &i::X, "Remove this detail", move |s: &mut State, _| {
+            if let Some(picker) = (host.get)(s)
+                && at < picker.details.len()
+            {
+                picker.details.remove(at);
+                picker.changed();
+            }
+        });
+        row()
+            .key(format!("crew-source-loose-{at}"))
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(self.input(Slot::Name(at), "Name", "Name").key(format!("crew-source-loose-name-{at}")).w(if self.touch { 110.0 } else { 160.0 }))
+            .child(self.input(Slot::Value(at), "Value", "Value").key(format!("crew-source-loose-value-{at}")).grow(1.0).min_w(0.0))
+            .children((!self.locked).then_some(remove))
+    }
+
+    /// "Look now", and what it found.
+    fn look(&self) -> El {
+        let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
+        let c = &t.colors;
+        let asking = matches!(picker.look, Look::Asking(_));
+        let label = match picker.look {
+            Look::Asking(_) => "Looking…",
+            Look::Found(_) => "Look again",
+            Look::Not => "Look now",
+        };
+        let press = Button::new(label)
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .disabled(self.locked || asking)
+            .build(t)
+            .key("crew-source-look")
+            .min_h(if touch { 44.0 } else { 28.0 })
+            .on_press(move |s: &mut State| s.look_into_app(host));
+        let mut head = line(t, "What's there now", touch);
+        if asking {
+            head = head.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
+        }
+        let mut out = col().key("crew-source-look-row").w_full().child(head.child(press));
+        if let Some(words) = picker.found_words(self.name) {
+            out = out.child(under(note(t, &words, touch).key("crew-source-found").role("status")));
+        }
+        let shown = picker.found().filter(|list| !list.preview.is_empty());
+        if let Some(list) = shown {
+            let now = crate::ids::now_ms() as i64;
+            let items = list.preview.iter().enumerate().map(|(n, item)| {
+                let title = if item.title.trim().is_empty() { "No title" } else { item.title.as_str() };
+                row()
+                    .key(format!("crew-source-item-{n}"))
+                    .w_full()
+                    .gap(12.0)
+                    .child(
+                        text(title.to_owned())
+                            .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
+                            .color(c.foreground)
+                            .single_line()
+                            .truncate_fade_width(FADE)
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0),
+                    )
+                    .children(item.at.map(|at| {
+                        text(local_time::ended(at, now))
+                            .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 18.0))
+                            .color(c.muted_foreground)
+                            .single_line()
+                    }))
+            });
+            out = out.child(under(col().key("crew-source-items").w_full().gap(4.0).children(items)));
+        }
+        out.children(self.fault(Part::Look))
+    }
+
+    /// Which list, what tells its items apart and when they arrived. Troupe fills these in.
+    fn advanced(&self, menus: &mut Vec<El>) -> El {
+        let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
+        let mut out = col().key("crew-source-advanced-row").w_full().child(row().w_full().px(14.0).py(4.0).child(
+            disclosure(t, "crew-source-advanced", "Advanced", picker.advanced, touch).on_press(move |s: &mut State| {
+                if let Some(picker) = (host.get)(s) {
+                    picker.advanced = !picker.advanced;
+                }
+            }),
+        ));
+        if !picker.advanced {
+            return out;
+        }
+        let (keys, times): (&[String], &[String]) = picker.found().map_or((&[], &[]), |list| (list.keys.as_slice(), list.times.as_slice()));
+        let lists: Vec<(String, String)> = match &picker.look {
+            Look::Found(lists) => lists
+                .iter()
+                .map(|list| (list.items.clone(), format!("{} ({})", short_path(RESULT, &list.items), list.count)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let fields = |paths: &[String]| -> Vec<(String, String)> {
+            paths.iter().map(|path| (path.clone(), short_path(ITEM, path))).collect()
+        };
+        let mut arrived = fields(times);
+        if !arrived.is_empty() {
+            arrived.push((String::new(), "Not used".to_owned()));
+        }
+        out = out
+            .child(under(note(t, "Troupe fills this in from what it finds. Change it only when that is wrong.", touch)))
+            .child(self.place(Place::List, "Which list", "messages", lists, menus))
+            .child(self.place(Place::Key, "What tells items apart", "id", fields(keys), menus))
+            .child(self.place(Place::Time, "When it arrived", "received_at", arrived, menus))
+            .children(self.fault(Part::Advanced));
+        if picker.paths_chosen() && !self.locked {
+            out = out.child(under(self.button("crew-source-other-lists", "Look for other lists", move |s: &mut State| {
+                if let Some(picker) = (host.get)(s) {
+                    picker.drop_paths();
+                }
+                s.look_into_app(host);
+            })));
+        }
+        out
+    }
+
+    /// A path: one of the `options` (path and words) the answer has, or written by hand.
+    fn place(&self, place: Place, title: &str, hint: &str, options: Vec<(String, String)>, menus: &mut Vec<El>) -> El {
+        let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
+        let overlay = PLACES[place as usize];
+        let key = format!("{overlay}-pick");
+        let by_hand = picker.by_hand(place) || options.is_empty();
+        let mut head = line(t, title, touch);
+        if !options.is_empty() {
+            let typed = picker.path(place).text.as_str();
+            let at = options.iter().position(|(path, _)| *path == picker.full_path(place)).filter(|_| !by_hand);
+            let value = match at {
+                Some(at) => options[at].1.as_str(),
+                None if by_hand => "By hand",
+                None if typed.is_empty() => "Pick one",
+                None => typed,
+            };
+            let mut labels: Vec<&str> = options.iter().map(|(_, words)| words.as_str()).collect();
+            labels.push("Write it by hand");
+            let paths: Vec<String> = options.iter().map(|(path, _)| path.clone()).collect();
+            let picked = if by_hand { Some(paths.len()) } else { at };
+            choices(self.s, t, overlay, &key, title, &labels, picked, menus, move |s, n| {
+                if let Some(picker) = (host.get)(s) {
+                    match paths.get(n) {
+                        Some(path) => picker.pick_path(place, path),
+                        None => picker.write_by_hand(place),
+                    }
+                }
+            });
+            head = head.child(
+                value_picker(t, &key, title, value, self.s.overlays.is_open(overlay), self.locked, touch)
+                    .on_press(move |s: &mut State| s.overlays.open(overlay)),
+            );
+        }
+        let out = col().key(format!("{overlay}-row")).w_full();
+        if !by_hand {
+            return out.child(head);
+        }
+        let field = self.input(Slot::Path(place), title, hint).key(format!("{overlay}-hand"));
+        if options.is_empty() {
+            return out.child(head.child(field.w(if touch { 150.0 } else { 200.0 })));
+        }
+        out.child(head).child(under(field.w_full()))
+    }
+}

@@ -1,20 +1,17 @@
 //! What an event routine's row and panel say of the app it checks: how often something arrived
 //! today, and why the checks fail, with the button that puts it right.
 
-use model::crew::{CrewMemberView, WorkspaceMode};
+use model::crew::CrewMemberView;
 use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus};
-use model::settings::mcp::Object;
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::about_state::AboutTab;
 use super::routine_panel;
 use super::routines::RunsOf;
 use crate::State;
-use crate::settings_mcp::{id_of, name_of};
 
 /// Said while the failed check is in none of the runs read here.
 const NO_REASON: &str = "Couldn't check its app";
@@ -60,31 +57,11 @@ impl Fix {
 }
 
 impl State {
-    /// Opens the app a routine could not check: its own sheet, or the member's Abilities when the
-    /// registry here has no such app.
+    /// Opens the app a routine could not check. The routine may read another app since, so the name
+    /// in the reason goes before the routine's own.
     pub(crate) fn fix_routine_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {
         routine_panel::close(self);
-        // The panel opens over Code's Crew page too, and apps are set up in the Crew workspace.
-        self.switch_workspace(WorkspaceMode::Crew);
-        // The routine may read another app since, so the name in the reason goes first.
-        let fits = |o: &Object| (app == Some(name_of(o)), server == Some(id_of(o)));
-        let found = self
-            .mcp_servers()
-            .iter()
-            .filter(|o| fits(o) != (false, false))
-            .max_by_key(|o| fits(o))
-            .map(|o| id_of(o).to_owned());
-        log::info!("[crew.routines] fixing a routine's app, known here: {}", found.is_some());
-        if let Some(id) = found {
-            self.open_crew_apps(None);
-            self.crew_apps.sheet = Some(id);
-            return;
-        }
-        if self.about_member_id().as_deref() != Some(member) {
-            self.open_crew_member(member);
-            self.open_crew_about(member);
-        }
-        self.select_about_tab(AboutTab::Abilities);
+        self.open_member_app(member, app, server);
     }
 
     /// Where others ran more often, the run a routine's row needs is not among the ones `of` lists.

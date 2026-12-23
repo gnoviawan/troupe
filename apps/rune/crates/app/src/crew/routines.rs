@@ -148,6 +148,9 @@ impl RoutinesUi {
     pub fn relink(&mut self) {
         self.watched = false;
         self.view_only = false;
+        if let Some(draft) = &mut self.dialog {
+            draft.event.picker.relink();
+        }
         for runs in self.runs.values_mut() {
             runs.call = None;
             runs.stale = true;
