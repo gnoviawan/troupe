@@ -55,6 +55,7 @@ mod member_view;
 pub(crate) mod members;
 mod rail;
 pub(crate) mod routine_ask;
+mod routine_commands;
 mod routine_dialog;
 pub(crate) mod routine_draft;
 mod routine_panel;
