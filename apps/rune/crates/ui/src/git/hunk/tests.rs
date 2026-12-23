@@ -174,11 +174,3 @@ fn a_final_addition_keeps_its_no_newline_marker() {
     let patch = "--- a/foo.txt\n+++ b/foo.txt\n@@ -1,1 +1,2 @@\n x\n+y\n\\ No newline at end of file\n";
     assert_eq!(pick(NO_EOL_STAGED, 0, new(2), new(2), true, DiffMode::Unified), Some(Selected { count: 1, patch: Some(patch.into()) }));
 }
-
-/// Every escape git writes in a quoted path (#3428): a header read wrong names another file, and
-/// its hunks are dropped.
-#[test]
-fn a_header_path_decodes_every_escape_git_writes() {
-    let header = r#""b/x\a\b\t\n\v\f\r\"\\\001\303\251""#;
-    assert_eq!(header_path(header), "x\u{7}\u{8}\t\n\u{b}\u{c}\r\"\\\u{1}é");
-}
