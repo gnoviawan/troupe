@@ -212,7 +212,7 @@ fn a_profile_is_copied_without_what_it_may_do_unasked() {
     assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"), "its agent is not installed");
     assert_eq!((e.agent.as_str(), e.model.text.as_str(), e.role.text.as_str()), ("assistant", "large", "Review every change."));
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate starts in the mode a new Assistant chat has."));
+    assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate is set to Ask me first."));
     let mut s = rt.state;
     s.save_crew_member(false);
     let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
@@ -233,29 +233,38 @@ fn copying(agent: &str, name: &str) -> State {
 }
 
 #[test]
-fn the_form_says_a_hire_asks_first_only_when_it_does() {
-    const ASKS: &str = "Not copied: the bypassPermissions mode. This teammate starts by asking you first.";
-    const BARE: &str = "Not copied: the bypassPermissions mode.";
+fn the_form_says_what_a_hire_is_set_to_and_when_its_agent_acts_unasked() {
+    const SET: &str = "Not copied: the bypassPermissions mode. This teammate is set to Ask me first.";
     const ACTS: &str = "A new Codex chat starts in a mode that does some things without asking you.";
     for size in [TALL, (390.0, 2400.0)] {
         let rt = runtime_with(copying("acp-registry:claude-acp", "Claude"), size);
-        assert!(says(&rt, ASKS) && !present(&rt, "crew-hire-acting-note"), "{size:?}");
+        assert!(says(&rt, SET) && !present(&rt, "crew-hire-acting-note"), "{size:?}");
 
         let rt = runtime_with(copying("acp-registry:codex-acp", "Codex"), size);
-        assert!(says(&rt, BARE) && says(&rt, ACTS), "{size:?}");
+        assert!(says(&rt, SET) && says(&rt, ACTS), "{size:?}");
 
         let mut s = copying("acp-registry:claude-acp", "Claude");
         s.crew_ui.editor.as_mut().expect("the form").allow = true;
         let rt = runtime_with(s, size);
-        assert!(says(&rt, BARE) && !says(&rt, ASKS), "Just do it at {size:?}");
+        assert!(says(&rt, "Not copied: the bypassPermissions mode."), "Just do it at {size:?}");
         assert!(present(&rt, "crew-hire-acting-note"));
     }
+    // Crew's own form has no Before acting, and says it too.
+    let mut s = copying("acp-registry:codex-acp", "Codex");
+    let agents = s.session.composer.agents.clone();
+    s.close_code_page();
+    s.crew.mode = WorkspaceMode::Crew;
+    s.edit_crew_member(None);
+    s.session.composer.agents = agents;
+    s.crew_ui.editor.as_mut().expect("the form").agent = "acp-registry:codex-acp".into();
+    let rt = runtime_with(s, TALL);
+    assert!(says(&rt, ACTS) && !present(&rt, "crew-hire-acting"));
 }
 
 #[test]
 fn the_hire_card_follows_the_agent_and_the_choice() {
     let tag = |s: State, words: &str| assert!(says(&runtime_with(s, TALL), words), "{words}");
-    tag(copying("acp-registry:claude-acp", "Claude"), "Ask first");
+    tag(copying("acp-registry:claude-acp", "Claude"), "Set to ask first");
     tag(copying("acp-registry:codex-acp", "Codex"), "Asks sometimes");
     let mut s = copying("acp-registry:codex-acp", "Codex");
     s.crew_ui.editor.as_mut().expect("the form").allow = true;
@@ -413,6 +422,8 @@ fn the_card_says_how_the_member_really_acts() {
     let cases = [
         ("allowAll", "plan", "Just do it"),
         ("ask", "plan", "Ask first"),
+        ("ask", "", "Set to ask first"),
+        ("ask", "brand-new", "Set to ask first"),
         ("ask", "acceptEdits", "Asks sometimes"),
         ("ask", "bypassPermissions", "Never asks"),
     ];
@@ -452,6 +463,57 @@ fn each_answer_in_a_members_chat_in_code_says_who_and_when() {
             .map(|words| if time(&words) { "time".to_owned() } else { words })
             .collect();
         assert_eq!(said, ["Sari", "time", "Sari", "time"], "once per answer at {size:?}");
+    }
+}
+
+/// The first chat in Code with these messages in it: (id, role, words).
+fn chatting(messages: &[(&str, &str, &str)], running: bool) -> State {
+    let mut s = State::default();
+    crew::code_first_chat_scene(&mut s);
+    let acp = &mut s.session.chat.acp;
+    acp.pending_questions.clear();
+    acp.sessions.get_mut("crew-sari").expect("her chat").active_turn = running;
+    let messages: Vec<Value> = messages
+        .iter()
+        .map(|(id, role, words)| json!({"id": id, "role": role, "streaming": false, "timestamp": 1.0, "blocks": [{"type": "text", "text": words}]}))
+        .collect();
+    acp.messages.insert("crew-sari".into(), serde_json::from_value(json!(messages)).expect("messages"));
+    s
+}
+
+fn speakers(rt: &rune::Runtime<State>) -> usize {
+    rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("speaker-"))).count()
+}
+
+#[test]
+fn a_running_answer_has_one_name_and_a_part_of_one_has_none() {
+    let rt = runtime_with(chatting(&[("ask", "user", "Write it."), ("a", "agent", "On it.")], true), DESKTOP);
+    assert_eq!(speakers(&rt), 1);
+    // The history before it is not loaded, so it can be the middle of an answer.
+    let rt = runtime_with(chatting(&[("a", "agent", "On it.")], false), DESKTOP);
+    assert_eq!(speakers(&rt), 0);
+}
+
+#[test]
+fn a_chat_that_is_no_members_home_has_no_names() {
+    let mut s = chatting(&[("ask", "user", "Write it."), ("a", "agent", "On it.")], false);
+    s.crew.member_chat = model::crew::MemberChat::Idle;
+    s.crew.members.iter_mut().for_each(|m| m.chat_id = None);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Write it."), "the chat is on screen");
+    assert_eq!(speakers(&rt), 0);
+}
+
+#[test]
+fn a_hosts_post_in_code_is_not_the_persons_message() {
+    let asked = "From Nina · Shop team\n\nStock\n\nCount the beans.";
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(chatting(&[("turn:crew-1", "user", asked), ("a", "agent", "14 kg.")], false), size);
+        assert!(present(&rt, "crew-post-turn:crew-1"), "{size:?}");
+        assert!(says(&rt, "From Nina · Shop team") && says(&rt, "Stock\n\nCount the beans."), "{size:?}");
+        assert_eq!(speakers(&rt), 1);
+        let rt = runtime_with(chatting(&[("mine", "user", asked), ("a", "agent", "14 kg.")], false), size);
+        assert!(!present(&rt, "crew-post-mine"), "a person can write that too");
     }
 }
 
@@ -572,6 +634,13 @@ fn a_member_opened_from_code_leads_back_to_code() {
     let mut rt = runtime_with(s, PHONE);
     tap(&mut rt, "crew-member-back");
     assert!(rt.state.in_crew(), "opened from Today since");
+
+    let mut s = rt.state;
+    s.switch_workspace(WorkspaceMode::Code);
+    s.open_in_crew("leo");
+    relink(&mut s);
+    s.leave_crew_page();
+    assert!(!s.in_crew(), "the way back outlives a lost link");
 }
 
 #[test]

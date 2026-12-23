@@ -1,7 +1,7 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
 use model::acp::types::{ChatMessage, Role};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -33,6 +33,12 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 let first = !messages[..*i].iter().any(is_hired_marker);
                 return if first { hired(ctx.t, &m.id, words(m.timestamp), ctx.phone) } else { el() };
             }
+            if model::crew_posts::by_host(&m.id) {
+                let words = message_text(m);
+                if let Some(post) = model::crew_posts::read(&m.id, &words) {
+                    return super::crew_post::view(ctx.t, &m.id, &post, ctx.phone);
+                }
+            }
             scan_message(ctx, m);
             let steered = is_steered(m);
             let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
@@ -58,7 +64,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
-    let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n));
+    let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n, || (ctx.lenses.acp)(s).history_complete(&ctx.session)));
     let speaker = speaker.map(|speaker| speaker(s, ctx.t, began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
@@ -78,11 +84,12 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
 }
 
-/// Whether row `n` begins what the agent says after the user.
-fn answers_first(rows: &[Row], n: usize) -> bool {
+/// Whether row `n` begins what the agent says after the user. The first row does only when
+/// nothing older is still to load (`complete`).
+fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> bool {
     let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
     rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
-        && rows[..n].iter().rev().find(talk).is_none_or(|r| matches!(r.kind, RowKind::User(_)))
+        && rows[..n].iter().rev().find(talk).map_or_else(complete, |r| matches!(r.kind, RowKind::User(_)))
 }
 
 /// The host time of a row's first message or tool call.
@@ -107,14 +114,7 @@ fn is_hired_marker(m: &ChatMessage) -> bool {
 
 /// The hire as a work row, drawn as the Crew transcript draws it.
 fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    row()
-        .key(format!("crew-hired-marker-{id}"))
-        .w_full()
-        .min_h(20.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(&i::USER_PLUS, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(text(words).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(t.colors.muted_foreground))
+    super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}"))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).

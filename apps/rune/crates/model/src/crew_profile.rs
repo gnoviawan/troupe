@@ -30,15 +30,15 @@ fn words(profile: &Object, key: &str) -> String {
     profile.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
 }
 
-/// A session mode known to ask before acting. One nobody knows counts as acting unasked.
+/// A session mode known to do nothing unasked. One nobody knows counts as acting unasked.
 fn asks_first(mode: &str) -> bool {
-    mode_asks(mode) == Asks::First
+    mode_asks(mode) <= Asks::First
 }
 
 /// Whether a config option may be copied. One that decides when the agent asks must be known to
 /// ask.
 fn option_asks_first(id: &str, value: &str) -> bool {
-    option_asks(id, value).is_none_or(|asks| asks == Asks::First)
+    option_asks(id, value).is_none_or(|asks| asks <= Asks::First)
 }
 
 impl Profile {

@@ -304,7 +304,7 @@ pub fn today_columns_scene(s: &mut State) {
 pub fn marker_simple_scene(s: &mut State) {
     simple_scene(s);
     let message = json!({
-        "id": "routine", "role": "user", "streaming": false, "timestamp": 0.0,
+        "id": "turn:routine-r1", "role": "user", "streaming": false, "timestamp": 0.0,
         "blocks": [{"type": "text", "text": "Routine · Morning inbox sweep\nSort the new emails and tell me what needs an answer."}],
     });
     let message = serde_json::from_value(message).expect("scene message");

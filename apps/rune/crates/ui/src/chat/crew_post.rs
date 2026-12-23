@@ -1,0 +1,55 @@
+//! A post of the host's in a crew member's chat, as Code draws it: a work row that says where the
+//! turn began, with the words under it. Crew's own transcript has its own form of it.
+
+use model::crew_posts::{Kind, Post};
+use rune::{El, Icon, col, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
+
+#[must_use]
+pub fn glyph(kind: Kind) -> &'static Icon {
+    match kind {
+        Kind::Routine => &i::CALENDAR_CLOCK,
+        Kind::Group | Kind::HandOff => &i::USERS,
+    }
+}
+
+/// A work row that stands in for a message nobody typed.
+pub(super) fn line(t: &Tokens, mark: &'static Icon, words: String, phone: bool) -> El {
+    row()
+        .w_full()
+        .min_h(20.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(mark, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(
+            text(words)
+                .font(if phone { TEXT_TOUCH } else { TEXT_XS })
+                .color(t.colors.muted_foreground)
+                .single_line()
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
+pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
+    let words = post.kind.word().map_or_else(|| post.name.to_owned(), |word| format!("{word} · {}", post.name));
+    let body = (!post.body.is_empty()).then(|| {
+        text(post.body.to_owned())
+            .key(format!("crew-post-body-{id}"))
+            .font(if phone { TEXT_TOUCH } else { crate::type_::TEXT_SM })
+            .color(t.colors.foreground)
+            .wrap()
+            .pl(20.0)
+    });
+    col()
+        .key(format!("crew-post-{id}"))
+        .w_full()
+        .py(8.0)
+        .gap(4.0)
+        .child(line(t, glyph(post.kind), words, phone))
+        .children(body)
+}

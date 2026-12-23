@@ -907,7 +907,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::panel_scene, "crew-routine-panel-stop"),
         (crew::once_failed_scene, "crew-routine-panel-new-time"),
         (crew::today_columns_scene, "crew-today-done-more"),
-        (crew::marker_simple_scene, "crew-routine-marker-routine"),
+        (crew::marker_simple_scene, "crew-routine-marker-turn:routine-r1"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, key) in scenes {
@@ -921,7 +921,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
     assert!(present(&runtime_with(s, PHONE), "crew-about-phone-routines-card"));
     let mut s = State::default();
     crew::marker_detailed_scene(&mut s);
-    assert!(present(&runtime_with(s, DESKTOP), "crew-routine-marker-body-routine"));
+    assert!(present(&runtime_with(s, DESKTOP), "crew-routine-marker-body-turn:routine-r1"));
 }
 
 #[test]

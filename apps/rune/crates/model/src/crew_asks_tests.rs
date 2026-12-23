@@ -9,12 +9,12 @@ fn member(brain: Value) -> CrewMemberView {
 #[test]
 fn without_a_mode_the_agents_own_start_counts() {
     let asks = |agent: &str| member_asks(&member(json!({"agentId": agent, "mode": null, "configOptions": {}})));
-    assert_eq!(asks("acp-registry:claude-acp"), Asks::First);
-    assert_eq!(asks("claude-acp"), Asks::First);
     for agent in ["acp-registry:codex-acp", "cursor", "devin"] {
         assert_eq!(asks(agent), Asks::SomeThings, "{agent}");
     }
-    assert_eq!(asks("my-agent"), Asks::Unsaid, "nobody told us how it starts");
+    // Its own settings say how a new chat of it starts.
+    assert_eq!(asks("acp-registry:claude-acp"), Asks::Unsaid);
+    assert_eq!(asks("my-agent"), Asks::Unsaid);
     let bare: CrewMemberView = serde_json::from_value(json!({"id": "sari", "name": "Sari"})).expect("a member");
     assert_eq!(member_asks(&bare), Asks::Unsaid);
 }
@@ -26,6 +26,7 @@ fn a_picked_mode_counts_instead_of_the_agents_start() {
     assert_eq!(asks("agent"), Asks::SomeThings);
     assert_eq!(asks("agent-full-access"), Asks::Never);
     assert_eq!(asks("brand-new"), Asks::Unsaid);
+    assert_eq!(asks("dontAsk"), Asks::Refuses);
     let as_option = member(json!({"agentId": "codex-acp", "configOptions": {"mode": "read-only", "effort": "high"}}));
     assert_eq!(member_asks(&as_option), Asks::First);
 }

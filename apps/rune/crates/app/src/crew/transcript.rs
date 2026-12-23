@@ -2,6 +2,7 @@
 //! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
+use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -61,13 +62,13 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
-        // The host posts text alone, so a message with a file in it is the user's.
+        if message.role == Role::User
+            && let Some(post) = crew_posts::read(&message.id, &words)
+        {
+            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            continue;
+        }
         if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
-            let time = clock(message.timestamp);
-            if let Some((kind, name, body)) = posted(s, &words) {
-                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
-                continue;
-            }
             if model::crew_intro::hired_marker(&words).is_some() {
                 // A Retry puts the marker on record again, but they were hired once.
                 if std::mem::replace(&mut hired, true) {
@@ -251,51 +252,26 @@ fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool
         )
 }
 
-/// What the host posts in a member's chat for a turn that began elsewhere.
-struct Post {
-    slug: &'static str,
-    /// The kind of turn, for Detailed. None when the line says it itself.
-    word: Option<&'static str>,
-    glyph: &'static rune::Icon,
-}
-
-/// What a message the host posted is, its name and what is under it. None for a person's.
-fn posted<'a>(s: &State, words: &'a str) -> Option<(Post, &'a str, &'a str)> {
-    if let Some((name, body)) = model::crew_routines::chat_marker(words) {
-        return Some((Post { slug: "routine", word: Some("Routine"), glyph: &i::CALENDAR_CLOCK }, name, body));
-    }
-    if let Some((name, body)) = model::crew_rooms::chat_marker(words) {
-        return Some((Post { slug: "group", word: Some("Group"), glyph: &i::USERS }, name, body));
-    }
-    let member = |name: &str| s.crew.members.iter().any(|m| m.name == name);
-    let (line, body) = model::crew_rooms::hand_off_marker(words, member)?;
-    Some((Post { slug: "hand-off", word: None, glyph: &i::USERS }, line, body))
-}
-
-/// The start of a routine's run, of a turn in a group or of a hand-off: a work row in place of the message the
-/// host posted. Detailed shows what it asked under it.
-#[allow(clippy::too_many_arguments)]
-fn post_marker(
-    s: &State,
-    t: &'static Tokens,
-    kind: &Post,
-    id: &str,
-    name: &str,
-    body: &str,
-    time: &str,
-    phone: bool,
-) -> El {
+/// The start of a routine's run, of a turn in a group or of a hand-off: a work row in place of the
+/// message the host posted. Detailed shows what it asked under it.
+fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &str, phone: bool) -> El {
+    let slug = match post.kind {
+        Kind::Routine => "routine",
+        Kind::Group => "group",
+        Kind::HandOff => "hand-off",
+    };
     // The detailed view names the kind of turn too (mockup 13).
-    let lead = kind.word.filter(|_| s.crew.detailed).map(|word| format!("{word} · ")).unwrap_or_default();
+    let lead = post.kind.word().filter(|_| s.crew.detailed).map(|word| format!("{word} · ")).unwrap_or_default();
+    let words = format!("{lead}{} · {time}", post.name);
     let mut out = col()
-        .key(format!("crew-{}-marker-{id}", kind.slug))
+        .key(format!("crew-{slug}-marker-{id}"))
         .w_full()
         .gap(4.0)
-        .child(marker_row(t, kind.glyph, format!("{lead}{name} · {time}"), phone));
-    if s.crew.detailed && !body.trim().is_empty() {
+        .child(marker_row(t, ui::chat::crew_post::glyph(post.kind), words, phone));
+    if s.crew.detailed && !post.body.is_empty() {
         out = out.child(
-            text(body.trim().to_owned())
-                .key(format!("crew-{}-marker-body-{id}", kind.slug))
+            text(post.body.to_owned())
+                .key(format!("crew-{slug}-marker-body-{id}"))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(t.colors.foreground)
                 .wrap()

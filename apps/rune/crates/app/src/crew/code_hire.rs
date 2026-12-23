@@ -324,20 +324,16 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
     out
 }
 
-/// What a copy means, once a profile is picked. What a hire may do unasked is named once: here,
-/// or under Before acting (`code_hire_brain::acting_note`).
+/// What a copy means, once a profile is picked. That its agent acts unasked is said under what it
+/// runs on (`code_hire_brain::acting_note`).
 pub(super) fn copied(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
     let profile = e.profile.as_ref()?;
     let copy = format!("A copy of {}. Later changes to the profile do not change this teammate.", profile.id);
-    let starts = match e.asks() {
-        _ if e.allow => String::new(),
-        Asks::First => " This teammate starts by asking you first.".to_owned(),
-        Asks::Unsaid => format!(" This teammate starts in the mode a new {} chat has.", s.hire_agent_name(e)),
-        Asks::SomeThings | Asks::Never => String::new(),
-    };
+    // The setting, not a promise: which mode the agent starts in is its own.
+    let set = if e.allow { "" } else { " This teammate is set to Ask me first." };
     let left_out =
-        (!profile.left_out.is_empty()).then(|| format!("Not copied: {}.{starts}", profile.left_out.join(", ")));
+        (!profile.left_out.is_empty()).then(|| format!("Not copied: {}.{set}", profile.left_out.join(", ")));
     Some(
         col()
             .key("crew-hire-copied")

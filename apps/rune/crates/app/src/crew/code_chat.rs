@@ -83,7 +83,9 @@ pub(super) fn apps_tag(t: &Tokens, apps: usize, phone: bool) -> El {
 pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
     let (mark, words) = match asks {
         _ if allow => (&i::ZAP, "Just do it"),
-        Asks::First | Asks::Unsaid => (&i::SHIELD_CHECK, "Ask first"),
+        Asks::First => (&i::SHIELD_CHECK, "Ask first"),
+        // What Troupe is set to: how the agent acts is not known.
+        Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Set to ask first"),
         Asks::SomeThings => (&i::SHIELD_ALERT, "Asks sometimes"),
         Asks::Never => (&i::ZAP, "Never asks"),
     };

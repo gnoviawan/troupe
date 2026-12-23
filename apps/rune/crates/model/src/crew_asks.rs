@@ -7,9 +7,11 @@ use serde_json::Value;
 
 use crate::crew::CrewMemberView;
 
-/// From the one that asks most to the one that asks least.
+/// From the most careful to the least.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Asks {
+    /// It does not ask: what it may not do is refused.
+    Refuses,
     First,
     /// Nothing here says how much it asks.
     Unsaid,
@@ -28,7 +30,8 @@ pub(crate) fn normalized(id: &str) -> String {
 pub fn mode_asks(mode: &str) -> Asks {
     let mode = normalized(mode);
     match mode.as_str() {
-        "default" | "manual" | "normal" | "plan" | "ask" | "readonly" | "onrequest" | "untrusted" | "dontask" => Asks::First,
+        "default" | "manual" | "normal" | "plan" | "ask" | "readonly" | "onrequest" | "untrusted" => Asks::First,
+        "dontask" => Asks::Refuses,
         "acceptedits" | "autoedit" | "workspacewrite" | "onfailure" | "auto" | "agent" | "smart" => Asks::SomeThings,
         "autopilot" | "autonomous" | "never" => Asks::Never,
         _ if ["bypass", "yolo", "fullaccess", "autoapprove", "dangerous"].iter().any(|part| mode.contains(part)) => Asks::Never,
@@ -57,11 +60,11 @@ pub fn option_asks(id: &str, value: &str) -> Option<Asks> {
     Some(if on == shortcut { Asks::Never } else { Asks::First })
 }
 
-/// What a new chat of this agent does before anybody picks a mode.
+/// What a new chat of this agent does before anybody picks a mode. None is known to ask: an
+/// agent's own settings can start it in a mode that does not.
 #[must_use]
 pub fn start_asks(agent: &str) -> Asks {
     match agent.strip_prefix("acp-registry:").unwrap_or(agent) {
-        "claude-acp" | "antigravity-acp" => Asks::First,
         "codex-acp" | "cursor" | "devin" => Asks::SomeThings,
         _ => Asks::Unsaid,
     }
@@ -76,7 +79,8 @@ pub fn setup_asks<'a>(agent: &str, mode: Option<&str>, options: impl IntoIterato
         let slot = if normalized(id) == "mode" { &mut mode } else { &mut rest };
         *slot = said.max(*slot);
     }
-    mode.unwrap_or_else(|| start_asks(agent)).max(rest.unwrap_or(Asks::First))
+    let mode = mode.unwrap_or_else(|| start_asks(agent));
+    rest.map_or(mode, |rest| mode.max(rest))
 }
 
 /// [`setup_asks`] of a member as the host lists them.

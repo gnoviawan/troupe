@@ -68,7 +68,7 @@ pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
     let words = match e.asks() {
         _ if e.allow => "Troupe answers every permission prompt with Allow, except mode switches.".to_owned(),
-        Asks::First | Asks::Unsaid => return None,
+        Asks::Refuses | Asks::First | Asks::Unsaid => return None,
         // Only a mode that asks is copied, so this is how the agent itself starts.
         Asks::SomeThings | Asks::Never => {
             format!("A new {} chat starts in a mode that does some things without asking you.", s.hire_agent_name(e))
