@@ -224,6 +224,8 @@ pub struct PanelUiState {
     pub folds: BTreeMap<String, bool>,
     /// The options that do not fit the strip show in the list's place.
     pub options_open: bool,
+    /// The chip's right edge and the window's width as the panel opened, in whole points.
+    pub pinned: Option<[i32; 2]>,
 }
 
 /// Where Alt+Up and Alt+Down go in the rail.

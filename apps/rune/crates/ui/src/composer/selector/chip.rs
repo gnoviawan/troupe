@@ -1,6 +1,9 @@
 //! The model chip that opens the panel, the panel's search field, and the line that says who
 //! gets the next message after a switch.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::overlay::FieldMenu as _;
 use rune::{El, KeyEvent, Span, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -40,6 +43,25 @@ pub(in crate::composer) fn chip_size(spec: &SelectorSpec<'_>) -> (Name, f32) {
     let armed = if spec.armed { 6.0 } else { 0.0 };
     let most = if spec.phone_sheet { f32::INFINITY } else { CHIP_MAX_W - 52.0 - effort - dot };
     (Name::chip(&spec.pill_label, font, most, dot + armed), effort)
+}
+
+/// Tells `keep` where the panel of the chip keyed `key` opens ([`SelectorSpec::pinned`]).
+pub fn pin_panel<S: 'static>(key: &str, tx: &mut Tx, keep: impl FnOnce(&mut S, [i32; 2]) + 'static) {
+    let right = Rc::new(Cell::new(None));
+    let seen = right.clone();
+    tx.read_layout(format!("{key}-agent-menu-trigger"), move |_: &mut S, chip, _| seen.set(chip.map(|[x, _, w, _]| x + w)));
+    tx.read_layout("overlay-root", move |s: &mut S, window, _| {
+        if let (Some(right), Some([_, _, width, _])) = (right.get(), window) {
+            keep(s, [right.round() as i32, width.round() as i32]);
+        }
+    });
+}
+
+/// Where the open panel's right edge stays; a window of another width lets it follow its chip.
+fn pinned_end(spec: &SelectorSpec<'_>) -> Option<f32> {
+    let [right, width] = spec.pinned?;
+    let [now, _] = rune::memo::layout_size("overlay-root")?;
+    (now.round() as i32 == width).then_some(right as f32)
 }
 
 /// The composer's agent and model chip with its panel (on the phone it opens the sheet), and the
@@ -151,6 +173,7 @@ pub fn selector_chip<S: 'static>(
             .padding(0.0)
             .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
             .open(spec.open)
+            .end_at(pinned_end(spec).filter(|_| spec.open))
             .child(panel)
             .on_close(on_close)
             .build(t, &mut mounted);

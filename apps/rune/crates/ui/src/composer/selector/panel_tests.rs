@@ -169,6 +169,23 @@ fn the_panel_and_its_providers_keep_their_place_whatever_the_list_shows() {
 }
 
 #[test]
+fn the_panel_stays_where_it_opened_while_the_window_keeps_its_width() {
+    let end = |change: fn(&mut SelectorSpec)| {
+        let mut rt = shown(Sample::Main);
+        rt.state.change = change;
+        rt.update(|_, _| {});
+        settle(&mut rt);
+        let (panel, chip) = (at(&rt, "agent-menu-content").rect, at(&rt, "agent-menu-trigger").rect);
+        assert!((bottom(panel) + 4.0 - chip[1]).abs() <= 1.0, "{panel:?} over {chip:?}");
+        (panel[0] + panel[2], chip[0] + chip[2])
+    };
+    let (panel, chip) = end(|_| {});
+    assert!((panel - chip).abs() <= 1.0, "{panel} at the chip's {chip}");
+    assert_eq!(end(|spec| spec.pinned = Some([600, 900])).0, 600.0);
+    assert_eq!(end(|spec| spec.pinned = Some([600, 800])).0, panel, "another width: back to the chip");
+}
+
+#[test]
 fn a_provider_shows_its_icon_and_says_its_name_under_the_pointer() {
     let mut rt = shown(Sample::Main);
     let rail = at(&rt, "selector-rail");

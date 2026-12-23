@@ -443,6 +443,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         armed_name: armed.map(|_| "Codex".to_owned()),
         current_config_id: Some(current.to_owned()),
         opens_below: current == CURSOR,
+        pinned: None,
         account,
         edit_sections: if options {
             vec![
