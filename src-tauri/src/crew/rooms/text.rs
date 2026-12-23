@@ -231,11 +231,24 @@ fn answer(turn: &Turn) -> String {
     match (turn.state, &turn.text) {
         (TurnState::Done, Some(text)) => text.clone(),
         (TurnState::Done, None) => format!("{name} finished and wrote nothing."),
+        // What it said before its last turn went wrong.
+        (TurnState::Failed | TurnState::Stopped, Some(before)) => {
+            let end = why_not(turn);
+            format!("{end}\n{name} said this before that:\n{before}")
+        }
+        _ => why_not(turn),
+    }
+}
+
+/// Why `turn` ended without an answer.
+fn why_not(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    match turn.state {
         // Dropped by the limit, or stopped before it began.
-        (TurnState::Stopped, _) if turn.started_at.is_none() => {
+        TurnState::Stopped if turn.started_at.is_none() => {
             format!("{name} did not start: this was stopped. Do not ask again.")
         }
-        (TurnState::Stopped, _) => "The user stopped this. Do not ask again.".to_string(),
+        TurnState::Stopped => "The user stopped this. Do not ask again.".to_string(),
         _ => format!(
             "{name} did not finish: {}.",
             why(turn.reason.as_deref().unwrap_or_default())
@@ -251,6 +264,7 @@ fn why(reason: &str) -> &'static str {
         "waited_too_long" => "there was no time for it within a day",
         "still_working" => "still working after 2 hours, and the answer will not come here",
         "host_stopped" => "Troupe stopped in the middle of it",
+        "account_move_failed" => "the work could not go on after an account change",
         "turn_failed" => "the work ended with an error",
         _ => "the chat could not be used",
     }

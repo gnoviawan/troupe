@@ -357,14 +357,15 @@ impl RoomStore {
         )
     }
 
-    /// Puts a running turn that never reached the chat back.
-    pub fn requeue(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
+    /// Puts a running turn that never reached the chat back. When its request
+    /// reached a limit meanwhile, it ends as the queued ones did.
+    pub fn requeue(&self, id: &str, waiting: Waiting, now: i64) -> Result<Option<Turn>> {
         self.change_and(
             id,
             "state = 'queued', waiting = ?3, started_at = NULL",
             "state = 'running'",
             &[&wire_name(&waiting)],
-            hand_offs::give_back,
+            |tx, turn| hand_offs::give_back(tx, turn, now),
         )
     }
 
@@ -449,7 +450,14 @@ impl RoomStore {
              AND ((kind = 'message' AND id NOT IN (
                        SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
                   OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5
-                      AND reported_to IS NOT ?7))
+                      AND id NOT IN (
+                          WITH RECURSIVE told(id) AS (
+                              SELECT id FROM entry WHERE request_id = ?8 AND reported_to = ?7
+                              UNION SELECT entry.id FROM entry
+                                  JOIN told ON entry.from_turn_id = told.id
+                                  WHERE entry.cause = 'replies'
+                          )
+                          SELECT id FROM told)))
              ORDER BY rev DESC LIMIT ?6",
         )?;
         // Only a turn on a message has it in its own text.
@@ -466,7 +474,8 @@ impl RoomStore {
                     answers,
                     turn.member_id,
                     i64::try_from(limit).unwrap_or(i64::MAX),
-                    turn.id
+                    turn.id,
+                    turn.request_id
                 ],
                 read_posted,
             )?

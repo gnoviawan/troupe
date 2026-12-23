@@ -178,6 +178,20 @@ fn a_member_reads_who_asked_and_what_the_others_answered() {
 }
 
 #[test]
+fn an_answer_whose_last_turn_failed_keeps_what_was_said_before() {
+    let mut failed = handed("Bima", "Stock", TurnState::Failed, Some("Raka counts."));
+    failed.reason = Some("account_move_failed".to_string());
+    let told = answers(&[failed]);
+    assert!(
+        told.contains(
+            "Bima did not finish: the work could not go on after an account change.\n\
+             Bima said this before that:\nRaka counts.\n"
+        ),
+        "{told}"
+    );
+}
+
+#[test]
 fn a_reached_limit_says_how_far_they_got() {
     let mut dropped = handed("Bima", "Prices", TurnState::Stopped, None);
     dropped.started_at = None;

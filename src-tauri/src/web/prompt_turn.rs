@@ -290,6 +290,7 @@ pub async fn accept_prompt_turn(
             content,
             record_content,
             turn_id,
+            origin,
         )
         .await;
         if let Err(Ok(running)) = accepted_tx.send(outcome) {
@@ -324,6 +325,7 @@ async fn start_claimed_prompt(
     content: Vec<ContentBlock>,
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
+    origin: TurnOrigin,
 ) -> Result<RunningPrompt, PromptTurnError> {
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -347,7 +349,7 @@ async fn start_claimed_prompt(
         Box::new(move || {
             relay.record_user_prompt(&sid, payload);
             for sink in &sinks {
-                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref());
+                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref(), origin);
             }
         }) as PromptAcceptHook
     });

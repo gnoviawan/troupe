@@ -6,13 +6,13 @@
 //! request that reached a limit) is read from the store on each look at the
 //! queue. So it also happens after a restart, and once.
 
+use super::moves::MOVE_FAILED;
 use super::{hired, log_turn, now, target, RoomsEngine};
-use crate::acp::chat_turn::live_owner;
-use crate::acp::SessionId;
 use crate::crew::rooms::model::{
     turn_of_chat_turn, Cause, End, HandedOff, Refused, RoomError, Target, Turn, TurnState,
     MAX_ASK_BYTES, MAX_TITLE_CHARS, OWN_HOP_CAP,
 };
+use crate::crew::rooms::sink::{EndedWork, How};
 use crate::crew::rooms::store::{Ask, Scope};
 use crate::crew::rooms::text;
 use crate::crew::{CrewError, CrewGroup, CrewMember, CrewState};
@@ -24,6 +24,8 @@ pub enum HandOffError {
     NotAMemberChat,
     /// The chat runs no turn, or one that Troupe already ended.
     NoTurn,
+    /// The chat's turn goes on with an earlier one, and which one is lost.
+    LostTurn,
     Room(RoomError),
 }
 
@@ -33,7 +35,7 @@ impl HandOffError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::NotAMemberChat => "not_a_member_chat",
-            Self::NoTurn => "no_turn",
+            Self::NoTurn | Self::LostTurn => "no_turn",
             Self::Room(error) => error.code(),
         }
     }
@@ -48,6 +50,10 @@ impl std::fmt::Display for HandOffError {
             Self::NoTurn => {
                 f.write_str("this turn is over, so nothing was handed off; finish your reply")
             }
+            Self::LostTurn => f.write_str(
+                "Troupe no longer knows which work this turn goes on with, so nothing was handed \
+                 off; do it yourself or tell the user",
+            ),
             Self::Room(error) => write!(f, "{error}"),
         }
     }
@@ -92,7 +98,9 @@ impl RoomsEngine {
         if !self.is_open() {
             return Err(RoomError::Unavailable.into());
         }
-        let chat_turn = self.sink.running_turn(chat).ok_or(HandOffError::NoTurn)?;
+        let running = self.sink.running(chat).ok_or(HandOffError::NoTurn)?;
+        let root = running.root.ok_or(HandOffError::LostTurn)?;
+        let goes_on = running.turn != root;
         let crew = self.crew.state();
         let asker = crew
             .member(asker.as_str())
@@ -121,22 +129,23 @@ impl RoomsEngine {
         let (from, opened, handed) = {
             // A stop of the asking turn from here on finds the hand-off.
             let _active = self.active.lock();
-            let known = match turn_of_chat_turn(&chat_turn) {
-                Some(id) => self.store.turn(id)?,
-                None => None,
-            };
-            let known = match known {
-                Some(turn) => Some(turn),
-                None => self.store.own_turn(chat, &chat_turn)?,
-            };
+            let known = self.turn_of(chat, &root)?;
             let opened = known.is_none();
             let from = match known {
                 Some(turn) if turn.state == TurnState::Running => turn,
+                // It ended, and the host goes on with it: the same limits.
+                Some(turn)
+                    if goes_on && matches!(turn.state, TurnState::Done | TurnState::Failed) =>
+                {
+                    turn
+                }
                 Some(_) => return Err(HandOffError::NoTurn),
+                // A group's turn whose group is gone.
+                None if is_group_turn(&root) => return Err(HandOffError::NoTurn),
                 None => self.store.open_own_turn(
                     target(&crew, &asker.id)?,
                     chat,
-                    &chat_turn,
+                    &root,
                     OWN_HOP_CAP,
                     now(),
                 )?,
@@ -146,7 +155,7 @@ impl RoomsEngine {
                 target: target(&crew, &to.id)?,
                 title,
                 message,
-                chat_turn: &chat_turn,
+                chat_turn: &running.turn,
                 barred: barred(group, asker, to),
             };
             let handed = self.store.hand_off(&from, ask, hop_cap(group), now())?;
@@ -163,7 +172,8 @@ impl RoomsEngine {
         }
         let changed: Vec<Turn> = handed.turn.iter().chain(&handed.dropped).cloned().collect();
         self.send_changes(&changed);
-        if opened && !self.sink.follow(chat, &chat_turn) {
+        let over = (goes_on || from.is_own()) && !self.sink.follow(chat, &root);
+        if opened && over {
             // It ended before its end could be waited for.
             self.stop(Scope::Turn(&from.id))?;
             return Err(HandOffError::NoTurn);
@@ -220,32 +230,43 @@ impl RoomsEngine {
         self.store.forget(scope)?;
         let stopped = self.end_open(scope, |_| Some(End::Stopped))?;
         for turn in own {
-            self.stop_own(turn);
+            if let (Some(chat), Some(root)) = (&turn.chat_id, &turn.chat_turn_id) {
+                self.cancel_work(chat, root);
+            }
         }
         self.wake();
         Ok(stopped)
     }
 
-    /// Cancels a turn that was started in the member's own chat.
-    fn stop_own(&self, turn: Turn) {
-        let (Some(runtime), Some(chat), Some(chat_turn)) =
-            (self.runtime.get(), turn.chat_id, turn.chat_turn_id)
-        else {
-            return;
-        };
-        let (acp, sink, id) = (self.acp.clone(), self.sink.clone(), turn.id);
-        runtime.spawn(async move {
-            let session = SessionId(chat);
-            let Some(agent) = live_owner(&acp, &session).await else {
-                return;
-            };
-            if sink.running_turn(&session.0) != Some(chat_turn) {
-                return;
+    /// The row of the turn `root` of `chat`: one of the engine's, or one that
+    /// began in the member's own chat and handed work off.
+    fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
+        if let Some(id) = turn_of_chat_turn(root) {
+            if let Some(turn) = self.store.turn(id)? {
+                return Ok(Some(turn));
             }
-            if acp.cancel_prompt(&agent, session).await.is_err() {
-                log::warn!("[crew-rooms] turn {id} did not take the cancel");
+        }
+        self.store.own_turn(chat, root)
+    }
+
+    /// A retry is refused where nobody could be told about it: outside its
+    /// request's limits, or in a member's own chat.
+    pub(super) fn check_retry(&self, turn: &Turn) -> Result<(), RoomError> {
+        if turn.is_own() {
+            return Err(RoomError::TurnState(
+                "this turn began in the member's own chat; write there again",
+            ));
+        }
+        let capped = self.store.is_capped(&turn.request_id)?;
+        match turn.cause {
+            Cause::Handoff | Cause::Replies if capped => Err(RoomError::TurnState(
+                "the members reached the hand-off limit; let them go on first",
+            )),
+            Cause::Cap if !capped => {
+                Err(RoomError::TurnState("the members went on after this limit"))
             }
-        });
+            _ => Ok(()),
+        }
     }
 
     /// Stores and queues what the ended turns lead to. Answers whether it all
@@ -261,35 +282,44 @@ impl RoomsEngine {
         done.is_ok()
     }
 
-    /// Ends the rows of the turns that ended in the members' own chats.
+    /// Ends the rows of the turns that ended in the members' own chats, and
+    /// stops what a cancelled turn asked for.
     fn end_own_turns(&self) -> rusqlite::Result<()> {
         let mut done = Ok(());
         for ended in self.sink.take_ended() {
-            let end = if ended.cancelled {
-                End::Stopped
-            } else {
-                End::Done(None)
-            };
-            let saved = self
-                .store
-                .own_turn(&ended.chat, &ended.turn)
-                .and_then(|turn| match turn {
-                    Some(turn) => self.store.finish(&turn.id, TurnState::Running, end, now()),
-                    None => Ok(None),
-                });
-            match saved {
-                Ok(Some(turn)) => {
-                    log_turn("ended", &turn);
-                    done = done.and(self.ended_here(&turn));
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    self.sink.keep_ended(ended);
-                    done = Err(error);
-                }
+            if let Err(error) = self.end_work(&ended) {
+                self.sink.keep_ended(ended);
+                done = Err(error);
             }
         }
         done
+    }
+
+    fn end_work(&self, ended: &EndedWork) -> rusqlite::Result<()> {
+        let Some(turn) = self.turn_of(&ended.chat, &ended.root)? else {
+            return Ok(());
+        };
+        if turn.is_own() {
+            let end = match ended.how {
+                How::Done => End::Done(None),
+                How::Cancelled => End::Stopped,
+                How::Failed => End::Failed("turn_failed"),
+                How::MoveFailed => End::Failed(MOVE_FAILED),
+            };
+            let saved = self
+                .store
+                .finish(&turn.id, TurnState::Running, end, now())?;
+            if let Some(turn) = &saved {
+                log_turn("ended", turn);
+            }
+        } else if turn.state == TurnState::Running {
+            // The engine waits for this one itself.
+            return Ok(());
+        }
+        if ended.how == How::Cancelled {
+            self.stop(Scope::Turn(&turn.id))?;
+        }
+        Ok(())
     }
 
     /// `turn` was ended by its chat. When it was cancelled there, what it
@@ -302,16 +332,23 @@ impl RoomsEngine {
     }
 
     fn tell_askers(&self, crew: &CrewState) -> rusqlite::Result<()> {
-        for asker in self.store.to_tell()? {
-            let Some(member) = still_there(crew, &asker) else {
-                self.store.tell_nobody(&asker.id)?;
-                continue;
-            };
-            if let Some(turn) = self.store.queue_replies(&asker, member, now())? {
-                self.queued(&turn);
+        loop {
+            let mut skipped = false;
+            for asker in self.store.to_tell()? {
+                let Some(member) = still_there(crew, &asker) else {
+                    self.store.tell_nobody(&asker.id)?;
+                    skipped = true;
+                    continue;
+                };
+                if let Some(turn) = self.store.queue_replies(&asker, member, now())? {
+                    self.queued(&turn);
+                }
+            }
+            // Who asked an asker that is gone does not wait for it any more.
+            if !skipped {
+                return Ok(());
             }
         }
-        Ok(())
     }
 
     /// The group's lead tells the user about a reached limit, or else who
@@ -405,6 +442,11 @@ impl RoomsEngine {
         let block = text::group_block(group, &crew, &recent);
         Ok((format!("{block}\n{told}\n{record}"), record))
     }
+}
+
+/// Whether `root` has the form of the id of a turn the engine started.
+fn is_group_turn(root: &str) -> bool {
+    turn_of_chat_turn(root).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 fn invalid(message: impl Into<String>) -> RoomError {

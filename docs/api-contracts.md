@@ -1446,7 +1446,8 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   is `done`, or `null` when the member said nothing. It is at most 64 KiB;
   `truncated` says it was cut.
 - `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
-  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `agent_not_installed`,
+  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
+  (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn` or `crew_unavailable`.
 - `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
@@ -1484,6 +1485,10 @@ How it runs:
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
   go on.
+- **Account change:** when the host cuts a turn off to move the chat to another account, the
+  turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
+  A turn that had already ended with the account's limit error stays ended, and what the
+  chat says after the change does not reach the group; it can be retried.
 - **Taking a member out of the group** fails its queued turns with `not_in_group`. A turn
   that already runs goes on, and its reply is posted.
 - **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
@@ -1507,21 +1512,38 @@ Members hand work to each other:
 - **Outside a group:** when a member hands off from a turn that somebody started in its own
   chat, the host keeps a turn row for that turn with `groupId: null` and
   `cause: "message"`. It ends with the chat's turn and is not in `crew_handoffs`.
-- **Answers:** once every hand-off of a turn has ended, and the turn too, its member gets
-  one `replies` turn with what each one answered or why it did not. Its `hop` is the
-  highest one it reports. A hand-off that is tried again later is reported in another
-  `replies` turn. There is none when the asking turn or the whole request was stopped, when
-  the member was let go or left the group, or when the request reached its limit.
+- **Answers:** a hand-off is finished when its whole chain is: its own turn has ended, and
+  nothing below it is `queued`, `running` or still to be answered with a `replies` turn.
+  Once every hand-off of a turn is finished, and the turn has ended too, its member gets one
+  `replies` turn with the last answer of each one, or why there is none. The last answer is
+  what the member said in its own latest `replies` turn for that hand-off, or else in the
+  hand-off itself. The `hop` of a `replies` turn is the highest one below the asking turn. A
+  hand-off that is tried again later is reported in another `replies` turn. There is none
+  when the asking turn or the whole request was stopped, when the member was let go or left
+  the group, or when the request reached its limit.
+- **Showing a chain:** a hand-off's own `state` is that of its one turn, so it is `done` as
+  soon as that turn ends, also while colleagues below it still work. To show whether the
+  asker still waits for it, look for turns below it (`fromTurnId`, over as many steps as it
+  takes) that are `queued` or `running`.
+- **Turns the host starts to go on** in a member's chat, after a sub-agent reported or after
+  an account change, belong to the turn they continue: a hand-off from one has that turn as
+  its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
+  When the host does not know that turn any more, because it restarted since, a hand-off is
+  refused with `no_turn`.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
   the group's lead, or to the member with the request's first turn. It tells the user what
-  is unclear and cannot hand off.
+  is unclear and cannot hand off. When the user stops the rest of the request first, there is
+  no `cap` turn.
+- **Retry at a limit:** the hand-offs and `replies` of a request at its limit cannot be
+  retried until somebody continues, and the `cap` turn cannot be retried after that.
 - **`crew_turn_continue`** allows `hopCap` more hand-offs in a row (3 outside a group) and
   12 more in all, and queues one `continue` turn for the member of the `cap` turn. Once per
   limit: after that it is `CREW_TURN_STATE`.
 - **Pause:** hand-offs, `replies` and `cap` turns wait while the member or the crew is
   paused. A `continue` turn is a person's and runs.
 - **Stop:** stopping a turn, here or in the member's chat, stops everything it handed off.
+  The host cutting a turn off to change the account is not a stop: what it handed off goes on.
 - **In the member's chat** the first line is `From <asker> · <group>` for a hand-off (then
   the title and the message), and `Replies · <group>` for the answers and for a reached
   limit (then one line per answer). Outside a group it is `From <asker>` and
@@ -1531,8 +1553,8 @@ Members hand work to each other:
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
 `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
-that is not `failed` or `stopped`, or of one from a member's own chat; a continue of a turn
-without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
+that is not `failed` or `stopped`, of one from a member's own chat, or at a limit as above;
+a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
 `CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message, a
 retry or a continue, it could not yet save the end of the turns that a restart cut off; it tries again
 every 30 seconds).

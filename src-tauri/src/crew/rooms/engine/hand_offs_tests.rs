@@ -7,6 +7,9 @@ use super::*;
 use crate::crew::rooms::model::{HandedOff, Refused, REQUEST_HAND_OFFS, TURN_HAND_OFFS};
 use crate::crew::rooms::store::Ask;
 
+#[path = "moves_tests.rs"]
+mod moves_tests;
+
 const TITLE: &str = "Check the stock";
 
 /// `count` turns that run until they are released or cancelled.
@@ -146,6 +149,95 @@ async fn an_asker_gets_all_answers_in_one_new_turn() {
     assert_eq!(times(&ana, told), 1);
     let failed = "Member dan did not finish: the work ended with an error.";
     assert_eq!(times(&ana, failed), 1);
+}
+
+/// The members of [`host`] with chats that keep what is said in them.
+async fn host_with_history(members: &[&str], lead: &str) -> Host {
+    let dir = tempfile::tempdir().unwrap();
+    let persistence = SessionPersistence::open(dir.path().join("sessions"))
+        .await
+        .unwrap();
+    for member in members {
+        let chat = SessionRegistration {
+            session_id: chat_of(member),
+            cwd: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        persistence.register_session(chat).await.unwrap();
+    }
+    let crew = crew(dir.path(), members, Some(lead));
+    start(dir, crew, Some(persistence))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_asker_waits_for_the_whole_chain_and_gets_the_last_answer() {
+    let host = host_with_history(&["ana", "ben", "cleo"], "ana").await;
+    let (turns, mut ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let (turns, mut ben_ends) = holds(2);
+    host.agent("ben", turns);
+    let (turns, mut cleo_ends) = holds(1);
+    host.agent("cleo", turns);
+
+    let asker = host.send("Is all in stock?", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    release(&mut ana_ends);
+    host.runs(&to_ben).await;
+    let to_cleo = host.asked("ben", "cleo");
+    host.say("ben", "I asked Cleo");
+    release(&mut ben_ends);
+    assert_eq!(host.ended(&to_ben.id).await.state, TurnState::Done);
+    host.runs(&to_cleo).await;
+    assert!(host.because(Cause::Replies).is_empty(), "cleo still works");
+    release(&mut cleo_ends);
+
+    let to_tell_ben = host.first(Cause::Replies).await;
+    assert_eq!(to_tell_ben.member_id, "ben");
+    host.runs(&to_tell_ben).await;
+    assert_eq!(host.because(Cause::Replies).len(), 1, "ben still sums up");
+    host.say("ben", "Four are left");
+    release(&mut ben_ends);
+    host.wait("the answer for ana", || {
+        host.because(Cause::Replies).len() == 2
+    })
+    .await;
+    host.quiet().await;
+    let replies = host.because(Cause::Replies);
+    assert_eq!(replies.len(), 2);
+    assert_eq!((replies[1].member_id.as_str(), replies[1].hop), ("ana", 2));
+    assert_eq!(times(&ana, "Four are left"), 1);
+    assert_eq!(times(&ana, "I asked Cleo"), 0);
+    assert_eq!(ana.lock().len(), 2, "woken once");
+}
+
+#[tokio::test]
+async fn a_chain_with_a_member_that_is_gone_still_ends() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
+    let (turns, mut ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let (turns, mut ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let (turns, mut cleo_ends) = holds(1);
+    host.agent("cleo", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    release(&mut ana_ends);
+    host.runs(&to_ben).await;
+    let to_cleo = host.asked("ben", "cleo");
+    release(&mut ben_ends);
+    host.ended(&to_ben.id).await;
+    host.runs(&to_cleo).await;
+
+    host.crew.let_go("ben").unwrap();
+    release(&mut cleo_ends);
+    host.first(Cause::Replies).await;
+    host.quiet().await;
+    let replies = host.because(Cause::Replies);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].member_id, "ana");
+    assert_eq!(times(&ana, "Replies · Launch"), 1);
 }
 
 #[tokio::test]
@@ -494,4 +586,63 @@ async fn logs_say_nothing_about_what_is_handed_off() {
         let told = lines.iter().find(|line| line.contains(secret));
         assert_eq!(told, None);
     }
+}
+
+#[tokio::test]
+async fn a_stop_after_the_limit_brings_no_limit_turn() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let mut small = group(&["ana", "ben"], Some("ana"));
+    small.hop_cap = 1;
+    host.crew.upsert_group(small).unwrap();
+    let (turns, _ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    host.runs(&asked).await;
+    let refused = host.hand_off("ben", "ana");
+    assert_eq!(refused.refused, Some(Refused::HopCap));
+
+    assert_eq!(host.engine.stop_turn(&asker.id).unwrap(), 2);
+    host.quiet().await;
+    assert!(host.because(Cause::Cap).is_empty());
+    assert_eq!(ana.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn only_what_can_be_told_is_tried_again() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (mut turns, mut ends) = holds(1);
+    turns.push(FakeTurn::Fail("no".to_string()));
+    host.agent("ana", turns);
+    host.agent("ben", vec![FakeTurn::Fail("no".to_string())]);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    host.ended(&asked.id).await;
+    let mut deep = host.turn(&asker.id);
+    deep.hop = 3;
+    let ask = Ask {
+        target: target(&host.crew.state(), "ben").unwrap(),
+        title: TITLE,
+        message: "Please",
+        chat_turn: "crew-1",
+        barred: None,
+    };
+    let refused = host.engine.store.hand_off(&deep, ask, 3, now()).unwrap();
+    assert_eq!(refused.refused, Some(Refused::HopCap));
+
+    let retry = |id: &str| host.engine.retry(id, None);
+    let refused = retry(&asked.id).unwrap_err();
+    assert_eq!(refused.code(), "CREW_TURN_STATE", "nobody would hear of it");
+    release(&mut ends);
+    let cap = host.first(Cause::Cap).await;
+    assert_eq!(host.ended(&cap.id).await.state, TurnState::Failed);
+    let told = retry(&cap.id).unwrap();
+    host.ended(&told.id).await;
+    host.engine.go_on(&told.id, None).unwrap();
+    let late = retry(&cap.id).unwrap_err();
+    assert_eq!(late.code(), "CREW_TURN_STATE", "they went on since");
 }

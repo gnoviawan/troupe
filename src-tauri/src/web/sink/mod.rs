@@ -32,6 +32,7 @@ use tracing::warn;
 use crate::acp::session_persistence::{
     PersistedEventRecord, SessionPersistence, SessionPersistenceError,
 };
+use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;
 mod fanout;
@@ -93,9 +94,10 @@ pub trait EventSink: Send + Sync {
     }
 
     /// Notification that a durable prompt turn was accepted on `session_id`
-    /// (with its optional `turn_id`), invoked on the driver thread from the
-    /// prompt's accept hook. Default no-op.
-    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>) {}
+    /// (with its optional `turn_id` and who started it), invoked on the driver
+    /// thread from the prompt's accept hook. Default no-op.
+    fn note_prompt_accepted(&self, _session_id: &str, _turn_id: Option<&str>, _origin: TurnOrigin) {
+    }
 
     /// Notification that a turnless prompt claim was released for `session_id`
     /// after its turn completed. Default no-op.
@@ -300,9 +302,7 @@ impl WsRelaySink {
             fs_watches: crate::web::fs_watcher::FsWatchHub::default(),
             watches: Arc::new(crate::web::watch::WatchHub::new()),
             ledger: Arc::new(crate::web::command_ledger::CommandLedger::new(
-                std::time::Duration::from_secs(
-                    crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS,
-                ),
+                std::time::Duration::from_secs(crate::web::config::DEFAULT_RECEIPT_RETENTION_SECS),
             )),
             presence: Arc::new(crate::web::presence::PresenceRegistry::new()),
             chat_reads: crate::web::chat_reads::ChatReads::default(),
@@ -565,7 +565,10 @@ impl WsRelaySink {
         if self.turn_watermark.is_restored(session_id) {
             return Ok(());
         }
-        match persistence.completed_turn_ids_async(session_id.to_string()).await {
+        match persistence
+            .completed_turn_ids_async(session_id.to_string())
+            .await
+        {
             Ok(turn_ids) => {
                 self.turn_watermark.restore_completed(session_id, turn_ids);
                 self.turn_watermark.mark_restored(session_id);

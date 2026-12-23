@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 
 mod hand_offs;
 pub use hand_offs::HandOffError;
+mod moves;
 
 use super::model::{
     chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
@@ -273,11 +274,7 @@ impl RoomsEngine {
                 "only a turn that failed or was stopped can be tried again",
             ));
         }
-        if turn.is_own() {
-            return Err(RoomError::TurnState(
-                "this turn began in the member's own chat; write there again",
-            ));
-        }
+        self.check_retry(&turn)?;
         let crew = self.crew.state();
         hand_offs::check_group(&crew, &turn)?;
         let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?, command);
@@ -532,7 +529,7 @@ impl RoomsEngine {
                 self.store
                     .finish(&tried.turn, TurnState::Running, end, tried.at)
             }
-            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting),
+            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting, tried.at),
         }
     }
 
@@ -550,6 +547,9 @@ impl RoomsEngine {
                 log_turn(what, &turn);
                 if let Err(error) = self.ended_here(&turn) {
                     log::warn!("[crew-rooms] hand-offs of turn {} go on: {error}", turn.id);
+                }
+                if turn.finished_at.is_some() {
+                    self.wake();
                 }
                 self.send_changes(&[turn]);
                 true
@@ -596,6 +596,7 @@ impl RoomsEngine {
                 );
             }
         }
+        let end = self.sink.end_of(chat, &chat_turn_id(&turn.id));
         // Detached: a turn that outlives the wait still ends and frees the
         // chat.
         let acp = Arc::clone(&self.acp);
@@ -616,9 +617,19 @@ impl RoomsEngine {
                 () = &mut time_limit => return Outcome::Ended(End::Failed("still_working")),
             }
         };
+        let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
+        if cut_off && !self.is_shutting_down() {
+            let moved = tokio::select! {
+                moved = self.after_move(turn, chat, end, cancel) => moved,
+                () = &mut time_limit => Some(End::Failed("still_working")),
+            };
+            if let Some(end) = moved {
+                return Outcome::Ended(end);
+            }
+        }
         Outcome::Ended(match ended {
             Ok(Ok(reason)) if reason != StopReason::Cancelled => {
-                End::Done(self.reply(turn, chat).await)
+                End::Done(self.reply(turn, chat, chat_turn_id(&turn.id)).await)
             }
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             // Someone stopped it, here or in the chat itself.
@@ -675,10 +686,10 @@ impl RoomsEngine {
         }
     }
 
-    /// What this turn said in the chat, not an earlier one.
-    async fn reply(&self, turn: &Turn, chat: &str) -> Option<String> {
+    /// What this turn said in the chat's turn `chat_turn`, not an earlier one.
+    async fn reply(&self, turn: &Turn, chat: &str, chat_turn: String) -> Option<String> {
         let persistence = self.acp.persistence()?;
-        match turn_reply(&persistence, chat, chat_turn_id(&turn.id)).await {
+        match turn_reply(&persistence, chat, chat_turn).await {
             Ok(reply) => reply.filter(|text| !text.trim().is_empty()),
             Err(_) => {
                 log::warn!(

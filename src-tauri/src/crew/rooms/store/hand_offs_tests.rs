@@ -242,7 +242,10 @@ fn answers_are_told_once_and_all_together() {
     assert_eq!(ids(&reported), [&ben.id, &cleo.id]);
 
     // The chat was busy after all.
-    store.requeue(&replies.id, Waiting::Busy).unwrap().unwrap();
+    store
+        .requeue(&replies.id, Waiting::Busy, 11)
+        .unwrap()
+        .unwrap();
     assert!(store.reported_by(&claimed).unwrap().is_empty());
     assert!(store.to_tell().unwrap().is_empty(), "it is still queued");
     let running = run(&store, &replies.id);
@@ -264,6 +267,123 @@ fn answers_are_told_once_and_all_together() {
     let second = queue().unwrap();
     let second = run(&store, &second.id);
     assert_eq!(ids(&store.reported_by(&second).unwrap()), [&retry.id]);
+}
+
+/// Queues the replies turn of the one asker that is due.
+fn tell(store: &RoomStore, asker: &Turn) -> Turn {
+    assert_eq!(ids(&store.to_tell().unwrap()), [&asker.id]);
+    let replies = store.queue_replies(asker, target(&asker.member_id), 10);
+    replies.unwrap().unwrap()
+}
+
+/// Ana asks Ben, who asks Cleo. The host restarts after every step.
+#[test]
+fn a_chain_is_told_from_its_end_to_its_start() {
+    let done = |text: &str| End::Done(Some(text.to_string()));
+    let failed = End::Failed("turn_failed");
+    let ends = [
+        (done("Four"), done("Four are left"), TurnState::Done),
+        (failed.clone(), done("Four are left"), TurnState::Done),
+        (End::Stopped, done("Four are left"), TurnState::Done),
+        (done("Four"), failed, TurnState::Failed),
+        (done("Four"), End::Stopped, TurnState::Stopped),
+        (done("Four"), End::Done(None), TurnState::Done),
+    ];
+    for (cleo_ends, ben_ends, told) in ends {
+        let (mut store, dir) = store();
+        let restart = |store: &mut RoomStore| *store = open(&dir);
+        let ana = asker(&store, "ana");
+        let ben = asked(&store, &ana, "ben");
+        let ben = run(&store, &ben.id);
+        let cleo = asked(&store, &ben, "cleo");
+        finish(&store, &ben, done("I asked Cleo"));
+        finish(&store, &ana, End::Done(None));
+        restart(&mut store);
+        assert!(store.to_tell().unwrap().is_empty(), "cleo has not started");
+        let cleo = run(&store, &cleo.id);
+        assert!(store.to_tell().unwrap().is_empty(), "cleo works");
+        finish(&store, &cleo, cleo_ends);
+
+        restart(&mut store);
+        let to_ben = tell(&store, &ben);
+        restart(&mut store);
+        assert!(store.to_tell().unwrap().is_empty(), "ben waits");
+        let to_ben = run(&store, &to_ben.id);
+        assert_eq!(to_ben.hop, 2);
+        assert!(store.to_tell().unwrap().is_empty(), "ben sums up");
+        let last = ben_ends.clone();
+        finish(&store, &to_ben, ben_ends);
+
+        restart(&mut store);
+        let to_ana = tell(&store, &ana);
+        let to_ana = run(&store, &to_ana.id);
+        assert_eq!(to_ana.hop, 2, "the deepest one below it");
+        let reported = store.reported_by(&to_ana).unwrap();
+        assert_eq!(ids(&reported), [&ben.id]);
+        assert_eq!(reported[0].state, told);
+        let text = match last {
+            End::Done(Some(text)) => text,
+            _ => "I asked Cleo".to_string(),
+        };
+        assert_eq!(reported[0].text, Some(text));
+        finish(&store, &to_ana, End::Done(None));
+        assert!(store.to_tell().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn two_members_that_asked_each_other_are_both_told() {
+    let (store, _dir) = store();
+    let first = asker(&store, "ana");
+    let ben = run(&store, &asked(&store, &first, "ben").id);
+    let second = asked(&store, &ben, "ana");
+    done(&store, &first);
+    done(&store, &ben);
+    done(&store, &run(&store, &second.id));
+    let to_ben = tell(&store, &ben);
+    done(&store, &run(&store, &to_ben.id));
+    let to_ana = tell(&store, &first);
+    done(&store, &run(&store, &to_ana.id));
+    assert!(store.to_tell().unwrap().is_empty());
+}
+
+#[test]
+fn answers_wait_when_their_chain_goes_on_again() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let ben = run(&store, &asked(&store, &ana, "ben").id);
+    done(&store, &ana);
+    done(&store, &ben);
+    let early = tell(&store, &ana);
+    // A sub-agent of Ben reported, and he hands on before Ana starts.
+    let cleo = asked(&store, &ben, "cleo");
+    let early = store.claim(&early.id, 11).unwrap().unwrap();
+    assert_eq!(early.state, TurnState::Stopped, "nothing to tell now");
+    done(&store, &run(&store, &cleo.id));
+    let to_ben = tell(&store, &ben);
+    done(&store, &run(&store, &to_ben.id));
+    let to_ana = tell(&store, &ana);
+    let to_ana = run(&store, &to_ana.id);
+    assert_eq!(ids(&store.reported_by(&to_ana).unwrap()), [&ben.id]);
+}
+
+#[test]
+fn a_turn_put_back_after_the_limit_does_not_run() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let opening = asked(&store, &ana, "ben");
+    store.claim(&opening.id, 5).unwrap().unwrap();
+    let mut deep = ana.clone();
+    deep.hop = 3;
+    let refused = hand_off(&store, &deep, "ben").refused;
+    assert_eq!(refused, Some(Refused::HopCap));
+    assert!(store.is_capped(&ana.request_id).unwrap());
+    let ended = store.requeue(&opening.id, Waiting::Busy, 7);
+    let ended = ended.unwrap().unwrap();
+    assert_eq!(ended.state, TurnState::Stopped);
+    assert_eq!((ended.waiting, ended.finished_at), (None, Some(7)));
+    done(&store, &ana);
+    assert_eq!(store.caps_due().unwrap().len(), 1);
 }
 
 #[test]
