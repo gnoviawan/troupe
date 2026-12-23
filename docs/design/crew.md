@@ -31,6 +31,14 @@ Today with nobody hired asks the same question. Its answer opens the same people
 
 Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-apps`, `crew-first-apps-empty`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
 
+## Crew inside Code
+
+Code's rail has a Crew section: the title opens the Crew page, the chevron folds the section, and + adds. The page (who is on the crew, what needs you, what runs next, or how to start) and the New member form draw over the pane area. They are not tabs: the page lives in memory, no record knows it, and `workspace`, `sidebar/layout` and `shell-layout` stay byte for byte as they were. Opening any tab, the one under the page included, closes it. So do another project, Close Tab and a switch to Crew. A quick chat stays open under the page and shows again when it closes. A lost link does not close the page: it and a half-filled form wait for the new link, and a hire that turns out to have landed opens its member. A hire that lands after its page was left opens nothing and is a toast. The section's rows are one line each on a desktop, in step with the chats below. Under the members it lists the groups. A group, on the page or in the rail, and New group in the + menu open in the Crew workspace, where a group's conversation is. The Members table counts today's routine runs, not chat turns, and its Settings opens Settings in the Crew workspace.
+
+A hire starts from a job, a sub-agent profile or a blank role, in Crew too. A profile is copied, not linked: its agent, model and options, and its description as the role when none was typed. Its mode, and any option that decides what runs unasked, is copied only when it is known to ask first; the rest (`auto`, `acceptEdits`, allow everything, a mode this client does not know) is left out and the form names it. `fromProfile` keeps where the member came from. Profiles are read when the choice opens, never at boot; a host that does not know the request or refuses it loses the choice, and any other failure can be tried again. In Code the form also sets Thinking (once a chat has shown the agent's levels), Before acting and Can ask.
+
+After a hire in Code the first chat opens as an ordinary Code tab with the member's face, a card over the transcript and the "Hired" work row. Snapshot scenes: `code-crew-menu`, `code-crew-home-empty`, `code-crew-home`, `code-crew-hire-profile`, `code-crew-first-chat`.
+
 ## Schedule and Activity
 
 **Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member.
@@ -62,6 +70,20 @@ An archived group leaves the rail for the "Archived" row under it, which opens t
 When a group asks first but a member's agent is in a mode that never asks, About this group names that member. It can only tell from a mode the crew record holds; an agent on its own default is not named.
 
 Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: `crew-group-new`, `crew-group-about`, `crew-group-empty-rail`.
+
+### The group conversation
+
+The host owns the conversation. A page watches its group (`group:<id>`) while it is open, once per connection, and leaves the watch when it closes. The rail watches `groups` once Crew shows a group, for the spinner on a group that works. Both start from the app's tick, never at boot. A page keeps entries by id and the higher `rev` wins. Messages stand where they were written and turns where they started, so a reply never moves when its text arrives. The list holds what is being read when something above it arrives or grows, an older page included.
+
+**Simple** shows what was said. Under a member who handed work to others is a plan card: a row each with a face, the title and one word (Done, Needs you, Writing, Waiting, Stopped, Didn't finish). A hand-off is done when the whole chain below it has ended: until then its row names who still works ("Raka is working"). A row opens what was asked, the steps, Stop or Try again, and the way to that member's chat. The hand-offs that ran into the limit fold into one line. **Detailed** adds the agent and model, the tool rows and every hand-off with its number and time, refused ones too. Steps are read when they show and once more when the turn ends; a host without them shows none, and a read that failed is tried three times.
+
+A member's approval request and question are drawn in the turn that made them, with the same card and the same answer path as the member's chat. Both leave one line after the answer, and the turn stays in view while it works on. The host does not say which group a request is from, so one whose turn is not loaded comes last only when the page lacks older entries and more turns of the group run than it shows. When a member waits for something this page cannot show, the turn says "Raka needs you" and opens the chat.
+
+The composer has the look of the chat composer and takes text and mentions only. `@` lists the group, then the rest of the crew greyed out as not in this group. Send is off when nobody leads and nobody is mentioned. The text stays in the field until the host took the message, a retry after a lost answer is the same command, and a draft is kept in memory only. One Stop ends everything the last message set off.
+
+In Simple, a window of 1100 px or more has "About this group" beside the conversation, with who needs you, who works, and the three settings. Detailed and a narrower window have a button to the settings page, and so has a phone, where the group is a page with its own header and no tab bar, and Simple shows a member's name without the time. An archived group has "Bring back" in place of the composer. A view-only device has no composer. A host without group conversations says "Group chats need a newer Troupe server".
+
+Snapshot scenes: `crew-group`, `crew-group-detailed`, `crew-group-mention`, `crew-group-limit`, `crew-group-approval`, `crew-group-waiting`, `crew-group-failed`, `crew-group-empty`, `crew-group-unsupported`, and `crew-group-phone` and `crew-group-limit-phone` for a narrow window.
 
 ## Shortcuts
 

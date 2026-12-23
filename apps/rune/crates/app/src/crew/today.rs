@@ -59,6 +59,20 @@ pub(super) fn things_waiting(s: &State) -> usize {
     crew::needs_you(&s.rail.live.activity, |chat| !asked(chat)) + approvals.pending_count()
 }
 
+/// The chats that need the user and the ones at work. A chat whose request shows in "Waiting on
+/// you" is not listed twice.
+pub(super) fn board(s: &State) -> crew::TodayBoard {
+    let mut board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
+    let waiting: std::collections::BTreeSet<&str> = s
+        .crew_ui
+        .approvals
+        .pending()
+        .map(|r| r.session_id.as_str())
+        .collect();
+    board.needs_you.retain(|r| !waiting.contains(r.session_id.as_str()));
+    board
+}
+
 fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     // The people Nina suggests, opened from the empty Today, until they are hired.
     if let Some(meet) = super::first_run_view::in_crew(s, t, phone) {
@@ -70,15 +84,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(if phone { col() } else { today_bar(s, t) })
             .child(meet);
     }
-    let mut board = crew::today_board(&s.rail.live.activity, |id| chat_title(s, id));
-    // A chat whose request shows in "Waiting on you" is not listed twice.
-    let waiting: std::collections::BTreeSet<&str> = s
-        .crew_ui
-        .approvals
-        .pending()
-        .map(|r| r.session_id.as_str())
-        .collect();
-    board.needs_you.retain(|r| !waiting.contains(r.session_id.as_str()));
+    let board = board(s);
     let waiting_group = super::approval_card::today_group(s, t, phone);
     let things = things_waiting(s);
     let pad = if phone { 16.0 } else { 72.0 };
@@ -201,7 +207,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
 }
 
-fn section(
+pub(super) fn section(
     s: &State,
     t: &'static Tokens,
     title: &str,
@@ -264,7 +270,13 @@ fn today_row(s: &State, t: &'static Tokens, row_data: &TodayRow, phone: bool, bo
                 .single_line()
                 .truncate(),
         )
-        .on_press(move |s: &mut State| s.open_crew_chat(&id))
+        .on_press(move |s: &mut State| {
+            if s.crew.mode == crew::WorkspaceMode::Code {
+                s.show_home_chat_in_code(&id);
+            } else {
+                s.open_crew_chat(&id);
+            }
+        })
 }
 
 pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) -> El {

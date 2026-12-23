@@ -42,6 +42,7 @@ use rune::{PointerPress, TextEdit, Tx};
 
 pub use browser_mark::{BrowserTab, TabStop};
 pub use bulk_close::BulkClose;
+pub use chrome::tab_identity;
 pub use chat_drag::ChatDrag;
 pub use dnd::{DropTarget, Geometry, Side, zone_at, zone_rect};
 pub use view::{ChatTab, ChatTabStatus, Slots, drop_geometry, resized, swapped, view};
@@ -249,9 +250,34 @@ pub struct Workspace {
     pub logs: Vec<Effect>,
     /// Bumped by every change the record could see.
     pub revision: u64,
+    /// Bumped when a tab or the launcher is asked for, the one already in front included, so a
+    /// page drawn over the panes knows to leave.
+    pub opened: u64,
     /// The active tab each pane was last revealed to, so a change scrolls it into view once.
     seen_active_tabs: BTreeMap<String, Option<String>>,
     ids: Box<dyn Ids>,
+}
+
+/// Whether an event puts a tab or the launcher in front.
+fn opens(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ShowAgentLauncher(..)
+            | Event::SplitPane(..)
+            | Event::AddTabToPane(..)
+            | Event::SetActiveTab(..)
+            | Event::AddTerminalTab(..)
+            | Event::AddEditorTab(..)
+            | Event::AddBrowserTab(..)
+            | Event::AddAgentChatTab(..)
+            | Event::AddGitTab(..)
+            | Event::AddGitHistoryTab(..)
+            | Event::AddGithubItemTab(..)
+            | Event::AddDiffTab(..)
+            | Event::AddCommitDiffTab(..)
+            | Event::AddCanvasTab(..)
+            | Event::AddAutomationsTab(..)
+    )
 }
 
 impl Workspace {
@@ -279,6 +305,7 @@ impl Workspace {
             parked_changed: Vec::new(),
             logs: Vec::new(),
             revision: 0,
+            opened: 0,
             seen_active_tabs: BTreeMap::new(),
             ids,
         }
@@ -307,6 +334,7 @@ impl Workspace {
 
     /// Run one store action and follow it with the open-file list.
     pub fn step(&mut self, event: Event) -> store::Out {
+        self.opened += u64::from(opens(&event));
         let out = store::step(&mut self.store, event, self.ids.as_mut());
         self.logs.extend(out.effects.iter().cloned());
         self.files.follow(&self.store.tree);

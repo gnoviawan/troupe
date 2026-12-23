@@ -12,7 +12,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_faces::faces;
-use super::rail::{section, zero_row};
+use super::rail::{CODE_FACE, CODE_ROW, section, zero_row};
 use crate::State;
 
 const ARCHIVED: &str = "Archived groups";
@@ -33,11 +33,21 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     if listed.is_empty() {
         out.push(zero_row(t, "No groups yet", collapsed, phone));
     }
-    out.extend(listed.into_iter().map(|group| group_row(s, t, group, collapsed, phone)));
+    out.extend(listed.into_iter().map(|group| {
+        let open = matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
+        let id = group.id.clone();
+        group_row(s, t, group, open, collapsed, phone, false)
+            .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
+    }));
     if !archived.is_empty() && !collapsed {
         out.push(archived_row(t, archived.len(), phone));
     }
     out
+}
+
+/// The groups that are not archived, as the user left them.
+pub(super) fn listed(s: &State) -> Vec<CrewGroupView> {
+    shown(s).into_iter().filter(|group| !group.archived).collect()
 }
 
 fn shown(s: &State) -> Vec<CrewGroupView> {
@@ -68,18 +78,36 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-fn group_row(s: &State, t: &'static Tokens, group: &CrewGroupView, collapsed: bool, phone: bool) -> El {
-    let mut out = line(t, &group.name, collapsed, phone)
-        .key(format!("crew-group-{}", group.id))
-        .child(faces(s, group, 24.0, if phone { t.colors.background } else { t.colors.rail_ground }));
+/// One group with its faces. `code` is a row of Code's desktop rail, in step with its members.
+pub(super) fn group_row(
+    s: &State,
+    t: &'static Tokens,
+    group: &CrewGroupView,
+    open: bool,
+    collapsed: bool,
+    phone: bool,
+    code: bool,
+) -> El {
+    let mut out = line(t, &group.name, collapsed, phone);
+    if code {
+        out = out.h(CODE_ROW).px(10.0).gap(6.0);
+    }
+    let mut out = out
+        .key(format!("crew-rail-group-{}", group.id))
+        .child(faces(s, group, if code { CODE_FACE } else { 24.0 }, if phone { t.colors.background } else { t.colors.rail_ground }));
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
     }
-    if matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id) {
-        out = out.fill(t.colors.foreground.alpha(0.10));
+    if !collapsed && s.crew_ui.rooms.running(&group.id) > 0 {
+        out = out.child(
+            ui::Spinner::new()
+                .size(12.0)
+                .label(format!("{} is working", group.name))
+                .build(t.colors.muted_foreground, false)
+                .key(format!("crew-rail-group-{}-busy", group.id)),
+        );
     }
-    let id = group.id.clone();
-    out.on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
+    if open { out.fill(t.colors.foreground.alpha(0.10)) } else { out }
 }
 
 fn archived_row(t: &'static Tokens, count: usize, phone: bool) -> El {

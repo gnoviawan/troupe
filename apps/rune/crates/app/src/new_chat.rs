@@ -88,6 +88,7 @@ impl State {
     /// `openNewQuickChat`: the quick chat launcher in the main area, its composer focused. A
     /// launcher already on screen keeps its draft.
     pub fn open_new_quick_chat(&mut self, reason: &str) {
+        self.close_code_page();
         self.leave_ssh_workspace_if_open();
         if self.new_chat.quick == Some(QuickView::Launcher) {
             log::info!("[new-chat] reason={reason} focused the quick chat launcher");
@@ -139,6 +140,10 @@ impl State {
     /// launcher's `dismiss`). Over a quick chat that is still starting it calls the launch
     /// off: the draft stays and the spawned agent is killed (`LaunchAbort`).
     pub(crate) fn close_launcher_overlay(&mut self) -> bool {
+        // Crew's page covers it.
+        if self.code_page_on().is_some() {
+            return false;
+        }
         match self.new_chat.quick {
             Some(QuickView::Launcher) => {
                 self.leave_quick_view("agentLauncher.dismiss");
@@ -175,8 +180,13 @@ impl State {
         }
     }
 
-    /// `closeTab`: the active tab, unless the launcher is open.
+    /// `closeTab`: the active tab, unless the launcher is open. Crew's page is over the tabs, so
+    /// it closes first.
     pub(crate) fn close_active_tab(&mut self) {
+        if self.code_page_on().is_some() {
+            self.close_code_page();
+            return;
+        }
         if self.session.workspace.tree().agent_launcher_pane_id.is_some() {
             return;
         }

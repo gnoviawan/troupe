@@ -78,9 +78,19 @@ async function poll(description, match, { timeoutMs = 15_000, gone = false } = {
   }
 }
 
+/** Clicks `key`, again while the driver says that something moving covers it. */
 async function clickKey(key) {
   await poll(`key ${key}`, { key })
-  await cmd({ cmd: 'click', key })
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    try {
+      await cmd({ cmd: 'click', key })
+      return
+    } catch (error) {
+      if (!error.message.includes('is covered by') || Date.now() >= deadline) throw error
+      await sleep(150)
+    }
+  }
 }
 
 /**

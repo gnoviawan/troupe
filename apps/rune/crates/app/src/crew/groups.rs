@@ -165,7 +165,7 @@ pub(crate) struct GroupsUi {
     /// The last command and its id, until the host answers it.
     unanswered: Option<(&'static str, Value, String)>,
     /// The host refused a change from this device.
-    view_only: bool,
+    pub(super) view_only: bool,
 }
 
 impl GroupsUi {
@@ -459,8 +459,9 @@ impl State {
         ui.name = None;
         ui.menu = None;
         ui.delete = None;
-        self.close(ANSWERS);
-        self.close(ADD);
+        for menu in [ANSWERS, ADD, super::group_side::ACTS, super::group_side::HOPS] {
+            self.close(menu);
+        }
     }
 
     pub(crate) fn save_group_name(&mut self, id: &str) {

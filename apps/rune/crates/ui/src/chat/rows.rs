@@ -1,6 +1,8 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
-use rune::{El, col, el, row, text};
+use model::acp::types::{ChatMessage, Role};
+use rune::{El, col, el, icon, row, text};
+use theme::Tokens;
 use theme::icons as i;
 
 use std::rc::Rc;
@@ -25,6 +27,11 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
             if let Some(update) = model::acp::subagent_update::parse(&m.blocks) {
                 return super::subagent_update::event(ctx, s, &m.id, &update, &message_text(m));
+            }
+            if let Some(words) = ctx.hooks.hired.as_ref().filter(|_| is_hired_marker(m)) {
+                // A Retry puts the marker on record again, but they were hired once.
+                let first = !messages[..*i].iter().any(is_hired_marker);
+                return if first { hired(ctx.t, &m.id, words(m.timestamp), ctx.phone) } else { el() };
             }
             scan_message(ctx, m);
             let steered = is_steered(m);
@@ -64,6 +71,23 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     }
     let ink = super::user_chips::note_hue(ctx.t, color);
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
+}
+
+/// The message a crew hire puts on record in place of the prompt it sends.
+fn is_hired_marker(m: &ChatMessage) -> bool {
+    m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
+}
+
+/// The hire as a work row, drawn as the Crew transcript draws it.
+fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
+    row()
+        .key(format!("crew-hired-marker-{id}"))
+        .w_full()
+        .min_h(20.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(&i::USER_PLUS, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(text(words).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(t.colors.muted_foreground))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).

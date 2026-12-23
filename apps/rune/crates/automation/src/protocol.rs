@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use rune::{Key, KeyEvent, Mods, Runtime};
+use rune::{Key, KeyEvent, Mods, Pick, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -113,6 +113,24 @@ pub fn find(elements: &[Element], target: &Target) -> Reply {
         .ok_or_else(|| "not found".to_string())
 }
 
+/// The element a press at `at` would reach, when it is not the one keyed `key`, inside it or
+/// around it. A row that is still sliding can pass over a control that is already in its place.
+fn covering<S: 'static>(rt: &Runtime<S>, key: &str, (x, y): (f32, f32)) -> Option<String> {
+    let hit = rt.element_at_with(x, y, Pick::new().interactive(true))?;
+    let inside = |path: &str, of: &str| {
+        path.strip_prefix(of)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let mut keyed = elements(rt)
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some(key))
+        .peekable();
+    // A link or a path has no element of its own to compare with.
+    keyed.peek()?;
+    let reached = keyed.any(|e| inside(hit.path(), &e.path) || inside(&e.path, hit.path()));
+    (!reached).then(|| hit.key().unwrap_or(hit.path()).to_owned())
+}
+
 /// Runs `cmd` on `rt` now. `wait` and `snap` need the live window's frames and return an error.
 pub fn act<S: 'static>(rt: &mut Runtime<S>, cmd: &Command) -> Reply {
     match cmd {
@@ -121,9 +139,15 @@ pub fn act<S: 'static>(rt: &mut Runtime<S>, cmd: &Command) -> Reply {
         Command::Find(target) => find(&elements(rt), target),
         Command::Click(at) => {
             let (x, y) = match at {
-                ClickAt::Key { key } => rt
-                    .find(key)
-                    .ok_or_else(|| format!("no element keyed {key}"))?,
+                ClickAt::Key { key } => {
+                    let at = rt
+                        .find(key)
+                        .ok_or_else(|| format!("no element keyed {key}"))?;
+                    if let Some(over) = covering(rt, key, at) {
+                        return Err(format!("{key} is covered by {over}"));
+                    }
+                    at
+                }
                 ClickAt::Point { x, y } => (*x, *y),
             };
             rt.pointer_move(x, y);

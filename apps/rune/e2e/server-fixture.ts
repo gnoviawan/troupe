@@ -10,7 +10,8 @@
  * login.
  *
  * Env: TROUPE_SERVER_BIN (required), E2E_PORT (8288), E2E_OUT (required),
- * E2E_FIRST_RUN=1 leaves onboarding undone, so the app opens on its first run.
+ * E2E_FIRST_RUN=1 leaves onboarding undone and seeds no project and no
+ * sub-agent profile, so the app opens on its first run.
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -47,6 +48,17 @@ export const SEED = {
       CHUNK_CHARS: '40'
     } as Record<string, string>,
     allowTerminal: false
+  },
+  // Code opens a chat as a tab only in a project.
+  project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
+  /** A sub-agent profile with a mode that a hire must not copy. */
+  profile: {
+    id: 'reviewer',
+    agentId: 'fake-longrun',
+    enabled: true,
+    mode: 'auto',
+    approvals: 'allowAll',
+    description: 'Review changes for bugs before they merge.'
   }
 } as const
 
@@ -162,10 +174,8 @@ class Fixture {
       }),
       { mode: 0o600 }
     )
-    await writeFile(
-      join(this.stateDir, 'projects.json'),
-      JSON.stringify({ schemaVersion: 4, projects: [] })
-    )
+    // First run shows only on a host with no projects.
+    if (!FIRST_RUN) await this.seedProject()
     // The app catalog is the sample built into the server. With sync on, a fresh
     // host crawls the public registry (100k+ rows), and the debug build then needs
     // about as long as the drive waits to read them back for the first search.
@@ -177,7 +187,20 @@ class Fixture {
     )
     await this.start()
     await this.seedAgent()
+    if (!FIRST_RUN) await this.seedProfile()
     await this.seedAppSettings()
+  }
+
+  private async seedProject(): Promise<void> {
+    const path = join(this.stateDir, 'shop-site')
+    await mkdir(path)
+    await writeFile(
+      join(this.stateDir, 'projects.json'),
+      JSON.stringify({
+        schemaVersion: 4,
+        projects: [{ ...SEED.project, path, isArchived: false }]
+      })
+    )
   }
 
   private async start(): Promise<void> {
@@ -229,6 +252,16 @@ class Fixture {
         baseRevision: current.revision ?? 0
       })
       console.log(`[fixture] registered ${SEED.agent.configId}`)
+    } finally {
+      ws.close()
+    }
+  }
+
+  private async seedProfile(): Promise<void> {
+    const ws = await Ws.open()
+    try {
+      await ws.request('subagent_settings_set', { upsertProfiles: [{ profile: SEED.profile }] })
+      console.log(`[fixture] added the sub-agent profile ${SEED.profile.id}`)
     } finally {
       ws.close()
     }

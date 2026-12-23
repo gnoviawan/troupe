@@ -21,7 +21,7 @@ use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
-const RETRY_MS: f64 = 10.0 * 60_000.0;
+pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
@@ -43,7 +43,7 @@ impl RunsOf {
         match self {
             RunsOf::Member(id) => json!({"memberId": id, "limit": RUNS_READ}),
             RunsOf::Routine(id) => json!({"routineId": id, "limit": RUNS_READ}),
-            RunsOf::Today => json!({"limit": 50}),
+            RunsOf::Today => json!({"limit": routines::RUNS_LISTED}),
             RunsOf::Week => json!({"limit": routines::RUNS_LISTED}),
         }
     }
@@ -205,7 +205,7 @@ impl RoutinesUi {
 
 /// The host does not know this request type. An older host also takes an unknown type for a
 /// write, so a view-only connection hears `forbidden` for a read.
-fn unknown_read(error: &WsError) -> bool {
+pub(super) fn unknown_read(error: &WsError) -> bool {
     error.code == "unsupported"
         || error.code == "forbidden"
         || matches!(memory_failure(error), MemoryStatus::Unsupported)
@@ -231,7 +231,7 @@ fn past(error: &WsError) -> bool {
     error.code == "VALIDATION_ERROR" && routines::time_has_passed(&error.message)
 }
 
-fn fingerprint(kind: &str, payload: &Value) -> u64 {
+pub(super) fn fingerprint(kind: &str, payload: &Value) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     kind.hash(&mut hasher);
     payload.to_string().hash(&mut hasher);
@@ -250,24 +250,27 @@ impl State {
             || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly)
     }
 
-    /// Today, Schedule, Activity, About and the panel read routines while they are on screen.
+    /// Today, Schedule, Activity, About, Crew's page in Code and the panel read routines while
+    /// they are on screen.
     /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
-        if self.session.status != client::link::Status::Live || !self.in_crew() || !self.crew.loaded {
+        let crew = self.in_crew();
+        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        if self.session.status != client::link::Status::Live || !(crew || home) || !self.crew.loaded {
             return false;
         }
-        let about = self.about_member_id();
-        let today = self.crew.crew_page == CrewPage::Today;
-        let week = matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
+        let about = self.about_member_id().filter(|_| crew);
+        let today = crew && self.crew.crew_page == CrewPage::Today;
+        let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
         let panel = self.crew_ui.routines.panel.clone();
-        if about.is_none() && !today && !week && panel.is_none() {
+        if about.is_none() && !today && !week && !home && panel.is_none() {
             return false;
         }
         let mut changed = self.watch_routines();
         if self.crew_ui.routines.list.status != Status::Ready {
             return changed;
         }
-        if today {
+        if today || home {
             changed |= self.read_runs(RunsOf::Today);
         }
         if week {

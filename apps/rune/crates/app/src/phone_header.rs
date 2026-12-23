@@ -124,7 +124,7 @@ pub fn frame(s: &State, t: &'static Tokens, main: El, width: f32) -> El {
 /// The header's subtitle and its label: the project line, or "Quick chat" while the quick
 /// chat view (a chat with no project, or its launcher) covers the panes.
 pub(crate) fn header_subtitle(s: &State) -> (String, String) {
-    if s.new_chat.quick.is_some() {
+    if s.new_chat.quick.is_some() && crate::crew::code_page_title(s).is_none() {
         return (
             "Quick chat".to_owned(),
             "Quick chat, no project, switch project".to_owned(),
@@ -228,6 +228,9 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
 /// one), a file its name, a Git History tab "Git History" and the launcher "New chat".
 /// Everything else reads "Troupe".
 fn header_title(s: &State) -> String {
+    if let Some(title) = crate::crew::code_page_title(s) {
+        return title.to_owned();
+    }
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
     }

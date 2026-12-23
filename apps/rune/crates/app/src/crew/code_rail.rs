@@ -1,6 +1,9 @@
 //! Code's Crew section reuses the authoritative watch, member rows and open attempt.
+use super::code_hire::Start;
+use super::code_home::{ADD_MENU, Kind};
+use super::rail;
 use crate::State;
-use model::crew::{MemberChat, WorkspaceMode};
+use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use rune::{El, col, icon, row, text};
 use theme::{Tokens, icons as i};
 use ui::type_::sans;
@@ -37,10 +40,33 @@ impl State {
         self.request_crew_member_chat(id);
         self.crew_ui.code_open = Some((id.into(), self.crew.open_attempt));
     }
+
+    /// A group's conversation is a Crew page, not a chat, so it opens in the Crew workspace.
+    pub(super) fn open_group_from_code(&mut self, id: &str) {
+        self.switch_workspace(WorkspaceMode::Crew);
+        self.open_crew_page(CrewPage::Group { id: id.to_owned() });
+    }
+
+    /// The new group's page is in the Crew workspace, so its form opens there too.
+    pub(super) fn new_group_from_code(&mut self) {
+        if self.new_group_blocked().is_none() {
+            self.switch_workspace(WorkspaceMode::Crew);
+            self.new_group();
+        }
+    }
 }
 
-/// Member rows the Code rail shows before its Crew band scrolls.
-const MAX_ROWS: f32 = 5.0;
+/// How tall the Crew band grows before it scrolls: seven rows, or five of the taller rows of a
+/// phone and of the folded rail.
+fn band(narrow: bool, phone: bool) -> f32 {
+    match (narrow, phone) {
+        (_, true) => 5.0 * 64.0,
+        (true, false) => 5.0 * 44.0,
+        (false, false) => 7.0 * rail::CODE_ROW + 6.0 * ROW_GAP,
+    }
+}
+
+const ROW_GAP: f32 = 1.0;
 
 /// The phone drawer and desktop rail share the same controls and states.
 pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Option<El> {
@@ -49,122 +75,185 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     }
     let collapsed = s.crew.code_rail_collapsed;
     let size = if phone { 44.0 } else { 28.0 };
-    let toggle = row()
-        .key("code-crew-toggle")
-        .role("button")
-        .label(if collapsed {
-            "Expand Crew"
-        } else {
-            "Collapse Crew"
-        })
-        .focusable(true)
-        .disabled(!s.crew_ui.place_loaded || s.crew_ui.collapse_pending)
-        .grow(1.0)
-        .min_h(size)
-        .items_center()
-        .gap(6.0)
-        .radius(6.0)
-        .hover(t.colors.row_hover)
-        .child(
-            icon(
-                if collapsed {
-                    &i::CHEVRON_RIGHT
-                } else {
-                    &i::CHEVRON_DOWN
-                },
-                14.0,
-            )
-            .color(t.colors.muted_foreground),
-        )
-        .children((!narrow).then(|| {
-            text("Crew")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
-                .color(t.colors.muted_foreground)
-        }))
-        .on_press(|s: &mut State| s.toggle_code_crew());
-    let open = ui::shell::rail_button(t, &i::ARROW_RIGHT, "Open Crew workspace", size, 14.0, false)
-        .key("code-crew-workspace")
-        .on_press(|s: &mut State| s.switch_workspace(WorkspaceMode::Crew));
+    let head = if narrow {
+        col().items_center().child(toggle(s, t, size)).child(home_button(s, t, true, phone)).child(add_button(s, t, size))
+    } else {
+        row()
+            .items_center()
+            .gap(2.0)
+            .child(home_button(s, t, false, phone))
+            .child(toggle(s, t, size))
+            .child(add_button(s, t, size))
+    };
     let mut section = col()
         .key("code-crew-section")
         .w_full()
         .px(if narrow { 0.0 } else { 8.0 })
-        .child(
-            row()
-                .w_full()
-                .items_center()
-                .child(toggle)
-                .children((!narrow).then_some(open)),
-        );
+        .pt(if narrow || phone { 0.0 } else { 20.0 })
+        .child(head.w_full());
     if collapsed {
         return Some(section);
     }
     if s.crew.members.is_empty() && !narrow {
-        section = section.child(
-            text("No teammates yet")
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .px(8.0),
-        );
+        section = section.child(new_member_row(s, t, phone));
     }
+    let page = s.code_page_on().is_some();
+    let code = !narrow && !phone;
     // A long crew scrolls inside its own band, so Projects below always keeps its room.
     let mut rows = col()
         .key("code-crew-rows")
         .w_full()
-        .max_h(if phone {
-            MAX_ROWS * 64.0
-        } else {
-            MAX_ROWS * 44.0
-        })
+        .gap(if code { ROW_GAP } else { 0.0 })
+        .max_h(band(narrow, phone))
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
     for member in &s.crew.members {
         let id = member.id.clone();
-        let selected = member.chat_id.as_ref().is_some_and(|chat| {
+        // The Crew page covers the chat that is open under it.
+        let selected = !page && member.chat_id.as_ref().is_some_and(|chat| {
             s.active_code_tab_id().as_deref() == Some(format!("chat-{chat}").as_str())
         });
-        rows = rows.child(super::rail::member_row(
-            s,
-            t,
-            member,
-            selected,
-            narrow,
-            phone,
-            move |s: &mut State| s.open_code_crew_member(&id),
-        ));
+        let open = move |s: &mut State| s.open_code_crew_member(&id);
+        rows = rows.child(if code {
+            rail::code_member_row(s, t, member, selected, open)
+        } else {
+            rail::member_row(s, t, member, selected, narrow, phone, open)
+        });
     }
-    section = section.child(rows);
+    for group in super::group_rail::listed(s) {
+        let id = group.id.clone();
+        rows = rows.child(
+            super::group_rail::group_row(s, t, &group, false, narrow, phone, code)
+                .on_press(move |s: &mut State| s.open_group_from_code(&id)),
+        );
+    }
+    Some(section.child(rows).children(opening(s, t, phone)))
+}
+
+/// Folds the section. It keeps a target of its own beside the title.
+fn toggle(s: &State, t: &'static Tokens, size: f32) -> El {
+    let collapsed = s.crew.code_rail_collapsed;
+    row()
+        .key("code-crew-toggle")
+        .role("button")
+        .label(if collapsed { "Expand Crew" } else { "Collapse Crew" })
+        .expanded(!collapsed)
+        .focusable(true)
+        .disabled(!s.crew_ui.place_loaded || s.crew_ui.collapse_pending)
+        .w(size)
+        .h(size)
+        .center()
+        .radius(6.0)
+        .hover(t.colors.row_hover)
+        .child(
+            icon(if collapsed { &i::CHEVRON_RIGHT } else { &i::CHEVRON_DOWN }, 14.0)
+                .color(t.colors.muted_foreground)
+                .a11y_hidden(),
+        )
+        .on_press(|s: &mut State| s.toggle_code_crew())
+}
+
+/// The section's title, which opens the Crew page over the panes.
+fn home_button(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> El {
+    let size = if phone { 44.0 } else { 28.0 };
+    let open = s.code_page_on().is_some_and(|page| page.kind == Kind::Home);
+    let out = if narrow {
+        ui::shell::rail_button(t, &i::USERS, "Crew", size, 14.0, open)
+    } else {
+        row()
+            .role("button")
+            .label("Crew")
+            .focusable(true)
+            .grow(1.0)
+            .min_w(0.0)
+            .h(size)
+            .px(12.0)
+            .items_center()
+            .radius(6.0)
+            .hover(t.colors.row_hover)
+            .child(
+                text("Crew")
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))
+                    .color(if open { t.colors.foreground } else { t.colors.muted_foreground }),
+            )
+    };
+    out.key("code-crew-home").on_press(|s: &mut State| s.open_crew_home())
+}
+
+fn add_button(s: &State, t: &'static Tokens, size: f32) -> El {
+    let open = s.overlays.is_open(ADD_MENU);
+    ui::shell::rail_button(t, &i::PLUS, "Add to your crew", size, 14.0, open)
+        .key("code-crew-add")
+        .expanded(open)
+        .on_press(|s: &mut State| {
+            if s.overlays.is_open(ADD_MENU) {
+                s.close(ADD_MENU);
+            } else {
+                s.overlays.open(ADD_MENU);
+            }
+        })
+}
+
+/// The only row of an empty crew.
+fn new_member_row(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let blocked = s.crew.hire_blocked();
+    let out = row()
+        .key("code-crew-new")
+        .role("button")
+        .label("New member")
+        .w_full()
+        .h(if phone { 44.0 } else { 32.0 })
+        .px(10.0)
+        .gap(10.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.colors.row_hover)
+        .focusable(blocked.is_none())
+        .disabled(blocked.is_some())
+        .child(
+            icon(&i::USER_PLUS, if phone { 18.0 } else { 14.0 })
+                .color(t.colors.muted_foreground)
+                .a11y_hidden(),
+        )
+        .child(
+            text("New member")
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground),
+        )
+        .on_press(|s: &mut State| s.open_code_hire(Start::Job));
+    rail::hire_help(s, out)
+}
+
+/// A member's chat on its way, or why it did not open.
+pub(super) fn opening(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
+    let font = sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0);
     match &s.crew.member_chat {
-        MemberChat::Opening { .. } => {
-            section = section.child(
-                text("Opening home chat…")
-                    .key("code-crew-opening")
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                    .color(t.colors.muted_foreground)
-                    .wrap(),
-            );
-        }
+        MemberChat::Opening { .. } => vec![
+            text("Opening home chat…")
+                .key("code-crew-opening")
+                .role("status")
+                .font(font)
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        ],
         MemberChat::Error { member_id, message } => {
             let id = member_id.clone();
-            section = section
-                .child(
-                    text(message.clone())
-                        .key("code-crew-error")
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                        .color(t.colors.destructive)
-                        .wrap(),
-                )
-                .child(
-                    ui::Button::new("Try again")
-                        .variant(ui::ButtonVariant::Ghost)
-                        .build(t)
-                        .min_h(size)
-                        .key("code-crew-retry")
-                        .on_press(move |s: &mut State| s.open_code_crew_member(&id)),
-                );
+            vec![
+                text(message.clone())
+                    .key("code-crew-error")
+                    .role("alert")
+                    .font(font)
+                    .color(t.colors.destructive)
+                    .wrap(),
+                ui::Button::new("Try again")
+                    .variant(ui::ButtonVariant::Ghost)
+                    .build(t)
+                    .min_h(if phone { 44.0 } else { 28.0 })
+                    .key("code-crew-retry")
+                    .on_press(move |s: &mut State| s.open_code_crew_member(&id)),
+            ]
         }
-        _ => {}
+        _ => Vec::new(),
     }
-    Some(section)
 }

@@ -182,6 +182,12 @@ fn mention_chip(c: &Ctx) -> El {
         .child(text("to review the draft.").font(TEXT_SM).color(t.colors.foreground))
 }
 
+/// `mention_pill`: the same chip inside one run of text.
+fn mention_in_text(c: &Ctx) -> El {
+    let t = c.t;
+    text("Ask Mia Chen to review the draft.").font(TEXT_SM).color(t.colors.foreground).pill(4..12, mention_pill(t))
+}
+
 /// The three switch sizes on one state: default (desktop), sm (dense rows), ios (phone).
 fn switch_sizes(c: &Ctx) -> El {
     let t = c.t;
@@ -263,6 +269,7 @@ pub fn section(c: &Ctx) -> El {
         .child(cell(t, "Avatar · AvatarSize × AvatarStatus", avatars(c)))
         .child(cell(t, "ContentTabs · ContentTab", content_tabs(c)))
         .child(cell(t, "MentionChip", mention_chip(c)))
+        .child(cell(t, "mention_pill", mention_in_text(c)))
         .child(cell(t, "ConfirmDialog", confirm_dialogs(c)))
         .child(cell(t, "Modal", modal(c)))
         .child(cell(t, "DateTimeField", datetime(c)))

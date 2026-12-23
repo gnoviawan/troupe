@@ -120,8 +120,9 @@ pub struct Workspace {
 /// The working copy a composer shows under its card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Foot {
-    /// A Crew home folder has no checkout or connectors.
-    Member { name: String },
+    /// A Crew member's home folder, which has no checkout. `connectors` is off in the Crew
+    /// workspace, whose chats read as conversations.
+    Member { name: String, connectors: bool },
     /// A running chat's, read-only (`ComposerWorktreeLabel`): "Current checkout · branch", or
     /// the worktree folder's name in its place for a chat in a worktree.
     Chat { worktree: Option<String>, branch: Option<String> },
@@ -406,7 +407,7 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
 /// leaves the branch to its tooltip. The phone shows none for a chat.
 pub(super) fn working_copy<'a, S: 'static>(t: &'a Tokens, key: &str, foot: &Foot, narrow: bool, phone: bool, locked: bool, on: &OnWorkspace<S>) -> WorkingCopy<'a> {
     match foot {
-        Foot::Member { name } if !phone => {
+        Foot::Member { name, .. } if !phone => {
             let words = format!("{name}'s folder");
             WorkingCopy { picks: vec![read_only(t, "crew-member-folder".to_owned(), &i::FOLDER, words.clone(), words, false)], place: Vec::new() }
         }
