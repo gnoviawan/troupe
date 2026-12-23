@@ -5,9 +5,12 @@
 //! same verdict as the in-memory `verify` and `unpack` they replace:
 //! - `verify_file`: archives up to about three read chunks long, against a manifest whose size
 //!   is sometimes off and whose sha256 is sometimes wrong, uppercased or padded with
-//!   whitespace. The signed fixture is one of the archives, so the pass path is covered too.
+//!   whitespace. Archives are the signed fixture, random bytes signed with a throwaway key made
+//!   for the run (so a good signature spans chunks too), or random bytes under a signature
+//!   that doesn't match.
 //! - `unpack_file`: random tar.gz or zip archives with allowed, unexpected, nested, `./` and
-//!   repeated names, sometimes cut short. Tar names are written into the header as given, since
+//!   repeated names, sometimes cut short. Some bodies don't compress, so archives run past one
+//!   64 KiB read. Tar names are written into the header as given, since
 //!   the tar builder would strip a leading `./`. Both paths must agree on the result and leave the
 //!   same files. A model fixes the expected result as well, so a bug both paths share still
 //!   fails.
@@ -16,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -29,6 +33,30 @@ const SIGNATURE: &str = include_str!("../fixtures/good.tar.gz.sig");
 
 fn key() -> minisign_verify::PublicKey {
     crate::resolve_public_key(TEST_PUBKEY).expect("test key")
+}
+
+/// A throwaway Ed25519 keypair made once per run, so archives past one read chunk can be signed:
+/// the fixtures' secret key is not kept.
+fn fresh() -> &'static (minisign::SecretKey, String) {
+    static FRESH: OnceLock<(minisign::SecretKey, String)> = OnceLock::new();
+    FRESH.get_or_init(|| {
+        let pair = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+            .expect("a keypair");
+        (pair.sk, pair.pk.to_base64())
+    })
+}
+
+/// `len` bytes that don't compress, from `seed` (xorshift64).
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
 }
 
 /// An error and its whole context chain, or `ok`.
@@ -49,14 +77,46 @@ enum Sha {
     Wrong(usize),
 }
 
-/// The archive's bytes: the signed fixture, or random bytes up to about three 64 KiB chunks.
-fn archive_bytes() -> impl Strategy<Value = Vec<u8>> {
-    prop_oneof![
-        1 => Just(SIGNED.to_vec()),
-        3 => (0usize..200_000, any::<u8>()).prop_map(|(len, seed)| {
-            (0..len).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
-        }),
-    ]
+/// An archive with the signature and key its manifest carries, and whether that signature is
+/// good for its bytes.
+struct Signed {
+    bytes: Vec<u8>,
+    signature: String,
+    key: minisign_verify::PublicKey,
+    good: bool,
+}
+
+/// The signed fixture; random bytes up to about three 64 KiB chunks signed with the throwaway
+/// key; or random bytes under the fixture's signature, which never verify.
+fn archive(kind: u8, len: usize, seed: u64) -> Signed {
+    match kind % 3 {
+        0 => Signed {
+            bytes: SIGNED.to_vec(),
+            signature: SIGNATURE.to_owned(),
+            key: key(),
+            good: true,
+        },
+        1 => {
+            let bytes = noise(len, seed);
+            let (sk, pk) = fresh();
+            let signature = minisign::sign(None, sk, &bytes[..], None, None)
+                .expect("a signature")
+                .to_string();
+            let key = minisign_verify::PublicKey::from_base64(pk).expect("the throwaway key");
+            Signed {
+                bytes,
+                signature,
+                key,
+                good: true,
+            }
+        }
+        _ => Signed {
+            bytes: noise(len, seed),
+            signature: SIGNATURE.to_owned(),
+            key: key(),
+            good: false,
+        },
+    }
 }
 
 fn sha_form() -> impl Strategy<Value = Sha> {
@@ -68,7 +128,7 @@ fn sha_form() -> impl Strategy<Value = Sha> {
     ]
 }
 
-fn asset_for(bytes: &[u8], size_off: i8, sha: Sha) -> Asset {
+fn asset_for(bytes: &[u8], signature: &str, size_off: i8, sha: Sha) -> Asset {
     let hex: String = Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -88,7 +148,7 @@ fn asset_for(bytes: &[u8], size_off: i8, sha: Sha) -> Asset {
         url: "https://github.com/gnoviawan/troupe/releases/download/nightly/a.tar.gz".to_owned(),
         sha256,
         size: (bytes.len() as i64 + i64::from(size_off)).max(0) as u64,
-        signature: SIGNATURE.to_owned(),
+        signature: signature.to_owned(),
     }
 }
 
@@ -123,6 +183,8 @@ fn entry_body() -> impl Strategy<Value = Vec<u8>> {
         3 => proptest::collection::vec(any::<u8>(), 0..64),
         1 => (0usize..150_000, any::<u8>())
             .prop_map(|(len, b)| (0..len).map(|i| (i % 251) as u8 ^ b).collect()),
+        // Bodies that don't compress, so the archive itself runs past one 64 KiB read.
+        1 => (0usize..70_000, any::<u64>()).prop_map(|(len, seed)| noise(len, seed)),
     ]
 }
 
@@ -180,24 +242,21 @@ proptest! {
 
     #[test]
     fn verify_file_reaches_the_in_memory_verdict(
-        bytes in archive_bytes(),
+        (kind, len, seed) in (0u8..3, 0usize..200_000, any::<u64>()),
         size_off in prop_oneof![4 => Just(0i8), 1 => -2i8..=2],
         sha in sha_form(),
     ) {
-        let asset = asset_for(&bytes, size_off, sha);
+        let Signed { bytes, signature, key, good } = archive(kind, len, seed);
+        let asset = asset_for(&bytes, &signature, size_off, sha);
         let dir = tempfile::tempdir().expect("a temp dir");
         let path = dir.path().join("archive");
         fs::write(&path, &bytes).expect("the archive");
-        let in_memory = verdict(archive::verify(&bytes, &asset, &key()));
-        let from_file = verdict(archive::verify_file(&path, &asset, &key()));
+        let in_memory = verdict(archive::verify(&bytes, &asset, &key));
+        let from_file = verdict(archive::verify_file(&path, &asset, &key));
         prop_assert_eq!(&from_file, &in_memory, "{:?} size {} of {}", sha, asset.size, bytes.len());
-        // The signed fixture passes exactly when its manifest is right.
+        // A signed archive passes exactly when its manifest is right; the others never pass.
         let right = asset.size == bytes.len() as u64 && !matches!(sha, Sha::Wrong(_));
-        if bytes == SIGNED {
-            prop_assert_eq!(from_file == "ok", right, "{}", from_file);
-        } else {
-            prop_assert_ne!(from_file, "ok");
-        }
+        prop_assert_eq!(from_file == "ok", good && right, "{} ({} bytes)", from_file, bytes.len());
     }
 
     #[test]
