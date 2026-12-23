@@ -1,0 +1,523 @@
+//! Crew's first run: the welcome choice, connecting an AI, meeting Nina, the hires going out one
+//! at a time, and where it ends.
+
+use client::ws::{Command, Output};
+use model::crew::{CrewPage, WorkspaceMode};
+use rune::{Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
+
+use crate::crew::first_run::{CrewCard, Hire, Path, Step};
+use crate::settings_troupe_connect::ConnectFetch;
+use crate::tests::{connected, present, read_reply, runtime_with, tap};
+use crate::{State, crew};
+
+const ANSWER: &str = "Emails, customer chats, Instagram and matching payments";
+const DESKTOP: (f32, f32) = (1280.0, 800.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+/// A first run on its welcome screen: no settings record, no projects, no crew yet.
+fn onboarding() -> State {
+    let mut s = connected();
+    for call in 1..=5 {
+        s.apply(read_reply(call, Value::Null));
+    }
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Projects,
+        scope: String::new(),
+        state: json!({ "projects": [], "defaultProjectId": null }),
+    });
+    s.first_run_tick(0.0);
+    assert!(s.onboarding_shown());
+    s
+}
+
+fn crew_sent(s: &mut State, ids: &[&str]) {
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: view_of(ids) });
+}
+
+fn view_of(ids: &[&str]) -> Value {
+    let members: Vec<_> = ids.iter().map(|id| json!({ "id": id, "name": id, "title": "", "brain": { "agentId": "assistant" } })).collect();
+    json!({ "members": members })
+}
+
+/// First run on Meet, with an agent and Nina's people for [`ANSWER`]: Nina, Leo, Mia, Raka, Bima.
+fn suggested() -> State {
+    let mut s = onboarding();
+    crew_sent(&mut s, &[]);
+    s.agents_loaded(Some(json!([{ "id": "assistant", "name": "Assistant", "command": "assistant" }])));
+    s.crew_step(Step::Meet);
+    s.first_run.crew.answer = TextEdit::new(ANSWER);
+    s.suggest_crew();
+    let names: Vec<_> = s.first_run.crew.people.iter().map(|p| p.name.text.as_str()).collect();
+    assert_eq!(names, ["Nina", "Leo", "Mia", "Raka", "Bima"]);
+    s
+}
+
+/// The hires sent, as (call, payload).
+fn hires(s: &State) -> Vec<(u64, Value)> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::CrewMemberUpsert, payload, .. } => Some((*call, payload.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hired_ids(s: &State) -> Vec<String> {
+    hires(s).iter().map(|(_, p)| p["member"]["id"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+fn answer_last(s: &mut State, result: Result<Value, (&str, &str)>) {
+    let call = hires(s).last().expect("a hire is out").0;
+    let result = result.map(Some).map_err(|(code, message)| WsError { code: code.into(), message: message.into(), details: None });
+    s.apply(Output::Reply { call, result });
+}
+
+fn onboarded(s: &State) -> Option<&str> {
+    s.settings.get("onboardingCompletedAt").as_str()
+}
+
+fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        f(s);
+        true
+    });
+    rt.frame(0.05);
+}
+
+fn shows(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn the_welcome_screen_waits_for_the_hosts_crew_and_then_opens_crews_steps() {
+    let mut rt = runtime_with(onboarding(), DESKTOP);
+    assert!(present(&rt, "onboarding-welcome"));
+    assert!(shows(&rt, "Loading…"), "the Crew card says it is loading");
+    assert!(shows(&rt, "Continue with Crew"));
+    tap(&mut rt, "onboarding-start");
+    assert_eq!(rt.state.first_run.crew.path, Path::Code, "nothing opens before the crew is here");
+    assert!(present(&rt, "onboarding-welcome"));
+    edit(&mut rt, |s| crew_sent(s, &[]));
+    assert!(!shows(&rt, "Loading…"));
+    tap(&mut rt, "onboarding-start");
+    assert_eq!(rt.state.first_run.crew.path, Path::Crew(Step::Ai));
+    assert!(shows(&rt, "Connect the AI your crew thinks with"));
+    tap(&mut rt, "onboarding-back");
+    assert!(present(&rt, "onboarding-welcome"));
+}
+
+#[test]
+fn a_host_without_crew_turns_its_card_off_and_picks_code() {
+    let mut s = onboarding();
+    s.crew.watch_failed("This version has no crew.");
+    assert!(matches!(s.crew_card(), CrewCard::Off(ref why) if why.contains("This version has no crew.")));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Continue with Code"));
+    tap(&mut rt, "onboarding-choose-crew");
+    assert_eq!(rt.state.first_run_choice(), WorkspaceMode::Code);
+    tap(&mut rt, "onboarding-start");
+    assert_eq!((rt.state.first_run.crew.path, rt.state.first_run.step), (Path::Code, 1));
+}
+
+#[test]
+fn a_read_only_crew_turns_its_card_off_too() {
+    let mut s = onboarding();
+    s.apply(Output::WatchState {
+        watch: WsWatchName::Crew,
+        scope: String::new(),
+        state: json!({ "members": [], "readOnly": true, "readOnlyReason": "The crew file is from a newer Troupe." }),
+    });
+    assert_eq!(s.crew_card(), CrewCard::Off("The crew file is from a newer Troupe.".into()));
+    assert_eq!(s.first_run_choice(), WorkspaceMode::Code);
+}
+
+#[test]
+fn code_still_runs_todays_steps() {
+    let mut s = onboarding();
+    crew_sent(&mut s, &[]);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "onboarding-choose-code");
+    tap(&mut rt, "onboarding-start");
+    assert!(shows(&rt, "Check your agents"));
+    tap(&mut rt, "onboarding-later");
+    assert!(present(&rt, "onboarding-project"));
+    tap(&mut rt, "onboarding-skip");
+    assert!(!rt.state.onboarding_shown());
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn the_welcome_screen_asks_the_host_for_nothing() {
+    let mut s = onboarding();
+    let sent = s.session.sync.sent.len();
+    s.first_run_tick(1.0);
+    crew_sent(&mut s, &[]);
+    s.first_run_tick(2.0);
+    assert_eq!(s.session.sync.sent.len(), sent);
+}
+
+#[test]
+fn nina_opens_only_once_the_picked_agent_is_saved() {
+    for saved in [true, false] {
+        let mut s = onboarding();
+        crew_sent(&mut s, &[]);
+        // The host's empty list is read, so a save may go out.
+        s.call(WsRequestType::StoreRead, json!({ "key": "shared/lww/acp/agents" }), crate::sync::Pending::ReadAgents);
+        let read = s.session.sync.last_call();
+        s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 1, "value": { "_version": 1, "data": [] } }))) });
+        s.start_first_run();
+        s.acp_catalog_fetched(Ok(json!({
+            "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+            "agents": [{ "id": "codex-acp", "name": "Codex", "status": "ready",
+                         "distribution": { "npx": { "package": "@zed-industries/codex-acp" } } }],
+        })));
+        let codex = s.account_group_mut(model::settings::accounts::Provider::Codex);
+        codex.loading = false;
+        codex.snapshot = Some(json!({ "defaultAccountId": "c1", "accounts": [{ "id": "c1", "name": "Home", "signedIn": true }] }));
+        s.onboarding_crew_agent("codex-acp");
+        assert_eq!(s.first_run.crew.path, Path::Crew(Step::Ai), "the save is out");
+        let call = s
+            .session
+            .sync
+            .sent
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Command::Call { call, kind: WsRequestType::StoreWrite, payload, .. } if payload["key"] == "shared/lww/acp/agents" => Some(*call),
+                _ => None,
+            })
+            .expect("an acp/agents write");
+        let result = if saved {
+            Ok(Some(json!({ "revision": 2 })))
+        } else {
+            Err(WsError { code: "IO".into(), message: "disk full".into(), details: None })
+        };
+        s.apply(Output::Reply { call, result });
+        if saved {
+            assert_eq!(s.first_run.crew.path, Path::Crew(Step::Meet));
+            assert_eq!(s.crew_run_agent().map(|a| a.id.as_str()), Some("acp-registry:codex-acp"));
+        } else {
+            assert_eq!(s.first_run.crew.path, Path::Crew(Step::Ai), "a hire would name an agent the host does not have");
+            assert!(s.toasts.visible().iter().any(|t| t.title == "Could not save your AI"));
+        }
+    }
+}
+
+#[test]
+fn set_up_later_lands_in_crew_with_nobody_hired() {
+    let mut s = onboarding();
+    crew_sent(&mut s, &[]);
+    s.start_first_run();
+    s.finish_crew_first_run();
+    assert!(!s.onboarding_shown());
+    assert!(onboarded(&s).is_some());
+    assert!(hires(&s).is_empty());
+    let rt = runtime_with(s, DESKTOP);
+    assert!(rt.state.in_crew());
+    assert!(present(&rt, "crew-zero-send"));
+    assert!(present(&rt, "crew-hire-first"));
+}
+
+#[test]
+fn hires_go_out_one_at_a_time_and_a_refusal_does_not_stop_the_rest() {
+    let mut s = suggested();
+    s.toggle_candidate(3);
+    s.toggle_candidate(4);
+    s.hire_people();
+    assert_eq!(hired_ids(&s), ["nina"], "one write at a time");
+    let first = hires(&s)[0].1.clone();
+    assert_eq!(first["member"]["title"], "Chief of staff");
+    assert_eq!(first["member"]["brain"]["agentId"], "assistant");
+    let role = first["role"].as_str().unwrap();
+    assert!(role.contains(ANSWER) && role.ends_with("Reply in the user's language."));
+    assert_eq!(onboarded(&s), None, "nobody is hired yet");
+
+    answer_last(&mut s, Ok(view_of(&["nina"])));
+    assert!(onboarded(&s).is_some(), "the first hire ends onboarding for good");
+    assert!(s.onboarding_shown(), "but its screen stays for the last step");
+    s.set_setting("onboardingCompletedAt", json!("the first time"));
+    assert_eq!(hired_ids(&s), ["nina", "leo"]);
+
+    answer_last(&mut s, Err(("CONFLICT", "The crew record changed")));
+    assert_eq!(s.first_run.crew.people[1].hire, Hire::Failed("The crew record changed".into()));
+    assert_eq!(hired_ids(&s), ["nina", "leo", "mia"]);
+
+    answer_last(&mut s, Ok(view_of(&["nina", "mia"])));
+    assert!(!s.first_run.crew.running);
+    assert_eq!(s.first_run.crew.path, Path::Crew(Step::Meet), "the refusal stays on screen");
+    assert_eq!(s.crew.mode, WorkspaceMode::Code, "no member opened");
+
+    s.hire_again(1);
+    answer_last(&mut s, Ok(view_of(&["nina", "mia", "leo"])));
+    assert_eq!(s.first_run.crew.path, Path::Crew(Step::Apps));
+    assert_eq!(onboarded(&s), Some("the first time"), "written once");
+}
+
+#[test]
+fn a_hire_waits_for_another_crew_write() {
+    let mut s = suggested();
+    s.crew_ui.mutation_pending = true;
+    s.hire_people();
+    assert!(hires(&s).is_empty());
+    assert_eq!(s.first_run.crew.people[0].hire, Hire::Waiting);
+    s.crew_ui.mutation_pending = false;
+    s.first_run_tick(1.0);
+    assert_eq!(hired_ids(&s), ["nina"]);
+}
+
+#[test]
+fn an_id_the_host_suggests_is_tried_once() {
+    let mut s = suggested();
+    s.hire_people();
+    answer_last(&mut s, Err(("VALIDATION_ERROR", "nina was let go; hire as nina-2")));
+    assert_eq!(hired_ids(&s), ["nina", "nina-2"]);
+    answer_last(&mut s, Err(("VALIDATION_ERROR", "nina-2 was let go; hire as nina-3")));
+    assert!(matches!(s.first_run.crew.people[0].hire, Hire::Failed(_)));
+    assert_eq!(hired_ids(&s), ["nina", "nina-2", "leo"]);
+}
+
+fn relink(s: &mut State, members: &[&str]) {
+    s.begin();
+    s.first_run_tick(1.0);
+    let before = hires(s).len();
+    s.apply(Output::Status(client::link::Status::Live));
+    s.first_run_tick(2.0);
+    assert_eq!(hires(s).len(), before, "nothing is sent before the fresh crew says who is there");
+    crew_sent(s, members);
+    s.first_run_tick(3.0);
+}
+
+#[test]
+fn a_dropped_link_never_hires_the_same_person_twice() {
+    // The hire landed before the link closed: it is skipped.
+    let mut s = suggested();
+    s.hire_people();
+    answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
+    assert_eq!(hired_ids(&s), ["nina"]);
+    relink(&mut s, &["nina"]);
+    assert_eq!(s.first_run.crew.people[0].hire, Hire::Hired);
+    assert!(onboarded(&s).is_some());
+    assert_eq!(hired_ids(&s), ["nina", "leo"]);
+
+    // It did not land: it goes out again under the same id.
+    let mut s = suggested();
+    s.hire_people();
+    answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
+    relink(&mut s, &[]);
+    assert_eq!(hired_ids(&s), ["nina", "nina"]);
+}
+
+#[test]
+fn a_replaced_link_does_not_leave_a_hire_waiting_for_its_answer() {
+    for landed in [true, false] {
+        let mut s = suggested();
+        s.hire_people();
+        // The old link takes the answer with it: no reply comes, not even `closed`.
+        relink(&mut s, if landed { &["nina"] } else { &[] });
+        assert_eq!(hired_ids(&s), ["nina", if landed { "leo" } else { "nina" }]);
+        answer_last(&mut s, Ok(view_of(&["nina"])));
+        assert_eq!(s.first_run.crew.people[0].hire, Hire::Hired);
+    }
+}
+
+#[test]
+fn a_link_that_comes_back_by_itself_reads_the_crew_before_the_line_goes_on() {
+    let mut s = suggested();
+    s.hire_people();
+    answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
+    s.first_run_tick(1.0);
+    assert_eq!(hired_ids(&s), ["nina"], "the crew here is older than the lost answer");
+    let mut rt = runtime_with(s, DESKTOP);
+    let waiting = "Waiting for the connection. Hiring goes on by itself once it is back.";
+    assert!(shows(&rt, waiting));
+    edit(&mut rt, |s| {
+        crew_sent(s, &["nina"]);
+        s.first_run_tick(2.0);
+    });
+    assert_eq!(hired_ids(&rt.state), ["nina", "leo"]);
+    assert!(!shows(&rt, waiting));
+}
+
+#[test]
+fn a_reconnect_on_meet_keeps_the_answer_and_the_switches() {
+    let mut s = suggested();
+    s.toggle_candidate(2);
+    s.add_candidate();
+    s.first_run.crew.people[5].name = TextEdit::new("Sinta");
+    s.begin();
+    s.apply(Output::Status(client::link::Status::Live));
+    crew_sent(&mut s, &[]);
+    s.first_run_tick(1.0);
+    let run = &s.first_run.crew;
+    assert_eq!(run.path, Path::Crew(Step::Meet));
+    assert_eq!(run.answer.text, ANSWER);
+    assert_eq!(run.asked.as_ref().map(|a| a.answer.as_str()), Some(ANSWER));
+    let on: Vec<_> = run.people.iter().map(|p| p.on).collect();
+    assert_eq!(on, [true, true, false, true, true, true]);
+    assert_eq!(run.people[5].name.text, "Sinta");
+}
+
+#[test]
+fn another_computer_gets_none_of_the_hires() {
+    let mut s = suggested();
+    s.hire_people();
+    let sent = hires(&s).len();
+    s.host_switcher.active_host_id = "another".into();
+    s.crew_ui.mutation_pending = false;
+    s.first_run_tick(1.0);
+    assert_eq!(hires(&s).len(), sent);
+    assert!(s.first_run.crew.people.is_empty());
+}
+
+#[test]
+fn a_computer_that_tells_its_id_keeps_its_people() {
+    let mut s = suggested();
+    let was = s.host_switcher.active_host_id.clone();
+    s.host_switcher.active_host_id = "host-1".into();
+    s.crew_hires_host_named(&was, "host-1");
+    s.first_run_tick(1.0);
+    assert_eq!(s.first_run.crew.people.len(), 5);
+}
+
+#[test]
+fn the_apps_step_reads_the_policy_the_phone_row_needs() {
+    let mut s = suggested();
+    s.first_run.remote_policy = None;
+    s.crew_step(Step::Apps);
+    let (tag, request) = s.troupe_connect.sent.last().expect("a policy read").clone();
+    assert_eq!((&tag, request.path.as_str()), (&ConnectFetch::NoticePolicy, "/health"));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-alerts-phone"));
+    edit(&mut rt, |s| s.troupe_connect_fetched(tag, Ok(json!({ "status": "ok", "remotePolicy": "unrestricted" }))));
+    assert!(present(&rt, "crew-alerts-phone"));
+}
+
+#[test]
+fn someone_added_by_hand_needs_a_name() {
+    let mut s = suggested();
+    s.add_candidate();
+    assert!(!s.can_hire_people());
+    s.hire_people();
+    assert!(hires(&s).is_empty());
+    let last = s.first_run.crew.people.last_mut().unwrap();
+    last.name = TextEdit::new("Leo");
+    last.job = TextEdit::new("Packing");
+    for at in 0..5 {
+        s.toggle_candidate(at);
+    }
+    s.hire_people();
+    let sent = hires(&s);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["member"]["title"], "Packing");
+    assert!(sent[0].1["role"].as_str().unwrap().starts_with("Your job is Packing."));
+}
+
+#[test]
+fn an_answer_that_names_no_job_says_it_is_a_common_start() {
+    let mut s = suggested();
+    s.change_crew_answer();
+    s.first_run.crew.answer = TextEdit::new("We are a family business.");
+    s.suggest_crew();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Here's a common start. Untick anyone you don't need."));
+    assert!(shows(&rt, "Hire 4"));
+}
+
+#[test]
+fn open_crew_ends_first_run_on_crews_today() {
+    let mut s = suggested();
+    s.crew_step(Step::Apps);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Give your crew their apps"));
+    tap(&mut rt, "crew-apps-open");
+    assert!(!rt.state.onboarding_shown());
+    assert!(rt.state.in_crew());
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+    assert!(onboarded(&rt.state).is_some());
+}
+
+#[test]
+fn the_empty_today_suggests_people_and_comes_back_once_they_are_hired() {
+    let mut s = State::default();
+    crew::zero_scene(&mut s);
+    s.session.composer.agents.push(crate::composer::AgentConfig {
+        id: "assistant".into(),
+        name: "Assistant".into(),
+        raw: json!({ "id": "assistant", "name": "Assistant" }),
+    });
+    s.first_run.crew.answer = TextEdit::new("Emails");
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-zero-send");
+    assert!(present(&rt, "crew-meet"));
+    assert!(!present(&rt, "crew-today-zero"));
+    assert!(hires(&rt.state).is_empty(), "nothing is hired until the user says so");
+    tap(&mut rt, "onboarding-back");
+    assert!(present(&rt, "crew-today-zero"));
+    assert_eq!(rt.state.first_run.crew.answer.text, "Emails", "the words are still in the field");
+    tap(&mut rt, "crew-zero-send");
+    tap(&mut rt, "crew-meet-hire");
+    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["nina"]))));
+    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["nina", "leo"]))));
+    assert!(!rt.state.first_run.crew.in_crew);
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
+    assert!(!present(&rt, "crew-meet"));
+    assert_eq!(onboarded(&rt.state), None, "onboarding was not open, so it records nothing");
+}
+
+#[test]
+fn every_scene_draws_on_a_desktop_and_a_phone() {
+    let scenes: [(fn(&mut State), &str); 12] = [
+        (crew::welcome_scene, "onboarding-choose-crew"),
+        (crew::welcome_code_scene, "onboarding-choose-code"),
+        (crew::welcome_off_scene, "onboarding-start"),
+        (crew::ai_ready_scene, "onboarding-continue"),
+        (crew::ai_failed_scene, "onboarding-agent-action-codex-acp"),
+        (crew::ai_installing_scene, "agent-codex-acp"),
+        (crew::meet_scene, "crew-meet-suggest"),
+        (crew::suggested_scene, "crew-meet-hire"),
+        (crew::hiring_scene, "crew-meet-retry-2"),
+        (crew::apps_step_scene, "crew-apps-who-mail"),
+        (crew::apps_empty_scene, "crew-apps-add"),
+        (crew::zero_scene, "crew-zero-send"),
+    ];
+    for size in [DESKTOP, PHONE] {
+        for (scene, key) in scenes {
+            let mut s = State::default();
+            scene(&mut s);
+            assert!(present(&runtime_with(s, size), key), "{key} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_install_stays_on_its_row_with_a_way_to_try_again() {
+    let mut s = State::default();
+    crew::ai_failed_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    for words in ["Didn't finish", "Try again", "The download stopped before it finished", "Connect one to continue"] {
+        assert!(shows(&rt, words), "missing {words:?}");
+    }
+}
+
+#[test]
+fn the_apps_step_names_who_uses_each_app_and_what_this_device_can_do() {
+    let mut s = State::default();
+    crew::apps_step_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    for words in ["For Leo, Mia", "For Mia", "No one yet", "Allow notifications", "Approve from my phone"] {
+        assert!(shows(&rt, words), "missing {words:?}");
+    }
+    let mut s = State::default();
+    crew::apps_step_scene(&mut s);
+    s.push.env.is_web = false;
+    s.first_run.remote_policy = None;
+    let rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-alerts-notify"), "the desktop app shows its own notifications");
+    assert!(!present(&rt, "crew-alerts-phone"));
+    assert!(present(&rt, "crew-alerts-awake"));
+}

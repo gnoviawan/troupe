@@ -15,6 +15,22 @@ Mode lives in Rune's client-local device record `crew/workspace`. It is not stor
 
 Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
 
+## First run
+
+A host with no projects opens on "How do you want to use Troupe?". Crew is picked; **Code** goes on to the three steps both clients share. This screen is Rune-only, part of the same exception: React still opens on "Welcome to Troupe". The Crew card says "Loading…" until the host sends its crew. A host that cannot hire turns the card off with its reason, and Code is picked.
+
+Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
+
+1. **Connect the AI your crew thinks with.** The rows, actions and dialogs of Code's agents step in one card, with the account name beside a ready agent. "Set up later" goes to Crew's empty Today, because a hire needs an agent.
+2. **Meet Nina.** She asks what the business is and what eats the day. A word table on the device (English and Indonesian) picks at most four people; no agent reads the answer, and the copy never says one did. An answer that names no job gets "Here's a common start." Hires go out one at a time and each row shows its own state. A refusal does not stop the rest. After a dropped or replaced link the row says it is waiting for the connection. The fresh crew is read before anything is sent again, and a resend keeps the member id, so nobody is hired twice.
+3. **Give your crew their apps.** Who may use each app, then notifications and the phone, each shown only where it works.
+
+The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
+
+Today with nobody hired asks the same question. Its answer opens the same people inside Crew, and Today comes back once they are hired.
+
+Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-apps`, `crew-first-apps-empty`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
+
 ## Schedule and Activity
 
 **Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member.

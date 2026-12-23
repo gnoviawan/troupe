@@ -10,6 +10,8 @@ The job is intentionally a live end-to-end test, not a set of mocked view-model 
 
 The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, and the 390×844 phone-width member list and chat.
 
+After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
+
 ## Artifacts
 
 The workflow always uploads `rune-crew-e2e-artifacts`:
@@ -19,6 +21,7 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - `drive.log` with the driver commands and replies (large `tree` replies are omitted);
 - `app-stdout.log` and `app-logs/` with the Rune process logs;
 - `fixture.log` and `server/server.log` with the isolated server logs.
+- `first-run-NN-*.png`, `first-run-drive.log`, `first-run-app-stdout.log`, `first-run-fixture.log` and `first-run-server.log` from the first-run drive; its steps are appended to `summary.md`.
 - `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails.
 
 The app's data dir is not uploaded: it holds the run's throwaway device key.
@@ -41,7 +44,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24
 
 ## How to add a flow
 
-Every step lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order:
+Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order:
 
 1. Drive with the helpers: `clickKey` for a keyed control, `typeIntoKey` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.

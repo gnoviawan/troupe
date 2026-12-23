@@ -15,6 +15,14 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
 mod face_picker;
+pub(crate) mod first_run;
+mod first_run_apps;
+mod first_run_scenes;
+pub use first_run_scenes::{
+    ai_failed_scene, ai_installing_scene, ai_ready_scene, apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
+    suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+};
+pub(crate) mod first_run_view;
 mod hire;
 pub(crate) mod intro;
 mod intro_scenes;
@@ -58,6 +66,7 @@ mod today;
 mod today_routines;
 mod transcript;
 pub(crate) use transcript::view as member_transcript;
+mod zero;
 
 use model::crew::{self, CrewPage, Record, WorkspaceMode};
 use serde_json::Value;
