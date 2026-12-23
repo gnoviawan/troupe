@@ -652,6 +652,7 @@ async function run() {
     await fillHireForm('Bo')
     await clickKey('crew-hire-save')
     await poll('Bo in the crew rail', { key: 'crew-member-bo' }, 20_000)
+    await firstTurn('Bo')
     await waitForComposerReady()
     return ''
   })

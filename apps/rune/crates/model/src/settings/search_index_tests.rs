@@ -37,6 +37,8 @@ fn react_entries(file: &str, marker: &str) -> Vec<(String, String, String, Vec<S
     };
     list.split("categoryId:")
         .skip(1)
+        // Rune has no Privacy page yet, so its index has no rows for one.
+        .filter(|block| !block.trim_start().starts_with("PRIVACY_PAGE_ID"))
         .map(|block| {
             let block = format!("categoryId:{block}");
             let keywords = block
