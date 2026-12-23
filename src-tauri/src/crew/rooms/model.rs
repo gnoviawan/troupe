@@ -14,6 +14,17 @@ pub const MAX_MENTIONS: usize = 5;
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024;
 /// As much of a reply as the transcript keeps, in bytes.
 pub const MAX_REPLY_BYTES: usize = 64 * 1024;
+/// A hand-off's title, in characters.
+pub const MAX_TITLE_CHARS: usize = 80;
+/// What a hand-off asks, in bytes.
+pub const MAX_ASK_BYTES: usize = 8 * 1024;
+/// Hand-offs one turn may make.
+pub const TURN_HAND_OFFS: u32 = 5;
+/// Hand-offs one request may take, and as many more each time a person lets
+/// the members go on.
+pub const REQUEST_HAND_OFFS: u32 = 12;
+/// How many hand-offs in a row a request outside a group may take.
+pub const OWN_HOP_CAP: u32 = 3;
 /// Entries one page may hold.
 pub const MAX_PAGE: usize = 100;
 /// Entries a page holds when none is asked for, and a watch starts with.
@@ -71,6 +82,51 @@ pub enum TurnState {
     Stopped,
     /// The host turned a hand-off down; it never ran.
     Refused,
+}
+
+/// Why the host turned a hand-off down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refused {
+    NotInGroup,
+    /// The asker may not ask this member outside a group.
+    NotTeammate,
+    /// The turn handed off as often as one turn may.
+    TurnCap,
+    /// Too many hand-offs in a row.
+    HopCap,
+    /// Too many hand-offs in the request.
+    RequestCap,
+}
+
+impl Refused {
+    /// Whether it means that the whole request reached its limit.
+    #[must_use]
+    pub const fn is_limit(self) -> bool {
+        matches!(self, Self::HopCap | Self::RequestCap)
+    }
+
+    /// What the asker should do instead.
+    #[must_use]
+    pub const fn advice(self) -> &'static str {
+        match self {
+            Self::NotInGroup => {
+                "That member is not in this group. Ask someone who is, or do it yourself."
+            }
+            Self::NotTeammate => {
+                "You may not ask that member. Do it yourself, or tell the user, who can switch \
+                 teammates on under About, Abilities."
+            }
+            Self::TurnCap => {
+                "You handed off as often as one turn may. Finish your reply now: you get the \
+                 answers in a new turn."
+            }
+            Self::HopCap | Self::RequestCap => {
+                "The hand-off limit of this request is reached. Do not hand off again: finish \
+                 your reply with what you have."
+            }
+        }
+    }
 }
 
 /// Why a queued turn has not started.
@@ -165,6 +221,27 @@ pub struct Turn {
     /// The store's newest `rev` when the turn last started.
     #[serde(skip)]
     pub start_rev: i64,
+}
+
+impl Turn {
+    /// A turn a person or a routine started in the member's own chat. It is
+    /// kept while it runs, as the one that hands work off.
+    #[must_use]
+    pub fn is_own(&self) -> bool {
+        self.group_id.is_none() && self.cause == Cause::Message
+    }
+}
+
+/// What became of one hand-off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandedOff {
+    /// `None` when a turn was refused so often that no more rows are kept.
+    pub turn: Option<Turn>,
+    pub refused: Option<Refused>,
+    /// How many more hand-offs the asking turn may make.
+    pub left: u32,
+    /// The queued turns that a reached limit ended.
+    pub dropped: Vec<Turn>,
 }
 
 /// A member a message or a retry is for.

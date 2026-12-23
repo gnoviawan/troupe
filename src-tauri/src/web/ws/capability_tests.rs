@@ -51,6 +51,7 @@ const MUTATIONS: &[&str] = &[
     "crew_group_send",
     "crew_turn_stop",
     "crew_turn_retry",
+    "crew_turn_continue",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.
@@ -96,6 +97,7 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("list_persisted_sessions", json!({})),
         ("crew_turn_steps", json!({ "turnId": "missing" })),
         ("crew_group_messages", json!({ "groupId": "launch" })),
+        ("crew_handoffs", json!({})),
         ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),
         ("subscribe", json!({ "sessionId": "missing" })),

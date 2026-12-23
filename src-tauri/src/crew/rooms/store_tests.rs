@@ -126,7 +126,7 @@ fn a_turn_is_taken_once_and_ends_once() {
     let id = &ids[1];
     assert!(store.claim(id, 2).unwrap().is_some());
     assert!(store.claim(id, 3).unwrap().is_none());
-    let waits = store.requeue(id, Waiting::Busy).unwrap().unwrap();
+    let waits = store.requeue(id, Waiting::Busy, 6).unwrap().unwrap();
     assert_eq!(waits.state, TurnState::Queued);
     assert_eq!(waits.waiting, Some(Waiting::Busy));
     assert_eq!(waits.started_at, None);
@@ -136,7 +136,7 @@ fn a_turn_is_taken_once_and_ends_once() {
     let stopped = finish(&store, id, End::Stopped).unwrap();
     assert_eq!(stopped.waiting, None);
     assert!(finish(&store, id, End::Done(None)).is_none());
-    assert!(store.requeue(id, Waiting::Busy).unwrap().is_none());
+    assert!(store.requeue(id, Waiting::Busy, 6).unwrap().is_none());
     assert_eq!(store.turn(id).unwrap().unwrap().state, TurnState::Stopped);
 }
 

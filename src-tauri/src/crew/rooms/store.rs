@@ -18,6 +18,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+mod hand_offs;
+pub use hand_offs::Ask;
+use hand_offs::UNREPORTED;
+
 use super::model::{
     chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Waiting,
     MAX_REPLY_BYTES,
@@ -29,7 +33,8 @@ pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
 const MAX_ENTRIES: i64 = 5000;
 
 /// Each entry upgrades `user_version` N to N+1. Append only.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE room_rev (
     id INTEGER PRIMARY KEY CHECK (id = 0),
     value INTEGER NOT NULL
@@ -78,7 +83,30 @@ CREATE INDEX idx_entry_member ON entry(member_id, state);
 CREATE INDEX idx_entry_state ON entry(state);
 CREATE INDEX idx_entry_request ON entry(request_id);
 CREATE INDEX idx_entry_from ON entry(from_turn_id);
-"#];
+"#,
+    // Hand-offs. `reported_to` is the turn that was told how a hand-off ended;
+    // empty when nobody is to be told. A request gets its row with its first
+    // hand-off. `cap_turn` is the turn that tells the user about the reached
+    // limit; empty when there is none to come.
+    r#"
+ALTER TABLE entry ADD COLUMN reported_to TEXT;
+CREATE TABLE request (
+    id TEXT PRIMARY KEY,
+    group_id TEXT,
+    hop_cap INTEGER NOT NULL,
+    hand_off_cap INTEGER NOT NULL,
+    capped TEXT,
+    cap_turn TEXT
+);
+CREATE INDEX idx_request_group ON request(group_id);
+CREATE INDEX idx_request_cap_due ON request(id) WHERE capped IS NOT NULL AND cap_turn IS NULL;
+CREATE INDEX idx_entry_chat_turn ON entry(chat_turn_id);
+CREATE INDEX idx_entry_unreported ON entry(from_turn_id)
+    WHERE cause = 'handoff' AND reported_to IS NULL;
+CREATE INDEX idx_entry_hand_off ON entry(created_at) WHERE cause IN ('handoff', 'cap');
+CREATE INDEX idx_entry_hand_off_rev ON entry(rev) WHERE cause IN ('handoff', 'cap');
+"#,
+];
 
 type Result<T> = rusqlite::Result<T>;
 
@@ -177,7 +205,7 @@ impl RoomStore {
                 now,
             )?);
         }
-        prune(&tx, group)?;
+        prune(&tx, Some(group))?;
         let entries = read_ids(&tx, &ids)?;
         tx.commit()?;
         Ok(entries)
@@ -204,9 +232,7 @@ impl RoomStore {
             }
         }
         let id = insert_turn(&tx, turn, now)?;
-        if let Some(group) = &turn.group_id {
-            prune(&tx, group)?;
-        }
+        prune(&tx, turn.group_id.as_deref())?;
         let queued = read_turn(&tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         tx.commit()?;
         Ok(queued)
@@ -310,13 +336,15 @@ impl RoomStore {
 
     /// Takes a queued turn to run it: saved before the chat gets it, so a
     /// host that stops in between never sends it twice. `None` when it is no
-    /// longer queued.
+    /// longer queued. What a turn reports is decided here; a replies turn with
+    /// nothing left to report comes back stopped.
     pub fn claim(&self, id: &str, now: i64) -> Result<Option<Turn>> {
-        self.change(
+        self.change_and(
             id,
             "state = 'running', waiting = NULL, started_at = ?3, start_rev = ?2",
             "state = 'queued'",
             &[&now],
+            hand_offs::begin_report,
         )
     }
 
@@ -330,13 +358,15 @@ impl RoomStore {
         )
     }
 
-    /// Puts a running turn that never reached the chat back.
-    pub fn requeue(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
-        self.change(
+    /// Puts a running turn that never reached the chat back. When its request
+    /// reached a limit meanwhile, it ends as the queued ones did.
+    pub fn requeue(&self, id: &str, waiting: Waiting, now: i64) -> Result<Option<Turn>> {
+        self.change_and(
             id,
             "state = 'queued', waiting = ?3, started_at = NULL",
             "state = 'running'",
             &[&wire_name(&waiting)],
+            |tx, turn| hand_offs::give_back(tx, turn, now),
         )
     }
 
@@ -369,7 +399,7 @@ impl RoomStore {
         };
         let whole = text.as_deref();
         let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
-        self.change(
+        self.change_and(
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
              question_json = NULL",
@@ -382,13 +412,18 @@ impl RoomStore {
                 &now,
                 &wire_name(&from),
             ],
+            // A replies turn that ends before it began is not queued again.
+            |tx, turn| match (from, turn.cause) {
+                (TurnState::Queued, Cause::Replies) => hand_offs::take(tx, turn).map(|_| ()),
+                _ => Ok(()),
+            },
         )
     }
 
     pub fn delete_group(&self, group: &str) -> Result<usize> {
-        self.db
-            .lock()
-            .execute("DELETE FROM entry WHERE group_id = ?1", params![group])
+        let db = self.db.lock();
+        db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
+        db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
     }
 
     pub fn summary(&self, group: &str) -> Result<Summary> {
@@ -412,8 +447,8 @@ impl RoomStore {
 
     /// What was posted in the group of `turn`, which was claimed, since its
     /// member last had a turn there: the newest `limit`, oldest first. The
-    /// message it answers, those it still has to answer and its own replies
-    /// are left out.
+    /// message it answers, those it still has to answer, its own replies and
+    /// those the turn reports anyway are left out.
     pub fn recent(&self, turn: &Turn, limit: usize) -> Result<Vec<Posted>> {
         let db = self.db.lock();
         let seen: i64 = db.query_row(
@@ -427,18 +462,33 @@ impl RoomStore {
             "SELECT * FROM entry WHERE group_id = ?1 AND rev > ?2 AND rev < ?3 AND id <> ?4
              AND ((kind = 'message' AND id NOT IN (
                        SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
-                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5))
+                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5
+                      AND id NOT IN (
+                          WITH RECURSIVE told(id) AS (
+                              SELECT id FROM entry WHERE request_id = ?8 AND reported_to = ?7
+                              UNION SELECT entry.id FROM entry
+                                  JOIN told ON entry.from_turn_id = told.id
+                                  WHERE entry.cause = 'replies'
+                          )
+                          SELECT id FROM told)))
              ORDER BY rev DESC LIMIT ?6",
         )?;
+        // Only a turn on a message has it in its own text.
+        let answers = match turn.cause {
+            Cause::Message => turn.request_id.as_str(),
+            _ => "",
+        };
         let mut posted = query
             .query_map(
                 params![
                     turn.group_id,
                     seen,
                     turn.start_rev,
-                    turn.request_id,
+                    answers,
                     turn.member_id,
-                    i64::try_from(limit).unwrap_or(i64::MAX)
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                    turn.id,
+                    turn.request_id
                 ],
                 read_posted,
             )?
@@ -447,8 +497,7 @@ impl RoomStore {
         Ok(posted)
     }
 
-    /// Changes the turn `id` when it matches `when`, under a new `rev`.
-    /// `?1` is the id, `?2` the rev, and `values` follow from `?3`.
+    /// [`change_turn`] in a transaction of its own.
     fn change(
         &self,
         id: &str,
@@ -456,22 +505,50 @@ impl RoomStore {
         when: &str,
         values: &[&dyn rusqlite::ToSql],
     ) -> Result<Option<Turn>> {
+        self.change_and(id, set, when, values, |_, _| Ok(()))
+    }
+
+    /// [`Self::change`] with what `then` changes for the changed turn.
+    fn change_and(
+        &self,
+        id: &str,
+        set: &str,
+        when: &str,
+        values: &[&dyn rusqlite::ToSql],
+        then: impl FnOnce(&Transaction<'_>, &Turn) -> Result<()>,
+    ) -> Result<Option<Turn>> {
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
-        let rev = next_rev(&tx)?;
-        let mut all: Vec<&dyn rusqlite::ToSql> = vec![&id, &rev];
-        all.extend_from_slice(values);
-        let changed = tx.execute(
-            &format!("UPDATE entry SET rev = ?2, {set} WHERE id = ?1 AND kind = 'turn' AND {when}"),
-            all.as_slice(),
-        )?;
-        if changed == 0 {
+        let Some(turn) = change_turn(&tx, id, set, when, values)? else {
             return Ok(None);
-        }
+        };
+        then(&tx, &turn)?;
         let turn = read_turn(&tx, id)?;
         tx.commit()?;
         Ok(turn)
     }
+}
+
+/// Changes the turn `id` when it matches `when`, under a new `rev`.
+/// `?1` is the id, `?2` the rev, and `values` follow from `?3`.
+fn change_turn(
+    tx: &Transaction<'_>,
+    id: &str,
+    set: &str,
+    when: &str,
+    values: &[&dyn rusqlite::ToSql],
+) -> Result<Option<Turn>> {
+    let rev = next_rev(tx)?;
+    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&id, &rev];
+    all.extend_from_slice(values);
+    let changed = tx.execute(
+        &format!("UPDATE entry SET rev = ?2, {set} WHERE id = ?1 AND kind = 'turn' AND {when}"),
+        all.as_slice(),
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    read_turn(tx, id)
 }
 
 fn migrate(db: &Connection) -> Result<()> {
@@ -495,14 +572,17 @@ fn next_rev(tx: &Transaction<'_>) -> Result<i64> {
     )
 }
 
+/// Queues `turn`. The turn that reports a limit can be continued while the
+/// limit stands.
 fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String> {
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
              from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
-             hop_cap, title, ask, state, retry_of, command_id, created_at)
+             hop_cap, title, ask, state, retry_of, command_id, created_at, can_continue)
          VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-             'queued', ?17, ?18, ?19)",
+             'queued', ?17, ?18, ?19, ?12 = 'cap' AND EXISTS (
+                 SELECT 1 FROM request WHERE id = ?4 AND capped IS NOT NULL))",
         params![
             id,
             next_rev(tx)?,
@@ -528,12 +608,13 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
     Ok(id)
 }
 
-/// Drops the oldest entries past the cap. A turn that is not over stays. A
-/// message goes with the last of its turns, which need it to be tried again,
+/// Drops the oldest entries of a group, or of the hand-offs outside one, past
+/// the cap. What belongs to a request with a turn that is not over, or with
+/// something that is still to be told, stays. A message goes with the last of its turns, which need it to be tried again,
 /// so a few entries more than the cap may be left.
-fn prune(tx: &Transaction<'_>, group: &str) -> Result<()> {
+fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
     let held: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM entry WHERE group_id = ?1",
+        "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
         params![group],
         |row| row.get(0),
     )?;
@@ -541,19 +622,38 @@ fn prune(tx: &Transaction<'_>, group: &str) -> Result<()> {
         return Ok(());
     }
     let dropped = tx.execute(
-        "WITH old AS (
-             SELECT seq FROM entry WHERE group_id = ?1
-             AND (state IS NULL OR state NOT IN ('queued', 'running'))
-             AND id NOT IN (SELECT request_id FROM entry
-                            WHERE state IN ('queued', 'running') AND group_id = ?1)
-             ORDER BY seq LIMIT ?2)
-         DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
-         AND NOT (kind = 'message' AND EXISTS (
-             SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
-             AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))",
+        &format!(
+            "WITH kept(request_id) AS (
+                 SELECT request_id FROM entry
+                     WHERE state IN ('queued', 'running') AND group_id IS ?1
+                 UNION SELECT request_id FROM entry AS told
+                     WHERE group_id IS ?1 AND {UNREPORTED}
+                     AND EXISTS (SELECT 1 FROM entry AS asker WHERE asker.id = told.from_turn_id
+                                 AND asker.state IN ('done', 'failed'))
+                     AND NOT EXISTS (SELECT 1 FROM request WHERE request.id = told.request_id
+                                     AND capped IS NOT NULL)
+                 UNION SELECT id FROM request
+                     WHERE group_id IS ?1 AND capped IS NOT NULL AND cap_turn IS NULL),
+             old AS (
+                 SELECT seq FROM entry WHERE group_id IS ?1
+                 AND request_id NOT IN (SELECT request_id FROM kept)
+                 ORDER BY seq LIMIT ?2)
+             DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
+             AND NOT (kind = 'message' AND EXISTS (
+                 SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
+                 AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))"
+        ),
         params![group, held - MAX_ENTRIES],
     )?;
-    log::info!("[crew-rooms] dropped the {dropped} oldest entries of {group}");
+    tx.execute(
+        "DELETE FROM request WHERE group_id IS ?1
+         AND NOT EXISTS (SELECT 1 FROM entry WHERE entry.request_id = request.id)",
+        params![group],
+    )?;
+    log::info!(
+        "[crew-rooms] dropped the {dropped} oldest entries of {}",
+        group.unwrap_or("no group")
+    );
     Ok(())
 }
 

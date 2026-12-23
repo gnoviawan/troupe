@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::acp::manager::FakeTurn;
-use crate::crew::rooms::store::{RoomStore, DB_FILE_NAME};
+use crate::crew::rooms::model::{NewTurn, Target};
+use crate::crew::rooms::store::{Ask, RoomStore, DB_FILE_NAME};
 use crate::crew::rooms::{test_install, RoomsSink};
 use crate::crew::{CrewStore, MemberId};
 use crate::web::ws::tests::{test_env, test_outbound};
@@ -217,6 +218,66 @@ async fn a_stopped_turn_is_tried_again() {
 }
 
 #[tokio::test]
+async fn hand_offs_are_listed_and_a_reached_limit_is_lifted_once() {
+    let host = host("rm-limit");
+    let env = &host.env;
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let store = rooms.store();
+    let member = host.crew.state().member("rm-limit").cloned().unwrap();
+    let target = || Target {
+        member_id: member.id.clone(),
+        name: member.name.clone(),
+        hire: i64::try_from(member.created_at).unwrap(),
+    };
+    let first = NewTurn::on_message("rm-limit-group", "a-message", target());
+    let first = store.queue(&first, 1).unwrap();
+    let ask = |to| Ask {
+        target: to,
+        title: "Check",
+        message: "Please check",
+        chat_turn: "crew-1",
+        barred: None,
+    };
+    let refused = store.hand_off(&first, ask(target()), 0, 2).unwrap();
+    let cap = store.queue_cap(&first, Some(target()), 3).unwrap().unwrap();
+
+    let all = ok(env, "crew_handoffs", None, json!({})).await;
+    let turns = all["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["id"], cap.id);
+    assert_eq!(turns[0]["cause"], "cap");
+    assert_eq!(turns[0]["canContinue"], true);
+    assert_eq!(turns[1]["id"], refused.turn.unwrap().id);
+    assert_eq!(turns[1]["kind"], "turn");
+    assert_eq!(turns[1]["state"], "refused");
+    assert_eq!(turns[1]["reason"], "hop_cap");
+    let earlier = json!({ "memberId": "rm-limit", "before": 3, "limit": 1 });
+    let earlier = ok(env, "crew_handoffs", None, earlier).await;
+    assert_eq!(earlier["turns"], json!([turns[1]]));
+    let nobody = ok(env, "crew_handoffs", None, json!({ "memberId": "x" })).await;
+    assert_eq!(nobody, json!({ "turns": [] }));
+
+    let go_on = json!({ "turnId": cap.id });
+    let more = ok(env, "crew_turn_continue", Some("go-1"), go_on.clone()).await;
+    let more = &more["turn"];
+    assert_eq!(more["kind"], "turn");
+    assert_eq!(more["cause"], "continue");
+    assert_eq!(more["fromTurnId"], cap.id);
+    let later = without_ledger(env);
+    let again = ok(&later, "crew_turn_continue", Some("go-1"), go_on.clone()).await;
+    assert_eq!(again["turn"]["id"], more["id"]);
+    let stored = stored_reply("crew_turn_continue", &go_on, "go-1").unwrap();
+    assert_eq!(
+        stored["turn"]["id"], more["id"],
+        "without the ledger's reply"
+    );
+    assert_eq!(
+        code(env, "crew_turn_continue", Some("go-2"), go_on).await,
+        "CREW_TURN_STATE"
+    );
+}
+
+#[tokio::test]
 async fn malformed_and_unknown_requests_are_refused() {
     let host = host("rm-bad");
     let env = &host.env;
@@ -234,6 +295,9 @@ async fn malformed_and_unknown_requests_are_refused() {
         ("crew_turn_stop", json!({})),
         ("crew_turn_stop", json!({ "turnId": "a", "requestId": "b" })),
         ("crew_turn_stop", json!({ "turnId": "a", "extra": 1 })),
+        ("crew_handoffs", json!({ "limit": 0 })),
+        ("crew_handoffs", json!({ "limit": 101 })),
+        ("crew_handoffs", json!({ "groupId": group })),
     ] {
         assert_eq!(
             code(env, request, None, payload.clone()).await,
@@ -256,6 +320,11 @@ async fn malformed_and_unknown_requests_are_refused() {
             json!({ "turnId": "none" }),
         ),
         (
+            "crew_turn_continue",
+            Some("bad-4"),
+            json!({ "turnId": "none" }),
+        ),
+        (
             "crew_group_send",
             Some("bad-3"),
             json!({ "groupId": "rm-none", "text": "Hi", "mentions": [] }),
@@ -272,7 +341,7 @@ async fn malformed_and_unknown_requests_are_refused() {
             "{request}"
         );
     }
-    for request in ["crew_group_send", "crew_turn_retry"] {
+    for request in ["crew_group_send", "crew_turn_retry", "crew_turn_continue"] {
         assert_eq!(
             code(env, request, None, json!({})).await,
             "invalid_command_id"

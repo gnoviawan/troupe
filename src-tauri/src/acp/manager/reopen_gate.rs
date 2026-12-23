@@ -9,7 +9,7 @@
 //! new agent has accepted its continuation turn, and `list_agents` waits for
 //! host moves, so the client finds the new holder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +26,8 @@ const LISTING_WAIT: Duration = Duration::from_secs(20);
 pub(super) struct ReopenGates {
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     host_moves: watch::Sender<usize>,
+    /// The chats a host move holds.
+    moving: Mutex<HashSet<String>>,
 }
 
 impl Default for ReopenGates {
@@ -33,6 +35,7 @@ impl Default for ReopenGates {
         Self {
             gates: Mutex::new(HashMap::new()),
             host_moves: watch::Sender::new(0),
+            moving: Mutex::default(),
         }
     }
 }
@@ -94,7 +97,9 @@ impl HostMove {
 
 impl Drop for HostMove {
     fn drop(&mut self) {
-        drop(self.chat.take());
+        if let Some(chat) = self.chat.take() {
+            self.gates.moving.lock().remove(&chat.session_id);
+        }
         self.gates.host_moves.send_modify(|moves| *moves -= 1);
     }
 }
@@ -123,7 +128,18 @@ impl AcpManager {
             gates: Arc::clone(&self.reopen_gates),
         };
         moving.chat = Some(self.reopen_gates.hold(&session_id.0).await);
+        self.reopen_gates.moving.lock().insert(session_id.0.clone());
         moving
+    }
+
+    /// Whether the host is moving `session_id` to a new agent now.
+    pub(crate) fn is_host_moving(&self, session_id: &str) -> bool {
+        self.reopen_gates.moving.lock().contains(session_id)
+    }
+
+    /// Waits until no reopen and no host move holds `session_id`.
+    pub(crate) async fn host_move_over(&self, session_id: &str) {
+        drop(self.reopen_gates.hold(session_id).await);
     }
 
     /// Wait until no host move is running, so a listing shows where each

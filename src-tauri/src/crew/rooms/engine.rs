@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::StopReason;
@@ -21,8 +21,12 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+mod clean_up;
+mod hand_offs;
+pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{asks_first, chat_turn_of};
+mod moves;
 
 use super::model::{
     chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
@@ -30,7 +34,7 @@ use super::model::{
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope};
-use super::{text, watch};
+use super::watch;
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
 use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
@@ -39,8 +43,8 @@ use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberI
 use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
 use crate::web::WsRelaySink;
 
-mod clean_up;
-
+/// The least time between two deltas of all groups.
+const GROUPS_EVERY: Duration = Duration::from_millis(500);
 /// The longest the queue goes without a look while turns are open.
 const ROUND: Duration = Duration::from_secs(30);
 /// How long a turn may wait for its member.
@@ -88,6 +92,9 @@ pub struct RoomsEngine {
     open: AtomicBool,
     /// The queue may have a turn to start.
     due: Arc<Notify>,
+    /// The list of groups changed since it was last sent.
+    groups_due: Arc<Notify>,
+    runtime: OnceLock<tokio::runtime::Handle>,
     /// By member id.
     active: Mutex<HashMap<String, Active>>,
     /// The ends that could not be saved. Each round tries again.
@@ -120,6 +127,8 @@ impl RoomsEngine {
             questions: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
+            groups_due: Arc::default(),
+            runtime: OnceLock::new(),
             active: Mutex::default(),
             unsaved: Mutex::default(),
             uncleared: Mutex::default(),
@@ -143,9 +152,13 @@ impl RoomsEngine {
     /// Takes messages and starts due turns from here on. With a crew that is
     /// kept as found nothing starts and nothing is lost.
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
-        if self.crew.writable().is_ok() {
+        if self.crew.writable().is_ok() && self.runtime.set(runtime.clone()).is_ok() {
             self.open();
             runtime.spawn(keep_starting(Arc::downgrade(self), Arc::clone(&self.due)));
+            runtime.spawn(keep_sending(
+                Arc::downgrade(self),
+                Arc::clone(&self.groups_due),
+            ));
         }
     }
 
@@ -260,7 +273,7 @@ impl RoomsEngine {
         }
         let ids: Vec<String> = entries.iter().map(|entry| entry.id().to_string()).collect();
         watch::send_entries(&self.relay, &self.store, group_id, &ids);
-        watch::send_groups(&self.relay, &self.crew, &self.store);
+        self.groups_changed();
         self.wake();
         Ok(entries)
     }
@@ -283,20 +296,9 @@ impl RoomsEngine {
                 "only a turn that failed or was stopped can be tried again",
             ));
         }
+        self.check_retry(&turn)?;
         let crew = self.crew.state();
-        if let Some(group_id) = &turn.group_id {
-            let group = crew
-                .group(group_id)
-                .ok_or_else(|| CrewError::UnknownGroup(group_id.clone()))?;
-            if group.archived {
-                return Err(RoomError::Archived);
-            }
-            if !group.members.contains(&turn.member_id) {
-                return Err(RoomError::Invalid(
-                    "the member is no longer in the group".to_string(),
-                ));
-            }
-        }
+        hand_offs::check_group(&crew, &turn)?;
         let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?, command);
         let queued = self.store.queue(&again, now())?;
         if let Some(group_id) = &turn.group_id {
@@ -314,7 +316,7 @@ impl RoomsEngine {
         if self.store.turn(id)?.is_none() {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.end_open(Scope::Turn(id), |_| Some(End::Stopped))?)
+        Ok(self.stop(Scope::Turn(id))?)
     }
 
     /// Stops everything a message or turn began.
@@ -322,7 +324,7 @@ impl RoomsEngine {
         if !self.store.has_request(id)? {
             return Err(RoomError::TurnNotFound);
         }
-        Ok(self.end_open(Scope::Request(id), |_| Some(End::Stopped))?)
+        Ok(self.stop(Scope::Request(id))?)
     }
 
     /// What was just stored for a group that was deleted meanwhile goes.
@@ -385,7 +387,7 @@ impl RoomsEngine {
         }
         self.end_let_go();
         if before != now_there {
-            watch::send_groups(&self.relay, &self.crew, &self.store);
+            self.groups_changed();
         }
         self.wake();
     }
@@ -399,6 +401,7 @@ impl RoomsEngine {
         // First: a turn that is over because of the crew keeps that reason.
         let is_clean = self.clean_up();
         self.save_again();
+        let followed = self.follow_up(&self.crew.state());
         let queued = match self.store.queued() {
             Ok(queued) => queued,
             Err(error) => {
@@ -406,10 +409,11 @@ impl RoomsEngine {
                 return Some(ROUND);
             }
         };
-        let is_saved = is_clean && self.unsaved.lock().is_empty();
+        let is_saved = is_clean && followed && self.unsaved.lock().is_empty();
         if queued.is_empty() && is_saved && self.active.lock().is_empty() {
             return None;
         }
+        // Read after the queue: a turn made for a new hire has it.
         let crew = self.crew.state();
         let mut changed = Vec::new();
         for turn in &queued {
@@ -419,6 +423,10 @@ impl RoomsEngine {
                     log::warn!("[crew-rooms] turn {} could not be saved: {error}", turn.id);
                 }
             }
+        }
+        if changed.iter().any(|turn| turn.finished_at.is_some()) {
+            // What an ended turn leads to is for the next look.
+            self.wake();
         }
         self.send_changes(&changed);
         let pause = crew
@@ -460,6 +468,9 @@ impl RoomsEngine {
             let Some(taken) = self.store.claim(&turn.id, now())? else {
                 return Ok(None);
             };
+            if taken.state != TurnState::Running {
+                return Ok(Some(taken));
+            }
             active.insert(
                 turn.member_id.clone(),
                 Active {
@@ -521,7 +532,7 @@ impl RoomsEngine {
                 self.store
                     .finish(&tried.turn, TurnState::Running, end, tried.at)
             }
-            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting),
+            Outcome::Wait(waiting) => self.store.requeue(&tried.turn, waiting, tried.at),
         }
     }
 
@@ -537,6 +548,15 @@ impl RoomsEngine {
                     _ => "ended",
                 };
                 log_turn(what, &turn);
+                // One that never reached its chat was not stopped there.
+                if matches!(tried.outcome, Outcome::Ended(_)) {
+                    if let Err(error) = self.ended_here(&turn) {
+                        log::warn!("[crew-rooms] hand-offs of turn {} go on: {error}", turn.id);
+                    }
+                }
+                if turn.finished_at.is_some() {
+                    self.wake();
+                }
                 self.send_changes(&[turn]);
                 true
             }
@@ -586,6 +606,7 @@ impl RoomsEngine {
                 }
             }
         }
+        let end = self.sink.end_of(chat, &chat_turn_id(&turn.id));
         // Detached: a turn that outlives the wait still ends and frees the
         // chat.
         let acp = Arc::clone(&self.acp);
@@ -606,9 +627,19 @@ impl RoomsEngine {
                 () = &mut time_limit => return Outcome::Ended(End::Failed("still_working")),
             }
         };
+        let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
+        if cut_off && !self.is_shutting_down() {
+            let moved = tokio::select! {
+                moved = self.after_move(turn, chat, end, cancel) => moved,
+                () = &mut time_limit => Some(End::Failed("still_working")),
+            };
+            if let Some(end) = moved {
+                return Outcome::Ended(end);
+            }
+        }
         Outcome::Ended(match ended {
             Ok(Ok(reason)) if reason != StopReason::Cancelled => {
-                End::Done(self.reply(turn, chat).await)
+                End::Done(self.reply(turn, chat, chat_turn_id(&turn.id)).await)
             }
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             // Someone stopped it, here or in the chat itself.
@@ -650,34 +681,6 @@ impl RoomsEngine {
         })
     }
 
-    /// What the agent reads, and what the chat's transcript keeps.
-    fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
-        let unreadable = |error: rusqlite::Error| {
-            log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
-            "turn_failed"
-        };
-        let message = match &turn.ask {
-            Some(ask) => ask.clone(),
-            None => self
-                .store
-                .message_text(&turn.request_id)
-                .map_err(unreadable)?
-                .ok_or("turn_failed")?,
-        };
-        let Some(group_id) = &turn.group_id else {
-            return Ok((message.clone(), message));
-        };
-        let crew = self.crew.state();
-        let group = crew.group(group_id).ok_or("group_deleted")?;
-        let recent = self
-            .store
-            .recent(turn, text::MAX_RECENT)
-            .map_err(unreadable)?;
-        let record = text::message_text(&group.name, &message);
-        let block = text::group_block(group, &crew, &recent);
-        Ok((format!("{block}\n{record}"), record))
-    }
-
     /// Cancels the turn in its chat, when that is what the chat runs. The
     /// chat's driver compares the turn again as it cancels.
     async fn stop_chat(
@@ -696,10 +699,10 @@ impl RoomsEngine {
         }
     }
 
-    /// What this turn said in the chat, not an earlier one.
-    async fn reply(&self, turn: &Turn, chat: &str) -> Option<String> {
+    /// What this turn said in the chat's turn `chat_turn`, not an earlier one.
+    async fn reply(&self, turn: &Turn, chat: &str, chat_turn: String) -> Option<String> {
         let persistence = self.acp.persistence()?;
-        match turn_reply(&persistence, chat, chat_turn_id(&turn.id)).await {
+        match turn_reply(&persistence, chat, chat_turn).await {
             Ok(reply) => reply.filter(|text| !text.trim().is_empty()),
             Err(_) => {
                 log::warn!(
@@ -720,19 +723,43 @@ impl RoomsEngine {
 
     /// Sends turns that changed to the watchers of their groups.
     fn send_changes(&self, turns: &[Turn]) {
+        if turns.is_empty() {
+            return;
+        }
         let mut by_group: HashMap<&str, Vec<String>> = HashMap::new();
         for turn in turns {
             if let Some(group) = turn.group_id.as_deref() {
                 by_group.entry(group).or_default().push(turn.id.clone());
             }
         }
-        if by_group.is_empty() {
-            return;
-        }
         for (group, ids) in by_group {
             watch::send_entries(&self.relay, &self.store, group, &ids);
         }
-        watch::send_groups(&self.relay, &self.crew, &self.store);
+        self.groups_changed();
+    }
+
+    /// The list of groups shows something new. While the queue is closed no
+    /// task sends it.
+    fn groups_changed(&self) {
+        if self.runtime.get().is_some() {
+            self.groups_due.notify_one();
+        } else {
+            watch::send_groups(&self.relay, &self.crew, &self.store);
+        }
+    }
+}
+
+/// Sends the list of groups after each change, a burst of changes as one
+/// delta, until the engine is gone.
+async fn keep_sending(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
+    loop {
+        due.notified().await;
+        let Some(engine) = engine.upgrade() else {
+            return;
+        };
+        watch::send_groups(&engine.relay, &engine.crew, &engine.store);
+        drop(engine);
+        tokio::time::sleep(GROUPS_EVERY).await;
     }
 }
 

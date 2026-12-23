@@ -378,6 +378,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_group_send: ['command', 'payload'],
   crew_turn_stop: ['idempotent', null],
   crew_turn_retry: ['command', 'payload'],
+  crew_turn_continue: ['command', 'payload'],
+  crew_handoffs: ['read', null],
   crew_set_paused: ['idempotent', null],
   crew_member_open_chat: ['idempotent', null],
   crew_member_memory: ['read', null],

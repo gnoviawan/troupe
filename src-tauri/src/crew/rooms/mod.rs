@@ -4,12 +4,14 @@
 //!
 //! A member answers in its own home chat, so its role, memory, apps and
 //! approval rules apply there; what it said is copied into the transcript.
-//! A turn is one piece of work by one member.
+//! A turn is one piece of work by one member. Members hand work to each other
+//! with the host MCP tool `crew_hand_off`, in a group and outside one.
 //!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
-//! `crew_group_send`, `crew_turn_stop`, `crew_turn_retry`; see
-//! `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
-//! scopes of the `crew` watch ([`watch`]).
+//! `crew_group_send`, `crew_turn_stop`, `crew_turn_retry`,
+//! `crew_turn_continue`, `crew_handoffs`; see `web::ws::crew_rooms`) and
+//! follow it on the `groups` and `group:<id>` scopes of the `crew` watch
+//! ([`watch`]).
 
 pub mod engine;
 pub mod model;
@@ -22,7 +24,7 @@ pub mod watch;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::RoomsEngine;
+pub use engine::{HandOffError, RoomsEngine};
 pub use sink::RoomsSink;
 
 pub(crate) use engine::{asks_first, chat_turn_of};

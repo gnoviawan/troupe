@@ -525,6 +525,8 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_turn_continue" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
         "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
         "set_mode" => match super::approval_gate::set_mode_refusal(&id, &req.payload, env).await {

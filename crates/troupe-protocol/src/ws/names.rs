@@ -267,7 +267,9 @@ wire_enum! {
         // text, mentions }` → `{ entries }` (the message and its turns),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
         // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
-        // `crew_turn_retry` `{ turnId }` → `{ turn }`.
+        // `crew_turn_retry` and, after a reached hand-off limit,
+        // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
+        // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
         // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
@@ -275,6 +277,8 @@ wire_enum! {
         CrewGroupSend = "crew_group_send",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",
+        CrewTurnContinue = "crew_turn_continue",
+        CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
         // opened in its home folder on its brain when it has none. Every turn
