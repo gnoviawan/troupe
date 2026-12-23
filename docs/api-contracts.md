@@ -1424,7 +1424,8 @@ CrewIdea = {
 
 - **Nobody is on by default.** A member without saved settings is `quiet`. The
   `initiative` field of a member in `crew.json` is not read. `quiet` stops every check
-  and cancels a look that is thinking; looks and ideas stay.
+  and cancels a look that is thinking; looks and ideas stay. Settings that cannot be
+  read, as after a downgrade, count as `quiet` at the revision they had.
 - **Setting:** what is left out stays. Any save also clears the count of failed looks.
   Turning a member on starts every look over: its first check only takes note of what
   is there. `everyMs` moves the member's looks in the same write.
@@ -1433,13 +1434,16 @@ CrewIdea = {
   member has at most 4 looks. `lookId` changes a look and needs `baseRevision`. A new
   one is on unless `enabled` is `false`; an edit that leaves it out keeps it. The app is
   asked first, with the refusals of event routines, when the look will be on and did
-  not watch the same list before. `crew_look_save` and `crew_idea_start` can take a while,
+  not watch the same list before. Any save of a look cancels its run, and a look that
+  was changed or turned off while it thought leaves no ideas. `crew_look_save` and `crew_idea_start` can take a while,
   so the other crew requests of the connection do not wait for them.
 - **`label`** is the app's name and the tool. `failing` is `true` while the last check of
   the app failed, and `lastCheckedAt` is the last check that worked. Failed checks also
   show in `lastLooks` with the reasons of event routines.
 - **No look runs**, no app is called and nothing is marked as seen, while `holding` is
-  there. Its `reason` is the first that applies: `no_looks` (none is on), `paused`,
+  there. Its `reason` is the first that applies: `no_looks` (none is on),
+  `agent_not_supported` (the host cannot start the member's agent without its tools),
+  `paused`,
   `failing` (3 looks in a row failed; until the next day), `outside_hours`,
   `daily_limit`, `ideas_waiting` (5 ideas wait for an answer) or `plan_limit` (a plan
   window of the member's account is at `stopAtPercent`). `until` is there when the time
@@ -1447,25 +1451,38 @@ CrewIdea = {
   there, and a quiet member has no `holding`. What arrives meanwhile is new afterwards,
   while it is on the app's list.
 - **Plan use** is read just before a check that nothing else holds back, and
-  `plan_limit` and `planUnknown` tell the last reading since the host started. A plan
-  that cannot be read never holds a look back: only the daily limit counts then.
+  `plan_limit` and `planUnknown` tell the last reading since the host started. When a
+  reading fails the one before it counts until it is an hour old. After that, and when
+  there never was one, the plan is unknown and holds no look back: only the daily limit
+  counts then.
+- **Which agents may look:** only one whose tools the host can remove before it starts.
+  Today that is Claude Agent ACP. A member with any other agent holds with
+  `agent_not_supported`, and nothing is asked or spent.
 - **Thinking:** one look at a time on the whole host, at most 120 seconds and two
-  attempts. The agent is the member's own. It gets no tools, no MCP servers and an empty
-  folder that is deleted afterwards. It reads the start of `ROLE.md`, the end of
+  attempts. The agent is the member's own. It is started without built-in tools and MCP
+  servers, the account's connectors included, in an empty folder that is deleted
+  afterwards. If it shows a tool call anyway, asked or not, the host stops it, drops its
+  ideas and fails the look with `agent_used_tool`. The agent reads the start of `ROLE.md`, the end of
   `MEMORY.md`, its last 20 ideas with what became of them, the muted topics, and the new
   items in the same data block as event routines.
-- **Limits:** a look that thought or tried to counts toward `looksToday`, counted from
-  midnight in the zone of `hours`. One that gave no result gives its items back, and
-  they are tried again at a later check.
-- **`lastLooks`:** `skipped` is a look that was held or cancelled after it began.
+- **Limits:** a look for which the host started the agent, or tried to, counts toward
+  `looksToday`, counted from midnight in the zone of `hours`, and so does one that runs.
+  One that failed or was held gives its items back, and they are tried again at a later
+  check. Failed looks are counted from 0 again each day.
+- **`lastLooks`:** `skipped` is a look that was held or cancelled after it began. A
+  `reason` of `holding` says what held it: pausing the member or the crew stops a look
+  that thinks, with `paused`. `cancelled` is a look a person changed, turned off or
+  deleted, or whose member went quiet; it gives nothing back.
   `reason` on a failed one is `agent_not_installed`, `agent_did_not_start`,
   `agent_sign_in_needed`, `model_unavailable` (no other model is tried),
-  `agent_timeout`, `agent_failed`, `agent_output_invalid`, `no_work_folder`,
+  `agent_timeout`, `agent_failed`, `agent_used_tool`, `agent_output_invalid`,
+  `no_work_folder`,
   `look_without_items`, `look_unreadable`, `member_gone`, `host_stopped`, `stranded` or a failed
   check.
 - **Ideas:** `title` is 1 to 80 characters, `text` 1 to 240, `why` 0 to 160 and `topic`
-  1 to 40 in lower case, each on one line without hidden characters. An idea that is
-  longer, has a muted topic, repeats a title of the last 30 days or would be the sixth to
+  1 to 40 in lower case, each on one line. An idea that is
+  longer, has a character that shows nothing or reorders others (where no emoji or
+  script needs it), has a muted topic, repeats a title of the last 30 days or would be the sixth to
   wait is dropped, never cut. `source` is the look's label. The view has every idea that
   waits and those answered in the last 7 days, at most 20 per member, newest first.
 - **Start** sends `Idea · <title>`, a blank line and the text as a user turn with the id
@@ -1473,13 +1490,17 @@ CrewIdea = {
   `starting` until the member's agent took the turn, for up to 120 seconds while the chat
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
   again and keeps the edited text. Two starts send one turn: the second is
-  `CREW_IDEA_CLOSED`. A host that stopped in between sets the idea back to `new`, and the
-  next start finds the turn that already ran.
+  `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
+  the member's chat: the idea is `started` with the text that was sent when it is there,
+  and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
+  that finds the turn sends nothing and shows the text that ran.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
-  either for 10 minutes. The same answer again changes nothing. An idea nobody answers
+  either for 10 minutes, unless the idea is over 3 days old by then. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
+- **Rows that cannot be read**, as after a downgrade, are left out and stay stored. They
+  hide no other look, idea or member.
 - **Looks are no routines:** no `crew_routine_*` request lists or changes one, they do not
   count toward the 32 routines, and the automation routes answer `not_found`.
 
