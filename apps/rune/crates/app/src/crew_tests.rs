@@ -399,10 +399,25 @@ fn hire_job_prefills_role_title_and_face_and_sends_avatar() {
     s.crew_job("Writer");
     let e = s.crew_ui.editor.as_ref().unwrap();
     assert_eq!(e.title.text, "Writer");
-    assert_eq!(e.face, model::crew_face::Face::new(1, 3, 0, 0, 4));
+    // The Writer's own face is Mia's here, so the new one wears the next colour.
+    assert_eq!(e.face, model::crew_face::Face::new(1, 4, 0, 0, 4));
     assert!(e.role.text.contains("captions"));
     s.save_crew_member(false);
-    assert_eq!(last_upsert(&s)["member"]["avatar"], "face2:1.3.0.0.4");
+    assert_eq!(last_upsert(&s)["member"]["avatar"], "face2:1.4.0.0.4");
+}
+
+#[test]
+fn a_face_the_user_picked_stays_when_they_pick_a_job() {
+    let mut s = State::default();
+    crate::crew::hire_scene(&mut s);
+    s.edit_crew_member(None);
+    // Mia's own face, on purpose.
+    let mia = model::crew_face::Face::new(1, 3, 0, 0, 4);
+    for part in model::crew_face::Part::ALL {
+        s.set_crew_face(part, mia.get(part));
+    }
+    s.crew_job("Researcher");
+    assert_eq!(s.crew_ui.editor.as_ref().unwrap().face, mia);
 }
 
 fn last_upsert(s: &State) -> Value {

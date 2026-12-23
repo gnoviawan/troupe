@@ -338,6 +338,7 @@ impl State {
         let Some((title, face, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title) else {
             return;
         };
+        let taken = self.faces_in_use();
         if let Some(e) = &mut self.crew_ui.editor {
             if e.saving || e.id.is_some() {
                 return;
@@ -345,7 +346,9 @@ impl State {
             e.job = Some(title);
             e.title = rune::TextEdit::new(if title == "Custom" { "" } else { title });
             e.role = rune::TextEdit::new(role);
-            e.face = face;
+            if !e.face_picked {
+                e.face = face.free(&taken);
+            }
         }
         log::info!("[crew] selected hire job");
     }

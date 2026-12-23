@@ -78,12 +78,13 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    fn suggested(person: &'static Person) -> Candidate {
+    /// `face` is the person's own, or a near one when the crew already has it.
+    fn suggested(person: &'static Person, face: Face) -> Candidate {
         Candidate {
             name: TextEdit::new(person.name),
             job: TextEdit::new(person.job),
             person: Some(person),
-            face: person.face,
+            face,
             on: true,
             hire: Hire::Idle,
             id: None,
@@ -256,10 +257,20 @@ impl State {
         log::info!("[crew] suggested {} people, matched={}", found.people.len(), found.matched);
         let nina = !self.crew.members.iter().any(|m| m.job == NINA.job);
         let people = nina.then_some(&NINA).into_iter().chain(found.people);
+        let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         // Someone the user added by hand stays when they change the answer.
-        let by_hand = std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none());
-        run.people = people.map(Candidate::suggested).chain(by_hand).collect();
+        let by_hand: Vec<Candidate> =
+            std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none()).collect();
+        taken.extend(by_hand.iter().map(|p| p.face));
+        run.people = people
+            .map(|person| {
+                let face = person.face.free(&taken);
+                taken.push(face);
+                Candidate::suggested(person, face)
+            })
+            .chain(by_hand)
+            .collect();
         run.asked = Some(Asked { answer, matched: found.matched });
         run.host = Some(self.host_switcher.active_host_id.clone());
         if !self.onboarding_shown() {
@@ -287,15 +298,17 @@ impl State {
     }
 
     pub(crate) fn add_candidate(&mut self) {
+        let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         if run.running || run.asked.is_none() {
             return;
         }
+        taken.extend(run.people.iter().map(|p| p.face));
         run.people.push(Candidate {
             name: TextEdit::new(""),
             job: TextEdit::new(""),
             person: None,
-            face: Face::from_seed(crate::ids::random_u64()),
+            face: Face::from_seed(crate::ids::random_u64()).free(&taken),
             on: true,
             hire: Hire::Idle,
             id: None,

@@ -54,6 +54,24 @@ fn suggested() -> State {
     s
 }
 
+#[test]
+fn suggested_and_added_people_wear_faces_nobody_has() {
+    let mut s = suggested();
+    s.add_candidate();
+    let people = &s.first_run.crew.people;
+    let (leo, by_hand) = (people[1].face, people[5].face);
+    let sam = json!({
+        "id": "sam", "name": "Sam", "title": "Inbox", "avatar": leo.encode(), "brain": { "agentId": "assistant" },
+    });
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [sam] }) });
+    s.suggest_crew();
+    let mut faces: Vec<_> = s.first_run.crew.people.iter().map(|p| p.face).collect();
+    assert!(faces.contains(&by_hand), "a person added by hand keeps theirs");
+    faces.push(leo);
+    let looks: std::collections::HashSet<_> = faces.iter().map(|f| (f.kind, f.tone)).collect();
+    assert_eq!((faces.len(), looks.len()), (7, 7), "{faces:?}");
+}
+
 /// The hires sent, as (call, payload).
 fn hires(s: &State) -> Vec<(u64, Value)> {
     s.session

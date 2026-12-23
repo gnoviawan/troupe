@@ -153,6 +153,26 @@ impl Face {
         }
     }
 
+    /// This face, or the nearest one nobody in `taken` has: another colour first, then another
+    /// character. Two faces that differ only in expression, markings or accessory are hard to tell
+    /// apart when small, so they count as the same until every character has every colour.
+    #[must_use]
+    pub fn free(self, taken: &[Face]) -> Face {
+        let looks = Part::Tone.len() * Part::Kind.len();
+        let all = Part::ALL.into_iter().map(Part::len).product::<u64>();
+        let nth = |mut n: u64| {
+            let mut face = self;
+            for part in [Part::Tone, Part::Kind, Part::Mood, Part::Mark, Part::Gear] {
+                face = face.with(part, u64::from(self.get(part)) + n % part.len());
+                n /= part.len();
+            }
+            face
+        };
+        let alike = |face: &Face| taken.iter().any(|t| (t.kind, t.tone) == (face.kind, face.tone));
+        let look = (0..looks).map(nth).find(|face| !alike(face));
+        look.or_else(|| (0..all).map(nth).find(|face| !taken.contains(face))).unwrap_or(self)
+    }
+
     /// The face a member draws: its saved `face2:` value, else one derived from its id.
     #[must_use]
     pub fn of_member(id: &str, avatar: Option<&str>) -> Face {

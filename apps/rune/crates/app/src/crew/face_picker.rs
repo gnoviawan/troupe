@@ -227,6 +227,7 @@ impl State {
             && !e.saving
         {
             e.face = e.face.with(part, value.into());
+            e.face_picked = true;
         }
     }
 
@@ -235,6 +236,7 @@ impl State {
             && !e.saving
         {
             e.face = e.face.shuffled(crate::ids::random_u64());
+            e.face_picked = true;
             log::info!("[crew] shuffled the face");
         }
     }
