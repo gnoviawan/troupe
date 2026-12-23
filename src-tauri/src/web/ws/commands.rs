@@ -69,8 +69,11 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         class,
         fingerprint: Fingerprint::of(kind, &request.payload),
     };
-    let stored = matches!(kind, "crew_group_send" | "crew_turn_retry")
-        .then(|| request.payload.clone());
+    let stored = matches!(
+        kind,
+        "crew_group_send" | "crew_turn_retry" | "crew_turn_continue"
+    )
+    .then(|| request.payload.clone());
     let job_env = env.clone();
     // The ledger keeps a refusal's code and message only, so the request
     // that ran it gets `err.details` past the ledger; a replay has none.

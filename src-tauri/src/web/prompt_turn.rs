@@ -344,7 +344,7 @@ async fn start_claimed_prompt(
         Box::new(move || {
             relay.record_user_prompt(&sid, payload);
             for sink in &sinks {
-                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref());
+                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref(), origin);
             }
         }) as PromptAcceptHook
     });
