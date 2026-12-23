@@ -235,6 +235,9 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         }
         root.children(desktop_frame(s, t, cx, caption, glass, layer))
     };
+    if !s.in_crew() {
+        crate::crew::code_layer(s, t, phone.then_some(window), layer);
+    }
     crate::rail_menus::build(s, t, layer);
     crate::import_chats_view::build(s, t, phone, layer);
     crate::rail_forms::build(s, t, phone, window.1, layer);
@@ -506,8 +509,27 @@ fn rail(
     nav
 }
 
-fn new_tab_button(t: &Tokens) -> El {
+pub(crate) fn new_tab_button(t: &Tokens) -> El {
     shell::rail_button(t, &i::PLUS, "New tab", 28.0, 14.0, false).key("new-tab")
+}
+
+/// The app's own name for a tab, where it has one.
+pub(crate) fn tab_title(s: &State, tab: &model::workspace::Tab) -> Option<String> {
+    crate::terminal_view::tab_title(s, tab)
+        .or_else(|| crate::chat_view::tab_title(s, tab))
+        .or_else(|| s.browser_tab_title(tab))
+}
+
+/// The mark before a chat's tab: the crew member it belongs to, else its agent.
+pub(crate) fn tab_glyph(s: &State, t: &'static Tokens, tab: &model::workspace::Tab) -> Option<El> {
+    let model::workspace::Tab::AgentChat { session_id, .. } = tab else {
+        return None;
+    };
+    if let Some(face) = crate::crew::member_face(s, session_id, 16.0) {
+        return Some(face);
+    }
+    let data = crate::agent_icons::chat_data(s, session_id);
+    Some(crate::agent_icons::view(s, t, &data, 12.0))
 }
 
 /// A chat tab's trailing status (`useAgentChatStatusSignals`): the host's `chat_activity`
@@ -555,8 +577,13 @@ fn main_area(
         .min_w(0.0);
     // A project switch swaps the main area whole (another project's tabs or its launcher): that
     // commit lands at once instead of cross-fading the two projects.
-    let shown = s.active_project().map(|p| p.id.clone()).unwrap_or_default();
+    let page = crate::crew::code_page_title(s).unwrap_or_default();
+    let shown = format!("{}\n{page}", s.active_project().map_or("", |p| p.id.as_str()));
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
+    let width = cx.layout_size("shell-main").map_or(1100.0, |[w, _]| w);
+    if let Some(page) = crate::crew::code_page(s, t, width, caption) {
+        return main.child(page);
+    }
     if s.new_chat.quick.is_some() {
         return main
             .child(shell::top_row(t, start, shell::controls_inset(caption).into_iter().collect()))
@@ -591,22 +618,12 @@ fn main_area(
             launcher: &launcher,
             new_tab: s.new_tab_spec(),
             tab: &tab,
-            title: &|tab: &model::workspace::Tab| {
-                crate::terminal_view::tab_title(s, tab)
-                    .or_else(|| crate::chat_view::tab_title(s, tab))
-                    .or_else(|| s.browser_tab_title(tab))
-            },
+            title: &|tab: &model::workspace::Tab| tab_title(s, tab),
             badge: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::Git { cwd, .. } => model::git::changed_file_count(&s.session.git.cache, cwd),
                 _ => 0,
             },
-            glyph: &|tab: &model::workspace::Tab| match tab {
-                model::workspace::Tab::AgentChat { session_id, .. } => {
-                    let data = crate::agent_icons::chat_data(s, session_id);
-                    Some(crate::agent_icons::view(s, t, &data, 12.0))
-                }
-                _ => None,
-            },
+            glyph: &|tab: &model::workspace::Tab| tab_glyph(s, t, tab),
             chat_tab: &|tab: &model::workspace::Tab| match tab {
                 model::workspace::Tab::AgentChat { session_id, .. } => workspace_chat_tab(s, session_id),
                 _ => ui::workspace::ChatTab::default(),
@@ -835,6 +852,9 @@ fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
 }
 
 fn workspace_main(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
+    if let Some(page) = crate::crew::code_page_phone(s, t) {
+        return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(page);
+    }
     if s.new_chat.quick.is_some() {
         return col().key("workspace-main").grow(1.0).w_full().min_h(0.0).child(quick_main(s, t, true));
     }

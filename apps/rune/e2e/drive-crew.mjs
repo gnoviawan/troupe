@@ -10,8 +10,8 @@
  * never a hard-coded point.
  */
 
-import { execFile } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { appendFileSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
@@ -34,6 +34,8 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const log = (line) => appendFileSync(logPath, `${line}\n`)
 
 let driver
+/** The app the drive started itself, once it restarted the runner's. */
+let restarted = null
 async function cmd(command, { logResult = true } = {}) {
   const reply = await driver.send(command)
   if (logResult && command.cmd !== 'tree')
@@ -374,6 +376,38 @@ async function firstTurn(who) {
 async function sendComposer(base, text) {
   await typeInto(`${base}-field`, text)
   await clickKey(`${base}-send`)
+}
+
+/** The keys of Code's tabs, in order. */
+async function codeTabs() {
+  return (await tree()).map((el) => el.key ?? '').filter((key) => /^tab-chat-/.test(key))
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Ends the app and starts it again on the same data dir and server. */
+async function restartApp() {
+  const old = Number(process.env.E2E_APP_PID)
+  driver.close()
+  process.kill(old, 'SIGTERM')
+  const deadline = Date.now() + 15_000
+  while (alive(old)) {
+    if (Date.now() >= deadline) throw new Error(`the app (pid ${old}) did not exit`)
+    await sleep(100)
+  }
+  rmSync(sock, { force: true })
+  const appLog = openSync(join(out, 'app-stdout-restarted.log'), 'a')
+  restarted = spawn(process.env.E2E_APP_BIN, [], { stdio: ['ignore', appLog, appLog] })
+  process.env.E2E_APP_PID = String(restarted.pid)
+  driver = session(await connect(sock, { timeoutMs: 60_000 }))
+  await poll('the first painted window after the restart', {}, 60_000)
 }
 
 async function writeSummary(finalError) {
@@ -751,6 +785,71 @@ async function run() {
       throw new Error(`the empty rules line is cut: ${JSON.stringify([line.rect, card.rect])}`)
     return await snapSettled('phone-settings-approvals')
   })
+
+  await step('switch to Code and open the Crew section menu', async () => {
+    await resizeWindow(1200, 1050)
+    await clickKey('crew-settings-back')
+    await poll('the Crew rail', { key: 'crew-member-ana-2' }, 15_000)
+    await keyPress('1', ['ctrl', 'shift'])
+    await poll('the Crew section in Code', { key: 'code-crew-section' }, 15_000)
+    const code = await snapSettled('code-crew-rail')
+    await clickKey('code-crew-add')
+    await poll('New member in the menu', { key: 'code-crew-add-menu-item0' }, 10_000)
+    return `${code}, ${await snapSettled('code-crew-menu')}`
+  })
+
+  await step('hire Budi from a job on the page over Code', async () => {
+    await clickKey('code-crew-add-menu-item0')
+    await poll('the New member page', { key: 'crew-hire-dialog' }, 10_000)
+    await clickKey('crew-job-Writer')
+    await typeInto('crew-hire-name', 'Budi')
+    const form = await snapSettled('code-hire-job')
+    await clickKey('crew-hire-save')
+    await poll("Budi's card over the chat", { key: 'code-crew-card-budi' }, 30_000)
+    await firstTurn('Budi')
+    const tabs = await codeTabs()
+    if (tabs.length !== 1) throw new Error(`the hire opened ${tabs.length} tabs: ${tabs}`)
+    return `${form}, ${await snapSettled('code-first-chat')}`
+  })
+
+  await step('open and close the Crew page without touching the tabs', async () => {
+    const before = await codeTabs()
+    await clickKey('code-crew-home')
+    await poll("Budi's row", { key: 'code-crew-row-budi' }, 10_000)
+    const shot = await snapSettled('code-crew-home')
+    await clickKey('code-crew-close')
+    await pollGone('the Crew page', { key: 'code-crew-page' }, 10_000)
+    await poll("Budi's card again", { key: 'code-crew-card-budi' }, 10_000)
+    const after = await codeTabs()
+    if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
+    return shot
+  })
+
+  await step('hire Citra from a sub-agent profile', async () => {
+    await clickKey('code-crew-add')
+    await clickKey('code-crew-add-menu-item2')
+    await poll('the host profile', { key: 'crew-profile-reviewer' }, 15_000)
+    await clickKey('crew-profile-reviewer')
+    await poll('what was not copied', { key: 'crew-hire-not-copied' }, 10_000)
+    await typeInto('crew-hire-name', 'Citra')
+    const form = await snapSettled('code-hire-profile')
+    await clickKey('crew-hire-save')
+    await poll("Citra's card over the chat", { key: 'code-crew-card-citra' }, 30_000)
+    await firstTurn('Citra')
+    return `${form}, ${await snapSettled('code-profile-first-chat')}`
+  })
+
+  await step('restart the app and find the same tabs', async () => {
+    const before = await codeTabs()
+    if (before.length !== 2) throw new Error(`two hires left ${before.length} tabs: ${before}`)
+    await restartApp()
+    await resizeWindow(1200, 1050)
+    await poll('the last tab after the restart', { key: before.at(-1) }, 60_000)
+    await poll("Citra's card after the restart", { key: 'code-crew-card-citra' }, 60_000)
+    const after = await codeTabs()
+    if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
+    return await snapSettled('code-restarted')
+  })
 }
 
 let failure = null
@@ -765,6 +864,7 @@ try {
     // already closed
   }
   await writeSummary(failure)
+  restarted?.kill()
 }
 if (failure) {
   console.error(failure.stack ?? failure.message)

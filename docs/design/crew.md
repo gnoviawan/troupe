@@ -15,6 +15,14 @@ Mode lives in Rune's client-local device record `crew/workspace`. It is not stor
 
 Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
 
+## Crew inside Code
+
+Code's rail has a Crew section: the title opens the Crew page, the chevron folds the section, and + adds. The page (who is on the crew, what needs you, what runs next, or how to start) and the New member form draw over the pane area. They are not tabs: the page lives in memory, no record knows it, and `workspace`, `sidebar/layout` and `shell-layout` stay byte for byte as they were. Opening any tab, the one under the page included, closes it. So do another project, Close Tab and a switch to Crew. A lost link does not: the page and a half-filled form wait for the new one.
+
+A hire starts from a job, a sub-agent profile or a blank role, in Crew too. A profile is copied, not linked: its agent, model, mode and options, and its description as the role when none was typed. `fromProfile` keeps where the member came from. What the profile may do without asking is never copied, so the member still asks first. Profiles are read when the choice opens, never at boot; a host that refuses to list them loses the choice.
+
+After a hire in Code the first chat opens as an ordinary Code tab with the member's face, a card over the transcript and the "Hired" work row. Snapshot scenes: `code-crew-menu`, `code-crew-home-empty`, `code-crew-home`, `code-crew-hire-profile`, `code-crew-first-chat`.
+
 ## Schedule and Activity
 
 **Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member.

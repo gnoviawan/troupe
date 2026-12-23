@@ -8,7 +8,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-const NEW_ROLE: &str = "You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.";
+pub(super) const NEW_ROLE: &str = "You are a helpful teammate.\n\nResponsibilities:\n- Help with the work described in your title.\n- Ask before saving learned memory or taking external actions.";
 const UNFINISHED: &str = "The change may not have finished";
 const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
 pub(crate) const PAUSE_REFUSED: &str = "Could not pause the crew";
@@ -27,7 +27,7 @@ pub(crate) fn recommended_agent(agents: &[crate::composer::AgentConfig]) -> Opti
 }
 
 /// A new hire starts on the recommended agent, else the first installed one.
-fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
+pub(super) fn default_agent(agents: &[crate::composer::AgentConfig]) -> &str {
     recommended_agent(agents)
         .or_else(|| agents.first().map(|a| a.id.as_str()))
         .unwrap_or_default()
@@ -70,6 +70,10 @@ pub struct Ui {
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
+    /// The Crew page over Code's panes. In memory only: no record knows it.
+    pub(crate) code_page: Option<super::code_home::CodePage>,
+    /// The sub-agent profiles a hire can copy.
+    pub(crate) profiles: super::code_hire::Profiles,
     /// Taps on the hire preview; each new one plays the loved reaction.
     pub face_taps: u32,
     /// The approval request ledger and what this host supports (B9).
@@ -94,6 +98,14 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// What a hire starts from.
+    pub start: super::code_hire::Start,
+    /// The sub-agent profile a hire copies.
+    pub profile: Option<model::crew_profile::Profile>,
+    /// The role shows as the teammate reads it, not as Markdown to edit.
+    pub preview: bool,
+    /// The form is on the page over Code's panes, so its chat opens there too.
+    pub in_code: bool,
     /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
     pub apps: Vec<String>,
     pub error: Option<String>,
@@ -110,6 +122,13 @@ impl Editor {
         }
         self.agent = agent.to_owned();
         self.model = TextEdit::new("");
+    }
+
+    /// The link closed under the form. A save on its way may have landed.
+    pub(crate) fn link_lost(&mut self) {
+        if std::mem::take(&mut self.saving) {
+            self.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
+        }
     }
 
     /// Clip ROLE.md input to the host's byte cap, keeping whole characters and the undo run.
@@ -141,6 +160,8 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    /// The sub-agent profiles, for a hire that copies one.
+    Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
     Approval(super::approvals::ApprovalCall),
@@ -296,6 +317,10 @@ impl State {
             face,
             face_opened: face,
             job: None,
+            start: super::code_hire::Start::Job,
+            profile: None,
+            preview: false,
+            in_code: false,
             apps: Vec::new(),
             error: None,
             suggestion: None,
@@ -374,6 +399,9 @@ impl State {
         } else {
             json!(e.model.text.trim())
         };
+        if let Some(profile) = e.profile.as_ref().filter(|_| e.id.is_none()) {
+            profile.fill(&mut member);
+        }
         let mut payload = json!({ "member": member });
         if e.id.is_none() || role_changed {
             payload["role"] = json!(e.role.text);
@@ -474,6 +502,10 @@ impl State {
                 self.crew_approval_reply(approval.clone(), result);
                 return;
             }
+            Call::Profiles => {
+                self.hire_profiles_reply(result);
+                return;
+            }
             _ => {}
         }
         if let Call::Role { id, role } = call {
@@ -536,6 +568,11 @@ impl State {
                 });
             if result.is_err() {
                 log::warn!("[crew] home chat failed to open");
+                // In Code nothing but the rail says so, and a phone's rail is closed after a hire.
+                let greeting = self.crew_ui.intro.pending.as_ref().is_some_and(|p| p.member == id);
+                if greeting && self.crew.mode == model::crew::WorkspaceMode::Code {
+                    self.toast_error("Could not open their first chat", "Open them from the Crew section to try again.");
+                }
             }
             self.crew.settle_member_chat(&id, attempt, result);
             if self.crew_ui.code_open.as_ref() == Some(&(id.clone(), attempt)) {
@@ -546,17 +583,15 @@ impl State {
                     && member_id == &id
                 {
                     let chat_id = chat_id.clone();
-                    log::info!("[crew] open home chat in Code tab");
-                    self.route = crate::Route::Workspace;
-                    self.open_chat(&chat_id);
-                    self.close_drawer_raw();
+                    self.show_home_chat_in_code(&chat_id);
                 }
             }
             return;
         }
         self.crew_ui.mutation_pending = false;
-        // Only a form save reports into the form; everything else is a toast.
-        let form = matches!(call, Call::Save { editor: true, .. });
+        // Only a form save reports into the form; everything else is a toast. A hire whose page
+        // was left while it saved has no form on screen to report into.
+        let form = matches!(call, Call::Save { editor: true, .. }) && (result.is_ok() || !self.drop_left_code_hire());
         match result {
             Ok(value) => {
                 if let Some(value) = value {
@@ -572,8 +607,15 @@ impl State {
                                 CrewPage::Member { id: open } if open == &id
                             );
                         let hired = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none());
+                        let in_code = self.crew.mode == model::crew::WorkspaceMode::Code
+                            && self.crew_ui.editor.as_ref().is_some_and(|e| e.in_code);
                         super::editor::close_editor(self);
-                        self.open_crew_member(&id);
+                        if in_code {
+                            self.close_code_page();
+                            self.open_code_crew_member(&id);
+                        } else {
+                            self.open_crew_member(&id);
+                        }
                         if hired {
                             self.greet_new_hire(&id);
                         }
@@ -595,8 +637,7 @@ impl State {
             Err(e) if e.code == CLOSED => {
                 log::warn!("[crew] member change unanswered: the link closed");
                 if let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) {
-                    editor.saving = false;
-                    editor.error = Some(format!("{UNFINISHED}. {UNFINISHED_DETAIL}"));
+                    editor.link_lost();
                 } else {
                     self.toasts.push(
                         self.now,

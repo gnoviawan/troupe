@@ -11,8 +11,19 @@ pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as appro
 pub(crate) mod about_state;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod code_chat;
+pub(crate) use code_chat::{member_card, member_face};
+pub(crate) mod code_hire;
+mod code_hire_page;
+pub(crate) mod code_home;
+pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};
+mod code_home_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
+mod code_scenes;
+pub use code_scenes::{
+    code_first_chat_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene, code_menu_scene,
+};
 mod editor;
 mod face_picker;
 mod hire;
@@ -57,7 +68,7 @@ mod shell;
 mod today;
 mod today_routines;
 mod transcript;
-pub(crate) use transcript::view as member_transcript;
+pub(crate) use transcript::{hired_words, view as member_transcript};
 
 use model::crew::{self, CrewPage, Record, WorkspaceMode};
 use serde_json::Value;
@@ -98,6 +109,7 @@ impl State {
             return;
         }
         self.crew_ui.code_open = None;
+        self.close_code_page();
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);

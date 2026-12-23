@@ -45,6 +45,16 @@ export const SEED = {
       CHUNK_CHARS: '40'
     } as Record<string, string>,
     allowTerminal: false
+  },
+  // Code opens a chat as a tab only in a project.
+  project: { id: 'e2e-shop', name: 'shop-site', color: 'blue' },
+  /** A sub-agent profile that acts without asking, for a hire that copies one. */
+  profile: {
+    id: 'reviewer',
+    agentId: 'fake-longrun',
+    enabled: true,
+    approvals: 'allowAll',
+    description: 'Review changes for bugs before they merge.'
   }
 } as const
 
@@ -160,12 +170,18 @@ class Fixture {
       }),
       { mode: 0o600 }
     )
+    const path = join(this.stateDir, 'shop-site')
+    await mkdir(path)
     await writeFile(
       join(this.stateDir, 'projects.json'),
-      JSON.stringify({ schemaVersion: 4, projects: [] })
+      JSON.stringify({
+        schemaVersion: 4,
+        projects: [{ ...SEED.project, path, isArchived: false }]
+      })
     )
     await this.start()
     await this.seedAgent()
+    await this.seedProfile()
     await this.seedAppSettings()
   }
 
@@ -218,6 +234,16 @@ class Fixture {
         baseRevision: current.revision ?? 0
       })
       console.log(`[fixture] registered ${SEED.agent.configId}`)
+    } finally {
+      ws.close()
+    }
+  }
+
+  private async seedProfile(): Promise<void> {
+    const ws = await Ws.open()
+    try {
+      await ws.request('subagent_settings_set', { upsertProfiles: [{ profile: SEED.profile }] })
+      console.log(`[fixture] added the sub-agent profile ${SEED.profile.id}`)
     } finally {
       ws.close()
     }

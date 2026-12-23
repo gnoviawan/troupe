@@ -64,13 +64,15 @@ if [[ -z "${VK_ICD_FILENAMES:-}" ]]; then
   icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1 || true)
   [[ -n "$icd" ]] && export VK_ICD_FILENAMES="$icd"
 fi
-TROUPE_SERVER_URL="http://127.0.0.1:${PORT}" \
-TROUPE_SERVER_TOKEN="$TOKEN" \
-TROUPE_RUNE_DATA_DIR="$OUT/app-data" \
-RUNE_DRIVE_SOCK="$OUT/driver.sock" \
-RUNE_CPU_FIRST=off \
-RUST_LOG=info \
-"$(realpath "$APP_BIN")" >"$OUT/app-stdout.log" 2>&1 &
+# Exported, because the drive restarts the app with the same environment.
+export TROUPE_SERVER_URL="http://127.0.0.1:${PORT}"
+export TROUPE_SERVER_TOKEN="$TOKEN"
+export TROUPE_RUNE_DATA_DIR="$OUT/app-data"
+export RUNE_DRIVE_SOCK="$OUT/driver.sock"
+export RUNE_CPU_FIRST=off
+export RUST_LOG=info
+export E2E_APP_BIN=$(realpath "$APP_BIN")
+"$E2E_APP_BIN" >"$OUT/app-stdout.log" 2>&1 &
 app_pid=$!
 
 E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"

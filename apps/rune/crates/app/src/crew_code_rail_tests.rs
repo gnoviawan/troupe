@@ -1,5 +1,5 @@
 //! Code rail visibility, device persistence and the existing member open transport.
-use crate::tests::{connected, present, runtime_with, showing_alpha, tap};
+use crate::tests::{connected, present, runtime_with, showing_alpha, tap, tap_settled};
 use crate::{State, crew};
 use client::ws::{Command, Output};
 use model::crew::{MemberChat, WorkspaceMode};
@@ -140,7 +140,10 @@ fn code_crew_header_opens_crew_and_phone_member_closes_the_drawer_on_success() {
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
     set(&mut rt, |s| s.open_drawer());
-    tap(&mut rt, "code-crew-workspace");
+    rt.settle_all();
+    rt.frame(0.016);
+    tap_settled(&mut rt, "code-crew-add");
+    tap(&mut rt, "code-crew-add-menu-item4");
     assert!(rt.state.in_crew());
 }
 

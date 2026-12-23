@@ -250,17 +250,20 @@ impl State {
             || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly)
     }
 
-    /// Today, Schedule, Activity, About and the panel read routines while they are on screen.
+    /// Today, Schedule, Activity, About, Crew's page in Code and the panel read routines while
+    /// they are on screen.
     /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
-        if self.session.status != client::link::Status::Live || !self.in_crew() || !self.crew.loaded {
+        let crew = self.in_crew();
+        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        if self.session.status != client::link::Status::Live || !(crew || home) || !self.crew.loaded {
             return false;
         }
-        let about = self.about_member_id();
-        let today = self.crew.crew_page == CrewPage::Today;
-        let week = matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
+        let about = self.about_member_id().filter(|_| crew);
+        let today = crew && self.crew.crew_page == CrewPage::Today;
+        let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
         let panel = self.crew_ui.routines.panel.clone();
-        if about.is_none() && !today && !week && panel.is_none() {
+        if about.is_none() && !today && !week && !home && panel.is_none() {
             return false;
         }
         let mut changed = self.watch_routines();

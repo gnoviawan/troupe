@@ -275,6 +275,9 @@ fn new_button(s: &State, t: &'static Tokens) -> El {
 /// one), a file its name, and a Git History tab reads "Git History". Everything else still
 /// reads "Troupe".
 fn header_title(s: &State) -> String {
+    if let Some(title) = crate::crew::code_page_title(s) {
+        return title.to_owned();
+    }
     if let Some(tab) = s.quick_chat_tab() {
         return crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Agent Chat".to_owned());
     }

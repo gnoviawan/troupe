@@ -175,8 +175,13 @@ impl State {
         }
     }
 
-    /// `closeTab`: the active tab, unless the launcher is open.
+    /// `closeTab`: the active tab, unless the launcher is open. Crew's page is over the tabs, so
+    /// it closes first.
     pub(crate) fn close_active_tab(&mut self) {
+        if self.code_page_on().is_some() {
+            self.close_code_page();
+            return;
+        }
         if self.session.workspace.tree().agent_launcher_pane_id.is_some() {
             return;
         }

@@ -83,7 +83,7 @@ fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: S
         .child(time(t, at, phone))
 }
 
-fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(super) fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
     let now = crate::ids::now_ms() as i64;
     let out = section(t, "crew-today-coming-up", "Coming up", 0, phone);
     let rows: Vec<El> = s

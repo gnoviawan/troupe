@@ -6,6 +6,7 @@
 mod job;
 #[path = "about_brain.rs"]
 mod brain;
+pub(super) use brain::model_label;
 #[path = "about_abilities.rs"]
 mod abilities;
 #[path = "about_memory.rs"]

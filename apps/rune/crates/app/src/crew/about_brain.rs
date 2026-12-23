@@ -61,7 +61,7 @@ fn brain_agent(m: &CrewMemberView) -> &str {
 }
 
 /// The model's display name: the live chat's model list knows it; a custom id shows as is.
-fn model_label(s: &State, m: &CrewMemberView) -> String {
+pub(in crate::crew) fn model_label(s: &State, m: &CrewMemberView) -> String {
     let model = brain(m).get("model").and_then(Value::as_str).unwrap_or_default();
     if model.is_empty() {
         return "Agent default".to_owned();

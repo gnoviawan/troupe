@@ -1,0 +1,162 @@
+//! A teammate's home chat as a Code tab (mockup 55): the card on top that says who this is, and
+//! the small tags that card and the hire page share.
+
+use model::crew::{CrewMemberView, CrewPage, MemberChat, WorkspaceMode};
+use rune::{El, col, icon, row, text};
+use serde_json::Value;
+use theme::Tokens;
+use theme::icons as i;
+use ui::crew_face::Motion;
+use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
+
+use crate::{Route, State};
+
+/// How long after the hire the card still says so.
+const JUST_NOW_MS: u64 = 60 * 60 * 1000;
+
+impl State {
+    /// The member whose home chat `session` is, whichever workspace shows it.
+    pub(crate) fn crew_home_member(&self, session: &str) -> Option<&CrewMemberView> {
+        let open = match &self.crew.member_chat {
+            MemberChat::Open { member_id, chat_id } if chat_id == session => Some(member_id),
+            _ => None,
+        };
+        self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session) || open == Some(&m.id))
+    }
+
+    /// Leave Code for this member's page in the Crew workspace. Code's tab waits as it was.
+    pub(crate) fn open_in_crew(&mut self, id: &str) {
+        self.crew.last_crew_page = CrewPage::Member { id: id.to_owned() };
+        self.switch_workspace(WorkspaceMode::Crew);
+    }
+
+    /// Open a member's home chat in the workspace on screen.
+    pub(super) fn open_member_here(&mut self, id: &str) {
+        if self.crew.mode == WorkspaceMode::Code {
+            self.open_code_crew_member(id);
+        } else {
+            self.open_crew_member(id);
+        }
+    }
+}
+
+fn tag(t: &Tokens, mark: El, words: String, phone: bool) -> El {
+    row()
+        .h(if phone { 28.0 } else { 24.0 })
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .fill(t.colors.muted)
+        .child(mark)
+        .child(
+            text(words)
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                .color(t.colors.secondary_foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
+        )
+}
+
+/// The agent's mark and its model, or the agent's name while it runs on the agent's default.
+pub(super) fn runs_tag(s: &State, t: &'static Tokens, agent: &str, model: &str, phone: bool) -> El {
+    let name = s.session.composer.agents.iter().find(|a| a.id == agent).map(|a| a.name.as_str());
+    let words = Some(model.trim())
+        .filter(|model| !model.is_empty())
+        .or(name)
+        .map_or_else(|| model::settings::subagents::agent_short_name(agent), str::to_owned);
+    let data = crate::agent_icons::agent_ref_data(s, agent, name);
+    tag(t, crate::agent_icons::glyph(s, t, &data, 14.0), words, phone).max_w(180.0)
+}
+
+pub(super) fn apps_tag(t: &Tokens, apps: usize, phone: bool) -> El {
+    let mark = icon(&i::PLUG, 14.0).color(t.colors.muted_foreground).a11y_hidden();
+    tag(t, mark, format!("{apps} app{}", if apps == 1 { "" } else { "s" }), phone)
+}
+
+pub(super) fn asks_tag(t: &Tokens, phone: bool) -> El {
+    let mark = icon(&i::SHIELD_CHECK, 14.0).color(t.colors.muted_foreground).a11y_hidden();
+    tag(t, mark, "Ask first".to_owned(), phone)
+}
+
+/// What a member runs on, as [`runs_tag`] draws it.
+pub(super) fn member_runs(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+    let brain = m.rest.get("brain").unwrap_or(&Value::Null);
+    let agent = brain.get("agentId").and_then(Value::as_str).unwrap_or_default();
+    let model = brain.get("model").and_then(Value::as_str).filter(|model| !model.is_empty());
+    let model = model.map(|_| super::about::model_label(s, m)).unwrap_or_default();
+    runs_tag(s, t, agent, &model, phone)
+}
+
+/// The face of the member whose home chat `session` is, for its tab.
+pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
+    s.crew_home_member(session).map(|m| super::member_view::avatar(s, m, side, Motion::Still))
+}
+
+/// Over a member's home chat in Code. None for any other chat, and in the Crew workspace, which
+/// has its own header.
+pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
+    if s.crew.mode != WorkspaceMode::Code || s.route != Route::Workspace {
+        return None;
+    }
+    let m = s.crew_home_member(session)?;
+    let c = &t.colors;
+    let now = crate::ids::now_ms() as u64;
+    let size = if phone { 15.0 } else { 12.0 };
+    let hired = m.rest.get("createdAt").and_then(Value::as_u64).is_some_and(|at| now.saturating_sub(at) < JUST_NOW_MS);
+    let about: Vec<&str> =
+        [m.job.as_str(), if hired { "hired just now" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
+    let apps = m.rest.get("mcpServers").and_then(Value::as_array).map_or(0, Vec::len);
+    let tags = (!phone).then(|| {
+        row()
+            .gap(8.0)
+            .items_center()
+            .child(member_runs(s, t, m, false))
+            .children((apps > 0).then(|| apps_tag(t, apps, false)))
+            .child(asks_tag(t, false))
+    });
+    let id = m.id.clone();
+    let card = row()
+        .key(format!("code-crew-card-{}", m.id))
+        .role("region")
+        .label(format!("{}, from your crew", m.name))
+        .w_full()
+        .min_h(52.0)
+        .px(12.0)
+        .py(8.0)
+        .gap(12.0)
+        .flex_wrap()
+        .items_center()
+        .radius(12.0)
+        .fill(c.card)
+        .border(1.0, c.border)
+        .child(super::member_view::avatar(s, m, 32.0, Motion::Ambient))
+        .child(
+            col()
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(120.0)
+                .child(text(m.name.clone()).font(sans(size, 500.0, 18.0)).color(c.foreground).single_line().truncate())
+                .children((!about.is_empty()).then(|| {
+                    text(about.join(" · "))
+                        .key("code-crew-card-about")
+                        .font(sans(size, 400.0, 18.0))
+                        .color(c.muted_foreground)
+                        .single_line()
+                        .truncate()
+                }))
+                .children(phone.then(|| row().pt(4.0).child(member_runs(s, t, m, true)))),
+        )
+        .children(tags)
+        .child(
+            Button::new("Open in Crew")
+                .variant(ButtonVariant::Ghost)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                .build(t)
+                .key("code-crew-card-open")
+                .on_press(move |s: &mut State| s.open_in_crew(&id)),
+        );
+    Some(row().w_full().max_w(ui::chat::COLUMN_MAX_W).self_center().px(if phone { 12.0 } else { 20.0 }).pt(12.0).child(card))
+}
