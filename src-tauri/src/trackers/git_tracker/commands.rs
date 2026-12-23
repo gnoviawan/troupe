@@ -16,7 +16,7 @@ pub fn git_get_status_detail(cwd: &str) -> Result<Vec<GitStatusDetail>, String> 
 }
 
 /// Undo Git's C-style path quoting (`core.quotePath`): handles `\\`, `\"`,
-/// `\t`, `\n`, `\r`, and `\nnn` octal escapes. Octal escapes are the bytes
+/// `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, and `\nnn` octal escapes. Octal escapes are the bytes
 /// of a UTF-8 name, so they are decoded as UTF-8. Unquoted input returns
 /// unchanged.
 fn unquote_git_path(path: &str) -> String {
@@ -38,8 +38,12 @@ fn unquote_git_path(path: &str) -> String {
         match chars.next() {
             Some('\\') => out.push(b'\\'),
             Some('"') => out.push(b'"'),
+            Some('a') => out.push(0x07),
+            Some('b') => out.push(0x08),
             Some('t') => out.push(b'\t'),
             Some('n') => out.push(b'\n'),
+            Some('v') => out.push(0x0b),
+            Some('f') => out.push(0x0c),
             Some('r') => out.push(b'\r'),
             Some(d @ '0'..='7') => {
                 let mut code = d.to_digit(8).unwrap_or(0);
@@ -144,6 +148,24 @@ fn expand_untracked_dirs(cwd: &str, output: &str) -> String {
     out
 }
 
+/// The new name, still quoted, in a rename's `<old> -> <new>`. Git quotes a name
+/// with a space in it, so an unquoted old name ends at the first ` -> `, and a
+/// quoted one at its closing quote.
+fn renamed_to(raw: &str) -> Option<&str> {
+    let old_end = if raw.starts_with('"') {
+        let mut escaped = false;
+        let closing = raw.char_indices().skip(1).find(|&(_, c)| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        });
+        closing?.0 + 1
+    } else {
+        raw.find(" -> ")?
+    };
+    raw[old_end..].strip_prefix(" -> ")
+}
+
 pub(super) fn git_get_status_detail_from_output(output: &str) -> Vec<GitStatusDetail> {
     let mut details = Vec::new();
 
@@ -156,10 +178,7 @@ pub(super) fn git_get_status_detail_from_output(output: &str) -> Vec<GitStatusDe
         let work_tree_status = line.chars().nth(1).unwrap_or(' ');
         let raw_path = &line[3..];
         let path = if index_status == 'R' || work_tree_status == 'R' {
-            raw_path
-                .rsplit_once(" -> ")
-                .map(|(_, new_path)| new_path)
-                .unwrap_or(raw_path)
+            renamed_to(raw_path).unwrap_or(raw_path)
         } else {
             raw_path
         };
