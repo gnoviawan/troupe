@@ -184,7 +184,8 @@ impl Draft {
         self.opened = Some(stored);
     }
 
-    /// Whether it is on and approved. Neither raises the revision, so every frame says.
+    /// Whether it is on and approved. Every frame says: a switch never raises the revision, and
+    /// only newer hosts raise it for the first approval.
     fn stand(&mut self, routine: &CrewRoutine) {
         self.enabled = routine.enabled;
         self.proposed = routine.proposed;

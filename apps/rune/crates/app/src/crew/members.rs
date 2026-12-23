@@ -97,6 +97,8 @@ pub struct Editor {
     pub role_locked: bool,
     pub agent: String,
     pub face: model::crew_face::Face,
+    /// The user chose the face, so a job card leaves it alone.
+    pub face_picked: bool,
     /// The face the sheet opened with. An edit saves the face only when it differs, so an
     /// untouched teammate keeps the avatar value the host has.
     pub face_opened: model::crew_face::Face,
@@ -327,6 +329,21 @@ impl State {
         }
     }
 
+    /// The faces on the crew.
+    pub(super) fn member_faces(&self) -> Vec<model::crew_face::Face> {
+        let avatar = |m: &model::crew::CrewMemberView| {
+            model::crew_face::Face::of_member(&m.id, m.rest.get("avatar").and_then(Value::as_str))
+        };
+        self.crew.members.iter().map(avatar).collect()
+    }
+
+    /// The faces of the crew and of the people first run is hiring, for one that is not among them.
+    pub(crate) fn faces_in_use(&self) -> Vec<model::crew_face::Face> {
+        let mut faces = self.member_faces();
+        faces.extend(self.first_run.crew.faces_on_the_way());
+        faces
+    }
+
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
@@ -360,7 +377,7 @@ impl State {
                 &m.id,
                 m.rest.get("avatar").and_then(Value::as_str),
             ),
-            None => model::crew_face::Face::from_seed(crate::ids::random_u64()),
+            None => model::crew_face::Face::from_seed(crate::ids::random_u64()).free(&self.faces_in_use()),
         };
         self.crew_ui.face_taps = 0;
         self.crew_ui.editor = Some(Editor {
@@ -373,6 +390,7 @@ impl State {
             role_locked: id.is_some_and(|id| self.crew.truncated_roles.iter().any(|x| x == id)),
             agent,
             face,
+            face_picked: false,
             face_opened: face,
             job: None,
             start: super::code_hire::Start::Job,
@@ -398,6 +416,7 @@ impl State {
         if self.crew.read_only || !self.crew.loaded || self.crew_ui.mutation_pending {
             return;
         }
+        let taken = self.faces_in_use();
         let Some(e) = &mut self.crew_ui.editor else {
             return;
         };
@@ -447,6 +466,10 @@ impl State {
                 .and_then(|id| self.crew.members.iter().find(|m| &m.id == id))
                 .and_then(|m| serde_json::to_value(m).ok())
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
+        // Somebody may have joined with this face since the form chose it.
+        if e.id.is_none() && !e.face_picked {
+            e.face = e.face.free(&taken);
+        }
         if e.id.is_none() || e.face != e.face_opened {
             member["avatar"] = json!(e.face.encode());
         }

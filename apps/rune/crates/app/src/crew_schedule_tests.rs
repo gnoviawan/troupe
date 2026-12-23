@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::crew::routine_ask::AskNote;
 use crate::crew::routines::{RunsOf, Then};
+use crate::sync::CLOSED;
 use crate::crew_routines_tests::{answer, calls, frame, proposal, routine, set_message, watches};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -119,10 +120,87 @@ fn a_proposal_for_another_member_is_saved_as_theirs_and_the_first_one_goes() {
     theirs["memberId"] = json!("leo");
     answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
     assert!(s.crew_ui.routines.dialog.is_none());
-    assert_eq!(calls(&s, "crew_routine_delete")[0].1, json!({"routineId": "p"}));
+    assert_eq!(calls(&s, "crew_routine_delete")[0].1, json!({"routineId": "p", "revision": 4}));
     answer(&mut s, "crew_routine_delete", Ok(json!({})));
     let left: Vec<&str> = s.crew_ui.routines.list.all().iter().map(|r| r.id.as_str()).collect();
     assert_eq!(left, ["new"]);
+}
+
+#[test]
+fn a_proposal_whose_copy_was_saved_stays_when_the_host_cannot_check_it_first() {
+    for (code, message, reads) in [
+        ("VALIDATION_ERROR", "malformed routine request: unknown field `revision`, expected `routineId`", 0),
+        ("REVISION_CONFLICT", "it is at revision 5", 1),
+    ] {
+        let mut s = moving();
+        s.submit_routine(Then::Close);
+        let mut theirs = routine("new");
+        theirs["memberId"] = json!("leo");
+        answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
+        answer(&mut s, "crew_routine_delete", Err((code, message)));
+        assert_eq!(calls(&s, "crew_routine_delete").len(), 1, "never again without its revision");
+        assert!(s.crew_ui.routines.list.get("p").is_some_and(|r| r.proposed), "{code}: the old one stays");
+        assert!(s.toasts.visible().iter().any(|t| t.title == "Remove the old one yourself"), "{code}");
+        assert_eq!(calls(&s, "crew_routines").len() - opened(), reads, "{code}");
+    }
+}
+
+/// Leo's copy of "p" is saved, and the link takes the answer to the delete of "p" with it.
+fn unanswered_delete() -> (State, serde_json::Value) {
+    let mut s = moving();
+    s.submit_routine(Then::Close);
+    let mut theirs = routine("new");
+    theirs["memberId"] = json!("leo");
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
+    answer(&mut s, "crew_routine_delete", Err((CLOSED, "socket closed")));
+    assert!(!says_remove_it(&s), "the next list says how it went");
+    assert_eq!(calls(&s, "crew_routine_delete").len(), 1, "not before the list is back");
+    (s, theirs)
+}
+
+fn says_remove_it(s: &State) -> bool {
+    s.toasts.visible().iter().any(|t| t.title == "Remove the old one yourself")
+}
+
+#[test]
+fn an_unanswered_delete_of_a_moved_proposal_is_sent_once_more_if_it_is_still_there() {
+    // It landed: nothing is left to delete.
+    let (mut s, theirs) = unanswered_delete();
+    frame(&mut s, &[theirs]);
+    assert_eq!(calls(&s, "crew_routine_delete").len(), 1);
+
+    // It did not: the same command goes out again.
+    let (mut s, theirs) = unanswered_delete();
+    frame(&mut s, &[proposal("p"), theirs.clone()]);
+    frame(&mut s, &[proposal("p"), theirs.clone()]);
+    let sent = calls(&s, "crew_routine_delete");
+    assert_eq!(sent.len(), 2);
+    assert_eq!((&sent[0].1, &sent[0].2), (&sent[1].1, &sent[1].2), "the host runs it once");
+    assert_eq!(sent[1].1, json!({"routineId": "p", "revision": 4}));
+    answer(&mut s, "crew_routine_delete", Ok(json!({})));
+    assert!(s.crew_ui.routines.list.get("p").is_none() && !says_remove_it(&s));
+
+    // Somebody turned it on meanwhile: it stays.
+    let (mut s, theirs) = unanswered_delete();
+    frame(&mut s, &[routine("p"), theirs]);
+    assert_eq!(calls(&s, "crew_routine_delete").len(), 1);
+}
+
+#[test]
+fn a_delete_that_goes_unanswered_twice_is_left_to_the_user() {
+    let (mut s, theirs) = unanswered_delete();
+    frame(&mut s, &[proposal("p"), theirs.clone()]);
+    answer(&mut s, "crew_routine_delete", Err((CLOSED, "socket closed")));
+    let note = s.toasts.visible().iter().find(|t| t.title == "Remove the old one yourself").and_then(|t| t.description.clone());
+    let note = note.expect("a note");
+    assert!(note.contains("may still be on both teammates") && !note.contains("Try again"), "{note}");
+    frame(&mut s, &[proposal("p"), theirs]);
+    assert_eq!(calls(&s, "crew_routine_delete").len(), 2);
+}
+
+/// Opening a dialog reads the list once, for its next runs.
+fn opened() -> usize {
+    calls(&moving(), "crew_routines").len()
 }
 
 /// Mia's proposal "p", open here and being given to Leo.

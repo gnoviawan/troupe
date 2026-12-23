@@ -80,7 +80,9 @@ pub use room_scenes::{
     group_waiting_scene,
 };
 pub(crate) mod rooms;
+mod routine_app;
 pub(crate) mod routine_ask;
+mod routine_commands;
 mod routine_dialog;
 pub(crate) mod routine_draft;
 mod routine_panel;
@@ -89,7 +91,8 @@ mod routine_scenes;
 pub use routine_scenes::{
     about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_scene,
     dialog_new_scene, dialog_off_scene, dialog_proposal_scene, marker_detailed_scene, marker_simple_scene,
-    once_failed_scene, panel_scene, routines_empty_scene, routines_paused_scene,
+    once_failed_scene, panel_scene, panel_sign_in_scene, routines_empty_scene, routines_failing_scene,
+    routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
     today_columns_scene,
 };

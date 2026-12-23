@@ -12,8 +12,8 @@ use ui::settings::empty_state;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::about_state::AboutTab;
 use super::local_time;
+use super::routine_app::Fix;
 use super::routine_parts::{choices, picker, runs_failed, time, try_again};
 use super::routines::RunsOf;
 use super::schedule::{frame, last_runs, quiet};
@@ -151,8 +151,8 @@ enum Go {
     /// The chat of a member, or one with no member behind it.
     Member(String),
     Chat(String),
-    /// The apps a member can use, to sign in again.
-    Apps(String),
+    /// What puts a routine's app right.
+    Fix(Fix),
     Routine(String),
 }
 
@@ -161,11 +161,7 @@ impl Go {
         match self {
             Go::Member(id) => s.open_crew_member(id),
             Go::Chat(id) => s.open_crew_chat(id),
-            Go::Apps(id) => {
-                s.open_crew_member(id);
-                s.open_crew_about(id);
-                s.select_about_tab(AboutTab::Abilities);
-            }
+            Go::Fix(fix) => fix.run(s),
             Go::Routine(id) => s.open_routine(id),
         }
     }
@@ -269,7 +265,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
             let why = run.line(name, local_time::clock);
             (if action(s, entry).is_some() { format!("{why} · {when}") } else { why }, false)
         }
-        What::Done(run) => (run.result(name, local_time::clock), false),
+        What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
     }
 }
 
@@ -286,8 +282,8 @@ fn action(s: &State, entry: &Row) -> Option<(&'static str, Go)> {
         }
         What::Failed(run) => {
             let m = member(s, run)?;
-            if run.signed_out_app().is_some() {
-                Some(("Fix", Go::Apps(m.id.clone())))
+            if let Some(fix) = Fix::of(s, run) {
+                Some((fix.label(), Go::Fix(fix)))
             } else if run.chat_id.is_some() {
                 Some(("Open", Go::Member(m.id.clone())))
             } else {

@@ -13,7 +13,8 @@ use ui::paint::shadows;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
-use super::routines::{Act, words};
+use super::routine_commands::words;
+use super::routines::Act;
 use crate::State;
 use crate::ids::now_ms;
 

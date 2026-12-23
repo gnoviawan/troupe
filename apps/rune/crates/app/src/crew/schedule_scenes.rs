@@ -51,7 +51,7 @@ fn runs() -> Vec<Value> {
     out.push(run("r1", ("sweep", "Morning inbox sweep"), "leo", "succeeded", today(7), json!("42 emails, 1 needs you")));
     out.push(run("r2", ("stock", "Stock update to regulars"), "raka", "cancelled", today(8), Value::Null));
     let mut failed = run("r3", emails, "leo", "failed", today(-10 * HOUR), Value::Null);
-    failed["stopReason"] = json!("app_unavailable: WhatsApp");
+    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
     out.push(failed);
     let mut stuck = run("r4", ("sales", "December sales so far"), "bima", "failed", today(-3 * DAY), Value::Null);
     stuck["stopReason"] = json!("turn_failed");

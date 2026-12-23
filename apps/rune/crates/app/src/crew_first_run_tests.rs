@@ -56,6 +56,42 @@ fn suggested() -> State {
     s
 }
 
+#[test]
+fn suggested_and_added_people_wear_faces_nobody_has() {
+    let mut s = suggested();
+    s.add_candidate();
+    let people = &s.first_run.crew.people;
+    let (leo, by_hand) = (people[1].face, people[5].face);
+    let sam = json!({
+        "id": "sam", "name": "Sam", "title": "Inbox", "avatar": leo.encode(), "brain": { "agentId": "assistant" },
+    });
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [sam] }) });
+    s.suggest_crew();
+    let mut faces: Vec<_> = s.first_run.crew.people.iter().map(|p| p.face).collect();
+    assert!(faces.contains(&by_hand), "a person added by hand keeps theirs");
+    faces.push(leo);
+    let looks: std::collections::HashSet<_> = faces.iter().map(|f| (f.kind, f.tone)).collect();
+    assert_eq!((faces.len(), looks.len()), (7, 7), "{faces:?}");
+}
+
+#[test]
+fn people_on_their_way_keep_their_faces_from_others_and_from_the_crew() {
+    let mut s = suggested();
+    assert!(s.faces_in_use().is_empty(), "nobody is hired yet");
+    let nina = s.first_run.crew.people[0].face;
+    let sam = json!({
+        "id": "sam", "name": "Sam", "title": "Inbox", "avatar": nina.encode(), "brain": { "agentId": "assistant" },
+    });
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [sam] }) });
+    s.hire_people();
+    let sent = s.first_run.crew.people[0].face;
+    assert_ne!((sent.kind, sent.tone), (nina.kind, nina.tone), "Sam joined with Nina's face meanwhile");
+    assert_eq!(hires(&s)[0].1["member"]["avatar"], sent.encode());
+    let taken = s.faces_in_use();
+    assert_eq!(taken.len(), 6);
+    assert!(s.first_run.crew.people.iter().all(|p| taken.contains(&p.face)));
+}
+
 /// The hires sent, as (call, payload).
 fn hires(s: &State) -> Vec<(u64, Value)> {
     s.session

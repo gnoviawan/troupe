@@ -79,12 +79,13 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    fn suggested(person: &'static Person) -> Candidate {
+    /// `face` is the person's own, or a near one when the crew already has it.
+    fn suggested(person: &'static Person, face: Face) -> Candidate {
         Candidate {
             name: TextEdit::new(person.name),
             job: TextEdit::new(person.job),
             person: Some(person),
-            face: person.face,
+            face,
             on: true,
             hire: Hire::Idle,
             id: None,
@@ -155,6 +156,11 @@ impl CrewRun {
     /// Someone picked has no name yet.
     pub fn unnamed(&self) -> bool {
         self.people.iter().any(|p| p.to_hire() && p.name.text.trim().is_empty())
+    }
+
+    /// The faces of the people whose hire is not answered yet.
+    pub(super) fn faces_on_the_way(&self) -> impl Iterator<Item = Face> + '_ {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Waiting | Hire::Hiring)).map(|p| p.face)
     }
 
     /// Someone is hired or on the way, so the answer behind the suggestions is settled.
@@ -263,10 +269,20 @@ impl State {
         let nina = !self.crew.members.iter().any(|m| m.job == NINA.job);
         let people = nina.then_some(&NINA).into_iter().chain(found.people);
         let host = self.crew_computer();
+        let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         // Someone the user added by hand stays when they change the answer.
-        let by_hand = std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none());
-        run.people = people.map(Candidate::suggested).chain(by_hand).collect();
+        let by_hand: Vec<Candidate> =
+            std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none()).collect();
+        taken.extend(by_hand.iter().map(|p| p.face));
+        run.people = people
+            .map(|person| {
+                let face = person.face.free(&taken);
+                taken.push(face);
+                Candidate::suggested(person, face)
+            })
+            .chain(by_hand)
+            .collect();
         run.asked = Some(Asked { answer, matched: found.matched });
         run.host = Some(host);
         if !self.onboarding_shown() {
@@ -294,15 +310,17 @@ impl State {
     }
 
     pub(crate) fn add_candidate(&mut self) {
+        let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         if run.running || run.asked.is_none() {
             return;
         }
+        taken.extend(run.people.iter().map(|p| p.face));
         run.people.push(Candidate {
             name: TextEdit::new(""),
             job: TextEdit::new(""),
             person: None,
-            face: Face::from_seed(crate::ids::random_u64()),
+            face: Face::from_seed(crate::ids::random_u64()).free(&taken),
             on: true,
             hire: Hire::Idle,
             id: None,
@@ -421,6 +439,10 @@ impl State {
         };
         let run = &self.first_run.crew;
         let p = &run.people[at];
+        // Somebody may have joined with this face since it was suggested.
+        let mut taken = self.member_faces();
+        taken.extend(run.people.iter().enumerate().filter(|(n, _)| *n != at).map(|(_, p)| p.face));
+        let face = p.face.free(&taken);
         let name = p.name.text.trim().to_owned();
         let title = p.job.text.trim().to_owned();
         let id = p.id.clone().unwrap_or_else(|| {
@@ -435,13 +457,14 @@ impl State {
                 "id": id,
                 "name": name,
                 "title": title,
-                "avatar": p.face.encode(),
+                "avatar": face.encode(),
                 "brain": { "agentId": agent, "model": Value::Null },
             },
             "role": rules::role_text(&job, answer),
         });
         let p = &mut self.first_run.crew.people[at];
         p.hire = Hire::Hiring;
+        p.face = face;
         p.id = Some(id.clone());
         self.crew_ui.mutation_pending = true;
         log::info!("[crew] hiring a member from first run");

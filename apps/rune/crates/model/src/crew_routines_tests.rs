@@ -153,8 +153,6 @@ fn every_stop_reason_has_plain_words() {
         ("missed", "Skipped, the computer was asleep"),
         ("still_working", "Still working after 2 hours"),
         ("member_gone", "Mia isn't on the crew any more"),
-        ("app_unavailable: Gmail", "Gmail is signed out or unavailable"),
-        ("app_items_invalid", "Couldn't read what's new"),
         ("host_stopped", "Troupe stopped mid-run"),
         ("stranded", "Troupe stopped mid-run"),
         ("turn_failed", "Mia couldn't finish it"),
@@ -169,8 +167,69 @@ fn every_stop_reason_has_plain_words() {
     }
     assert_eq!(run("failed", json!({})).line("Mia", |_| String::new()), "Didn't finish");
     assert_eq!(run("cancelled", json!({})).line("Mia", |_| String::new()), "You stopped it");
-    assert_eq!(run("failed", json!({"stopReason": "app_unavailable: Gmail"})).signed_out_app(), Some("Gmail"));
-    assert_eq!(run("failed", json!({"stopReason": "missed"})).signed_out_app(), None);
+}
+
+#[test]
+fn every_app_problem_has_words_and_the_right_button_with_and_without_a_name() {
+    use Remedy::{Edit, SignIn, Wait};
+    for (code, named, nameless, remedy) in [
+        ("app_sign_in_needed", "Shop: beans needs you to sign in", "An app needs you to sign in", SignIn),
+        ("app_unavailable", "Shop: beans didn't answer", "An app didn't answer", Wait),
+        ("app_not_connected", "Mia no longer has this app", "Mia no longer has this app", Edit),
+        ("app_tool_missing", "Shop: beans no longer offers this check", "An app no longer offers this check", Edit),
+        ("app_tool_not_read_only", "Troupe can't check Shop: beans safely", "Troupe can't check an app safely", Edit),
+        ("app_check_failed", "Couldn't read what's new in Shop: beans", "Couldn't read what's new in an app", Edit),
+        ("app_items_invalid", "Couldn't read what's new in Shop: beans", "Couldn't read what's new in an app", Edit),
+        ("app_items_too_many", "Shop: beans lists too much at once", "An app lists too much at once", Edit),
+        ("app_moved_away", "Couldn't check Shop: beans", "Couldn't check an app", Wait),
+    ] {
+        for (reason, app, words) in [
+            (format!("{code}: Shop: beans"), Some("Shop: beans"), named),
+            (code.to_owned(), None, nameless),
+            (format!("{code}: "), None, nameless),
+        ] {
+            assert_eq!(reason_words(&reason, "Mia"), words, "{reason}");
+            let failed = run("failed", json!({ "stopReason": reason }));
+            let problem = failed.app_problem().expect("an app problem");
+            assert_eq!((problem.app, problem.remedy()), (app, remedy), "{reason}");
+            assert_eq!(failed.line("Mia", |_| String::new()), words);
+        }
+    }
+    assert_eq!(run("failed", json!({"stopReason": "missed"})).app_problem(), None);
+    assert_eq!(run("succeeded", json!({"stopReason": "app_unavailable: Gmail"})).app_problem(), None);
+}
+
+#[test]
+fn an_event_run_says_how_much_was_new_and_is_never_late() {
+    let of = |count: Value| {
+        let extra = json!({"trigger": "event", "eventCount": count, "startedAt": LATE_MS * 2, "summary": "Answered"});
+        run("succeeded", extra)
+    };
+    for (count, words) in [(json!(3), "Answered · 3 new items"), (json!(1), "Answered · 1 new item"), (json!(0), "Answered")] {
+        let run = of(count);
+        assert!(!run.late());
+        assert_eq!(run.with_items(run.line("Mia", |_| String::new())), words);
+    }
+}
+
+#[test]
+fn records_of_a_host_without_event_facts_still_read() {
+    let old: CrewRoutine = serde_json::from_value(routine("a", "mia")).expect("a routine");
+    assert_eq!((old.events_today, old.failing, old.next_run_at), (None, None, None));
+    assert!(!old.is_failing());
+    let mut new = routine("a", "mia");
+    new["when"] = json!({"kind": "app_items", "server_id": "mail"});
+    new["eventsToday"] = json!(6);
+    new["failing"] = json!(true);
+    new["nextRunAt"] = json!(9);
+    let new: CrewRoutine = serde_json::from_value(new).expect("a routine");
+    assert_eq!((new.events_today, new.failing, new.next_run_at), (Some(6), Some(true), Some(9)));
+    assert!(new.is_failing());
+    assert_eq!(new.app_id(), Some("mail"));
+    assert_eq!(run("succeeded", json!({})).event_count, None);
+    let bare = json!({"runId": "r", "routineId": "a", "memberId": "mia", "status": "succeeded"});
+    assert_eq!(serde_json::from_value::<RoutineRun>(bare).expect("a run").trigger, Trigger::Scheduled);
+    assert_eq!(run("succeeded", json!({"trigger": "a_later_one"})).trigger, Trigger::Unknown);
 }
 
 #[test]

@@ -12,6 +12,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::local_time;
+use super::routine_app::count_today;
 use super::routines::{RUNS_READ, RunsOf};
 use crate::State;
 
@@ -201,7 +202,7 @@ pub(super) fn routine_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine)
 pub(super) fn short_line(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> String {
     let failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
     let paused = !routine.enabled && !routine.spent(crate::ids::now_ms() as i64);
-    if failed && !paused { routine_line(s, m, routine) } else { when_words(routine) }
+    if failed && !paused && count_today(s, routine).is_none() { routine_line(s, m, routine) } else { when_words(routine) }
 }
 
 /// Why the last run failed, once its runs have been read.
@@ -228,6 +229,9 @@ fn last_words(s: &State, m: &CrewMemberView, routine: &CrewRoutine) -> Option<St
     let over = routine.spent(now) && routine.last_run.is_some();
     if !routine.enabled && !over {
         return Some("Paused".to_owned());
+    }
+    if let Some(count) = count_today(s, routine) {
+        return Some(count);
     }
     let last = routine.last_run.as_ref()?;
     let at = last.finished_at?;

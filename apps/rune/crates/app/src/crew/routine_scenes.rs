@@ -58,6 +58,9 @@ fn rows() -> Vec<Value> {
     emails["when"] = json!({"kind": "app_items"});
     emails["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
     emails["upcoming"] = json!([]);
+    emails["eventsToday"] = json!(6);
+    emails["failing"] = json!(false);
+    emails["lastRun"] = json!({"runId": "r2", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
     let mut chase = routine("chase", "mia", "Chase unpaid invoices", "0 9 1,15 * *", 0);
     chase["enabled"] = json!(false);
     chase["armed"] = json!(false);
@@ -71,10 +74,14 @@ pub(super) fn show(s: &mut State, routines: Vec<Value>) {
 
 fn member_runs() -> Vec<Value> {
     let mut failed = run("r3", ("emails", "When a customer emails"), "mia", "failed", today(-10 * HOUR), Value::Null);
-    failed["stopReason"] = json!("app_unavailable: WhatsApp");
+    failed["trigger"] = json!("event");
+    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
+    let mut answered = run("r2", ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!("replied to Bu Sari about beans stock"));
+    answered["trigger"] = json!("event");
+    answered["eventCount"] = json!(3);
     vec![
         run("r1", ("sweep", "Morning inbox sweep"), "mia", "succeeded", today(0), json!("42 emails, 1 needs you")),
-        run("r2", ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!("replied to Bu Sari about beans stock")),
+        answered,
         failed,
     ]
 }
@@ -89,6 +96,52 @@ pub fn routines_scene(s: &mut State) {
     tab(s);
     show(s, rows());
     s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": member_runs() }));
+}
+
+/// An event routine whose app checks fail for `reason`, since just after midnight.
+fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
+    let mut out = rows().swap_remove(1);
+    out["id"] = json!(id);
+    out["name"] = json!(name);
+    out["eventsToday"] = json!(times);
+    out["failing"] = json!(true);
+    out["unseenFailures"] = json!(1);
+    out["lastRun"] = json!({"runId": format!("{id}-failed"), "status": "failed", "finishedAt": today(5 * MINUTE)});
+    let mut stopped = run(&format!("{id}-failed"), (id, name), "mia", "failed", today(MINUTE), Value::Null);
+    stopped["trigger"] = json!("event");
+    stopped["stopReason"] = json!(reason);
+    stopped.as_object_mut().expect("a run").remove("chatId");
+    (out, stopped)
+}
+
+/// `--scene crew-routines-failing`: an app that wants a sign-in, one the routine reads wrong, and
+/// one that did not answer.
+pub fn routines_failing_scene(s: &mut State) {
+    tab(s);
+    let (routines, runs): (Vec<Value>, Vec<Value>) = [
+        failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6),
+        failing("orders", "When an order comes in", "app_items_invalid: Shop: orders", 0),
+        failing("stock", "When beans run low", "app_unavailable: Warehouse", 1),
+    ]
+    .into_iter()
+    .unzip();
+    show(s, routines);
+    s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": runs }));
+}
+
+/// The panel of the one that wants a sign-in, over the runs it had before.
+pub fn panel_sign_in_scene(s: &mut State) {
+    routines_failing_scene(s);
+    let (_, stopped) = failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6);
+    let mut runs = vec![stopped];
+    for (n, (count, words)) in [(3, "Replied to Bu Sari about beans stock"), (1, "Sorted one invoice")].into_iter().enumerate() {
+        let mut done = run(&format!("e{n}"), ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!(words));
+        done["trigger"] = json!("event");
+        done["eventCount"] = json!(count);
+        runs.push(done);
+    }
+    s.crew_ui.routines.fill(RunsOf::Routine("emails".into()), &json!({ "runs": runs }));
+    s.crew_ui.routines.panel = Some("emails".into());
 }
 
 pub fn routines_empty_scene(s: &mut State) {

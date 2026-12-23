@@ -124,7 +124,11 @@ fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, hel
     rows.retain(|id, rows| is_event(id) || rows.len() > MANY);
     slots.retain(|s| !(plain(s) && rows.contains_key(s.routine)));
     for routine in events.iter().copied() {
-        let done = rows.get(routine.id.as_str()).map_or(0, |rows| ran(rows));
+        // The host's own count is whole; the runs listed here may not be.
+        let done = match routine.events_today {
+            Some(times) => usize::try_from(times).unwrap_or(usize::MAX),
+            None => rows.get(routine.id.as_str()).map_or(0, |rows| ran(rows)),
+        };
         slots.push(slot(routine, now, Went::AllDay { done, held: held(&routine.member_id, now) }));
     }
     for (_, rows) in rows.iter().filter(|(id, _)| !is_event(id)) {
