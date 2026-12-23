@@ -251,7 +251,7 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
         .focus_return(anchor_key)
         .child(body);
     let panel = shadows(panel, &t.shadows.elevation_md).modal_surface(true, |s: &mut State| s.close(KEY));
-    at_anchor(anchor_key, Placement::BottomStart, 6.0, panel, layer);
+    at_anchor(anchor_key, Placement::BottomStart, 6.0, ui::overlay::grow(panel, Placement::BottomStart, t), layer);
 }
 
 fn host_row(

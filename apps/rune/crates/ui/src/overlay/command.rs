@@ -195,8 +195,9 @@ impl<'a> Command<'a> {
             .fill(c.card)
             .border(1.0, c.border);
         let card = clipped(card, 16.0, col().padding(1.0).child(self.shell(t, true)));
-        let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{key}-scrim"), c.overlay.alpha(0.4)));
-        layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
+        let place = col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card);
+        layer.push(animate(place, OverlayMotion::Dialog, t));
     }
 }

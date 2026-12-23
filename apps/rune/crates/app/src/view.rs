@@ -440,9 +440,12 @@ fn rail_toggle(t: &Tokens, expanded: bool) -> El {
     } else {
         &i::PANEL_LEFT_EXPAND
     };
+    // The rail takes 200 ms both ways (`RAIL_WIDTH_MS`).
+    let curve = ui::motion::panel_layout(t, true);
     shell::rail_button(t, glyph, RAIL_TOGGLE, 28.0, 14.0, false)
         .key("rail-toggle")
-        .on_press(move |s: &mut State| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.motion_curve(curve);
             s.layout_step(LayoutEvent::SetRailExpanded(json!(!expanded)))
         })
 }
@@ -710,19 +713,19 @@ fn main_body(s: &State, t: &'static Tokens) -> El {
     }
 }
 
-fn close_panel(s: &mut State) {
-    s.layout_step(LayoutEvent::SetSidePanelVisible(json!(false)));
-}
-
 fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) -> El {
     let project = s
         .active_project()
         .map(|p| p.id.as_str())
         .unwrap_or_default();
     let tab = s.layout.tab(project);
+    let curve = ui::motion::panel_layout(t, false);
     let close = shell::rail_button(t, &i::X, "Close panel", 28.0, 13.0, false)
         .key("close-panel")
-        .on_press(close_panel);
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.motion_curve(curve);
+            s.layout_step(LayoutEvent::SetSidePanelVisible(json!(false)));
+        });
     let (mut actions, badge, body) = match tab {
         Tab::Explorer => {
             let actions = ui::explorer::header_actions(s, explorer_host::get, explorer_host::lens, t, layer);
@@ -753,8 +756,11 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
     // Switching side panel views swaps its header and body whole, as a tab switch does.
     let panel = col();
     let panel = if ui::workspace::swapped("side-panel", tab.label().to_string()) { panel.instant_changes() } else { panel };
+    let (enter, exit) = ui::motion::panel(t);
     panel
         .key("side-panel")
+        .transition(rune::Transition::opacity())
+        .transition_motion(enter, exit)
         .role("complementary")
         .label("Side panel")
         .w(s.width(Edge::SidePanel) as f32)

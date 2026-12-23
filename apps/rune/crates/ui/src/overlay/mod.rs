@@ -47,6 +47,9 @@ mod tests;
 #[cfg(test)]
 #[path = "reach_tests.rs"]
 mod reach_tests;
+#[cfg(test)]
+#[path = "exit_tests.rs"]
+mod exit_tests;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -210,9 +213,29 @@ const SHEET_IN_MS: f32 = 300.0;
 const SHEET_OUT_MS: f32 = 200.0;
 
 /// `e` entering and leaving as `kind` does ([`motion`]).
+///
+/// Put it on the outermost element the overlay pushes. Rune runs only that element's exit: what
+/// is inside rides along, and an outer element with no motion leaves on Rune's default fade.
 pub fn animate(e: El, kind: OverlayMotion, t: &Tokens) -> El {
     let (tx, enter, exit) = motion(kind, t);
     e.transition(tx).transition_motion(enter, exit)
+}
+
+/// `e`, an anchored popover, growing out of its trigger at `placement` ([`OverlayMotion::Popper`]).
+pub fn grow(e: El, placement: Placement, t: &Tokens) -> El {
+    animate(e, OverlayMotion::Popper { anchor: placement_anchor(placement) }, t)
+}
+
+/// The full-width layer that centres a dialog `top` points down the window. It is as tall as its
+/// card, so the card scales about its own middle.
+pub fn top_layer(key: &str, top: f32, card: El, t: &Tokens) -> El {
+    let layer = rune::col().key(key).pin(Some(0.0), Some(top), Some(0.0), None).items_center().px(16.0).child(card);
+    animate(layer, OverlayMotion::Dialog, t)
+}
+
+/// The wash under a [`top_layer`] dialog.
+pub fn top_scrim(key: &str, t: &Tokens) -> El {
+    scrim_animated(t, key.to_owned(), t.colors.overlay.alpha(0.4)).backdrop_blur(4.0)
 }
 
 /// The curve a stack's layout changes (a toast pile spreading) run on: 250 ms on
@@ -265,9 +288,10 @@ pub(crate) fn window_height() -> Option<f32> {
 
 /// The full-window layer a centred modal sits in, 16 px in from every edge. With the window's
 /// height `fit` known, a card taller than the window scrolls in the layer instead of running off
-/// screen (its most is the window less 32); one that fits stays centred.
-pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
-    let layer = rune::col().key(key).absolute(0.0, 0.0).w_full().h_full();
+/// screen (its most is the window less 32); one that fits stays centred. The layer carries the
+/// dialog's motion ([`animate`]); its middle is the card's.
+pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, fit: Option<f32>) -> El {
+    let layer = animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full(), OverlayMotion::Dialog, t);
     match fit {
         Some(h) => layer
             .scroll(rune::ScrollSpec { stick_bottom: false })
