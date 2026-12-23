@@ -4157,7 +4157,7 @@
   },
   {
     "file": "ws-watch.json",
-    "name": "crew.group.deleted",
+    "name": "crew.group.delta.deleted",
     "_handwritten": true,
     "source": "src-tauri/src/crew/rooms/watch.rs",
     "frame": {

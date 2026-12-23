@@ -8,9 +8,9 @@ use std::sync::Arc;
 use super::*;
 use crate::crew::home::{LET_GO_DIR, MEMORY_FILE, ROLE_FILE};
 use crate::crew::model::{
-    Initiative, MemberBrain, Notify, PendingMove, MAX_BRIEF_BYTES, MAX_CONFIG_VALUE_BYTES,
-    MAX_GROUPS, MAX_ID_CHARS, MAX_KEY_CHARS, MAX_LIST_ENTRIES, MAX_MEMBERS, MAX_NAME_CHARS,
-    MAX_ROLE_BYTES,
+    CrewGroup, Initiative, MemberBrain, Notify, PendingMove, MAX_BRIEF_BYTES,
+    MAX_CONFIG_VALUE_BYTES, MAX_GROUPS, MAX_ID_CHARS, MAX_KEY_CHARS, MAX_LIST_ENTRIES, MAX_MEMBERS,
+    MAX_NAME_CHARS, MAX_ROLE_BYTES,
 };
 
 pub(super) fn member(id: &str) -> CrewMember {
