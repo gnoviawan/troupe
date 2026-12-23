@@ -168,6 +168,14 @@ proptest! {
                 Err(other) => panic!("step {step}: subscriber {other:?}"),
             };
             prop_assert_eq!(received, sent, "step {} {:?}: the subscriber", step, op);
+            // Nothing more: an op emits at most one event, so a duplicate fails here, at the
+            // step that sent it, even on the last step.
+            prop_assert!(
+                matches!(events.try_recv(), Err(TryRecvError::Empty)),
+                "step {} {:?}: an extra event",
+                step,
+                op
+            );
 
             for (t, id) in TERMINALS.iter().enumerate() {
                 let s = hub.snapshot(id);
