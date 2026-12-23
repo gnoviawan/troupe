@@ -96,7 +96,7 @@ pub(crate) enum Held {
 impl Held {
     pub(crate) fn is_bare_health(&self) -> bool {
         match self {
-            Held::Request(_, tag) | Held::Stream(_, tag) => bare_health(tag),
+            Held::Request(request, _) | Held::Stream(request, _) => bare_health(request),
             Held::Media(_) | Held::WebImage(_) => false,
         }
     }

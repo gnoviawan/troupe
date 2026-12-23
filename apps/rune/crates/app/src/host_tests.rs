@@ -1,7 +1,8 @@
 use serde_json::json;
 
-use crate::host::{self, Fetch};
-use crate::settings_server::AboutFetch;
+use client::http::HttpRequest;
+
+use crate::host;
 
 const HEALTH: &[u8] = br#"{"status":"ok","allowRemoteWrites":true,"standaloneServer":true,"remotePolicy":"unrestricted"}"#;
 
@@ -11,9 +12,8 @@ fn a_host_offline_probe_reads_bare_health_json() {
     let detail = envelope.expect_err("a bare /health body is not a Troupe envelope").to_string();
     assert!(detail.contains("not a Troupe body"), "{detail}");
 
-    assert!(host::bare_health(&Fetch::HostHealth));
-    assert!(host::bare_health(&Fetch::About(AboutFetch::TunnelHealth)));
-    assert!(!host::bare_health(&Fetch::Shells));
+    assert!(host::bare_health(&HttpRequest::get("/health")));
+    assert!(!host::bare_health(&HttpRequest::get("/mcp-catalog/status")));
 
     let body = host::decode_bare_health(HEALTH).expect("the probe accepts bare /health JSON");
     assert_eq!(body, json!({"status":"ok","allowRemoteWrites":true,"standaloneServer":true,"remotePolicy":"unrestricted"}));
