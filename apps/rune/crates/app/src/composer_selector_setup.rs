@@ -370,6 +370,8 @@ impl State {
         if cwd.is_empty() || !self.session.composer.agents.iter().any(|a| a.id == config_id) {
             return;
         }
+        // Another start of the agent has a use of its own, so a search no longer ends it.
+        self.session.composer.selector.search_loads.remove(&(config_id.to_owned(), cwd.clone()));
         if fresh {
             self.acp_step(Event::CancelPreparedChat(model::acp::State::prepare_key(
                 config_id, &cwd,

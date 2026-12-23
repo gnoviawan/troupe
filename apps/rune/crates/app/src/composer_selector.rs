@@ -693,18 +693,20 @@ impl State {
             };
             log::info!("[composer] starting an agent silently to list its models for a search");
             self.draft_mut(&host).selector.late.push(id.clone());
-            self.session.composer.selector.search_loads.insert((id.clone(), ctx.cwd));
             self.selector_setup_prepare(&host, &id, false);
+            self.session.composer.selector.search_loads.insert((id, ctx.cwd));
             changed = true;
         }
         changed
     }
 
-    /// Whether a composer on screen shows or runs the agent, so its prepared session has a use.
+    /// Whether a composer on screen or the sub-agents page shows the agent, so its prepared
+    /// session has a use.
     fn selector_agent_in_use(&self, config_id: &str) -> bool {
         let mut hosts = self.open_selector_hosts();
         hosts.extend(self.session.composer.attach.shown.borrow().iter().cloned());
         self.session.composer.launching.is_some()
+            || self.subagents_shown().iter().any(|id| id == config_id)
             || hosts.iter().any(|host| {
                 self.shown_agent_id(host).as_deref() == Some(config_id)
                     || self.draft(host).is_some_and(|d| d.selector.viewed_agent() == Some(config_id) || d.selector.setup_config_id.as_deref() == Some(config_id))

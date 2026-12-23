@@ -147,24 +147,30 @@ impl State {
         false
     }
 
-    /// While the page shows an expanded profile, or a model chip's menu is open, its agent is
-    /// kept prepared: when its prepared session goes away it is prepared again (the
-    /// `shouldPrepare` effect, which reruns as `prepared` turns false).
-    pub(crate) fn subagents_tick(&mut self) {
+    /// The agents the page reads the options of: those of the expanded profile and of the open
+    /// model menu.
+    pub(crate) fn subagents_shown(&self) -> Vec<String> {
         let showing = self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_subagents::PAGE;
         if !showing {
-            return;
+            return Vec::new();
         }
         let ui = &self.subagents_ui;
-        let ids: Vec<String> = ui.expanded.iter().chain(ui.model_menu.iter()).cloned().collect();
-        for id in ids {
-            let agent = self
-                .subagents_profile(&id)
-                .filter(|p| p.get("agentName").is_some_and(|n| !n.is_null()))
-                .and_then(|p| p["agentId"].as_str().map(str::to_owned));
-            if let Some(agent) = agent
-                && self.subagents_watch_prepare(&agent)
-            {
+        ui.expanded
+            .iter()
+            .chain(ui.model_menu.iter())
+            .filter_map(|id| {
+                self.subagents_profile(id)
+                    .filter(|p| p.get("agentName").is_some_and(|n| !n.is_null()))
+                    .and_then(|p| p["agentId"].as_str().map(str::to_owned))
+            })
+            .collect()
+    }
+
+    /// While the page shows an agent, it is kept prepared: when its prepared session goes away
+    /// it is prepared again (the `shouldPrepare` effect, which reruns as `prepared` turns false).
+    pub(crate) fn subagents_tick(&mut self) {
+        for agent in self.subagents_shown() {
+            if self.subagents_watch_prepare(&agent) {
                 self.subagents_start_prepare(&agent, false);
             }
         }

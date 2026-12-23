@@ -198,6 +198,15 @@ fn matches_of_an_agent_the_search_started_go_under_the_rows_already_there() {
 }
 
 #[test]
+fn the_highlight_stays_on_a_row_when_the_list_gets_shorter() {
+    let ui = PanelUiState { highlight: Some(2), ..PanelUiState::default() };
+    let at = |own: &[CatalogModel]| row_name(panel(&ui, own, "Opus").highlighted_row());
+    assert_eq!(at(&[model("Opus"), model("Sonnet"), model("Haiku")]).as_deref(), Some("Haiku"));
+    assert_eq!(at(&[model("Opus"), model("Sonnet")]).as_deref(), Some("Sonnet"));
+    assert_eq!(at(&[]), None);
+}
+
+#[test]
 fn a_search_names_the_agents_whose_models_were_never_listed() {
     let configs = [stored(CLAUDE, "Claude Code"), stored(CODEX, "Codex")];
     let entries = [ready(CLAUDE, "Claude Code"), ready(CODEX, "Codex")];

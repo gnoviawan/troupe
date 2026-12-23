@@ -37,12 +37,13 @@ const GAP: f32 = 6.0;
 const CHEVRON: f32 = 14.0;
 
 /// Whether every level's name fits its segment of an equal split of a track `width` wide. Levels
-/// that would be cut open a flyout instead.
-fn fits_track(choices: &[OptionChoice], width: f32, scale: Scale) -> bool {
+/// that would be cut, or too narrow for a finger, open a flyout instead.
+pub(super) fn fits_track(choices: &[OptionChoice], width: f32, scale: Scale) -> bool {
     let font = if scale.phone { TEXT_TOUCH_MEDIUM } else { TEXT_XS_MEDIUM };
     let n = choices.len() as f32;
-    let each = (width - 6.0 - 2.0 * (n - 1.0)) / n - 8.0;
-    choices.len() > 1 && choices.iter().all(|c| text_width(&c.name, font) <= each)
+    let segment = (width - 6.0 - 2.0 * (n - 1.0)) / n;
+    let each = segment - 8.0;
+    choices.len() > 1 && (!scale.touch || segment >= 44.0) && choices.iter().all(|c| text_width(&c.name, font) <= each)
 }
 
 /// The key of an option's control, and of what focus lands on in it.

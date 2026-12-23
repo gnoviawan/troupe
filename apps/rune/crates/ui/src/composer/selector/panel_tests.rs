@@ -302,6 +302,8 @@ fn favorites_list_the_starred_models_of_every_agent() {
     let mut rt = shown(Sample::Favorites);
     let row = format!("fav-{}", model::selector::favorite_id(&model::selector::favorite_key(samples::CODEX, "GPT-5.2-Codex", None)));
     assert_eq!(at(&rt, &format!("{row}-btn")).label.as_deref(), Some("GPT-5.2-Codex · Codex"), "another agent's favorite names its agent");
+    let help = at(&rt, &format!("{row}-btn")).help.expect("a tooltip");
+    assert!(help.starts_with("GPT-5.2-Codex\n\nCodex"), "under the pointer too, since two agents can share a glyph: {help:?}");
     assert!(at(&rt, "tab-favorites").fill.a > 0.0, "its tile is the open one");
     tap(&mut rt, &format!("{row}-btn"));
     let picked = |act: Option<&SelectorAct>| matches!(act, Some(SelectorAct::PickModel { config_id: Some(id), model_id, .. }) if id == samples::CODEX && model_id == "GPT-5.2-Codex");

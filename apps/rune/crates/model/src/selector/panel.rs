@@ -697,7 +697,9 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             late: &inp.ui.late,
         },
     );
-    let highlight = inp.ui.highlight.or(searching.then_some(0));
+    // A list that lost its last rows (a favorite taken out) keeps the highlight on its last one.
+    let rows: usize = list.iter().map(|section| section.shown().len()).sum();
+    let highlight = inp.ui.highlight.or(searching.then_some(0)).map(|at| at.min(rows.saturating_sub(1)));
     let listed = |id: &str| {
         if same_config(Some(id), effective_id.as_deref()) {
             // An agent that answered without a list gives no model choice.

@@ -160,14 +160,18 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
     let glyph = args.glyph.as_ref().map(|data| row().w(16.0).center().child(agent_glyph(t, spec.agent_icons, data, 16.0, c.foreground.alpha(0.8))));
     let mut words = text(name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().min_w(0.0);
     let description = args.description.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != name);
-    if description.is_none() {
+    // Favorites mixes agents, and two of them can share a glyph.
+    let agent = args.agent_name.as_deref().filter(|_| args.in_favorites);
+    let said = description.is_some() || agent.is_some();
+    if !said {
         words = words.help_when_truncated(name.clone());
     }
-    let lines = if scale.touch { description } else { None };
+    let lines = (scale.touch && said).then(|| agent.into_iter().chain(description).collect::<Vec<_>>().join(" · "));
+    let two_lines = lines.is_some();
     if let Some(d) = lines {
-        words = col().child(words).child(text(d.to_owned()).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
+        words = col().child(words).child(text(d).font(scale.words()).color(c.muted_foreground).single_line().truncate().a11y_hidden());
     }
-    let height = if lines.is_some() && scale.phone { 56.0 } else { scale.row() };
+    let height = if two_lines && scale.phone { 56.0 } else { scale.row() };
     let mut main = row()
         .key(format!("{}-btn", args.key))
         .role("button")
@@ -186,8 +190,8 @@ pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>,
         .disabled(disabled)
         .children(glyph)
         .child(words.grow(1.0).shrink().min_w(0.0));
-    if description.is_some() && !scale.touch {
-        main = main.help(row_tooltip(&name, None, description));
+    if said && !scale.touch {
+        main = main.help(row_tooltip(&name, agent, description));
     }
     if !disabled {
         let (on, pick) = (hooks.act.clone(), args.pick);

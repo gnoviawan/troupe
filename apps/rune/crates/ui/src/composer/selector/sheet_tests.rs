@@ -227,6 +227,23 @@ fn the_context_ends_the_options_and_warns_as_it_nears_the_limit() {
 }
 
 #[test]
+fn a_favorite_names_its_agent_on_its_second_line() {
+    let rt = sheet(Sample::Favorites, 390.0);
+    assert!(rt.elements().iter().filter_map(|e| e.text.as_deref()).any(|t| t == "Codex" || t.starts_with("Codex · ")));
+}
+
+#[test]
+fn an_effort_track_keeps_a_fingers_targets() {
+    let levels = |n: usize| -> Vec<model::selector::OptionChoice> {
+        (1..=n).map(|i| model::selector::OptionChoice { value: i.to_string(), name: i.to_string(), description: None, unavailable: false }).collect()
+    };
+    let (phone, pointer) = (super::rows::Scale { touch: true, phone: true }, super::rows::Scale { touch: false, phone: false });
+    let fits = |n: usize, scale| super::options::fits_track(&levels(n), 296.0, scale);
+    assert!(fits(6, phone) && !fits(8, phone), "8 levels are 34 points each, so they open a menu");
+    assert!(fits(8, pointer));
+}
+
+#[test]
 fn the_search_field_shows_its_edge() {
     let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
     let field = at(&sheet(Sample::ManyModels, 390.0), "selector-search-band");

@@ -1084,6 +1084,22 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
 }
 
 #[test]
+fn a_search_leaves_a_session_that_something_else_started_again() {
+    let (mut s, host) = searching("o");
+    s.selector_act(&host, SelectorAct::Open(false), &mut rune::Tx::default());
+    s.selector_refresh_prepare(&host, "agent-2");
+    s.flush_chat();
+    let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("agent 2 starts").0;
+    s.apply(Output::Reply { call: spawn, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
+    s.flush_chat();
+    let (create, _) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("its session");
+    s.apply(Output::Reply { call: create, result: Ok(Some(json!({ "sessionId": "warm-2" }))) });
+    s.flush_chat();
+    s.selector_search_tick();
+    assert!(s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "the refresh's session stays");
+}
+
+#[test]
 fn an_open_panel_without_a_search_starts_no_other_agent() {
     let (mut s, host) = searching("");
     assert!(started(&s).is_empty());
