@@ -10,7 +10,12 @@ use super::state::{self, Choice};
 use super::{utc_day, ConsentChange, Telemetry, TelemetryView};
 
 fn open_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
-    let telemetry = Telemetry::open(dir.to_path_buf(), sessions_dir, Surface::Server, false);
+    let telemetry = Telemetry::open(
+        dir.to_path_buf(),
+        || super::has_saved_chats(sessions_dir),
+        Surface::Server,
+        false,
+    );
     *telemetry.env.lock() = EnvSwitches::default();
     telemetry
 }
@@ -202,7 +207,7 @@ fn unknown_consent_fields_are_refused() {
 fn spooled_events_follow_the_consent_in_force_but_the_opt_out_always_leaves() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = open_without_off_switch(dir.path());
-    assert!(telemetry.spooled_event_allowed("daily_ping"));
+    assert!(may_leave(&telemetry, "daily_ping"));
 
     telemetry
         .update(&ConsentChange {
@@ -212,9 +217,9 @@ fn spooled_events_follow_the_consent_in_force_but_the_opt_out_always_leaves() {
         })
         .unwrap();
 
-    assert!(!telemetry.spooled_event_allowed("daily_ping"));
-    assert!(telemetry.spooled_event_allowed("telemetry_opted_out"));
-    assert!(!telemetry.spooled_event_allowed("an_event_no_catalog_lists"));
+    assert!(!may_leave(&telemetry, "daily_ping"));
+    assert!(may_leave(&telemetry, "telemetry_opted_out"));
+    assert!(!may_leave(&telemetry, "an_event_no_catalog_lists"));
 }
 
 #[test]
@@ -252,6 +257,10 @@ fn a_long_running_host_pings_at_start_and_spreads_the_next_day_over_an_hour() {
     assert!(queued_names(&restarted).is_empty(), "waits past 00:00 UTC");
     restarted.queue_daily_ping(midnight + chrono::Duration::minutes(60));
     assert_eq!(queued_names(&restarted), vec!["daily_ping"]);
+}
+
+fn may_leave(telemetry: &Telemetry, name: &str) -> bool {
+    telemetry.may_leave_now(name, &telemetry.view().install_id)
 }
 
 fn an_exception() -> TelemetryEvent {
@@ -574,6 +583,7 @@ fn a_forced_heartbeat_sends_the_saved_week_and_starts_a_new_one() {
     let props = sent.event.properties();
     assert_eq!(props["terminals_7d"], 1);
     assert_eq!(props["subagents_7d"], 1);
+    restarted.save_tally();
     assert_eq!(heartbeat::load(dir.path()).terminals, 0);
 }
 
@@ -615,6 +625,38 @@ fn an_upgraded_install_with_saved_chats_sends_only_install_first_seen() {
         queued_names(&restarted).is_empty(),
         "the silent marks are saved"
     );
+}
+
+#[test]
+fn a_chat_that_is_only_in_the_older_history_counts_as_a_saved_chat() {
+    let (state_dir, sessions) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let had_chats = || super::had_chats(state_dir.path(), sessions.path());
+    assert!(!had_chats());
+
+    let older =
+        crate::acp::ChatHistoryStore::open(state_dir.path().join("acp-chat-history")).unwrap();
+    assert!(
+        !had_chats(),
+        "the desktop app creates an empty store at every start"
+    );
+
+    let chat = serde_json::json!({
+        "metadata": {
+            "id": "legacy-1",
+            "agentId": "agent-1",
+            "title": "Legacy",
+            "cwd": "/tmp",
+            "projectId": "project-1",
+            "createdAt": 1,
+            "lastActivityAt": 2,
+            "messageCount": 0,
+            "lastSeq": 0,
+            "status": "closed",
+        },
+        "messages": [],
+    });
+    older.save("legacy-1", chat).unwrap();
+    assert!(had_chats());
 }
 
 #[test]
@@ -681,7 +723,7 @@ fn the_owner_link_waits_for_the_notice_and_never_leaves_when_usage_is_denied() {
         .unwrap();
     telemetry.record(owner());
     assert!(queued_names(&telemetry).is_empty(), "usage denied");
-    assert!(!telemetry.spooled_event_allowed("install_owner_observed"));
+    assert!(!may_leave(&telemetry, "install_owner_observed"));
 
     telemetry
         .update(&ConsentChange {

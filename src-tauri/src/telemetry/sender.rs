@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::catalog::{EventSpec, TelemetryEvent, Tier};
@@ -84,6 +86,8 @@ pub enum SendOutcome {
     Delivered,
     Retry(String),
     Drop(String),
+    /// Consent left nothing to send.
+    Withheld,
 }
 
 pub fn classify_status(status: u16) -> SendOutcome {
@@ -97,6 +101,7 @@ pub fn classify_status(status: u16) -> SendOutcome {
 pub struct Transport {
     client: reqwest::Client,
     endpoint: String,
+    withdrawn: Arc<Notify>,
 }
 
 impl Transport {
@@ -109,7 +114,14 @@ impl Transport {
         Ok(Self {
             client,
             endpoint: endpoint.into(),
+            withdrawn: Arc::default(),
         })
+    }
+
+    /// `withdrawn` wakes a [`Self::post`] whose consent may be gone.
+    pub fn stopped_by(mut self, withdrawn: Arc<Notify>) -> Self {
+        self.withdrawn = withdrawn;
+        self
     }
 
     pub fn from_env() -> reqwest::Result<Self> {
@@ -121,7 +133,27 @@ impl Transport {
         Self::new(endpoint)
     }
 
-    pub async fn post(&self, body: &[u8]) -> SendOutcome {
+    /// `body` holds what may leave under the consent in force now, `None` for
+    /// nothing. It is asked right before the request, and again when consent
+    /// is withdrawn before the reply: connecting can take seconds, and a
+    /// request that is not on the wire by then must not go. Events keep their
+    /// uuid, so asking the ingest twice does not count them twice.
+    pub async fn post(&self, mut body: impl FnMut() -> Option<Vec<u8>>) -> SendOutcome {
+        loop {
+            // Created before `body` runs, so no withdrawal falls in between.
+            let withdrawn = self.withdrawn.notified();
+            let Some(body) = body() else {
+                return SendOutcome::Withheld;
+            };
+            tokio::select! {
+                biased;
+                () = withdrawn => {}
+                outcome = self.send(&body) => return outcome,
+            }
+        }
+    }
+
+    async fn send(&self, body: &[u8]) -> SendOutcome {
         let result = self
             .client
             .post(&self.endpoint)
