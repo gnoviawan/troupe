@@ -409,8 +409,8 @@ impl RunLedgerStore {
 
     /// Put `entries` in the store, keeping the store-owned resume fields of
     /// the entries they replace, and the wake owed for the same end. Then
-    /// prune and snapshot. An entry of a deleted chat is dropped instead. The caller commits the snapshot after
-    /// releasing its run lock.
+    /// prune and snapshot. An entry of a deleted chat is dropped instead. The
+    /// caller commits the snapshot after releasing its run lock.
     pub(crate) fn stage_upserts(&self, entries: Vec<LedgerEntry>, now_ms: u64) -> LedgerWrite {
         let mut runs = self.runs.lock();
         for mut entry in entries {

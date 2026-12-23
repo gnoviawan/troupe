@@ -602,7 +602,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_requests` | read | `{requests}`: pending first, then the last 50 resolved; see Crew approvals below. |
 | `crew_rules` | read | `{rules}`: host-owned member approval rules. |
 | `crew_always_asks` | read | Fixed `[{id, label}]` categories; see Crew approvals below. |
-| `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before anything is rejected or saved). Returns `{requests}`; `CREW_FOLLOW_UP_NOT_DELIVERED` when the chat's agent is not running (the tool is still rejected). The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
+| `crew_request_edit` | command, receipt-only | Write access and `command_id`; `{requestId, text}` rejects the pending tool then queues a replacement user prompt. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before anything is rejected or saved). Returns `{requests}`; the prompt waits when the chat's agent is not running. The reply can hold drafts, so a resend answers a receipt only; the crew watch has the list. |
 | `crew_rule_set_enabled` | command | Write access and `command_id`; `{ruleId, enabled}` returns `{rules}` and publishes the Crew view. Turning a rule on also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved); turning it off does not. |
 | `crew_rule_delete` | command | Write access and `command_id`; `{ruleId}` returns `{rules}` and publishes the Crew view. |
 | `crew_rule_from_request` | command | Write access and `command_id`; `{requestId, label?}` creates or enables the host rule, then answers allow-once; a rule that cannot be saved answers nothing. A signed device must also be allowed to approve (`APPROVE_NOT_ALLOWED` before a rule is saved or the request is answered). Returns `{rule}`. |
@@ -1244,7 +1244,10 @@ stays `skipped`.
   (`{name, message, when, missed?}`, returns `{routineId, revision, whenLabel,
   nextRuns}`). It works only in a member's home chat; any other chat gets
   `not_a_member_chat`. The routine is `proposed` and never runs until
-  `crew_routine_approve`. To try one first, approve with `enabled: false`, then
+  `crew_routine_approve`. Approving raises the `revision`, so a second approval or a
+  delete that still names the proposal's revision is `REVISION_CONFLICT`. Approving
+  a revision that is approved already only turns the routine on or off and keeps
+  the revision. To try one first, approve with `enabled: false`, then
   `crew_routine_run_now`.
 - **Ask** sends a person's sentence (1 to 2048 bytes) as a user turn. The
   transcript shows the sentence as typed; the agent also gets a hidden
@@ -1524,17 +1527,18 @@ Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
 It answers `reject_once` (or cancel), records `edited:true`, then queues a user
 follow-up through shared prompt admission on the same chat with the exact prefix
 `Use this version instead of what you drafted:\n\n`, with `followUp:"queued"`.
-A busy chat is retried for at most two minutes. The outcome is recorded as
-`followUp:"delivered"` once the chat took the message, or `"not_delivered"` (chat
-stayed busy, its agent stopped, or admission failed). While it is queued the text is
-kept in `crew-requests.json`, never in a reply or a watch, and it is removed with
-the outcome. After a host restart the host sends it when the chat is open again,
-under the same turn id, so a chat that already took it does not run it twice; it
-does not open the chat for it. It becomes `not_delivered` 24 hours after the
-answer, or at start when no text was kept: a text that looks like it holds a
-credential is not written to disk. If the chat has no running agent when the edit
-is answered, the reply is `CREW_FOLLOW_UP_NOT_DELIVERED` and the request records
-`edited:true, followUp:"not_delivered"`; the tool was still rejected. Unknown or
+The host keeps trying for 24 hours after the answer while the chat is busy, has no
+running agent or refuses the turn, and sends the edits of one chat in the order they
+were answered. The outcome is recorded as `followUp:"delivered"` once the chat took
+the message, or `"not_delivered"` when the 24 hours are over or the chat was deleted.
+While it is queued the text is kept in `crew-requests.json`, never in a reply or a
+watch, and it is removed with the outcome. After a host restart the host sends it
+when the chat is open again, under the same turn id, so a chat that already took it
+does not run it twice; it does not open the chat for it. A text that looks like it
+holds a credential is sent too, but never written to disk, so after a restart that
+edit is `not_delivered`. An edit whose chat no longer exists at start is
+`not_delivered` as well. A copy of an unreadable `crew-requests.json` that the host
+set aside is removed after 24 hours when it holds edited text. Unknown or
 non-pending ids and invalid fields return `VALIDATION_ERROR`.
 
 Host auto-approval checks the fixed guard before rules and member AllowAll.
@@ -1568,9 +1572,14 @@ content, or in a tool or action whose name does not say it.
 A call posts publicly when its tool name, or an action in the arguments of a
 generic tool, says it publishes to an audience: `publish`, a new post, tweet or
 reel (`create_post`, `LINKEDIN_CREATE_POST`), or `post`/`share` of an update,
-status or story. A message to a person, a channel or a thread, a comment, an HTTP
-`post_request`, a draft, and reading or removing a post are not public posts.
-The host cannot recognize a post whose name does not say it.
+status or story. When the tool's name or its MCP server names a public network
+(LinkedIn, YouTube, Reddit and similar), an upload, a submission or anything else
+that is created or shared there counts too (`youtube_upload_video`), and an action
+that is only a verb is read together with the tool's name (`manage` on such a
+server with `{action: "create"}`). A message to a person, a channel or a thread, a
+comment, an HTTP `post_request`, a draft, and reading or removing a post are not
+public posts. The host cannot recognize a post on a network it does not know, or one
+whose name does not say it.
 
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and
