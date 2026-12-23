@@ -118,6 +118,14 @@ fn only_tools_with_an_audience_post_publicly() {
         "create_blog_post", "schedule_post", "submit_reddit_post", "TWITTER_CREATION_OF_A_POST", "LINKEDIN_CREATE_LINKED_IN_POST",
         "instagram_media_publish", "post_status_update", "post_to_linkedin", "post_to_x", "mcp__linkedin__share",
         "mcp__twitter__post", "linkedin_post", "createpost", "search_and_create_post",
+        // Whatever is made on a public network, or by an app that posts to them.
+        "YOUTUBE_UPLOAD_VIDEO", "TIKTOK_UPLOAD_VIDEO", "FACEBOOK_UPLOAD_VIDEO", "mcp__instagram__upload_photo",
+        "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE", "WORDPRESS_CREATE_PAGE", "mcp__medium__create_article", "MEDIUM_CREATE_ARTICLE",
+        "mcp__x__create_thread", "mcp__threads__create_thread", "mcp__reddit__submit", "mcp__reddit__create_submission",
+        "mcp__bluesky__create_record", "mcp__mastodon__create_status", "mcp__mastodon__toot", "mcp__buffer__create_update",
+        // `publish` wins over what it publishes, and a detail of the post is not the post.
+        "mcp__webflow__collections_items_publish_items", "publish_template", "create_post_with_tags", "create_post_in_category",
+        "create_post_from_draft",
     ] {
         assert!(posts_publicly(name), "must ask: {name}");
     }
@@ -132,7 +140,34 @@ fn only_tools_with_an_audience_post_publicly() {
         "update_post", "delete_post", "unpublish_page", "cancel_scheduled_post",
         // Not live, or something else.
         "create_draft_post", "create_post_category", "create_story", "create_pull_request", "update_status", "Bash", "Write", "",
+        "add_tag_to_post", "create_post_template", "create_tag_for_post",
+        // Private on a network, or no network at all.
+        "mcp__x__create_draft", "TWITTER_CREATE_DM", "mcp__twitter__create_dm_conversation", "LINKEDIN_CREATE_COMMENT",
+        "mcp__facebook__create_reply", "mcp__reddit__create_message", "mcp__bluesky__create_session", "mcp__youtube__get_upload_status",
+        "mcp__instagram__share_count", "mcp__docs__create_document", "GOOGLEDOCS_CREATE_DOCUMENT", "mcp__notion__create_page",
+        "mcp__drive__upload_file", "mcp__drive__share_file", "mcp__calendar__create_event", "create_medium_task", "mcp__nvim__create_buffer",
+        "mcp__mail__create_threads", "mcp__slack__create_channel", "mcp__github__create_issue", "submit_form",
     ] {
         assert!(!posts_publicly(name), "must not ask: {name}");
     }
+}
+
+#[test]
+fn a_bare_action_posts_where_the_tool_is_on_a_network() {
+    for (verb, name) in [
+        ("post", "mcp__twitter__manage"), ("create", "mcp__x__tweets"), ("create", "manage_posts"), ("share", "mcp__linkedin__content"),
+        ("upload", "mcp__youtube__videos"), ("create", "linkedin_api"),
+    ] {
+        assert_eq!(bare_post_verb(verb), Some(verb));
+        assert!(!posts_publicly(name), "the name alone says nothing: {name}");
+        assert!(posts_as(verb, name), "must ask: {verb} {name}");
+    }
+    for (verb, name) in [
+        ("create", "mcp__x__manage_drafts"), ("send", "mcp__twitter__messages"), ("create", "mcp__calendar__manage_event"),
+        ("create", "mcp__notion__pages"), ("post", "mcp__slack__conversations"), ("create", "mcp__linkedin__get_posts"),
+    ] {
+        assert!(!posts_as(verb, name), "must not ask: {verb} {name}");
+    }
+    assert_eq!(bare_post_verb("create document"), None);
+    assert_eq!(bare_post_verb("list"), None);
 }

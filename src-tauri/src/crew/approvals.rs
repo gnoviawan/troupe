@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, bare_post_verb, deletes, deletes_as, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{setup_asks_less, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -74,6 +74,8 @@ pub struct GuardContext {
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
     delete_verbs: Vec<&'static str>,
+    /// Words that make a post and are a whole action, as in `{action: "create"}`.
+    post_verbs: Vec<&'static str>,
 }
 
 impl GuardContext {
@@ -108,6 +110,7 @@ impl GuardContext {
     fn note_action(&mut self, action: &str, longest: usize) {
         if action.len() > 128 || action.split_whitespace().count() > longest { return; }
         self.names_post |= posts_publicly(action);
+        if let Some(verb) = bare_post_verb(action).filter(|verb| !self.post_verbs.contains(verb)) { self.post_verbs.push(verb); }
         match bare_delete_verb(action) {
             Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
             Some(_) => {}
@@ -117,6 +120,10 @@ impl GuardContext {
 
     fn deletes(&self, tool_name: &str) -> bool {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+
+    fn posts(&self, tool_name: &str) -> bool {
+        self.names_post || self.post_verbs.iter().any(|verb| posts_as(verb, tool_name))
     }
 }
 
@@ -313,7 +320,7 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
-    if posts_publicly(tool_name) || context.names_post { return Some("public_posting"); }
+    if posts_publicly(tool_name) || context.posts(tool_name) { return Some("public_posting"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
     if app == App::NotGiven { return Some("unassigned_app"); }
     let unverified = app == App::Unknown

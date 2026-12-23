@@ -111,6 +111,12 @@ fn a_public_post_asks_past_a_rule_and_allow_everything() {
     let context = GuardContext::from_raw(Some(&json!({"tool_slug": "TWITTER_CREATE_POST"})));
     assert_eq!(store.approve_request(&mut generic, &context, &registry()).unwrap(), None);
     assert_eq!(generic.always_asks.as_deref(), Some("public_posting"));
+    // The tool names the network and the arguments the action.
+    let mut managed = request(); managed.tool_name = Some("mcp__twitter__manage".into());
+    let ask = |input: Value| fired_guard(&store.state().members[0], &managed, &GuardContext::from_raw(Some(&input)), &registry());
+    assert_eq!(ask(json!({"action": "post", "text": "We are live"})), Some("public_posting"));
+    assert_ne!(ask(json!({"action": "read"})), Some("public_posting"));
+    assert_ne!(ask(json!({"text": "post"})), Some("public_posting"), "text is not an action");
 }
 
 #[test]
