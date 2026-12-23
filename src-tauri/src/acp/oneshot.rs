@@ -445,7 +445,8 @@ fn is_auth_required(error: &str) -> bool {
 struct ReplyCollector {
     session_id: OnceLock<String>,
     turn: Mutex<TurnCapture>,
-    /// Cancelled by the first tool call of any of the agent's sessions.
+    /// Cancelled by the first tool call of any of the agent's sessions, or the
+    /// first request for one, which the host answers by itself.
     tool_used: CancellationToken,
 }
 
@@ -487,7 +488,7 @@ impl EventSink for ReplyCollector {
             event.type_,
             events::EVENT_TOOL_CALL
                 | events::EVENT_TOOL_CALL_UPDATE
-                | events::EVENT_PERMISSION_REQUEST
+                | events::EVENT_PERMISSION_RESOLVED
         ) {
             self.tool_used.cancel();
         }
