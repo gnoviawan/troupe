@@ -8,7 +8,8 @@
 //! The test plays the host's store for two agents. Each case runs a random mix of:
 //! - an agent refusing a value, or a set whose outcome is unknown;
 //! - a panel read;
-//! - the store answering any call on the wire: done, failed, or done with the reply lost;
+//! - the store answering any call on the wire: done, failed, or the link lost before or after
+//!   it was done;
 //! - a new link.
 //!
 //! After every step, for each agent:
@@ -16,7 +17,7 @@
 //! - at most one save call (its read or its write) is on the wire, and a failed read sends no
 //!   write;
 //! - every refusal is hidden at once, and nothing else is;
-//! - a refusal starts a save unless one is on the wire;
+//! - a refusal starts a save unless one is on the wire, and a panel read retries a failed one;
 //! - with no save call on the wire, an unsaved refusal means the last one failed.
 //!
 //! At the end, a new link and a store that works save every refusal.
@@ -29,8 +30,9 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use super::{RejectedCall, TrySet, rejected_key};
+use super::{TrySet, rejected_key};
 use crate::State;
+use crate::composer::Host;
 
 const CONFIGS: [&str; 2] = ["agent-1", "agent-2"];
 const OPTIONS: [&str; 2] = ["style", "tone"];
@@ -45,6 +47,8 @@ enum Answer {
     Failed,
     /// Done, but the reply is lost with the link.
     ReplyLost,
+    /// The link is lost before anything is stored.
+    Closed,
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +84,7 @@ struct OnWire {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let answer = prop_oneof![4 => Just(Answer::Done), 2 => Just(Answer::Failed), 1 => Just(Answer::ReplyLost)];
+    let answer = prop_oneof![4 => Just(Answer::Done), 2 => Just(Answer::Failed), 1 => Just(Answer::ReplyLost), 1 => Just(Answer::Closed)];
     prop_oneof![
         4 => (0..CONFIGS.len(), 0..OPTIONS.len(), 0..VALUES.len(), prop::bool::weighted(0.85))
             .prop_map(|(config, option, value, refused)| Step::Set { config, option, value, refused }),
@@ -138,7 +142,14 @@ struct World {
 
 impl World {
     fn new(initial: [Option<Value>; 2]) -> Result<Self, TestCaseError> {
-        let state = State::default();
+        let mut state = State::default();
+        for (i, config) in CONFIGS.iter().enumerate() {
+            state
+                .session
+                .composer
+                .namespaces
+                .insert(format!("chat-{i}"), format!("config:{config}"));
+        }
         let seen = state.session.sync.sent.len();
         let of = |v: &Option<Value>| v.as_ref().map_or(Ok(Pairs::new()), pairs);
         Ok(Self {
@@ -154,7 +165,7 @@ impl World {
         })
     }
 
-    /// Take the store calls sent since the last look. `load` marks a read as the panel's.
+    /// Take the store calls sent since the last look. With `load`, the first read is the panel's.
     fn collect(&mut self, load: bool) -> Vec<Kind> {
         let keys = CONFIGS.map(|c| self.state.device_key(&rejected_key(c)));
         let mut new = Vec::new();
@@ -172,7 +183,7 @@ impl World {
                 continue;
             };
             let kind = match kind {
-                WsRequestType::StoreRead if load => Kind::Load,
+                WsRequestType::StoreRead if load && new.is_empty() => Kind::Load,
                 WsRequestType::StoreRead => Kind::Read,
                 WsRequestType::StoreWrite => Kind::Write,
                 _ => continue,
@@ -197,7 +208,7 @@ impl World {
             data,
         } = self.wire.remove(at);
         let stored = &mut self.stored[config];
-        if kind == Kind::Write && answer != Answer::Failed {
+        if kind == Kind::Write && matches!(answer, Answer::Done | Answer::ReplyLost) {
             let before = stored.as_ref().map_or(Ok(Pairs::new()), pairs)?;
             let record = unwrap_stored(data);
             let after = pairs(&record)?;
@@ -227,7 +238,7 @@ impl World {
                 None => json!({ "revision": 0, "value": null }),
             })),
             (Answer::Failed, _) => Err(error("STORE_FAILED")),
-            (Answer::ReplyLost, _) => Err(error("closed")),
+            (Answer::ReplyLost | Answer::Closed, _) => Err(error("closed")),
         };
         if kind == Kind::Load && answer == Answer::Done {
             let seen = stored.as_ref().map_or(Ok(Pairs::new()), pairs)?;
@@ -289,9 +300,21 @@ impl World {
                 );
             }
             Step::Load(config) => {
+                // The panel tries a save that failed again, unless one is on the wire.
+                let retry = self.failed[*config] && !self.saving(*config);
                 self.state
-                    .read_rejected(CONFIGS[*config], RejectedCall::Load);
-                self.collect(true);
+                    .load_rejected(&Host::Chat(format!("chat-{config}")));
+                let want: &[Kind] = if retry {
+                    &[Kind::Load, Kind::Read]
+                } else {
+                    &[Kind::Load]
+                };
+                prop_assert_eq!(
+                    &self.collect(true)[..],
+                    want,
+                    "after a panel read, retry: {}",
+                    retry
+                );
             }
             Step::Answer(..) if self.wire.is_empty() => {}
             Step::Answer(at, answer) => self.answer(at.index(self.wire.len()), *answer)?,
