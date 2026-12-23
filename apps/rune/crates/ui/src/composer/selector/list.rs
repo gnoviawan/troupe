@@ -143,12 +143,13 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
     let only = |e: El| Body { rows: vec![e], below: None };
     match &p.view {
         PanelView::Search { count: 0, .. } => {
-            let detail = not_searched(p).unwrap_or_else(|| "Try another name.".to_owned());
-            only(message(t, "No models or providers match.", Some(&detail), Lead::None, phone))
+            let detail = not_searched(spec).unwrap_or_else(|| "Try another name.".to_owned());
+            let title = if spec.search_loading.is_empty() { "No models or providers match." } else { "No matches yet." };
+            only(message(t, title, Some(&detail), Lead::None, phone))
         }
         PanelView::Search { .. } => Body {
             rows: rows(t, spec, hooks),
-            below: not_searched(p).map(|note| row().w_full().px(PAD + ROW_PX).py(8.0).child(words(note, t.colors.muted_foreground, phone))),
+            below: not_searched(spec).map(|note| row().w_full().px(PAD + ROW_PX).py(8.0).child(words(note, t.colors.muted_foreground, phone))),
         },
         PanelView::Favorites { favorites } if favorites.is_empty() => {
             // A favorite is a row once its provider has listed the model.
@@ -190,15 +191,22 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
     }
 }
 
-/// A search reads the lists the providers gave before, so it says which gave none yet.
-fn not_searched(p: &PanelProjection) -> Option<String> {
-    let names: Vec<&str> = p.unsearched.iter().map(|tab| tab.name.as_str()).collect();
-    let who = match names.len() {
-        0 => return None,
-        1..=3 => names.join(", "),
-        many => format!("{many} providers"),
+/// The providers whose models a search does not show: those still listing them, and those that
+/// could not.
+fn not_searched(spec: &SelectorSpec<'_>) -> Option<String> {
+    let who = |loading: bool| {
+        let names: Vec<&str> =
+            spec.projection.unsearched.iter().filter(|tab| spec.search_loading.contains(&tab.config_id) == loading).map(|tab| tab.name.as_str()).collect();
+        match names.len() {
+            0 => None,
+            1..=3 => Some(names.join(", ")),
+            many => Some(format!("{many} providers")),
+        }
     };
-    Some(format!("Not searched yet: {who}. Open a provider to load its models."))
+    let loading = who(true).map(|who| format!("Loading models from {who}…"));
+    let left = who(false).map(|who| format!("Not searched: {who}. Open a provider to load its models."));
+    let notes: Vec<String> = loading.into_iter().chain(left).collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 /// The sections of the open list with their headings.

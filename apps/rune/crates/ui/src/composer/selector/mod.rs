@@ -143,6 +143,8 @@ pub struct SelectorSpec<'a> {
     pub update_agent_ids: BTreeSet<String>,
     /// The viewed provider may re-read its cached catalog.
     pub can_refresh_models: bool,
+    /// The agents a search waits for: they are starting, or about to, to list their models.
+    pub search_loading: BTreeSet<String>,
     /// A model-catalog refresh for the viewed provider is in flight.
     pub models_refreshing: bool,
     pub empty_chat: bool,

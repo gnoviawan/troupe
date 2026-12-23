@@ -172,6 +172,32 @@ fn a_search_groups_its_matches_by_agent_and_starts_on_the_first() {
 }
 
 #[test]
+fn matches_of_an_agent_the_search_started_go_under_the_rows_already_there() {
+    let all_tabs = panel(&PanelUiState::default(), &[], "").all_tabs;
+    let codex = all_tabs.iter().find(|t| t.config_id == CODEX).cloned().expect("the Codex tab");
+    let hit = |id: &str, name: &str| super::super::panel::ModelHit { config_id: id.to_owned(), model: model(name) };
+    let keys = |others: Vec<super::super::panel::ModelHit>, late: &[&str]| {
+        let view = PanelView::Search { own: vec![model("Opus")], count: others.len() + 2, others, agents: vec![codex.clone()] };
+        let late: Vec<String> = late.iter().map(|id| (*id).to_owned()).collect();
+        let inputs = ListInputs {
+            effective_id: Some(CLAUDE),
+            view_id: Some(CLAUDE),
+            model_value: None,
+            confirm_model: None,
+            all_tabs: &all_tabs,
+            folds: &BTreeMap::new(),
+            late: &late,
+        };
+        list_sections(&view, &inputs).into_iter().map(|s| s.key.trim_start_matches("search:").to_owned()).collect::<Vec<_>>()
+    };
+    let known = hit("c", "Known");
+    assert_eq!(keys(vec![known.clone()], &[]), [CLAUDE, "c", "providers"]);
+    // The rail has "a" and "b" before "c", but "b" answered first and "a" after it.
+    let all = vec![hit("a", "Last"), hit("b", "Late"), hit("b", "Late 2"), known];
+    assert_eq!(keys(all, &["b", "a"]), [CLAUDE, "c", "providers", "b", "a"]);
+}
+
+#[test]
 fn a_search_names_the_agents_whose_models_were_never_listed() {
     let configs = [stored(CLAUDE, "Claude Code"), stored(CODEX, "Codex")];
     let entries = [ready(CLAUDE, "Claude Code"), ready(CODEX, "Codex")];

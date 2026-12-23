@@ -333,15 +333,17 @@ fn a_search_groups_its_matches_by_agent_counts_them_and_dims_the_rest() {
     };
     assert!(dimmed(samples::CODEX), "no match there");
     assert!(!dimmed(samples::CLAUDE) && !dimmed(samples::DROID));
-    assert!(!dimmed(samples::GEMINI), "its models were never listed, so nobody knows");
+    assert!(!dimmed(samples::GEMINI), "its models are not listed yet, so nobody knows");
 }
 
 #[test]
-fn a_search_says_which_providers_it_could_not_look_through() {
-    for sample in [Sample::Search, Sample::NoMatch] {
-        assert!(says(&shown(sample), "Not searched yet: Gemini. Open a provider to load its models."), "{sample:?}");
-    }
-    assert!(!texts(&shown(Sample::Main)).iter().any(|t| t.starts_with("Not searched")), "only a search");
+fn a_search_says_which_providers_it_waits_for_and_which_it_could_not_look_through() {
+    assert!(says(&shown(Sample::Search), "Loading models from Gemini…"), "under the matches it has");
+    let none = shown(Sample::NoMatch);
+    assert!(says(&none, "No models or providers match."));
+    assert!(says(&none, "Not searched: Gemini. Open a provider to load its models."));
+    let noted = |t: &String| t.starts_with("Not searched") || t.starts_with("Loading models");
+    assert!(!texts(&shown(Sample::Main)).iter().any(noted), "only a search");
 }
 
 #[test]

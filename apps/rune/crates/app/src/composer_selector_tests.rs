@@ -1009,6 +1009,93 @@ fn clearing_a_search_starts_the_model_load_the_search_held_back() {
     assert!(matches!(launcher_view(&s, &host), model::selector::PanelView::Loading { .. }));
 }
 
+/// The launcher's panel with agent 1's models saved and agents 2 and 3 never run, after the
+/// saved-list reads answered; `query` is typed.
+fn searching(query: &str) -> (crate::State, Host) {
+    let (mut s, host) = with_catalog();
+    let agent = |n: u8| json!({ "id": format!("agent-{n}"), "name": format!("Agent {n}"), "command": "agent", "args": [], "env": {} });
+    s.agents_loaded(Some(json!([agent(1), agent(2), agent(3)])));
+    s.open_new_chat(None, None, "test");
+    let from = s.session.sync.sent.len();
+    let saved = json!({ "models": { "currentModelId": "opus", "availableModels": [
+        { "modelId": "opus", "name": "Opus" }
+    ]}, "updatedAt": crate::ids::now_ms() });
+    open_with_saved(&mut s, &host, Some(saved));
+    for (call, key, _) in store_calls(&s, WsRequestType::StoreRead, from) {
+        if key.ends_with("agent-2") || key.ends_with("agent-3") {
+            s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 0 }))) });
+        }
+    }
+    type_search(&mut s, &host, query);
+    (s, host)
+}
+
+fn type_search(s: &mut crate::State, host: &Host, query: &str) {
+    s.draft_mut(host).selector_search = rune::TextEdit::new(query);
+    s.selector_act(host, SelectorAct::SearchChanged, &mut rune::Tx::default());
+    s.selector_search_tick();
+    s.flush_chat();
+}
+
+/// The agents started so far, by config.
+fn started(s: &crate::State) -> Vec<String> {
+    store_calls_of(s, WsRequestType::SpawnAgent).iter().filter_map(|(_, p)| p["config"]["configId"].as_str().map(str::to_owned)).collect()
+}
+
+fn search_waits(s: &crate::State, host: &Host) -> Vec<String> {
+    let ctx = s.selector_ctx(host);
+    let projection = s.selector_projection(host, &ctx);
+    s.selector_search_waits(&ctx, &s.draft(host).expect("the draft").selector, &projection)
+}
+
+#[test]
+fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
+    let (mut s, host) = searching("o");
+    assert_eq!(started(&s), ["agent-2"], "one at a time, and not agent 1, whose list is saved");
+    assert_eq!(search_waits(&s, &host), ["agent-2", "agent-3"], "the panel says whom it waits for");
+    type_search(&mut s, &host, "so");
+    assert_eq!(started(&s), ["agent-2"], "another letter starts nothing more");
+
+    let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("agent 2 starts").0;
+    s.apply(Output::Reply { call: spawn, result: Ok(Some(json!({ "agentId": "live-2", "capabilities": {} }))) });
+    s.flush_chat();
+    let (create, _) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("a session, for its models");
+    let models = json!({ "currentModelId": "sonnet", "availableModels": [{ "modelId": "sonnet", "name": "Sonnet" }] });
+    s.apply(Output::Reply { call: create, result: Ok(Some(json!({ "sessionId": "warm-2", "models": models }))) });
+    s.flush_chat();
+    s.selector_search_tick();
+    s.flush_chat();
+
+    let ctx = s.selector_ctx(&host);
+    let projection = s.selector_projection(&host, &ctx);
+    let found: Vec<_> = projection.list.iter().map(|l| (l.config_id.as_deref(), l.rows.len())).collect();
+    assert_eq!(found, [(Some("agent-2"), 1)], "its models are found");
+    assert!(!s.session.chat.acp.prepare_status("agent-2", "/w/alpha").prepared, "the session served its purpose");
+    assert_eq!(started(&s), ["agent-2", "agent-3"], "then the next one");
+
+    // Agent 3 fails: the panel stops waiting for it and does not ask again.
+    let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("agent 3 starts").0;
+    let error = WsError { code: "spawn_failed".into(), message: "exit 1".into(), details: None };
+    s.apply(Output::Reply { call: spawn, result: Err(error) });
+    s.flush_chat();
+    type_search(&mut s, &host, "sonnet");
+    assert!(search_waits(&s, &host).is_empty());
+    assert_eq!(started(&s).len(), 2, "no second try");
+}
+
+#[test]
+fn an_open_panel_without_a_search_starts_no_other_agent() {
+    let (mut s, host) = searching("");
+    assert!(started(&s).is_empty());
+    type_search(&mut s, &host, "  ");
+    assert!(started(&s).is_empty(), "spaces are no search");
+    s.selector_act(&host, SelectorAct::Open(false), &mut rune::Tx::default());
+    s.draft_mut(&host).selector.query = "o".to_owned();
+    s.selector_search_tick();
+    s.flush_chat();
+    assert!(started(&s).is_empty(), "a closed panel starts none");
+}
+
 #[test]
 fn the_launcher_shows_the_warm_sessions_effort_with_no_cached_options() {
     let (mut s, host) = with_catalog();

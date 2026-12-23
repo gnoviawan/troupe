@@ -226,6 +226,9 @@ pub struct PanelUiState {
     pub options_open: bool,
     /// The chip's right edge and the window's width as the panel opened, in whole points.
     pub pinned: Option<[i32; 2]>,
+    /// The agents this panel started to list their models for a search, in that order. A search
+    /// shows their matches last, so a list that arrives moves no row above it.
+    pub late: Vec<String>,
 }
 
 /// Where Alt+Up and Alt+Down go in the rail.
@@ -380,7 +383,7 @@ pub struct PanelProjection {
     pub view: PanelView,
     /// The rows of `view`.
     pub list: Vec<ListSection>,
-    /// The rail's agents a search could not look through: their models were never listed.
+    /// The rail's agents a search could not look through: their models are not listed yet.
     pub unsearched: Vec<AgentTab>,
     /// The highlighted row, counted over [`Self::rows`]. A search starts on its first match.
     pub highlight: Option<usize>,
@@ -691,6 +694,7 @@ pub fn project_panel(inp: &PanelInputs<'_>) -> PanelProjection {
             confirm_model: inp.ui.confirm.as_ref().map(|(_, pick)| pick.model_id.as_str()),
             all_tabs: &all_tabs,
             folds: &inp.ui.folds,
+            late: &inp.ui.late,
         },
     );
     let highlight = inp.ui.highlight.or(searching.then_some(0));

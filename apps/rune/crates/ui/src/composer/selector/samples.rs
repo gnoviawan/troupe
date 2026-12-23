@@ -469,6 +469,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         other_sign_in: (sample == S::SignIn).then(|| sign_in(sample, fields)),
         badges: [(CURSOR.to_owned(), "Needs Node".to_owned())].into_iter().collect(),
         not_set_up: [OPENCODE.to_owned()].into_iter().collect(),
+        search_loading: (sample == S::Search).then(|| GEMINI.to_owned()).into_iter().collect(),
         update_agent_ids: BTreeSet::new(),
         can_refresh_models: matches!(sample, S::OtherAgent | S::Busy | S::ManyModels | S::Loading | S::Stale),
         models_refreshing: sample == S::Loading,

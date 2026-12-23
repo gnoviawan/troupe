@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::aliases::same_config;
 use super::catalog::CatalogModel;
 use super::favorites::favorite_row_name;
-use super::panel::{FavoriteHit, PanelView};
+use super::panel::{FavoriteHit, ModelHit, PanelView};
 use super::tabs::AgentTab;
 
 /// A list this long is split into families.
@@ -81,6 +81,8 @@ pub(super) struct ListInputs<'a> {
     pub all_tabs: &'a [AgentTab],
     /// The sections the user opened or folded.
     pub folds: &'a BTreeMap<String, bool>,
+    /// The agents whose matches go last ([`super::panel::PanelUiState::late`]).
+    pub late: &'a [String],
 }
 
 fn model_row(config_id: Option<&str>, model: &CatalogModel, active: bool) -> ListRow {
@@ -131,30 +133,42 @@ fn catalog_sections(config_id: Option<&str>, models: &[CatalogModel], active: Op
     out
 }
 
+/// Adds a search's match under its agent's heading.
+fn push_match(out: &mut Vec<ListSection>, name_of: &dyn Fn(&str) -> Option<String>, config_id: Option<&str>, model: &CatalogModel, active: bool) {
+    let row = model_row(config_id, model, active);
+    match out.last_mut().filter(|s| s.config_id.as_deref() == config_id) {
+        Some(section) => section.rows.push(row),
+        None => out.push(ListSection {
+            key: format!("search:{}", config_id.unwrap_or_default()),
+            label: Some(config_id.and_then(name_of).unwrap_or_else(|| "Models".to_owned())),
+            config_id: config_id.map(str::to_owned),
+            open: None,
+            rows: vec![row],
+        }),
+    }
+}
+
 /// The sections of `view`; none for a view that shows a state instead of a list.
 pub(super) fn list_sections(view: &PanelView, inp: &ListInputs<'_>) -> Vec<ListSection> {
     let name_of = |id: &str| inp.all_tabs.iter().find(|t| same_config(Some(&t.config_id), Some(id))).map(|t| t.name.clone());
     match view {
         PanelView::Search { own, others, agents, .. } => {
-            let own = own.iter().map(|m| (inp.effective_id, m, inp.model_value == Some(m.value.as_str())));
-            let others = others.iter().map(|hit| (Some(hit.config_id.as_str()), &hit.model, false));
-            let mut out: Vec<ListSection> = Vec::new();
-            for (config_id, model, active) in own.chain(others) {
-                let row = model_row(config_id, model, active);
-                match out.last_mut().filter(|s| s.config_id.as_deref() == config_id) {
-                    Some(section) => section.rows.push(row),
-                    None => out.push(ListSection {
-                        key: format!("search:{}", config_id.unwrap_or_default()),
-                        label: Some(config_id.and_then(name_of).unwrap_or_else(|| "Models".to_owned())),
-                        config_id: config_id.map(str::to_owned),
-                        open: None,
-                        rows: vec![row],
-                    }),
-                }
+            let mut out = Vec::new();
+            for model in own {
+                push_match(&mut out, &name_of, inp.effective_id, model, inp.model_value == Some(model.value.as_str()));
+            }
+            let late_at = |hit: &ModelHit| inp.late.iter().position(|id| *id == hit.config_id);
+            let (mut late, early): (Vec<&ModelHit>, Vec<&ModelHit>) = others.iter().partition(|hit| late_at(hit).is_some());
+            late.sort_by_key(|hit| late_at(hit));
+            for hit in early {
+                push_match(&mut out, &name_of, Some(&hit.config_id), &hit.model, false);
             }
             if !agents.is_empty() {
                 let rows = agents.iter().cloned().map(ListRow::Agent).collect();
                 out.push(ListSection { label: Some("Providers".to_owned()), ..ListSection::plain("search:providers", rows) });
+            }
+            for hit in late {
+                push_match(&mut out, &name_of, Some(&hit.config_id), &hit.model, false);
             }
             out
         }
