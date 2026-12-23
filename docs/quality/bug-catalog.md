@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 73, tested 24, todo 763.
+Progress on rows that aren't skipped: no property 3, partial 73, tested 25, todo 762.
 
 ## Rows
 
@@ -356,7 +356,7 @@ Progress on rows that aren't skipped: no property 3, partial 73, tested 24, todo
 | `947fe45e4` | 2026-11-06 | #1739 | canvas | in scope | todo |  |  | fix(canvas): send the real content-length for head on bundle files (#1739) |
 | `04bfb4abf` | 2026-11-06 | #1733 | explorer | needs Rune check | todo |  |  | fix(explorer): reveal and open Windows verbatim paths in the file manager (#1733) |
 | `a43cf1beb` | 2026-11-06 | #1706 | chat | in scope | tested | a file-changing tool event keeps every path it claims (its own path, each location, each diff), trimmed, once, in the renderer's order, without blank or over-long ones, capped at the first 256 | `every_claimed_file_is_kept_once_in_order`, `a_call_keeps_its_first_paths_up_to_the_cap` in `src-tauri/src/acp/session_persistence/normalize_paths_props_tests.rs` | fix(chat): claim every diff path of a multi-file edit call (#1706) |
-| `c1bcfca8e` | 2026-11-06 | #1718 | automation | in scope | todo |  |  | fix(automation): follow a symlink before .. when checking an agent's file path (#1718) |
+| `c1bcfca8e` | 2026-11-06 | #1718 | automation | in scope | tested | resolve lands where the OS does on a real tree with symlinks into, out of and above the root: exactly canonicalize's answer for a path the OS can walk, the canonical parent plus the new name for a new file, and a refusal only for a walk past / that lands outside the root; path_permitted admits a path exactly when that location is inside the root, over random paths weighted toward a symlink followed by .. and several .. runs (Unix; tested in a harness of the production code and in CI) | `resolve_lands_where_the_os_does` in `src-tauri/src/acp/session/path_resolve_props_tests.rs` | fix(automation): follow a symlink before .. when checking an agent's file path (#1718) |
 | `afebdf7b3` | 2026-11-06 | #1516 | acp | in scope | todo |  |  | fix(acp): link Claude shared directories as junctions on Windows (#1516) |
 | `2f2ed3259` | 2026-11-06 | #1723 | host-mcp | in scope | todo |  |  | fix(host-mcp): make the plan and title tools visible to Claude agents (#1723) |
 | `9cff28d91` | 2026-11-05 | #1704 | shell | needs Rune check | todo |  |  | fix(shell): lock the root document scroller so the workspace cannot rubber-band (#1704) |
