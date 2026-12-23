@@ -78,8 +78,12 @@ iteration's P90 came out at either about 140 ms or about 340 ms.
 
 ## Running it
 
-- **On a PR:** automatic for anything touching `apps/android/**`, `tools/perf-android/**` or the
-  workflow. Base is the PR's base commit.
+- **On `feat/android` and `dev`:** automatic for every push that touches `apps/android/**`,
+  `tools/perf-android/**` or the workflow. Base is the push before it, so a red run names the merge
+  that made the app slower.
+- **On a PR:** automatic only when the PR changes the workflow or a perf harness. To measure another
+  branch before it merges, dispatch the workflow on it:
+  `gh workflow run android-perf.yml --ref <branch> -f base_sha=$(git merge-base origin/feat/android <branch>)`.
 - **A-against-A (noise check):** dispatch the workflow on the head commit with `base_sha` set to
   that same commit, for example
   `gh workflow run android-perf.yml --ref <branch> -f base_sha=$(git rev-parse <branch>)`. The job
