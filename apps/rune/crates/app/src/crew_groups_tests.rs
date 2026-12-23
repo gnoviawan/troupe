@@ -164,13 +164,13 @@ fn the_form_sends_who_answers_the_limit_and_just_do_it() {
 #[test]
 fn a_refusal_shows_in_the_form() {
     let mut s = filled();
-    s.create_group();
+    s.crew_create_group();
     answer(&mut s, UPSERT, Err(("APPROVE_NOT_ALLOWED", "raw words")));
     let draft = s.crew_ui.groups.draft.as_ref().expect("the form stays");
     assert_eq!(draft.error.as_deref(), Some("This device can't turn that on"));
     assert_eq!((draft.name.text.as_str(), draft.picked.len()), ("  Shop team ", 2));
     assert_ne!(page(&s), Some("shop-team"));
-    s.create_group();
+    s.crew_create_group();
     let sent = calls(&s, UPSERT);
     assert_eq!(sent.len(), 2);
     assert_ne!(sent[0].2, sent[1].2, "an answered command is over");
@@ -179,10 +179,10 @@ fn a_refusal_shows_in_the_form() {
 #[test]
 fn a_retry_after_a_dropped_link_is_the_same_command() {
     let mut s = filled();
-    s.create_group();
+    s.crew_create_group();
     answer(&mut s, UPSERT, Err((CLOSED, "")));
     assert!(s.crew_ui.groups.draft.as_ref().is_some_and(|d| d.error.is_some() && !d.saving));
-    s.create_group();
+    s.crew_create_group();
     let sent = calls(&s, UPSERT);
     assert_eq!(sent.len(), 2);
     assert_eq!((&sent[0].1, &sent[0].2), (&sent[1].1, &sent[1].2));
@@ -191,7 +191,7 @@ fn a_retry_after_a_dropped_link_is_the_same_command() {
 #[test]
 fn a_group_that_landed_without_an_answer_opens_from_the_next_frame() {
     let mut s = filled();
-    s.create_group();
+    s.crew_create_group();
     answer(&mut s, UPSERT, Err((CLOSED, "")));
     frame(&mut s, &json!([shop(json!({"members": ["raka", "mia"], "lead": "raka"}))]));
     assert!(s.crew_ui.groups.draft.is_none());
@@ -203,7 +203,7 @@ fn a_group_that_landed_without_an_answer_opens_from_the_next_frame() {
 fn a_taken_name_gets_a_numbered_id() {
     let mut s = filled();
     frame(&mut s, &json!([shop(json!({}))]));
-    s.create_group();
+    s.crew_create_group();
     assert_eq!(calls(&s, UPSERT)[0].1["group"]["id"], "shop-team-2");
 }
 

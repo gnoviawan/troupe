@@ -110,7 +110,7 @@ fn name_field(t: &'static Tokens, draft: &Draft, touch: bool) -> El {
         .on_input_key(|s: &mut State, key, _| {
             let send = key.key == rune::Key::Enter;
             if send {
-                s.create_group();
+                s.crew_create_group();
             }
             send
         });
@@ -252,7 +252,7 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2]
         .build(t)
         .key("crew-group-create")
         .min_h(height)
-        .on_press(|s: &mut State| s.create_group());
+        .on_press(|s: &mut State| s.crew_create_group());
     let create = if draft.ready() { create } else { create.help("Give it a name and pick 2 members or more.") };
     [
         Button::new(if draft.saving { "Close" } else { "Cancel" })

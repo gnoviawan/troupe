@@ -249,7 +249,7 @@ impl State {
         self.close(NEW_HOPS);
     }
 
-    pub(crate) fn create_group(&mut self) {
+    pub(crate) fn crew_create_group(&mut self) {
         if self.groups_locked().is_some() {
             return;
         }
