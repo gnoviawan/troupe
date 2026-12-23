@@ -89,7 +89,7 @@ pub fn inset_clear_of(window: [f32; 2], right: f32, blockers: &[[f32; 4]]) -> [f
 pub const PEEKS: usize = 3;
 /// How far each older toast of a collapsed pile sits above the one in front of it (sonner's
 /// `--gap`), and the part of it that shows once its scale is counted.
-const GAP: f32 = 14.0;
+pub const GAP: f32 = 14.0;
 const PEEK_SHOWN: f32 = 10.0;
 /// A toast's width (`--width: 356px`).
 pub const WIDTH: f32 = 356.0;

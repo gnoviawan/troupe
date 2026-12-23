@@ -59,12 +59,10 @@ pub fn interrupted<S: 'static>(t: &'static Tokens, id: &str, wide: bool, reconne
         .key(format!("terminal-interrupted-card-{id}"))
         .w_full()
         .max_w(672.0)
-        .radius(16.0)
-        .clip_rounded(16.0)
         .fill(c.card.alpha(0.95))
-        .border(1.0, c.border.alpha(0.5))
-        .child(el().w_full().h(4.0).fill(c.destructive))
-        .child(body.padding(32.0).pt(28.0));
+        .border(1.0, c.border.alpha(0.5));
+    let content = col().child(el().w_full().h(4.0).fill(c.destructive)).child(body.padding(32.0).pt(28.0));
+    let card = crate::paint::clipped(card, 16.0, content);
     let card = crate::paint::shadows(card, &t.shadows.elevation_2xl);
     col()
         .key(format!("terminal-interrupted-{id}"))

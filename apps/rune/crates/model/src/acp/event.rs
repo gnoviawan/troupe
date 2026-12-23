@@ -187,6 +187,9 @@ pub enum Event {
     SetSelectedAgentConfigId(Option<String>),
     #[serde(rename = "retargetWarmPool")]
     RetargetWarmPool(String, String, String),
+    /// Rune only: the config, the folder and its project (`list_agent_models`).
+    #[serde(rename = "listAgentModels")]
+    ListAgentModels(String, String, Option<String>),
     #[serde(rename = "_onBrowserStopChanged")]
     BrowserStopChanged(Value),
     #[serde(rename = "setSwitchPendingOption")]

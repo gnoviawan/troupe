@@ -24,7 +24,7 @@ fn picker_menu(_: &(), _cx: &mut Cx<()>) -> El {
     let menu = Menu::new("pick")
         .item(MenuItem::new("Plain"))
         .item(MenuItem::new("Sonnet").picked(true))
-        .item(MenuItem::new("Opus").picked(false))
+        .item(MenuItem::new("Opus").description("What it does").picked(false))
         .item(MenuItem::new("Word wrap").checked(true))
         .open(true)
         .build(t, &mut layer, el().key("opener").w(10.0).h(10.0));
@@ -44,6 +44,8 @@ fn menu_rows_grow_to_44_with_touch_text_on_a_coarse_pointer() {
     assert!(row.rect[3] >= 44.0, "a finger gets 44 px rows: {:?}", row.rect);
     let label = rt.elements().into_iter().find(|e| e.path.starts_with(&row.path) && e.text.as_deref() == Some("Plain")).expect("the label");
     assert!(label.rect[3] >= 20.0, "the label is set at 15/20: {:?}", label.rect);
+    let small: Vec<_> = rt.elements().into_iter().filter(|e| e.text.is_some() && e.text_style.as_ref().is_some_and(|s| s.size < 15.0)).map(|e| e.text).collect();
+    assert!(small.is_empty(), "every word is set for a phone: {small:?}");
 }
 
 #[test]

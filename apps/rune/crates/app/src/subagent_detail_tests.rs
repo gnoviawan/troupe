@@ -313,3 +313,73 @@ fn the_tray_and_the_detail_buttons_show_the_hand_and_wash_for_hover_and_press() 
         washes(&mut rt, key, key);
     }
 }
+
+/// S17: a nested run's detail reads chat / the subagent that started it / itself, takes its place
+/// from the tray's own order, and does not claim to report to this chat.
+#[test]
+fn a_nested_detail_names_its_parent_and_takes_the_trays_order() {
+    let mut rt = working_first();
+    step(&mut rt, dispatch(SECOND, "Review the router", json!({}), 30));
+    let nested = "termul-subagent:child-nested";
+    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 31));
+    settle(&mut rt);
+    let crumb = |rt: &Runtime<State>| live(rt, "subagent-crumb-parent").and_then(|e| e.text);
+    let position = |rt: &Runtime<State>| live(rt, "subagent-position").and_then(|e| e.text).unwrap_or_default();
+    let reports = |rt: &Runtime<State>| crate::subagent_panel_tests::has_text(rt, "It reports back to this chat");
+
+    open_first(&mut rt);
+    assert_eq!(crumb(&rt), None, "the chat's own subagent has no parent");
+    assert!(position(&rt).starts_with("1 of 3"), "{}", position(&rt));
+    assert!(reports(&rt));
+    rt.update_if(|_, tx| {
+        tx.focus(BACK, false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(panel_open(&rt).as_deref(), Some(nested), "Down goes to the row under it, not to the next launch");
+    assert_eq!(crumb(&rt).as_deref(), Some("Explore the router"));
+    assert!(position(&rt).starts_with("2 of 3"), "{}", position(&rt));
+    assert!(!reports(&rt), "it reports to its parent");
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(panel_open(&rt).as_deref(), Some(SECOND));
+}
+
+/// The phone's detail says whose subagent it is in its top line.
+#[test]
+fn the_phone_detail_names_the_parent_too() {
+    let mut rt = crate::subagent_panel_tests::working_first_at((390.0, 844.0));
+    let nested = "termul-subagent:child-nested";
+    step(&mut rt, dispatch(nested, "Read the tests", json!({ "parent": FIRST }), 31));
+    rt.update_if(|s, _| {
+        s.session.chat.reader.open_subagent("chat-1", nested, &[FIRST.to_owned(), nested.to_owned()]);
+        true
+    });
+    settle(&mut rt);
+    let texts = crate::subagent_panel_tests::texts(&rt);
+    assert!(texts.iter().any(|t| t == "Subagent of Explore the router · 2 of 2"), "{texts:?}");
+}
+
+#[test]
+fn the_breadcrumb_is_whole_while_there_is_room() {
+    let mut rt = working_first();
+    let parent = "Explore the router";
+    step(&mut rt, dispatch("termul-subagent:child-nested", "Read the tests", json!({ "parent": FIRST }), 31));
+    rt.update_if(|s, _| {
+        s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").title = Some("Clean up the composer toolbar".into());
+        true
+    });
+    open_first(&mut rt);
+    rt.update_if(|_, tx| {
+        tx.focus(BACK, false);
+        true
+    });
+    rt.frame(0.1);
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    let (chat, from) = (live(&rt, "subagent-crumb-chat").expect("the chat"), live(&rt, "subagent-crumb-parent").expect("the parent"));
+    assert_eq!(from.text.as_deref(), Some(parent));
+    assert!(!chat.text_cut && !from.text_cut, "{:?} {:?}", chat.rect, from.rect);
+}

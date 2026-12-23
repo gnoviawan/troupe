@@ -59,3 +59,6 @@ fn is_loopback(url: &Url) -> bool {
 #[cfg(test)]
 #[path = "safe_url_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "safe_url_props_tests.rs"]
+mod props_tests;

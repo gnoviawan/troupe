@@ -11,6 +11,10 @@
     "sent_when": "When an agent fails to start or stops unexpectedly",
     "tier": "Error reports"
   },
+  "agent_usage_daily": {
+    "sent_when": "Once per day (UTC) for each agent and model used in a finished turn, after that day ends",
+    "tier": "Usage stats"
+  },
   "app_started": {
     "sent_when": "Each time Troupe starts",
     "tier": "Usage stats"
@@ -72,7 +76,11 @@
     "tier": "Usage stats"
   },
   "mcp_installed": {
-    "sent_when": "Each time you install an MCP server",
+    "sent_when": "Each time you install an MCP server from the catalog or from a chat",
+    "tier": "Usage stats"
+  },
+  "onboarding_step": {
+    "sent_when": "Each time you leave an onboarding step forward",
     "tier": "Usage stats"
   },
   "telemetry_opted_out": {

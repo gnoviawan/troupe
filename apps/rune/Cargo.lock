@@ -2373,6 +2373,7 @@ dependencies = [
 name = "gallery"
 version = "0.0.1"
 dependencies = [
+ "model",
  "rune",
  "serde_json",
  "theme",

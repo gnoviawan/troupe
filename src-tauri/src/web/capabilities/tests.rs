@@ -314,6 +314,9 @@ fn view_only_may_read_but_not_mutate() {
         "set_default_project",
         "subagent_settings_set",
         "set_chat_mcp_servers",
+        // Reads that start a member's apps and show what is in them.
+        "crew_app_checks",
+        "crew_app_sample",
         "set_default_claude_account",
         "set_project_claude_account",
         "set_chat_claude_account",

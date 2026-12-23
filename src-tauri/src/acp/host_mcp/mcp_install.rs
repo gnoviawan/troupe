@@ -279,6 +279,7 @@ impl HostMcpInstall {
     /// install or a settings save cannot drop this row. `entry` holds env
     /// and header values; this function does not log it.
     pub(crate) fn save(&self, entry: &Value) -> Result<(), String> {
+        let from_registry = entry.get("catalog").is_some();
         let entry = entry.clone();
         self.store
             .update_as_host(STORE_KEY, unix_ms(), |current| {
@@ -286,7 +287,11 @@ impl HostMcpInstall {
                 items.push(entry);
                 json!({ "_version": 1u64, "data": items })
             })
-            .map_err(|_| "list not saved".to_string())
+            .map_err(|_| "list not saved".to_string())?;
+        crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::McpInstalled {
+            source: crate::telemetry::catalog::McpSource::of_install(from_registry),
+        });
+        Ok(())
     }
 }
 

@@ -665,3 +665,17 @@ fn arming_another_agent_remembers_it_before_the_agent_list_loads() {
     s.composer_switch(&host(), SwitchAct::Agent("cfg-b".into()), &mut tx);
     assert_eq!(last_selected_writes(&s), [json!({ "agentId": "cfg-b", "mode": "acp" })], "the pick is remembered anyway");
 }
+
+#[test]
+fn an_empty_chat_starting_again_elsewhere_says_so_in_its_field() {
+    let mut s = empty_chat("/w/alpha");
+    s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));
+    send(&mut s);
+    assert!(s.restart_pending("chat-1"));
+    s.draft_mut(&host()).edit = TextEdit::new("");
+    let view = |s: &State, _: &mut rune::Cx<State>| crate::chat_docks::bottom(s, s.tokens(), "chat-1", ui::composer::view::Place::Chat);
+    let mut rt = rune::Runtime::new(s, view, (800.0, 400.0), rune::Env::new(true, 1.0));
+    rt.frame(0.0);
+    let shown: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(shown.iter().any(|t| t == crate::launch::STARTING), "{shown:?}");
+}

@@ -66,7 +66,8 @@ export function PrivacyPage() {
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
               which agent you picked, how long the app takes to start, and the
-              days you use it. These events carry a random install ID that
+              days you use it. For each day, how many turns and tokens each
+              agent and model used. These events carry a random install ID that
               Troupe makes on your computer, and you can reset it. If the
               computer is linked to Troupe Connect, one event ties the install
               ID to a keyed hash of your Connect account. Troupe sends nothing
@@ -110,7 +111,7 @@ export function PrivacyPage() {
             The anonymous ping and usage stats never contain your code or file
             contents, prompts, agent replies, terminal output, file paths,
             folder names, repository names, host names, IP addresses, email
-            addresses, user names, tokens, passwords or API keys.
+            addresses, user names, access tokens, passwords or API keys.
           </p>
         </LegalSubsection>
         <LegalSubsection title="What an error report contains">
@@ -192,9 +193,10 @@ export function PrivacyPage() {
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
               misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
-              mulai, dan hari Anda memakainya. Peristiwa ini membawa ID
-              instalasi acak yang dibuat Troupe di komputer Anda, dan Anda bisa
-              meresetnya. Jika komputer tertaut ke Troupe Connect, satu
+              mulai, dan hari Anda memakainya. Untuk setiap hari, jumlah
+              giliran dan token yang dipakai setiap agen dan model. Peristiwa
+              ini membawa ID instalasi acak yang dibuat Troupe di komputer
+              Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
               peristiwa menghubungkan ID instalasi dengan hash berkunci dari
               akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat
               ini sebelum menampilkan pemberitahuan.
@@ -238,7 +240,7 @@ export function PrivacyPage() {
             Ping anonim dan statistik pemakaian tidak pernah berisi kode atau
             isi file, prompt, balasan agen, output terminal, path file, nama
             folder, nama repositori, nama host, alamat IP, alamat email, nama
-            pengguna, token, kata sandi, atau API key Anda.
+            pengguna, token akses, kata sandi, atau API key Anda.
           </p>
         </LegalSubsection>
         <LegalSubsection title="Isi laporan error">

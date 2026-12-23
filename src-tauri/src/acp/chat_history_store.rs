@@ -181,6 +181,16 @@ impl ChatHistoryStore {
         }))
     }
 
+    /// Whether a store at `root` holds a saved chat. Creates nothing.
+    #[must_use]
+    pub fn holds_chats(root: &Path) -> bool {
+        fs::read_dir(root.join(PAYLOADS_DIR)).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        })
+    }
+
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root

@@ -570,6 +570,12 @@ impl AgentIcons {
         self.revision.get()
     }
 
+    /// Whether a followed glyph still decodes, so a snapshot can wait for the real logos.
+    pub fn is_decoding(&self) -> bool {
+        self.revision();
+        !self.pending.borrow().is_empty()
+    }
+
     /// Runs `build` following the undecoded glyphs it draws, for a view that keeps them
     /// across commits and builds again when [`AgentIcons::revision`] moves.
     pub fn following<R>(&self, build: impl FnOnce() -> R) -> R {

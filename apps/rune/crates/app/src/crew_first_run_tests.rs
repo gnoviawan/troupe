@@ -1,6 +1,7 @@
 //! Crew's first run: the welcome choice, connecting an AI, meeting Nina, the hires going out one
 //! at a time, and where it ends.
 
+use client::http::HttpError;
 use client::ws::{Command, Output};
 use model::crew::{CrewPage, WorkspaceMode};
 use rune::{Runtime, TextEdit};
@@ -9,6 +10,7 @@ use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
 use crate::notify::Permission;
+use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
 use crate::{State, crew};
@@ -146,6 +148,9 @@ fn code_still_runs_todays_steps() {
     tap(&mut rt, "onboarding-start");
     assert!(shows(&rt, "Check your agents"));
     tap(&mut rt, "onboarding-later");
+    assert!(present(&rt, "onboarding-privacy"));
+    edit(&mut rt, |s| s.privacy_fetched(PrivacyFetch::Consent(1), Err(HttpError::Network("down".into()))));
+    tap(&mut rt, "onboarding-privacy-continue");
     assert!(present(&rt, "onboarding-project"));
     tap(&mut rt, "onboarding-skip");
     assert!(!rt.state.onboarding_shown());
@@ -567,4 +572,43 @@ fn the_apps_step_reads_the_permission_without_asking() {
     s.crew_step(Step::Meet);
     s.window_focused(true);
     assert_eq!(s.notify.permission_reads.len(), 2, "no other step shows it");
+}
+
+/// Crew's steps leave out onboarding's privacy step, so the one-time notice tells these people.
+/// The host holds usage stats until that notice is recorded (`telemetry::policy::allowed`).
+#[test]
+fn crew_people_get_the_privacy_notice_once_first_run_ends() {
+    let ends: [fn(&mut State); 3] = [State::finish_crew_first_run, State::finish_crew_for_apps, State::finish_crew_for_phone];
+    for end in ends {
+        let mut s = suggested();
+        assert!(!s.privacy_notice_due(), "not over the first run");
+        end(&mut s);
+        assert!(s.privacy_notice_due(), "every way out of Crew's steps leads to it");
+    }
+
+    let mut s = suggested();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.crew_step(Step::Apps);
+    s.privacy_tick(1.0);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-apps-open");
+    let consent = |s: &State| -> Vec<Value> {
+        s.session.privacy.sent.iter().filter_map(|r| r.body.clone()).filter(|body| *body != json!({})).collect()
+    };
+    let untold = json!({
+        "install_id": "11111111-2222-4333-8444-555555555555", "anonymous": true, "usage": "undecided", "errors": "undecided",
+        "noticed_at_ms": null, "disabled_by": null, "disabled_by_var": null
+    });
+    edit(&mut rt, |s| {
+        s.privacy_tick(2.0);
+        // The read, then the empty save that asks whether this device may record it.
+        for call in 1..=2 {
+            s.privacy_fetched(PrivacyFetch::Consent(call), Ok(untold.clone()));
+        }
+    });
+    rt.settle_all();
+    assert!(rt.state.in_crew() && present(&rt, "privacy-notice"), "it shows over Crew");
+    assert!(consent(&rt.state).is_empty(), "nothing is recorded before they see it");
+    tap(&mut rt, "privacy-notice-got-it");
+    assert_eq!(consent(&rt.state), [json!({ "noticed": true })]);
 }

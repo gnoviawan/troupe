@@ -6,7 +6,14 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::State;
 use crate::composer::Host;
+use crate::chat_lifecycle::RESUME_GRACE_S;
+use crate::chat_lifecycle_tests::tick;
 use crate::tests::{present, tap};
+
+/// "Resuming chat…" in the empty field, and the words beside Send.
+const LINE: &str = "composer-chat-chat-1-resuming";
+const HINT: &str = "composer-chat-chat-1-send-hint";
+const SEND: &str = "composer-chat-chat-1-send";
 
 fn shell() -> Runtime<State> {
     let mut s = crate::tests::showing_alpha();
@@ -168,6 +175,8 @@ fn a_restore_still_without_its_chat_after_the_watchdog_shows_retry() {
 fn stopped_chat() -> Runtime<State> {
     let mut rt = shell();
     set(&mut rt, |s| {
+        // The field takes input once a host is set.
+        s.session.host = Some(crate::host::Host::quiet());
         s.install_new_chat("chat-1", "agent-1");
         add_tab(s, "chat-1");
         s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Closed;
@@ -195,9 +204,99 @@ fn a_cleanly_stopped_chat_keeps_its_composer_and_resumes_on_the_first_keystroke(
     type_into(&mut rt, "h");
     assert_eq!(payload_reads(&rt.state).len(), before + 1, "the keystroke reopens the chat");
     assert!(rt.state.session.chat.acp.history_opening("chat-1"));
-    assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows over the kept composer");
+    wait_past_grace(&mut rt);
+    assert_eq!(label(&rt, HINT).as_deref(), Some("Resuming…"), "said beside Send, which still takes the draft");
+    assert!(!present(&rt, LINE), "a draft keeps the field");
     type_into(&mut rt, "hi");
     assert_eq!(payload_reads(&rt.state).len(), before + 1, "one automatic resume per stop");
+}
+
+fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).and_then(|e| e.label)
+}
+
+/// Polls when the reopen is seen, just before its grace ends, and as it ends.
+fn wait_past_grace(rt: &mut Runtime<State>) {
+    let now = rt.state.now + 0.1;
+    let (_, next) = tick(rt, now);
+    assert_eq!(next, Some(now + RESUME_GRACE_S), "the window wakes when the grace ends");
+    tick(rt, now + RESUME_GRACE_S - 0.01);
+    assert!(!present(rt, LINE) && !present(rt, HINT), "nothing shows within the grace");
+    let (changed, _) = tick(rt, now + RESUME_GRACE_S);
+    assert!(changed, "and it redraws");
+    let settled = rt.state.now + 0.3;
+    rt.frame(settled);
+}
+
+#[test]
+fn a_reopen_within_the_grace_shows_nothing() {
+    use crate::composer_accounts_tests::{answer, claude_chat, reopen, settle};
+    let mut rt = claude_chat();
+    rt.update_if(|s, _| {
+        s.acp_step(model::acp::Event::CloseSession("chat-1".into()));
+        true
+    });
+    settle(&mut rt);
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    let now = rt.state.now;
+    tick(&mut rt, now);
+    assert!(rt.state.chat_reopening("chat-1"));
+    assert!(!present(&rt, LINE) && !present(&rt, HINT));
+    reopen(&mut rt, "agent-2");
+    assert!(!rt.state.chat_reopening("chat-1"), "the chat is back");
+    tick(&mut rt, now + RESUME_GRACE_S + 1.0);
+    assert!(!present(&rt, LINE) && !present(&rt, HINT), "a fast reopen never said so");
+}
+
+#[test]
+fn a_prompt_sent_while_the_chat_resumes_waits_without_steer_and_says_when_it_goes() {
+    let mut rt = stopped_chat();
+    type_into(&mut rt, "hello");
+    wait_past_grace(&mut rt);
+    let send = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(SEND)).expect("Send");
+    assert!(send.focusable, "Send stays usable with a draft");
+    tap(&mut rt, SEND);
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(1), "it queues behind the reopen");
+    assert_eq!(label(&rt, HINT).as_deref(), Some("Sends when the chat is ready"));
+    assert!(present(&rt, LINE), "the empty field says the chat resumes");
+    assert!(present(&rt, "composer-chat-chat-1-queue-remove-0"));
+    assert!(!present(&rt, "composer-chat-chat-1-queue-steer-0"), "nothing can take it yet");
+}
+
+#[test]
+fn a_reopen_that_fails_keeps_the_queued_text_on_screen_with_resume_chat() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+    });
+    wait_past_grace_sent(&mut rt);
+    let call = read_of(&rt.state, "chat-1").expect("the resume reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    let now = rt.state.now;
+    tick(&mut rt, now);
+    assert!(present(&rt, "chat-stopped-chat-1-action"), "Resume chat comes back");
+    assert!(!present(&rt, LINE) && !present(&rt, HINT), "nothing says it resumes any more");
+    let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t == "hello"), "the queued text stays readable: {texts:?}");
+    // Resume chat tries again with the text still queued, and a new send joins it.
+    tap(&mut rt, "chat-stopped-chat-1-action");
+    assert!(rt.state.chat_reopening("chat-1"));
+    set(&mut rt, |s| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("and this").rich();
+        s.composer_send(&host);
+    });
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(2));
+}
+
+/// The grace of a reopen a send started.
+fn wait_past_grace_sent(rt: &mut Runtime<State>) {
+    let now = rt.state.now;
+    tick(rt, now);
+    tick(rt, now + RESUME_GRACE_S);
+    assert_eq!(label(rt, HINT).as_deref(), Some("Sends when the chat is ready"));
 }
 
 #[test]
@@ -240,7 +339,8 @@ fn opening_a_stopped_chat_resumes_it_without_a_keystroke() {
     set(&mut rt, |s| s.open_chat("chat-1"));
     assert_eq!(payload_reads(&rt.state).len(), before + 1, "the press reopens the chat");
     assert!(rt.state.session.chat.acp.history_opening("chat-1"));
-    assert!(present(&rt, "chat-resuming-chat-1"), "Resuming chat… shows");
+    wait_past_grace(&mut rt);
+    assert!(present(&rt, LINE), "Resuming chat… takes the placeholder's place");
     type_into(&mut rt, "h");
     assert_eq!(payload_reads(&rt.state).len(), before + 1, "a keystroke joins the open in flight");
 }

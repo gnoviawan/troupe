@@ -4,7 +4,7 @@
 /// The lowercase words of an identifier: `sendDirectMessage`,
 /// `send-direct-message` and `SEND_DIRECT_MESSAGE` all give
 /// `send`, `direct`, `message`. Digits are words of their own.
-pub(super) fn word_parts(name: &str) -> Vec<String> {
+pub(crate) fn word_parts(name: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut part = String::new();
     let mut previous: Option<char> = None;

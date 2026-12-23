@@ -11,6 +11,18 @@ use serde_json::{json, Value};
 use super::crash::{self, CrashDrain, CrashRecord, MAX_AGE, MAX_FILES};
 use super::sender::Transport;
 use super::spool;
+use super::state::InstallId;
+
+const INSTALL_ID: &str = "6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11";
+
+fn id(text: &str) -> InstallId {
+    serde_json::from_value(json!(text)).unwrap()
+}
+
+/// Error reports are on.
+fn current_id() -> Option<InstallId> {
+    Some(id(INSTALL_ID))
+}
 
 #[derive(Clone)]
 struct Ingest {
@@ -43,10 +55,14 @@ async fn ingest(status: u16) -> (Ingest, Transport) {
     (ingest, Transport::new(url).unwrap())
 }
 
+fn event(tag: &str) -> Value {
+    json!({ "event": "$exception", "distinct_id": INSTALL_ID, "tag": tag })
+}
+
 fn record(age_ms: i64, tag: &str) -> CrashRecord {
     CrashRecord {
         captured_at_ms: Utc::now().timestamp_millis() - age_ms,
-        event: json!({ "event": "$exception", "tag": tag }),
+        event: event(tag),
     }
 }
 
@@ -64,8 +80,8 @@ async fn a_crash_captured_with_consent_is_sent_once_and_deleted() {
     crash::write(dir.path(), &record(0, "granted")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let first = crash::drain(dir.path(), &transport, || true).await;
-    let second = crash::drain(dir.path(), &transport, || true).await;
+    let first = crash::drain(dir.path(), &transport, current_id).await;
+    let second = crash::drain(dir.path(), &transport, current_id).await;
 
     assert_eq!(
         first,
@@ -78,7 +94,7 @@ async fn a_crash_captured_with_consent_is_sent_once_and_deleted() {
     assert_eq!(second, CrashDrain::default());
     assert_eq!(
         *ingest.bodies.lock(),
-        vec![json!({ "batch": [{ "event": "$exception", "tag": "granted" }] })]
+        vec![json!({ "batch": [event("granted")] })]
     );
     assert_eq!(crash_files(dir.path()), 0);
 }
@@ -89,7 +105,7 @@ async fn a_crash_waits_on_disk_while_error_reports_are_off() {
     crash::write(dir.path(), &record(0, "granted")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let drained = crash::drain(dir.path(), &transport, || false).await;
+    let drained = crash::drain(dir.path(), &transport, || None).await;
 
     assert_eq!(drained, CrashDrain::default());
     assert!(ingest.bodies.lock().is_empty());
@@ -102,16 +118,37 @@ async fn turning_error_reports_off_mid_drain_stops_sending() {
     crash::write(dir.path(), &record(2_000, "first")).unwrap();
     crash::write(dir.path(), &record(1_000, "second")).unwrap();
     let (ingest, transport) = ingest(200).await;
+    // Each report is checked twice: when it is picked and right before its send.
     let checks = std::cell::Cell::new(0);
 
     let drained = crash::drain(dir.path(), &transport, || {
         checks.set(checks.get() + 1);
-        checks.get() == 1
+        current_id().filter(|_| checks.get() <= 2)
     })
     .await;
 
     assert_eq!(drained.delivered, 1);
     assert_eq!(ingest.bodies.lock()[0]["batch"][0]["tag"], "first");
+    assert_eq!(crash_files(dir.path()), 1);
+}
+
+#[tokio::test]
+async fn turning_error_reports_off_right_before_a_send_withholds_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record(2_000, "first")).unwrap();
+    crash::write(dir.path(), &record(1_000, "second")).unwrap();
+    let (ingest, transport) = ingest(200).await;
+    let checks = std::cell::Cell::new(0);
+
+    let drained = crash::drain(dir.path(), &transport, || {
+        checks.set(checks.get() + 1);
+        current_id().filter(|_| checks.get() == 1)
+    })
+    .await;
+
+    assert_eq!(drained.delivered, 0);
+    assert_eq!(drained.removed, 1);
+    assert!(ingest.bodies.lock().is_empty());
     assert_eq!(crash_files(dir.path()), 1);
 }
 
@@ -125,19 +162,36 @@ async fn a_crash_deleted_mid_drain_is_not_sent() {
 
     let drained = crash::drain(dir.path(), &transport, || {
         checks.set(checks.get() + 1);
-        if checks.get() == 2 {
+        if checks.get() == 3 {
             crash::clear(dir.path());
         }
-        true
+        current_id()
     })
     .await;
 
-    assert_eq!(checks.get(), 2);
+    assert_eq!(checks.get(), 3);
     assert_eq!(drained.delivered, 1);
     assert_eq!(
         *ingest.bodies.lock(),
-        vec![json!({ "batch": [{ "event": "$exception", "tag": "first" }] })]
+        vec![json!({ "batch": [event("first")] })]
     );
+}
+
+#[tokio::test]
+async fn a_crash_that_carries_another_install_id_is_deleted_unsent() {
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record(0, "written after the reset")).unwrap();
+    let (ingest, transport) = ingest(200).await;
+
+    let drained = crash::drain(dir.path(), &transport, || {
+        Some(id("a1b2c3d4-0000-4000-8000-000000000000"))
+    })
+    .await;
+
+    assert_eq!(drained.delivered, 0);
+    assert_eq!(drained.removed, 1);
+    assert!(ingest.bodies.lock().is_empty());
+    assert_eq!(crash_files(dir.path()), 0);
 }
 
 #[tokio::test]
@@ -147,7 +201,7 @@ async fn a_crash_older_than_seven_days_is_deleted_unsent() {
     crash::write(dir.path(), &record(week_ms + 1_000, "old")).unwrap();
     let (ingest, transport) = ingest(200).await;
 
-    let drained = crash::drain(dir.path(), &transport, || true).await;
+    let drained = crash::drain(dir.path(), &transport, current_id).await;
 
     assert_eq!(drained.removed, 1);
     assert_eq!(drained.delivered, 0);
@@ -164,7 +218,7 @@ async fn only_the_newest_crashes_are_kept() {
     }
     let (_ingest, transport) = ingest(200).await;
 
-    let drained = crash::drain(dir.path(), &transport, || false).await;
+    let drained = crash::drain(dir.path(), &transport, || None).await;
 
     assert_eq!(drained.removed, 5);
     assert_eq!(crash_files(dir.path()), MAX_FILES);
@@ -176,12 +230,12 @@ async fn a_crash_is_kept_when_the_ingest_fails_and_sent_when_it_recovers() {
     crash::write(dir.path(), &record(0, "retry")).unwrap();
     let (ingest, transport) = ingest(503).await;
 
-    let failed = crash::drain(dir.path(), &transport, || true).await;
+    let failed = crash::drain(dir.path(), &transport, current_id).await;
     assert!(failed.stalled);
     assert_eq!(crash_files(dir.path()), 1);
 
     ingest.status.store(200, Ordering::SeqCst);
-    let recovered = crash::drain(dir.path(), &transport, || true).await;
+    let recovered = crash::drain(dir.path(), &transport, current_id).await;
     assert_eq!(recovered.delivered, 1);
     assert_eq!(crash_files(dir.path()), 0);
 }
@@ -213,7 +267,7 @@ async fn a_half_written_crash_record_is_deleted_by_the_next_drain_and_by_clear()
     std::fs::write(&orphan, b"{\"captured_at").unwrap();
     let (_ingest, transport) = ingest(200).await;
 
-    let drained = crash::drain(dir.path(), &transport, || true).await;
+    let drained = crash::drain(dir.path(), &transport, current_id).await;
     assert_eq!(drained.removed, 1);
     assert!(!orphan.exists());
 
@@ -228,7 +282,7 @@ async fn a_crash_the_ingest_rejects_is_deleted_unsent() {
     crash::write(dir.path(), &record(0, "rejected")).unwrap();
     let (ingest, transport) = ingest(400).await;
 
-    let drained = crash::drain(dir.path(), &transport, || true).await;
+    let drained = crash::drain(dir.path(), &transport, current_id).await;
 
     assert_eq!(drained, CrashDrain::default());
     assert!(ingest.bodies.lock().is_empty());

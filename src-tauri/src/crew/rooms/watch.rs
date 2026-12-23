@@ -1,0 +1,105 @@
+//! What watchers read about groups: the `groups` scope of the `crew` watch
+//! for the list, and one `group:<id>` scope per open group.
+
+use serde_json::{json, Value};
+
+use super::model::{Entry, DEFAULT_PAGE};
+use super::store::{Page, RoomStore};
+use crate::crew::model::validate_slug;
+use crate::crew::routine_chat::summary_line;
+use crate::crew::CrewStore;
+use crate::web::watch::WatchKind;
+use crate::web::WsRelaySink;
+
+/// Every group's last message and how many members work in it.
+pub const GROUPS_SCOPE: &str = "groups";
+/// Starts the scope of one group's transcript.
+const GROUP_PREFIX: &str = "group:";
+
+/// The scope of the transcript of `group`.
+#[must_use]
+pub fn group_scope(group: &str) -> String {
+    format!("{GROUP_PREFIX}{group}")
+}
+
+/// The group whose transcript `scope` names.
+#[must_use]
+pub fn scope_group(scope: &str) -> Option<&str> {
+    scope
+        .strip_prefix(GROUP_PREFIX)
+        .filter(|id| validate_slug("group", id).is_ok())
+}
+
+/// The state and every delta of the `groups` scope. A group nobody wrote in
+/// has `lastAt` 0 and no `last`.
+#[must_use]
+pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
+    let groups: Vec<Value> = crew
+        .state()
+        .groups
+        .iter()
+        .map(|group| {
+            let summary = store.summary(&group.id).unwrap_or_else(|error| {
+                log::warn!("[crew-rooms] group {} could not be read: {error}", group.id);
+                Default::default()
+            });
+            let mut value = json!({
+                "groupId": group.id,
+                "running": summary.running,
+                "lastAt": summary.last.as_ref().map_or(0, |last| last.at),
+            });
+            if let Some(last) = summary.last {
+                value["last"] = json!({
+                    "memberId": last.member.map(|by| by.id),
+                    "line": summary_line(&last.text).unwrap_or_default(),
+                });
+            }
+            value
+        })
+        .collect();
+    json!({ "groups": groups, "handoffsRev": 0 })
+}
+
+/// The state of a `group:<id>` scope: the newest entries.
+#[must_use]
+pub fn group_value(store: &RoomStore, group: &str) -> Value {
+    let page = store
+        .page(group, None, DEFAULT_PAGE)
+        .unwrap_or_else(|error| {
+            log::warn!("[crew-rooms] group {group} could not be read: {error}");
+            Page {
+                entries: Vec::new(),
+                has_more: false,
+            }
+        });
+    json!({ "groupId": group, "entries": page.entries, "hasMore": page.has_more })
+}
+
+/// Sends the entries `ids` of `group` as they are now. The rows are read as
+/// the delta goes out, so a later delta never carries an older row.
+pub(super) fn send_entries(relay: &WsRelaySink, store: &RoomStore, group: &str, ids: &[String]) {
+    relay
+        .watches()
+        .publish(WatchKind::Crew, &group_scope(group), || {
+            let entries: Vec<Entry> = store.entries(ids).unwrap_or_else(|error| {
+                log::warn!("[crew-rooms] a change in {group} was not sent: {error}");
+                Vec::new()
+            });
+            json!({ "groupId": group, "entries": entries })
+        });
+}
+
+pub(super) fn send_groups(relay: &WsRelaySink, crew: &CrewStore, store: &RoomStore) {
+    relay
+        .watches()
+        .publish(WatchKind::Crew, GROUPS_SCOPE, || groups_value(crew, store));
+}
+
+/// The last delta of a group that was deleted; the subscriptions end.
+pub(super) fn send_deleted(relay: &WsRelaySink, group: &str) {
+    relay.watches().end(
+        WatchKind::Crew,
+        &group_scope(group),
+        &json!({ "groupId": group, "entries": [], "deleted": true }),
+    );
+}
