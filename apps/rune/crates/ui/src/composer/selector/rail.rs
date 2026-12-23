@@ -22,7 +22,7 @@ struct Tile {
     name: String,
     label: String,
     selected: bool,
-    /// Has no match for the search.
+    /// Was searched and has no match.
     dim: bool,
     act: SelectorAct,
     face: El,
@@ -65,7 +65,7 @@ pub(super) fn rail<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hook
             name: label.clone(),
             label,
             selected,
-            dim: p.searching && !has_match(spec, tab),
+            dim: p.searching && !has_match(spec, tab) && !p.unsearched.contains(tab),
             act: SelectorAct::SelectTab(tab.config_id.clone()),
             face,
         });

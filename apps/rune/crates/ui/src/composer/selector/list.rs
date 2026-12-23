@@ -13,7 +13,7 @@ use theme::icons as i;
 use super::account::{account_button, account_list};
 use super::rows::{ModelRow, ROW_PX, Scale, agent_glyph, agent_row, model_row, section_label, tab_icon_data};
 use super::setup::setup_view;
-use super::states::{Lead, install, loading, message, other_error, own_error};
+use super::states::{Lead, install, loading, message, other_error, own_error, words};
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
 use crate::Spinner;
 use crate::base::IconActionButton;
@@ -142,7 +142,14 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
     let phone = spec.phone_sheet;
     let only = |e: El| Body { rows: vec![e], below: None };
     match &p.view {
-        PanelView::Search { count: 0, .. } => only(message(t, "No models or providers match.", Some("Try another name."), Lead::None, phone)),
+        PanelView::Search { count: 0, .. } => {
+            let detail = not_searched(p).unwrap_or_else(|| "Try another name.".to_owned());
+            only(message(t, "No models or providers match.", Some(&detail), Lead::None, phone))
+        }
+        PanelView::Search { .. } => Body {
+            rows: rows(t, spec, hooks),
+            below: not_searched(p).map(|note| row().w_full().px(PAD + ROW_PX).py(8.0).child(words(note, t.colors.muted_foreground, phone))),
+        },
         PanelView::Favorites { favorites } if favorites.is_empty() => {
             // A favorite is a row once its provider has listed the model.
             let (title, detail) = if spec.starred_ids.is_empty() {
@@ -181,6 +188,17 @@ fn body<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &Selecto
             }
         }
     }
+}
+
+/// A search reads the lists the providers gave before, so it says which gave none yet.
+fn not_searched(p: &PanelProjection) -> Option<String> {
+    let names: Vec<&str> = p.unsearched.iter().map(|tab| tab.name.as_str()).collect();
+    let who = match names.len() {
+        0 => return None,
+        1..=3 => names.join(", "),
+        many => format!("{many} providers"),
+    };
+    Some(format!("Not searched yet: {who}. Open a provider to load its models."))
 }
 
 /// The sections of the open list with their headings.
