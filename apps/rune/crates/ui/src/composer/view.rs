@@ -23,6 +23,7 @@ use super::Attachment;
 use super::actions::{add_button, send_button, send_hint};
 pub use super::attachments::picture;
 use super::attachments::{attachments, drop_overlay};
+pub use super::glyphs::STOP;
 pub use super::input::{chat_field_style, phone_newline};
 use super::input::{field, field_font, history_hint, placeholder_line, resuming_line, suggestion_hint};
 use super::menu::{Item, Section};
@@ -275,16 +276,21 @@ pub fn tool_icon(id: &str) -> &'static rune::Icon {
 /// curves share a centre.
 const RADIUS: f32 = 16.0;
 
-/// The card's surface: the popover ground with a hairline and a small drop. While a turn runs the
-/// hairline and a glow are blue, the colour of live work. Keyboard focus in the field shows on the
-/// card's own edge.
 fn surface(t: &Tokens, spec: &Spec, inert: bool, card: El) -> El {
     let c = &t.colors;
     if inert {
         return card.radius(RADIUS).fill(c.card).border(0.5, c.border);
     }
-    let card = card.radius(RADIUS).fill(c.popover).focus_ring_for(format!("{}-field", spec.key), 1.0, -1.0, c.focus_ring);
-    if !spec.busy {
+    card_surface(t, format!("{}-field", spec.key), spec.busy, card)
+}
+
+/// The card's surface: the popover ground with a hairline and a small drop. While a turn runs the
+/// hairline and a glow are blue, the colour of live work. Keyboard focus in the field keyed
+/// `field` shows on the card's own edge.
+pub fn card_surface(t: &Tokens, field: String, busy: bool, card: El) -> El {
+    let c = &t.colors;
+    let card = card.radius(RADIUS).fill(c.popover).focus_ring_for(field, 1.0, -1.0, c.focus_ring);
+    if !busy {
         return shadows(card, &t.shadows.shadow_control);
     }
     let live = [
@@ -413,7 +419,7 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     let ring = spec.usage.as_ref().filter(|u| u.shown());
     let mode = shown_mode(spec).filter(|_| !spec.narrow);
     let model = model_size(spec);
-    let connects = !phone && !matches!(spec.foot, Foot::Member { .. });
+    let connects = !phone && !matches!(spec.foot, Foot::Member { connectors: false, .. });
     let quiet_mode = mode.map(super::controls::mode_words).filter(|(_, danger)| !danger);
     let alone = [
         ring.map(super::controls::ring_width),

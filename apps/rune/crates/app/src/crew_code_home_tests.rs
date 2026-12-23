@@ -1,0 +1,597 @@
+//! Crew inside Code: the page over the panes that no record knows, a hire from a sub-agent
+//! profile, and the first chat as a Code tab.
+
+use client::link::Status;
+use client::ws::{Command, Output};
+use model::crew::WorkspaceMode;
+use model::crew_groups::CrewGroupView;
+use model::crew_requests::APPROVE_NOT_ALLOWED;
+use model::workspace::Event;
+use rune::TextEdit;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType, WsWatchName};
+
+use crate::crew::code_hire::{Profiles, Start};
+use crate::crew::code_page_title;
+use crate::crew::members::Call;
+use crate::crew::routines::{Act, RunsOf};
+use crate::new_chat::QuickView;
+use crate::sync::Pending;
+use crate::tests::{present, runtime_with, showing_alpha, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 1000.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+/// Room for the whole hire form, so nothing a test presses is under the fold.
+const TALL: (f32, f32) = (1440.0, 1800.0);
+
+/// Code with alpha's workspace read, one chat open in it, and Mia and Leo on the crew.
+fn code() -> State {
+    let mut s = showing_alpha();
+    for call in [8, 9] {
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+    crew::code_expanded_scene(&mut s);
+    s.session.composer.agents = vec![crate::composer::AgentConfig {
+        id: "assistant".into(),
+        name: "Assistant".into(),
+        raw: json!({"id": "assistant", "name": "Assistant"}),
+    }];
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
+    s.persist_workspace();
+    s
+}
+
+fn payloads(s: &State, want: WsRequestType) -> Vec<Value> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind, payload, .. } if *kind == want => Some(payload.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Answers the newest pending call `want` picks.
+fn answer(s: &mut State, want: impl Fn(&Pending) -> bool, result: Result<Value, &str>) {
+    let call = s.session.sync.pending.iter().filter(|(_, p)| want(p)).map(|(call, _)| *call).max();
+    let result = result.map(Some).map_err(|code| WsError {
+        code: code.into(),
+        message: "The host said no".into(),
+        details: None,
+    });
+    s.apply(Output::Reply { call: call.expect("a pending call"), result });
+}
+
+fn profiles_answered(s: &mut State, result: Result<Value, &str>) {
+    answer(s, |p| matches!(p, Pending::Crew(Call::Profiles)), result);
+}
+
+fn saved(s: &mut State, result: Result<Value, &str>) {
+    answer(s, |p| matches!(p, Pending::Crew(Call::Save { .. })), result);
+}
+
+fn record(s: &State) -> String {
+    serde_json::to_string(&s.session.workspace.record().expect("a workspace on screen")).expect("a record")
+}
+
+fn view() -> Value {
+    json!({"members": [
+        {"id": "leo", "name": "Leo", "title": "Inbox", "brain": {"agentId": "assistant"}},
+        {"id": "sari", "name": "Sari", "title": "Writer", "brain": {"agentId": "assistant"},
+         "fromProfile": "reviewer", "createdAt": crate::ids::now_ms() as u64}
+    ]})
+}
+
+fn listed() -> Value {
+    json!({"profiles": [
+        {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "mode": "bypassPermissions",
+         "configOptions": {"effort": "high"}, "approvals": "allowAll", "description": "Review every change."},
+        {"id": "planner", "agentId": "assistant", "agentName": "Assistant", "mode": "plan", "approvals": "ask", "description": ""},
+        {"id": "gone", "agentId": "missing", "agentName": null, "approvals": "ask", "description": "Never runs."}
+    ]})
+}
+
+/// The hire form in Code with a name in it.
+fn hiring(start: Start) -> State {
+    let mut s = code();
+    s.open_code_hire(start);
+    s.crew_ui.editor.as_mut().expect("the form").name = TextEdit::new("Sari");
+    s
+}
+
+fn picked() -> State {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Ok(listed()));
+    s.pick_hire_profile("reviewer");
+    s
+}
+
+fn says(rt: &rune::Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+/// The member the only hire sent.
+fn hire(s: &State) -> Value {
+    payloads(s, WsRequestType::CrewMemberUpsert).pop().expect("a hire")["member"].clone()
+}
+
+fn relink(s: &mut State) {
+    s.begin();
+    s.apply(Output::Status(Status::Live));
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: view() });
+}
+
+#[test]
+fn the_page_and_a_cancelled_hire_leave_every_record_as_it_was() {
+    let s = code();
+    let before = record(&s);
+    let writes = payloads(&s, WsRequestType::StoreWrite);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "code-crew-home");
+    assert_eq!(code_page_title(&rt.state), Some("Crew"));
+    assert!(present(&rt, "code-crew-members"));
+    assert!(present(&rt, "code-crew-under-chat-chat-1"), "the tab under the page stays in reach");
+    tap(&mut rt, "code-crew-close");
+    assert!(!present(&rt, "code-crew-page"));
+
+    tap_settled(&mut rt, "code-crew-add");
+    tap_settled(&mut rt, "code-crew-add-menu-item0");
+    assert_eq!(code_page_title(&rt.state), Some("New member"));
+    tap(&mut rt, "crew-job-Writer");
+    tap(&mut rt, "crew-hire-cancel");
+    assert!(rt.state.crew_ui.editor.is_none());
+    assert!(!present(&rt, "code-crew-page"));
+
+    rt.state.persist_workspace();
+    assert_eq!(record(&rt.state), before);
+    assert_eq!(payloads(&rt.state, WsRequestType::StoreWrite), writes, "no record was written");
+}
+
+#[test]
+fn opening_any_tab_closes_the_page() {
+    let mut rt = runtime_with(code(), DESKTOP);
+    tap(&mut rt, "code-crew-home");
+    // The tab that is already in front counts as opened too.
+    tap(&mut rt, "code-crew-under-chat-chat-1");
+    assert_eq!(code_page_title(&rt.state), None);
+
+    let mut s = rt.state;
+    s.open_code_hire(Start::Job);
+    s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+    assert_eq!(code_page_title(&s), None);
+    assert!(s.crew_code_tick());
+    assert!(s.crew_ui.code_page.is_none());
+    assert!(s.crew_ui.editor.is_none(), "a hire nobody sent goes with its page");
+
+    s.open_crew_home();
+    s.select_project("p-b");
+    assert!(s.crew_ui.code_page.is_none(), "and so does another project");
+}
+
+#[test]
+fn close_tab_closes_the_page_before_the_tab_under_it() {
+    let mut s = code();
+    let before = record(&s);
+    s.open_crew_home();
+    s.close_active_tab();
+    assert!(s.crew_ui.code_page.is_none());
+    assert_eq!(record(&s), before);
+}
+
+#[test]
+fn a_page_and_a_half_filled_hire_outlive_a_lost_link() {
+    let mut s = picked();
+    relink(&mut s);
+    assert_eq!(code_page_title(&s), Some("New member"));
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!(e.name.text, "Sari");
+    assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"));
+
+    let mut s = hiring(Start::Job);
+    s.save_crew_member(false);
+    s.begin();
+    s.apply(Output::Status(Status::Live));
+    let without = json!({"members": [{"id": "leo", "name": "Leo", "title": "Inbox", "brain": {"agentId": "assistant"}}]});
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: without });
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(!e.saving);
+    assert!(e.error.is_some(), "the hire may have landed, and the form says so");
+    runtime_with(s, DESKTOP);
+}
+
+#[test]
+fn a_profile_is_copied_without_what_it_may_do_unasked() {
+    let mut s = picked();
+    assert_eq!(payloads(&s, WsRequestType::SubagentSettingsGet).len(), 1, "read when the choice opened");
+    s.pick_hire_profile("gone");
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"), "its agent is not installed");
+    assert_eq!((e.agent.as_str(), e.model.text.as_str(), e.role.text.as_str()), ("assistant", "large", "Review every change."));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Not copied: allow everything, the bypassPermissions mode. This teammate starts by asking you first."));
+    let mut s = rt.state;
+    s.save_crew_member(false);
+    let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
+    assert_eq!(member["fromProfile"], "reviewer");
+    assert_eq!(member["brain"], json!({"agentId": "assistant", "model": "large", "mode": null, "configOptions": {"effort": "high"}}));
+    assert!(member.get("approvals").is_none());
+}
+
+#[test]
+fn a_hire_the_host_refuses_for_its_mode_names_the_mode() {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Ok(listed()));
+    s.pick_hire_profile("planner");
+    s.save_crew_member(false);
+    assert_eq!(hire(&s)["brain"]["mode"], "plan");
+    saved(&mut s, Err(APPROVE_NOT_ALLOWED));
+    let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.clone()).expect("an error");
+    assert!(error.contains("the plan mode"), "{error}");
+}
+
+#[test]
+fn a_profile_start_needs_a_profile() {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Ok(listed()));
+    s.save_crew_member(false);
+    assert!(payloads(&s, WsRequestType::CrewMemberUpsert).is_empty());
+    assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.error.is_some() && !e.saving));
+    s.pick_hire_profile("reviewer");
+    s.save_crew_member(false);
+    assert_eq!(hire(&s)["fromProfile"], "reviewer");
+}
+
+#[test]
+fn a_profile_read_that_fails_can_be_tried_again() {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Err("internal"));
+    assert_eq!(s.crew_ui.profiles, Profiles::Failed);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-profiles-retry");
+    rt.update(|s, _| profiles_answered(s, Ok(listed())));
+    rt.frame(0.016);
+    assert!(present(&rt, "crew-profile-reviewer"));
+}
+
+#[test]
+fn what_a_hire_may_do_think_and_ask_is_saved() {
+    let mut s = hiring(Start::Job);
+    let effort = json!({"id": "effort", "category": "thought_level", "type": "select", "currentValue": "low",
+        "options": [{"value": "low", "name": "Quick"}, {"value": "high", "name": "Deep"}]});
+    let mut rt = runtime_with(s, TALL);
+    assert!(!present(&rt, "crew-hire-thinking"), "no chat has shown this agent's levels");
+    rt.update(|s, _| {
+        s.session.chat.acp.agent_options_cache.insert("assistant".into(), json!({ "configOptions": [effort] }));
+    });
+    // The rows under the new one slide down to make room.
+    rt.settle_all();
+    rt.frame(0.048);
+    tap(&mut rt, "crew-hire-thinking-high");
+    tap(&mut rt, "crew-hire-just-do-it");
+    assert!(present(&rt, "crew-hire-acting-note"));
+    tap_settled(&mut rt, "crew-hire-can-ask");
+    let leo = rt.state.crew.members.iter().position(|m| m.id == "leo").expect("Leo");
+    tap_settled(&mut rt, &format!("crew-can-ask-menu-item{leo}"));
+    assert!(present(&rt, "crew-hire-can-ask-leo"));
+    s = rt.state;
+    s.save_crew_member(false);
+    let member = hire(&s);
+    assert_eq!(member["brain"]["configOptions"], json!({"effort": "high"}));
+    assert_eq!((&member["approvals"], &member["canAsk"]), (&json!("allowAll"), &json!(["leo"])));
+    saved(&mut s, Err(APPROVE_NOT_ALLOWED));
+    let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.clone()).expect("an error");
+    assert!(error.contains("Pick Ask me first"), "{error}");
+}
+
+#[test]
+fn a_device_that_may_not_approve_cannot_pick_just_do_it() {
+    let mut s = hiring(Start::Job);
+    s.crew_ui.approvals.view_only = true;
+    let mut rt = runtime_with(s, TALL);
+    tap(&mut rt, "crew-hire-just-do-it");
+    assert!(!rt.state.crew_ui.editor.as_ref().expect("the form").allow);
+}
+
+#[test]
+fn a_hire_that_lands_after_its_page_was_left_opens_nothing() {
+    let mut s = hiring(Start::Job);
+    s.save_crew_member(false);
+    s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+    let before = record(&s);
+    saved(&mut s, Ok(view()));
+    assert!(s.crew_ui.editor.is_none());
+    assert!(payloads(&s, WsRequestType::CrewMemberOpenChat).is_empty());
+    assert_eq!(record(&s), before);
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Sari joined your crew"));
+}
+
+#[test]
+fn a_first_chat_still_opening_does_not_follow_the_user_to_another_project() {
+    let mut s = hiring(Start::Job);
+    s.save_crew_member(false);
+    saved(&mut s, Ok(view()));
+    s.select_project("p-b");
+    answer(
+        &mut s,
+        |p| matches!(p, Pending::Crew(Call::Open(id, _)) if id == "sari"),
+        Ok(json!({"memberId": "sari", "chatId": "crew-sari"})),
+    );
+    assert!(!s.open_chat_tabs().contains(&"crew-sari".to_owned()));
+}
+
+#[test]
+fn a_hire_that_landed_before_the_link_closed_opens_that_member() {
+    let mut s = hiring(Start::Job);
+    s.save_crew_member(false);
+    relink(&mut s);
+    assert!(s.crew_ui.editor.is_none(), "she is on the crew, so nothing asks to hire her again");
+    assert_eq!(payloads(&s, WsRequestType::CrewMemberUpsert).len(), 1);
+    assert_eq!(payloads(&s, WsRequestType::CrewMemberOpenChat).len(), 1);
+}
+
+#[test]
+fn the_page_leaves_an_open_quick_chat_as_it_was() {
+    let chat = Some(QuickView::Chat("chat-1".into()));
+    let mut s = code();
+    s.new_chat.quick = chat.clone();
+    s.open_crew_home();
+    assert_eq!(code_page_title(&s), Some("Crew"));
+    assert!(s.viewing().is_empty(), "nobody is reading it under the page");
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "code-crew-under-chat-chat-1");
+    let mut s = rt.state;
+    assert!(s.crew_ui.code_page.is_none());
+    assert_eq!(s.new_chat.quick, chat);
+
+    s.new_chat.quick = Some(QuickView::Launcher);
+    s.open_crew_home();
+    assert!(!s.close_launcher_overlay(), "Escape does not close what the page covers");
+    s.open_new_quick_chat("test");
+    assert_eq!(code_page_title(&s), None, "opening the launcher again leaves the page");
+
+    s.open_crew_home();
+    s.new_chat.quick = chat;
+    assert_eq!(code_page_title(&s), None, "and so does another quick chat");
+}
+
+#[test]
+fn closing_the_page_closes_its_routine_dialog() {
+    let mut s = code();
+    s.open_crew_home();
+    s.new_routine("leo");
+    s.close_code_page();
+    assert!(s.crew_ui.routines.dialog.is_none());
+}
+
+#[test]
+fn the_card_says_how_the_member_really_acts() {
+    for (approvals, words) in [("allowAll", "Just do it"), ("ask", "Ask first")] {
+        for size in [DESKTOP, PHONE] {
+            let mut s = State::default();
+            crew::code_first_chat_scene(&mut s);
+            let sari = s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari");
+            sari.rest.insert("approvals".into(), json!(approvals));
+            assert!(says(&runtime_with(s, size), words), "{words} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn a_members_chat_in_code_names_them_and_lines_up_with_their_card() {
+    let mut s = State::default();
+    crew::code_first_chat_scene(&mut s);
+    // Her question has the composer's place while it waits.
+    s.session.chat.acp.pending_questions.clear();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Sari's folder") && !says(&rt, "Current checkout"));
+    let rect = |key: &str| {
+        let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+        found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
+    };
+    let (card, composer) = (rect("code-crew-card-sari"), rect("composer-chat-crew-sari-tray"));
+    assert!((card[0] - composer[0]).abs() <= 1.5 && (card[2] - composer[2]).abs() <= 1.5, "{card:?} over {composer:?}");
+}
+
+#[test]
+fn the_members_table_counts_todays_runs_and_settings_open_in_crew() {
+    let mut s = code();
+    s.session.status = Status::Live;
+    s.open_crew_home();
+    s.crew_routines_tick();
+    s.crew_routines_watched(&json!({"routines": []}));
+    s.crew_routines_tick();
+    let midnight = crate::ids::day_start(crate::ids::now_ms()) as i64;
+    let run = |id: &str, member: &str, status: &str, at: i64| {
+        json!({"runId": id, "routineId": "r", "memberId": member, "status": status, "startedAt": at})
+    };
+    answer(
+        &mut s,
+        |p| matches!(p, Pending::Crew(Call::Routine(Act::Runs(RunsOf::Today), _))),
+        Ok(json!({"runs": [
+            run("a", "leo", "succeeded", midnight), run("b", "leo", "failed", midnight + 1),
+            run("c", "leo", "skipped", midnight + 1), run("d", "leo", "succeeded", midnight - 1)
+        ]})),
+    );
+    let mut rt = runtime_with(s, DESKTOP);
+    let runs = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("code-crew-runs-leo"));
+    assert_eq!(runs.and_then(|e| e.text).as_deref(), Some("2 runs"));
+    tap(&mut rt, "code-crew-settings");
+    assert!(rt.state.in_crew());
+    assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Settings);
+}
+
+#[test]
+fn a_group_in_code_opens_in_the_crew_workspace() {
+    for key in ["code-crew-group-shop-team", "crew-rail-group-shop-team"] {
+        let mut s = code();
+        let team = vec!["mia".to_owned(), "leo".to_owned()];
+        let mut old = CrewGroupView::new("old".into(), "Old".into(), team.clone());
+        old.archived = true;
+        s.crew.groups = vec![CrewGroupView::new("shop-team".into(), "Shop team".into(), team), old];
+        s.open_crew_home();
+        let mut rt = runtime_with(s, TALL);
+        assert!(!present(&rt, "code-crew-group-old") && !present(&rt, "crew-rail-group-old"), "archived");
+        tap(&mut rt, key);
+        assert!(rt.state.in_crew(), "{key}");
+        assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Group { id: "shop-team".into() });
+    }
+}
+
+#[test]
+fn a_new_group_from_code_starts_in_the_crew_workspace() {
+    let mut rt = runtime_with(code(), DESKTOP);
+    tap_settled(&mut rt, "code-crew-add");
+    tap_settled(&mut rt, "code-crew-add-menu-item1");
+    assert!(rt.state.in_crew());
+    assert!(present(&rt, "crew-group-form-dialog"));
+}
+
+#[test]
+fn a_typed_role_outlives_the_profile_and_a_job_drops_it() {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Ok(listed()));
+    s.crew_ui.editor.as_mut().expect("the form").role = TextEdit::new("Mine");
+    s.pick_hire_profile("reviewer");
+    assert_eq!(s.crew_ui.editor.as_ref().expect("the form").role.text, "Mine");
+    s.crew_job("Writer");
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!((e.start, e.profile.is_none(), e.model.text.as_str()), (Start::Job, true, ""));
+    assert_eq!(e.role.text, "Mine", "a job writes only a role nobody typed");
+    s.save_crew_member(false);
+    let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
+    assert!(member.get("fromProfile").is_none());
+}
+
+#[test]
+fn a_later_edit_keeps_where_the_member_came_from() {
+    let mut s = code();
+    s.crew.apply_watch(view()).expect("a crew view");
+    s.edit_crew_member(Some("sari"));
+    s.crew_ui.editor.as_mut().expect("the form").title = TextEdit::new("Editor");
+    s.save_crew_member(false);
+    let member = &payloads(&s, WsRequestType::CrewMemberUpsert)[0]["member"];
+    assert_eq!((&member["title"], &member["fromProfile"]), (&json!("Editor"), &json!("reviewer")));
+}
+
+#[test]
+fn a_host_that_refuses_the_profiles_hides_the_choice() {
+    let mut s = hiring(Start::Profile);
+    profiles_answered(&mut s, Err("unsupported"));
+    assert_eq!(s.crew_ui.profiles, Profiles::Hidden);
+    assert_eq!(s.crew_ui.editor.as_ref().expect("the form").start, Start::Job);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-start-blank"));
+    assert!(!present(&rt, "crew-start-profile"));
+}
+
+#[test]
+fn crews_own_hire_page_starts_from_a_profile_too() {
+    let mut s = code();
+    s.crew.mode = WorkspaceMode::Crew;
+    s.edit_crew_member(None);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-job-Writer"));
+    tap(&mut rt, "crew-start-profile");
+    rt.update(|s, _| profiles_answered(s, Ok(listed())));
+    rt.frame(0.016);
+    assert!(!present(&rt, "crew-job-Writer"));
+    tap(&mut rt, "crew-profile-reviewer");
+    let e = rt.state.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("reviewer"));
+}
+
+#[test]
+fn a_hire_from_code_opens_the_first_chat_as_a_tab_and_says_hello_once() {
+    let mut s = hiring(Start::Job);
+    s.crew_job("Writer");
+    s.save_crew_member(false);
+    saved(&mut s, Ok(view()));
+    assert!(s.crew_ui.code_page.is_none());
+    s.crew_intro_tick();
+    answer(
+        &mut s,
+        |p| matches!(p, Pending::Crew(Call::Open(id, _)) if id == "sari"),
+        Ok(json!({"memberId": "sari", "chatId": "crew-sari"})),
+    );
+    assert!(s.open_chat_tabs().contains(&"crew-sari".to_owned()));
+    s.crew_intro_tick();
+    assert!(payloads(&s, WsRequestType::SendPrompt).is_empty(), "the chat has not loaded");
+    s.install_new_chat("crew-sari", "agent-1");
+    s.crew_intro_tick();
+    s.crew_intro_tick();
+    let sent = payloads(&s, WsRequestType::SendPrompt);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["displayContent"], json!([{"type": "text", "text": "Hired · Writer"}]));
+    assert_eq!(s.crew.mode, WorkspaceMode::Code);
+
+    // The host puts the marker on record.
+    s.chat_event(WsEvent {
+        sid: Some("crew-sari".into()),
+        seq: 1,
+        kind: WsEventType::UserPrompt,
+        payload: json!({
+            "agentId": "agent-1", "sessionId": "crew-sari", "turnId": sent[0]["turnId"], "content": sent[0]["displayContent"]
+        }),
+    });
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "code-crew-card-sari"));
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Hired today")), "the marker is a work row");
+    tap(&mut rt, "code-crew-card-open");
+    assert!(rt.state.in_crew());
+    assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Member { id: "sari".into() });
+}
+
+#[test]
+fn a_refused_hire_reports_where_the_user_is() {
+    let mut s = hiring(Start::Job);
+    s.save_crew_member(false);
+    saved(&mut s, Err("internal"));
+    assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.error.is_some()), "the form is on screen");
+
+    s.save_crew_member(false);
+    s.close_code_page();
+    assert!(s.crew_ui.editor.is_some(), "a hire on its way keeps its form");
+    saved(&mut s, Err("internal"));
+    assert!(s.crew_ui.editor.is_none());
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Could not update the member"));
+}
+
+#[test]
+fn the_phone_drawer_has_the_same_menu_and_page() {
+    let mut rt = runtime_with(code(), PHONE);
+    rt.update(|s, _| s.open_drawer());
+    rt.settle_all();
+    rt.frame(0.016);
+    tap_settled(&mut rt, "code-crew-add");
+    tap_settled(&mut rt, "code-crew-add-menu-item0");
+    assert!(!rt.state.overlays.is_open(crate::DRAWER));
+    assert!(present(&rt, "crew-hire-dialog"));
+    assert!(present(&rt, "crew-hire-acting") && present(&rt, "crew-hire-can-ask"), "the phone form has them too");
+    tap(&mut rt, "code-crew-close");
+    assert!(!present(&rt, "code-crew-page"));
+    assert!(rt.state.crew_ui.editor.is_none());
+}
+
+#[test]
+fn every_scene_draws_on_a_desktop_and_a_phone() {
+    let scenes: [(fn(&mut State), &str); 4] = [
+        (crew::code_home_empty_scene, "code-crew-start-profile"),
+        (crew::code_home_scene, "code-crew-row-leo"),
+        (crew::code_hire_profile_scene, "crew-profile-reviewer"),
+        (crew::code_first_chat_scene, "code-crew-card-sari"),
+    ];
+    for size in [DESKTOP, PHONE] {
+        for (scene, key) in scenes {
+            let mut s = State::default();
+            scene(&mut s);
+            assert!(present(&runtime_with(s, size), key), "{key} at {size:?}");
+        }
+    }
+    let mut s = State::default();
+    crew::code_menu_scene(&mut s);
+    assert!(present(&runtime_with(s, DESKTOP), "code-crew-add-menu-item4"));
+}

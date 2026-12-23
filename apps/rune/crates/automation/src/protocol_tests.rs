@@ -1,4 +1,4 @@
-use rune::{Key, KeyEvent, Mods};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 use serde_json::json;
 
 use super::*;
@@ -209,4 +209,50 @@ fn primary_modifier_with_a_character_is_a_command_key() {
     } else {
         assert_eq!(ctrl.key, Key::Command('c'));
     }
+}
+
+#[derive(Default)]
+struct Pressed {
+    covered: bool,
+    under: usize,
+    over: usize,
+}
+
+fn covered_view(s: &Pressed, _: &mut Cx<Pressed>) -> El {
+    let under = el()
+        .key("under")
+        .size(100.0, 40.0)
+        .on_press(|s: &mut Pressed| s.under += 1);
+    let over = el()
+        .key("over")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|s: &mut Pressed| s.over += 1);
+    col()
+        .size(100.0, 40.0)
+        .child(col().key("around").child(under))
+        .children(s.covered.then_some(over))
+}
+
+/// Clicks `key` and runs the frame that calls the handlers a click queues. Returns the reply and
+/// how often each button was pressed.
+fn click_covered(covered: bool, key: &str) -> (Result<(), String>, usize, usize) {
+    let state = Pressed {
+        covered,
+        ..Pressed::default()
+    };
+    let mut rt = Runtime::new(state, covered_view, (100.0, 40.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let reply = act(&mut rt, &Command::Click(ClickAt::Key { key: key.into() }));
+    rt.frame(1.0 / 60.0);
+    (reply.map(|_| ()), rt.state.under, rt.state.over)
+}
+
+#[test]
+fn a_click_by_key_waits_for_what_covers_it() {
+    let refused = Err("under is covered by over".into());
+    assert_eq!(click_covered(true, "under"), (refused, 0, 0));
+    assert_eq!(click_covered(true, "over"), (Ok(()), 0, 1));
+    assert_eq!(click_covered(false, "under"), (Ok(()), 1, 0));
+    // What is inside the keyed element takes its press.
+    assert_eq!(click_covered(false, "around"), (Ok(()), 1, 0));
 }

@@ -85,3 +85,20 @@ async fn an_agent_listing_waits_for_a_host_move() {
         .unwrap();
     assert_eq!(listed, 0);
 }
+
+#[tokio::test]
+async fn a_chat_moves_until_its_host_move_drops() {
+    let manager = AcpManager::new(vec![]);
+    assert!(!manager.is_host_moving("s1"));
+    let chat = SessionId("s1".to_string());
+    let moving = manager.begin_host_move(&chat).await;
+    assert!(manager.is_host_moving("s1"));
+    assert!(!manager.is_host_moving("s2"));
+    let over = tokio::time::timeout(SETTLE, manager.host_move_over("s1")).await;
+    assert!(over.is_err(), "the move is not over");
+
+    drop(moving);
+    assert!(!manager.is_host_moving("s1"));
+    let over = tokio::time::timeout(Duration::from_secs(5), manager.host_move_over("s1")).await;
+    assert!(over.is_ok(), "the move is over");
+}

@@ -57,13 +57,15 @@ Error reports are off until you turn them on. When they are on, Troupe reports c
 
 A report contains an error message and a stack trace. Before a report leaves your computer, Troupe replaces your home folder, project paths, email addresses and tokens with placeholders, but a message can still contain text that Troupe does not recognise, such as a name, a key in an unknown format, or part of a file.
 
+When Troupe crashes on Linux or macOS, the report also contains Troupe's build ID and memory addresses, so that we can find the line of code that failed. The build ID is the same for everyone who runs that build. The addresses change each time Troupe starts.
+
 ## Event list
 
 {/* telemetry-events:start */}
 
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
-| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |
+| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace) |
 | `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
 | `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |

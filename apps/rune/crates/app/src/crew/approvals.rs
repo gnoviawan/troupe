@@ -220,10 +220,11 @@ impl State {
         self.crew_ui.approval.results = results;
     }
 
-    /// Keep the card Today shows open until it is answered or another is picked. Leaving
-    /// Today lets the next visit open its first card again.
+    /// Keep the card Today, or Crew's page in Code, shows open until it is answered or another
+    /// is picked. Leaving lets the next visit open its first card again.
     fn crew_today_pin(&mut self) {
-        let today = self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
+        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let today = home || self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
         let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
         let ui = &mut self.crew_ui.approval;
         ui.opened = today && (ui.opened || open.is_some());
@@ -322,6 +323,12 @@ impl State {
         self.crew_chat_request(session).is_some()
             || (self.crew_member_for_chat(session).is_some()
                 && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending()))
+    }
+
+    /// Whether an answered request still has its line: it resolved while this window watched, and
+    /// nobody put it away.
+    pub(crate) fn crew_result_shown(&self, id: &str) -> bool {
+        self.crew_ui.approval.results.iter().any(|x| x.id == id && !x.dismissed)
     }
 
     pub(crate) fn crew_result_dismiss(&mut self, id: &str) {

@@ -42,6 +42,11 @@ impl State {
         if let Answer::Permission { pending, .. } = &answer {
             self.crew_answer_refused(&pending.request_id, &e);
         }
+        if let Answer::Question { pending, .. } = &answer
+            && !resolved
+        {
+            self.turn_answer_refused(&pending.question_id);
+        }
         let title = match &answer {
             Answer::Permission { .. } => Some("Could not send the permission response. Try again."),
             Answer::Question { .. } => Some("Could not send your answer. Try again."),

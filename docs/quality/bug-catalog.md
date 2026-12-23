@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 83, tested 26, todo 751.
+Progress on rows that aren't skipped: no property 3, partial 85, tested 26, todo 749.
 
 ## Rows
 
@@ -106,7 +106,7 @@ Progress on rows that aren't skipped: no property 3, partial 83, tested 26, todo
 | `2448b4cea` | 2026-12-12 | #2808 | rune | in scope | todo |  |  | fix(rune): settings rail arrows, phone drawer swipe, pairing Copied indicator, nightly retries (#2808) |
 | `f8cd8edeb` | 2026-12-12 | #2802 | rune | in scope | todo |  |  | fix(rune): git panel discard timing, toast pause, date locale and worktree symlinks (#2802) |
 | `5b65c4749` | 2026-12-12 | #2817 | rune | in scope | tested | after a rename no tab names the old path, every pane that showed it shows the new path once, no pane holds a tab twice, and each active tab is in its pane | `a_rename_moves_the_file_in_every_pane_and_leaves_no_duplicates` in `apps/rune/crates/model/src/workspace/tabs_props_tests.rs` | fix(rune): rename the editor tab in every pane holding the file (#2776) (#2817) |
-| `44fee5a3a` | 2026-12-12 | #2818 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selector refusal follow-ups (#2818) |
+| `44fee5a3a` | 2026-12-12 | #2818 | rune | in scope | partial | The refusals a failed write carried wait for the next save and are stored once one works (same property as 688173d9c). The launcher's saved picks: example tests only | `refusals_survive_failed_saves_and_never_replace_the_stored_record` in `apps/rune/crates/app/src/composer_selector_rejected_props_tests.rs` | fix(rune): launcher saved picks and selector refusal follow-ups (#2818) |
 | `1ed2b1861` | 2026-12-12 | #2803 | rune | in scope | partial | Rune's MCP registry read, over random asks, answers and failures: at most one read in flight, an ask with none in flight reads at once, asks during a read become one read when it answers (a list or a failure), no read without an ask, and no ask left unserved once every read answered (tested). The composer follow-ups and the MCP-skipped toast detail in the same commit: not covered | `every_ask_is_served_by_one_read_at_a_time` in `apps/rune/crates/model/src/acp/mcp_read_props_tests.rs` | fix(rune): composer follow-ups and the MCP-skipped toast detail (#2803) |
 | `640b10e9a` | 2026-12-12 | #2827 | rune | in scope | todo |  |  | fix(rune): selection bar's Add to context and Save to Notes take clicks (#2827) |
 | `02861b1ee` | 2026-12-12 | #2811 | connect | in scope | todo |  |  | fix(connect): send Connect control-plane requests through the desktop host (#2811) |
@@ -133,7 +133,7 @@ Progress on rows that aren't skipped: no property 3, partial 83, tested 26, todo
 | `74d07e961` | 2026-12-11 | #2752 | rune | in scope | todo |  |  | fix(rune): close remaining git parity gaps from #2697 (#2752) |
 | `5ad61ebb4` | 2026-12-11 | #2753 | rune | in scope | todo |  |  | fix(rune): worktree reconciler, terminal clear marks, phone snapshot rename focus (#2700) (#2753) |
 | `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | todo |  |  | fix(rune): discarding during a rename never writes the held save (#2743) |
-| `688173d9c` | 2026-12-11 | #2745 | rune | in scope | todo |  |  | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
+| `688173d9c` | 2026-12-11 | #2745 | rune | in scope | partial | Rune's refused option values, saved by read, merge and write for two agents against a host store that answers in random order, fails or loses replies: a write never drops, invents or repeats a stored pair, a failed read sends no write, one save call per agent is on the wire, every refusal is hidden at once and stored once a save works. The panel reading the record again when its agent or option list changes: example tests only | `refusals_survive_failed_saves_and_never_replace_the_stored_record` in `apps/rune/crates/app/src/composer_selector_rejected_props_tests.rs` | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
 | `75b9b6dc9` | 2026-12-11 | #2744 | rune | in scope | tested | every enabled registry MCP server is either sent to the agent or named as skipped, never both, in order; disabled ones go nowhere; stdio always goes; HTTP and SSE go while capabilities are pending or when advertised | `every_enabled_server_is_sent_or_named_as_skipped` in `apps/rune/crates/model/src/acp/create_props_tests.rs` | fix(rune): warn when a launched chat skips MCP servers (#2744) |

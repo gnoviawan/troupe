@@ -58,6 +58,7 @@ pub use task_engine::TaskCreateError;
 #[allow(unused_imports)]
 pub use tasks::{TaskGraphError, TaskId, TaskSnapshot, TaskSpec, TaskState};
 pub use wake::WakeSink;
+pub(crate) use wake::WAKE_TURN_PREFIX;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};

@@ -288,3 +288,23 @@ async fn a_crash_the_ingest_rejects_is_deleted_unsent() {
     assert!(ingest.bodies.lock().is_empty());
     assert_eq!(crash_files(dir.path()), 0);
 }
+
+#[test]
+fn the_addresses_of_a_deep_backtrace_are_cut_at_a_whole_line() {
+    fn recurse(depth: u32) -> String {
+        let text = if depth == 0 {
+            crash::addressed(&std::backtrace::Backtrace::force_capture())
+        } else {
+            recurse(depth - 1)
+        };
+        std::hint::black_box(text)
+    }
+    let text = recurse(2_000);
+
+    assert!((60 * 1024..=64 * 1024).contains(&text.len()), "{}", text.len());
+    let last = text.lines().last().unwrap();
+    assert!(
+        last.ends_with("::recurse") || last.contains("crash_tests.rs:"),
+        "{last}"
+    );
+}

@@ -229,7 +229,8 @@ impl State {
         changed |= self.show_pending_terminal();
 
         let viewing = match self.notify_active_tab() {
-            _ if !self.window_watched() => None,
+            // A Crew page in Code covers the tabs.
+            _ if !self.window_watched() || self.code_page_on().is_some() => None,
             // Crew covers Code's tabs.
             _ if self.in_crew() => self.crew_viewed_chat(),
             Some(Tab::AgentChat { session_id, .. }) => Some(session_id),

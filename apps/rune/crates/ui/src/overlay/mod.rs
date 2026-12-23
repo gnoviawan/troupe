@@ -282,7 +282,7 @@ fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
 }
 
 /// The popover surface at `radius`, with a 0.5 edge.
-pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
+pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
     shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
 }
 

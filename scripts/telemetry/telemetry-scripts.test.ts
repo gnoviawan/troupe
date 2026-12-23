@@ -35,7 +35,7 @@ describe('gen-docs-table', () => {
       '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
     )
     expect(rows).toContain(
-      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$exception_list` (error message and stack trace) |'
+      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace) |'
     )
     expect(rows).toContain(
       '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |'

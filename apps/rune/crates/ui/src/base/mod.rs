@@ -57,7 +57,7 @@ pub use kbd::{Kbd, KbdKey, KbdSize, KbdSurface, kbd};
 pub use label::{label, label_for};
 pub use marker::{Marker, MarkerVariant};
 pub use marquee_text::{marquee_text, marquee_text_paused};
-pub use mention_chip::MentionChip;
+pub use mention_chip::{MentionChip, mention_pill};
 pub use message::{Message, MessageAlign};
 pub(crate) use panel_styles::field_edge;
 pub use panel_styles::{

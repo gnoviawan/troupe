@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::debug_image::DebugImage;
 use super::scrub::{self, Roots, Scrubbed};
 
 /// The innermost frames kept; a batch must stay under the Worker's 256 KB.
@@ -11,6 +12,7 @@ pub const MAX_LIST_BYTES: usize = 64 * 1024;
 /// Far more than the 512 units kept, so masking still sees whole quotes. The
 /// panic hook runs the masks, and nothing else bounds a panic message.
 const MAX_SCANNED_BYTES: usize = 4 * 1024;
+const MAX_CHUNK_NAME: usize = 200;
 /// Stands in for quoted text, which can be chat, terminal or file content.
 pub const REDACTED: &str = "<redacted>";
 
@@ -29,8 +31,19 @@ impl Lang {
     }
 }
 
+/// What PostHog looks a frame up by in the uploaded debug symbols. The
+/// function and position the frame carries stay as the fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SymbolKey {
+    /// A script of ours, by the asset path its source map is uploaded under.
+    Chunk(String),
+    /// An instruction inside our own [`DebugImage`].
+    Address(u64),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Frame {
+    symbol_key: Option<SymbolKey>,
     lang: Lang,
     function: Scrubbed,
     filename: Option<Scrubbed>,
@@ -42,7 +55,18 @@ struct Frame {
 impl Frame {
     fn to_wire(&self) -> Value {
         let mut frame = Map::new();
-        frame.insert("platform".into(), "custom".into());
+        let platform = match &self.symbol_key {
+            Some(SymbolKey::Chunk(chunk_id)) => {
+                frame.insert("chunk_id".into(), chunk_id.as_str().into());
+                "web:javascript"
+            }
+            Some(SymbolKey::Address(address)) => {
+                frame.insert("instruction_addr".into(), hex(*address).into());
+                "native"
+            }
+            None => "custom",
+        };
+        frame.insert("platform".into(), platform.into());
         frame.insert("lang".into(), self.lang.as_str().into());
         frame.insert("function".into(), self.function.as_str().into());
         if let Some(filename) = &self.filename {
@@ -54,7 +78,7 @@ impl Frame {
         if let Some(colno) = self.colno {
             frame.insert("colno".into(), colno.into());
         }
-        frame.insert("resolved".into(), true.into());
+        frame.insert("resolved".into(), self.symbol_key.is_none().into());
         frame.insert("in_app".into(), self.in_app.into());
         Value::Object(frame)
     }
@@ -67,12 +91,19 @@ pub struct ExceptionReport {
     handled: bool,
     /// Outermost call first and the failing frame last, the order PostHog reads.
     frames: Vec<Frame>,
+    /// Our own program, for the frames with a [`SymbolKey::Address`].
+    image: Option<DebugImage>,
 }
 
 impl ExceptionReport {
-    pub fn panic(message: &str, location: &str, backtrace: &str) -> Self {
+    pub fn panic(
+        message: &str,
+        location: &str,
+        backtrace: &str,
+        image: Option<&DebugImage>,
+    ) -> Self {
         let roots = Roots::current();
-        let mut frames: Vec<Frame> = rust_frames(backtrace, &roots);
+        let mut frames: Vec<Frame> = rust_frames(backtrace, image, &roots);
         if frames.is_empty() {
             frames.extend(location_frame(location, &roots));
         }
@@ -81,26 +112,28 @@ impl ExceptionReport {
             message: scrub::message(&redact_quoted(without_quoted_input(message)), &roots),
             handled: false,
             frames: outermost_first(frames),
+            image: image.cloned(),
         }
         .within_worker_cap()
     }
 
     /// `None` for an ordinary error log line: only uncaught errors and error
     /// boundary reports are exceptions.
-    pub fn frontend(error: &FrontendError<'_>) -> Option<Self> {
+    pub fn frontend(error: &FrontendError<'_>, source_maps_uploaded: bool) -> Option<Self> {
         let source = FrontendSource::of(error.source?)?;
         let roots = Roots::current();
         let frames = error
             .frames
             .iter()
             .take(MAX_FRAMES)
-            .map(|frame| web_frame(frame, &roots))
+            .map(|frame| web_frame(frame, source_maps_uploaded, &roots))
             .collect();
         let report = Self {
             error_type: scrub::message(error.error_type.unwrap_or("Error"), &roots),
             message: scrub::message(&redact_quoted(error.message), &roots),
             handled: source == FrontendSource::Boundary,
             frames: outermost_first(frames),
+            image: None,
         };
         Some(report.within_worker_cap())
     }
@@ -135,6 +168,25 @@ impl ExceptionReport {
         }
         Value::Array(vec![Value::Object(exception)])
     }
+
+    /// The program the frame addresses point into, if any frame has one.
+    pub fn debug_images(&self) -> Option<Value> {
+        let image = self.image.as_ref()?;
+        self.frames
+            .iter()
+            .any(|frame| matches!(frame.symbol_key, Some(SymbolKey::Address(_))))
+            .then(|| {
+                json!([{
+                    "debug_id": image.debug_id,
+                    "image_addr": hex(image.load_address),
+                    "image_size": image.size,
+                }])
+            })
+    }
+}
+
+fn hex(address: u64) -> String {
+    format!("{address:#x}")
 }
 
 fn outermost_first(mut innermost_first: Vec<Frame>) -> Vec<Frame> {
@@ -274,6 +326,7 @@ const PANIC_MACHINERY: &[&str] = &[
 ];
 
 struct RawFrame {
+    address: Option<u64>,
     function: String,
     file: Option<String>,
     line: Option<u32>,
@@ -281,7 +334,8 @@ struct RawFrame {
 }
 
 /// Parses `   3: path::to::function` lines and their `at file:line:col`
-/// continuation lines.
+/// continuation lines. The `{:#}` form of a backtrace also has the address,
+/// as in `   3:     0x55d0c0de - path[1f2e]::to::function`.
 fn parse_backtrace(backtrace: &str) -> Vec<RawFrame> {
     let mut frames: Vec<RawFrame> = Vec::new();
     for line in backtrace.lines() {
@@ -295,8 +349,13 @@ fn parse_backtrace(backtrace: &str) -> Vec<RawFrame> {
             }
         } else if let Some((index, function)) = line.split_once(": ") {
             if !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) {
+                let (address, function) = split_address(function.trim());
+                if address == Some(0) {
+                    continue;
+                }
                 frames.push(RawFrame {
-                    function: function.trim().to_string(),
+                    address,
+                    function: short_name(function),
                     file: None,
                     line: None,
                     col: None,
@@ -305,6 +364,68 @@ fn parse_backtrace(backtrace: &str) -> Vec<RawFrame> {
         }
     }
     frames
+}
+
+fn split_address(function: &str) -> (Option<u64>, &str) {
+    function
+        .strip_prefix("0x")
+        .and_then(|rest| rest.split_once(" - "))
+        .and_then(|(digits, name)| Some((u64::from_str_radix(digits, 16).ok()?, name)))
+        .map_or((None, function), |(address, name)| (Some(address), name))
+}
+
+/// Gives a name from a `{:#}` backtrace the form it has in a `{}` one, so that
+/// a crash groups the same across builds: no build-specific hash
+/// (`app[1f2e]::run`, or `app::run::h0123456789abcdef` in the older mangling)
+/// and no integer types (`run::<3usize>`).
+fn short_name(name: &str) -> String {
+    without_integer_types(&without_crate_hashes(name))
+}
+
+fn without_integer_types(name: &str) -> String {
+    const INTEGERS: &[&str] = &[
+        "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
+    ];
+    name.split_inclusive(|c: char| !c.is_alphanumeric() && c != '_')
+        .flat_map(|piece| {
+            let word = piece.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            let value = INTEGERS
+                .iter()
+                .find_map(|integer| word.strip_suffix(*integer))
+                .filter(|value| value.starts_with(|c: char| c.is_ascii_digit()))
+                .unwrap_or(word);
+            [value, &piece[word.len()..]]
+        })
+        .collect()
+}
+
+fn without_crate_hashes(name: &str) -> String {
+    let is_hex = |text: &str| {
+        !text.is_empty() && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    let name = match name.rsplit_once("::h") {
+        Some((path, hash)) if hash.len() == 16 && is_hex(hash) => path,
+        _ => name,
+    };
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(open) = rest.find('[') {
+        let (before, bracketed) = rest.split_at(open);
+        out.push_str(before);
+        let after_name = before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let hash_len = bracketed[1..].find(']').filter(|&len| {
+            after_name && is_hex(&bracketed[1..=len])
+        });
+        rest = match hash_len {
+            Some(len) => &bracketed[len + 2..],
+            None => {
+                out.push('[');
+                &bracketed[1..]
+            }
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `file:line:col`, where the file itself may contain `:` (a Windows drive).
@@ -326,7 +447,7 @@ fn split_location(location: &str) -> (&str, Option<u32>, Option<u32>) {
     }
 }
 
-fn rust_frames(backtrace: &str, roots: &Roots) -> Vec<Frame> {
+fn rust_frames(backtrace: &str, image: Option<&DebugImage>, roots: &Roots) -> Vec<Frame> {
     let raw = parse_backtrace(backtrace);
     let start = raw
         .iter()
@@ -338,21 +459,27 @@ fn rust_frames(backtrace: &str, roots: &Roots) -> Vec<Frame> {
         .map_or(0, |index| index + 1);
     raw[start..]
         .iter()
-        .map(|frame| rust_frame(frame, roots))
+        .map(|frame| rust_frame(frame, image, roots))
         .collect()
 }
 
-fn rust_frame(raw: &RawFrame, roots: &Roots) -> Frame {
+fn rust_frame(raw: &RawFrame, image: Option<&DebugImage>, roots: &Roots) -> Frame {
     let file = raw.file.as_deref().map(rust_file);
     let in_app = file.as_deref().map_or_else(
         || {
+            // A method is named `<krate::Type>::method`.
+            let path = raw.function.trim_start_matches(['<', '&']);
             ["termul_manager_lib::", "troupe_server::"]
                 .iter()
-                .any(|krate| raw.function.starts_with(krate))
+                .any(|krate| path.starts_with(krate))
         },
         is_app_file,
     );
     Frame {
+        symbol_key: raw
+            .address
+            .filter(|&address| image.is_some_and(|image| image.contains(address)))
+            .map(SymbolKey::Address),
         lang: Lang::Rust,
         function: scrub::message(&raw.function, roots),
         filename: file.map(|file| scrub::message(&file, roots)),
@@ -369,6 +496,7 @@ fn location_frame(location: &str, roots: &Roots) -> Option<Frame> {
     }
     let file = rust_file(file);
     Some(Frame {
+        symbol_key: None,
         lang: Lang::Rust,
         function: scrub::message("<panic location>", roots),
         in_app: is_app_file(&file),
@@ -450,15 +578,20 @@ impl FrontendSource {
     }
 }
 
-fn web_frame(frame: &FrontendFrame, roots: &Roots) -> Frame {
-    let (filename, in_app) = match frame.filename.as_deref() {
+fn web_frame(frame: &FrontendFrame, source_maps_uploaded: bool, roots: &Roots) -> Frame {
+    let lineno = frame.lineno.and_then(position);
+    let colno = frame.colno.and_then(position);
+    let (filename, chunk_id, in_app) = match frame.filename.as_deref() {
         Some(url) => {
             let (file, in_app) = web_file(url);
-            (Some(scrub::message(&file, roots)), in_app)
+            let mapped = source_maps_uploaded && in_app && lineno.is_some() && colno.is_some();
+            let chunk_id = chunk_id(&file).filter(|_| mapped);
+            (Some(scrub::message(&file, roots)), chunk_id, in_app)
         }
-        None => (None, false),
+        None => (None, None, false),
     };
     Frame {
+        symbol_key: chunk_id.map(SymbolKey::Chunk),
         lang: Lang::Javascript,
         // A message line can pass for a frame, with its text as the function.
         function: scrub::message(
@@ -466,8 +599,8 @@ fn web_frame(frame: &FrontendFrame, roots: &Roots) -> Frame {
             roots,
         ),
         filename,
-        lineno: frame.lineno.and_then(position),
-        colno: frame.colno.and_then(position),
+        lineno,
+        colno,
         in_app,
     }
 }
@@ -476,6 +609,16 @@ fn position(value: f64) -> Option<u32> {
     (0.0..=f64::from(u32::MAX))
         .contains(&value)
         .then_some(value as u32)
+}
+
+/// The id a source map is uploaded under is the script's asset path. It is read
+/// before scrubbing, which can take a content hash for a token, so only the
+/// exact shape of a built script passes. The ingest Worker checks the same.
+fn chunk_id(path: &str) -> Option<String> {
+    let name = path.strip_prefix("assets/")?.strip_suffix(".js")?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    ((1..=MAX_CHUNK_NAME).contains(&name.len()) && name.bytes().all(plain))
+        .then(|| path.to_string())
 }
 
 fn web_file(url: &str) -> (String, bool) {
@@ -488,6 +631,13 @@ fn web_file(url: &str) -> (String, bool) {
     let path = rest.split_once('/').map_or("", |(_, path)| path);
     let path = path.split(['?', '#']).next().unwrap_or_default();
     (path.to_string(), true)
+}
+
+/// Set at compile time by the workflows that upload source maps. PostHog shows
+/// a `web:javascript` frame without its map as a bare function name, so every
+/// other build keeps the readable `custom` frame.
+pub fn source_maps_uploaded() -> bool {
+    option_env!("TROUPE_SYMBOLS_UPLOAD") == Some("1")
 }
 
 pub fn record_frontend(error: &FrontendError<'_>) {

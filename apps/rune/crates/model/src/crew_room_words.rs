@@ -1,0 +1,169 @@
+//! What a group's turns read as, in plain words. A value this app does not know has words too.
+
+use crate::crew_rooms::{Cause, Turn, TurnState, Waiting};
+
+/// The word at the end of a plan card's row. `needs` says the turn waits for the user.
+#[must_use]
+pub fn state_word(turn: &Turn, needs: bool) -> &'static str {
+    match turn.state {
+        _ if needs => "Needs you",
+        TurnState::Queued => "Waiting",
+        TurnState::Running => "Writing",
+        TurnState::Done => "Done",
+        TurnState::Failed => "Didn't finish",
+        TurnState::Stopped => "Stopped",
+        TurnState::Refused => "Not asked",
+        TurnState::Other => "No news yet",
+    }
+}
+
+/// The word for a hand-off whose own turn is done while `turn`, below it, still waits or works.
+#[must_use]
+pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
+    let name = &turn.member_name;
+    match turn.state {
+        // The one who was asked reads what the others answered.
+        _ if turn.member_id == asked.member_id => state_word(turn, needs).to_owned(),
+        _ if needs => format!("{name} needs you"),
+        TurnState::Running => format!("{name} is working"),
+        _ => format!("Waiting for {name}"),
+    }
+}
+
+/// Why a queued turn has not started.
+#[must_use]
+pub fn waiting_words(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    match turn.waiting {
+        Some(Waiting::Busy) => format!("{name} is busy. Next up."),
+        Some(Waiting::Paused) => "Waiting, the crew is paused.".to_owned(),
+        Some(Waiting::Other) | None => format!("{name} is next."),
+    }
+}
+
+/// Why a turn did not finish, in one sentence or two.
+#[must_use]
+pub fn failure_words(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    match turn.reason.as_deref() {
+        Some("member_gone") => format!("{name} isn't on the crew any more."),
+        Some("not_in_group") => format!("{name} isn't in this group any more."),
+        Some("group_deleted") => "This group was deleted.".to_owned(),
+        Some("waited_too_long") => format!("{name} was busy for a whole day, so this never started."),
+        Some("still_working") => {
+            format!("{name} is still working after 2 hours. The answer stays in {name}'s chat.")
+        }
+        Some("host_stopped") => {
+            format!("Troupe stopped while {name} was working. Check {name}'s chat before you try again.")
+        }
+        Some("agent_not_installed") => format!("The agent {name} runs on isn't installed on this computer."),
+        Some("agent_did_not_start") => format!("The agent {name} runs on didn't start."),
+        Some("chat_did_not_open" | "chat_unavailable") => format!("{name}'s chat didn't open."),
+        Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
+        Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
+        // "turn_failed", none, and what a newer host may add.
+        _ => format!("Something went wrong while {name} was working."),
+    }
+}
+
+/// "Tried to ask Leo · Leo isn't in this group".
+#[must_use]
+pub fn refused_words(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    let asker = turn.from_member_name.as_deref();
+    let why = match turn.reason.as_deref() {
+        Some("not_in_group") => format!("{name} isn't in this group"),
+        Some("not_teammate") => match asker {
+            Some(asker) => format!("{name} isn't {asker}'s teammate"),
+            None => format!("{name} isn't a teammate"),
+        },
+        Some("hop_cap" | "request_cap") => "they reached the hand-off limit".to_owned(),
+        Some("turn_cap") => "that was one hand-off too many at once".to_owned(),
+        _ => "it wasn't possible".to_owned(),
+    };
+    format!("Tried to ask {name} · {why}")
+}
+
+/// "Raka asked Bima".
+#[must_use]
+pub fn asked_words(turn: &Turn) -> String {
+    let asker = turn.from_member_name.as_deref().unwrap_or("Someone");
+    format!("{asker} asked {}", turn.member_name)
+}
+
+/// What follows the time in a message's header: for whom it was written, or that this member
+/// leads. Detailed also names the other causes.
+#[must_use]
+pub fn cause_words(turn: &Turn, leads: bool, detailed: bool) -> Option<String> {
+    match turn.cause {
+        Cause::Cap if leads => Some("leads".to_owned()),
+        Cause::Cap => detailed.then(|| "after the hand-off limit".to_owned()),
+        Cause::Message => None,
+        Cause::Replies => detailed.then(|| "after the replies".to_owned()),
+        Cause::Continue => detailed.then(|| "with more hand-offs".to_owned()),
+        Cause::Handoff | Cause::Other => {
+            let asker = turn.from_member_id.as_ref().filter(|id| **id != turn.member_id).and(turn.from_member_name.as_ref());
+            asker.map(|name| format!("for {name}"))
+        }
+    }
+}
+
+/// What a hand-off is about, on one line: its title, else the start of what was asked.
+#[must_use]
+pub fn title(turn: &Turn) -> String {
+    let title = turn.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
+    let ask = || turn.ask.as_deref().and_then(|ask| ask.lines().map(str::trim).find(|line| !line.is_empty()));
+    title.or_else(ask).map_or_else(|| asked_words(turn), str::to_owned)
+}
+
+/// "0.9s", "41s", "2m 10s", "1h 5m".
+#[must_use]
+pub fn duration(ms: i64) -> String {
+    let secs = ms.max(0) / 1000;
+    match secs {
+        0..=9 => format!("{:.1}s", ms.max(0) as f64 / 1000.0),
+        10..=59 => format!("{secs}s"),
+        60..=3599 if secs % 60 == 0 => format!("{}m", secs / 60),
+        60..=3599 => format!("{}m {}s", secs / 60, secs % 60),
+        _ if secs / 60 % 60 == 0 => format!("{}h", secs / 3600),
+        _ => format!("{}h {}m", secs / 3600, secs / 60 % 60),
+    }
+}
+
+/// "hand-off 1 of 3".
+#[must_use]
+pub fn hop_words(turn: &Turn) -> Option<String> {
+    (turn.hop > 0 && turn.hop_cap > 0).then(|| format!("hand-off {} of {}", turn.hop, turn.hop_cap))
+}
+
+/// The button under a turn that hit the limit.
+#[must_use]
+pub fn more_words(hops: u8) -> String {
+    match hops {
+        1 => "Let them try 1 more time".to_owned(),
+        n => format!("Let them try {n} more times"),
+    }
+}
+
+/// The line under the composer: who answers.
+#[must_use]
+pub fn foot(lead: Option<&str>, paused: bool) -> String {
+    match lead {
+        _ if paused => "Hand-offs wait while your crew is paused.".to_owned(),
+        Some(lead) => format!("{lead} picks who answers unless you @mention someone"),
+        None => "@mention who should answer".to_owned(),
+    }
+}
+
+/// What an empty conversation says.
+#[must_use]
+pub fn empty(lead: Option<&str>) -> String {
+    match lead {
+        Some(lead) => format!("Say what you need. {lead} picks who does it."),
+        None => "Say what you need and @mention who should do it.".to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[path = "crew_room_words_tests.rs"]
+mod tests;

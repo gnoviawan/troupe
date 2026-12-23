@@ -4,13 +4,13 @@ This directory holds the Crew live journey run by `.github/workflows/rune-crew-e
 
 The job is intentionally a live end-to-end test, not a set of mocked view-model states:
 
-1. `server-fixture.ts` starts the real `troupe-server` binary with a throwaway state directory and registers `tests/e2e/fake-longrun-agent.ts` as the only installed agent.
+1. `server-fixture.ts` starts the real `troupe-server` binary with a throwaway state directory and registers `tests/e2e/fake-longrun-agent.ts` as the only installed agent, with one project and one sub-agent profile that runs on it.
 2. `run-crew-e2e.sh` starts the real `troupe-rune` desktop binary under Xvfb, attached to that server over loopback, with a throwaway app data directory.
 3. `drive-crew.mjs` drives the running window through Rune's automation socket (`RUNE_DRIVE_SOCK`), clicking keyed controls or the centre of the element carrying the visible label. It does not use hard-coded coordinates.
 
-The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, and the 390×844 phone-width member list and chat.
+The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, the 390×844 phone-width member list and chat, and Crew inside Code: the section's menu, a hire from a job and from a profile, the Crew page, and the same tabs after an app restart.
 
-After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
+After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 
 ## Artifacts
 
@@ -19,7 +19,7 @@ The workflow always uploads `rune-crew-e2e-artifacts`:
 - numbered PNG screenshots for every verified state;
 - `summary.md` with the pass/fail status of each named step;
 - `drive.log` with the driver commands and replies (large `tree` replies are omitted);
-- `app-stdout.log` and `app-logs/` with the Rune process logs;
+- `app-stdout.log`, `app-stdout-restarted.log` and `app-logs/` with the Rune process logs;
 - `fixture.log` and `server/server.log` with the isolated server logs.
 - `first-run-NN-*.png`, `first-run-drive.log`, `first-run-app-stdout.log`, `first-run-fixture.log` and `first-run-server.log` from the first-run drive; its steps are appended to `summary.md`.
 - `failure-tree.json` and `failure-elements.txt` with the accessibility tree when a step fails.
@@ -46,7 +46,7 @@ VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24
 
 Every step of the main journey lives in `drive-crew.mjs`, one file, as a `step('name', async () => { ... })` block in run order:
 
-1. Drive with the helpers: `clickKey` for a keyed control, `typeIntoKey` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
+1. Drive with the helpers: `clickKey` for a keyed control (it clicks again while a row that is still moving covers the control), `typeIntoKey` for a keyed field (it verifies the text landed), `keyPress` for a chord, `poll`/`pollGone` for an assertion, `snap` for the screenshot. The wire protocol is serde-tagged `cmd`: `tree`, `click` (by `key` or `x`/`y`), `type`, `key` (`name` + `mods`), `snap`. `tree` answers `{ elements: [...] }` where each element is `{ key, role, label, text, rect: [x, y, w, h], focused }`.
 2. Assert on stable keys and labels, never pixel positions. Crew keys are in `apps/rune/crates/app/src/crew/` (`crew-member-{id}`, `crew-hire-save`, `crew-mode-Simple`, ...); a chat composer's field and send are `composer-chat-{sessionId}-field`/`-send`.
 3. End the block with `return await snap('short-name')` so the artifact keeps `NN-short-name.png` in step order. Steps that can only be captured, not asserted, still snap; they fail only on a crash or a timeout.
 

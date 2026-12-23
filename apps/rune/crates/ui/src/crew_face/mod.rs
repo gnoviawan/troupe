@@ -146,6 +146,17 @@ impl Faces {
         image
     }
 
+    /// `face` at rest as one picture, for a place that draws pixels and not elements (a mention
+    /// chip in running text). None where no raster cache exists.
+    #[must_use]
+    pub fn portrait(&self, face: Face, side: f32) -> Option<Image> {
+        let cache = self.cache.as_ref()?;
+        let size = size_for(side, Motion::Still);
+        let px = (side * SCALE).round() as u32;
+        let key = Key { face, state: FaceState::Idle, size, layer: Layer::Whole, px };
+        Some(self.image(cache, key, side))
+    }
+
     /// `face` acting out `state` in a `side`-point square. Decorative: the caller names it.
     pub fn view(&self, face: Face, state: FaceState, side: f32, motion: Motion) -> El {
         let root = el().size(side, side).shrink().a11y_hidden();

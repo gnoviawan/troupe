@@ -2,11 +2,23 @@
 //! neutral foreground tint. It deliberately does not use the primary/blue token: a mention is
 //! content, not a link or action.
 
-use rune::{row, text, El, Image};
+use rune::{row, text, El, Image, PillStyle};
 use theme::Tokens;
 
 use crate::type_::sans;
 use crate::Avatar;
+
+/// The chip inside running text: a pill in a paragraph, a message field or a member's Markdown,
+/// with the portrait as its image. It breaks over lines with the words around it.
+#[must_use]
+pub fn mention_pill(t: &Tokens) -> PillStyle {
+    PillStyle::new()
+        .bg(t.colors.foreground.alpha(0.11))
+        .fg(t.colors.foreground)
+        .radius(6.0)
+        .pad_x(4.0)
+        .margin_x(1.0)
+}
 
 /// A mention chip sized in `em`s from its surrounding text. The default 14 pt text matches
 /// field/body copy; chat prose can pass 16 pt with [`MentionChip::text_size`].

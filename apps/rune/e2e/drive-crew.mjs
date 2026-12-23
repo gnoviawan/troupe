@@ -10,8 +10,8 @@
  * never a hard-coded point.
  */
 
-import { execFile } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
@@ -34,6 +34,8 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const log = (line) => appendFileSync(logPath, `${line}\n`)
 
 let driver
+/** The app the drive started itself, once it restarted the runner's. */
+let restarted = null
 async function cmd(command, { logResult = true } = {}) {
   const reply = await driver.send(command)
   if (logResult && command.cmd !== 'tree')
@@ -147,14 +149,18 @@ async function pollGone(description, match, timeoutMs = 15_000) {
   }
 }
 
+// The driver refuses a click that another element would take, for example a row that is still
+// sliding into place over the control, so the click is sent again until it lands.
 async function clickKey(key) {
   await poll(`key ${key}`, { key }, 10_000)
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
     try {
       await cmd({ cmd: 'click', key })
       return
     } catch (error) {
-      if (attempt === 1 || !error.message.includes('no element keyed')) throw error
+      if (!/no element keyed|is covered by/.test(error.message) || Date.now() >= deadline)
+        throw error
       await sleep(150)
     }
   }
@@ -177,6 +183,20 @@ async function snap(name) {
 async function snapSettled(name) {
   await sleep(500)
   return snap(name)
+}
+
+/** For a page that fades in: shoots until two in a row are the same, so a slow runner gets it whole. */
+async function snapStill(name) {
+  const file = await snapSettled(name)
+  const path = join(out, file)
+  for (let tries = 0; tries < 7; tries += 1) {
+    const last = readFileSync(path)
+    await sleep(500)
+    await cmd({ cmd: 'snap', path })
+    if (last.equals(readFileSync(path))) return file
+  }
+  log(`snap ${name}: the screen never held still`)
+  return file
 }
 
 async function xdotool(args) {
@@ -376,6 +396,38 @@ async function sendComposer(base, text) {
   await clickKey(`${base}-send`)
 }
 
+/** The keys of Code's tabs, in order. */
+async function codeTabs() {
+  return (await tree()).map((el) => el.key ?? '').filter((key) => /^tab-chat-/.test(key))
+}
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Ends the app and starts it again on the same data dir and server. */
+async function restartApp() {
+  const old = Number(process.env.E2E_APP_PID)
+  driver.close()
+  process.kill(old, 'SIGTERM')
+  const deadline = Date.now() + 15_000
+  while (alive(old)) {
+    if (Date.now() >= deadline) throw new Error(`the app (pid ${old}) did not exit`)
+    await sleep(100)
+  }
+  rmSync(sock, { force: true })
+  const appLog = openSync(join(out, 'app-stdout-restarted.log'), 'a')
+  restarted = spawn(process.env.E2E_APP_BIN, [], { stdio: ['ignore', appLog, appLog] })
+  process.env.E2E_APP_PID = String(restarted.pid)
+  driver = session(await connect(sock, { timeoutMs: 60_000 }))
+  await poll('the first painted window after the restart', {}, 60_000)
+}
+
 async function writeSummary(finalError) {
   const marks = { pass: '✅', skip: '⏭️', fail: '❌' }
   const skips = steps.filter((s) => s.status === 'skip').length
@@ -429,7 +481,7 @@ async function run() {
     await openHire()
     await poll('the Hire page', { key: 'crew-hire-dialog' })
     await poll('the job picker prompt', { text: 'Who do you need?' })
-    return await snap('hire-page')
+    return await snapStill('hire-page')
   })
 
   await step('open the face picker from the avatar and close it with Escape', async () => {
@@ -668,7 +720,7 @@ async function run() {
     const form = await snapSettled('group-new')
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
-    await poll('Shop team in the rail', { key: 'crew-group-shop-team' }, 10_000)
+    await poll('Shop team in the rail', { key: 'crew-rail-group-shop-team' }, 10_000)
     await poll("the group's page", { text: '2 members · Ana leads' }, 10_000)
     return `${form}, ${await snapSettled('group-page')}`
   })
@@ -683,10 +735,56 @@ async function run() {
     await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
     // The number outlives the page. It can still be on its way to the host.
     await clickKey('crew-nav-Today')
-    await clickKey('crew-group-shop-team')
+    await clickKey('crew-rail-group-shop-team')
     await clickKey('crew-group-about')
     await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
     return about
+  })
+
+  await step('open the conversation of Shop team', async () => {
+    await clickKey('crew-nav-Today')
+    await clickKey('crew-rail-group-shop-team')
+    await poll("the group's empty conversation", { key: 'crew-group-empty' }, 15_000)
+    return await snapSettled('group-empty')
+  })
+
+  await step('send hello and see the lead reply', async () => {
+    await typeInto('crew-group-field', 'hello')
+    await clickKey('crew-group-send')
+    await poll("the lead's turn", { keyPrefix: 'crew-group-turn-' }, 30_000)
+    await poll("the lead's reply", { contains: '[DONE after' }, 90_000)
+    await pollGone('the Stop button', { key: 'crew-group-stop-all' }, 15_000)
+    return await snapSettled('group-reply')
+  })
+
+  await step('ask Bo with an @ and see Bo reply', async () => {
+    await typeInto('crew-group-field', '@')
+    await poll('Bo in the @ menu', { key: 'crew-group-mention-member-bo' }, 10_000)
+    const menu = await snapSettled('group-mention-menu')
+    await clickKey('crew-group-mention-member-bo')
+    await pollGone('the @ menu', { key: 'crew-group-mention-menu' }, 10_000)
+    await poll('the field with focus again', { key: 'crew-group-field', focused: true }, 10_000)
+    await type('[REPLY:80] how many beans are left?')
+    await clickKey('crew-group-send')
+    await poll("Bo's reply", { contains: 'the reader scrolls back' }, 60_000)
+    await pollGone('the Stop button', { key: 'crew-group-stop-all' }, 15_000)
+    return `${menu}, ${await snapSettled('group-mention')}`
+  })
+
+  await step("find the group's marker in Bo's own chat", async () => {
+    await clickKey('crew-member-bo')
+    await waitForComposerReady()
+    await poll('the group marker', { keyPrefix: 'crew-group-marker-' }, 15_000)
+    return await snapSettled('group-marker')
+  })
+
+  await step('show the group in detail', async () => {
+    await clickKey('crew-rail-group-shop-team')
+    await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
+    await clickKey('crew-mode/1')
+    const shot = await snapSettled('group-detailed')
+    await clickKey('crew-mode/0')
+    return shot
   })
 
   await step("go back to Ana's Job tab", async () => {
@@ -719,7 +817,7 @@ async function run() {
     await clickKey('crew-let-go-confirm')
     await poll('the Today page after letting go', { key: 'crew-today' }, 15_000)
     await pollGone("Ana's rail row", { key: 'crew-member-ana' }, 10_000)
-    await poll('the group she left', { key: 'crew-group-shop-team' }, 10_000)
+    await poll('the group she left', { key: 'crew-rail-group-shop-team' }, 10_000)
     return confirm
   })
 
@@ -778,6 +876,19 @@ async function run() {
     }
   )
 
+  await step('open the group at phone width', async () => {
+    await clickKey('crew-rail-group-shop-team')
+    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+    await poll('the phone group header', { key: 'crew-group-back' }, 10_000)
+    await poll('the conversation', { keyPrefix: 'crew-group-turn-' }, 15_000)
+    const shot = await snapSettled('phone-group')
+    // The next step starts from the open list.
+    await clickKey('crew-group-back')
+    await clickKey('crew-phone-tab-Crew')
+    await poll('the member list again', { key: 'crew-member-ana-2' }, 10_000)
+    return shot
+  })
+
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')
     // The chat behind the drawer is already in the tree, so the drawer closing
@@ -824,7 +935,7 @@ async function run() {
       await clickKey('crew-apps-tab/1')
       const none = { key: 'crew-apps-no-catalog' }
       await pollAny('the app catalog', [{ keyPrefix: 'crew-apps-results-' }, none], 20_000)
-      const all = await snapSettled('settings-apps-all')
+      const all = await snapStill('settings-apps-all')
       await typeInto('crew-apps-search-input', 'notion')
       // Both name the search they answer, so the list from before it cannot pass.
       const answers = [
@@ -839,6 +950,74 @@ async function run() {
       return `${phone}, ${desktop}, ${all}, ${found}`
     }
   )
+
+  // The step before leaves Crew on a desktop window that is too short for the whole hire form.
+  await step('switch to Code and open the Crew section menu', async () => {
+    await resizeWindow(1200, 1050)
+    await poll('the Crew rail', { key: 'crew-member-ana-2' }, 15_000)
+    await keyPress('1', ['ctrl', 'shift'])
+    await poll('the Crew section in Code', { key: 'code-crew-section' }, 15_000)
+    const code = await snapSettled('code-crew-rail')
+    await clickKey('code-crew-add')
+    await poll('New member in the menu', { key: 'code-crew-add-menu-item0' }, 10_000)
+    return `${code}, ${await snapSettled('code-crew-menu')}`
+  })
+
+  await step('hire Budi from a job on the page over Code', async () => {
+    await clickKey('code-crew-add-menu-item0')
+    await poll('the New member page', { key: 'crew-hire-dialog' }, 10_000)
+    await clickKey('crew-job-Writer')
+    await typeInto('crew-hire-name', 'Budi')
+    await poll('the Before acting switch', { key: 'crew-hire-ask-first' }, 10_000)
+    await poll('the Can ask button', { key: 'crew-hire-can-ask' }, 10_000)
+    const form = await snapSettled('code-hire-job')
+    await clickKey('crew-hire-save')
+    await poll("Budi's card over the chat", { key: 'code-crew-card-budi' }, 30_000)
+    await firstTurn('Budi')
+    const tabs = await codeTabs()
+    if (tabs.length !== 1) throw new Error(`the hire opened ${tabs.length} tabs: ${tabs}`)
+    return `${form}, ${await snapSettled('code-first-chat')}`
+  })
+
+  await step('open and close the Crew page without touching the tabs', async () => {
+    const before = await codeTabs()
+    await clickKey('code-crew-home')
+    await poll("Budi's row", { key: 'code-crew-row-budi' }, 10_000)
+    await poll('Shop team on the page', { key: 'code-crew-group-shop-team' }, 10_000)
+    const shot = await snapSettled('code-crew-home')
+    await clickKey('code-crew-close')
+    await pollGone('the Crew page', { key: 'code-crew-page' }, 10_000)
+    await poll("Budi's card again", { key: 'code-crew-card-budi' }, 10_000)
+    const after = await codeTabs()
+    if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
+    return shot
+  })
+
+  await step('hire Citra from a sub-agent profile', async () => {
+    await clickKey('code-crew-add')
+    await clickKey('code-crew-add-menu-item2')
+    await poll('the host profile', { key: 'crew-profile-reviewer' }, 15_000)
+    await clickKey('crew-profile-reviewer')
+    await poll('the mode that was not copied', { contains: 'the auto mode' }, 10_000)
+    await typeInto('crew-hire-name', 'Citra')
+    const form = await snapSettled('code-hire-profile')
+    await clickKey('crew-hire-save')
+    await poll("Citra's card over the chat", { key: 'code-crew-card-citra' }, 30_000)
+    await firstTurn('Citra')
+    return `${form}, ${await snapSettled('code-profile-first-chat')}`
+  })
+
+  await step('restart the app and find the same tabs', async () => {
+    const before = await codeTabs()
+    if (before.length !== 2) throw new Error(`two hires left ${before.length} tabs: ${before}`)
+    await restartApp()
+    await resizeWindow(1200, 1050)
+    await poll('the last tab after the restart', { key: before.at(-1) }, 60_000)
+    await poll("Citra's card after the restart", { key: 'code-crew-card-citra' }, 60_000)
+    const after = await codeTabs()
+    if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
+    return await snapSettled('code-restarted')
+  })
 }
 
 let failure = null
@@ -853,6 +1032,7 @@ try {
     // already closed
   }
   await writeSummary(failure)
+  restarted?.kill()
 }
 if (failure) {
   console.error(failure.stack ?? failure.message)

@@ -61,7 +61,7 @@ fn brain_agent(m: &CrewMemberView) -> &str {
 }
 
 /// The model's display name: the live chat's model list knows it; a custom id shows as is.
-fn model_label(s: &State, m: &CrewMemberView) -> String {
+pub(in crate::crew) fn model_label(s: &State, m: &CrewMemberView) -> String {
     let model = brain(m).get("model").and_then(Value::as_str).unwrap_or_default();
     if model.is_empty() {
         return "Agent default".to_owned();
@@ -81,6 +81,15 @@ fn model_label(s: &State, m: &CrewMemberView) -> String {
         return name.to_owned();
     }
     model.to_owned()
+}
+
+/// The agent a member runs on, then its model when one is set, for a turn's header.
+pub(in crate::crew) fn runs_on(s: &State, m: &CrewMemberView) -> Vec<String> {
+    let id = brain_agent(m);
+    let agent = s.session.composer.agents.iter().find(|a| a.id == id).map_or(id, |a| a.name.as_str());
+    let picked = brain(m).get("model").and_then(Value::as_str).is_some_and(|model| !model.is_empty());
+    let model = picked.then(|| model_label(s, m));
+    std::iter::once(agent.to_owned()).filter(|agent| !agent.is_empty()).chain(model).collect()
 }
 
 /// The agent row and, when the agent exposes one, the thinking level row.
@@ -148,41 +157,58 @@ fn brain_options(s: &State, m: &CrewMemberView) -> Vec<Value> {
     {
         return list.clone();
     }
+    cached_options(s, brain_agent(m))
+}
+
+/// The config options an earlier session of `agent` showed. Empty until there was one.
+pub(in crate::crew) fn cached_options(s: &State, agent: &str) -> Vec<Value> {
     s.session
         .chat
         .acp
         .agent_options_cache
-        .get(brain_agent(m))
+        .get(agent)
         .and_then(|v| v.get("configOptions"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
 }
 
-/// The thinking level segmented control, only when the agent lists a thought-level option
-/// with at least two values.
-fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El> {
-    let options = brain_options(s, m);
+/// The thinking levels an agent offers.
+pub(in crate::crew) struct Levels {
+    /// The config option they are values of.
+    pub option: String,
+    pub values: Vec<sel::FlatConfigValue>,
+    /// The one the session that showed them had.
+    pub stored: Option<String>,
+}
+
+/// The agent's thought-level option, when it has at least two values.
+pub(in crate::crew) fn levels(options: &[Value]) -> Option<Levels> {
     let option = options
         .iter()
         .find(|o| o.get("category").and_then(Value::as_str) == Some(sel::THOUGHT_LEVEL_CATEGORY))?;
-    let option_id = option.get("id").and_then(Value::as_str)?.to_owned();
     let values = sel::flatten_config_option_values(option);
-    if values.len() < 2 {
-        return None;
-    }
+    (values.len() >= 2).then_some(Levels {
+        option: option.get("id").and_then(Value::as_str)?.to_owned(),
+        values,
+        stored: sel::stored_config_value(option),
+    })
+}
+
+pub(in crate::crew) fn level_name(level: &sel::FlatConfigValue) -> String {
+    let name = model::js_trim(&level.name);
+    if name.is_empty() { level.value.clone() } else { name.to_owned() }
+}
+
+/// The thinking level segmented control.
+fn thinking_row(s: &State, t: &'static Tokens, m: &CrewMemberView) -> Option<El> {
+    let Levels { option: option_id, values, stored } = levels(&brain_options(s, m))?;
     let current = crew::brain_config_value(m, &option_id)
         .map(str::to_owned)
-        .or_else(|| sel::stored_config_value(option))
+        .or(stored)
         .unwrap_or_else(|| values[0].value.clone());
     let chosen = values.iter().position(|v| v.value == current).unwrap_or(0);
-    let labels: Vec<String> = values
-        .iter()
-        .map(|v| {
-            let name = model::js_trim(&v.name);
-            if name.is_empty() { v.value.clone() } else { name.to_owned() }
-        })
-        .collect();
+    let labels: Vec<String> = values.iter().map(level_name).collect();
     let refs: Vec<(&str, Option<usize>)> = labels.iter().map(|l| (l.as_str(), None)).collect();
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let id = m.id.clone();

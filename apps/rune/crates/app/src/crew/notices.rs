@@ -54,8 +54,14 @@ impl State {
         if loaded.and_then(|s| s.rest.get("projectId")).and_then(Value::as_str).is_some_and(|project| !project.is_empty()) {
             return true;
         }
-        self.window_watched()
-            && self.in_crew()
+        if !self.window_watched() {
+            return false;
+        }
+        // Crew's page in Code lists the same requests as Today.
+        if self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home) {
+            return true;
+        }
+        self.in_crew()
             && !super::shell::hiring(self)
             && (self.crew.crew_page == CrewPage::Today || self.crew_viewed_chat().as_deref() == Some(session))
     }
