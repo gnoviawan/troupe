@@ -1,5 +1,6 @@
 //! Hiring stays in the main pane: job cards on the left, the member's setup on the right,
 //! each under its own title bar ("Hire someone" | the job).
+use super::code_hire::Start;
 use crate::State;
 use model::settings::mcp::{self as rules, Tone};
 use rune::{El, col, el, row, text};
@@ -78,7 +79,8 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
                         .wrap(),
                 ),
         )
-        .child(cards);
+        .child(super::code_hire::start_switch(s, t, phone))
+        .child(if e.start == Start::Profile { super::code_hire::profile_list(s, t, phone) } else { cards });
     let (body, footer) = super::editor::form(s, t, phone);
     let details = col()
         .w_full()
@@ -89,7 +91,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(16.0)
         .child(body)
         .child(footer);
-    let job = e.job.unwrap_or("New teammate");
+    let job = e.job.or(e.profile.as_ref().map(|p| p.id.as_str())).unwrap_or("New teammate");
     if phone {
         return col()
             .key("crew-hire-dialog")
@@ -199,34 +201,42 @@ fn job_card(
         .on_press(move |s: &mut State| s.crew_job(title))
 }
 
+/// A row of a card in the hire form.
+pub(super) fn line(key: &str, phone: bool) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(if phone { 52.0 } else { 40.0 })
+        .px(14.0)
+        .py(6.0)
+        .gap(10.0)
+        .items_center()
+}
+
+/// What such a card says when it has nothing to list.
+pub(super) fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
+    text(words.to_owned())
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+        .color(t.colors.muted_foreground)
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0)
+}
+
+pub(super) fn line_button(t: &Tokens, label: &str, key: &str, phone: bool) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .build(t)
+        .key(key.to_owned())
+}
+
 /// The apps a new teammate starts with: every app on this host, each off until picked.
 pub(super) fn apps(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
     let acp = &s.session.chat.acp;
-    let quiet = |words: &'static str| {
-        text(words)
-            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-            .color(t.colors.muted_foreground)
-            .wrap()
-            .grow(1.0)
-            .min_w(0.0)
-    };
-    let line = |key: &str| {
-        row()
-            .key(key.to_owned())
-            .w_full()
-            .min_h(if phone { 52.0 } else { 40.0 })
-            .px(14.0)
-            .py(6.0)
-            .gap(10.0)
-            .items_center()
-    };
-    let button = |label: &str, key: &str| {
-        Button::new(label)
-            .variant(ButtonVariant::Secondary)
-            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-            .build(t)
-            .key(key.to_owned())
-    };
+    let quiet = |words: &'static str| quiet(t, words, phone);
+    let line = |key: &str| line(key, phone);
+    let button = |label: &str, key: &str| line_button(t, label, key, phone);
     let rows = if !acp.mcp_servers_loaded {
         // The read is asked for as the page opens, so none under way means it failed.
         vec![if acp.mcp_read_pending {
@@ -339,15 +349,23 @@ impl State {
             return;
         };
         let taken = self.faces_in_use();
+        let agent = super::members::default_agent(&self.session.composer.agents).to_owned();
         if let Some(e) = &mut self.crew_ui.editor {
             if e.saving || e.id.is_some() {
                 return;
             }
+            let blank = title == "Custom";
+            e.leave_profile(&agent);
+            e.start = if blank { Start::Blank } else { Start::Job };
             e.job = Some(title);
-            e.title = rune::TextEdit::new(if title == "Custom" { "" } else { title });
-            e.role = rune::TextEdit::new(role);
+            e.title = rune::TextEdit::new(if blank { "" } else { title });
+            e.fill_role(role);
             if !e.face_picked {
                 e.face = face.free(&taken);
+            }
+            // In Code the role opens as it reads, unless it is there to be written.
+            if e.in_code {
+                e.preview = !blank;
             }
         }
         log::info!("[crew] selected hire job");

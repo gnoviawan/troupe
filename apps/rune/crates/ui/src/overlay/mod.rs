@@ -271,7 +271,7 @@ pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
 }
 
 /// The popover surface (`bg-popover border shadow-md`) at `radius`.
-pub(crate) fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
+pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
     shadows(e.radius(radius).fill(t.colors.popover).border(1.0, t.colors.border), &t.shadows.elevation_md)
 }
 

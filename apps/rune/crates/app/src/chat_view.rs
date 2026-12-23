@@ -259,9 +259,13 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             Some(LinkChipView { label, icon })
         })),
         on_link_secondary: Some(Rc::new(|s, url, at, _tx| s.open_link_menu(url, at))),
+        hired: session
+            .and_then(|id| s.crew_home_member(id))
+            .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         scope,
         href_as_written: false,
         body_font: None,
+        mentions: None,
     }
 }
 
@@ -303,6 +307,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     if start {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
+    chat = chat.children(crate::crew::member_card(s, t, session_id, phone));
     if let Some(banner) = pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
     }

@@ -37,16 +37,21 @@ pub(super) fn file_name(path: &str) -> &str {
 
 /// A tab's icon and label, as each kind's `*TabInline` draws them before its data loads.
 pub(super) fn identity<S>(ctx: &Ctx<'_, S>, tab: &Tab) -> (&'static Icon, String) {
+    tab_identity(tab, (ctx.title)(tab), ctx.dark)
+}
+
+/// [`identity`] for a view outside the panes. `title` is the app's own name for the tab.
+pub fn tab_identity(tab: &Tab, title: Option<String>, dark: bool) -> (&'static Icon, String) {
     match tab {
         Tab::Editor { file_path, .. } => {
             let name = file_name(file_path);
-            (i::file(name, ctx.dark), name.to_owned())
+            (i::file(name, dark), name.to_owned())
         }
-        Tab::Terminal { terminal_id, .. } => (&i::TERMINAL, (ctx.title)(tab).unwrap_or_else(|| terminal_id.clone())),
-        Tab::Browser { .. } => (&i::GLOBE, (ctx.title)(tab).unwrap_or_else(|| "New Tab".to_owned())),
+        Tab::Terminal { terminal_id, .. } => (&i::TERMINAL, title.unwrap_or_else(|| terminal_id.clone())),
+        Tab::Browser { .. } => (&i::GLOBE, title.unwrap_or_else(|| "New Tab".to_owned())),
         Tab::Git { .. } => (&i::GIT_BRANCH, "Git Changes".to_owned()),
         Tab::GitHistory { .. } => (&i::HISTORY, "Git History".to_owned()),
-        Tab::AgentChat { .. } => (&i::CIRCLE_DOT, (ctx.title)(tab).unwrap_or_else(|| "New chat".to_owned())),
+        Tab::AgentChat { .. } => (&i::CIRCLE_DOT, title.unwrap_or_else(|| "New chat".to_owned())),
         Tab::GithubItem { number, title, .. } => (
             &i::GITHUB,
             if title.is_empty() {

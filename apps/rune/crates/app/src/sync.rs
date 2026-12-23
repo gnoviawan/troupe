@@ -11,6 +11,7 @@ use client::CallId;
 use client::link::Status;
 use client::ws::{Command, Output};
 use model::chats::Chat;
+use model::crew_rooms;
 use model::persistence;
 use model::prefs::Record;
 use model::projects::{Event as ProjectEvent, ProjectList};
@@ -478,6 +479,8 @@ impl State {
         routines.relink();
         let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
         groups.relink();
+        let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
+        rooms.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -488,6 +491,14 @@ impl State {
         };
         approvals.relink();
         approval.relink();
+        // The page over Code's panes and the hire half-filled on it wait for the new link too.
+        let code_page = self.crew_ui.code_page.take().filter(|_| kept);
+        let mut hiring = self.crew_ui.editor.take().filter(|e| code_page.is_some() && e.in_code);
+        if let Some(e) = &mut hiring {
+            e.link_lost();
+        }
+        let mut profiles = if kept { std::mem::take(&mut self.crew_ui.profiles) } else { Default::default() };
+        profiles.relink();
         self.crew_ui = crate::crew::members::Ui {
             place_loaded: kept && self.crew_ui.place_loaded,
             about,
@@ -496,10 +507,15 @@ impl State {
             memory,
             routines,
             groups,
+            rooms,
             feeds,
             intro,
             approvals,
             approval,
+            more_open: hiring.is_some() && self.crew_ui.more_open,
+            editor: hiring,
+            code_page,
+            profiles,
             ..Default::default()
         };
         self.crew_hires_relinked();
@@ -1012,10 +1028,17 @@ impl State {
                     }
                 }
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if crew_rooms::scope_group(&scope).is_some() => {
+                self.crew_room_watched(&scope, &state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if crew_rooms::scope_group(&scope).is_some() => {
+                self.crew_room_watched(&scope, &delta, true);
+            }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
+                crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
                 _ => {
                     self.crew_hires_view_read();
                     self.crew_watched(state);
@@ -1115,6 +1138,10 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
+                        // Only the crew's own watch says that there is no crew.
+                        scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
+                            self.crew_room_refused(scope, &error);
+                        }
                         _ => {
                             self.crew_hires_view_read();
                             self.crew_watch_failed(&error);

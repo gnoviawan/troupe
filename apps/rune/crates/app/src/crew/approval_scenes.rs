@@ -22,7 +22,7 @@ pub(super) fn request(id: &str, member: &str, session: &str, ago_min: u64, title
     })
 }
 
-fn supported(s: &mut State) {
+pub(super) fn supported(s: &mut State) {
     let a = &mut s.crew_ui.approvals;
     a.rules = Support::Yes;
     a.edit = Support::Yes;

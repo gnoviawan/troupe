@@ -499,7 +499,7 @@ fn member_badge(
 
 /// This member's share of [`super::today::things_waiting`]: their requests, plus their home
 /// chat when it needs the user for something else.
-fn member_waiting(s: &State, member: &model::crew::CrewMemberView) -> usize {
+pub(super) fn member_waiting(s: &State, member: &model::crew::CrewMemberView) -> usize {
     let approvals = &s.crew_ui.approvals;
     let asked = approvals
         .pending()

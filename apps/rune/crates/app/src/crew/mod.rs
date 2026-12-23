@@ -21,8 +21,20 @@ pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as appro
 pub(crate) mod about_state;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod code_chat;
+pub(crate) use code_chat::{member_card, member_face};
+pub(crate) mod code_hire;
+mod code_hire_brain;
+mod code_hire_page;
+pub(crate) mod code_home;
+pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};
+mod code_home_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
+mod code_scenes;
+pub use code_scenes::{
+    code_first_chat_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene, code_menu_scene,
+};
 mod editor;
 mod face_picker;
 pub(crate) mod first_run;
@@ -33,16 +45,21 @@ pub use first_run_scenes::{
     suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
+mod group_composer;
 mod group_faces;
 mod group_new;
 mod group_page;
 mod group_parts;
+mod group_plan;
 mod group_rail;
 mod group_scenes;
 pub use group_scenes::{
     group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
 };
 mod group_settings;
+mod group_side;
+mod group_transcript;
+mod group_turn;
 pub(crate) mod groups;
 mod hire;
 pub(crate) mod intro;
@@ -54,6 +71,13 @@ mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod rail;
+mod room_scenes;
+pub use room_scenes::{
+    group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
+    group_waiting_scene,
+};
+pub(crate) mod rooms;
 mod routine_app;
 pub(crate) mod routine_ask;
 mod routine_commands;
@@ -89,7 +113,7 @@ mod shell;
 mod today;
 mod today_routines;
 mod transcript;
-pub(crate) use transcript::view as member_transcript;
+pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 
 use model::crew::{self, CrewPage, Record, WorkspaceMode};
@@ -131,6 +155,7 @@ impl State {
             return;
         }
         self.crew_ui.code_open = None;
+        self.close_code_page();
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);

@@ -1,0 +1,627 @@
+//! Group conversations against the host: when a page watches, what its composer and turns send,
+//! and what the screen says after each answer.
+
+use client::ws::{Command, Output};
+use model::crew::CrewPage;
+use rune::{Key, KeyEvent, Mods, Runtime};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
+
+use crate::crew_approvals_tests::{ledger, requests_frame};
+use crate::crew_routines_tests::{answer, calls};
+use crate::sync::CLOSED;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const SEND: &str = "crew_group_send";
+const STEPS: &str = "crew_turn_steps";
+
+fn scene(scene: fn(&mut State)) -> State {
+    let mut s = State::default();
+    scene(&mut s);
+    s.session.sync.sent.clear();
+    s
+}
+
+/// The group scopes watched and left, in order: "+group:shop-team", "-group:shop-team".
+fn watches(s: &State) -> Vec<String> {
+    let sent = s.session.sync.sent.iter();
+    sent.filter_map(|c| match c {
+        Command::Watch { watch: WsWatchName::Crew, scope } if scope.starts_with("group") => Some(format!("+{scope}")),
+        Command::Unwatch { watch: WsWatchName::Crew, scope } if scope.starts_with("group") => Some(format!("-{scope}")),
+        _ => None,
+    })
+    .collect()
+}
+
+/// The crew as the host has it now.
+fn crew_frame(s: &State) -> Output {
+    let state = json!({"members": s.crew.members, "groups": s.crew.groups});
+    Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state }
+}
+
+fn room_delta(entries: &Value) -> Output {
+    let delta = json!({"groupId": "shop-team", "entries": entries});
+    Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta }
+}
+
+fn turn(id: &str, rev: i64, fields: &Value) -> Value {
+    let mut turn = json!({
+        "kind": "turn", "id": id, "seq": rev, "rev": rev, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
+        "cause": "message", "state": "running", "chatId": "crew-raka", "chatTurnId": format!("crew-{id}"),
+        "createdAt": 1, "startedAt": 1,
+    });
+    for (key, value) in fields.as_object().expect("fields") {
+        turn[key] = value.clone();
+    }
+    turn
+}
+
+fn draft(s: &State) -> &str {
+    &s.crew_ui.rooms.group("shop-team").expect("the group's room").draft.text
+}
+
+fn write(s: &mut State, words: &str) {
+    s.crew_ui.rooms.group_mut("shop-team").draft.insert(words);
+}
+
+fn count(rt: &Runtime<State>, key: &str) -> usize {
+    rt.elements().iter().filter(|e| e.key.as_deref() == Some(key) && !e.exiting).count()
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}")).rect
+}
+
+fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        change(s);
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+}
+
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+#[test]
+fn opening_a_group_watches_it_once_and_a_new_link_watches_again() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew_rooms_tick();
+    s.crew_rooms_tick();
+    assert_eq!(watches(&s), ["+groups", "+group:shop-team"]);
+
+    s.crew.host = Some(s.host_switcher.active_host_id.clone());
+    write(&mut s, "Half a sent");
+    let crew = crew_frame(&s);
+    s.session.sync.sent.clear();
+    s.begin();
+    assert!(watches(&s).is_empty(), "nothing joins the first requests of a link");
+    s.crew_rooms_tick();
+    assert!(watches(&s).is_empty(), "the crew is not here yet");
+    s.apply(crew);
+    s.session.status = client::link::Status::Live;
+    s.crew_rooms_tick();
+    s.crew_rooms_tick();
+    assert_eq!(watches(&s), ["+groups", "+group:shop-team"]);
+    assert_eq!(draft(&s), "Half a sent", "the draft outlives the link");
+}
+
+#[test]
+fn leaving_a_group_stops_its_watch_and_keeps_its_draft() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew_rooms_tick();
+    write(&mut s, "Later");
+    s.open_crew_page(CrewPage::Today);
+    s.crew_rooms_tick();
+    assert_eq!(watches(&s), ["+groups", "+group:shop-team", "-group:shop-team"]);
+    s.open_crew_page(CrewPage::Group { id: "shop-team".into() });
+    s.crew_rooms_tick();
+    assert_eq!(watches(&s).last().map(String::as_str), Some("+group:shop-team"));
+    assert_eq!(draft(&s), "Later");
+}
+
+#[test]
+fn a_crew_without_groups_watches_none() {
+    let mut s = scene(crew::group_empty_rail_scene);
+    s.crew_rooms_tick();
+    assert!(watches(&s).is_empty());
+}
+
+#[test]
+fn a_group_that_works_has_a_spinner_in_the_rail() {
+    let mut rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
+    assert!(present(&rt, "crew-rail-group-shop-team-busy"));
+    let state = json!({"groups": [{"groupId": "shop-team", "running": 0, "lastAt": 0}], "handoffsRev": 2});
+    update(&mut rt, |s| s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "groups".into(), state }));
+    assert!(!present(&rt, "crew-rail-group-shop-team-busy"));
+}
+
+#[test]
+fn an_older_host_says_what_is_missing_and_keeps_the_crew() {
+    let mut s = scene(crew::group_empty_scene);
+    let members = s.crew.members.len();
+    // It answers a scope it does not know with its whole view.
+    let state = json!({"members": [], "groups": []});
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state });
+    assert_eq!(s.crew.members.len(), members);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Group chats need a newer Troupe server") && !present(&rt, "crew-group-composer"));
+
+    let mut s = scene(crew::group_empty_scene);
+    let error = WsError { code: "unsupported".into(), message: "unknown watch scope".into(), details: None };
+    s.apply(Output::WatchRefused { watch: WsWatchName::Crew, scope: "group:shop-team".into(), error });
+    assert!(s.crew_ui.rooms.unsupported && s.crew.unavailable.is_none());
+}
+
+#[test]
+fn a_host_that_comes_back_newer_shows_the_conversation() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew_rooms_tick();
+    let error = WsError { code: "unsupported".into(), message: "unknown watch scope".into(), details: None };
+    s.apply(Output::WatchRefused { watch: WsWatchName::Crew, scope: "group:shop-team".into(), error });
+    s.session.sync.sent.clear();
+    s.crew_rooms_tick();
+    assert!(watches(&s).is_empty(), "it is not asked again on the same link");
+    s.session.status = client::link::Status::HostOffline;
+    s.crew_rooms_tick();
+    s.session.status = client::link::Status::Live;
+    s.crew_rooms_tick();
+    assert_eq!(watches(&s), ["+groups", "+group:shop-team"]);
+    assert!(!s.crew_ui.rooms.unsupported);
+
+    // A frame with a conversation is proof enough, whatever came before it.
+    s.crew_ui.rooms.unsupported = true;
+    s.apply(room_delta(&json!([])));
+    assert!(!s.crew_ui.rooms.unsupported);
+}
+
+#[test]
+fn a_message_stays_in_the_field_until_the_host_takes_it() {
+    let mut s = scene(crew::group_empty_scene);
+    write(&mut s, "  hello ");
+    assert!(s.send_group_message("shop-team"));
+    assert!(!s.send_group_message("shop-team"), "one at a time");
+    answer(&mut s, SEND, Err((CLOSED, "")));
+    assert_eq!(draft(&s), "  hello ");
+    let room = s.crew_ui.rooms.group("shop-team").expect("the room");
+    assert!(room.error.is_some() && !room.is_sending());
+
+    assert!(s.send_group_message("shop-team"));
+    let sent = calls(&s, SEND);
+    assert_eq!(sent[0].1, json!({"groupId": "shop-team", "text": "hello", "mentions": []}));
+    assert!(sent[0].2.is_some() && sent[0].2 == sent[1].2, "it may have landed: the same command");
+    answer(&mut s, SEND, Err(("CREW_WRITE_FAILED", "The disk is full")));
+    assert_eq!(draft(&s), "  hello ");
+    assert_eq!(s.crew_ui.rooms.group("shop-team").and_then(|r| r.error.as_deref()), Some("The disk is full"));
+
+    assert!(s.send_group_message("shop-team"));
+    assert_ne!(calls(&s, SEND)[1].2, calls(&s, SEND)[2].2, "an answered command is over");
+    let message = json!({"kind": "message", "id": "m1", "seq": 1, "rev": 1, "at": 1, "text": "hello", "mentions": []});
+    answer(&mut s, SEND, Ok(json!({"entries": [message]})));
+    assert_eq!(draft(&s), "");
+    assert!(!s.crew_ui.rooms.group("shop-team").expect("the room").room.is_empty());
+}
+
+#[test]
+fn words_typed_while_a_message_goes_out_stay() {
+    let mut s = scene(crew::group_empty_scene);
+    write(&mut s, "one");
+    s.send_group_message("shop-team");
+    write(&mut s, " two");
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(draft(&s), "one two");
+}
+
+#[test]
+fn the_at_menu_lists_the_group_then_the_others_and_enter_picks() {
+    let mut rt = runtime_with(scene(crew::group_empty_scene), DESKTOP);
+    tap(&mut rt, "crew-group-field");
+    press(&mut rt, Key::Text("@".into()));
+    rt.settle_all();
+    assert!(present(&rt, "crew-group-mention-menu"));
+    for id in ["nina", "raka", "mia", "bima", "leo"] {
+        assert!(present(&rt, &format!("crew-group-mention-member-{id}")), "{id}");
+    }
+    assert!(says(&rt, "not in this group"), "Leo is on the crew, not in the group");
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert!(!present(&rt, "crew-group-mention-menu"));
+    assert_eq!(draft(&rt.state), "Raka ");
+    press(&mut rt, Key::Text("hi".into()));
+    press(&mut rt, Key::Enter);
+    assert_eq!(calls(&rt.state, SEND)[0].1, json!({"groupId": "shop-team", "text": "@Raka hi", "mentions": ["raka"]}));
+}
+
+#[test]
+fn escape_closes_the_at_menu_and_the_at_stays() {
+    let mut rt = runtime_with(scene(crew::group_mention_scene), DESKTOP);
+    assert!(present(&rt, "crew-group-mention-menu"));
+    tap(&mut rt, "crew-group-field");
+    press(&mut rt, Key::Escape);
+    rt.settle_all();
+    assert!(!present(&rt, "crew-group-mention-menu"));
+    assert_eq!(draft(&rt.state), "@");
+    // Only for this message: the menu opens again in the next one.
+    assert!(rt.state.send_group_message("shop-team"));
+    update(&mut rt, |s| answer(s, SEND, Ok(json!({"entries": []}))));
+    press(&mut rt, Key::Text("@".into()));
+    assert!(present(&rt, "crew-group-mention-menu"));
+}
+
+#[test]
+fn a_group_nobody_leads_needs_a_mention() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew.groups[0].lead = None;
+    write(&mut s, "hello");
+    assert!(!s.send_group_message("shop-team"));
+    assert!(calls(&s, SEND).is_empty());
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "@mention who should answer"));
+    let send = rt.elements().iter().find(|e| e.key.as_deref() == Some("crew-group-send")).map(|e| e.disabled);
+    assert_eq!(send, Some(true));
+
+    write(&mut rt.state, " @");
+    rt.state.pick_group_mention("shop-team", "bima");
+    assert!(rt.state.send_group_message("shop-team"));
+    assert_eq!(calls(&rt.state, SEND)[0].1["mentions"], json!(["bima"]));
+}
+
+#[test]
+fn a_message_names_five_people_at_most() {
+    let mut s = scene(crew::group_empty_scene);
+    let group = s.shown_group("shop-team").expect("the group");
+    let six: Vec<String> = ["a", "b", "c", "d", "e", "f"].map(str::to_owned).to_vec();
+    assert!(s.group_send_blocked(&group, "hi", &six).is_some_and(|why| why.contains("up to 5")));
+    assert_eq!(s.group_send_blocked(&group, "hi", &six[..5]), None);
+    assert!(s.group_send_blocked(&group, &"x".repeat(16 * 1024 + 1), &[]).is_some());
+    s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+    assert!(s.group_send_blocked(&group, "hi", &[]).is_some(), "a device that can only look");
+}
+
+#[test]
+fn stop_ends_the_whole_request_and_a_turn_stops_alone() {
+    let mut rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
+    tap(&mut rt, "crew-group-stop-all");
+    tap(&mut rt, "crew-group-stop-all");
+    let sent = calls(&rt.state, "crew_turn_stop");
+    assert_eq!(sent.len(), 1, "one press at a time");
+    assert_eq!(sent[0].1, json!({"requestId": "m1"}));
+    answer(&mut rt.state, "crew_turn_stop", Ok(json!({"stopped": 1})));
+
+    tap_settled(&mut rt, "crew-group-row-t-mia");
+    tap(&mut rt, "crew-group-stop-t-mia");
+    assert_eq!(calls(&rt.state, "crew_turn_stop")[1].1, json!({"turnId": "t-mia"}));
+}
+
+#[test]
+fn a_failed_turn_says_why_and_is_tried_again_once() {
+    let mut rt = runtime_with(scene(crew::group_failed_scene), DESKTOP);
+    assert!(says(&rt, "Troupe stopped while Raka was working. Check Raka's chat before you try again."));
+    tap(&mut rt, "crew-group-retry-t-raka");
+    assert_eq!(calls(&rt.state, "crew_turn_retry")[0].1, json!({"turnId": "t-raka"}));
+    let again = turn("t-new", 9, &json!({"retryOf": "t-raka"}));
+    update(&mut rt, |s| answer(s, "crew_turn_retry", Ok(json!({"turn": again}))));
+    assert!(present(&rt, "crew-group-turn-t-new") && !present(&rt, "crew-group-retry-t-raka"));
+}
+
+#[test]
+fn a_limit_offers_more_hand_offs_and_folds_the_chain() {
+    let mut rt = runtime_with(scene(crew::group_limit_scene), DESKTOP);
+    assert!(says(&rt, "Raka asked Bima") && says(&rt, "Bima asked Raka"));
+    assert!(says(&rt, "Let them try 3 more times"));
+    tap(&mut rt, "crew-group-continue-t-cap");
+    assert_eq!(calls(&rt.state, "crew_turn_continue")[0].1, json!({"turnId": "t-cap"}));
+}
+
+#[test]
+fn a_question_goes_out_as_every_chats_answer_does_and_comes_back_when_refused() {
+    let mut rt = runtime_with(scene(crew::group_limit_scene), DESKTOP);
+    tap(&mut rt, "crew-group-choice-q1-0");
+    assert!(!present(&rt, "crew-group-question-q1"));
+    assert!(says(&rt, "You answered: Rp 145.000, so Rp 116.000 on promo"));
+    let sent = rt.state.session.sync.sent.iter().find_map(|c| match c {
+        Command::Call { call, kind: WsRequestType::AnswerQuestion, payload, .. } => Some((*call, payload.clone())),
+        _ => None,
+    });
+    let (call, payload) = sent.expect("the answer went out");
+    assert_eq!(payload, json!({"agentId": "assistant", "questionId": "q1", "values": ["Rp 145.000, so Rp 116.000 on promo"]}));
+    let error = WsError { code: "failed".into(), message: "no".into(), details: None };
+    update(&mut rt, |s| s.apply(Output::Reply { call, result: Err(error) }));
+    assert!(present(&rt, "crew-group-question-q1"));
+}
+
+#[test]
+fn an_approval_is_in_its_turn_and_only_there() {
+    let mut rt = runtime_with(scene(crew::group_approval_scene), DESKTOP);
+    assert_eq!(count(&rt, "crew-approval-perm-raka"), 1);
+    assert!(!present(&rt, "crew-group-stray-perm-raka"));
+    let (card, turn) = (rect(&rt, "crew-approval-perm-raka"), rect(&rt, "crew-group-turn-t-raka"));
+    assert!(card[1] >= turn[1] && card[1] + card[3] <= turn[1] + turn[3] + 1.0, "{card:?} in {turn:?}");
+    assert!(says(&rt, "Needs you"));
+
+    let mut list = ledger(&rt.state);
+    list[0]["turnId"] = json!("crew-t-raka");
+    list[0]["state"] = json!("answered");
+    list[0]["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+    update(&mut rt, |s| s.apply(requests_frame(list)));
+    assert!(!present(&rt, "crew-approval-perm-raka"));
+    assert_eq!(count(&rt, "crew-approval-result-perm-raka"), 1, "one line after the answer");
+    assert!(present(&rt, "crew-group-turn-t-raka"), "the turn stays while it works on");
+    let done = turn("t-raka", 30, &json!({"cause": "handoff", "fromTurnId": "t-nina", "state": "done", "finishedAt": 9}));
+    update(&mut rt, |s| s.apply(room_delta(&json!([done]))));
+    assert_eq!(count(&rt, "crew-approval-result-perm-raka"), 1, "and when it ends without a word");
+}
+
+#[test]
+fn an_approval_whose_turn_is_not_loaded_comes_last() {
+    let mut s = scene(crew::group_approval_scene);
+    let mut list = ledger(&s);
+    list[0]["turnId"] = json!("crew-t-old");
+    s.apply(requests_frame(list.clone()));
+    s.crew_ui.rooms.group_mut("shop-team").room.has_more = true;
+    s.apply(running(3));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-stray-perm-raka"));
+    assert_eq!(count(&rt, "crew-approval-perm-raka"), 1);
+    // One of the member's own chat is not this group's.
+    list[0]["turnId"] = json!("turn-7");
+    update(&mut rt, |s| s.apply(requests_frame(list)));
+    assert!(!present(&rt, "crew-approval-perm-raka"));
+}
+
+/// How many turns of Shop team the host says run.
+fn running(count: u32) -> Output {
+    let state = json!({"groups": [{"groupId": "shop-team", "running": count, "lastAt": 0}], "handoffsRev": 2});
+    Output::WatchState { watch: WsWatchName::Crew, scope: "groups".into(), state }
+}
+
+#[test]
+fn an_approval_from_another_groups_turn_is_not_drawn_here() {
+    // Raka works in Month-end too, a group this window never opened.
+    let mut s = scene(crew::group_approval_scene);
+    let mut list = ledger(&s);
+    list[0]["turnId"] = json!("crew-t-month-end");
+    s.apply(requests_frame(list));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(!present(&rt, "crew-approval-perm-raka"), "every turn of this group is here, and it is none of them");
+    // With older entries to load, the page still shows as many turns at work as the host counts.
+    update(&mut rt, |s| s.crew_ui.rooms.group_mut("shop-team").room.has_more = true);
+    assert!(!present(&rt, "crew-approval-perm-raka"));
+    update(&mut rt, |s| s.apply(running(3)));
+    assert!(present(&rt, "crew-approval-perm-raka"), "one more works than is shown");
+}
+
+#[test]
+fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
+    let mut rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
+    let label = |rt: &Runtime<State>| {
+        let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("crew-group-row-t-bima") && !e.exiting);
+        row.and_then(|e| e.label.clone()).expect("Bima's row")
+    };
+    assert!(label(&rt).ends_with(", Done"), "{}", label(&rt));
+    let below = json!({"cause": "handoff", "fromTurnId": "t-bima", "fromMemberId": "bima", "fromMemberName": "Bima", "hop": 2});
+    let work = turn("t-below", 20, &below);
+    update(&mut rt, |s| s.apply(room_delta(&json!([work]))));
+    assert!(label(&rt).ends_with(", Raka is working"), "{}", label(&rt));
+    let mut done = turn("t-below", 21, &below);
+    done["state"] = json!("done");
+    let replies = json!({"cause": "replies", "fromTurnId": "t-bima", "memberId": "bima", "memberName": "Bima"});
+    update(&mut rt, |s| s.apply(room_delta(&json!([done, turn("t-replies", 22, &replies)]))));
+    assert!(label(&rt).ends_with(", Writing"), "Bima reads the answer: {}", label(&rt));
+    let mut ended = turn("t-replies", 23, &replies);
+    ended["state"] = json!("done");
+    update(&mut rt, |s| s.apply(room_delta(&json!([ended]))));
+    assert!(label(&rt).ends_with(", Done"), "{}", label(&rt));
+}
+
+/// A page of messages, `from` to `to`, with older ones before it.
+fn page(from: i64, to: i64) -> Value {
+    let said = |n: i64| json!({"kind": "message", "id": format!("m-{n}"), "seq": n, "rev": n, "at": n, "text": format!("Note {n}\nabout the order."), "mentions": []});
+    json!({"groupId": "shop-team", "entries": (from..=to).map(said).collect::<Vec<_>>(), "hasMore": true})
+}
+
+/// Scroll up until the page before is asked for. Every frame ends the wheel's own motion.
+fn scroll_to_older(rt: &mut Runtime<State>, reads: usize) {
+    for _ in 0..200 {
+        if calls(&rt.state, "crew_group_messages").len() == reads {
+            return;
+        }
+        rt.wheel(800.0, 400.0, 120.0);
+        rt.frame(0.016);
+    }
+    panic!("the page before was never asked for");
+}
+
+/// Answer the read of an older page, in the frame the app's poll would show it.
+fn older_page(rt: &mut Runtime<State>, value: Value) {
+    rt.update(|s, tx| {
+        answer(s, "crew_group_messages", Ok(value));
+        s.crew_rooms_keep(tx);
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    rt.frame(0.1);
+}
+
+#[test]
+fn an_older_page_goes_in_above_and_what_is_read_stays_put() {
+    let mut s = scene(crew::group_empty_scene);
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state: page(201, 250) });
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    rt.frame(0.1);
+    let mut first = 201;
+    for reads in 1..=2 {
+        scroll_to_older(&mut rt, reads);
+        rt.settle_all();
+        for _ in 0..30 {
+            rt.frame(0.1);
+        }
+        let read = format!("crew-group-message-m-{first}");
+        let before = rect(&rt, &read)[1];
+        older_page(&mut rt, page(first - 50, first - 1));
+        let after = rect(&rt, &read)[1];
+        assert!((after - before).abs() <= 1.0, "page {reads}: {before} then {after}");
+        first -= 50;
+    }
+}
+
+#[test]
+fn a_row_that_grows_above_does_not_move_what_is_read() {
+    let mut s = scene(crew::group_empty_scene);
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state: page(201, 250) });
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    rt.frame(0.1);
+    for _ in 0..5 {
+        rt.wheel(800.0, 400.0, 120.0);
+        rt.frame(0.016);
+    }
+    rt.settle_all();
+    for _ in 0..30 {
+        rt.frame(0.1);
+    }
+    let top = rect(&rt, "crew-group-transcript")[1];
+    let seen = (201..=250).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
+    let before = rect(&rt, &seen)[1];
+    let mut long = page(201, 201)["entries"][0].clone();
+    long["rev"] = json!(900);
+    long["text"] = json!("One more line.\n".repeat(12));
+    update(&mut rt, |s| s.apply(room_delta(&json!([long]))));
+    let after = rect(&rt, &seen)[1];
+    assert!((after - before).abs() <= 1.0, "{before} then {after}");
+}
+
+#[test]
+fn older_messages_are_read_one_page_at_a_time() {
+    let mut s = scene(crew::group_empty_scene);
+    let state = json!({"groupId": "shop-team", "entries": [turn("t-9", 9, &json!({}))], "hasMore": true});
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state });
+    assert!(s.read_older_messages("shop-team"));
+    assert!(!s.read_older_messages("shop-team"));
+    let sent = calls(&s, "crew_group_messages");
+    assert_eq!(sent.len(), 1);
+    assert_eq!((&sent[0].1["groupId"], &sent[0].1["before"]), (&json!("shop-team"), &json!(9)));
+    let older = turn("t-3", 3, &json!({"state": "done"}));
+    answer(&mut s, "crew_group_messages", Ok(json!({"entries": [older], "hasMore": false})));
+    let room = &s.crew_ui.rooms.group("shop-team").expect("the room").room;
+    assert!(room.turn("t-3").is_some() && !room.has_more);
+    assert!(!s.read_older_messages("shop-team"), "that was all");
+}
+
+/// Answer every read of steps on the wire.
+fn answer_steps(s: &mut State) {
+    for (call, _, _) in calls(s, STEPS) {
+        s.apply(Output::Reply { call, result: Ok(Some(json!({"steps": []}))) });
+    }
+    s.session.sync.sent.clear();
+}
+
+#[test]
+fn detailed_reads_the_steps_and_again_when_a_turn_ends() {
+    let mut s = scene(crew::group_chat_scene);
+    s.crew_rooms_tick();
+    assert!(calls(&s, STEPS).is_empty(), "Simple shows no steps");
+    s.crew.detailed = true;
+    s.crew_rooms_tick();
+    s.crew_rooms_tick();
+    assert_eq!(calls(&s, STEPS).len(), 4, "each turn once");
+    answer_steps(&mut s);
+    s.crew_rooms_tick();
+    assert!(calls(&s, STEPS).is_empty());
+    let done = turn("t-mia", 20, &json!({"memberId": "mia", "memberName": "Mia", "state": "done", "finishedAt": 9}));
+    s.apply(room_delta(&json!([done])));
+    s.crew_rooms_tick();
+    let sent = calls(&s, STEPS);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, json!({"turnId": "t-mia"}));
+}
+
+#[test]
+fn a_host_without_steps_is_asked_no_more_and_shows_no_error() {
+    let mut s = scene(crew::group_chat_scene);
+    s.crew.detailed = true;
+    s.crew_rooms_tick();
+    let toasts = s.toasts.visible().len();
+    answer(&mut s, STEPS, Err(("unsupported", "unknown command")));
+    answer_steps(&mut s);
+    s.crew_rooms_tick();
+    assert!(calls(&s, STEPS).is_empty());
+    assert_eq!(s.toasts.visible().len(), toasts);
+}
+
+#[test]
+fn a_passing_error_does_not_lose_the_steps() {
+    let mut s = scene(crew::group_failed_scene);
+    s.crew.detailed = true;
+    s.crew_rooms_tick();
+    assert_eq!(calls(&s, STEPS).len(), 2);
+    answer(&mut s, STEPS, Err(("rate_limited", "Slow down")));
+    s.crew_rooms_tick();
+    assert_eq!(calls(&s, STEPS).len(), 2, "not at once");
+    // The host is back: the turn is read again.
+    s.crew_ui.rooms.relink();
+    s.session.sync.sent.clear();
+    s.crew_rooms_tick();
+    assert_eq!(calls(&s, STEPS).len(), 2);
+}
+
+#[test]
+fn a_member_who_left_keeps_the_name_and_an_archived_group_has_no_composer() {
+    let mut s = scene(crew::group_failed_scene);
+    let long = turn("t-raka", 20, &json!({"state": "done", "text": "The start of it.", "truncated": true}));
+    s.apply(room_delta(&json!([long])));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-open-chat-t-raka"));
+    update(&mut rt, |s| {
+        s.crew.members.retain(|m| m.id != "raka");
+        s.crew.groups[0].archived = true;
+    });
+    assert!(says(&rt, "Raka") && !present(&rt, "crew-group-open-chat-t-raka"));
+    assert!(present(&rt, "crew-group-bring-back") && !present(&rt, "crew-group-composer"));
+    assert!(!present(&rt, "crew-group-retry-t-mia"), "nothing starts in an archived group");
+}
+
+#[test]
+fn the_side_panel_needs_a_wide_window() {
+    let rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
+    assert!(present(&rt, "crew-group-side") && present(&rt, "crew-group-side-member-raka"));
+    assert_eq!(count(&rt, "crew-group-about"), 1);
+    let rt = runtime_with(scene(crew::group_detailed_scene), DESKTOP);
+    assert!(!present(&rt, "crew-group-side"), "Detailed takes the whole page");
+    let rt = runtime_with(scene(crew::group_chat_scene), (1000.0, 800.0));
+    assert!(!present(&rt, "crew-group-side"));
+    assert_eq!(count(&rt, "crew-group-about"), 1, "the header has the way to the settings");
+}
+
+#[test]
+fn every_scene_draws_on_a_desktop_and_a_phone() {
+    let scenes: [(fn(&mut State), &str); 9] = [
+        (crew::group_chat_scene, "crew-group-plan-t-nina"),
+        (crew::group_detailed_scene, "crew-group-turn-t-mia"),
+        (crew::group_mention_scene, "crew-group-mention-menu"),
+        (crew::group_limit_scene, "crew-group-chain-t-cap"),
+        (crew::group_approval_scene, "crew-approval-perm-raka"),
+        (crew::group_waiting_scene, "crew-group-turn-t-raka"),
+        (crew::group_failed_scene, "crew-group-retry-t-raka"),
+        (crew::group_empty_scene, "crew-group-empty"),
+        (crew::group_unsupported_scene, "crew-group-quiet"),
+    ];
+    for (draw, key) in scenes {
+        for size in [DESKTOP, PHONE] {
+            let rt = runtime_with(scene(draw), size);
+            assert!(present(&rt, key), "{key} at {size:?}");
+        }
+    }
+}

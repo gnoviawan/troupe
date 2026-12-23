@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::State;
 
-fn crew(s: &mut State, groups: Value) {
+pub(super) fn crew(s: &mut State, groups: Value) {
     super::shell_scene(s);
     s.layout.record.rail_width = 248.0;
     let member = |id: &str, name: &str, job: &str, face: &str| {
@@ -27,7 +27,7 @@ fn crew(s: &mut State, groups: Value) {
         .expect("scene crew");
 }
 
-fn groups() -> Value {
+pub(super) fn groups() -> Value {
     json!([
         {"id": "shop-team", "name": "Shop team", "members": ["nina", "raka", "mia", "bima"], "lead": "nina",
          "brief": "We roast on Tuesday and Thursday. Gayo Wine is Rp 145.000 per 150 g. Promos are never more than 25% off. Regulars are the WhatsApp label \"Langganan\".",

@@ -140,9 +140,9 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
     assert_eq!(page(&rt.state), Some("shop-team"));
     assert!(rt.state.crew_ui.groups.draft.is_none());
-    assert!(present(&rt, "crew-group-shop-team"), "it is in the rail");
+    assert!(present(&rt, "crew-rail-group-shop-team"), "it is in the rail");
     assert!(says(&rt, "2 members · Raka leads"));
-    assert!(says(&rt, "Messages in groups are coming soon."));
+    assert!(says(&rt, "Loading messages…"), "the conversation is asked for");
 }
 
 #[test]
@@ -375,12 +375,12 @@ fn an_archived_group_leaves_the_rail_and_comes_back() {
     assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
     let archived = view(&rt.state, &json!([shop(json!({"archived": true}))]));
     update(&mut rt, |s| answer(s, UPSERT, Ok(archived)));
-    assert!(!present(&rt, "crew-group-shop-team"));
+    assert!(!present(&rt, "crew-rail-group-shop-team"));
     assert!(says(&rt, "Archived 1") && says(&rt, "No groups yet"));
     tap_settled(&mut rt, "crew-groups-archived");
     tap_settled(&mut rt, "crew-group-restore-shop-team");
     assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["archived"], false);
-    assert!(present(&rt, "crew-group-shop-team") && !present(&rt, "crew-groups-archived"));
+    assert!(present(&rt, "crew-rail-group-shop-team") && !present(&rt, "crew-groups-archived"));
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn a_phone_group_has_one_header_with_its_name() {
     let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-group-head") && !present(&rt, "crew-phone-header"));
     assert!(!present(&rt, "crew-phone-tabs"), "a conversation takes the screen");
-    assert!(says(&rt, "4 members · Nina leads"));
+    assert!(!says(&rt, "4 members · Nina leads"), "a phone's header has the name alone");
     tap(&mut rt, "crew-group-about");
     assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-group-about-back");
