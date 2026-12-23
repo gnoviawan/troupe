@@ -162,7 +162,8 @@ impl State {
             .get(&key)
             .and_then(|error| error.get("definite"))
             .is_some_and(js::truthy);
-        if silent && definite {
+        // Nothing else clears a list-only start's error, and its search asks once per opening.
+        if silent && definite && !list_only {
             return;
         }
         self.prepare_chat_errors.remove(&key);
@@ -237,7 +238,8 @@ impl State {
         let options = CreateOptions {
             ephemeral: true,
             backend_ephemeral: true,
-            promotable: true,
+            // A promotable session gets the host's own tools, which a model list has no use for.
+            promotable: !task.list_only,
             ..CreateOptions::default()
         };
         let request = CreateRequest(

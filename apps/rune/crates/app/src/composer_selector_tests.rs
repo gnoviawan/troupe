@@ -1072,6 +1072,7 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
     s.flush_chat();
     let (create, asked) = store_calls_of(&s, WsRequestType::CreateSession).pop().expect("a session, for its models");
     assert_eq!(asked["mcpServers"], json!([]), "nobody picked this agent, so it gets no server settings");
+    assert_eq!((&asked["ephemeral"], asked.get("promotable")), (&json!(true), None), "nor the host's own tools");
     let models = json!({ "currentModelId": "sonnet", "availableModels": [{ "modelId": "sonnet", "name": "Sonnet" }] });
     s.apply(Output::Reply { call: create, result: Ok(Some(json!({ "sessionId": "warm-2", "models": models }))) });
     s.flush_chat();
@@ -1094,6 +1095,25 @@ fn a_search_lists_the_models_of_agents_never_run_one_agent_at_a_time() {
     type_search(&mut s, &host, "sonnet");
     assert!(search_waits(&s, &host).is_empty());
     assert_eq!(started(&s).len(), 2, "no second try");
+}
+
+#[test]
+fn a_search_in_a_panel_opened_again_retries_an_agent_that_was_refused() {
+    let (mut s, host) = searching("o");
+    for _ in 0..2 {
+        let spawn = store_calls_of(&s, WsRequestType::SpawnAgent).pop().expect("an agent starts").0;
+        let error = WsError { code: "agent_unavailable".into(), message: "no such command".into(), details: None };
+        s.apply(Output::Reply { call: spawn, result: Err(error) });
+        s.flush_chat();
+        s.selector_search_tick();
+        s.flush_chat();
+    }
+    assert_eq!(started(&s), ["agent-2", "agent-3"], "each refused, and none asked twice");
+    for open in [false, true] {
+        s.selector_act(&host, SelectorAct::Open(open), &mut rune::Tx::default());
+    }
+    type_search(&mut s, &host, "so");
+    assert_eq!(started(&s), ["agent-2", "agent-3", "agent-2"], "a new opening asks once more");
 }
 
 #[test]
