@@ -809,14 +809,24 @@ fn ids(listed: &[Automation]) -> Vec<&str> {
     listed.iter().map(|a| a.id.as_str()).collect()
 }
 
+/// A routine of the member `ana` that is due every minute.
+fn member_routine(id: &str) -> Automation {
+    let mut a = every_minute();
+    a.id = id.to_string().into();
+    a.project_id = "crew:ana".into();
+    a.graph = serde_json::from_value(json!({
+        "nodes": [{ "id": "only", "label": "Only", "spec": { "kind": "transform", "fields": [] } }],
+        "edges": [{ "from": "trigger", "port": "out", "to": "only" }]
+    }))
+    .unwrap();
+    a
+}
+
 /// Two due routines of one member, of which `newer` holds a trigger only a
 /// newer build knows.
 fn with_a_newer_routine(store: &AutomationStore) {
     for id in ["good", "newer"] {
-        let mut a = every_minute();
-        a.id = id.to_string().into();
-        a.project_id = "crew:ana".into();
-        approved(store, &a);
+        approved(store, &member_routine(id));
     }
     store.raw_sql(
         r#"UPDATE automation SET trigger_json = '{"kind":"phase_of_moon"}' WHERE id = 'newer';"#,
@@ -864,9 +874,7 @@ fn a_column_of_another_type_leaves_out_its_row_and_a_database_error_still_fails(
 #[test]
 fn a_run_this_build_cannot_read_stops_no_other_run() {
     let store = AutomationStore::open_in_memory().unwrap();
-    let mut a = every_minute();
-    a.project_id = "crew:ana".into();
-    let a = approved(&store, &a);
+    let a = approved(&store, &member_routine("good"));
     for id in ["bad", "stranded", "parked", "bad-parked"] {
         store.insert_run(&run(&a, id, RunTrigger::Manual)).unwrap();
         let step = if id.ends_with("parked") {
