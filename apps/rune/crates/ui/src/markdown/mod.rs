@@ -70,7 +70,7 @@ pub use segments::{Segment, segments};
 pub use style::{markdown_style, syntax_colour, syntax_theme};
 pub use table::{TABLE_ZOOM, TABLE_ZOOM_COPY, ZoomedTable, table_csv, table_markdown, table_zoom};
 
-use crate::type_::{MONO_XS, TEXT_XS, TEXT_XS_SEMIBOLD};
+use crate::type_::{MONO_TOUCH, MONO_XS, TEXT_TOUCH, TEXT_TOUCH_SEMIBOLD, TEXT_XS, TEXT_XS_SEMIBOLD};
 use crate::{IconActionButton, IconActionSize, icon_action_group};
 use crate::base::icon_swap::icon_swap_hover;
 
@@ -337,13 +337,12 @@ fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: boo
     col().key(key.to_owned()).w_full().min_w(0.0).children(blocks)
 }
 
-/// A thought's markdown (`.thought-markdown`): 12-point muted text, bold in the foreground
+/// A thought's markdown (`.thought-markdown`): 12-point muted text, 15 on the phone, bold in the foreground
 /// ink, headings at the body's size, code in a plain frame. `raw` is already shaped by
 /// `thoughtMarkdown`.
-pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>) -> El {
+pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: bool, hooks: &Hooks<S>, phone: bool) -> El {
     let c = &t.colors;
-    let body = TEXT_XS;
-    let heading = TEXT_XS_SEMIBOLD;
+    let (body, heading, code) = if phone { (TEXT_TOUCH, TEXT_TOUCH_SEMIBOLD, MONO_TOUCH) } else { (TEXT_XS, TEXT_XS_SEMIBOLD, MONO_XS) };
     let style = markdown_style(t)
         .text(c.muted_foreground)
         .body_font(body)
@@ -351,7 +350,7 @@ pub fn thought_prose<S: 'static>(t: &'static Tokens, key: &str, raw: &str, strea
         .heading_font(2, heading)
         .heading_font(3, heading)
         .inline_code_bg(c.muted.alpha(0.45))
-        .code_block_font(MONO_XS)
+        .code_block_font(code)
         .code_block_text(c.muted_foreground)
         .table_font(body);
     let md = markdown(t, link_file_paths(raw), streaming, hooks).render(&style);

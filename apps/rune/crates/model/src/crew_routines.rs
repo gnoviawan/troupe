@@ -495,7 +495,12 @@ pub fn done_since(runs: &[RoutineRun], midnight: i64) -> Vec<&RoutineRun> {
 /// A routine's post in the member's chat: its name, and the message under it.
 #[must_use]
 pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
-    let rest = text.strip_prefix(MARKER)?;
+    posted(MARKER, text)
+}
+
+/// A post of the host's own in a member's chat: the name after `marker`, and what is under it.
+pub(crate) fn posted<'a>(marker: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
+    let rest = text.strip_prefix(marker)?;
     let (name, body) = rest.split_once('\n').unwrap_or((rest, ""));
     let name = name.trim();
     (!name.is_empty()).then_some((name, body.trim()))

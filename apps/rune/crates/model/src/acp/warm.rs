@@ -49,6 +49,8 @@ pub(crate) struct Prepare {
     cwd: String,
     held_agent: Option<String>,
     agent_id: String,
+    /// Started by `list_agent_models`: the session goes once its models are read.
+    list_only: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,6 +78,12 @@ pub(crate) fn prepare_chat_key(config_id: &str, cwd: &str, servers: Option<&[Val
         crate::js_trim(cwd),
         mcp_fingerprint(servers.unwrap_or_default())
     )
+}
+
+/// The slot of a start that only lists models. No chat claims it, and it is apart from the
+/// config's own prepared chat, so neither gets the other's session.
+fn list_models_key(config_id: &str, cwd: &str) -> String {
+    format!("{}models", prepare_chat_key(config_id, cwd, None))
 }
 
 /// `agentPolicyForConfigId(..).auth.isolateNewSessions`: a new session
@@ -125,12 +133,24 @@ impl State {
 
     /// `prepareChat`.
     pub(crate) fn prepare_chat(&mut self, request: PrepareRequest, fx: &mut Vec<Effect>) {
+        self.start_prepare(request, false, fx);
+    }
+
+    /// Starts the agent silently in `cwd` for its model list alone, which the options cache and
+    /// the saved lists keep. Its session gets no MCP servers and no other folders of the
+    /// project, and goes as soon as it answered.
+    pub(crate) fn list_agent_models(&mut self, config_id: String, cwd: String, project_id: Option<String>, fx: &mut Vec<Effect>) {
+        let request = PrepareRequest(config_id, cwd, None, project_id, Some(PrepareOptions { silent: true }));
+        self.start_prepare(request, true, fx);
+    }
+
+    fn start_prepare(&mut self, request: PrepareRequest, list_only: bool, fx: &mut Vec<Effect>) {
         let PrepareRequest(config_id, cwd, servers, project_id, options) = &request;
         let cwd = crate::js_trim(cwd).to_owned();
         if config_id.is_empty() || cwd.is_empty() {
             return;
         }
-        let key = prepare_chat_key(config_id, &cwd, servers.as_deref());
+        let key = if list_only { list_models_key(config_id, &cwd) } else { prepare_chat_key(config_id, &cwd, servers.as_deref()) };
         if self.reconcile_prepared_slot(&key, fx).is_some()
             || self.book.warm.in_flight.contains_key(&key)
         {
@@ -165,9 +185,15 @@ impl State {
                 cwd: cwd.clone(),
                 held_agent: None,
                 agent_id: String::new(),
+                list_only,
             },
         );
         self.ensure_live_agent(&config_id, &cwd, options, Caller::Prepare(id), fx);
+    }
+
+    /// Whether the session is asked for by [`Self::list_agent_models`].
+    pub(crate) fn lists_models_only(&self, by: &CreateCaller) -> bool {
+        matches!(by, CreateCaller::Prepare(id) if self.book.warm.tasks.get(id).is_some_and(|task| task.list_only))
     }
 
     fn prepare_current(&self, id: PrepareId) -> bool {
@@ -212,10 +238,12 @@ impl State {
         let task = self.book.warm.tasks.get_mut(&id).expect("found above");
         task.agent_id = agent_id.clone();
         let PrepareRequest(_, _, servers, project_id, _) = task.request.clone();
+        let servers = if task.list_only { Some(Vec::new()) } else { servers };
         let options = CreateOptions {
             ephemeral: true,
             backend_ephemeral: true,
-            promotable: true,
+            // A promotable session gets the host's own tools, which a model list has no use for.
+            promotable: !task.list_only,
             ..CreateOptions::default()
         };
         let request = CreateRequest(
@@ -259,8 +287,15 @@ impl State {
                 PREPARE_SOURCE,
                 format!("Warm session {session_id} on agent {agent_id} started with an outdated launch; preparing it again"),
             ));
-            self.reap_orphan_prepared_session(&session_id, Some(agent_id), fx);
+            // A model list's start stops no process: a chat's own start may hold it too.
+            let then_stop = (!task.list_only).then_some(agent_id);
+            self.reap_orphan_prepared_session(&session_id, then_stop, fx);
             return self.finish_prepare(id, true, fx);
+        }
+        if task.list_only {
+            self.cache_session_options(&session_id, env, fx);
+            self.reap_orphan_prepared_session(&session_id, None, fx);
+            return self.finish_prepare(id, false, fx);
         }
         self.prepared_sessions
             .insert(task.key.clone(), session_id.clone());
@@ -286,6 +321,11 @@ impl State {
             return;
         }
         let task = &self.book.warm.tasks[&id];
+        // The start for a model list is no launcher's: its error would stop the next search, and
+        // count as a chat's sign-in failure.
+        if task.list_only {
+            return;
+        }
         let PrepareRequest(config_id, _, _, _, options) = &task.request;
         let command = self
             .agent_configs
@@ -323,7 +363,7 @@ impl State {
         self.book.warm.in_flight.remove(&task.key);
         self.preparing_chat_keys.remove(&task.key);
         if outdated {
-            self.prepare_chat(task.request, fx);
+            self.start_prepare(task.request, task.list_only, fx);
         }
     }
 
@@ -615,6 +655,12 @@ impl State {
             preparing: self.preparing_chat_keys.contains_key(&key),
             error: self.prepare_chat_errors.get(&key).cloned(),
         }
+    }
+
+    /// Whether `config_id` is starting in `cwd` to list its models.
+    #[must_use]
+    pub fn listing_models(&self, config_id: &str, cwd: &str) -> bool {
+        self.preparing_chat_keys.contains_key(&list_models_key(config_id, cwd))
     }
 
     /// The live agent `prepareChat` registered for a config in a folder

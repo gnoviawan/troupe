@@ -1,8 +1,10 @@
 name: Rune
 
 # Builds and tests the apps/rune workspace and renders the `hello` window
-# headless on Linux, macOS and Windows, uploading each `hello --snap` PNG as an
-# artifact. On Linux it also opens `hello` under Xvfb and drives the real
+# headless, uploading each `hello --snap` PNG as an artifact. Linux runs on every
+# PR; macOS and Windows run on dev after the merge, on a PR that changes a file
+# with platform code (scripts/ci/native-legs.mjs), and on a dispatch with
+# `all_os`. On Linux it also opens `hello` under Xvfb and drives the real
 # window through the live driver (scripts/rune/drive-hello.sh), and snapshots one
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
@@ -30,6 +32,7 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'scripts/ci/native-legs*'
       - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
@@ -189,10 +192,17 @@ on:
       - '.github/workflows/rune.yml'
       - 'apps/rune/**'
       - 'scripts/rune/**'
+      - 'scripts/ci/native-legs*'
       - 'crates/troupe-fuzzy/**'
+      - 'crates/troupe-protocol/**'
+      - 'crates/troupe-update/**'
       - 'tools/parity/vectors/**'
   workflow_dispatch:
     inputs:
+      all_os:
+        description: Run the checks on macOS and Windows too, whatever the diff from dev changes.
+        type: boolean
+        default: false
       archives:
         description: Build the signed nightly Rune archives instead of the checks. Nothing is published.
         type: boolean
@@ -270,7 +280,7 @@ jobs:
         run: node scripts/rune/apply-patches.mjs
 
       - name: Test the Rune scripts
-        run: node --test scripts/rune/*.test.mjs
+        run: node --test scripts/rune/*.test.mjs scripts/ci/native-legs.test.mjs
 
       - name: Detect Rune scope
         id: scope
@@ -279,9 +289,21 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ALL_OS: ${{ inputs.all_os }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$IS_DRAFT" = "true" ]; then
+          # A push to dev runs every OS. The macOS and Windows legs a PR skipped
+          # run there, one dev run at a time, so many merges share one run.
+          if [ "$EVENT_NAME" = "push" ] || [ "$ALL_OS" = "true" ]; then
+            legs=all
+          elif [ "$EVENT_NAME" = "pull_request" ] && [ "$IS_DRAFT" = "true" ]; then
+            legs=linux
+          else
+            legs=$(node scripts/ci/native-legs.mjs --base "${BASE_SHA:-origin/dev}" \
+              apps/rune crates scripts/rune .github/workflows/rune.yml)
+          fi
+          echo "OS legs: $legs"
+          if [ "$legs" = "linux" ]; then
             echo 'native_os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
           else
             echo 'native_os=["ubuntu-latest","macos-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
@@ -375,7 +397,9 @@ jobs:
           shared-key: native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
-          save-if: ${{ github.ref == 'refs/heads/dev' }}
+          # The macOS and Windows caches (4.7 GB) would evict the Linux ones that
+          # every PR restores, to speed up legs that run a few times a day.
+          save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'Linux' }}
 
       - name: Build hello (release)
         working-directory: apps/rune

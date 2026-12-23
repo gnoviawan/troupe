@@ -11,6 +11,7 @@ use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
 use crate::acp::session::PendingElicitation;
+use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
 /// Delay before resending a prompt the agent rejected with the transient
@@ -220,6 +221,7 @@ pub(super) async fn run_command_loop(
                 quick_chat_id,
                 home_chat,
                 started_by,
+                quota_probe,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -344,6 +346,11 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                if !quota_probe {
+                                    state
+                                        .turn_models()
+                                        .track(&session_id.0, resolved.models.as_ref());
+                                }
                                 if ephemeral {
                                     state.mark_ephemeral(session_id.0.clone());
                                     if let Some(allowlist) = tool_allowlist {
@@ -1004,6 +1011,8 @@ pub(super) async fn run_command_loop(
                 let turn_persistence = persistence.clone();
                 let turn_session = session_id.clone();
                 let log_session = session_id.clone();
+                let turn_agent = profile.telemetry_agent;
+                let turn_model = driver_state.lock().turn_models().get(&session_id.0);
                 // Register before spawning so an immediate `plan` call is
                 // routed to this accepted prompt's session, even when the agent
                 // reuses an MCP child created for an older session.
@@ -1035,6 +1044,7 @@ pub(super) async fn run_command_loop(
                     // single-flight admission, idle/hard deadlines, and prompt
                     // cancellation remain enforced.
                     let prompt_request = PromptRequest::new(&session_id, content);
+                    let mut finished_turn = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
                             let (retry_delay, retry_budget) = oauth_lock_retry_policy();
@@ -1051,6 +1061,9 @@ pub(super) async fn run_command_loop(
                                     .await
                                 {
                                     Ok(response) => {
+                                        finished_turn = turn_model.map(|model| {
+                                            FinishedTurn::new(turn_agent, model, &response)
+                                        });
                                         let quota =
                                             turn_state.lock().quota_hits().take(&session_id.0);
                                         plan_limit_outcome(&response, quota)
@@ -1240,6 +1253,12 @@ pub(super) async fn run_command_loop(
                             turn_turn_id.clone(),
                             &outcome,
                         );
+                    }
+                    // After the terminator, so counting never delays it. An
+                    // answer can still be a failed turn: a plan limit, or a
+                    // cancel that a host timeout sent.
+                    if let (Ok(_), Some(turn)) = (&outcome, finished_turn) {
+                        crate::telemetry::agent_turn(turn);
                     }
                     match outcome {
                         Ok(stop_reason) => {
@@ -1545,13 +1564,26 @@ pub(super) async fn run_command_loop(
                 reply,
             } => super::steer::run_steer(&cx, &driver_state, session_id, content, reply),
 
-            AcpCommand::CancelPrompt { session_id, reply } => {
+            AcpCommand::CancelPrompt {
+                session_id,
+                turn_id,
+                reply,
+            } => {
                 // Signal the active turn to wind down (bounding its wait) and
                 // resolve any pending permissions for this session as cancelled.
+                // No prompt starts before this arm is done: this loop starts them.
                 let pending = {
                     let mut state = driver_state.lock();
-                    state.signal_cancel(&session_id.0);
-                    state.drain_session(&session_id.0)
+                    if turn_id.is_some() && state.active_turn_id(&session_id.0) != turn_id {
+                        None
+                    } else {
+                        state.signal_cancel(&session_id.0);
+                        Some(state.drain_session(&session_id.0))
+                    }
+                };
+                let Some(pending) = pending else {
+                    let _ = reply.send(Ok(false));
+                    continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
                 for permission in pending {
@@ -1594,7 +1626,7 @@ pub(super) async fn run_command_loop(
                     host_plan_server.end_unprompted_work(&agent_id.0, &session_id.0);
                     crate::acp::events::emit_agent_working(&sinks, &agent_id, &session_id.0, false);
                 }
-                let _ = reply.send(result.map_err(|e| e.to_string()));
+                let _ = reply.send(result.map(|()| true).map_err(|e| e.to_string()));
             }
 
             AcpCommand::StopSubagent {
@@ -1737,9 +1769,11 @@ pub(super) async fn run_command_loop(
                                     "[acp] session {} switched model via legacy session/set_model",
                                     crate::logging::redact_session_id(&session_id.0)
                                 );
-                                let models = req_state
-                                    .lock()
-                                    .switch_legacy_model(&session_id.0, &model_id);
+                                let models = {
+                                    let mut state = req_state.lock();
+                                    state.turn_models().switch(&session_id.0, &model_id);
+                                    state.switch_legacy_model(&session_id.0, &model_id)
+                                };
                                 if let Some(models) = models {
                                     let event = events::ModelsUpdateEvent {
                                         agent_id: req_agent_id,
@@ -1770,6 +1804,10 @@ pub(super) async fn run_command_loop(
                     );
                     match req_cx.send_request(request).block_task().await {
                         Ok(response) => {
+                            req_state
+                                .lock()
+                                .turn_models()
+                                .switch(&session_id.0, &model_id);
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1800,6 +1838,17 @@ pub(super) async fn run_command_loop(
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
+                let picked_model = match &value {
+                    ConfigOptionValue::Text(text)
+                        if driver_state
+                            .lock()
+                            .model_config_id(&session_id.0)
+                            .is_some_and(|id| id == config_id) =>
+                    {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                };
                 spawn_request(&cx, slot, async move {
                     let request = match &value {
                         ConfigOptionValue::Text(text) => SetSessionConfigOptionRequest::new(
@@ -1847,6 +1896,10 @@ pub(super) async fn run_command_loop(
                             if advertises_model_config_option(Some(config_options.as_slice())) {
                                 req_state.lock().clear_legacy_models(&session_id.0);
                             }
+                            req_state
+                                .lock()
+                                .turn_models()
+                                .note_options(&session_id.0, &config_options);
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1864,6 +1917,12 @@ pub(super) async fn run_command_loop(
                             log::info!(
                                 "[acp] Factory Droid accepted a config option without a snapshot"
                             );
+                            if let Some(model) = picked_model {
+                                req_state
+                                    .lock()
+                                    .turn_models()
+                                    .switch(&session_id.0, &model);
+                            }
                             send_reply(&task_slot, Ok(None));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),

@@ -9,6 +9,8 @@ use serde_json::Value;
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
 const GROUP_SCOPE: &str = "group:";
+/// Starts what the host posts in a member's own chat for a turn in a group.
+const MARKER: &str = "Group · ";
 
 /// The host's bounds on a message.
 pub const MAX_MENTIONS: usize = 5;
@@ -24,6 +26,12 @@ pub fn scope(group: &str) -> String {
 #[must_use]
 pub fn scope_group(scope: &str) -> Option<&str> {
     scope.strip_prefix(GROUP_SCOPE)
+}
+
+/// A group turn's post in the member's own chat: the group's name, and the message under it.
+#[must_use]
+pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
+    crate::crew_routines::posted(MARKER, text)
 }
 
 /// What a person wrote.

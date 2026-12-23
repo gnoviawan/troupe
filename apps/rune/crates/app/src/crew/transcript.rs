@@ -61,11 +61,17 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
-        // The host posts a routine as text alone, so a message with a file in it is the user's.
+        // The host posts text alone, so a message with a file in it is the user's.
         if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
+            let time = clock(message.timestamp);
             if let Some((name, body)) = model::crew_routines::chat_marker(&words) {
-                let time = clock(message.timestamp);
-                content = content.child(routine_marker(s, t, &message.id, name, body, &time, phone));
+                let kind = Post { slug: "routine", word: "Routine", glyph: &i::CALENDAR_CLOCK };
+                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
+                continue;
+            }
+            if let Some((name, body)) = model::crew_rooms::chat_marker(&words) {
+                let kind = Post { slug: "group", word: "Group", glyph: &i::USERS };
+                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
                 continue;
             }
             if model::crew_intro::hired_marker(&words).is_some() {
@@ -251,11 +257,20 @@ fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool
         )
 }
 
-/// The start of a routine's run: a work row in place of the message the host posted. Detailed
-/// shows what it asked under it.
-fn routine_marker(
+/// What the host posts in a member's chat for a turn that began elsewhere.
+struct Post {
+    slug: &'static str,
+    word: &'static str,
+    glyph: &'static rune::Icon,
+}
+
+/// The start of a routine's run or of a turn in a group: a work row in place of the message the
+/// host posted. Detailed shows what it asked under it.
+#[allow(clippy::too_many_arguments)]
+fn post_marker(
     s: &State,
     t: &'static Tokens,
+    kind: &Post,
     id: &str,
     name: &str,
     body: &str,
@@ -263,16 +278,16 @@ fn routine_marker(
     phone: bool,
 ) -> El {
     // The detailed view names the kind of turn too (mockup 13).
-    let lead = if s.crew.detailed { "Routine · " } else { "" };
+    let lead = if s.crew.detailed { format!("{} · ", kind.word) } else { String::new() };
     let mut out = col()
-        .key(format!("crew-routine-marker-{id}"))
+        .key(format!("crew-{}-marker-{id}", kind.slug))
         .w_full()
         .gap(4.0)
-        .child(marker_row(t, &i::CALENDAR_CLOCK, format!("{lead}{name} · {time}"), phone));
+        .child(marker_row(t, kind.glyph, format!("{lead}{name} · {time}"), phone));
     if s.crew.detailed && !body.trim().is_empty() {
         out = out.child(
             text(body.trim().to_owned())
-                .key(format!("crew-routine-marker-body-{id}"))
+                .key(format!("crew-{}-marker-body-{id}", kind.slug))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(t.colors.foreground)
                 .wrap()

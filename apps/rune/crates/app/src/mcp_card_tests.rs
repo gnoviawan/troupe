@@ -110,6 +110,25 @@ fn the_card_takes_the_composers_place_and_reviews_then_installs() {
 }
 
 #[test]
+fn the_main_answer_ends_the_action_row_and_a_lone_group_has_no_heading() {
+    let mut rt = chat();
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({})));
+    let rect = |rt: &Runtime<State>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is drawn")).rect;
+    let (card, decline, review) = (rect(&rt, "mcp-install-card-inst-1"), rect(&rt, "mcp-install-decline-inst-1"), rect(&rt, "mcp-install-review-inst-1"));
+    assert_eq!(review[0] + review[2], card[0] + card[2] - 16.0, "Review stands at the card's right inset");
+    assert!(decline[0] + decline[2] < review[0] && decline[0] > card[0] + card[2] / 2.0, "Decline is right before it: {decline:?}");
+    let says = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(words));
+    assert!(says(&rt, "Region") && !says(&rt, "Environment"), "one group needs no name");
+
+    let fields = json!({ "fields": [
+        { "id": "region", "label": "Region", "target": { "kind": "env" } },
+        { "id": "path", "label": "Path", "target": { "kind": "argument" } },
+    ] });
+    deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({ "form": fields })));
+    assert!(says(&rt, "Environment") && says(&rt, "Arguments"), "two groups are told apart");
+}
+
+#[test]
 fn a_changed_answer_after_the_review_asks_for_another_review() {
     let mut rt = chat();
     deliver(&mut rt, WsEventType::McpInstallRequest, request(json!({ "consent": { "warnings": [] }, "planId": "plan-1", "launchDigest": "sha-1" })));

@@ -64,7 +64,7 @@ pub(crate) fn row_view(s: &State, t: &'static Tokens, chat: &Chat, open: bool) -
     let at = chat.created_at;
     let time = phone_shell::created_label(at, ids::days(now), &ids::clock_time(at), &ids::short_date(at, now));
     let status = ui::shell::phone_chat_status(t, facts.state).map(|e| e.key("recent-status"));
-    let on_screen = crate::phone::header_chat(s).is_some_and(|id| chat.shows(&id));
+    let on_screen = crate::phone_header::header_chat(s).is_some_and(|id| chat.shows(&id));
     let mut line = row()
         .key(format!("recent-{}", chat.session_id))
         .w_full()

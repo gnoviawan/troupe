@@ -87,6 +87,14 @@ pub struct State {
     pub sink_draft: TextEdit,
     /// Review page demos that are open, one bit per demo.
     pub review_on: u64,
+    /// The bundled agent logos; without a window there are only their letter tiles.
+    pub icons: ui::agent_icon::AgentIcons,
+    /// The revision of the logos on screen.
+    pub drawn_icons: u64,
+    /// Kitchen sink: the agents tray's chat.
+    pub agents: sink::agents::Demo,
+    /// Kitchen sink: the cards that wait on the user.
+    pub prompts: sink::prompts::Demo,
 }
 
 impl Default for State {
@@ -138,6 +146,10 @@ impl Default for State {
             sink_name: TextEdit::new("api-server"),
             sink_draft: TextEdit::new(""),
             review_on: 0,
+            icons: ui::agent_icon::AgentIcons::default(),
+            drawn_icons: 0,
+            agents: sink::agents::Demo::default(),
+            prompts: sink::prompts::Demo::default(),
         }
     }
 }
@@ -260,18 +272,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         window: cx.layout_size("overlay-root").map_or((1280.0, 900.0), |[w, h]| (w, h)),
         layer: RefCell::new(Vec::new()),
     };
+    cx.help_look(ui::overlay::help_look(c.t));
     history::sync(s.overlays.depth());
     let root = row().key("gallery-root").w_full().h_full().fill(c.t.colors.background);
     if s.sink || s.review {
         // A phone-wide window has no room for the scene list beside the page.
-        let page = if s.review { review::page(&c) } else { sink::page(&c) };
+        let page = s.icons.following(|| if s.review { review::page(&c) } else { sink::page(&c) });
         let root = if c.window.0 >= 720.0 { root.child(nav(&c)) } else { root };
         let mut layer = c.layer.into_inner();
         ui::overlay::text_menu::build::<State>(c.t, &mut layer);
         return ui::overlay::root(root.child(page), layer);
     }
     let scene = registry::find(s.scene).unwrap_or(&SCENES[0]);
-    let body = frame(&c, scene);
+    let body = s.icons.following(|| frame(&c, scene));
     let page = if s.nav {
         root.child(nav(&c)).child(col().grow(1.0).h_full().padding(24.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
     } else {
@@ -280,13 +293,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::overlay::root(page, c.layer.into_inner())
 }
 
-/// A system back press closes the top overlay; toasts leave on time.
+/// A system back press closes the top overlay; toasts leave on time; an agent logo replaces its
+/// fallback once it has decoded.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     for _ in 0..history::take_back_presses() {
         changed |= s.overlays.pop().is_some();
     }
     changed |= s.toasts.expire(now);
+    let logos = s.icons.revision();
+    changed |= std::mem::replace(&mut s.drawn_icons, logos) != logos;
     if let Some(due) = s.toasts.next_expiry() {
         tx.wake_at(due);
     }
@@ -302,13 +318,18 @@ pub fn start() {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         scenes: registry::SETTERS,
-        setup: Some(|_, wake| history::install(wake)),
+        setup: Some(|s: &mut State, wake| {
+            history::install(wake.clone());
+            s.icons = ui::agent_icon::AgentIcons::new(wake);
+        }),
         poll: Some(poll),
         ..AppSpec::new("Troupe gallery", (1280.0, 900.0), State::default, view)
     };
     // Chromium's text on Linux: the autohinted outline on whole-pixel pens (R0 measured it the
     // closest to the web client).
     let app = rune::App::new(spec).font_smoothing(FontSmoothing::HintedGpu);
+    // `--settle` waits for the agent logos, which decode off the main thread.
+    let app = app.settle_ready(std::time::Duration::from_secs(5), |s: &State| !s.icons.is_decoding() && s.icons.revision() == s.drawn_icons);
     // The web target has no system fonts: CJK and emoji glyphs draw as boxes until these arrive.
     // They load after the first frame (`scripts/rune/fetch-web-fonts.mjs` puts them there).
     #[cfg(target_arch = "wasm32")]

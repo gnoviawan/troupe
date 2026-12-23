@@ -1,6 +1,6 @@
 //! The full-window first-run screens, drawn in place of the shell: the setup gate's loading
 //! splash, the server setup wizard (`ServerSetupWizard` in setup mode), the restart handoff
-//! (`RestartingScreen`), the access token screen (`WebTokenGateScreen`) and the three onboarding
+//! (`RestartingScreen`), the access token screen (`WebTokenGateScreen`) and the four onboarding
 //! steps (`Onboarding`).
 
 use ui::overlay::FieldMenu as _;
@@ -218,6 +218,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         Some(hint(t, setup::CHANNELS[channel_index].2)),
         err("updateChannel"),
     ]));
+    form = form.child(crate::first_run_privacy::setup_questions(s, t));
     let chevron = if w.advanced { "ChevronUp" } else { "ChevronDown" };
     form = form.child(
         Button::new("Advanced options")
@@ -548,7 +549,8 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     }
     let body = match s.first_run.step {
         0 => return crate::crew::first_run_view::welcome(s, t, phone),
-        1 => crate::first_run_agents::step(s, t, phone, &crate::first_run_agents::CODE),
+        setup::AGENTS_STEP => crate::first_run_agents::step(s, t, phone, &crate::first_run_agents::CODE),
+        setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone),
         _ => project(s, t, phone),
     };
     col()
@@ -692,6 +694,6 @@ fn project(s: &State, t: &'static Tokens, phone: bool) -> El {
                 }),
             phone,
         ));
-    let footer = row().w_full().justify_between().items_center().child(back_unless(t, 1, phone, landing)).child(end);
-    frame(t, 2, "Where should agents work?", "Pick a folder. Agents start in it, and every chat shows what changed.", false, choices, footer)
+    let footer = row().w_full().justify_between().items_center().child(back_unless(t, setup::PRIVACY_STEP, phone, landing)).child(end);
+    frame(t, setup::PROJECT_STEP, "Where should agents work?", "Pick a folder. Agents start in it, and every chat shows what changed.", false, choices, footer)
 }

@@ -4410,26 +4410,53 @@ describe('Privacy consent parity (React, Rune)', () => {
     }
   })
 
-  it.skipIf(!existsSync(RUNE_PRIVACY))(
-    'Rune PRIVACY_COPY matches privacy-copy.ts string for string',
-    async () => {
-      const { PRIVACY_COPY } = await import('../../components/settings/privacy/privacy-copy')
-      const rust = rustCopyPairs(readFileSync(RUNE_PRIVACY, 'utf-8'))
-      expect(Object.fromEntries(rust)).toEqual({ ...PRIVACY_COPY })
-    }
-  )
+  it('Rune PRIVACY_COPY matches privacy-copy.ts string for string', async () => {
+    const { PRIVACY_COPY } = await import('../../components/settings/privacy/privacy-copy')
+    const rust = rustCopyPairs(readFileSync(RUNE_PRIVACY, 'utf-8'))
+    expect(Object.fromEntries(rust)).toEqual({ ...PRIVACY_COPY })
+  })
 
-  it.skipIf(!existsSync(RUNE_PRIVACY))(
-    'Rune reads and changes consent through /api/telemetry with the same fields',
-    () => {
-      const rune = readdirSync(RUNE_APP, { recursive: true })
-        .filter((file): file is string => typeof file === 'string' && file.endsWith('.rs'))
-        .map((file) => readFileSync(join(RUNE_APP, file), 'utf-8'))
-        .join('\n')
-      expect(rune).toContain('/api/telemetry')
-      for (const field of ['noticed', 'usage', 'errors', 'anonymous', 'reset_install_id']) {
-        expect(rune).toContain(field)
-      }
+  it('Rune reads and changes consent through /api/telemetry with the same fields', () => {
+    const model = readFileSync(RUNE_PRIVACY, 'utf-8')
+    expect(model).toContain('ROUTE: &str = "/api/telemetry"')
+    for (const field of [
+      'noticed',
+      'usage',
+      'errors',
+      'anonymous',
+      'reset_install_id',
+      'consent_count'
+    ]) {
+      expect(model).toMatch(new RegExp(`pub ${field}: Option<`))
     }
-  )
+    const key = '"troupe.telemetry.unsavedUsageRefusal"'
+    expect(model).toContain(`UNSAVED_REFUSAL_KEY: &str = ${key}`)
+    expect(readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')).toContain(
+      `UNSAVED_REFUSAL_KEY = ${key.replaceAll('"', "'")}`
+    )
+    const app = readFileSync(join(RUNE_APP, 'privacy.rs'), 'utf-8')
+    expect(app).toContain('HttpRequest::get(ROUTE)')
+    expect(app).toContain('method: Method::Put')
+    expect(app).toContain('format!("{ROUTE}/onboarding-step")')
+  })
+
+  it('Rune asks in the setup wizard, in onboarding, on the notice and in Settings > Privacy', () => {
+    const setup = join(ROOT, 'apps', 'rune', 'crates', 'model', 'src', 'setup', 'mod.rs')
+    expect(readFileSync(setup, 'utf-8')).toContain('["welcome", "agents", "privacy", "project"]')
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::step('
+    )
+    expect(readFileSync(join(RUNE_APP, 'first_run_view.rs'), 'utf-8')).toContain(
+      'crate::first_run_privacy::setup_questions('
+    )
+    expect(readFileSync(RUNE_PRIVACY, 'utf-8')).toContain(
+      '{ "usageStats": self.usage, "errorReports": self.errors }'
+    )
+    expect(readFileSync(join(RUNE_APP, 'view.rs'), 'utf-8')).toContain(
+      'crate::privacy_notice::build('
+    )
+    expect(readFileSync(join(RUNE_APP, 'settings_pages.rs'), 'utf-8')).toContain(
+      'model::privacy::PAGE => crate::settings_privacy::page('
+    )
+  })
 })

@@ -9,6 +9,7 @@ pub mod aliases;
 pub mod catalog;
 pub mod entries;
 pub mod favorites;
+pub mod list;
 pub mod options;
 pub mod panel;
 pub mod tabs;
@@ -35,6 +36,7 @@ pub use favorites::{
     favorite_row_name, options_signature, parse_favorites, resolve_favorites, same_favorite,
     snapshot_effort_label, snapshot_matches,
 };
+pub use list::{ListModel, ListRow, ListSection};
 pub use options::{
     ChoiceSection, ComposerOptionControls, EffortGrid, FlatConfigValue, MODE_CATEGORY,
     MODEL_CATEGORY, MODEL_CONFIG_CATEGORY, OptionChoice, PartitionedConfigOptions,
@@ -43,21 +45,21 @@ pub use options::{
     flatten_config_option_values, is_binary_on_off_option, is_context_option, is_fast_mode_enabled,
     is_fast_mode_option, is_usable_config_option, live_option_values, opposite_fast_mode_value,
     partition_config_options, resolve_model_option, rest_sections, sections_label, sheet_options,
-    split_context_option, split_fast_mode_option, stored_config_value, thinking_label,
+    split_context_option, split_fast_mode_option, step_effort, stored_config_value, thinking_label,
     wire_config_value,
 };
 pub use panel::{
     EscapeOutcome, FavoriteHit, ModelHit, ModelStatus, PanelInputs, PanelProjection, PanelUiState,
-    PanelView, PrepareError, SaveState, SetupPhase, SwitchModelPick, badge_of, favorite_key_for,
+    PanelView, PrepareError, RailStop, SaveState, SetupPhase, SwitchModelPick, badge_of, favorite_key_for,
     project_panel, setup_phase,
 };
 pub use entries::resolve_catalog_entries;
 pub use tabs::{
     AGENT_GROUPS, AgentGroup, AgentRail, AgentStatus, AgentTab, AgentTabGroup, AgentTabSource,
-    MAX_VISIBLE_AGENT_TABS, MORE_AGENTS_VIEW, StoredConfig, SupportedEntry, TabSplit,
+    FAVORITES_VIEW, MAX_VISIBLE_AGENT_TABS, MORE_AGENTS_VIEW, StoredConfig, SupportedEntry, TabSplit,
     agent_group, agent_tab_selected, agent_tab_view_id, agent_track_capacity, all_agent_tabs,
     armable_config_id, build_agent_tabs, entry_disable_reason, group_agent_tabs, is_installed_tab,
-    model_matches, order_agent_tabs, split_agent_tabs, stable_agent_tabs, status_badge,
+    model_matches, order_agent_tabs, rail_agent_tabs, split_agent_tabs, stable_agent_tabs, status_badge,
     tab_track_capacity,
 };
 
@@ -172,25 +174,17 @@ pub fn capability_summary(capabilities: Option<&Value>) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// What a screen reader hears while the search box has focus (`SelectorPanelV2`'s
-/// `selector-search-announce`): `Enter picks <row>` for the highlighted search result, in the
-/// row's accessible name; none outside a search or with no result there.
+/// What a screen reader hears as the arrows move while the search box has focus: `Enter picks
+/// <row>` for the highlighted row, in the row's accessible name.
 #[must_use]
-pub fn search_announcement(projection: &PanelProjection, highlight: usize) -> Option<String> {
-    let PanelView::Search { own, others, agents, .. } = &projection.view else { return None };
-    let agent_name = |cid: &str| {
-        let all = &projection.all_tabs;
-        all.iter()
-            .find(|t| t.config_id == cid)
-            .or_else(|| all.iter().find(|t| agent_tab_selected(t, Some(cid))))
-            .map(|t| t.name.clone())
-    };
-    let name = if let Some(model) = own.get(highlight) {
-        row_accessible_name(&model.name, None)
-    } else if let Some(hit) = others.get(highlight - own.len()) {
-        row_accessible_name(&hit.model.name, agent_name(&hit.config_id).as_deref())
-    } else {
-        agents.get(highlight - own.len() - others.len())?.name.clone()
+pub fn highlight_announcement(projection: &PanelProjection) -> Option<String> {
+    let name = match projection.highlighted_row()? {
+        ListRow::Agent(tab) => tab.name.clone(),
+        ListRow::Model(row) => {
+            let other = row.config_id.as_deref().filter(|id| !same_config(Some(id), projection.effective_id.as_deref()));
+            let agent = other.and_then(|id| projection.all_tabs.iter().find(|t| agent_tab_selected(t, Some(id))));
+            row_accessible_name(&row.name(), agent.map(|t| t.name.as_str()))
+        }
     };
     let name = crate::js_trim(&name);
     (!name.is_empty()).then(|| format!("Enter picks {name}"))

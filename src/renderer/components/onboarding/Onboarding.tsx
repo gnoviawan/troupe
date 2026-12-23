@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { SupportedAcpAgentEntry } from '@/lib/agents/supported-acp-agents'
 import { logFrontendError } from '@/lib/log-api'
+import { reportOnboardingStep } from '@/lib/telemetry-api'
 import { AgentsStep } from './AgentsStep'
 import { landOnboarding } from './land-onboarding'
 import { ONBOARDING_STEPS, type OnboardingStep, OnboardingWindow } from './OnboardingFrame'
@@ -30,6 +31,7 @@ export function Onboarding({ onClose }: { onClose: () => void }): React.JSX.Elem
   const finish = (picked: string | null): void => {
     if (landing) return
     setLanding(true)
+    reportOnboardingStep('project', picked ? 'completed' : 'skipped')
     void landOnboarding({ agent, projectId: picked }, onClose).catch((err: unknown) => {
       void logFrontendError({
         level: 'error',
@@ -42,7 +44,14 @@ export function Onboarding({ onClose }: { onClose: () => void }): React.JSX.Elem
   let content: React.JSX.Element
   switch (step) {
     case 'welcome':
-      content = <WelcomeStep onNext={() => setStep('agents')} />
+      content = (
+        <WelcomeStep
+          onNext={() => {
+            reportOnboardingStep('welcome', 'completed')
+            setStep('agents')
+          }}
+        />
+      )
       break
     case 'agents':
       content = (
@@ -51,6 +60,7 @@ export function Onboarding({ onClose }: { onClose: () => void }): React.JSX.Elem
           onBack={() => setStep('welcome')}
           onDone={(picked) => {
             setAgent(picked)
+            reportOnboardingStep('agents', picked ? 'completed' : 'skipped')
             void logFrontendError({
               level: 'info',
               source: 'onboarding',
@@ -62,7 +72,15 @@ export function Onboarding({ onClose }: { onClose: () => void }): React.JSX.Elem
       )
       break
     case 'privacy':
-      content = <PrivacyStep onBack={() => setStep('agents')} onNext={() => setStep('project')} />
+      content = (
+        <PrivacyStep
+          onBack={() => setStep('agents')}
+          onNext={(outcome) => {
+            reportOnboardingStep('privacy', outcome)
+            setStep('project')
+          }}
+        />
+      )
       break
     case 'project':
       content = (

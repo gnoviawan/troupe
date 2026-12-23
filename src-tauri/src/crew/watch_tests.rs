@@ -58,4 +58,9 @@ fn the_crew_watch_is_host_wide() {
     assert_eq!(WatchKind::Crew.as_str(), "crew");
     assert!(WatchKind::Crew.accepts_scope(""));
     assert!(!WatchKind::Crew.accepts_scope("x"));
+    assert!(WatchKind::Crew.accepts_scope("groups"));
+    assert!(WatchKind::Crew.accepts_scope("group:launch-2"));
+    for scope in ["group:", "group:Not a slug", "group", "groups:launch"] {
+        assert!(!WatchKind::Crew.accepts_scope(scope), "{scope}");
+    }
 }

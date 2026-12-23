@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::Dialog;
-use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, mono};
+use ui::type_::{MONO_CODE, MONO_XS, TEXT_SM, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -336,7 +336,7 @@ fn link_row(t: &'static Tokens, url: &str, copy_label: &'static str, copy_succes
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(text(url.to_owned()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(6.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)));
+        .child(text(url.to_owned()).font(MONO_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0).px(8.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border));
     if open {
         row = row.child(Button::new("Open").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("open").on_press(move |_: &mut State, tx: &mut Tx| {
             if tx.open_url(&open_url).is_err() {
@@ -411,7 +411,7 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
                     .key("code-row")
                     .gap(8.0)
                     .items_center()
-                    .child(text(code).font(mono(18.0, 600.0, 24.0)).color(c.foreground).grow(1.0).center().px(12.0).py(8.0).radius(6.0).fill(c.muted.alpha(0.4)).border(1.0, c.border.alpha(0.6)))
+                    .child(row().grow(1.0).min_w(0.0).center().px(12.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border).child(text(code).font(MONO_CODE).color(c.foreground)))
                     .child(Button::new("Copy code").variant(ButtonVariant::Outline).size(ButtonSize::Sm).build(t).key("copy-code").on_press(move |s: &mut State, tx: &mut Tx| {
                         tx.copy(copy_code.clone());
                         s.toasts.push(s.now, ui::overlay::ToastKind::Success, "Code copied", None);

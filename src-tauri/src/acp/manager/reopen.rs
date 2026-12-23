@@ -394,6 +394,9 @@ fn record_reopen_state(
 ) {
     let mut state = req_state.lock();
     state.set_session_root(session_id.to_string(), PathBuf::from(cwd));
+    state
+        .turn_models()
+        .track(session_id, outcome.models.as_ref());
     if let (true, Some(models)) = (legacy_only, outcome.models.clone()) {
         state.mark_legacy_models(session_id.to_string(), models);
     } else {

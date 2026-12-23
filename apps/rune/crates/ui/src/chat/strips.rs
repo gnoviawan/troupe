@@ -7,6 +7,8 @@ use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::composer::glyphs::STOP;
+use crate::paint::shadows;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use crate::{Button, ButtonSize, ButtonVariant};
 
@@ -46,42 +48,46 @@ impl Strip {
     }
 }
 
-/// The strip for `session_id`: `rounded-xl border bg-card px-3 py-1.5 text-xs`, the icon in
-/// the primary colour, and Stop (`size="xs" variant="destructive"`) unless already stopped.
-/// `pending` disables Stop while its call is in flight; `stop` sends it.
+/// The strip for `session_id`: the icon in the primary colour, the line, and Stop unless already
+/// stopped. `pending` disables Stop while its call is in flight; `stop` sends it.
 pub fn strip<S: 'static>(t: &'static Tokens, kind: Strip, session_id: &str, stopped: bool, pending: bool, phone: bool, stop: fn(&mut S, String)) -> El {
     let c = &t.colors;
     let glyph = match kind {
         Strip::Browser => &i::GLOBE,
         Strip::Comu => &i::MONITOR,
     };
-    let mut bar = row()
+    let id = session_id.to_owned();
+    let stop = (!stopped).then(|| {
+        Button::new("Stop")
+            .icon(&STOP)
+            .glyph(10.0)
+            .variant(ButtonVariant::Destructive)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+            .disabled(pending)
+            .build(t)
+            .key(format!("{}-stop-{session_id}", kind.key()))
+            .label(kind.stop_label())
+            .on_press(move |s: &mut S| stop(s, id.clone()))
+    });
+    strip_bar(t, phone)
         .key(format!("{}-{session_id}", kind.key()))
-        .role("status")
         .label(kind.message(stopped))
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .px(12.0)
-        .py(6.0)
-        .radius(12.0)
-        .border(1.0, c.border)
-        .fill(c.card)
-        .child(icon(glyph, 13.0).color(c.primary))
-        .child(text(kind.message(stopped)).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(c.muted_foreground).single_line().truncate().grow(1.0).min_w(0.0));
-    if !stopped {
-        let id = session_id.to_owned();
-        bar = bar.child(
-            Button::new("Stop")
-                .icon(&i::SQUARE)
-                .variant(ButtonVariant::Destructive)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                .disabled(pending)
-                .build(t)
-                .key(format!("{}-stop-{session_id}", kind.key()))
-                .label(kind.stop_label())
-                .on_press(move |s: &mut S| stop(s, id.clone())),
-        );
-    }
-    bar
+        .child(icon(glyph, 14.0).color(c.primary).a11y_hidden())
+        .child(strip_text(kind.message(stopped), phone).color(c.foreground))
+        .children(stop)
+}
+
+/// A strip over the composer: a status on a popover card as wide as the composer.
+pub(super) fn strip_bar(t: &Tokens, phone: bool) -> El {
+    status_card(t, row().w_full().min_h(if phone { 44.0 } else { 34.0 }).pl(12.0).pr(if phone { 0.0 } else { 4.0 }))
+}
+
+/// The card a status by the chat stands on: the popover ground and the control shadow's edge.
+pub(super) fn status_card(t: &Tokens, line: El) -> El {
+    shadows(line.role("status").gap(8.0).items_center().radius(8.0).fill(t.colors.popover), &t.shadows.shadow_control)
+}
+
+/// A strip's one line of text.
+pub(super) fn strip_text(words: &str, phone: bool) -> El {
+    text(words.to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_XS }).single_line().truncate().grow(1.0).min_w(0.0)
 }

@@ -1,5 +1,6 @@
 //! The subagent detail on desktop and web (Wonder S11 to S14): a subagent's work in place of the
-//! chat column, not docked beside it. A breadcrumb header (back, "{chat} / {subagent}", its place
+//! chat column, not docked beside it. A breadcrumb header (back, "{chat} / {subagent}", with the
+//! subagent that started a nested one between them, its place
 //! among the chat's subagents as text, Stop), the agent's icon with its status and meta line,
 //! the workspace, then the work read like a chat (`subagent_panel`'s steps and outcome), and a
 //! footer where the composer was: "You can't message it." with Back to chat. The phone keeps
@@ -17,15 +18,18 @@ use super::subagent_panel::{PanelSpec, format_tokens, missing_task, nav_keys, ou
 use super::agents_tray;
 use super::agents_tray_parts::{STOP_HOVER, STOP_PRESS};
 use super::subagents::{
-    Status, can_stop, child_calls, duration_ms, record, record_num, record_str, reports_back, status, subagent_id, title, tool_id, type_chip, waiting,
+    Status, can_stop, child_calls, duration_ms, parent_of, record, record_num, record_str, reports_back, status, subagent_id, title, tool_id, type_chip, waiting,
 };
 use super::tray_motion::{self, Dir};
 use super::{Ctx, COLUMN_MAX_W, Lenses};
 use crate::markdown::Hooks;
-use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS, sans};
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The steps' and the result's prose: 15 on a 1.6 line (`Step Text`, `Result Text`).
 pub const PROSE_TEXT: rune::TextStyle = TEXT_TOUCH;
+
+/// How much sooner the run's parents give way in the breadcrumb than its own title.
+const PARENT_SHRINK: f32 = 8.0;
 
 /// What the open detail shows beyond the panel's own spec.
 pub struct DetailSpec<'a> {
@@ -149,7 +153,7 @@ fn stop_button<S: 'static>(t: &Tokens, session: &str, subagent: String, stopping
         .radius(8.0)
         .box_shadow(super::agents_tray_parts::ring(0.5, c.popover_edge))
         .child(row().size(12.0, 12.0).center().child(el().size(10.0, 10.0).radius(2.0).fill(c.foreground)).a11y_hidden())
-        .child(text(label).font(sans(13.0, 500.0, 19.5)).color(c.foreground).single_line());
+        .child(text(label).font(TEXT_XS_MEDIUM).color(c.foreground).single_line());
     if stopping {
         return button.opacity(0.6).disabled(true);
     }
@@ -205,16 +209,19 @@ fn footer<S: 'static>(t: &Tokens, session: &str, words: String, on_close: impl F
                 .hover(c.foreground.alpha(STOP_HOVER))
                 .press(c.foreground.alpha(STOP_PRESS))
                 .focusable(true)
-                .child(text("Back to chat").font(sans(13.0, 500.0, 19.5)).color(c.foreground).single_line())
+                .child(text("Back to chat").font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
                 .on_press(on_close),
         );
     let card = crate::paint::shadows(card, &t.shadows.shadow_control);
     row().key(format!("subagent-footer-{session}")).w_full().max_w(COLUMN_MAX_W).self_center().pt(12.0).pb(24.0).px(20.0).child(card)
 }
 
-/// Where focus goes when the detail closes: the tray row of the subagent it ended on, or the
-/// tray's header when that row is gone (or the tray is shut).
+/// Where focus goes when the detail closes: the chat row that opened it, else the tray row of the
+/// subagent it ended on, or the tray's header when that row is gone (or the tray is shut).
 pub fn return_focus<S: 'static>(state: &S, session: &str, open: &str, lenses: Lenses<S>) -> String {
+    if let Some(opener) = (lenses.reader)(state).subagent_opener(session) {
+        return opener.to_owned();
+    }
     let in_tray = agents_tray::tray((lenses.acp)(state), session).rows.iter().any(|r| tool_id(r.tool) == open);
     if in_tray && (lenses.reader)(state).is_tray_open(session) {
         format!("subagent-row-{open}")
@@ -232,7 +239,7 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
     let id = tool_id(p.tool);
     // S11's prose is 15 on 24 (the chat's is 14).
     let hooks = Hooks { body_font: Some(PROSE_TEXT), ..hooks };
-    let ctx = Ctx { t, session: p.session.to_owned(), rows: std::rc::Rc::default(), lenses, hooks, phone: false, marks: Default::default() };
+    let ctx = Ctx { t, session: p.session.to_owned(), rows: std::rc::Rc::default(), lenses, hooks, phone: false, marks: Default::default(), past: Default::default() };
     let children = child_calls(ctx.tools(state), &id).len();
     let focus_to = return_focus(state, p.session, &id, lenses);
     let close = {
@@ -257,22 +264,25 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
 
     let title_el = text(title(p.tool))
         .key(format!("subagent-crumb-title-{id}"))
-        .font(sans(15.0, 500.0, 22.5))
+        .font(TEXT_TOUCH_MEDIUM)
         .color(c.foreground)
         .single_line()
         .truncate()
         .min_w(0.0)
         .transition(swap);
-    let mut top = row().w_full().gap(8.0).items_center().child(back_button(t, p.session, back)).child(
-        row()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(6.0)
-            .items_center()
-            .child(text(chat_title.to_owned()).key("subagent-crumb-chat").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().truncate().max_w_frac(0.45))
-            .child(text("/").font(sans(15.0, 400.0, 22.5)).color(c.muted_foreground).single_line().a11y_hidden())
-            .child(title_el),
-    );
+    let crumb = |key: &'static str, words: String| text(words).key(key).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate().shrink_by(PARENT_SHRINK).min_w(24.0);
+    let slash = || text("/").font(TEXT_TOUCH).color(c.muted_foreground).single_line().a11y_hidden();
+    let chat = crumb("subagent-crumb-chat", chat_title.to_owned());
+    let mut crumbs = row().grow(1.0).min_w(0.0).gap(6.0).items_center();
+    // A nested run names the subagent that started it between the chat and itself.
+    crumbs = match parent_of(ctx.tools(state), p.tool) {
+        Some(parent) => crumbs
+            .child(chat)
+            .child(slash())
+            .child(crumb("subagent-crumb-parent", title(parent))),
+        None => crumbs.child(chat),
+    };
+    let mut top = row().w_full().gap(8.0).items_center().child(back_button(t, p.session, back)).child(crumbs.child(slash()).child(title_el));
     if p.total > 1 {
         top = top.child(text(format!("{} of {} · \u{2191}\u{2193}", p.index + 1, p.total)).key("subagent-position").font(TEXT_XS).color(c.muted_foreground).single_line());
     }
@@ -291,11 +301,11 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
             .gap(6.0)
             .items_center()
             .child(status_mark(t, st, wait))
-            .child(text(status_word(st, wait)).font(sans(13.0, 500.0, 19.5)).color(status_ink(t, st, wait)).single_line()),
+            .child(text(status_word(st, wait)).font(TEXT_XS_MEDIUM).color(status_ink(t, st, wait)).single_line()),
     );
     let elapsed = duration_ms(p.tool, st, now_ms).map(super::background::elapsed);
     if let Some(line) = meta_line(p.tool, children, elapsed, chat_agent) {
-        meta = meta.child(text(line).key(format!("subagent-meta-{id}")).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        meta = meta.child(text(line).key(format!("subagent-meta-{id}")).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     }
     let (glyph, line) = workspace_line(record(p.tool).and_then(|r| r.get("workspace")));
     let workspace = row()
@@ -304,7 +314,7 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
         .gap(8.0)
         .items_center()
         .child(row().size(20.0, 20.0).center().child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden()))
-        .child(text(line).font(sans(13.0, 400.0, 19.5)).color(c.muted_foreground).single_line().truncate().min_w(0.0));
+        .child(text(line).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0));
     // The agent and workspace lines swap with the sibling; the header's frame stays.
     let lines = col().key(format!("subagent-lines-{id}")).w_full().gap(8.0).child(meta).child(workspace).transition(swap);
     let header = col().w_full().max_w(COLUMN_MAX_W).pt(16.0).pb(13.5).px(20.0).gap(8.0).child(top).child(lines);
