@@ -99,7 +99,7 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable.into());
         }
         let running = self.sink.running(chat).ok_or(HandOffError::NoTurn)?;
-        let root = running.root.ok_or(HandOffError::LostTurn)?;
+        let root = running.root.clone().ok_or(HandOffError::LostTurn)?;
         let goes_on = running.turn != root;
         let crew = self.crew.state();
         let asker = crew
@@ -129,6 +129,9 @@ impl RoomsEngine {
         let (from, opened, handed) = {
             // A stop of the asking turn from here on finds the hand-off.
             let _active = self.active.lock();
+            if running.stopping || self.sink.running(chat).as_ref() != Some(&running) {
+                return Err(HandOffError::NoTurn);
+            }
             let known = self.turn_of(chat, &root)?;
             let opened = known.is_none();
             let from = match known {
@@ -222,20 +225,39 @@ impl RoomsEngine {
         Ok(turn)
     }
 
-    /// Stops the open turns in `scope`, and nobody is told how the hand-offs
-    /// below them ended. Answers how many were open.
+    /// Stops the open turns in `scope` and what the chats still do for its
+    /// ended ones, and nobody is told how the hand-offs below them ended.
+    /// Answers how many turns were open.
     pub(super) fn stop(&self, scope: Scope<'_>) -> rusqlite::Result<usize> {
-        let mut own = self.store.open_turns(scope)?;
-        own.retain(Turn::is_own);
+        let works = self.stop_works(scope)?;
         self.store.forget(scope)?;
         let stopped = self.end_open(scope, |_| Some(End::Stopped))?;
-        for turn in own {
-            if let (Some(chat), Some(root)) = (&turn.chat_id, &turn.chat_turn_id) {
-                self.cancel_work(chat, root);
-            }
+        for (chat, root) in works {
+            self.cancel_work(&chat, &root);
         }
         self.wake();
         Ok(stopped)
+    }
+
+    /// Marks the work in `scope` that [`Self::end_open`] does not cancel: that
+    /// of the members' own turns and of turns that ended and go on. Answers
+    /// its chats and first turns.
+    fn stop_works(&self, scope: Scope<'_>) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut works = Vec::new();
+        // Under the lock: what such a turn hands off is stored before this
+        // and stops too, or is refused.
+        let _active = self.active.lock();
+        for (chat, root) in self.sink.open_works() {
+            let Some(turn) = self.turn_of(&chat, &root)? else {
+                continue;
+            };
+            let waited_for = turn.state == TurnState::Running && !turn.is_own();
+            if !waited_for && self.store.is_in(scope, &turn)? {
+                self.sink.stop(&chat, &root);
+                works.push((chat, root));
+            }
+        }
+        Ok(works)
     }
 
     /// The row of the turn `root` of `chat`: one of the engine's, or one that

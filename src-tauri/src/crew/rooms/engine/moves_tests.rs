@@ -211,3 +211,81 @@ async fn a_turn_whose_end_was_missed_ends_with_the_next_one() {
     let parent = host.ended(asked.from_turn_id.as_ref().unwrap()).await;
     assert_eq!(parent.state, TurnState::Failed);
 }
+
+#[tokio::test]
+async fn a_person_who_writes_during_a_move_does_not_stop_the_hand_offs() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, _ana_ends) = holds(1);
+    host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    host.runs(&asked).await;
+    let _moving = host.begin_move("ana").await;
+    let sink = &host.engine.sink;
+    sink.note_prompt_accepted(&chat_of("ana"), Some("a-persons"), TurnOrigin::User);
+    let ended = host.ended(&asker.id).await;
+    assert_eq!(ended.state, TurnState::Failed);
+    assert_eq!(ended.reason.as_deref(), Some("account_move_failed"));
+    assert_eq!(host.turn(&asked.id).state, TurnState::Running);
+}
+
+/// Ben's hand-off has ended, and a sub-agent of his woke him since.
+#[tokio::test]
+async fn a_stop_reaches_what_goes_on_after_a_turn_ended() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, _ana_ends) = holds(2);
+    host.agent("ana", turns);
+    let (turns, mut ben_ends) = holds(4);
+    host.agent("ben", turns);
+    let chats_free = || {
+        let sink = &host.engine.sink;
+        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
+    };
+    for whole_request in [false, true] {
+        let asker = host.send("Go", &[]).remove(0);
+        host.runs(&asker).await;
+        let asked = host.asked("ana", "ben");
+        host.runs(&asked).await;
+        release(&mut ben_ends);
+        host.ended(&asked.id).await;
+        host.goes_on("ben", &format!("subagent-wake-{whole_request}"))
+            .await;
+
+        let stopped = if whole_request {
+            host.engine.stop_request(&asker.request_id)
+        } else {
+            host.engine.stop_turn(&asker.id)
+        };
+        assert_eq!(stopped.unwrap(), 1, "only the asker's turn was open");
+        assert_eq!(host.hand_off_error("ben", "ana", TITLE, "Hi"), "no_turn");
+        host.wait("both chats", chats_free).await;
+        // Its turn was cancelled, not released.
+        ben_ends.pop_front();
+        host.quiet().await;
+    }
+    assert_eq!(host.because(Cause::Handoff).len(), 2);
+    assert!(host.because(Cause::Replies).is_empty());
+}
+
+#[tokio::test]
+async fn only_wakes_and_moves_go_on_with_earlier_work() {
+    let host = host(&["ana"], None);
+    let (sink, chat) = (&host.engine.sink, chat_of("ana"));
+    let root_of = |turn: &str, origin| {
+        sink.note_prompt_accepted(&chat, Some(turn), origin);
+        sink.running(&chat).unwrap().root
+    };
+    let first = Some("first".to_string());
+    assert_eq!(root_of("first", TurnOrigin::User), first);
+    for turn in ["subagent-wake-1", "claude-limit-1", "codex-limit-1"] {
+        assert_eq!(root_of(turn, TurnOrigin::Host), first, "{turn}");
+    }
+    assert_eq!(root_of("antigravity-limit-1", TurnOrigin::Host), first);
+    for turn in ["mcp-1", "worker-chat-1", "routine-1", "crew-1"] {
+        let own = Some(turn.to_string());
+        assert_eq!(root_of(turn, TurnOrigin::Host), own, "{turn}");
+    }
+}

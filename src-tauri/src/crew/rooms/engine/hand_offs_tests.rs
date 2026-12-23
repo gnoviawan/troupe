@@ -611,6 +611,48 @@ async fn a_stop_after_the_limit_brings_no_limit_turn() {
     assert_eq!(ana.lock().len(), 1);
 }
 
+/// Ben's hand-off was taken, his chat turned out to be busy, and the request
+/// reached its limit in between.
+#[tokio::test]
+async fn a_hand_off_put_back_after_the_limit_leaves_the_limit_turn() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, mut ana_ends) = holds(1);
+    let ana = host.agent("ana", turns);
+    // The queue leaves the hand-off to this test.
+    host.set_paused("ben", true);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    let store = &host.engine.store;
+    store.claim(&asked.id, now()).unwrap().unwrap();
+    let mut deep = host.turn(&asker.id);
+    deep.hop = 3;
+    let ask = Ask {
+        target: target(&host.crew.state(), "ben").unwrap(),
+        title: TITLE,
+        message: "Please",
+        chat_turn: "crew-1",
+        barred: None,
+    };
+    let refused = store.hand_off(&deep, ask, 3, now()).unwrap();
+    assert_eq!(refused.refused, Some(Refused::HopCap));
+    release(&mut ana_ends);
+    host.ended(&asker.id).await;
+    assert!(host.because(Cause::Cap).is_empty(), "ben's is still open");
+
+    let tried = Tried {
+        turn: asked.id.clone(),
+        outcome: Outcome::Wait(Waiting::Busy),
+        at: now(),
+    };
+    let saved = host.engine.save(&tried);
+    assert!(host.engine.settle(tried, saved));
+    assert_eq!(host.turn(&asked.id).state, TurnState::Stopped);
+    let cap = host.first(Cause::Cap).await;
+    assert_eq!(host.ended(&cap.id).await.state, TurnState::Done);
+    assert_eq!(times(&ana, "They stopped after 1 hand-off."), 1);
+}
+
 #[tokio::test]
 async fn only_what_can_be_told_is_tried_again() {
     let host = host(&["ana", "ben"], Some("ana"));

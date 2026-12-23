@@ -15,9 +15,9 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use super::engine::RoomsEngine;
-use super::model::turn_of_chat_turn;
 use crate::acp::events;
-use crate::crew::routine_chat::ROUTINE_TURN;
+use crate::acp::limit_runtime::is_notice_turn;
+use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -113,6 +113,8 @@ pub(super) struct Running {
     /// The turn it goes on with, or itself. `None` when the host does not
     /// know it: it restarted since.
     pub(super) root: Option<String>,
+    /// It is being cancelled.
+    pub(super) stopping: bool,
 }
 
 #[derive(Default)]
@@ -131,6 +133,16 @@ impl Chats {
             .get_mut(chat)
             .and_then(|work| work.end(chat, how));
         self.ended.extend(ended);
+    }
+
+    /// Ends the work of `chat` that other work takes the place of, when
+    /// nothing said that it was over.
+    fn end_replaced(&mut self, chat: &str) {
+        let moves = self
+            .works
+            .get(chat)
+            .is_some_and(|work| work.stage == Stage::Moves);
+        self.end(chat, if moves { How::MoveFailed } else { How::Failed });
     }
 }
 
@@ -179,12 +191,23 @@ impl RoomsSink {
     pub(super) fn running(&self, chat: &str) -> Option<Running> {
         let chats = self.chats.lock();
         let turn = chats.running.get(chat).cloned().flatten()?;
-        let root = chats
+        let work = chats
             .works
             .get(chat)
-            .filter(|work| work.is_open() && work.turn == turn)
-            .map(|work| work.root.clone());
-        Some(Running { turn, root })
+            .filter(|work| work.is_open() && work.turn == turn);
+        Some(Running {
+            root: work.map(|work| work.root.clone()),
+            stopping: work.is_some_and(|work| work.stopping),
+            turn,
+        })
+    }
+
+    /// The chat and the first turn of all work that is not over.
+    pub(super) fn open_works(&self) -> Vec<(String, String)> {
+        let chats = self.chats.lock();
+        let open = chats.works.iter().filter(|(_, work)| work.is_open());
+        open.map(|(chat, work)| (chat.clone(), work.root.clone()))
+            .collect()
     }
 
     /// Keeps the end of the work `root` for [`Self::take_ended`]. `false`
@@ -311,7 +334,7 @@ impl RoomsSink {
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
-        let continues = turn.is_some_and(|id| origin == TurnOrigin::Host && !begins_work(id));
+        let continues = turn.is_some_and(|id| origin == TurnOrigin::Host && goes_on(id));
         if continues {
             let work = chats.works.get_mut(chat)?;
             // A stop is for the work it found open, not for what comes later.
@@ -320,8 +343,7 @@ impl RoomsSink {
             work.stage = Stage::Runs;
             return work.stopping.then(|| work.root.clone());
         }
-        // Whatever came before is over, even if nothing said so.
-        chats.end(chat, How::Failed);
+        chats.end_replaced(chat);
         match turn {
             Some(turn) => chats.works.insert(chat.to_string(), Work::begin(turn)),
             None => chats.works.remove(chat),
@@ -330,10 +352,10 @@ impl RoomsSink {
     }
 }
 
-/// Whether a turn the host starts is work of its own: a turn of the engine
-/// or a routine. Every other one goes on with what the chat did before.
-fn begins_work(turn: &str) -> bool {
-    turn_of_chat_turn(turn).is_some() || turn.starts_with(ROUTINE_TURN)
+/// Whether a turn the host starts goes on with what the chat did before.
+/// Every other one brings work of its own.
+fn goes_on(turn: &str) -> bool {
+    turn.starts_with(WAKE_TURN_PREFIX) || is_notice_turn(turn)
 }
 
 fn how(stop_reason: Option<&str>) -> How {
@@ -371,7 +393,7 @@ impl EventSink for RoomsSink {
             chats
                 .running
                 .insert(session_id.to_string(), turn_id.map(str::to_string));
-            chats.end(session_id, How::Failed);
+            chats.end_replaced(session_id);
             chats.works.remove(session_id);
             return;
         }

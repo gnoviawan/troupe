@@ -545,8 +545,11 @@ impl RoomsEngine {
                     _ => "ended",
                 };
                 log_turn(what, &turn);
-                if let Err(error) = self.ended_here(&turn) {
-                    log::warn!("[crew-rooms] hand-offs of turn {} go on: {error}", turn.id);
+                // One that never reached its chat was not stopped there.
+                if matches!(tried.outcome, Outcome::Ended(_)) {
+                    if let Err(error) = self.ended_here(&turn) {
+                        log::warn!("[crew-rooms] hand-offs of turn {} go on: {error}", turn.id);
+                    }
                 }
                 if turn.finished_at.is_some() {
                     self.wake();

@@ -27,8 +27,6 @@ const ROUTINE_BUSY_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How long a person's sentence waits for a busy chat.
 pub const ASK_BUSY_WAIT: Duration = Duration::from_secs(120);
 const MAX_SUMMARY_CHARS: usize = 160;
-/// Starts the id of a routine's turn in the member's chat.
-pub const ROUTINE_TURN: &str = "routine-";
 
 /// What the transcript shows, and the agent reads, for one routine turn. The
 /// first line is the marker clients draw.
@@ -114,7 +112,7 @@ impl HostMemberChats {
     ) -> Result<RoutineTurn, RoutinePostError> {
         let store = super::installed().ok_or(RoutinePostError::Unavailable("crew_unavailable"))?;
         let text = routine_text(&post.routine_name, &post.text);
-        let turn_id = format!("{ROUTINE_TURN}{}", post.run_id);
+        let turn_id = format!("routine-{}", post.run_id);
         let turn = Turn {
             content: text.clone(),
             record: text,

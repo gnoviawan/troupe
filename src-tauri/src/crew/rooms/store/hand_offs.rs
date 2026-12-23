@@ -324,6 +324,20 @@ impl RoomStore {
         tx.commit()
     }
 
+    /// Whether `scope` covers `turn`, open or not.
+    pub fn is_in(&self, scope: Scope<'_>, turn: &Turn) -> Result<bool> {
+        match scope {
+            Scope::Turn(id) => self.db.lock().query_row(
+                &format!("{BELOW} SELECT EXISTS (SELECT 1 FROM below WHERE id = ?2)"),
+                params![id, turn.id],
+                |row| row.get(0),
+            ),
+            Scope::Request(id) => Ok(turn.request_id == id),
+            Scope::Group(id) => Ok(turn.group_id.as_deref() == Some(id)),
+            Scope::All => Ok(true),
+        }
+    }
+
     /// Whether `request` reached a limit and nobody let it go on yet.
     pub fn is_capped(&self, request: &str) -> Result<bool> {
         is_capped(&self.db.lock(), request)

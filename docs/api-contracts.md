@@ -1543,6 +1543,8 @@ Members hand work to each other:
 - **Pause:** hand-offs, `replies` and `cap` turns wait while the member or the crew is
   paused. A `continue` turn is a person's and runs.
 - **Stop:** stopping a turn, here or in the member's chat, stops everything it handed off.
+  A turn the host started to go on with a stopped or ended turn is cancelled as well; it
+  does not count in `stopped`.
   The host cutting a turn off to change the account is not a stop: what it handed off goes on.
 - **In the member's chat** the first line is `From <asker> · <group>` for a hand-off (then
   the title and the message), and `Replies · <group>` for the answers and for a reached
