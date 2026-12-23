@@ -149,14 +149,18 @@ async function pollGone(description, match, timeoutMs = 15_000) {
   }
 }
 
+// The driver refuses a click that another element would take, for example a row that is still
+// sliding into place over the control, so the click is sent again until it lands.
 async function clickKey(key) {
   await poll(`key ${key}`, { key }, 10_000)
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
     try {
       await cmd({ cmd: 'click', key })
       return
     } catch (error) {
-      if (attempt === 1 || !error.message.includes('no element keyed')) throw error
+      if (!/no element keyed|is covered by/.test(error.message) || Date.now() >= deadline)
+        throw error
       await sleep(150)
     }
   }

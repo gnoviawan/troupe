@@ -1,4 +1,4 @@
-use rune::{Key, KeyEvent, Mods};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 use serde_json::json;
 
 use super::*;
@@ -209,4 +209,60 @@ fn primary_modifier_with_a_character_is_a_command_key() {
     } else {
         assert_eq!(ctrl.key, Key::Command('c'));
     }
+}
+
+#[derive(Default)]
+struct Pressed {
+    covered: bool,
+    under: usize,
+    over: usize,
+}
+
+fn covered_view(s: &Pressed, _: &mut Cx<Pressed>) -> El {
+    let under = el()
+        .key("under")
+        .size(100.0, 40.0)
+        .on_press(|s: &mut Pressed| s.under += 1);
+    let over = el()
+        .key("over")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|s: &mut Pressed| s.over += 1);
+    col()
+        .size(100.0, 40.0)
+        .child(col().key("around").child(under))
+        .children(s.covered.then_some(over))
+}
+
+#[test]
+fn a_click_by_key_waits_for_what_covers_it() {
+    let click = |key: &str| Command::Click(ClickAt::Key { key: key.into() });
+    let covered = Pressed {
+        covered: true,
+        ..Pressed::default()
+    };
+    let mut rt = Runtime::new(covered, covered_view, (100.0, 40.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    assert_eq!(
+        act(&mut rt, &click("under")),
+        Err("under is covered by over".into())
+    );
+    assert_eq!(
+        (rt.state.under, rt.state.over),
+        (0, 0),
+        "nothing was pressed"
+    );
+
+    let mut rt = Runtime::new(
+        Pressed::default(),
+        covered_view,
+        (100.0, 40.0),
+        Env::new(true, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(act(&mut rt, &click("under")).is_ok());
+    assert!(
+        act(&mut rt, &click("around")).is_ok(),
+        "what is inside it takes the press"
+    );
+    assert_eq!(rt.state.under, 2);
 }
