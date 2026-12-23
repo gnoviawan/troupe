@@ -116,7 +116,7 @@ impl State {
     }
 
     /// The search for the settled query (`useMcpCatalogSearch`'s effect).
-    fn catalog_search(&mut self) {
+    pub(crate) fn catalog_search(&mut self) {
         let c = &mut self.mcp_ui.catalog;
         c.generation += 1;
         c.page_in_flight = false;
@@ -219,8 +219,15 @@ impl State {
         }
     }
 
+    /// The catalog is on screen: in Settings, or on Crew's Apps page.
     fn mcp_catalog_visible(&self) -> bool {
-        self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_mcp::PAGE && self.mcp_ui.detail.is_none()
+        self.crew_apps_open()
+            || (self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == crate::settings_mcp::PAGE && self.mcp_ui.detail.is_none())
+    }
+
+    /// [`Self::catalog_block`] on Crew's Apps page, which also knows a device that can only watch.
+    pub(crate) fn crew_install_block(&self) -> Option<Block> {
+        if self.crew_apps_view_only().is_some() { Some(Block::ViewOnly) } else { self.catalog_block() }
     }
 
     /// A catalog answer.

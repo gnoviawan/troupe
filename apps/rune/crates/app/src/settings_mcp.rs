@@ -71,6 +71,8 @@ pub struct McpUi {
     /// The model may run a queued registry write in this step: a page write or a registry answer.
     pub registry_step: bool,
     pub polls: Vec<Poll>,
+    /// Why the last sign-in of a server failed, by server id. Crew shows it on the app's row.
+    pub sign_in_errors: std::collections::BTreeMap<String, String>,
     pub dialog: Option<crate::settings_mcp_dialog::ServerDialog>,
     pub paste: crate::settings_mcp_dialog::PasteUi,
     /// The catalog under the added servers.
@@ -129,7 +131,7 @@ impl State {
     }
 
     fn mcp_page_open(&self) -> bool {
-        self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE
+        self.crew_apps_open() || (self.overlays.is_open(crate::settings_view::APP) && self.settings_page().id == PAGE)
     }
 
     /// The page opened: read the registry once, then probe what it lists.
@@ -234,11 +236,12 @@ impl State {
     }
 
     pub(crate) fn connect_mcp(&mut self, id: &str) {
+        self.mcp_ui.sign_in_errors.remove(id);
         let project = self.mcp_project();
         self.acp_step(Event::ConnectMcpOAuth(project, id.to_owned()));
     }
 
-    fn disconnect_mcp(&mut self, id: &str) {
+    pub(crate) fn disconnect_mcp(&mut self, id: &str) {
         let project = self.mcp_project();
         self.acp_step(Event::DisconnectMcpOAuth(project, id.to_owned()));
     }

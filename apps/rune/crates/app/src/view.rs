@@ -257,6 +257,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     crate::git_view::dialogs(s, t, layer);
     crate::automations_view::dialogs(s, t, layer);
     crate::automation_editor_view::dialogs(s, t, layer);
+    // Crew's app sheet and install dialogs, while Settings is not the one drawing them.
+    crate::crew::apps_layer(s, t, phone, window, layer);
     crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
     // "Set up remote access" draws over Settings, where its status card opens it.
     crate::remote_access_setup_view::dialog(s, t, phone, layer);

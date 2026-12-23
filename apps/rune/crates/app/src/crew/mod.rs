@@ -4,6 +4,16 @@
 
 mod about;
 mod activity;
+pub(crate) mod apps;
+pub(crate) mod apps_install;
+mod apps_scenes;
+pub use apps_scenes::{
+    all_scene as apps_all_scene, connect_scene as apps_connect_scene, empty_scene as apps_empty_scene,
+    failed_scene as apps_failed_scene, installed_scene as apps_scene, searching_scene as apps_searching_scene,
+    sheet_scene as apps_sheet_scene, sign_in_scene as apps_sign_in_scene, who_scene as apps_who_scene,
+};
+mod apps_view;
+pub(crate) use apps_view::layer as apps_layer;
 pub(crate) mod approvals;
 mod approval_card;
 mod approval_scenes;
@@ -138,6 +148,9 @@ impl State {
             self.crew_ui.approval_settings.back = Some(self.crew.crew_page.clone());
         }
         self.crew.open_page(page);
+        if !settings {
+            self.crew_apps_left();
+        }
         if settings {
             self.route = crate::Route::Workspace;
             self.crew_approval_settings_opened();

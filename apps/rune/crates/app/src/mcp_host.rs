@@ -70,6 +70,12 @@ pub(crate) fn oauth_failure_message(code: Option<&str>) -> &'static str {
     }
 }
 
+/// Why a sign-in failed: Troupe's words for a failure it knows, else the host's own.
+fn sign_in_failure(error: &McpError) -> String {
+    let known = oauth_failure_message(error.code.as_deref());
+    if known == oauth_failure_message(None) && !error.message.is_empty() { error.message.clone() } else { known.to_owned() }
+}
+
 impl State {
     /// Runs an MCP effect; any other effect comes back.
     pub(crate) fn run_mcp_effect(&mut self, effect: Effect) -> Option<Effect> {
@@ -306,6 +312,13 @@ impl State {
             Effect::StartMcpOAuth { server_id, .. } => Some((server_id.clone(), self.mcp_flag(&self.session.chat.acp.mcp_oauth_connecting, server_id))),
             _ => None,
         };
+        // A sign-in that was cancelled meanwhile has nothing to say.
+        if let Some((id, true)) = &connected_before {
+            match &outcome {
+                Ok(_) => self.mcp_ui.sign_in_errors.remove(id),
+                Err(e) => self.mcp_ui.sign_in_errors.insert(id.clone(), sign_in_failure(e)),
+            };
+        }
         let ok = outcome.is_ok();
         let event = match outcome {
             Ok(value) => Event::McpCommandDone(effect, value),

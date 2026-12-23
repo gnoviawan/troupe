@@ -18,6 +18,7 @@ use model::device_trust::is_compat_device;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, DeviceApproval, WsError};
 
+use super::apps::SettingsPage;
 use super::members::Call;
 use crate::State;
 use crate::sync::{CLOSED, Pending};
@@ -87,7 +88,7 @@ pub(crate) enum SettingsCall {
 impl State {
     /// Crew Settings → Approvals is on screen.
     pub(crate) fn crew_approval_settings_open(&self) -> bool {
-        self.in_crew() && self.crew.crew_page == CrewPage::Settings
+        self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Approvals
     }
 
     /// The page opened, or Try again was pressed: read what this link has not answered yet.

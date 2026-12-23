@@ -1,0 +1,339 @@
+//! Crew Settings → Apps: when the catalog is asked, what an install switches on and for whom,
+//! what a card says of its members, and the sign-in from Crew.
+
+use client::http::HttpError;
+use client::ws::{Command, Output};
+use model::acp::Effect;
+use model::crew::CrewPage;
+use model::settings::mcp::KEY;
+use model::settings::mcp_install::Flow;
+use rune::{Runtime, TextEdit};
+use serde_json::{Value, json};
+use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
+
+use crate::crew::about_state::AboutTab;
+use crate::crew::apps::Tab;
+use crate::mcp_catalog::CatalogFetch;
+use crate::mcp_install::InstallFetch;
+use crate::tests::{connected, loaded, present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const NOTES: &str = "io.github.acme/notes";
+const ADD_NOTES: &str = "crew-app-add-io.github.acme/notes";
+
+fn edit(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    rt.update_if(move |s, _| {
+        f(s);
+        true
+    });
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+fn posted(s: &State, path: &str) -> Vec<Value> {
+    s.mcp_ui.posted.iter().filter(|(p, _)| p.starts_with(path)).map(|(_, b)| b.clone()).collect()
+}
+
+fn calls(s: &State, want: WsRequestType) -> Vec<(u64, Value)> {
+    s.session
+        .sync
+        .sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { call, kind, payload, .. } if *kind == want => Some((*call, payload.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn upserts(s: &State) -> Vec<(u64, Value)> {
+    calls(s, WsRequestType::CrewMemberUpsert)
+}
+
+fn texts(rt: &Runtime<State>) -> Vec<String> {
+    rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect()
+}
+
+fn shows(rt: &Runtime<State>, want: &str) -> bool {
+    texts(rt).iter().any(|t| t == want)
+}
+
+fn is_disabled(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} shows")).disabled
+}
+
+fn answer(rt: &mut Runtime<State>, tag: CatalogFetch, value: Value) {
+    edit(rt, move |s| s.catalog_fetched(tag, Ok(value)));
+}
+
+fn scene(build: fn(&mut State)) -> State {
+    let mut s = State::default();
+    build(&mut s);
+    s
+}
+
+/// The Apps page of a linked crew (Mia and Leo) with an empty registry and one app to add.
+fn page(member: Option<&str>) -> Runtime<State> {
+    let mut s = loaded();
+    crew::members_scene(&mut s);
+    s.session.chat.acp.mcp_servers.clear();
+    s.session.chat.acp.mcp_servers_loaded = true;
+    s.mcp_ui.revision = Some(4);
+    let mut rt = runtime_with(s, DESKTOP);
+    let member = member.map(str::to_owned);
+    edit(&mut rt, move |s| {
+        s.open_crew_apps(member.as_deref());
+        s.crew_apps.tab = Tab::All;
+    });
+    let generation = rt.state.mcp_ui.catalog.search_generation();
+    let row = json!({ "name": NOTES, "title": "Notes", "description": "Keeps notes", "version": "1.2.0", "status": "active", "state": "installable", "defaultOption": { "kind": "package", "index": 0 } });
+    let found = json!({ "items": [row], "nextCursor": null, "total": 1, "updatedAt": "2026-12-22T10:00:00Z", "sample": false });
+    answer(&mut rt, CatalogFetch::Search { generation, query: String::new(), append: false }, found);
+    rt
+}
+
+fn plan() -> Value {
+    json!({
+        "planId": "plan-1", "name": "notes", "source": { "kind": "catalog", "name": NOTES, "version": "1.2.0" },
+        "consentView": {
+            "transport": "stdio", "command": "npx", "argv": ["-y", "@acme/notes"], "url": null, "env": [], "headers": [],
+            "hostMounts": [], "warnings": ["runs-local-code"],
+            "provenance": { "namespace": { "kind": "github", "account": "acme" }, "version": "1.2.0" }
+        },
+        "launchDigest": "sha256:abc"
+    })
+}
+
+/// Add pressed, the plan on screen for approval.
+fn at_consent(mut rt: Runtime<State>) -> Runtime<State> {
+    tap_settled(&mut rt, ADD_NOTES);
+    // The first install of a session is generation 1. A form with no fields goes on to the plan.
+    let form = json!({ "source": { "kind": "catalog", "name": NOTES, "version": "1.2.0" }, "fields": [] });
+    answer(&mut rt, CatalogFetch::Install(InstallFetch::Describe(1)), json!({ "outcome": "form", "form": form }));
+    answer(&mut rt, CatalogFetch::Install(InstallFetch::Plan(1)), json!({ "outcome": "plan", "plan": plan() }));
+    rt.settle_all();
+    rt
+}
+
+/// Approved, committed and saved into the registry; the new server's id.
+fn installed(rt: &mut Runtime<State>) -> String {
+    tap_settled(rt, "approve");
+    let committed = json!({
+        "name": "notes",
+        "config": { "transport": "stdio", "command": "npx", "args": ["-y", "@acme/notes"], "env": [] },
+        "secrets": [],
+        "provenance": { "name": NOTES, "version": "1.2.0", "kind": "package", "index": 0, "repositoryId": null },
+        "launchDigest": "sha256:abc"
+    });
+    answer(rt, CatalogFetch::Install(InstallFetch::Commit), committed);
+    let (call, _) = calls(&rt.state, WsRequestType::StoreWrite).into_iter().rfind(|(_, p)| p["key"] == KEY).expect("the install is saved");
+    edit(rt, move |s| s.apply(Output::Reply { call, result: Ok(Some(json!({ "revision": 5 }))) }));
+    rt.settle_all();
+    assert!(matches!(rt.state.mcp_ui.install.flow, Flow::Probing { .. }), "{:?}", rt.state.mcp_ui.install.flow);
+    rt.state.session.chat.acp.mcp_servers[0]["id"].as_str().expect("an id").to_owned()
+}
+
+#[test]
+fn the_catalog_searches_on_crews_page_and_stops_when_it_closes() {
+    let mut rt = runtime_with(scene(crew::members_scene), DESKTOP);
+    edit(&mut rt, |s| s.open_crew_page(CrewPage::Settings));
+    assert!(posted(&rt.state, "/mcp-catalog").is_empty(), "Approvals asks the catalog nothing");
+    tap(&mut rt, "crew-settings-nav-apps");
+    assert!(present(&rt, "crew-apps-page") && !rt.state.overlays.is_open(crate::settings_view::APP), "the page opens in Crew");
+    assert_eq!(posted(&rt.state, "/mcp-catalog/search").len(), 1);
+    assert_eq!(posted(&rt.state, "/mcp-catalog/status").len(), 1);
+
+    let typed = |s: &mut State, words: &str| {
+        s.mcp_ui.catalog.query = TextEdit::new(words);
+        let now = s.now;
+        s.catalog_tick(now);
+        s.now += 0.3;
+        let now = s.now;
+        s.catalog_tick(now)
+    };
+    edit(&mut rt, |s| {
+        typed(s, "invoice");
+    });
+    assert_eq!(posted(&rt.state, "/mcp-catalog/search").len(), 2, "typing searches");
+
+    edit(&mut rt, |s| s.open_crew_page(CrewPage::Today));
+    edit(&mut rt, |s| {
+        s.now += 3600.0;
+        assert_eq!(typed(s, "gmail"), None, "a closed page wakes for nothing");
+    });
+    assert_eq!(posted(&rt.state, "/mcp-catalog/search").len(), 2);
+    assert_eq!(posted(&rt.state, "/mcp-catalog/status").len(), 1);
+}
+
+#[test]
+fn a_link_asks_the_catalog_nothing() {
+    assert!(posted(&connected(), "/mcp-catalog").is_empty());
+}
+
+#[test]
+fn settings_opens_on_approvals_again_after_the_apps_page() {
+    let mut rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    edit(&mut rt, |s| s.open_crew_page(CrewPage::Today));
+    edit(&mut rt, |s| s.open_crew_page(CrewPage::Settings));
+    assert!(present(&rt, "crew-approvals-page") && !present(&rt, "crew-apps-page"));
+}
+
+#[test]
+fn an_app_added_for_a_member_is_switched_on_for_that_member_only() {
+    let mut rt = at_consent(page(Some("mia")));
+    assert!(shows(&rt, "Connect Notes for Mia"));
+    assert!(present(&rt, "crew-app-facts") && present(&rt, "consent-review"), "the words sit over the whole review");
+    let id = installed(&mut rt);
+    let sent = upserts(&rt.state);
+    assert_eq!(sent.len(), 1, "one member changes");
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("mia"), &json!([id])));
+    let call = sent[0].0;
+    let crew = json!({"members": [
+        {"id": "mia", "name": "Mia", "title": "Customer chat", "mcpServers": [id]},
+        {"id": "leo", "name": "Leo", "title": "Inbox"}
+    ]});
+    edit(&mut rt, move |s| {
+        s.apply(Output::Reply { call, result: Ok(Some(crew)) });
+        s.crew_apps_tick();
+    });
+    assert!(present(&rt, "crew-app-granted") && rt.state.crew_apps.grant.is_none());
+}
+
+#[test]
+fn a_refused_member_save_keeps_the_app_and_says_so() {
+    let mut rt = at_consent(page(Some("mia")));
+    let id = installed(&mut rt);
+    let call = upserts(&rt.state)[0].0;
+    edit(&mut rt, move |s| {
+        s.apply(Output::Reply { call, result: Err(WsError { code: "CONFLICT".into(), message: "no".into(), details: None }) });
+        s.crew_apps_tick();
+    });
+    assert!(shows(&rt, "It's installed, but Mia can't use it yet."));
+    assert_eq!(rt.state.session.chat.acp.mcp_servers.len(), 1, "the app stays");
+    rt.settle_all();
+    tap(&mut rt, "crew-app-give");
+    let sent = upserts(&rt.state);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1].1["member"]["mcpServers"], json!([id]));
+}
+
+#[test]
+fn the_apps_page_asks_who_can_use_a_new_app_and_switches_nobody_on() {
+    let mut rt = at_consent(page(None));
+    assert!(shows(&rt, "Connect Notes"));
+    let id = installed(&mut rt);
+    assert!(shows(&rt, "Who can use it?"));
+    assert!(upserts(&rt.state).is_empty(), "nobody gets it unasked");
+    tap(&mut rt, "crew-app-member-leo-switch");
+    let sent = upserts(&rt.state);
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("leo"), &json!([id])));
+}
+
+#[test]
+fn a_card_names_everyone_who_uses_the_app() {
+    let mut rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    assert!(shows(&rt, "Leo, Mia"), "{:?}", texts(&rt));
+    tap_settled(&mut rt, "crew-app-gmail");
+    tap(&mut rt, "crew-app-member-mia-switch");
+    let sent = upserts(&rt.state);
+    assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("mia"), &json!(["whatsapp"])));
+    let crew = json!({"members": [
+        {"id": "leo", "name": "Leo", "title": "Inbox", "mcpServers": ["gmail"]},
+        {"id": "mia", "name": "Mia", "title": "Customer chat", "mcpServers": ["whatsapp"]}
+    ]});
+    let call = sent[0].0;
+    edit(&mut rt, move |s| s.apply(Output::Reply { call, result: Ok(Some(crew)) }));
+    edit(&mut rt, |s| s.crew_apps.sheet = None);
+    assert!(!shows(&rt, "Leo, Mia"));
+    let words = texts(&rt);
+    let at = words.iter().position(|t| t == "Gmail").expect("the Gmail card");
+    assert!(words[at..].iter().take(3).any(|t| t == "Leo"), "{words:?}");
+}
+
+#[test]
+fn a_sign_in_without_a_project_waits_on_the_browser_then_says_why_it_failed() {
+    let mut rt = runtime_with(scene(crew::apps_scene), DESKTOP);
+    tap(&mut rt, "sign-in");
+    assert_eq!(posted(&rt.state, "/mcp-servers/oauth/start"), [json!({ "projectId": "", "serverUrl": "https://mcp.example.com/whatsapp" })]);
+    assert!(shows(&rt, "Finish in your browser"));
+    let start = Effect::StartMcpOAuth {
+        project_id: String::new(),
+        url: "https://mcp.example.com/whatsapp".into(),
+        server_id: "whatsapp".into(),
+        server_name: "WhatsApp Business".into(),
+        flow: 1,
+        deletions: 0,
+    };
+    let refused = HttpError::Refused { status: 502, code: "UPSTREAM".into(), message: "The sign-in page did not answer.".into() };
+    edit(&mut rt, move |s| s.mcp_fetched(start, Err(refused)));
+    assert!(shows(&rt, "The sign-in page did not answer.") && shows(&rt, "Try again"));
+    tap(&mut rt, "sign-in");
+    assert_eq!(posted(&rt.state, "/mcp-servers/oauth/start").len(), 2);
+    assert!(!shows(&rt, "The sign-in page did not answer."));
+}
+
+#[test]
+fn the_paste_back_dialog_shows_over_crew() {
+    let mut s = scene(crew::apps_scene);
+    s.session.chat.acp.mcp_oauth_paste_back.insert(
+        "whatsapp".into(),
+        json!({ "projectId": "", "serverUrl": "https://mcp.example.com/whatsapp", "serverName": "WhatsApp Business", "authUrl": "https://example.com/authorize", "redirectUri": "http://127.0.0.1:4100/callback" }),
+    );
+    s.paste_sync();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "mcp-paste-dialog-dialog"));
+}
+
+#[test]
+fn abilities_opens_the_page_for_the_member_and_the_back_link_returns() {
+    let mut s = scene(crew::about_scene);
+    s.session.chat.acp.mcp_servers_loaded = true;
+    s.select_about_tab(AboutTab::Abilities);
+    let mut rt = runtime_with(s, DESKTOP);
+    let member = rt.state.about_member_id().expect("a member's About");
+    tap(&mut rt, "crew-about-browse-apps");
+    assert!(present(&rt, "crew-apps-page"));
+    assert_eq!((rt.state.crew_apps.member.clone(), rt.state.crew_apps.tab), (Some(member.clone()), Tab::All));
+    tap(&mut rt, "crew-apps-back");
+    assert_eq!((rt.state.about_member_id(), rt.state.crew_ui.about_tab), (Some(member), AboutTab::Abilities));
+}
+
+#[test]
+fn a_device_that_only_watches_sees_the_page_with_its_controls_off() {
+    let mut s = scene(crew::apps_all_scene);
+    s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-apps-view-only"));
+    for key in ["crew-app-add-com.example/notion", "sign-in", "crew-apps-by-link"] {
+        assert!(is_disabled(&rt, key), "{key} is off");
+    }
+}
+
+#[test]
+#[ignore = "needs C6-B14 on this branch: the host saves apps without a project, and the project block goes"]
+fn adding_needs_no_project() {
+    let rt = runtime_with(scene(crew::apps_all_scene), DESKTOP);
+    assert!(!is_disabled(&rt, "crew-app-add-com.example/notion"));
+}
+
+#[test]
+fn every_state_draws_on_a_desktop_and_a_phone() {
+    let states: [(fn(&mut State), &str); 9] = [
+        (crew::apps_scene, "crew-app-gmail"),
+        (crew::apps_all_scene, "crew-app-catalog-com.example/notion"),
+        (crew::apps_searching_scene, "crew-apps-searching"),
+        (crew::apps_empty_scene, "crew-apps-empty"),
+        (crew::apps_failed_scene, "crew-apps-catalog-failed"),
+        (crew::apps_sheet_scene, "crew-app-sheet-dialog"),
+        (crew::apps_connect_scene, "crew-app-always-asks"),
+        (crew::apps_who_scene, "crew-app-who"),
+        (crew::apps_sign_in_scene, "sign-in-error"),
+    ];
+    for size in [DESKTOP, PHONE] {
+        for (build, key) in states {
+            assert!(present(&runtime_with(scene(build), size), key), "{key} at {size:?}");
+        }
+    }
+}

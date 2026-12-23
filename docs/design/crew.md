@@ -25,6 +25,14 @@ The host lists at most 100 runs and 50 resolved requests, Code chats' included. 
 
 On a phone both pages sit under the shell's header and above its tab bar. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`.
 
+## Apps
+
+Crew Settings → Apps lists the host's MCP servers as apps. **Installed** shows what is in, **All** searches the MCP catalog; there are no categories, because the catalog has none. A card carries one state: On with the members who use the app, Add, Sign in again, or Off. It opens a side sheet with the sign-in and a switch per member, which edits that member's `mcpServers`.
+
+The page is Crew's own. Which Settings page is open stays in memory, never in `crew/workspace`: an older build could not read a new page there. The catalog searches and polls only while this page or the MCP page of Settings is on screen, and never at boot.
+
+"Add an app" in a member's Abilities opens the page for that member. An app added from there is switched on for them once it is installed; if the host refuses that change, the app stays and the dialog says so. From the page itself, the last step asks "Who can use it?" with every switch off. The install dialog keeps the full consent review and puts the plan's facts in plain words above it. Snapshot scenes: `crew-apps`, `crew-apps-all`, `crew-apps-searching`, `crew-apps-empty`, `crew-apps-failed`, `crew-apps-sheet`, `crew-apps-connect`, `crew-apps-who`, `crew-apps-sign-in`.
+
 ## Shortcuts
 
 Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.

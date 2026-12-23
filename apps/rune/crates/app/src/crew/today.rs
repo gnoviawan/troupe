@@ -26,6 +26,7 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     }
     match &s.crew.crew_page {
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
+        CrewPage::Settings if s.crew_apps_open() => super::apps_view::pane(s, t, phone),
         CrewPage::Settings => super::approval_settings_view::pane(s, t, phone),
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
         CrewPage::Group { id } => placeholder(
