@@ -88,7 +88,7 @@ fn the_hire_page_marks_no_place_in_the_rail() {
     s.edit_crew_member(None);
     let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-hire-dialog"));
-    for key in ["crew-nav-Today", "crew-nav-Schedule", "crew-nav-Activity", "crew-member-mia", "crew-nav-Settings"] {
+    for key in ["crew-nav-Today", "crew-nav-Schedule", "crew-nav-Activity", "crew-member-mia", "crew-settings"] {
         assert_eq!(fill(&rt, key), 0.0, "{key}");
     }
     assert!(fill(&rt, "crew-hire-add") > 0.0, "the way in stays lit");
