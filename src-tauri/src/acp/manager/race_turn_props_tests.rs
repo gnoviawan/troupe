@@ -7,8 +7,8 @@
 //! `EndTurn` or `Cancelled` (or never), agent activity pings, a user cancel (or none), and an
 //! optional idle limit and hard cap; sometimes the prompt answers inside the grace after a
 //! cancel. Events sit on distinct sub-second offsets so no two land on the same instant, and a
-//! turn still running an hour in (instant on the paused clock) reads as hung. The outcome must
-//! match a model of the documented rules:
+//! turn still running an hour in (instant on the paused clock) reads as hung. The outcome, the
+//! cancel-hook count and the exact end time must match a model of the documented rules:
 //! - the earliest of completion, cancel, activity and deadline acts;
 //! - activity moves the idle deadline;
 //! - a cancel returns what the prompt answers within the grace, else `Cancelled`;
@@ -87,8 +87,12 @@ fn answer(cancelled: bool) -> StopReason {
     }
 }
 
-/// The documented rules, stepped event by event. `None` when the turn would never end.
-fn model(case: &Case) -> Option<(Outcome, u32)> {
+/// What a turn did: how it ended, how often it called the cancel hook, and when it ended (ms
+/// after the start; `None` while it is still running).
+type Observed = (Outcome, u32, Option<u64>);
+
+/// The documented rules, stepped event by event. A turn nothing would end is `Hung`.
+fn model(case: &Case) -> Observed {
     let grace = CANCEL_GRACE.as_millis() as u64;
     let mut idle_deadline = case.idle;
     let mut activity = case.activity.iter().copied().peekable();
@@ -99,20 +103,28 @@ fn model(case: &Case) -> Option<(Outcome, u32)> {
         };
         let complete = case.complete.map(|(at, _)| at);
         let next_activity = activity.peek().copied().filter(|_| deadline.is_some());
-        let earliest = [complete, case.cancel, next_activity, deadline]
+        let Some(earliest) = [complete, case.cancel, next_activity, deadline]
             .into_iter()
             .flatten()
-            .min()?;
+            .min()
+        else {
+            return (Outcome::Hung, 0, None);
+        };
+        // The prompt's answer, when it arrives within the grace after `earliest`.
+        let answered = case.complete.filter(|(at, _)| *at <= earliest + grace);
         if complete == Some(earliest) {
-            return Some((Outcome::Stopped(answer(case.complete?.1)), 0));
+            let (at, cancelled) = case.complete.expect("a completion");
+            return (Outcome::Stopped(answer(cancelled)), 0, Some(at));
         }
         if case.cancel == Some(earliest) {
-            return Some(match case.complete {
-                Some((at, cancelled)) if at <= earliest + grace => {
-                    (Outcome::Stopped(answer(cancelled)), 0)
-                }
-                _ => (Outcome::Stopped(StopReason::Cancelled), 0),
-            });
+            return match answered {
+                Some((at, cancelled)) => (Outcome::Stopped(answer(cancelled)), 0, Some(at)),
+                None => (
+                    Outcome::Stopped(StopReason::Cancelled),
+                    0,
+                    Some(earliest + grace),
+                ),
+            };
         }
         if next_activity == Some(earliest) {
             activity.next();
@@ -124,17 +136,16 @@ fn model(case: &Case) -> Option<(Outcome, u32)> {
         } else {
             Outcome::HardTimeout
         };
-        return Some(match case.complete {
-            Some((at, false)) if at <= earliest + grace => {
-                (Outcome::Stopped(StopReason::EndTurn), 1)
-            }
-            _ => (timeout, 1),
-        });
+        return match answered {
+            Some((at, false)) => (Outcome::Stopped(StopReason::EndTurn), 1, Some(at)),
+            Some((at, true)) => (timeout, 1, Some(at)),
+            None => (timeout, 1, Some(earliest + grace)),
+        };
     }
 }
 
-/// Run `race_turn` on a paused clock and report what it returned and how often it cancelled.
-fn run(case: &Case) -> (Outcome, u32) {
+/// Run `race_turn` on a paused clock and report what it did.
+fn run(case: &Case) -> Observed {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .start_paused(true)
@@ -185,15 +196,16 @@ fn run(case: &Case) -> (Outcome, u32) {
             hard,
         );
         let Ok(result) = tokio::time::timeout(limit, turn).await else {
-            return (Outcome::Hung, cancels.get());
+            return (Outcome::Hung, cancels.get(), None);
         };
+        let ended = (tokio::time::Instant::now() - start).as_millis() as u64;
         let outcome = match result {
             Ok(reason) => Outcome::Stopped(reason),
             Err(message) if message.starts_with("turn idle timeout") => Outcome::IdleTimeout,
             Err(message) if message.starts_with("turn hard timeout") => Outcome::HardTimeout,
             Err(message) => panic!("an unexpected error: {message}"),
         };
-        (outcome, cancels.get())
+        (outcome, cancels.get(), Some(ended))
     })
 }
 
@@ -202,10 +214,6 @@ proptest! {
 
     #[test]
     fn a_turn_ends_as_its_deadlines_and_events_dictate(case in case()) {
-        let Some(want) = model(&case) else {
-            // Nothing would ever end this turn.
-            return Ok(());
-        };
-        prop_assert_eq!(run(&case), want, "{:?}", case);
+        prop_assert_eq!(run(&case), model(&case), "{:?}", case);
     }
 }
