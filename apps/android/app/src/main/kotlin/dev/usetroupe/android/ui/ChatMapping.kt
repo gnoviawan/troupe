@@ -118,7 +118,12 @@ object ChatMapping {
         val shown = if (thinking != null && turnStart >= 0) all.take(turnStart + 1) else all
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
-            if (row is TranscriptRow.Assistant && row.lastReply) row.copy(retryOffered = retryable && index > lastPromptRow) else row
+            when {
+                row is TranscriptRow.Assistant && row.lastReply -> row.copy(retryOffered = retryable && index > lastPromptRow)
+                // The last prompt's own menu offers "Retry from here" (v2 G1): the same resend.
+                row is TranscriptRow.User && index == lastPromptRow -> row.copy(retryOffered = retryable)
+                else -> row
+            }
         }
         return ChatTranscriptUiState(
             phase = phase,
@@ -127,7 +132,8 @@ object ChatMapping {
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
-            filePathLinks = false,
+            // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
+            filePathLinks = true,
             editEnabled = writable,
             agent = agent,
             thinking = thinking,

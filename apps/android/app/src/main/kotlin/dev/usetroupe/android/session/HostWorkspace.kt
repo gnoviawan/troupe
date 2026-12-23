@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
+import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
@@ -68,6 +69,9 @@ interface HostWorkspace {
 
     /** The computer's GitHub view of a checkout through its `gh` login, over the same `http.invoke`. */
     val github: GithubApi
+
+    /** Chat link titles and favicons (`POST /link/preview`); null where no host answers them. */
+    val linkPreviews: LinkPreviewApi? get() = null
 
     fun selectProject(projectId: ProjectId?)
 
@@ -189,6 +193,7 @@ class DomainWorkspace(
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
     override val bugReports: BugReportApi = BugReportApi(http)
     override val github: GithubApi = HttpGithubApi(http)
+    override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 

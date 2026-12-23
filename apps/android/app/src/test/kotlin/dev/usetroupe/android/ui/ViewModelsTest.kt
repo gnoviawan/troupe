@@ -66,6 +66,7 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.media.replyMediaItem
 import dev.usetroupe.android.feature.chat.work.DiffLineType
 import dev.usetroupe.android.feature.hosts.DevicePendingEvent
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -953,14 +954,15 @@ class ViewModelsTest {
     }
 
     @Test
-    fun aWebImageOpensInTheBrowser() = runTest(main.dispatcher) {
+    fun theLightboxSavesAndSharesThroughTheApp() = runTest(main.dispatcher) {
         val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher)
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
-        vm.onTranscript(TranscriptEvent.OpenImage(listOf("https://example.com/a.png", "notes/b.png"), 0))
-        vm.onTranscript(TranscriptEvent.OpenImage(listOf("https://example.com/a.png", "notes/b.png"), 1))
+        val image = replyMediaItem("https://example.com/a.png", "footer")
+        vm.onTranscript(TranscriptEvent.SaveMedia(image))
+        vm.onTranscript(TranscriptEvent.ShareMedia(image))
         runCurrent()
-        assertEquals(listOf<ChatNav>(ChatNav.OpenUrl("https://example.com/a.png")), navs)
+        assertEquals(listOf(ChatNav.SaveMedia(image), ChatNav.ShareMedia(image)), navs)
     }
 
     @Test

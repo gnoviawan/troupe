@@ -111,6 +111,8 @@ class ChatTranscriptMappingTest {
             completedTurns = setOf(TurnId("t1"), TurnId("t2")),
         )
         assertFalse(map(unanswered).rows.filterIsInstance<TranscriptRow.Assistant>().any { it.retryOffered })
+        // That unanswered prompt offers "Retry from here" itself; the earlier prompt does not.
+        assertEquals(listOf(false, true), map(unanswered).rows.filterIsInstance<TranscriptRow.User>().map { it.retryOffered })
     }
 
     @Test

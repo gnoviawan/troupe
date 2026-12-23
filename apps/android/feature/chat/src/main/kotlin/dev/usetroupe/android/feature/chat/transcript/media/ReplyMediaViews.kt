@@ -1,0 +1,532 @@
+package dev.usetroupe.android.feature.chat.transcript.media
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.TroupeColors
+import dev.usetroupe.android.core.design.TroupeHairline
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.keycap
+import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
+import dev.usetroupe.android.feature.chat.transcript.markdown.cardSurface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+private val MediaShape = RoundedCornerShape(16.dp)
+private val GridHeight = 204.dp
+private val GridGap = 4.dp
+
+/**
+ * A reply's media run (v2 E3): consecutive images as the grid, each video as a 190dp tile, each
+ * audio clip as a waveform row, unloadable urls as the alt chip. [onOpen] gets the index into
+ * [lightboxItems] of [items].
+ */
+@Composable
+fun ReplyMediaBlock(items: List<ReplyMediaItem>, onOpen: (index: Int) -> Unit, modifier: Modifier = Modifier) {
+    val segments = remember(items) { mediaSegments(items) }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        segments.forEach { segment ->
+            when (segment) {
+                is MediaSegment.Images -> ImageGridView(segment.items) { onOpen(segment.firstOpenIndex + it) }
+                is MediaSegment.Video -> VideoTile(segment.item) { onOpen(segment.openIndex) }
+                is MediaSegment.Audio -> AudioRow(segment.item)
+                is MediaSegment.Unloadable -> MediaAltChip(segment.item.alt)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
+    when (val grid = imageGrid(images.size)) {
+        null -> Unit
+        ImageGrid.Single -> {
+            val state = rememberMediaImage(images[0].url, TILE_IMAGE_PX)
+            val aspect = (state as? MediaImageState.Ready)?.bitmap?.let { singleImageAspect(it.width, it.height) } ?: DEFAULT_IMAGE_ASPECT
+            ImageTile(images[0], state, Modifier.fillMaxWidth().aspectRatio(aspect).clip(MediaShape)) { onOpen(0) }
+        }
+        ImageGrid.SideBySide -> Row(
+            Modifier.fillMaxWidth().height(GridHeight).clip(MediaShape),
+            horizontalArrangement = Arrangement.spacedBy(GridGap),
+        ) {
+            images.forEachIndexed { i, item ->
+                ImageTile(item, rememberMediaImage(item.url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxHeight()) { onOpen(i) }
+            }
+        }
+        is ImageGrid.Mosaic -> Row(
+            Modifier.fillMaxWidth().height(GridHeight).clip(MediaShape),
+            horizontalArrangement = Arrangement.spacedBy(GridGap),
+        ) {
+            ImageTile(images[0], rememberMediaImage(images[0].url, TILE_IMAGE_PX), Modifier.weight(2f).fillMaxHeight()) { onOpen(0) }
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GridGap)) {
+                ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth()) { onOpen(1) }
+                ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden) { onOpen(2) }
+            }
+        }
+    }
+}
+
+/** A crop-filled tile on `muted`; the alt chip until the pixels arrive or when they never do. */
+@Composable
+private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, onClick: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val label = item.alt.ifEmpty { "image" }
+    Box(
+        modifier
+            .background(colors.muted)
+            .clickable(role = Role.Image, onClickLabel = "Open image", onClick = onClick)
+            .semantics { contentDescription = if (more > 0) "$label, $more more" else label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (state is MediaImageState.Ready) {
+            Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            MediaAltChip(item.alt, Modifier.clearAndSetSemantics {}.padding(8.dp))
+        }
+        if (more > 0) {
+            Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                Text("+$more", style = TroupeTheme.typography.body.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium), color = colors.foreground)
+            }
+        }
+    }
+}
+
+/** v2 `.vid`: 190dp, the poster (or `muted`), a 52dp play disc, the duration badge once known. */
+@Composable
+private fun VideoTile(item: ReplyMediaItem, onClick: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val info = rememberVideoInfo(item.url)
+    val duration = info?.durationMs?.let(::formatDuration)
+    val label = item.alt.ifEmpty { "video" }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(190.dp)
+            .clip(MediaShape)
+            .background(colors.muted)
+            .clickable(role = Role.Button, onClickLabel = "Open video", onClick = onClick)
+            .semantics { contentDescription = listOfNotNull("Video: $label", duration).joinToString(", ") },
+    ) {
+        info?.poster?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        PlayDisc(Modifier.align(Alignment.Center))
+        if (duration != null) {
+            Text(
+                duration,
+                style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                color = colors.foreground,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 9.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.background.copy(alpha = 0.7f))
+                    .padding(horizontal = 7.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+/** `.vid .pl`: `background` at 60% with a faint inner ring, the play glyph nudged right to sit optically centred. */
+@Composable
+internal fun PlayDisc(modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    Box(
+        modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(colors.background.copy(alpha = 0.6f))
+            .border(TroupeHairline.Thin, colors.foreground.copy(alpha = 0.15f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        PlayGlyph(18.dp, colors.foreground, Modifier.offset(x = 2.dp))
+    }
+}
+
+/** Lucide `play` (filled): the icon set has no play glyph. */
+@Composable
+internal fun PlayGlyph(size: Dp, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val path = Path().apply {
+            moveTo(w * 0.25f, h * 0.125f)
+            lineTo(w * 0.833f, h * 0.5f)
+            lineTo(w * 0.25f, h * 0.875f)
+            close()
+        }
+        drawPath(path, color)
+        drawPath(path, color, style = Stroke(width = w / 12f, join = StrokeJoin.Round))
+    }
+}
+
+private enum class AudioPhase { Idle, Preparing, Playing, Paused, Failed }
+
+/**
+ * One clip's [MediaPlayer]. https plays straight from the url; a `data:audio` payload is written
+ * to the cache first because MediaPlayer can't read a data URL. [release] frees the player and
+ * the file; the row calls it when it leaves the screen.
+ */
+@Stable
+private class AudioPlayback(private val context: Context, private val url: String, private val scope: CoroutineScope) {
+    var phase by mutableStateOf(AudioPhase.Idle)
+        private set
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    var durationMs by mutableStateOf<Long?>(null)
+        private set
+
+    private var player: MediaPlayer? = null
+    private var released = false
+    private val tempFile = File(File(context.cacheDir, "reply-audio"), "${url.hashCode().toUInt()}.audio")
+
+    fun toggle() {
+        when (phase) {
+            AudioPhase.Idle, AudioPhase.Failed -> prepare()
+            AudioPhase.Preparing -> Unit
+            AudioPhase.Playing -> {
+                player?.pause()
+                syncPosition()
+                phase = AudioPhase.Paused
+            }
+            AudioPhase.Paused -> {
+                player?.start()
+                phase = AudioPhase.Playing
+            }
+        }
+    }
+
+    fun syncPosition() {
+        player?.let { positionMs = it.currentPosition.toLong() }
+    }
+
+    fun release() {
+        released = true
+        releasePlayer()
+        tempFile.delete()
+    }
+
+    private fun prepare() {
+        releasePlayer()
+        phase = AudioPhase.Preparing
+        scope.launch {
+            val source = source()
+            if (released) return@launch
+            if (source == null) {
+                phase = AudioPhase.Failed
+                return@launch
+            }
+            val mp = MediaPlayer()
+            player = mp
+            mp.setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            )
+            mp.setOnPreparedListener { p ->
+                durationMs = p.duration.toLong().takeIf { it > 0 }
+                p.start()
+                phase = AudioPhase.Playing
+            }
+            mp.setOnCompletionListener { p ->
+                p.seekTo(0)
+                positionMs = 0
+                phase = AudioPhase.Paused
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                releasePlayer()
+                phase = AudioPhase.Failed
+                true
+            }
+            try {
+                mp.setDataSource(source)
+                mp.prepareAsync()
+            } catch (_: Exception) {
+                releasePlayer()
+                phase = AudioPhase.Failed
+            }
+        }
+    }
+
+    private suspend fun source(): String? {
+        val data = parseDataUrl(url) ?: return url.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+        return withContext(Dispatchers.IO) {
+            val bytes = data.bytes() ?: return@withContext null
+            try {
+                tempFile.parentFile?.mkdirs()
+                tempFile.writeBytes(bytes)
+                tempFile.absolutePath
+            } catch (_: IOException) {
+                null
+            }
+        }
+    }
+
+    private fun releasePlayer() {
+        player?.release()
+        player = null
+    }
+}
+
+/**
+ * v2 `.aud`: a pill on the card surface; a 36dp keycap play button, the waveform (played bars
+ * `foreground`, the rest muted at 50%), then the time. The whole row is the toggle, so the target
+ * is the row's 52dp, not the 36dp disc.
+ */
+@Composable
+private fun AudioRow(item: ReplyMediaItem) {
+    val colors = TroupeTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val playback = remember(item.url) { AudioPlayback(context.applicationContext, item.url, scope) }
+    DisposableEffect(playback) { onDispose { playback.release() } }
+    val info = rememberVideoInfo(item.url)
+    val phase = playback.phase
+    LaunchedEffect(playback, phase) {
+        while (phase == AudioPhase.Playing) {
+            playback.syncPosition()
+            delay(100)
+        }
+    }
+    val total = playback.durationMs ?: info?.durationMs
+    // The position ticks every 100ms; only a change of the shown second recomposes the row.
+    val time by remember(playback, total) {
+        derivedStateOf {
+            when {
+                playback.phase == AudioPhase.Failed -> "Can't play"
+                playback.phase == AudioPhase.Playing || playback.positionMs > 0 -> formatDuration(playback.positionMs)
+                else -> total?.let(::formatDuration)
+            }
+        }
+    }
+    val progress = { if (total != null && total > 0) (playback.positionMs.toFloat() / total).coerceIn(0f, 1f) else 0f }
+    val label = item.alt.ifEmpty { "audio" }
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .cardSurface(shape)
+            .clip(shape)
+            .clickable(role = Role.Button, onClickLabel = if (phase == AudioPhase.Playing) "Pause" else "Play") { playback.toggle() }
+            .semantics {
+                contentDescription = listOfNotNull("Audio: $label", total?.let(::formatDuration)).joinToString(", ")
+                stateDescription = when (phase) {
+                    AudioPhase.Playing -> "Playing"
+                    AudioPhase.Preparing -> "Loading"
+                    AudioPhase.Failed -> "Can't play"
+                    AudioPhase.Idle, AudioPhase.Paused -> "Paused"
+                }
+            }
+            .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).keycap(CircleShape), contentAlignment = Alignment.Center) {
+            if (phase == AudioPhase.Playing) {
+                Icon(TroupeIcons.Pause, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(15.dp))
+            } else {
+                PlayGlyph(15.dp, colors.foreground, Modifier.offset(x = 1.dp))
+            }
+        }
+        Waveform(item.url.hashCode(), progress, Modifier.weight(1f).height(26.dp))
+        time?.let {
+            Text(it, style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
+        }
+    }
+}
+
+private const val WAVE_LEVELS = 128
+
+/** `.wave`: 2.5dp bars 2dp apart, as many as fit. */
+@Composable
+private fun Waveform(seed: Int, progress: () -> Float, modifier: Modifier) {
+    val colors = TroupeTheme.colors
+    val levels = remember(seed) { waveformLevels(seed, WAVE_LEVELS) }
+    val played = colors.foreground
+    val rest = colors.mutedForeground.copy(alpha = 0.5f)
+    Canvas(modifier) {
+        val bar = 2.5.dp.toPx()
+        val step = bar + 2.dp.toPx()
+        val count = ((size.width + 2.dp.toPx()) / step).toInt().coerceAtMost(levels.size)
+        val playedCount = (count * progress()).toInt()
+        val radius = CornerRadius(bar / 2, bar / 2)
+        for (i in 0 until count) {
+            val h = size.height * levels[i]
+            drawRoundRect(
+                color = if (i < playedCount) played else rest,
+                topLeft = Offset(i * step, (size.height - h) / 2),
+                size = Size(bar, h),
+                cornerRadius = radius,
+            )
+        }
+    }
+}
+
+private val ChipShape = RoundedCornerShape(10.dp)
+private val ChipLabel = 15.sp
+private val TABLE_EXTENSIONS = setOf("csv", "tsv", "xls", "xlsx", "ods")
+
+/**
+ * v2 `.ichip` for a file: its name and, when known, its size. A 32dp chip; Compose widens its
+ * pointer target to 48dp without changing the layout.
+ */
+@Composable
+fun FileChip(name: String, sizeBytes: Long?, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    InlineChip(
+        icon = if (ext in TABLE_EXTENSIONS) TroupeIcons.Grid3X3 else TroupeIcons.FileText,
+        label = name,
+        detail = sizeBytes?.let(::formatFileSize),
+        onClick = onClick,
+        onClickLabel = "Open file",
+        modifier = modifier,
+    )
+}
+
+/** v2 `.ichip` for a tool's output, such as "Footer canvas · 3 frames" or "dev server · :5173". */
+@Composable
+fun ToolChip(icon: ImageVector, label: String, detail: String?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    InlineChip(icon, label, detail, onClick, onClickLabel = "Open", modifier = modifier)
+}
+
+@Composable
+private fun InlineChip(icon: ImageVector, label: String, detail: String?, onClick: (() -> Unit)?, onClickLabel: String, modifier: Modifier) {
+    val colors = TroupeTheme.colors
+    Row(
+        modifier
+            .height(32.dp)
+            .cardSurface(ChipShape)
+            .clip(ChipShape)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(label, detail).joinToString(", ") }
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
+        Text(
+            label,
+            style = TroupeTheme.typography.body.copy(fontSize = ChipLabel, lineHeight = 20.sp),
+            color = colors.foreground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (detail != null) {
+            Text(detail, style = TroupeTheme.typography.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * v2 `.hp`: an HTML file the reply produced. A 128dp sketch of a light page, then the name,
+ * "Preview" and the expand glyph. The page is always drawn light: it stands for a web page, not
+ * for app chrome.
+ */
+@Composable
+fun HtmlPreviewCard(name: String, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    Column(
+        modifier
+            .fillMaxWidth()
+            .cardSurface(MediaShape)
+            .clip(MediaShape)
+            .clickable(role = Role.Button, onClickLabel = "Open preview", onClick = onOpen)
+            .semantics(mergeDescendants = true) { contentDescription = "$name, Preview" },
+    ) {
+        PreviewSketch()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(TroupeIcons.Monitor, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name,
+                    style = TroupeTheme.typography.body.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text("Preview", style = TroupeTheme.typography.caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground, maxLines = 1)
+            }
+            Icon(TroupeIcons.Maximize2, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun PreviewSketch() {
+    val page = TroupeColors.Light
+    val line = page.mutedForeground.copy(alpha = 0.3f)
+    Column(
+        Modifier.fillMaxWidth().height(128.dp).background(page.muted).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        listOf(0.38f, 0.75f, 0.65f).forEach { width ->
+            Box(Modifier.fillMaxWidth(width).height(8.dp).clip(RoundedCornerShape(4.dp)).background(line))
+        }
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.fillMaxWidth(0.42f).height(26.dp).clip(RoundedCornerShape(6.dp)).background(page.primary))
+    }
+}

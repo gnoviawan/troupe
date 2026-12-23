@@ -49,6 +49,9 @@ switch-read 4 81
 # shard 5 (C3)
 work-sheet 5 420
 
+# shard 6 (C4)
+reading 6 120
+
 # shard 7 (C5)
 needs-you-states 7 120
 

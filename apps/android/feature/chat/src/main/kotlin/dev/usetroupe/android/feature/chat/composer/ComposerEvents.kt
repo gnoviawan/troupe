@@ -77,6 +77,9 @@ sealed interface ComposerEvent {
     data class Picker(val event: ModelPickerEvent) : ComposerEvent
     data class Question(val event: QuestionEvent) : ComposerEvent
     data class Elicitation(val event: ElicitationEvent) : ComposerEvent
+
+    /** Leave Edit and resend: the draft is cleared (v2 G2 "Cancel"). */
+    data object CancelEdit : ComposerEvent
 }
 
 /** Applies the local part of [event]; host intents return the state unchanged. */
@@ -102,6 +105,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     is ComposerEvent.Picker -> copy(picker = picker.reduce(event.event))
     is ComposerEvent.Question -> copy(question = question?.reduce(event.event))
     is ComposerEvent.Elicitation -> copy(elicitation = elicitation?.reduce(event.event))
+    ComposerEvent.CancelEdit -> copy(draft = ComposerDraft(), editing = false)
     else -> this
 }
 

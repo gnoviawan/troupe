@@ -16,7 +16,7 @@ onFlowComplete:
     env:
       PROMPT: "[DURATION:6] [TOOL_AT_END] review turn"
 - extendedWaitUntil:
-    visible: "(?s).*Worked for \\d+s.*"
+    visible: "(?s).*Worked (for )?\\d+s.*"
     timeout: 30000
 - waitForAnimationToEnd
 - back

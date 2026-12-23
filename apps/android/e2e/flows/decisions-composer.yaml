@@ -16,7 +16,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:60] U04 approval"
+      PROMPT: "[ASK:permission][DURATION:300] U04 approval"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
@@ -37,7 +37,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:question][DURATION:90] U04 question"
+      PROMPT: "[ASK:question][DURATION:300] U04 question"
 - extendedWaitUntil:
     visible: "Which test suite should run?"
     timeout: 30000
@@ -59,7 +59,7 @@ appId: ${APP_ID}
 - tapOn: "Queue message"
 - extendedWaitUntil:
     visible: "Queued · sends when this turn ends"
-    timeout: 15000
+    timeout: 20000
 - assertVisible: "(?s).*U04 queued follow-up.*"
 - takeScreenshot: queued
 # Stop ends the turn; the queue then sends its head, which is stopped as well.

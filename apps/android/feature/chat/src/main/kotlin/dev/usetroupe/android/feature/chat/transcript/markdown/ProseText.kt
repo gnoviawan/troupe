@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -54,6 +53,8 @@ import dev.usetroupe.android.core.design.TroupeRadii
 internal const val INLINE_GLOBE = "md-globe"
 internal const val INLINE_TASK_OPEN = "md-task-open"
 internal const val INLINE_TASK_DONE = "md-task-done"
+internal const val INLINE_FILE = "md-file"
+internal const val INLINE_SKILL = "md-skill"
 
 /** The caret Streamdown appends to the last block while streaming (`caret="block"`). */
 internal const val BLOCK_CARET = " ▋"
@@ -64,12 +65,49 @@ internal const val BLOCK_CARET = " ▋"
  */
 private const val CODE_PAD = "\u202F"
 
+/** A mention chip's side padding and icon gap, no-break so a chip never splits across lines. */
+private const val CHIP_PAD = "\u202F"
+
 /** The thin gap after a URL chip's globe, as a narrow no-break space so the two never part. */
 private const val GLOBE_JOIN = "\u202F"
 
-/** A built prose string plus the ranges whose rounded fill is drawn behind the text. */
+/**
+ * A built prose string plus the ranges whose rounded fill is drawn behind the text: inline code
+ * (v2 `.ar code`) and the taller mention chips (v2 `.mchip`).
+ */
 @Immutable
-internal class ProseString(val text: AnnotatedString, val codeRanges: List<IntRange>)
+internal class ProseString(val text: AnnotatedString, val codeRanges: List<IntRange>, val chipRanges: List<IntRange> = emptyList())
+
+/** What an inline code span reads as: plain code, a file chip, or a skill chip. */
+internal enum class InlineCodeKind { Code, File, Skill }
+
+private val FILE_NAME = Regex("""^[\w@.~/-]*[\w-]\.([A-Za-z][A-Za-z0-9]{0,9})$""")
+
+/** Extensions a code path must end in to read as a file rather than `pkg/obj.field`. */
+private val FILE_EXTENSIONS = setOf(
+    "c", "cc", "cpp", "cs", "css", "csv", "dart", "env", "gif", "go", "gradle", "h", "hpp", "html", "ini", "java", "jpeg", "jpg",
+    "js", "json", "jsonc", "jsx", "kt", "kts", "lock", "lua", "md", "mdx", "mjs", "mp3", "mp4", "pdf", "php", "png", "py", "rb",
+    "rs", "scss", "sh", "sql", "svg", "swift", "toml", "ts", "tsv", "tsx", "txt", "vue", "wasm", "webp", "xml", "yaml", "yml", "zig",
+)
+
+/**
+ * A code span that is a path to a file (`src/styles/login.css`) reads as a file chip labelled with
+ * its name; a bare `login.css` stays code (v2 E1), as the web app only links text with a slash
+ * (`file-path-links.ts` `looksLikeFilePath`). One followed by " skill"
+ * (`` the `frontend-design` skill ``) reads as a skill chip. Anything else stays code.
+ */
+internal fun inlineCodeKind(code: String, following: String?): InlineCodeKind {
+    if (following != null && SKILL_FOLLOW.containsMatchIn(following) && SKILL_NAME.matches(code)) return InlineCodeKind.Skill
+    if ('/' !in code || "://" in code) return InlineCodeKind.Code
+    val ext = FILE_NAME.matchEntire(code)?.groupValues?.get(1)?.lowercase() ?: return InlineCodeKind.Code
+    return if (ext in FILE_EXTENSIONS) InlineCodeKind.File else InlineCodeKind.Code
+}
+
+/** A file chip's label: the path's last segment. */
+internal fun chipFileName(path: String): String = path.trimEnd('/').substringAfterLast('/')
+
+private val SKILL_FOLLOW = Regex("^\\s+skills?\\b", RegexOption.IGNORE_CASE)
+private val SKILL_NAME = Regex("^[a-z0-9][a-z0-9:_-]*$")
 
 /**
  * Builds the inline run of a block. Links, chips and file paths are [LinkAnnotation]s, so the
@@ -82,32 +120,51 @@ internal fun buildProse(
     prefix: AnnotatedString? = null,
 ): ProseString {
     val codeRanges = ArrayList<IntRange>()
+    val chipRanges = ArrayList<IntRange>()
     val builder = AnnotatedString.Builder()
     if (prefix != null) builder.append(prefix)
-    val linkStyles = TextLinkStyles(
-        style = SpanStyle(color = colors.primary, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.Underline),
-    )
-    fun click(tag: String, onClick: () -> Unit) = LinkAnnotation.Clickable(
+    // v2 `.ar a`: primary, no underline. A file path is `.flink`: foreground, underlined.
+    val linkStyles = TextLinkStyles(style = SpanStyle(color = colors.primary))
+    val fileLinkStyles = TextLinkStyles(style = SpanStyle(color = colors.foreground, textDecoration = TextDecoration.Underline))
+    val plainStyles = TextLinkStyles(style = SpanStyle())
+    fun click(tag: String, plain: Boolean = false, onClick: () -> Unit) = LinkAnnotation.Clickable(
         tag = tag,
-        styles = linkStyles,
+        styles = if (plain) plainStyles else linkStyles,
         linkInteractionListener = LinkInteractionListener { onClick() },
     )
+    fun appendCode(code: String) {
+        val start = builder.length
+        builder.withStyle(SpanStyle(fontFamily = PaperMonoFamily, fontSize = 13.sp)) {
+            append(CODE_PAD)
+            append(code)
+            append(CODE_PAD)
+        }
+        codeRanges.add(start until builder.length)
+    }
+
+    fun appendChip(icon: String, label: String, onClick: (() -> Unit)?) {
+        val start = builder.length
+        builder.withStyle(SpanStyle(fontSize = 14.sp, color = colors.foreground)) {
+            append(CHIP_PAD)
+            appendInlineContent(icon, "\u25A1")
+            append(CHIP_PAD)
+            if (onClick != null) withLink(click("chip:$label", plain = true, onClick)) { append(label) } else append(label)
+            append(CHIP_PAD)
+        }
+        chipRanges.add(start until builder.length)
+    }
 
     fun appendNodes(nodes: List<MdInline>) {
-        for (node in nodes) {
+        for ((index, node) in nodes.withIndex()) {
             when (node) {
                 is MdText -> builder.append(node.text)
                 is MdStrong -> builder.withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { appendNodes(node.children) }
                 is MdEmphasis -> builder.withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendNodes(node.children) }
                 is MdStrike -> builder.withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { appendNodes(node.children) }
-                is MdCode -> {
-                    val start = builder.length
-                    builder.withStyle(SpanStyle(fontFamily = PaperMonoFamily, fontSize = 0.88.em)) {
-                        append(CODE_PAD)
-                        append(node.code)
-                        append(CODE_PAD)
-                    }
-                    codeRanges.add(start until builder.length)
+                is MdCode -> when (inlineCodeKind(node.code, (nodes.getOrNull(index + 1) as? MdText)?.text)) {
+                    InlineCodeKind.File -> appendChip(INLINE_FILE, chipFileName(node.code)) { actions.onFilePath(node.code, null) }
+                    InlineCodeKind.Skill -> appendChip(INLINE_SKILL, node.code, onClick = null)
+                    InlineCodeKind.Code -> appendCode(node.code)
                 }
                 is MdLink -> {
                     val href = node.href
@@ -125,7 +182,9 @@ internal fun buildProse(
                         append(node.url)
                     }
                 }
-                is MdFilePath -> builder.withLink(click("file:" + node.path) { actions.onFilePath(node.path, node.line) }) {
+                is MdFilePath -> builder.withLink(
+                    LinkAnnotation.Clickable("file:" + node.path, fileLinkStyles, LinkInteractionListener { actions.onFilePath(node.path, node.line) }),
+                ) {
                     append(node.label)
                 }
                 is MdImage -> builder.withStyle(SpanStyle(color = colors.mutedForeground)) {
@@ -136,7 +195,7 @@ internal fun buildProse(
         }
     }
     appendNodes(inlines)
-    return ProseString(builder.toAnnotatedString(), codeRanges)
+    return ProseString(builder.toAnnotatedString(), codeRanges, chipRanges)
 }
 
 /**
@@ -180,7 +239,7 @@ internal fun ProseText(
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // One map per theme, not per recomposition: a new map makes BasicText update its node.
     val inlineContent = remember(colors) { proseInlineContent(colors) }
-    val codeFill = colors.muted.copy(alpha = 0.55f)
+    val codeFill = colors.muted
     val fading = words.isNotEmpty()
     BasicText(
         text = shown,
@@ -193,19 +252,10 @@ internal fun ProseText(
             .then(if (fading) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)
             .drawWithContent {
                 val l = layout
-                if (l != null && prose.codeRanges.isNotEmpty()) {
-                    val halfHeight = (style.fontSize.toPx() * 0.6f).coerceAtLeast(6.dp.toPx())
-                    for (range in prose.codeRanges) {
-                        forEachLineBox(l, range.first, range.last + 1) { left, top, right, bottom ->
-                            val mid = (top + bottom) / 2f
-                            drawRoundRect(
-                                color = codeFill,
-                                topLeft = Offset(left, mid - halfHeight),
-                                size = Size(right - left, halfHeight * 2f),
-                                cornerRadius = CornerRadius(TroupeRadii.Sm.toPx()),
-                            )
-                        }
-                    }
+                if (l != null) {
+                    // v2: code is 13px with 1px vertical padding (a 22px well); a chip is 24px tall.
+                    fillRanges(l, prose.codeRanges, codeFill, halfHeight = 11.dp.toPx(), radius = 5.dp.toPx())
+                    fillRanges(l, prose.chipRanges, codeFill, halfHeight = 12.dp.toPx(), radius = 7.dp.toPx())
                 }
                 drawContent()
                 if (l != null && fading) eraseUnfaded(l, words, frame)
@@ -229,6 +279,20 @@ private class FadeHolder {
         if (settled >= text.length) return
         val kept = words.filter { it.end <= settled }
         words = kept + WordFade.schedule(text, settled, nowMs)
+    }
+}
+
+private fun DrawScope.fillRanges(layout: TextLayoutResult, ranges: List<IntRange>, color: Color, halfHeight: Float, radius: Float) {
+    for (range in ranges) {
+        forEachLineBox(layout, range.first, range.last + 1) { left, top, right, bottom ->
+            val mid = (top + bottom) / 2f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(left, mid - halfHeight),
+                size = Size(right - left, halfHeight * 2f),
+                cornerRadius = CornerRadius(radius),
+            )
+        }
     }
 }
 
@@ -277,6 +341,12 @@ internal inline fun forEachLineBox(
 private fun proseInlineContent(colors: TroupeColors): Map<String, InlineTextContent> = mapOf(
     INLINE_GLOBE to InlineTextContent(Placeholder(12.sp, 12.sp, PlaceholderVerticalAlign.TextCenter)) {
         Icon(TroupeIcons.Globe, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.fillMaxSize())
+    },
+    INLINE_FILE to InlineTextContent(Placeholder(13.sp, 13.sp, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(TroupeIcons.FileCode, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.fillMaxSize())
+    },
+    INLINE_SKILL to InlineTextContent(Placeholder(13.sp, 13.sp, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(TroupeIcons.Sparkles, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.fillMaxSize())
     },
     INLINE_TASK_OPEN to InlineTextContent(Placeholder(13.sp, 13.sp, PlaceholderVerticalAlign.TextCenter)) {
         TaskBox(checked = false, colors = colors)

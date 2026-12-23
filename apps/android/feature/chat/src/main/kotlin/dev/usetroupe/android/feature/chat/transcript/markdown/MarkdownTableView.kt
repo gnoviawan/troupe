@@ -36,57 +36,59 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 
 /**
- * A GFM table (`ChatMarkdownTable`, `chat-markdown-table.tsx:105-169`): a 6dp-radius wrapper with
- * a `border/40` edge, the toolbar (Copy menu, Download menu, Fullscreen) on its own row, then the
- * table scrolling sideways. Cells never wrap; a narrow table stretches to the column.
- *
- * Spacing follows screenshot 06: the toolbar row is 4x2 with an 8dp gap between buttons (the
- * `pointer-coarse` 10dp padding and 20dp gap did not apply there), the header row has no fill.
+ * A GFM table per v2 E2 (`table.t`): no frame, 14/20 cells with 8dp padding and a 0.5dp `border`
+ * line under every row, the header in medium muted. Number columns ([numericColumns]) align to the
+ * end in tabular figures. A table wider than the column scrolls sideways, and a tap opens it
+ * fullscreen with the Copy and Download toolbar.
  */
 @Composable
 internal fun MarkdownTableView(table: MdTable, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
     val streaming = LocalProseStreaming.current
     val actions = LocalMarkdownActions.current
-    val edge = colors.border.copy(alpha = 0.4f)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(TroupeRadii.MdShape)
-            .border(1.dp, edge, TroupeRadii.MdShape),
-    ) {
-        Row(
+    val scroll = rememberScrollState()
+    val overflows = scroll.maxValue > 0
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val min = maxWidth
+        Box(
             Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    val y = size.height - 0.5.dp.toPx()
-                    drawLine(edge, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
-                }
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.End,
+                .then(
+                    if (overflows && !streaming) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = "View table fullscreen") { actions.onFullscreenTable(table) }
+                    } else {
+                        Modifier
+                    },
+                )
+                .horizontalScroll(scroll)
+                .semantics { contentDescription = "Markdown table" },
         ) {
-            TableToolbar(table, streaming = streaming, fullscreen = false, onExit = {}, onFullscreen = { actions.onFullscreenTable(table) })
+            TableGrid(table, minWidth = min, cellPadding = PaddingValues(8.dp))
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val min = maxWidth
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(colors.background)
-                    .horizontalScroll(rememberScrollState())
-                    .semantics { contentDescription = "Markdown table" },
-            ) {
-                TableGrid(table, minWidth = min, cellPadding = PaddingValues(horizontal = 8.dp, vertical = 4.8.dp))
-            }
-        }
+    }
+}
+
+private val NUMERIC_CELL = Regex("""^[-+−]?[${'$'}€£¥]?\d[\d.,:\s]*\s?(?:%|[A-Za-zµ]{1,3})?$""")
+
+/**
+ * Columns whose body cells are all numbers, optionally with a short unit ("41.2 s", "212 KB",
+ * "12%", "−3"); blank cells don't count against a column. v2 sets these `text-align: right` with
+ * tabular figures (`table.t .n`).
+ */
+internal fun numericColumns(table: MdTable): Set<Int> {
+    val columns = maxOf(table.headerText.size, table.rowText.maxOfOrNull { it.size } ?: 0)
+    return (0 until columns).filterTo(HashSet()) { c ->
+        val cells = table.rowText.mapNotNull { it.getOrNull(c)?.trim()?.takeIf(String::isNotEmpty) }
+        cells.isNotEmpty() && cells.all { NUMERIC_CELL.matches(it) }
     }
 }
 
@@ -209,10 +211,11 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
     val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
     val allRows: List<List<List<MdInline>>> = listOf(table.header) + table.rows
     val lines = remember { TableLines() }
+    val numericCols = remember(table) { numericColumns(table) }
     val divider = colors.border
     Layout(
         modifier = modifier.drawBehind {
-            val stroke = 1.dp.toPx()
+            val stroke = TroupeHairline.Thin.toPx()
             for (y in lines.rowBottoms) {
                 drawLine(divider, Offset(0f, y - stroke / 2f), Offset(size.width, y - stroke / 2f), strokeWidth = stroke)
             }
@@ -223,8 +226,9 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
                     val inlines = row.getOrNull(col) ?: emptyList()
                     val header = rowIndex == 0
                     val prose = remember(inlines, colors, actions) { buildProse(inlines, colors, actions) }
+                    val numeric = col in numericCols
                     val align = when (table.alignments.getOrNull(col) ?: MdAlign.Start) {
-                        MdAlign.Start -> TextAlign.Start
+                        MdAlign.Start -> if (numeric) TextAlign.End else TextAlign.Start
                         MdAlign.Center -> TextAlign.Center
                         MdAlign.End -> TextAlign.End
                     }
@@ -232,11 +236,16 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
                         ProseText(
                             prose,
                             TroupeTheme.typography.body.copy(
-                                fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = if (header) FontWeight.Medium else FontWeight.Normal,
+                                fontFeatureSettings = if (numeric) "tnum" else null,
                                 textAlign = align,
                             ),
-                            colors.foreground,
+                            if (header) colors.mutedForeground else colors.foreground,
                             colors,
+                            // The cell's full width, so an end or centre alignment has room to act.
+                            modifier = Modifier.fillMaxWidth(),
                             softWrap = false,
                         )
                     }
@@ -256,7 +265,7 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
             val w = widths[i % columns]
             m.measure(loose.copy(minWidth = w, maxWidth = w))
         }
-        val stroke = 1.dp.roundToPx()
+        val stroke = TroupeHairline.Thin.roundToPx().coerceAtLeast(1)
         val heights = IntArray(rowCount) { r -> (0 until columns).maxOfOrNull { c -> placeables[r * columns + c].height } ?: 0 }
         val bottoms = ArrayList<Float>(rowCount)
         var y = 0
