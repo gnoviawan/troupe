@@ -152,9 +152,9 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
                 .single_line()
                 .truncate_fade_width(FADE),
         )
-        .child(if phone && full && count.is_some() {
-            // Its hours fill the phone's line, and the count comes after them.
-            line.wrap().max_lines(2)
+        .child(if full && count.is_some() {
+            // The count comes last, after words that can fill a line or two.
+            line.wrap().max_lines(3)
         } else {
             line.single_line().truncate_fade_width(FADE)
         })

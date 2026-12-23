@@ -124,6 +124,22 @@ fn an_event_routine_says_how_often_it_ran_today_on_its_row_and_its_panel() {
 }
 
 #[test]
+fn the_count_after_long_words_wraps_instead_of_being_cut() {
+    for size in [DESKTOP, PHONE] {
+        let height = |label: &str| {
+            let mut row = event("a", 0, false);
+            row["whenLabel"] = json!(label);
+            let rt = runtime_with(with(&[row]), size);
+            let elements = rt.elements();
+            let line = elements.iter().find(|e| e.key.as_deref() == Some("crew-routine-line-a")).expect("the line");
+            line.rect[3]
+        };
+        let long = "When Fake shop has something new (list_messages), checked every 5m, and only on weekdays";
+        assert!(height(long) >= 2.0 * height("Daily"), "at {size:?}");
+    }
+}
+
+#[test]
 fn a_run_says_how_many_items_were_new() {
     let mut s = State::default();
     crew::routines_scene(&mut s);
