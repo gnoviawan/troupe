@@ -116,7 +116,7 @@ start_app() {
 drive_crew() {
   start_fixture "$OUT/server" "$PORT" "$OUT/fixture.log" 0 || return 1
   start_app "$OUT/app-data" "$PORT" "$OUT/driver.sock" "$OUT/app-stdout.log"
-  E2E_APP_PID="$app_pid" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
+  E2E_APP_PID="$app_pid" E2E_PORT="$PORT" node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
   local drove=$?
   if [[ $drove -ne 0 ]] && ! kill -0 "$app_pid" 2>/dev/null; then
     echo "troupe-rune exited during the drive" >&2

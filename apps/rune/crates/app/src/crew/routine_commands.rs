@@ -19,6 +19,7 @@ use crate::sync::{CLOSED, Pending};
 const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
+const RUN_NEEDS_NEWER: &str = "Running a routine needs a newer Troupe server";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
@@ -39,6 +40,17 @@ pub(super) fn words(error: &WsError) -> String {
 /// The host will not turn on a one-time routine whose moment is gone.
 fn past(error: &WsError) -> bool {
     error.code == "VALIDATION_ERROR" && routines::time_has_passed(&error.message)
+}
+
+/// An older host takes no `revision` in this request. It did nothing, and it is never asked again
+/// without one: it would then act on a version nobody here has seen.
+fn takes_no_revision(error: &WsError) -> bool {
+    error.code == "VALIDATION_ERROR" && error.message.contains("unknown field `revision`")
+}
+
+/// The `crew_routine_run_now` payload: only the version on screen runs.
+pub(super) fn run_now(id: &str, revision: i64) -> Value {
+    json!({"routineId": id, "revision": revision})
 }
 
 fn fingerprint(kind: &str, payload: &Value) -> u64 {
@@ -76,12 +88,12 @@ impl State {
                     self.send_draft("crew_routine_approve", payload, Act::Approve(then), then);
                 }
                 Then::Close => self.crew_ui.routines.dialog = None,
-                Then::Try => self.try_routine(&id),
+                Then::Try => self.try_routine(&id, revision),
             }
             return;
         }
         let act = match draft.replaces() {
-            Some(old) => Act::Move(then, old.clone()),
+            Some(old) => Act::Move { then, old: old.clone(), revision: draft.revision },
             None => Act::Save(then),
         };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
@@ -100,8 +112,8 @@ impl State {
     }
 
     /// Run the dialog's routine once; it says so when the host has started it.
-    fn try_routine(&mut self, id: &str) {
-        self.send_draft("crew_routine_run_now", json!({"routineId": id}), Act::RunNow, Then::Try);
+    fn try_routine(&mut self, id: &str, revision: i64) {
+        self.send_draft("crew_routine_run_now", run_now(id, revision), Act::RunNow(id.to_owned()), Then::Try);
     }
 
     /// A row's or the panel's switch. On is an approval of the revision this device lists, so
@@ -141,10 +153,17 @@ impl State {
         self.routine_command("crew_routine_save", payload, Act::Missed(id.to_owned()));
     }
 
+    /// "Run now", from a row's menu or the panel: the version this device lists.
     pub(crate) fn run_routine(&mut self, id: &str) {
         self.crew_ui.routines.menu = None;
+        if let Some(revision) = self.crew_ui.routines.list.get(id).map(|r| r.revision) {
+            self.run_revision(id, revision);
+        }
+    }
+
+    fn run_revision(&mut self, id: &str, revision: i64) {
         if !self.routines_locked() {
-            self.routine_command("crew_routine_run_now", json!({"routineId": id}), Act::RunNow);
+            self.routine_command("crew_routine_run_now", run_now(id, revision), Act::RunNow(id.to_owned()));
         }
     }
 
@@ -219,7 +238,7 @@ impl State {
         }
         match act {
             Act::Save(then) | Act::Approve(then) => self.routine_saved(then, tag, result),
-            Act::Move(then, old) => {
+            Act::Move { then, old, revision } => {
                 let saved = result.is_ok();
                 self.routine_saved(then, tag, result);
                 // Another device may have approved the old one since. Then it is no proposal to
@@ -227,7 +246,8 @@ impl State {
                 let stored = self.crew_ui.routines.list.get(&old);
                 let kept = stored.filter(|r| saved && !r.proposed).map(|r| r.name.clone());
                 if saved && stored.is_some_and(|r| r.proposed) {
-                    self.routine_command("crew_routine_delete", json!({"routineId": old}), Act::Delete(old));
+                    let payload = json!({"routineId": old, "revision": revision});
+                    self.routine_command("crew_routine_delete", payload, Act::Replace(old));
                 } else if let Some(name) = kept {
                     log::info!("[crew.routines] the replaced proposal was approved elsewhere; keeping it");
                     let words = format!("{name} was approved elsewhere, so the old one stays too");
@@ -256,42 +276,76 @@ impl State {
                     self.routine_settled("Could not clear the failure", result);
                 }
             }
-            Act::RunNow => self.routine_started(tag, result),
+            Act::RunNow(id) => self.routine_started(&id, tag, result),
             Act::Stop => {
                 // A run that had already ended sends no frame of its own.
                 self.crew_ui.routines.runs_changed();
                 self.routine_settled("Could not stop it", result);
             }
             Act::Delete(id) => match result {
-                Ok(_) => {
-                    let ui = &mut self.crew_ui.routines;
-                    ui.list.remove(&id);
-                    if ui.panel.as_deref() == Some(id.as_str()) {
-                        ui.panel = None;
-                    }
-                }
+                Ok(_) => self.routine_deleted(&id),
                 Err(e) => self.toast_error("Could not delete the routine", &words(&e)),
+            },
+            Act::Replace(id) => match result {
+                Err(e) if e.code != "not_found" => self.replaced_stays(&id, &e),
+                _ => self.routine_deleted(&id),
             },
             Act::Ask(member) => self.asked(&member, tag, result),
             Act::List | Act::Refresh | Act::Runs(_) => {}
         }
     }
 
-    /// The host started a run, or refused to. The dialog that asked for it says which.
-    fn routine_started(&mut self, tag: u64, result: Result<Option<Value>, WsError>) {
+    fn routine_deleted(&mut self, id: &str) {
         let ui = &mut self.crew_ui.routines;
-        if result.is_ok() {
+        ui.list.remove(id);
+        if ui.panel.as_deref() == Some(id) {
+            ui.panel = None;
+        }
+    }
+
+    /// The proposal another member's copy took the place of is still there: say why, and leave it
+    /// to the user.
+    fn replaced_stays(&mut self, id: &str, error: &WsError) {
+        let name = self.crew_ui.routines.list.get(id).map_or("The proposal", |r| r.name.as_str());
+        let why = if takes_no_revision(error) {
+            format!("{name} is on both teammates. Taking it off the first one needs a newer Troupe server.")
+        } else if error.code == "REVISION_CONFLICT" {
+            format!("{name} just changed, so the first one stays too. Check it before you remove it.")
+        } else {
+            words(error)
+        };
+        log::info!("[crew.routines] the replaced proposal stays: {}", error.code);
+        self.toasts.push(self.now, ToastKind::Info, "Remove the old one yourself", Some(why.as_str()));
+        if error.code == "REVISION_CONFLICT" {
+            self.read_routines();
+        }
+    }
+
+    /// The host started a run, or refused to. The dialog that asked for it says which. A routine
+    /// that changed since it was on screen did not run: its newest version is shown instead.
+    fn routine_started(&mut self, id: &str, tag: u64, result: Result<Option<Value>, WsError>) {
+        let conflict = matches!(&result, Err(e) if e.code == "REVISION_CONFLICT");
+        let why = result.err().map(|e| if takes_no_revision(&e) { RUN_NEEDS_NEWER.to_owned() } else { words(&e) });
+        let ui = &mut self.crew_ui.routines;
+        if why.is_none() {
             ui.runs_changed();
         }
         if let Some(draft) = ui.dialog_of(tag) {
             draft.saving = None;
-            match result {
-                Ok(_) => draft.tried = true,
-                Err(e) => draft.error = Some((Field::Form, format!("It didn't start. {}", words(&e)))),
+            match why {
+                None => draft.tried = true,
+                Some(_) if conflict => draft.stale(),
+                Some(why) => draft.error = Some((Field::Form, format!("It didn't start. {why}"))),
             }
             ui.follow_dialog();
-        } else if let Err(e) = result {
-            self.toast_error("Could not run it now", &words(&e));
+        } else if let Some(why) = why {
+            self.toast_error("Could not run it now", &why);
+            if conflict {
+                self.show_changed(id);
+            }
+        }
+        if conflict {
+            self.read_routines();
         }
     }
 
@@ -334,9 +388,9 @@ impl State {
                         if let Some(draft) = &mut ui.dialog {
                             draft.saved(&routine);
                         }
-                        self.try_routine(&routine.id);
+                        self.try_routine(&routine.id, routine.revision);
                     }
-                    (Then::Try, Some(routine)) => self.run_routine(&routine.id),
+                    (Then::Try, Some(routine)) => self.run_revision(&routine.id, routine.revision),
                     (Then::Try, None) => {
                         if let Some(draft) = ui.dialog_of(tag) {
                             draft.saving = None;

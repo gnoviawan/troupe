@@ -8,7 +8,9 @@ The job is intentionally a live end-to-end test, not a set of mocked view-model 
 2. `run-crew-e2e.sh` starts the real `troupe-rune` desktop binary under Xvfb, attached to that server over loopback, with a throwaway app data directory.
 3. `drive-crew.mjs` drives the running window through Rune's automation socket (`RUNE_DRIVE_SOCK`), clicking keyed controls or the centre of the element carrying the visible label. It does not use hard-coded coordinates.
 
-The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, and the 390×844 phone-width member list and chat.
+The journey covers the Crew zero state, hiring, the member rail, the member chat and a deterministic fake-agent reply, Simple/Detailed, pause/resume, let-go confirmation, the suggested-id retry after rehiring a let-go name, an event routine on a fake app, and the 390×844 phone-width member list and chat.
+
+The app cannot make an event routine yet. `event-routines.ts` asks the host for two of them on `fake-app.ts`, a small MCP server: one counts ("Not yet today") and one fails its first check, which comes within half a minute. A real new item would take the host's shortest cadence, five minutes, so no run is waited for.
 
 After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 

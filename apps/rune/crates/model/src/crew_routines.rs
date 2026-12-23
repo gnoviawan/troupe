@@ -62,6 +62,21 @@ pub enum RunStatus {
     Unknown,
 }
 
+/// What started a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    #[default]
+    Scheduled,
+    CatchUp,
+    Manual,
+    /// Something new in an app.
+    Event,
+    /// A start this client does not know yet.
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastRun {
@@ -104,6 +119,16 @@ pub struct CrewRoutine {
     /// Failed runs nobody has looked at yet.
     #[serde(default)]
     pub unseen_failures: u32,
+    /// How often something arrived for it since midnight. Only a host that runs event routines
+    /// sends it, and only on those.
+    #[serde(default)]
+    pub events_today: Option<u32>,
+    /// Its app checks have failed since the last one that worked.
+    #[serde(default)]
+    pub failing: Option<bool>,
+    /// An event routine's next app check, or a clock routine's next slot.
+    #[serde(default)]
+    pub next_run_at: Option<i64>,
 }
 
 impl CrewRoutine {
@@ -111,6 +136,18 @@ impl CrewRoutine {
     #[must_use]
     pub fn is_event(&self) -> bool {
         self.when.get("kind").and_then(Value::as_str) == Some("app_items")
+    }
+
+    /// It is on, and its app cannot be checked right now.
+    #[must_use]
+    pub fn is_failing(&self) -> bool {
+        self.enabled && !self.proposed && self.failing == Some(true)
+    }
+
+    /// The app its checks read, by registry id.
+    #[must_use]
+    pub fn app_id(&self) -> Option<&str> {
+        self.when.get("server_id").and_then(Value::as_str)
     }
 
     /// A one-time routine whose moment is gone. The host turned it off when that came, and it
@@ -150,6 +187,11 @@ pub struct RoutineRun {
     pub summary: Option<String>,
     #[serde(default)]
     pub chat_id: Option<String>,
+    #[serde(default)]
+    pub trigger: Trigger,
+    /// How many new items an event run was started with.
+    #[serde(default)]
+    pub event_count: Option<u32>,
 }
 
 impl RoutineRun {
@@ -159,18 +201,28 @@ impl RoutineRun {
         self.finished_at.unwrap_or(self.started_at)
     }
 
-    /// It started well after its slot.
+    /// It started well after its slot. What an app brings has no slot to be late for.
     #[must_use]
     pub fn late(&self) -> bool {
-        self.status == RunStatus::Succeeded && self.started_at - self.scheduled_for > LATE_MS
+        self.status == RunStatus::Succeeded
+            && self.trigger != Trigger::Event
+            && self.started_at - self.scheduled_for > LATE_MS
     }
 
-    /// The app that stopped it, when signing in again would fix it.
+    /// What was wrong with the app it needed, when that is why it failed.
     #[must_use]
-    pub fn signed_out_app(&self) -> Option<&str> {
-        let reason = self.stop_reason.as_deref()?;
-        let app = reason.strip_prefix("app_unavailable")?.trim_start_matches(':').trim();
-        (self.status == RunStatus::Failed).then_some(app)
+    pub fn app_problem(&self) -> Option<AppProblem<'_>> {
+        self.stop_reason.as_deref().filter(|_| self.status == RunStatus::Failed).and_then(AppProblem::parse)
+    }
+
+    /// `words` with how much the app brought: "Answered two emails · 3 new items".
+    #[must_use]
+    pub fn with_items(&self, words: String) -> String {
+        match self.event_count {
+            None | Some(0) => words,
+            Some(1) => format!("{words} · 1 new item"),
+            Some(n) => format!("{words} · {n} new items"),
+        }
     }
 
     fn summary(&self) -> Option<&str> {
@@ -207,6 +259,62 @@ impl RoutineRun {
     }
 }
 
+/// What puts an app problem right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remedy {
+    /// Sign in to the app again.
+    SignIn,
+    /// Change the routine, or the apps its member has.
+    Edit,
+    /// Nothing here: the next check may work.
+    Wait,
+}
+
+/// Why the host could not check a routine's app: the reason code, and the app's name behind it.
+/// `app_not_connected` has no name, and nor may the reason of an older host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppProblem<'a> {
+    code: &'a str,
+    pub app: Option<&'a str>,
+}
+
+impl<'a> AppProblem<'a> {
+    /// None for a reason that is not about an app. The name is all that follows the first colon,
+    /// since it may hold more of them.
+    #[must_use]
+    pub fn parse(reason: &'a str) -> Option<AppProblem<'a>> {
+        let (code, app) = reason.split_once(':').map_or((reason, ""), |(code, app)| (code, app.trim()));
+        let code = code.trim();
+        code.starts_with("app_").then_some(AppProblem { code, app: (!app.is_empty()).then_some(app) })
+    }
+
+    #[must_use]
+    pub fn words(&self, member: &str) -> String {
+        let first = self.app.unwrap_or("An app");
+        let app = self.app.unwrap_or("an app");
+        match self.code {
+            "app_sign_in_needed" => format!("{first} needs you to sign in"),
+            "app_unavailable" => format!("{first} didn't answer"),
+            "app_not_connected" => format!("{member} no longer has this app"),
+            "app_tool_missing" => format!("{first} no longer offers this check"),
+            "app_tool_not_read_only" => format!("Troupe can't check {app} safely"),
+            "app_check_failed" | "app_items_invalid" => format!("Couldn't read what's new in {app}"),
+            "app_items_too_many" => format!("{first} lists too much at once"),
+            _ => format!("Couldn't check {app}"),
+        }
+    }
+
+    #[must_use]
+    pub fn remedy(&self) -> Remedy {
+        match self.code {
+            "app_sign_in_needed" => Remedy::SignIn,
+            "app_not_connected" | "app_tool_missing" | "app_tool_not_read_only" | "app_check_failed"
+            | "app_items_invalid" | "app_items_too_many" => Remedy::Edit,
+            _ => Remedy::Wait,
+        }
+    }
+}
+
 /// Why a one-time routine failed at its only slot. A repeating routine is skipped for the same
 /// reasons, and its next slot makes up for it.
 fn only_slot_words(reason: &str, member: &str) -> Option<String> {
@@ -228,10 +336,8 @@ pub fn time_has_passed(message: &str) -> bool {
 /// A run's stop reason in plain words.
 #[must_use]
 pub fn reason_words(reason: &str, member: &str) -> String {
-    if let Some(app) = reason.strip_prefix("app_unavailable") {
-        let app = app.trim_start_matches(':').trim();
-        let app = if app.is_empty() { "An app" } else { app };
-        return format!("{app} is signed out or unavailable");
+    if let Some(problem) = AppProblem::parse(reason) {
+        return problem.words(member);
     }
     match reason {
         "paused" => "Paused, didn't run".to_owned(),
@@ -239,7 +345,6 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "missed" => "Skipped, the computer was asleep".to_owned(),
         "still_working" => "Still working after 2 hours".to_owned(),
         "member_gone" => format!("{member} isn't on the crew any more"),
-        "app_items_invalid" => "Couldn't read what's new".to_owned(),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
         "agent_not_installed" => format!("{member}'s agent isn't installed"),

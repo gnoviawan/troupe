@@ -75,16 +75,18 @@ pub(crate) enum Act {
     Refresh,
     Runs(RunsOf),
     Save(Then),
-    /// A save for another member, in place of this proposal.
-    Move(Then, String),
+    /// A save for another member, in place of the proposal `old`, seen here at `revision`.
+    Move { then: Then, old: String, revision: i64 },
     Approve(Then),
     Enable(String),
     /// The panel's asleep setting.
     Missed(String),
     Seen(String),
-    RunNow,
+    RunNow(String),
     Stop,
     Delete(String),
+    /// The delete of a proposal whose copy another member now has.
+    Replace(String),
     Ask(String),
 }
 
@@ -237,7 +239,10 @@ impl State {
         if week {
             changed |= self.read_runs(RunsOf::Week);
         }
-        if let Some(id) = about.filter(|_| self.crew_ui.about_tab == AboutTab::Routines) {
+        // The phone lists the routines on the Job tab too, where a failing one says why.
+        let list = &self.crew_ui.routines.list;
+        let why = |id: &String| list.of(id).iter().any(|r| r.is_failing());
+        if let Some(id) = about.filter(|id| self.crew_ui.about_tab == AboutTab::Routines || why(id)) {
             changed |= self.read_runs(RunsOf::Member(id));
         }
         if let Some(id) = panel {
@@ -437,7 +442,7 @@ impl State {
         true
     }
 
-    /// A row's switch was refused because the routine changed. The row does not show its
+    /// A row's switch or run was refused because the routine changed. The row does not show its
     /// message, so open the panel, unless the user has moved on.
     pub(super) fn show_changed(&mut self, id: &str) {
         let ui = &self.crew_ui.routines;

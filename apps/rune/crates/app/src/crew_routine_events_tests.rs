@@ -1,0 +1,236 @@
+//! Running the version on screen, and what an event routine says of its app: the count, the
+//! reason its checks fail, and the button that puts it right.
+
+use model::crew::CrewPage;
+use rune::Runtime;
+use serde_json::{Value, json};
+
+use crate::crew::about_state::AboutTab;
+use crate::crew::routine_draft::Field;
+use crate::crew::routines::{RunsOf, Then};
+use crate::crew_routines_tests::{answer, calls, dialog, frame, routine, with};
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+const UNKNOWN_FIELD: &str = "malformed routine request: unknown field `revision`, expected `routineId`";
+
+fn reads(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+fn toasted(s: &State) -> Option<String> {
+    s.toasts.visible().last().and_then(|t| t.description.clone())
+}
+
+fn event(id: &str, times: u32, failing: bool) -> Value {
+    let mut out = routine(id);
+    out["when"] = json!({"kind": "app_items", "server_id": "mail"});
+    out["whenLabel"] = json!("Within 10 minutes");
+    out["eventsToday"] = json!(times);
+    out["failing"] = json!(failing);
+    out
+}
+
+/// A run of "a" that ended a minute ago.
+fn failed(id: &str, reason: &str) -> Value {
+    let at = crate::ids::now_ms() as i64 - 60_000;
+    json!({
+        "runId": id, "routineId": "a", "memberId": "mia", "routineName": "Morning sweep", "trigger": "event",
+        "scheduledFor": at, "startedAt": at, "finishedAt": at, "status": "failed", "stopReason": reason,
+    })
+}
+
+fn broken(times: u32, failing: bool, reason: &str) -> State {
+    let mut out = event("a", times, failing);
+    out["lastRun"] = json!({"runId": "r", "status": "failed", "finishedAt": crate::ids::now_ms() as i64 - 60_000});
+    out["unseenFailures"] = json!(1);
+    let mut s = with(&[out]);
+    s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": [failed("r", reason)] }));
+    s
+}
+
+fn registry(s: &mut State, servers: Value) {
+    let acp = &mut s.session.chat.acp;
+    acp.mcp_servers = serde_json::from_value(servers).expect("servers");
+    acp.mcp_servers_loaded = true;
+}
+
+#[test]
+fn run_now_runs_the_version_on_the_row_and_only_that_one() {
+    let mut s = with(&[routine("a")]);
+    s.run_routine("a");
+    assert_eq!(calls(&s, "crew_routine_run_now")[0].1, json!({"routineId": "a", "revision": 4}));
+    answer(&mut s, "crew_routine_run_now", Err(("REVISION_CONFLICT", "it is at revision 5")));
+    let why = toasted(&s).expect("a reason");
+    assert!(why.starts_with("This routine just changed."), "{why}");
+    assert_eq!(s.crew_ui.routines.panel.as_deref(), Some("a"), "the newest version is on screen");
+    let mut newer = routine("a");
+    newer["revision"] = json!(5);
+    answer(&mut s, "crew_routines", Ok(json!({ "routines": [newer] })));
+    assert_eq!(calls(&s, "crew_routine_run_now").len(), 1, "a conflict runs nothing");
+    s.run_routine("a");
+    assert_eq!(calls(&s, "crew_routine_run_now")[1].1["revision"], 5);
+}
+
+#[test]
+fn a_try_of_a_version_that_changed_shows_the_new_one_and_runs_nothing() {
+    let mut s = with(&[routine("a")]);
+    s.edit_routine("a");
+    s.submit_routine(Then::Try);
+    assert_eq!(calls(&s, "crew_routine_run_now")[0].1, json!({"routineId": "a", "revision": 4}));
+    answer(&mut s, "crew_routine_run_now", Err(("REVISION_CONFLICT", "it is at revision 5")));
+    let mut newer = routine("a");
+    newer["revision"] = json!(5);
+    newer["message"] = json!("Their words.");
+    answer(&mut s, "crew_routines", Ok(json!({ "routines": [newer] })));
+    assert_eq!(dialog(&s).message.text, "Their words.");
+    let said = matches!(&dialog(&s).error, Some((Field::Form, why)) if why.starts_with("This routine just changed"));
+    assert!(said && !dialog(&s).tried && dialog(&s).saving.is_none());
+    assert_eq!(calls(&s, "crew_routine_run_now").len(), 1);
+}
+
+#[test]
+fn a_host_that_cannot_check_the_version_runs_nothing_and_is_not_asked_without_it() {
+    let words = "Running a routine needs a newer Troupe server";
+    let mut s = with(&[routine("a")]);
+    s.run_routine("a");
+    answer(&mut s, "crew_routine_run_now", Err(("VALIDATION_ERROR", UNKNOWN_FIELD)));
+    assert_eq!(toasted(&s).as_deref(), Some(words));
+    s.edit_routine("a");
+    s.submit_routine(Then::Try);
+    answer(&mut s, "crew_routine_run_now", Err(("VALIDATION_ERROR", UNKNOWN_FIELD)));
+    assert!(matches!(&dialog(&s).error, Some((Field::Form, why)) if why.contains(words)));
+    let sent = calls(&s, "crew_routine_run_now");
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|call| call.1["revision"] == 4));
+}
+
+#[test]
+fn an_event_routine_says_how_often_it_ran_today_on_its_row_and_its_panel() {
+    for size in [DESKTOP, PHONE] {
+        for (times, words) in [(0, "Not yet today"), (1, "once today"), (6, "6 times today")] {
+            let rt = runtime_with(with(&[event("a", times, false)]), size);
+            assert!(reads(&rt, &format!("Within 10 minutes · {words}")), "the row at {size:?}: {words}");
+            assert!(!present(&rt, "crew-routine-failing-a"));
+            let mut s = with(&[event("a", times, false)]);
+            s.crew_ui.routines.panel = Some("a".into());
+            let rt = runtime_with(s, size);
+            assert!(reads(&rt, &format!("Mia · Within 10 minutes · {words}")), "the panel at {size:?}: {words}");
+            assert!(!present(&rt, "crew-routine-panel-failing"));
+        }
+    }
+}
+
+#[test]
+fn a_run_says_how_many_items_were_new() {
+    let mut s = State::default();
+    crew::routines_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(reads(&rt, "When a customer emails · replied to Bu Sari about beans stock · 3 new items"));
+    let mut s = State::default();
+    crew::panel_sign_in_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(reads(&rt, "Sorted one invoice · 1 new item"));
+}
+
+#[test]
+fn failing_checks_say_why_beside_the_count_with_the_button_that_helps() {
+    for (reason, words, button) in [
+        ("app_sign_in_needed: Mail", "Mail needs you to sign in", Some("Fix")),
+        ("app_not_connected", "Mia no longer has this app", Some("Edit")),
+        ("app_items_invalid: Mail", "Couldn't read what's new in Mail", Some("Edit")),
+        ("app_unavailable: Mail", "Mail didn't answer", None),
+    ] {
+        for size in [DESKTOP, PHONE] {
+            for (key, count) in [
+                ("crew-routine-failing-a", "Within 10 minutes · 6 times today"),
+                ("crew-routine-panel-failing", "Mia · Within 10 minutes · 6 times today"),
+            ] {
+                let mut s = broken(6, true, reason);
+                s.crew_ui.routines.panel = (key == "crew-routine-panel-failing").then(|| "a".to_owned());
+                let rt = runtime_with(s, size);
+                assert!(reads(&rt, count), "{key} at {size:?}: {reason}");
+                let line = format!("{key}-why");
+                let elements = rt.elements();
+                let why = elements.iter().find(|e| e.key.as_deref() == Some(line.as_str())).expect("a reason");
+                assert_eq!(why.text.as_deref(), Some(words), "{key} at {size:?}");
+                assert_eq!(present(&rt, &format!("{key}-fix")), button.is_some(), "{key}: {reason}");
+                if let Some(button) = button {
+                    assert!(reads(&rt, button), "{reason}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_app_that_works_again_leaves_only_the_count() {
+    let rt = runtime_with(broken(2, false, "app_unavailable: Mail"), DESKTOP);
+    assert!(reads(&rt, "Within 10 minutes · 2 times today"));
+    assert!(!present(&rt, "crew-routine-failing-a"));
+    // A turn that failed is still news.
+    let rt = runtime_with(broken(2, false, "turn_failed"), DESKTOP);
+    let failed = |e: &str| e.starts_with("Within 10 minutes · Failed") && e.ends_with("Mia couldn't finish it");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(failed)));
+}
+
+#[test]
+fn the_phones_job_tab_reads_the_runs_of_a_failing_routine_and_only_then() {
+    for (failing, reads) in [(false, 0), (true, 1)] {
+        let mut s = State::default();
+        crew::about_scene(&mut s);
+        s.session.status = client::link::Status::Live;
+        s.select_about_tab(AboutTab::Job);
+        s.crew_routines_tick();
+        frame(&mut s, &[event("a", 0, failing)]);
+        s.crew_routines_tick();
+        assert_eq!(calls(&s, "crew_routine_runs").len(), reads);
+    }
+}
+
+#[test]
+fn fix_opens_the_app_the_check_named() {
+    let mut s = broken(6, true, "app_sign_in_needed: Shop: mail");
+    // The routine reads "mail" by id; the reason names another server.
+    registry(&mut s, json!([
+        {"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"},
+        {"id": "shop", "name": "Shop: mail", "type": "http", "url": "https://shop.example.com"},
+    ]));
+    s.crew_ui.routines.panel = Some("a".into());
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    tap_settled(&mut rt, "crew-routine-panel-failing-fix");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
+    assert_eq!(rt.state.crew_apps.sheet.as_deref(), Some("shop"));
+    assert!(rt.state.crew_ui.routines.panel.is_none());
+
+    // Renamed since: the routine's own app is the next best.
+    let mut s = broken(6, true, "app_sign_in_needed: Old name");
+    registry(&mut s, json!([{"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"}]));
+    s.fix_routine_app("mia", Some("Old name"), Some("mail"));
+    assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
+}
+
+#[test]
+fn fix_opens_abilities_for_an_app_this_device_does_not_know() {
+    let mut s = broken(6, true, "app_sign_in_needed: Mail");
+    registry(&mut s, json!([]));
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-routine-run-open-r");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
+    assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Abilities);
+}
+
+#[test]
+fn edit_opens_the_routine_to_change_and_is_not_offered_where_it_cannot_be() {
+    let mut rt = runtime_with(broken(0, true, "app_tool_missing: Mail"), DESKTOP);
+    tap_settled(&mut rt, "crew-routine-failing-a-fix");
+    assert_eq!(dialog(&rt.state).routine.as_deref(), Some("a"));
+    assert!(!present(&rt, "crew-routine-next"), "what an app brings has no next time");
+    let mut s = broken(0, true, "app_tool_missing: Mail");
+    s.crew.read_only = true;
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-routine-failing-a") && !present(&rt, "crew-routine-failing-a-fix"));
+}

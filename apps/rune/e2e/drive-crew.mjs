@@ -754,6 +754,42 @@ async function run() {
     return shot
   })
 
+  await step('see an event routine count today and another say why its app fails', async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    const script = join(import.meta.dirname, 'event-routines.ts')
+    const { stdout } = await execFileAsync('bun', [script, 'ana-2'], { timeout: 90_000 })
+    const { counting, failing } = JSON.parse(stdout.trim().split('\n').at(-1))
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    const count = { key: `crew-routine-line-${counting}`, contains: 'Not yet today' }
+    await poll("the event routine's count", count, 20_000)
+    // The host looks at a new routine's app within half a minute.
+    const why = "Couldn't read what's new in Fake shop"
+    await poll(
+      'why the check failed',
+      { key: `crew-routine-failing-${failing}-why`, text: why },
+      90_000
+    )
+    const rows = await snapSettled('routine-events')
+    await clickKey(`crew-routine-${failing}`)
+    await poll(
+      'the reason in its panel',
+      { key: 'crew-routine-panel-failing-why', text: why },
+      10_000
+    )
+    const panel = await snapSettled('routine-event-panel')
+    await clickKey('crew-routine-panel-failing-fix')
+    await poll('the routine to edit', { key: 'crew-routine-dialog' }, 10_000)
+    const edit = await snapSettled('routine-event-edit')
+    await keyPress('Escape')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    await keyPress('Escape')
+    await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    await clickKey('crew-about-back')
+    await waitForComposerReady()
+    return `${rows}, ${panel}, ${edit}`
+  })
+
   await step(
     'resize to a 390×844 phone window, visit its pages and show the member list drawer',
     async () => {

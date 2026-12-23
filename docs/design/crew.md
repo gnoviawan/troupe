@@ -27,19 +27,25 @@ Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
 
 The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
 
+A face the client picks, here or on the hire form, is one no member has: a job's own face changes colour first, then character, when somebody already wears it. A face the user picked stays.
+
 Today with nobody hired asks the same question. Its answer opens the same people inside Crew, and Today comes back once they are hired.
 
 Snapshot scenes: `crew-welcome`, `crew-welcome-code`, `crew-welcome-off`, `crew-first-ai`, `crew-first-ai-failed`, `crew-first-ai-installing`, `crew-first-meet`, `crew-first-suggested`, `crew-first-hiring`, `crew-first-apps`, `crew-first-apps-empty`, `crew-zero`. A phone draws the same scenes in a narrow window. The live drive is `apps/rune/e2e/drive-crew-first-run.mjs`.
 
 ## Schedule and Activity
 
-**Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member.
+**Schedule** shows today and the next seven days. A run takes the place of its slot. A routine with more than four slots in a day is one row, and one started by an event is one "All day" row under Today; a run that failed, was stopped or is still going always keeps its own row. Proposals to check come first, paused routines last. "All routines" lists them by member. The sentence box starts on the member last used on this device, and its picker keeps the text. In the routine dialog another member can be picked until the routine is turned on: the host never moves a routine, so the client saves a new one and then deletes the proposal at the revision it was opened on, unless the proposal was turned on meanwhile. Then both stay, and a dialog still open goes back to the routine's own member. When the proposal changed, or the host is too old to check the revision, it stays too and a note says "Remove the old one yourself".
+
+Run now and Try it now run the revision on screen, and nothing else. When the routine changed meanwhile nothing runs: the newest version opens with "This routine just changed". A host too old to check the revision runs nothing, and the client says so instead of asking again without it.
+
+An event routine starts when something new shows up in an app. Its row and its panel say how often that was today ("6 times today", "Not yet today"), from the host's own count, and a run says how much was new ("3 new items"). It has no next slot, and none is claimed. While its app checks fail, a line under the count says why, with a warning colour on the icon only, and the button that helps: **Fix** opens the app to sign in again, or the member's Abilities when this device does not know the app; **Edit** opens the routine. An app that only did not answer gets no button. The same buttons stand on the failed run in Recent runs and in Activity.
 
 **Activity** joins the approval ledger and the routine runs of the last seven days, newest first, at most 200 rows. Requests of Code chats are left out: they name no member. A request or run of someone who left is "A past teammate". An unanswered request that ended is "Leo's request to … ran out", under All only. A failed run "didn't finish", and its second line says why. A rule is named only when it was made before the request; otherwise the row says "Without asking".
 
 The host lists at most 100 runs and 50 resolved requests, Code chats' included. When that may leave out part of what a page shows, Activity and Schedule say "Shows the last …", counts read "3+" or "At least 3", and an empty segment speaks only of what was listed. A full list that reaches back past the page's days is not cut, and nothing is said. A host without the ledger shows runs only, and one without routines shows requests only.
 
-On a phone both pages sit under the shell's header and above its tab bar. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`.
+On a phone both pages sit under the shell's header and above its tab bar. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`, and for event routines `crew-routines`, `crew-routines-failing` and `crew-routine-sign-in`.
 
 ## Apps
 

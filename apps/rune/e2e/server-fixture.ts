@@ -14,21 +14,19 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
+import { TOKEN, Ws } from './server-ws'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
 const PORT = Number(process.env.E2E_PORT ?? 8288)
 const OUT = resolve(required('E2E_OUT'))
-const TOKEN = 'rune-crew-e2e-token'
 const FIRST_RUN = process.env.E2E_FIRST_RUN === '1'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 
@@ -54,75 +52,6 @@ function required(name: string): string {
   const value = process.env[name]?.trim()
   if (!value) throw new Error(`${name} is required`)
   return value
-}
-
-type Frame = {
-  id?: string
-  type?: string
-  ok?: boolean
-  payload?: Record<string, unknown>
-  err?: { code?: string; message?: string }
-}
-
-/** One authenticated `/ws` connection with id-correlated requests. */
-class Ws {
-  private next = 0
-  private readonly waiters = new Map<string, (frame: Frame) => void>()
-
-  private constructor(private readonly socket: WebSocket) {
-    socket.addEventListener('message', (event) => {
-      let frame: Frame
-      try {
-        frame = JSON.parse(String(event.data)) as Frame
-      } catch {
-        return
-      }
-      if (frame.id && frame.ok !== undefined) {
-        this.waiters.get(frame.id)?.(frame)
-        this.waiters.delete(frame.id)
-      }
-    })
-  }
-
-  static async open(): Promise<Ws> {
-    const socket = new WebSocket(`ws://127.0.0.1:${PORT}/ws`)
-    await new Promise<void>((done, fail) => {
-      socket.addEventListener('open', () => done(), { once: true })
-      socket.addEventListener('error', () => fail(new Error('ws open failed')), { once: true })
-    })
-    const ws = new Ws(socket)
-    await ws.request('authenticate', {
-      token: TOKEN,
-      protocolVersion: WS_PROTOCOL_VERSION,
-      deviceId: 'rune-crew-e2e-fixture',
-      clientInstanceId: `fixture-${randomUUID()}`
-    })
-    return ws
-  }
-
-  request<T = Record<string, unknown>>(
-    type: string,
-    payload: unknown,
-    timeoutMs = 30_000
-  ): Promise<T> {
-    const id = `fx-${++this.next}`
-    return new Promise<T>((done, fail) => {
-      const timer = setTimeout(() => {
-        this.waiters.delete(id)
-        fail(new Error(`${type} timed out after ${timeoutMs} ms`))
-      }, timeoutMs)
-      this.waiters.set(id, (frame) => {
-        clearTimeout(timer)
-        if (frame.ok) done((frame.payload ?? {}) as T)
-        else fail(new Error(`${type} refused: ${frame.err?.code} ${frame.err?.message}`))
-      })
-      this.socket.send(JSON.stringify({ id, type, payload }))
-    })
-  }
-
-  close(): void {
-    this.socket.close()
-  }
 }
 
 async function waitForHealth(timeoutMs = 60_000): Promise<void> {
@@ -207,7 +136,7 @@ class Fixture {
 
   /** The fake agent in the shared agent list, so Hire and the host resolver see it. */
   private async seedAgent(): Promise<void> {
-    const ws = await Ws.open()
+    const ws = await Ws.open(PORT)
     try {
       const key = 'shared/lww/acp/agents'
       const current = await ws.request<{ revision?: number }>('store_read', { key })
@@ -235,7 +164,7 @@ class Fixture {
    * (the hire form's "Retry as ana-2") lands on the toast instead.
    */
   private async seedAppSettings(): Promise<void> {
-    const ws = await Ws.open()
+    const ws = await Ws.open(PORT)
     try {
       const key = 'shared/lww/settings/app'
       const current = await ws.request<{ revision?: number }>('store_read', { key })

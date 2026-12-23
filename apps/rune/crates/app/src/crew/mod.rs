@@ -54,6 +54,7 @@ mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod rail;
+mod routine_app;
 pub(crate) mod routine_ask;
 mod routine_commands;
 mod routine_dialog;
@@ -64,7 +65,8 @@ mod routine_scenes;
 pub use routine_scenes::{
     about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_scene,
     dialog_new_scene, dialog_off_scene, dialog_proposal_scene, marker_detailed_scene, marker_simple_scene,
-    once_failed_scene, panel_scene, routines_empty_scene, routines_paused_scene,
+    once_failed_scene, panel_scene, panel_sign_in_scene, routines_empty_scene, routines_failing_scene,
+    routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
     today_columns_scene,
 };

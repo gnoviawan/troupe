@@ -11,6 +11,8 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::local_time;
+use super::routine_app::{count_today, failing_line};
+use super::routine_commands::run_now;
 use super::routine_parts::{
     MISSED_LABELS, choices, last_failure, missed_at, paused_note, picker, runs_failed, time, when_words,
 };
@@ -108,8 +110,9 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
         toggle = toggle.on_press(move |s: &mut State| s.set_routine_enabled(&id, !on));
     }
     let (run, edit) = (routine.id.clone(), routine.id.clone());
-    let running = s.routine_busy("crew_routine_run_now", &json!({"routineId": routine.id}));
+    let running = s.routine_busy("crew_routine_run_now", &run_now(&routine.id, routine.revision));
     let height = if touch { 44.0 } else { 28.0 };
+    let when = [Some(when_words(routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
     let out = section(t, "crew-routine-panel-about")
         .child(
@@ -130,7 +133,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
                                 .wrap(),
                         )
                         .child(
-                            text(format!("{} · {}", m.name, when_words(routine)))
+                            text(format!("{} · {when}", m.name))
                                 .key("crew-routine-panel-when")
                                 .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
                                 .color(c.muted_foreground)
@@ -181,7 +184,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
                 ),
         )
     } else {
-        out
+        out.children(failing_line(s, t, m, routine, "crew-routine-panel-failing", touch))
     };
     out.child(
         row()
@@ -277,7 +280,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     let words = match run.status {
         // The word says who stopped it.
         RunStatus::Cancelled => format!("Stopped at {}", local_time::clock(run.at())),
-        _ => run.line(&m.name, local_time::clock),
+        _ => run.with_items(run.line(&m.name, local_time::clock)),
     };
     let mark = if run.status == RunStatus::Running {
         ui::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false)

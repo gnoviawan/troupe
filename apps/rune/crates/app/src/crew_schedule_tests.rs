@@ -119,10 +119,34 @@ fn a_proposal_for_another_member_is_saved_as_theirs_and_the_first_one_goes() {
     theirs["memberId"] = json!("leo");
     answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
     assert!(s.crew_ui.routines.dialog.is_none());
-    assert_eq!(calls(&s, "crew_routine_delete")[0].1, json!({"routineId": "p"}));
+    assert_eq!(calls(&s, "crew_routine_delete")[0].1, json!({"routineId": "p", "revision": 4}));
     answer(&mut s, "crew_routine_delete", Ok(json!({})));
     let left: Vec<&str> = s.crew_ui.routines.list.all().iter().map(|r| r.id.as_str()).collect();
     assert_eq!(left, ["new"]);
+}
+
+#[test]
+fn a_proposal_whose_copy_was_saved_stays_when_the_host_cannot_check_it_first() {
+    for (code, message, reads) in [
+        ("VALIDATION_ERROR", "malformed routine request: unknown field `revision`, expected `routineId`", 0),
+        ("REVISION_CONFLICT", "it is at revision 5", 1),
+    ] {
+        let mut s = moving();
+        s.submit_routine(Then::Close);
+        let mut theirs = routine("new");
+        theirs["memberId"] = json!("leo");
+        answer(&mut s, "crew_routine_save", Ok(json!({ "routine": theirs })));
+        answer(&mut s, "crew_routine_delete", Err((code, message)));
+        assert_eq!(calls(&s, "crew_routine_delete").len(), 1, "never again without its revision");
+        assert!(s.crew_ui.routines.list.get("p").is_some_and(|r| r.proposed), "{code}: the old one stays");
+        assert!(s.toasts.visible().iter().any(|t| t.title == "Remove the old one yourself"), "{code}");
+        assert_eq!(calls(&s, "crew_routines").len() - opened(), reads, "{code}");
+    }
+}
+
+/// Opening a dialog reads the list once, for its next runs.
+fn opened() -> usize {
+    calls(&moving(), "crew_routines").len()
 }
 
 /// Mia's proposal "p", open here and being given to Leo.

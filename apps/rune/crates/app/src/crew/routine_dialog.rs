@@ -272,6 +272,10 @@ fn when_words(draft: &Draft) -> String {
 
 /// When it runs next, so a schedule can be checked against the calendar.
 fn next_words(draft: &Draft) -> Option<String> {
+    // What an app brings has no next time to show.
+    if draft.event {
+        return None;
+    }
     let now = crate::ids::now_ms() as i64;
     let slots = draft.next(now)?;
     if slots.is_empty() {
