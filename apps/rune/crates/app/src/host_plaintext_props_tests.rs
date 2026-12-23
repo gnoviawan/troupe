@@ -9,7 +9,8 @@
 //! lands exactly on the next pending deadline or 1 ms before it. A retry step (the clock to the
 //! next deadline, a request, its probe answering, mostly inconclusively) chains probe back-offs,
 //! and a stretch of up to eight inconclusive retries reaches their cap. Another step has the relay
-//! refuse on a route reply while a probe is out. The steps are:
+//! refuse on a route reply while a probe is out, which may answer after the refusal lapsed.
+//! The steps are:
 //! - requests, some of them bare health probes;
 //! - answers to the current probe and to a superseded one;
 //! - any route reply;
@@ -23,7 +24,7 @@
 //!
 //! One consequence is also checked on the output alone: no workspace request is sent while an
 //! `E2EE_ONLY` refusal from the relay stands, that is within 30 s of it with nothing since that
-//! allowed the route. An inconclusive probe answer also ends it for now, which is bug #3417.
+//! allowed the route.
 
 use client::http::{HttpError, HttpRequest};
 use proptest::prelude::*;
@@ -123,18 +124,20 @@ fn retry_answer() -> impl Strategy<Value = Answer> {
 /// The run: random steps, where a retry is the clock moving to the next deadline, a request,
 /// and its probe answering.
 fn run_steps() -> impl Strategy<Value = Vec<(Gap, Step)>> {
+    // A probe this slow answers when the refusal has just lapsed, or later.
+    let slow = prop_oneof![2 => Just(None), 1 => (30_000u32..=35_000).prop_map(Some)];
     let one = prop_oneof![
         3 => (gap(), step()).prop_map(|s| vec![s]),
         1 => retry_answer().prop_map(|answer| {
             vec![(Gap::At, Step::Admit(false)), (Gap::Ms(0), Step::Settle(answer))]
         }),
-        // A route reply that refuses while a probe is out, then the probe's own answer, a fleet
-        // list and a request.
-        1 => (0u32..=2_000, answer(), verdict()).prop_map(|(ms, answer, fleet)| {
+        // A route reply that refuses while a probe is out, then the probe's own answer (sometimes
+        // after the refusal has lapsed), a fleet list and a request.
+        1 => (0u32..=2_000, slow, answer(), verdict()).prop_map(|(ms, slow, answer, fleet)| {
             vec![
                 (Gap::At, Step::Admit(false)),
                 (Gap::Ms(ms), Step::Learn(Answer::E2eeOnly)),
-                (Gap::Ms(ms), Step::Settle(answer)),
+                (Gap::Ms(slow.unwrap_or(ms)), Step::Settle(answer)),
                 (Gap::Ms(ms), Step::Fleet(fleet)),
                 (Gap::Ms(ms), Step::Admit(false)),
             ]
@@ -290,7 +293,9 @@ impl Model {
                 }
             }
             _ => {
-                self.verdict = PlaintextHttp::Unknown;
+                if !(self.refused_by_edge && self.refused_until.is_some_and(|until| now < until)) {
+                    self.verdict = PlaintextHttp::Unknown;
+                }
                 self.backoff_delay = if self.backoff_delay > 0.0 {
                     (self.backoff_delay * 2.0).min(BACKOFF_MAX_MS)
                 } else {
@@ -460,9 +465,6 @@ proptest! {
                     refused_at = None;
                 }
                 Step::Set(_) => refused_at = None,
-                // Known bug #3417: an inconclusive answer to the probe in flight drops the refusal,
-                // pinned by the ignored test below. Remove this arm with the fix.
-                Step::Settle(_) if gate.verdict() == PlaintextHttp::Unknown => refused_at = None,
                 _ => {}
             }
         }
@@ -470,9 +472,8 @@ proptest! {
 }
 
 /// A refusal the relay just gave must outlast an inconclusive answer to an older probe, and
-/// the fleet list must not lift it. Today the inconclusive answer drops it (#3417).
+/// the fleet list must not lift it (#3417).
 #[test]
-#[ignore = "#3417: an inconclusive probe drops the relay's fresh E2EE_ONLY refusal"]
 fn an_inconclusive_probe_keeps_a_fresh_relay_refusal() {
     let mut gate = PlaintextGate::default();
     gate.set(PlaintextHttp::Unknown);
