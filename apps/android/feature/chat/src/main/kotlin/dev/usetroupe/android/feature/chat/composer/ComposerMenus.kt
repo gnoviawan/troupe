@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,7 +104,14 @@ private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssi
     when (val search = menu.search) {
         FileSearch.Idle -> MenuNote("Type a file name to search $where", note)
         is FileSearch.Loading -> MenuNote("Searching $where…", note.semantics { contentDescription = "Searching files" }) { TroupeSpinner(size = 14.dp) }
-        is FileSearch.Failed -> MenuNote("Couldn't search files. ${search.message}", note)
+        FileSearch.NoProject -> NoProjectNote(assist.canPickProject, onPick = { onAssist(AssistEvent.PickProject) })
+        is FileSearch.Failed -> FailureNote(
+            search.failure,
+            failed = "Couldn't search files",
+            tooOld = "Update Troupe on this computer to search files here",
+            onRetry = { onAssist(AssistEvent.RetrySearch) },
+            modifier = Modifier.testTag("mention-error"),
+        )
         is FileSearch.Done -> if (search.files.isEmpty()) {
             MenuNote("No files match “${search.query}”", note)
         } else {
@@ -118,9 +126,9 @@ private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssi
 
 @Composable
 private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit, onPicker: (ModelPickerEvent) -> Unit) {
-    assist.skillsError?.let { SkillsError(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) }
     if (menu.sections.isEmpty()) {
-        MenuNote(slashEmptyText(assist, menu.trigger.filter), Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+        slashEmptyText(assist, menu.trigger.filter)?.let { MenuNote(it, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) }
+        SkillsNote(assist, onAssist)
         return
     }
     val first = menu.rows.first().key
@@ -144,18 +152,57 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
                 )
             }
         }
+        if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) }
     }
 }
 
 /** `GET /skills` failed: said in the menu, so an empty Skills list does not read as "none installed". */
 @Composable
-internal fun SkillsError(message: String, modifier: Modifier = Modifier) {
-    Text(
-        "Couldn't load skills. $message",
-        style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
-        color = TroupeTheme.colors.destructive,
-        modifier = modifier.fillMaxWidth().testTag("skills-error"),
+internal fun SkillsNote(assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
+    val failure = assist.skillsFailure ?: return
+    FailureNote(
+        failure,
+        failed = "Couldn't load skills",
+        tooOld = "Update Troupe on this computer to see skills here",
+        onRetry = { onAssist(AssistEvent.RetrySkills) },
+        modifier = Modifier.testTag("skills-error"),
     )
+}
+
+/** One muted line for a failed host read, with Retry when asking again can help. */
+@Composable
+private fun FailureNote(failure: AssistFailure, failed: String, tooOld: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    when (failure) {
+        AssistFailure.HostTooOld -> MenuNote(tooOld, modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+        AssistFailure.Failed -> MenuNoteWithAction(failed, "Retry", onRetry, modifier)
+    }
+}
+
+/** `@` in a chat with no project says so; before the chat starts it also offers a project. */
+@Composable
+private fun NoProjectNote(canPick: Boolean, onPick: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val text = "No project folder to search"
+    if (!canPick) {
+        MenuNote(text, Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
+        return
+    }
+    MenuNoteWithAction(text, "Pick a project", onClick = {
+        focus.clearFocus()
+        onPick()
+    }, Modifier.testTag("mention-no-project"))
+}
+
+@Composable
+private fun MenuNoteWithAction(text: String, action: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MenuNote(text, Modifier.weight(1f))
+        ComposerButton(onClick = onClick, style = ComposerButtonStyle.Secondary, height = 36.dp, horizontalPadding = 12.dp) { ButtonLabel(action) }
+    }
 }
 
 /** `PICKER_LABEL`: 12/16 muted over each group. */

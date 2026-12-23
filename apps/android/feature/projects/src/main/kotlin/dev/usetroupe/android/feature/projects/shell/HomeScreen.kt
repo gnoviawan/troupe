@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
@@ -66,20 +67,24 @@ import dev.usetroupe.android.core.design.keycap
 
 /**
  * The Chats tab (`#home`): the computer chip, search and the avatar; the large title; the project
- * chips; one list across projects in Needs you, Working and day sections; the one-line composer
- * and the tab bar. With no chat yet it shows the first-day welcome instead of chips and list.
- * The keyboard lifts the composer and hides the tab bar. [banner] sits under the app bar.
+ * chips; one list across projects in Needs you, Working and day sections; the composer and the
+ * tab bar. With no chat yet it shows the first-day welcome instead of chips and list. The
+ * keyboard lifts the composer and hides the tab bar. [banner] sits under the app bar.
+ *
+ * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
+ * depend on, so the app fills it. While its `@` or `/` menu is open ([composerMenuOpen]) the title
+ * and the chips step aside, so the menu has room above the keyboard.
  */
 @Composable
 fun HomeScreen(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
-    composer: QuickComposerUi,
-    onComposer: (QuickComposerEvent) -> Unit,
+    composer: @Composable (Modifier) -> Unit,
     accountInitials: String?,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     banner: @Composable () -> Unit = {},
+    composerMenuOpen: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val firstDay = state.loaded && state.home.firstDay
@@ -92,8 +97,8 @@ fun HomeScreen(
         HomeAppBar(host = state.host, showSearch = !firstDay, accountInitials = accountInitials, onEvent = onEvent)
         // The link's own line under the computer chip (the reconnect strip), drawn by the app.
         banner()
-        if (!firstDay) ShellLargeTitle(ShellTitles.CHATS)
-        if (state.loaded && !firstDay) FilterChips(state.home.chips, onEvent)
+        if (!firstDay && !composerMenuOpen) ShellLargeTitle(ShellTitles.CHATS)
+        if (state.loaded && !firstDay && !composerMenuOpen) FilterChips(state.home.chips, onEvent)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 !state.loaded -> TroupeSpinner(
@@ -105,12 +110,10 @@ fun HomeScreen(
                 else -> HomeList(home = state.home, onEvent = onEvent)
             }
         }
-        QuickComposer(
-            state = composer,
-            onEvent = onComposer,
-            modifier = Modifier
+        composer(
+            Modifier
                 .imePadding()
-                .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
         )
         HiddenWhileTyping(tabBar)
     }
@@ -120,7 +123,8 @@ fun HomeScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HiddenWhileTyping(content: @Composable () -> Unit) {
-    if (!WindowInsets.isImeVisible) content()
+    // 8dp more under the composer makes the 16dp it keeps above the keyboard in a chat.
+    if (WindowInsets.isImeVisible) Spacer(Modifier.height(8.dp)) else content()
 }
 
 @Composable

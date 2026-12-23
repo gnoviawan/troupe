@@ -49,7 +49,9 @@ import dev.usetroupe.android.feature.chat.files.FileSearchScreen
 import dev.usetroupe.android.feature.chat.files.FileViewScreen
 import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
@@ -95,7 +97,7 @@ import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
-import dev.usetroupe.android.feature.projects.shell.QuickComposerEvent
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.SearchScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellOverlays
@@ -127,6 +129,8 @@ import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import android.widget.Toast
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
@@ -341,16 +345,10 @@ fun TroupeApp(
         }
         launch {
             vms.launcher.nav.collect { nav ->
-                val onLauncher = tabs.visible.lastOrNull() is Route.Launcher
                 when (nav) {
-                    LauncherNav.Close -> if (onLauncher) edit(BackStack::pop) else onExit()
+                    LauncherNav.Close -> if (tabs.visible.lastOrNull() is Route.Launcher) edit(BackStack::pop) else onExit()
                     is LauncherNav.Started -> openChat(nav.chatId)
                     is LauncherNav.OpenChat -> openChat(nav.chatId)
-                    // Home's composer sent it: New chat shows the banner that says why it failed.
-                    LauncherNav.Failed -> if (!onLauncher) {
-                        val target = vms.shell.state.value.composerTarget.projectId
-                        tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Launcher(target)) }
-                    }
                 }
             }
         }
@@ -569,38 +567,47 @@ private fun TerminalSessionPane(vm: TerminalViewModel, terminalId: String) {
 }
 
 /**
- * Home, with its one-line composer driving the new-chat launcher: the draft is the launcher's, so
- * + carries it into New chat, and Send starts the chat there (never an empty chat first; the agent
- * is the launcher's pick at Send). Relative times are read again each time Home shows.
+ * Home, with the shared composer on the new-chat launcher's state: the draft, agent and project are
+ * the launcher's, so New chat opens on them, and Send starts the chat (never an empty chat first).
+ * The composer collects that state in its own slot, so typing does not recompose the chat list.
+ * Relative times are read again each time Home shows.
  */
 @Composable
 private fun HomeRoute(vms: AppViewModels, shell: ShellUiState, onShell: (ShellEvent) -> Unit, tabBar: @Composable () -> Unit) {
     val target = shell.composerTarget
     LaunchedEffect(target.projectId) { vms.launcher.open(target.projectId) }
     LaunchedEffect(Unit) { vms.shell.tick() }
-    val launcher by vms.launcher.state.collectAsStateWithLifecycle()
+    val menuOpen by remember(vms) { vms.launcher.state.map { it.menu != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val settings by vms.settings.state.collectAsStateWithLifecycle()
-    val composer = remember(launcher, target) { LauncherViewModel.quick(launcher, target) }
-    HomeScreen(
-        state = shell,
-        onEvent = onShell,
-        composer = composer,
-        onComposer = { event ->
-            when (event) {
-                is QuickComposerEvent.TextChanged -> vms.launcher.onEvent(LauncherEvent.DraftChanged(vms.launcher.state.value.draft.withText(event.text)))
-                QuickComposerEvent.Send ->
-                    if (vms.launcher.state.value.canLaunch) {
-                        vms.launcher.onEvent(LauncherEvent.Launch)
-                    } else {
-                        vms.shell.newChat(target.projectId)
-                    }
-                QuickComposerEvent.Expand -> vms.shell.newChat(target.projectId)
-            }
-        },
-        accountInitials = initials(settings.connectLogin),
-        tabBar = tabBar,
-        banner = { LinkStrip(vms) },
-    )
+    val onLauncher: (LauncherEvent) -> Unit = { event ->
+        vms.launcher.onEvent(event)
+        // Home's filter chips say where a new chat goes, so a project picked from `@` moves them too.
+        if (event is LauncherEvent.PickProject) {
+            onShell(ShellEvent.SetFilter(event.projectId?.let(ChatFilter::Project) ?: ChatFilter.Quick))
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        HomeScreen(
+            state = shell,
+            onEvent = onShell,
+            composer = { modifier ->
+                val launcher by vms.launcher.state.collectAsStateWithLifecycle()
+                HomeComposer(launcher, onLauncher, placeholder = target.placeholder, modifier = modifier)
+            },
+            accountInitials = initials(settings.connectLogin),
+            tabBar = tabBar,
+            banner = { LinkStrip(vms) },
+            composerMenuOpen = menuOpen,
+        )
+        HomeSheets(vms.launcher, onLauncher)
+    }
+}
+
+/** The composer's sheets, over the whole of Home and its tab bar. */
+@Composable
+private fun HomeSheets(launcher: LauncherViewModel, onEvent: (LauncherEvent) -> Unit) {
+    val state by launcher.state.collectAsStateWithLifecycle()
+    LauncherOverlays(state, onEvent)
 }
 
 /** The signed-in login's first two letters for the avatar; none when this phone only pairs. */

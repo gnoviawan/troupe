@@ -112,8 +112,8 @@ enum class LauncherSheet { Add, Projects, Workspace }
 
 /**
  * New chat (`c-new-chat`): the project's recent chats, the composer card with status banners and
- * the agent and model chips, and the context row (project, workspace, branch). The agent is only
- * picked here; nothing starts until Send.
+ * the agent pill, and the context row (project, workspace, branch). The agent is only picked
+ * here; nothing starts until Send. Home's composer draws the same state.
  */
 @Immutable
 data class LauncherUiState(
@@ -134,7 +134,7 @@ data class LauncherUiState(
     /** The target's latest chats, newest first. Empty shows the hero instead. */
     val recent: List<LauncherRecentChat> = emptyList(),
     /** What the `+` sheet and the `@` and `/` menus offer; before Send there is no session, so skills only. */
-    val assist: ComposerAssist = ComposerAssist(beforeSession = true),
+    val assist: ComposerAssist = ComposerAssist(beforeSession = true, canPickProject = true),
     /** The computer the chat will run on, for the hero line and the strip; null while unknown. */
     val computerName: String? = null,
     /** The project's current branch (`/git/commit-context`); null when not a repository or unknown. */
@@ -186,7 +186,8 @@ sealed interface LauncherEvent {
     data object OpenWorkspace : LauncherEvent
     data object CloseSheet : LauncherEvent
     data class Assist(val event: AssistEvent) : LauncherEvent
-    data class PickProject(val projectId: String) : LauncherEvent
+    /** Null picks a quick chat, with no project. */
+    data class PickProject(val projectId: String?) : LauncherEvent
     data class PickWorkspace(val mode: WorkspaceMode) : LauncherEvent
     data class BannerActionTapped(val label: String) : LauncherEvent
 
@@ -204,7 +205,11 @@ fun LauncherUiState.reduce(event: LauncherEvent): LauncherUiState = when (event)
     LauncherEvent.CloseSheet -> copy(sheet = null)
     is LauncherEvent.Assist -> {
         val result = assist.reduce(draft, event.event)
-        copy(draft = result.draft, assist = assist.copy(local = result.local), sheet = if (event.event.closesSheet) null else sheet)
+        copy(draft = result.draft, assist = assist.copy(local = result.local), sheet = when {
+            event.event == AssistEvent.PickProject -> LauncherSheet.Projects
+            event.event.closesSheet -> null
+            else -> sheet
+        })
     }
     is LauncherEvent.PickProject -> copy(sheet = null)
     is LauncherEvent.PickWorkspace -> if (workspace == null || event.mode in workspace.disabledReasons) {

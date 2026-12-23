@@ -77,7 +77,6 @@ internal val ComposerCardShape = RoundedCornerShape(22.dp)
 internal val ControlShape = RoundedCornerShape(10.dp)
 
 /** The launcher's side gutter: 16dp, or the side safe area when it is wider. */
-internal val LauncherGutter = 16.dp
 
 /**
  * The chat composer's side gutter: 12dp, or the side safe area when it is wider. `ChatInputBar`

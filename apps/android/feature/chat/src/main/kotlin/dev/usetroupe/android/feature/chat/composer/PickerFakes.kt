@@ -56,8 +56,11 @@ object PickerFakes {
         options = listOf(effort, mode, AgentOption.Toggle("fast", "Fast replies", checked = false)),
     )
 
-    /** New chat before Send: the host has no model list yet, so the chip reads `Default model`. */
-    val beforeStart = chat.copy(label = DEFAULT_MODEL_LABEL, models = ModelListState.UntilStart, options = emptyList(), emptyChat = true)
+    /** Before Send, on the model and effort of this agent's last chat. */
+    val beforeStartKnown = chat.copy(modeId = null, options = listOf(effort), emptyChat = true)
+
+    /** Before Send on an agent with no chats yet: only its name is known. */
+    val beforeStart = chat.copy(label = chat.agentName, effortLabel = null, modeId = null, models = ModelListState.UntilStart, options = emptyList(), emptyChat = true)
 
     private val recent = listOf(
         LauncherRecentChat("c1", "Fix the flaky login test", "Claude Code", claudeLogo, RecentStatus.Working),
@@ -70,7 +73,7 @@ object PickerFakes {
      */
     val newChat = LauncherUiState(
         projectName = "troupe-web",
-        picker = beforeStart,
+        picker = beforeStartKnown,
         draft = ComposerDraft("Add a retry to the upload client when the network drops for a moment"),
         projects = listOf(LauncherProject("p1", "troupe-web"), LauncherProject("p2", "billing-api")),
         projectId = "p1",

@@ -61,7 +61,7 @@ object MenuFakes {
     /** The last pick was refused: the reason shows over the editor. */
     val attachRefused = chat.copy(assist = assist.copy(local = AssistLocal(notice = "design.sketch can't be attached. Pick a photo or a text file.")))
 
-    private val launcherAssist = ComposerAssist(projectName = "troupe-web", canMention = true, skills = skills, beforeSession = true)
+    private val launcherAssist = ComposerAssist(projectName = "troupe-web", canMention = true, canPickProject = true, skills = skills, beforeSession = true)
 
     /** New chat before Send: no session, so the `/` menu lists skills only. */
     val launcherSlash = PickerFakes.newChat.copy(recent = emptyList(), draft = ComposerDraft("/"), assist = launcherAssist)
@@ -99,8 +99,16 @@ object MenuFakes {
     /** A3 before Send: no session, so skills only, filtered by `/fr`. */
     val a3SlashNewChat = start.copy(draft = ComposerDraft("/fr"))
 
-    /** `GET /skills` failed: the menu says so above the agent's commands. */
-    val slashSkillsFailed = chat.copy(draft = ComposerDraft("/"), assist = assist.copy(skills = emptyList(), skillsError = "The computer answered HTTP 500."))
+    /** `GET /skills` failed: the menu says so under the agent's commands, with Retry. */
+    val slashSkillsFailed = typed("/", assist.copy(skills = emptyList(), skillsFailure = AssistFailure.Failed)).copy(picker = PickerFakes.chat.copy(models = ModelListState.NoChoice, options = emptyList()))
+
+    /** An older host refuses the skills route: one muted line, and the commands stay usable. */
+    val slashHostTooOld = slashSkillsFailed.copy(assist = slashSkillsFailed.assist.copy(skillsFailure = AssistFailure.HostTooOld))
+
+    val mentionFailed = typed("Why does @login", assist.copy(files = FileSearch.Failed("login", AssistFailure.Failed)))
+
+    /** A quick chat has no folder: `@` says so instead of staying silent. */
+    val mentionNoProject = start.copy(projectName = null, projectId = null, branch = null, draft = ComposerDraft("Look at @"), assist = startAssist.copy(projectName = null, canMention = false))
 
     /** A4: the Add sheet over New chat (its recent photos come from the screenshot test). */
     val a4AddSheet = start.copy(sheet = LauncherSheet.Add)

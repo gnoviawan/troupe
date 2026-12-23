@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -63,11 +62,15 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
     return models.filter { it.name.contains(q, ignoreCase = true) || it.description?.contains(q, ignoreCase = true) == true }
 }
 
-/** The pill's spoken label: `{model}. {effort}. {Mode} mode. {agent}` (`AgentModelSelector.tsx:382-389`). */
+/**
+ * The pill's spoken label: `{model}. {effort}. {Mode} mode. {agent}` (`AgentModelSelector.tsx:382-389`).
+ * Before a chat starts on an agent whose model is not known, the pill shows the agent alone, so
+ * the model part says "Default model" rather than the agent's name twice.
+ */
 fun pillDescription(picker: ModelPickerState): String {
     val mode = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }?.current
     return listOfNotNull(
-        picker.label,
+        if (picker.models == ModelListState.UntilStart) "Default model" else picker.label,
         picker.note ?: picker.effortLabel,
         mode?.let { "${modeChipLabel(it.value, it.name)} mode" },
         picker.agentName,
@@ -94,39 +97,6 @@ const val MORE_AGENTS_NOTE = "Set these up or add them in Troupe on the computer
 
 /** Picks in the model list take effect on the next send (B2). */
 const val MODEL_PICK_NOTE = "Picks apply to your next message."
-
-/**
- * A composer chip (`.cmp .tl.pill`): 34dp, radius 17, 8dp sides, gap 6, a 0.5dp edge ring, 14sp
- * `muted-foreground`; the [logo] at 16dp when given, the label (truncates), then a 14dp chevron,
- * or a spinner while [pending]. Pressed fill `foreground` at 6%; the hit area is 48dp tall.
- */
-@Composable
-internal fun PickerChip(
-    label: String,
-    description: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    logo: AgentLogoSpec? = null,
-    showLogo: Boolean = false,
-    enabled: Boolean = true,
-    pending: Boolean = false,
-) {
-    val colors = TroupeTheme.colors
-    ChipFrame(description, enabled, onClick, modifier, height = 34.dp) {
-        if (showLogo) {
-            AgentGlyph(logo = logo, size = 16.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
-        }
-        Text(
-            label,
-            style = PillText,
-            color = if (enabled) colors.secondaryForeground else colors.disabledForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        PendingOrChevron(pending, colors.mutedForeground)
-    }
-}
 
 private val PillText: TextStyle
     @Composable get() = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)

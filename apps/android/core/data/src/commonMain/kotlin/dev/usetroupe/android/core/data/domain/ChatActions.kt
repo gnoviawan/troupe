@@ -583,11 +583,26 @@ class ChatActions(
         modeId: String?,
         configOption: Pair<String, JsonPrimitive>?,
     ) {
-        if (modelId != null) picker.setModel(chatId, agentId, modelId)
+        val controls = picker.controlsFor(chatId)
+        if (modelId != null && controls.value.accepts(modelId)) picker.setModel(chatId, agentId, modelId)
         if (modeId != null) picker.setMode(chatId, agentId, modeId)
-        if (configOption != null) {
+        // Read again: picking the model can change which options the session has.
+        if (configOption != null && controls.value.accepts(configOption)) {
             picker.setConfigOption(chatId, agentId, configOption.first, configOption.second)
         }
+    }
+
+    /**
+     * False when the new session already runs the pick or does not offer it. A pick can come from
+     * the agent's last chat, and the agent may have dropped that model since.
+     */
+    private fun SessionControls.accepts(modelId: String): Boolean =
+        modelId != currentModelId && (modelChoices.isEmpty() || modelChoices.any { it.first == modelId })
+
+    private fun SessionControls.accepts(pick: Pair<String, JsonPrimitive>): Boolean {
+        if (configOptions.isEmpty()) return true
+        val option = configOptions.firstOrNull { it.id == pick.first } ?: return false
+        return option.currentValue != pick.second && (option.flatOptions.isEmpty() || option.flatOptions.any { it.value == pick.second.content })
     }
 
     private suspend fun spawn(config: StoredAgentConfig, projectId: ProjectId?, sessionId: SessionId?): Attempt<SpawnOutcome> =

@@ -207,27 +207,6 @@ data class ComposerTarget(val projectId: String?, val projectName: String?) {
         get() = if (projectName != null) "Start a task in $projectName…" else "Start a quick chat…"
 }
 
-/** Home's one-line composer. The draft is the new-chat launcher's, so + carries it into New chat. */
-@Immutable
-data class QuickComposerUi(
-    val text: String = "",
-    val placeholder: String = "Start a quick chat…",
-    val agentName: String = "Agent",
-    val agentLogo: AgentLogoSpec? = null,
-    val enabled: Boolean = true,
-    val canSend: Boolean = false,
-    val sending: Boolean = false,
-)
-
-sealed interface QuickComposerEvent {
-    data class TextChanged(val text: String) : QuickComposerEvent
-
-    data object Send : QuickComposerEvent
-
-    /** + or the agent chip: the full New chat screen with this draft. */
-    data object Expand : QuickComposerEvent
-}
-
 /** One header title per screen; the chat top bar's fallbacks. */
 object ShellTitles {
     const val NO_TAB = "Troupe"
