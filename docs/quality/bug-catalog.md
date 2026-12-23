@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 81, tested 26, todo 753.
+Progress on rows that aren't skipped: no property 3, partial 82, tested 26, todo 752.
 
 ## Rows
 
@@ -127,7 +127,7 @@ Progress on rows that aren't skipped: no property 3, partial 81, tested 26, todo
 | `6e81d5424` | 2026-12-12 | #2768 | rune | in scope | partial | an Overwrite drops the precondition for the next write, and Saved.wrote says whether a write landed (tested). Held saves across projects, discarded and deleted files, toasts in the app crate: P1.2 | `saves_reach_the_disk_one_write_at_a_time` in `apps/rune/crates/model/src/editor/save_props_tests.rs` | fix(rune): editor save follow-ups and held-save edge cases (#2768) |
 | `78d5813bb` | 2026-12-12 | #2774 | rune | in scope | todo |  |  | fix(rune): composer focus, narrow composer and phone sheet gaps (#2699) (#2774) |
 | `82c3c280d` | 2026-12-12 | #2769 | rune | in scope | todo |  |  | fix(rune): open the Connect fleet from the token screen and save web device keys only after IndexedDB commits (#2769) |
-| `226b8e55e` | 2026-12-12 | #2761 | connect | in scope | partial | Rune's PlaintextGate over random requests, current and superseded probe answers, route replies, set and fleet verdicts and Connect session changes, with the clock landing on and 1 ms before deadlines, matches a model of the rules (30 s refusal and allowance expiry, 2 s to 60 s probe back-off, UNAUTHORIZED after a 401, a session change lifting the back-off); no workspace request is sent while the relay's E2EE_ONLY refusal stands. React's side, device revocation, the OAuth issuer and the store route cache: example tests only | `the_gate_admits_refuses_and_probes_as_the_rules_say` in `apps/rune/crates/app/src/host_plaintext_props_tests.rs` | fix(connect): recover relay admission after E2EE-only or sign-in changes, and drop revoked device trust on remote HTTP (#2761) |
+| `226b8e55e` | 2026-12-12 | #2761 | connect | in scope | partial | Rune's PlaintextGate over random requests, current and superseded probe answers, route replies, set and fleet verdicts and Connect session changes, with the clock landing on and 1 ms before deadlines, matches a model of the rules (30 s refusal and allowance expiry, 2 s to 60 s probe back-off, UNAUTHORIZED after a 401, a session change lifting the back-off); no workspace request is sent while the relay's E2EE_ONLY refusal stands, except after an inconclusive probe (#3417, pinned by an ignored test). React's side, device revocation, the OAuth issuer and the store route cache: example tests only | `the_gate_admits_refuses_and_probes_as_the_rules_say` in `apps/rune/crates/app/src/host_plaintext_props_tests.rs` | fix(connect): recover relay admission after E2EE-only or sign-in changes, and drop revoked device trust on remote HTTP (#2761) |
 | `e505040f1` | 2026-12-12 | #2766 | renderer | needs Rune check | todo |  |  | fix(renderer): never overwrite stored refusals after a failed read (#2766) |
 | `e80928c49` | 2026-12-11 | #2750 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selected agent follow-ups (#2750) |
 | `74d07e961` | 2026-12-11 | #2752 | rune | in scope | todo |  |  | fix(rune): close remaining git parity gaps from #2697 (#2752) |
