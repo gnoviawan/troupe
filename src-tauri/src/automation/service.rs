@@ -41,6 +41,10 @@ static INSTALLED: OnceLock<Arc<AutomationService>> = OnceLock::new();
 /// Make the host's service reachable by the transports and the agent spawn
 /// path, which are built without a handle to it. The first call wins.
 pub fn install(service: Arc<AutomationService>) {
+    // A test sees it on its own thread only, until it drops its guard.
+    #[cfg(test)]
+    std::mem::forget(super::test_support::test_install::install(service));
+    #[cfg(not(test))]
     if INSTALLED.set(service).is_err() {
         log::warn!("[Automation] a service was already installed");
     }

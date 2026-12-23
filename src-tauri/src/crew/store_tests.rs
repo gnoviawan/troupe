@@ -46,6 +46,7 @@ fn group(id: &str, members: &[&str]) -> CrewGroup {
         hop_cap: 3,
         approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
         archived: false,
+        revision: 0,
     }
 }
 
@@ -605,4 +606,128 @@ fn cleanup_never_removes_a_folder_through_a_linked_crew_root() {
         outside.join("ana").exists(),
         "an empty folder outside Crew is left in place"
     );
+}
+
+/// The group `desk` as stored.
+fn desk(store: &CrewStore) -> CrewGroup {
+    store.state().group("desk").cloned().unwrap()
+}
+
+/// `desk` under another name, made over `base`.
+fn renamed(name: &str, base: Option<u64>) -> CrewGroupEdit {
+    let mut desk = group("desk", &[]);
+    desk.name = name.to_string();
+    CrewGroupEdit {
+        base_revision: base,
+        ..desk.into()
+    }
+}
+
+#[test]
+fn an_edit_of_a_group_changed_since_is_refused_and_saves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_group(group("desk", &[])).unwrap();
+    let read = desk(&store).revision;
+
+    store.upsert_group(renamed("Phone", Some(read))).unwrap();
+    let phone = desk(&store);
+    assert!(phone.revision > read);
+
+    let conflict: Result<CrewView, _> = Err(CrewError::RevisionConflict {
+        current: phone.revision,
+    });
+    let count = counted(&store);
+    assert_eq!(
+        store.upsert_group(renamed("Laptop", Some(read))),
+        conflict.clone()
+    );
+    let mut stale = renamed("Laptop", Some(read));
+    stale.group.members = vec!["let-go-since".to_string()];
+    assert_eq!(
+        store.upsert_group(stale),
+        conflict,
+        "also when it no longer fits the crew"
+    );
+    assert_eq!(desk(&store), phone);
+
+    let again = store.upsert_group(renamed("Phone", Some(read)));
+    assert!(again.is_ok(), "the stored edit sent again is no conflict");
+    assert_eq!(desk(&store), phone);
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+
+    let over_it = renamed("Laptop", Some(phone.revision));
+    store.upsert_group(over_it).unwrap();
+    assert_eq!(desk(&store).name, "Laptop");
+    store.upsert_group(renamed("Old client", None)).unwrap();
+    assert_eq!(desk(&store).name, "Old client");
+}
+
+#[test]
+fn an_edit_never_brings_back_or_replaces_a_group_made_under_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_group(group("desk", &[])).unwrap();
+    let read = desk(&store).revision;
+    store.delete_group("desk").unwrap();
+    let gone = store.upsert_group(renamed("Edited", Some(read)));
+    assert_eq!(gone.unwrap_err().code(), "not_found");
+    assert!(store.state().groups.is_empty());
+
+    store.upsert_group(renamed("Made again", None)).unwrap();
+    let stale = store.upsert_group(renamed("Edited", Some(read)));
+    assert_eq!(stale.unwrap_err().code(), "REVISION_CONFLICT");
+    assert_eq!(desk(&store).name, "Made again");
+}
+
+#[test]
+fn letting_a_member_go_changes_only_the_groups_it_was_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    store.upsert_group(group("desk", &["ana"])).unwrap();
+    store.upsert_group(group("other", &[])).unwrap();
+    let before = store.state();
+    store.let_go("ana").unwrap();
+    let after = store.state();
+    assert!(after.groups[0].revision > before.groups[0].revision);
+    assert_eq!(after.groups[1], before.groups[1]);
+}
+
+#[test]
+fn a_group_saved_without_a_revision_is_at_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    CrewStore::open(dir.path())
+        .upsert_group(group("desk", &[]))
+        .unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let old = saved["groups"][0].as_object_mut().unwrap();
+    assert!(old.remove("revision").is_some());
+    std::fs::write(&path, saved.to_string()).unwrap();
+
+    let store = CrewStore::open(dir.path());
+    assert_eq!(desk(&store).revision, 0);
+    store.upsert_group(renamed("Edited", Some(0))).unwrap();
+    assert!(desk(&store).revision > 0);
+    let stale = store.upsert_group(renamed("Late", Some(0)));
+    assert_eq!(stale.unwrap_err().code(), "REVISION_CONFLICT");
+}
+
+#[test]
+fn of_two_devices_editing_the_same_revision_one_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_group(group("desk", &[])).unwrap();
+    let read = desk(&store).revision;
+    let edits = ["Phone", "Laptop"].map(|name| renamed(name, Some(read)));
+    let shared = &store;
+    let saved: Vec<bool> = std::thread::scope(|scope| {
+        let writers = edits.map(|edit| scope.spawn(move || shared.upsert_group(edit).is_ok()));
+        writers.map(|writer| writer.join().unwrap()).to_vec()
+    });
+    assert_eq!(saved.iter().filter(|saved| **saved).count(), 1);
+    let winner = if saved[0] { "Phone" } else { "Laptop" };
+    assert_eq!(desk(&store).name, winner);
 }
