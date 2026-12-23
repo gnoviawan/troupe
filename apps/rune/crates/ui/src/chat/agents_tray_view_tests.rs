@@ -259,6 +259,47 @@ fn rows_are_8_radius_with_a_32_point_avatar_and_their_words_say_the_state() {
     assert!(rt.state.open && rt.state.opened == ["a"], "the tray stays open under the detail, so Back returns to the row");
 }
 
+/// A command an agent runs through a heredoc: its newlines and indents are its own.
+const HEREDOC: &str = "python3 - <<'EOF'\nedits = [(\"\"\"\n    async fn forbidden_tool(&self) {\n        if self.forbid_tools {\n            self.cancelled().await;\n        }\n    }\n\"\"\")]\nEOF";
+
+/// A chat whose subagent and background command both run [`HEREDOC`].
+fn heredoc_chat() -> S {
+    let call = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "title": "Shell", "kind": "execute", "status": "in_progress", "seq": 3.0, "timestamp": 3000.0, "rawInput": { "command": HEREDOC } }));
+    let tools = vec![dispatch("a", 2.0, json!({ "title": "Port the\none-shot" })), call, dispatch("b", 4.0, json!({}))];
+    let commands = json!([
+        { "toolCallId": "k1", "title": "Patch", "command": HEREDOC, "startedAtMs": 0, "state": "running" },
+        { "toolCallId": "k2", "title": "", "command": HEREDOC, "startedAtMs": 0, "state": "running" },
+    ]);
+    S { acp: acp_with(tools, commands, true), open: true, sheet: true, ..S::default() }
+}
+
+fn assert_one_line_rows(rt: &Runtime<S>, rows: &[&str], tallest: f32) {
+    for key in rows {
+        let row = find(rt, key).unwrap_or_else(|| panic!("no {key}")).rect;
+        assert!(row[3] <= tallest, "{key} is a title over one line, got {row:?}");
+    }
+    let broken: Vec<String> = texts(rt).into_iter().filter(|t| t.contains('\n')).collect();
+    assert!(broken.is_empty(), "no text of a row breaks its line: {broken:?}");
+}
+
+#[test]
+fn a_multi_line_command_keeps_every_row_of_the_tray_one_line_tall() {
+    let mut rt = Runtime::new(heredoc_chat(), view_fn, (816.0, 700.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    assert_one_line_rows(&rt, &["subagent-row-a", "subagent-row-b", "agents-tray-command-k1", "agents-tray-command-k2"], 52.0);
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t.starts_with("Running python3 - <<'EOF' edits = [(\"\"\" async fn forbidden_tool(&self) { if")), "newlines and indents read as one space: {shown:?}");
+    assert!(shown.iter().any(|t| t == "Port the one-shot"), "the title too: {shown:?}");
+}
+
+#[test]
+fn a_multi_line_command_keeps_every_row_of_the_phone_sheet_one_line_tall() {
+    let mut rt = Runtime::new(heredoc_chat(), phone_view_fn, (390.0, 844.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    let plain = find(&rt, "agents-sheet-row-b").expect("a plain row").rect[3];
+    assert_one_line_rows(&rt, &["agents-sheet-row-a", "agents-sheet-command-k1", "agents-sheet-command-k2"], plain + 1.0);
+}
+
 #[test]
 fn stop_shows_only_for_session_cancel_and_the_desktop_stops_without_asking() {
     let mut rt = running_chat(true);

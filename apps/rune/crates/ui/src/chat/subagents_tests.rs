@@ -70,6 +70,9 @@ fn the_detail_line_shows_progress_errors_and_results() {
     assert!(line.ends_with(" · 1 tool"), "{line}");
     assert!(!red);
 
+    let heredoc = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "kind": "execute", "status": "in_progress", "rawInput": { "command": "cat <<'EOF'\n  {\r\n\t\"a\": 1\n  }\nEOF" } }));
+    assert_eq!(detail(&running, Status::Running, &[&heredoc], false), Some(("Running cat <<'EOF' { \"a\": 1 } EOF · 1 tool".to_owned(), false)), "a command of many lines reads as one");
+
     let mut chatty = dispatch("b", json!({}));
     chatty.insert("subagentMessages".into(), json!([{ "text": "first\nlooking at the parser\n" }, { "text": "follow up", "sender": "parent" }]));
     assert_eq!(detail(&chatty, Status::Running, &[], false), Some(("looking at the parser".to_owned(), false)));
