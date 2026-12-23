@@ -120,6 +120,11 @@ pub(super) async fn accept_send_prompt(
             crate::crew::PausedTurn::CODE,
             paused.to_string(),
         )),
+        Err(PromptTurnError::CannotAsk(refusal)) => Err(WsReply::err_with_code(
+            id,
+            crate::crew::asking::CannotAsk::CODE,
+            refusal.to_string(),
+        )),
         Err(PromptTurnError::Failed(error)) => Err(acp_err_to_reply(id, error)),
     }
 }

@@ -8,7 +8,9 @@ use crate::acp::approval_reach::{mode_asks_less, option_asks_less};
 use crate::acp::session_payload::SessionControls;
 
 /// The session's saved controls and the registry id of its agent; empty for
-/// an agent that is not running or has no registry id.
+/// an agent that is not running or has no registry id, and for the chat of a
+/// crew member set to "Ask me first", which the host moves out of the mode its
+/// agent starts in.
 async fn chat_state(env: &HandlerEnv, payload: &Value) -> (Option<SessionControls>, String) {
     let agent = payload["agentId"]
         .as_str()
@@ -18,7 +20,10 @@ async fn chat_state(env: &HandlerEnv, payload: &Value) -> (Option<SessionControl
         (Some(persistence), Some(session)) => persistence.session_controls(session).await,
         _ => None,
     };
-    (controls, agent)
+    let asks_first = crate::crew::installed()
+        .zip(payload["sessionId"].as_str())
+        .is_some_and(|(crew, chat)| crew.chat_asks_first(chat));
+    (controls, if asks_first { String::new() } else { agent })
 }
 
 /// The refusal for a `set_mode` that lets the chat ask less, if any.

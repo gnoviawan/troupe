@@ -16,11 +16,13 @@ fn in_mode(mode: &str) -> SessionControls {
     }
 }
 
-/// An agent, the mode its new chats start in, and each mode with its level.
+/// An agent, the mode the host takes its new chats to start in, and each mode
+/// with its level.
 type AgentModes = (&'static str, &'static str, &'static [(&'static str, u8)]);
 
 /// The modes each agent reports, as recorded from its sessions, with the
-/// mode a new chat starts in.
+/// mode a new chat starts in. Claude starts where its user's settings say,
+/// so a device that may not approve is held to one that asks.
 #[test]
 fn every_mode_the_agents_report_has_its_level() {
     let agents: [AgentModes; 5] = [
@@ -40,7 +42,8 @@ fn every_mode_the_agents_report_has_its_level() {
         (ANTIGRAVITY, "default", &[("default", ASKS), ("accept-edits", PARTLY), ("plan", ASKS)]),
     ];
     for (agent, start, modes) in agents {
-        assert_eq!(start_reach(agent), mode_reach(start), "{agent}");
+        let known = (agent != CLAUDE).then(|| mode_reach(start));
+        assert_eq!(start_reach(agent), known, "{agent}");
         for (mode, level) in modes {
             assert_eq!(known_reach(mode), Some(*level), "{agent} {mode}");
             // From any mode, a device may return to the start level, and
@@ -128,7 +131,12 @@ fn a_setup_is_compared_with_the_stored_one_and_the_agents_start() {
     let none = BTreeMap::new();
     let never = BTreeMap::from([("approval_policy".to_string(), "never".to_string())]);
     let by_option = BTreeMap::from([("mode".to_string(), "bypass".to_string())]);
-    let setup = |agent: &'static str, mode: Option<&'static str>| StartSetup { agent, mode, options: &none };
+    let setup = |agent: &'static str, mode: Option<&'static str>| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: false,
+    };
 
     // What an unset mode already gives.
     assert!(!setup_asks_less(None, setup(CODEX, Some("agent"))));
@@ -139,6 +147,60 @@ fn a_setup_is_compared_with_the_stored_one_and_the_agents_start() {
     assert!(setup_asks_less(None, setup(CLAUDE, Some("auto"))));
     assert!(!setup_asks_less(Some(setup(CLAUDE, Some("auto"))), setup(CLAUDE, Some("auto"))));
     for options in [&never, &by_option] {
-        assert!(setup_asks_less(None, StartSetup { agent: DEVIN, mode: Some("plan"), options }));
+        let new = StartSetup { agent: DEVIN, mode: Some("plan"), options, asks_when_unset: false };
+        assert!(setup_asks_less(None, new));
     }
+}
+
+#[test]
+fn a_setup_the_host_makes_ask_is_not_compared_with_the_agents_start() {
+    let none = BTreeMap::new();
+    let asking = |agent: &'static str, mode: Option<&'static str>| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: true,
+    };
+    for (agent, start) in [(CODEX, "agent"), (CURSOR, "agent"), (DEVIN, "accept-edits")] {
+        assert!(setup_asks_less(None, asking(agent, Some(start))), "{agent}");
+        assert!(setup_asks_less(Some(asking(agent, None)), asking(agent, Some(start))), "{agent}");
+        assert!(!setup_asks_less(None, asking(agent, None)), "{agent}");
+    }
+    assert!(!setup_asks_less(None, asking(CODEX, Some("read-only"))));
+    // A mode chosen before may stay.
+    assert!(!setup_asks_less(Some(asking(CODEX, Some("agent"))), asking(CODEX, Some("agent"))));
+}
+
+#[test]
+fn an_unset_mode_is_told_from_a_known_one_only_where_the_start_is_unknown() {
+    let none = BTreeMap::new();
+    let by_option = BTreeMap::from([("mode".to_string(), "default".to_string())]);
+    let setup = |agent: &'static str, mode: Option<&'static str>| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: false,
+    };
+    let option = StartSetup { options: &by_option, ..setup(CLAUDE, None) };
+    assert!(unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CLAUDE, None)));
+    assert!(unsets_a_known_mode(option, setup(CLAUDE, None)));
+    assert!(unsets_a_known_mode(setup(CODEX, None), setup(CLAUDE, None)));
+    // Nothing changes, the mode stays set, or the start mode is known.
+    assert!(!unsets_a_known_mode(setup(CLAUDE, None), setup("claude-acp", None)));
+    assert!(!unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CLAUDE, Some("plan"))));
+    assert!(!unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CODEX, None)));
+    assert!(!unsets_a_known_mode(setup(CLAUDE, Some("bypassPermissions")), setup(CLAUDE, None)));
+}
+
+#[test]
+fn the_best_asking_mode_lets_the_agent_act_once_the_user_agrees() {
+    let best = |modes: &[&'static str]| modes.iter().copied().min_by_key(|mode| asking_rank(mode).unwrap_or(usize::MAX));
+    assert_eq!(best(&["plan", "acceptEdits", "default"]), Some("default"));
+    assert_eq!(best(&["agent", "read-only"]), Some("read-only"));
+    assert_eq!(best(&["plan", "ask", "agent"]), Some("ask"));
+    for mode in ["agent", "auto", "accept-edits", "bypassPermissions", "architect"] {
+        assert_eq!(asking_rank(mode), None, "{mode}");
+    }
+    assert!(is_read_only("ask") && is_read_only("plan"));
+    assert!(!is_read_only("read-only") && !is_read_only("default"));
 }

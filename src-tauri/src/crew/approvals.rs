@@ -6,7 +6,7 @@ use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
-use crate::acp::approval_reach::{setup_asks_less, StartSetup};
+use crate::acp::approval_reach::{setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,18 +323,23 @@ fn start_setup(member: &CrewMember) -> StartSetup<'_> {
         agent: &member.brain.agent_id,
         mode: member.brain.mode.as_deref(),
         options: &member.brain.config_options,
+        asks_when_unset: member.approvals == SubagentApprovals::Ask,
     }
 }
 
 /// Whether `member` would ask less than `stored`, or than a new member that
-/// always asks: approvals set to allow everything, a mode that asks less, or
-/// one more app whose tools already run without asking.
+/// always asks: approvals set to allow everything, a mode that asks less, a
+/// member that is not asked for its mode and leaves it to an agent that may
+/// never ask, or one more app whose tools already run without asking.
 pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
     let allows_all = member.approvals == SubagentApprovals::AllowAll;
     if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
         return true;
     }
     if setup_asks_less(stored.map(start_setup), start_setup(member)) {
+        return true;
+    }
+    if allows_all && stored.is_some_and(|stored| unsets_a_known_mode(start_setup(stored), start_setup(member))) {
         return true;
     }
     let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);

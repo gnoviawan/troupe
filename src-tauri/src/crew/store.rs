@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 
 use super::approvals::asks_less;
+use super::asking::{Asking, AsksView};
 use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
@@ -38,6 +39,8 @@ pub struct CrewView {
     #[serde(flatten)]
     pub state: CrewState,
     pub roles: BTreeMap<String, String>,
+    /// How much "Ask me first" asks, by member and by agent.
+    pub asks: AsksView,
     /// Members whose ROLE.md is longer than the read cap; their `roles`
     /// entry is the start of the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -69,6 +72,7 @@ pub struct CrewStore {
     /// old hire can never commit to the new one.
     last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
+    pub(super) asking: Asking,
     listeners: Mutex<Vec<Listener>>,
 }
 
@@ -119,8 +123,11 @@ impl CrewStore {
                 ""
             }
         );
-        let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
+        let asking = Asking::default();
+        let asks = asking.view(&state);
+        let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
         Self {
+            asking,
             committed_view,
             requests: super::requests::RequestStore::open(data_dir),
             path,
@@ -171,7 +178,9 @@ impl CrewStore {
 
     /// Refresh only under the writer lock, after record and home mutations.
     fn refresh_view(&self) {
-        *self.committed_view.lock() = build_view(&self.state(), &self.homes, &self.read_only);
+        let state = self.state();
+        let asks = self.asking.view(&state);
+        *self.committed_view.lock() = build_view(&state, &self.homes, &self.read_only, asks);
     }
 
     /// Call `listener` with the new view after every change.
@@ -231,6 +240,16 @@ impl CrewStore {
             listener(&view);
         }
         view
+    }
+
+    /// Send the view when what it says about asking changed.
+    pub(super) fn announce_asks(&self) {
+        let _writer = self.writer.lock();
+        let asks = self.asking.view(&self.state());
+        let changed = asks != self.committed_view.lock().asks;
+        if changed {
+            self.announce();
+        }
     }
 
     /// Add or replace the member with `member.id`. `role`, when given,
@@ -665,7 +684,12 @@ fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
     }
 }
 
-fn build_view(state: &CrewState, homes: &CrewHomes, read_only: &Option<String>) -> CrewView {
+fn build_view(
+    state: &CrewState,
+    homes: &CrewHomes,
+    read_only: &Option<String>,
+    asks: AsksView,
+) -> CrewView {
     let mut roles = BTreeMap::new();
     let mut truncated_roles = Vec::new();
     for member in &state.members {
@@ -681,6 +705,7 @@ fn build_view(state: &CrewState, homes: &CrewHomes, read_only: &Option<String>) 
     CrewView {
         state: state.clone(),
         roles,
+        asks,
         truncated_roles,
         read_only: read_only.is_some(),
         read_only_reason: read_only.clone(),

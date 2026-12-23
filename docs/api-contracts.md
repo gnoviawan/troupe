@@ -591,7 +591,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `delete_agent_session` | idempotent | Asks the agent to delete one of its sessions. |
 | `dispose_ephemeral_session` | command | Disposes a backend-ephemeral session, such as a warm-pool or utility session. |
 | `promote_session` | command | Turns an ephemeral session into a durable one, so its first real prompt persists. |
-| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. |
+| `send_prompt` | command | Starts a prompt turn. `turnId` is the `command_id`. The reply is the stop reason or a receipt. `CREW_CANNOT_ASK_FIRST` when a crew member set to "Ask me first" cannot be put in a mode that asks (see [Members that ask first](#members-that-ask-first)). |
 | `cancel_prompt` | idempotent | Cancels the running turn of a session. |
 | `steer_prompt` | command | Sends user input into the session's running turn (`_session/steering`) without opening a turn. Payload `{agentId, sessionId, text \| content, steerId?}`. Replies `{outcome: "injected"}`, or `{outcome: "promptRequired", reason}` when no turn runs (the client sends it as a prompt). `unsupported` for an agent that does not advertise `_meta.steering.supported`. On `injected` the host records `user_steer` before the agent's next event of the session. |
 | `stop_subagent` | idempotent | Stops one subagent of a chat: `session/cancel` for its child session when the agent offers a stop. Replies `{ outcome: "sent" \| "already_ended" }`; `not_found` or `unsupported` otherwise. |
@@ -618,7 +618,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
-| `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
+| `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks (see [Members that ask first](#members-that-ask-first)), `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
 | `crew_group_upsert` | idempotent | Payload `{ group }` (`{ id, name, members, lead?, brief, hopCap, approvals?, archived? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll`; it is stored and has no effect yet. An `archived` group takes no new messages. Leaving out `approvals` or `archived` keeps the stored value. From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
@@ -1498,7 +1498,8 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
   (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
-  `chat_refused_the_turn` or `crew_unavailable`.
+  `chat_refused_the_turn`, `cannot_ask_first` (see
+  [Members that ask first](#members-that-ask-first)) or `crew_unavailable`.
 - `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
   or `request_cap`.
 - `cause` says why the turn exists: `message` (a person wrote), `handoff` (another member
@@ -1646,7 +1647,7 @@ A signed full-control device whose approving is off keeps write access, but the 
 | Where | Refused | Still allowed |
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
-| `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
+| `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; a member that already allows everything loses its mode, or moves to another agent without one, where the host does not know the agent's start mode; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
 | `set_mode`, `set_config_option` | a mode or approval option that asks less | one that asks as much or more, and options that are not about approval |
@@ -1665,7 +1666,9 @@ A mode is compared with the looser of two: the current mode (of the chat, member
 | The agent reviews its own requests | Claude `auto`, Codex and Cursor `agent`, Devin `smart` |
 | Never asks | `bypassPermissions`, Devin `bypass`, `agent-full-access`, and ids that contain `bypass`, `yolo`, `full-access`, `auto-approve` or `dangerous` |
 
-New chats start in `agent` for Codex and Cursor, and in `accept-edits` for Devin. For every other agent the host assumes one that asks. A mode the host does not know is logged when such a device sets it.
+New chats start in `agent` for Codex and Cursor, in `accept-edits` for Devin and in `default` for Antigravity. The host does not know where any other agent starts: Claude starts in the `permissions.defaultMode` of the user's own settings, which may be `bypassPermissions`. There, such a device is held to a mode that asks. A chat or profile with no mode set still starts where its agent starts.
+
+For a crew member set to "Ask me first" the start mode does not count, in `crew_member_upsert` nor in its home chat: the host puts that chat in a mode that asks, so such a device cannot choose Codex `agent` for it. A mode the host does not know is logged when such a device sets it.
 
 Such a device can still pair, approve and promote devices, but it cannot give them approving: the host stores approving explicitly off on a device it pairs or raises to full control. The host itself, or a device that may approve, can turn it on with `device_set_can_approve`. Raising a device that approves already to full control again changes nothing. Setting a device to view-only and back to full control from a device that may not approve does leave its approving off.
 
@@ -1688,6 +1691,38 @@ Not covered yet:
 - **A device paired with a code, then signed in to Troupe Connect.** Only devices that joined through Troupe Connect count for the rule above, so turning off a paired device does not affect a later sign-in with the owner's account.
 - **An older view-only Troupe Connect device.** If it was view-only because the host did not let devices make changes, a later sign-in can raise it to full control, and an unset setting then follows that access.
 - **The shared access token.** A device enrolled with it follows its access. Whoever holds the token can already use a legacy connection, which this setting does not cover.
+
+### Members that ask first
+
+An agent may start in a mode that acts without asking. It then sends no permission request, so no rule, guard or question sees the action. So before every turn of a member whose `approvals` is `ask`, whoever starts the turn, the host sets the mode of its home chat:
+
+1. The mode chosen for the member (`brain.mode`, or a `mode` entry in `brain.configOptions`), when the chat offers it. This is the user's choice, also when it is a mode that never asks.
+2. Otherwise the best mode the chat offers that asks: `default`, `read-only` and the like before `ask` and `plan`, in which the agent changes nothing at all.
+3. Otherwise, the strictest one that asks for some things.
+
+A stricter mode that someone picked in the chat stays. A looser one lasts until the next turn; to keep it, choose it for the member. The mode is set each time, because an agent that reopened a chat, or took it over on another account, picks its own mode again. A member that switches between `ask` and `allowAll` follows the new setting from its next turn. Nothing is set for `allowAll`: the chat keeps the mode it is in.
+
+The turn is refused, and nothing is sent or recorded, when every mode the agent offers acts without asking, when the agent does not take the mode, or when the modes cannot be read. `send_prompt` answers `CREW_CANNOT_ASK_FIRST` with a message for the user. A turn in a group and a routine fail with the reason `cannot_ask_first`. An agent that offers no modes, or only modes the host does not know, still runs; the host then does not say how much it asks.
+
+`asks` in the Crew view:
+
+```json
+{
+  "members": { "ana": { "level": "some", "mode": "acceptEdits" } },
+  "agents": {
+    "claude-acp": { "level": "first", "mode": "default" },
+    "cursor": { "level": "first", "mode": "ask", "readOnly": true }
+  }
+}
+```
+
+- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
+- `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees.
+- `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
+- `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. An agent that is not there is not known.
+- A host without `asks` does not set the mode, so on it "Ask me first" is not a promise.
+
+Not covered: sub-agents a member starts run in the mode of their own profile. An approval option other than the mode that the agent starts with on its own is not changed.
 
 ### Crew approvals (B9)
 

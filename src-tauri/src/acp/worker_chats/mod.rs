@@ -633,6 +633,7 @@ fn turn_refusal(session_id: &SessionId, error: PromptTurnError) -> WorkerChatErr
         PromptTurnError::NotOwned => WorkerChatError::Stopped(session_id.0.clone()),
         PromptTurnError::Failed(reason) => WorkerChatError::Failed(reason),
         PromptTurnError::Paused(paused) => WorkerChatError::Paused(paused),
+        PromptTurnError::CannotAsk(refusal) => WorkerChatError::Failed(refusal.to_string()),
         PromptTurnError::Busy { .. } => WorkerChatError::Busy(session_id.0.clone()),
     }
 }

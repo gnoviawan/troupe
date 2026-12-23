@@ -138,6 +138,9 @@ pub(super) async fn start(
                 })
             }
             Err(PromptTurnError::Paused(_)) => return Err(StartError::Paused),
+            Err(PromptTurnError::CannotAsk(_)) => {
+                return Err(StartError::Unavailable("cannot_ask_first"))
+            }
             // An agent that stopped since it was found is reopened by the
             // next try.
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {

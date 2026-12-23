@@ -20,7 +20,16 @@ const PARTLY: u8 = 1;
 /// The agent judges its own requests and asks only about some of them.
 const SELF_REVIEW: u8 = 2;
 /// The agent asks about nothing.
-const NEVER_ASKS: u8 = 3;
+pub(crate) const NEVER_ASKS: u8 = 3;
+
+/// The modes that ask, normalized, and the best one to put a chat in first:
+/// those that act once the user agrees, then the [`READ_ONLY`] ones.
+const ASKING: [&str; 9] = [
+    "default", "manual", "normal", "onrequest", "untrusted", "readonly", "ask", "plan", "dontask",
+];
+/// Asking modes in which the agent answers or plans and changes nothing.
+/// Codex `read-only` is not one: it does what the user allows.
+const READ_ONLY: [&str; 3] = ["ask", "plan", "dontask"];
 
 /// Lowercase, without a URL-style prefix, `-`, `_` and spaces.
 fn normalized(id: &str) -> String {
@@ -35,11 +44,10 @@ fn normalized(id: &str) -> String {
 
 /// The reach of a mode id, or of a named approval policy. `None` when the
 /// table does not know it.
-fn known_reach(id: &str) -> Option<u8> {
+pub(crate) fn known_reach(id: &str) -> Option<u8> {
     let id = normalized(id);
     match id.as_str() {
-        "default" | "manual" | "normal" | "plan" | "ask" | "readonly" | "onrequest"
-        | "untrusted" | "dontask" => return Some(ASKS),
+        id if ASKING.contains(&id) => return Some(ASKS),
         "acceptedits" | "autoedit" | "workspacewrite" | "onfailure" => return Some(PARTLY),
         // Claude `auto`; Codex `agent`, "Auto review"; Devin `smart`, where a
         // model runs the commands it judges safe. Cursor's `agent` too.
@@ -61,16 +69,42 @@ pub fn mode_reach(id: &str) -> u8 {
     known_reach(id).unwrap_or(ASKS)
 }
 
-/// The reach of the mode a new chat of this agent starts in. `agent` is the
-/// agent's registry id, with or without its `acp-registry:` prefix.
+/// Where a mode stands among the asking ones, the best first; `None` for a
+/// mode that acts unasked or that the table does not know.
+pub(crate) fn asking_rank(id: &str) -> Option<usize> {
+    let id = normalized(id);
+    ASKING.iter().position(|asking| *asking == id)
+}
+
+/// Whether the agent changes nothing in this mode, also when the user agrees.
+pub(crate) fn is_read_only(id: &str) -> bool {
+    READ_ONLY.contains(&normalized(id).as_str())
+}
+
+/// An agent's registry id without its `acp-registry:` prefix.
+pub(crate) fn registry_id(agent: &str) -> &str {
+    agent.strip_prefix("acp-registry:").unwrap_or(agent)
+}
+
+/// The reach of the mode a new chat of this agent starts in, or `None` when
+/// the host cannot know it. Claude starts in the `permissions.defaultMode` of
+/// the user's own settings, which may be `bypassPermissions`, and without one
+/// in `auto` when the model has it. `agent` is the agent's registry id, with
+/// or without its `acp-registry:` prefix.
 #[must_use]
-pub fn start_reach(agent: &str) -> u8 {
-    match agent.strip_prefix("acp-registry:").unwrap_or(agent) {
-        "codex-acp" | "cursor" => mode_reach("agent"),
-        "devin" => mode_reach("accept-edits"),
-        // Claude and Antigravity start in `default`.
-        _ => ASKS,
+pub fn start_reach(agent: &str) -> Option<u8> {
+    match registry_id(agent) {
+        "codex-acp" | "cursor" => Some(mode_reach("agent")),
+        "devin" => Some(mode_reach("accept-edits")),
+        "antigravity-acp" => Some(ASKS),
+        _ => None,
     }
+}
+
+/// What a device that may not approve may always go back to: the start mode,
+/// or an asking one when the start mode is not known.
+fn start_baseline(agent: &str) -> u8 {
+    start_reach(agent).unwrap_or(ASKS)
 }
 
 /// Log a mode the table does not know, so a missing one can be added. The id
@@ -82,7 +116,7 @@ fn note_unknown_mode(id: &str) {
     }
 }
 
-fn is_mode_id(id: &str) -> bool {
+pub(crate) fn is_mode_id(id: &str) -> bool {
     normalized(id) == "mode"
 }
 
@@ -109,8 +143,14 @@ fn option_reach(id: &str, value: &str) -> u8 {
     if on == shortcut { NEVER_ASKS } else { ASKS }
 }
 
+/// The loosest reach of the approval options in `options`, modes left out.
+pub(crate) fn approval_options_reach(options: &BTreeMap<String, String>) -> u8 {
+    let approval = options.iter().filter(|(id, _)| !is_mode_id(id) && is_approval_option(id));
+    approval.map(|(id, value)| option_reach(id, value)).max().unwrap_or(ASKS)
+}
+
 /// A config option's value as text: a string, or a boolean's name.
-fn value_text(value: &Value) -> &str {
+pub(crate) fn value_text(value: &Value) -> &str {
     match value {
         Value::Bool(true) => "true",
         Value::Bool(false) => "false",
@@ -125,18 +165,37 @@ pub struct StartSetup<'a> {
     pub agent: &'a str,
     pub mode: Option<&'a str>,
     pub options: &'a BTreeMap<String, String>,
+    /// The host puts these chats in a mode that asks when no mode is set
+    /// (`crate::crew::asking`), so the agent's own start mode is no measure.
+    pub asks_when_unset: bool,
 }
 
 impl StartSetup<'_> {
+    fn sets_mode(&self) -> bool {
+        self.mode.is_some() || self.options.keys().any(|id| is_mode_id(id))
+    }
+
+    /// The reach of what is set; an unset mode adds nothing.
     fn reach(&self) -> u8 {
         self.options
             .iter()
-            .filter(|(id, _)| is_mode_id(id) || is_approval_option(id))
-            .map(|(id, value)| option_reach(id, value))
+            .filter(|(id, _)| is_mode_id(id))
+            .map(|(_, value)| mode_reach(value))
             .chain(self.mode.map(mode_reach))
+            .chain([approval_options_reach(self.options)])
             .max()
             .unwrap_or(ASKS)
     }
+}
+
+/// Whether `new` leaves the start mode to an agent that may start in one that
+/// never asks, where `stored` set a mode or ran another agent.
+#[must_use]
+pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool {
+    !new.sets_mode()
+        && start_reach(new.agent).is_none()
+        && stored.reach() < NEVER_ASKS
+        && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }
 
 /// Whether `new` asks less than both `stored` and a new chat of its agent.
@@ -148,11 +207,12 @@ pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> b
             note_unknown_mode(mode);
         }
     }
-    let allowed = stored.map_or(ASKS, |stored| stored.reach()).max(start_reach(new.agent));
+    let start = if new.asks_when_unset { ASKS } else { start_baseline(new.agent) };
+    let allowed = stored.map_or(ASKS, |stored| stored.reach()).max(start);
     new.reach() > allowed
 }
 
-fn is_mode_option(option: &Value) -> bool {
+pub(crate) fn is_mode_option(option: &Value) -> bool {
     option["id"] == "mode" || option["category"] == "mode"
 }
 
@@ -185,7 +245,7 @@ fn current_mode_reach(controls: Option<&SessionControls>) -> u8 {
 #[must_use]
 pub fn mode_asks_less(controls: Option<&SessionControls>, agent: &str, mode: &str) -> bool {
     note_unknown_mode(mode);
-    mode_reach(mode) > current_mode_reach(controls).max(start_reach(agent))
+    mode_reach(mode) > current_mode_reach(controls).max(start_baseline(agent))
 }
 
 /// [`mode_asks_less`] for setting the config option `id` to `value`: its mode,

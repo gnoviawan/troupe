@@ -28,6 +28,22 @@ def chunk(text, sid="mock-1"):
         "update": {"sessionUpdate": "agent_message_chunk",
                    "content": {"type": "text", "text": text}}}})
 
+# MOCK_MODES="<start>;<id>,<id>": the mode every new process starts in, also
+# for a chat it resumes, and the modes it offers. MOCK_MODE_OPTION=1 offers
+# them as a config option, MOCK_SET_MODE_FAIL=1 refuses every switch.
+mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+offered = [m for m in offered.split(",") if m]
+
+def controls():
+    if not offered:
+        return {}
+    if os.environ.get("MOCK_MODE_OPTION") == "1":
+        return {"configOptions": [{
+            "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+            "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
+    return {"modes": {"currentModeId": mode,
+                      "availableModes": [{"id": m, "name": m} for m in offered]}}
+
 hung = None
 auth = None
 client_caps = {}
@@ -72,7 +88,16 @@ for line in sys.stdin:
         sessions += 1
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+        send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method in ("session/set_mode", "session/set_config_option"):
+        wanted = msg["params"].get("modeId") or msg["params"].get("value")
+        if os.environ.get("MOCK_SET_MODE_FAIL") == "1" or wanted not in offered:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock mode refused"}})
+        else:
+            mode = wanted
+            send({"jsonrpc": "2.0", "id": rid,
+                  "result": {} if method == "session/set_mode" else controls()})
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0].get("text", "")
         if text == "ok":
@@ -255,6 +280,9 @@ for line in sys.stdin:
         elif text == "crash":
             chunk("partial")
             sys.exit(3)
+        elif text == "mode":
+            chunk("mode=" + mode, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -276,7 +304,7 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
-        send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,
               "error": {"code": -32603, "message": "reopen reached the agent"}})

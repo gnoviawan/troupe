@@ -19,8 +19,9 @@
 //! content.
 //!
 //! Every turn, whoever starts it, passes here, so this is where a crew
-//! member's chat gets its role and where a paused member refuses the
-//! host's turns (see [`crate::crew::turns`]).
+//! member's chat gets its role, where a paused member refuses the host's
+//! turns (see [`crate::crew::turns`]), and where a member set to "Ask me
+//! first" is put in a mode that asks (see [`crate::crew::asking`]).
 
 use std::sync::Arc;
 
@@ -87,6 +88,9 @@ pub enum PromptTurnError {
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
+    /// A crew member set to "Ask me first" whose agent is in no mode that
+    /// asks.
+    CannotAsk(crate::crew::asking::CannotAsk),
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
     Failed(String),
@@ -101,6 +105,7 @@ impl PromptTurnError {
             Self::NotOwned => "not_owned",
             Self::Busy { .. } => "busy",
             Self::Paused(_) => "paused",
+            Self::CannotAsk(_) => "cannot_ask",
             Self::Failed(_) => "failed",
         }
     }
@@ -113,6 +118,9 @@ impl PromptTurnError {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
             Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
+            Self::CannotAsk(refusal) => {
+                format!("{}: {refusal}", crate::crew::asking::CannotAsk::CODE)
+            }
             Self::Failed(message) => message,
         }
     }
@@ -326,6 +334,10 @@ async fn start_claimed_prompt(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(PromptTurnError::Failed)?;
+
+    crate::crew::asking::before_turn(acp, &agent_id, &session_id)
+        .await
+        .map_err(PromptTurnError::CannotAsk)?;
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
     // moment the driver accepts (never before, never after a chunk of its

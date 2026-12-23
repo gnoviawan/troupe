@@ -97,6 +97,14 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     bypass.brain.mode = Some("bypassPermissions".into());
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-bypass", upsert(&bypass)).await));
 
+    // Codex starts its own chats in `agent`, but a member that asks first does not.
+    let mut codex = crate::crew::test_member("gate-codex");
+    codex.brain.agent_id = "acp-registry:codex-acp".into();
+    codex.brain.mode = Some("agent".into());
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-codex-agent", upsert(&codex)).await));
+    codex.brain.mode = Some("read-only".into());
+    assert_eq!(send(&phone.env, "crew_member_upsert", "gate-codex-read", upsert(&codex)).await, None);
+
     let mut hired = crate::crew::test_member("gate-hired");
     hired.approvals = SubagentApprovals::AllowAll;
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-hire", upsert(&hired)).await));
@@ -114,6 +122,12 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
     let mut with_app = member.clone();
     with_app.mcp_servers = vec!["mail".into()];
     assert!(refused(send(&phone.env, "crew_member_upsert", "gate-app", upsert(&with_app)).await));
+    // Without its mode, the agent starts where the user's own settings say.
+    member.brain.mode = Some("default".into());
+    store.upsert_member(member.clone(), None).unwrap();
+    let mut unset = member.clone();
+    unset.brain.mode = None;
+    assert!(refused(send(&phone.env, "crew_member_upsert", "gate-unset", upsert(&unset)).await));
     member.approvals = SubagentApprovals::Ask;
     assert_eq!(send(&phone.env, "crew_member_upsert", "gate-ask", upsert(&member)).await, None);
     assert_eq!(store.state().member("gate-member").unwrap().approvals, SubagentApprovals::Ask);
