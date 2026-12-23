@@ -69,8 +69,7 @@ import dev.usetroupe.android.core.design.troupeShadow
 /**
  * New chat (`c-new-chat`): a 56dp bar with close and `New chat`; the project's recent chats (the
  * hero when there are none); then, above the keyboard, the context row (project and workspace,
- * branch) on the shared [Composer]. System back
- * closes it, innermost sheet first.
+ * branch) on the shared [Composer]. System back closes it, innermost sheet first.
  *
  * @param autoFocus focus the prompt on open so the keyboard comes up (`AgentLauncher.tsx:2012-2013`)
  */

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -132,27 +133,27 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
         return
     }
     val first = menu.rows.first().key
-    LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-        menu.sections.forEach { section ->
-            item(key = "heading:${section.heading}") { MenuHeader(section.heading) }
-            items(section.rows, key = { it.key }) { row ->
-                SlashMenuRow(
-                    row,
-                    query = menu.trigger.filter,
-                    highlighted = row.key == first,
-                    onClick = {
-                        when (row) {
-                            is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
-                            is SlashRow.Control -> {
-                                onAssist(AssistEvent.PickControl(menu.trigger))
-                                row.event?.let(onPicker)
-                            }
-                        }
-                    },
-                )
+    val (lists, controls) = menu.sections.partition { it.rows.first() is SlashRow.Item }
+    val onClick: (SlashRow) -> Unit = { row ->
+        when (row) {
+            is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
+            is SlashRow.Control -> {
+                onAssist(AssistEvent.PickControl(menu.trigger))
+                row.event?.let(onPicker)
             }
         }
+    }
+    LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
+        lists.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
         if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) }
+        controls.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
+    }
+}
+
+private fun LazyListScope.slashSection(section: SlashSection, query: String, first: String, onClick: (SlashRow) -> Unit) {
+    item(key = "heading:${section.heading}") { MenuHeader(section.heading) }
+    items(section.rows, key = { it.key }) { row ->
+        SlashMenuRow(row, query = query, highlighted = row.key == first, onClick = { onClick(row) })
     }
 }
 

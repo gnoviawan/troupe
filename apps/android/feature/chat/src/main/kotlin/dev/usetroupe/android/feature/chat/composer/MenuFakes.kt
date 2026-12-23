@@ -100,7 +100,7 @@ object MenuFakes {
     val a3SlashNewChat = start.copy(draft = ComposerDraft("/fr"))
 
     /** `GET /skills` failed: the menu says so under the agent's commands, with Retry. */
-    val slashSkillsFailed = typed("/", assist.copy(skills = emptyList(), skillsFailure = AssistFailure.Failed)).copy(picker = PickerFakes.chat.copy(models = ModelListState.NoChoice, options = emptyList()))
+    val slashSkillsFailed = typed("/", assist.copy(skills = emptyList(), skillsFailure = AssistFailure.Failed))
 
     /** An older host refuses the skills route: one muted line, and the commands stay usable. */
     val slashHostTooOld = slashSkillsFailed.copy(assist = slashSkillsFailed.assist.copy(skillsFailure = AssistFailure.HostTooOld))
