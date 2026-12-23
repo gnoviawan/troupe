@@ -37,12 +37,7 @@
  * ESM-first. Strict-typed (no `any`).
  */
 
-import type {
-  ProjectBusyDetails,
-  ReliabilityTier,
-  WsErrorCode,
-  WsRequestType
-} from './generated/protocol'
+import type { ReliabilityTier, WsErrorCode, WsRequestType } from './generated/protocol'
 import { WsRequestTypeValues, WsWatchNameValues } from './generated/protocol'
 
 export type {
@@ -730,7 +725,7 @@ export type WsReply<T = unknown> =
       id: string
       ok: false
       payload?: never
-      err: { code: WsErrorCode; message: string; details?: ProjectBusyDetails }
+      err: { code: WsErrorCode; message: string; details?: unknown }
       visible_at?: unknown
     }
 
@@ -740,6 +735,6 @@ export type WsReply<T = unknown> =
 export interface WsError {
   code: WsErrorCode
   message: string
-  /** Structured context for the code (additive): set on `project_busy`. */
-  details?: ProjectBusyDetails
+  /** Structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  details?: unknown
 }

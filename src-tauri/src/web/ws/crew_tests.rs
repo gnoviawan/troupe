@@ -103,3 +103,32 @@ async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     assert!(reply.ok, "a committed upsert still returns its view");
     assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
 }
+
+#[test]
+fn a_stale_group_edit_answers_the_revision_the_group_is_at() {
+    crate::crew::installed_for_test();
+    let upsert = |name: &str, base: Value| {
+        // A client that sends back all it read sends the revision too.
+        let group = json!({ "id": "ws-revision", "name": name, "revision": 7 });
+        let payload = json!({ "group": group, "baseRevision": base });
+        handle_crew_group_upsert("g".into(), &payload, None)
+    };
+    let revision = |reply: WsReply| {
+        let view = reply.payload.unwrap();
+        let groups = view["groups"].as_array().unwrap();
+        let group = groups.iter().find(|group| group["id"] == "ws-revision");
+        group.unwrap()["revision"].clone()
+    };
+    let read = revision(upsert("New", Value::Null));
+    assert_ne!(read, 7, "the host sets it");
+    let current = revision(upsert("Edited", read.clone()));
+
+    let stale = upsert("Late", read);
+    assert_eq!(code(&stale), "REVISION_CONFLICT");
+    let details = stale.err.unwrap().details.unwrap();
+    assert_eq!(details, json!({ "currentRevision": current }));
+
+    let gone = json!({ "group": { "id": "ws-gone", "name": "Gone" }, "baseRevision": 1 });
+    let gone = handle_crew_group_upsert("g".into(), &gone, None);
+    assert_eq!(code(&gone), "not_found");
+}

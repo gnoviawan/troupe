@@ -1,7 +1,7 @@
 use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{ProjectBusyDetails, WsError, WsRequestType};
+use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::PROJECT_BUSY;
 use crate::State;
@@ -27,10 +27,10 @@ fn busy(sessions: usize, terminals: usize) -> WsError {
     WsError {
         code: "project_busy".into(),
         message: "project has live sessions or terminals".into(),
-        details: Some(ProjectBusyDetails {
-            sessions: (0..sessions).map(|i| format!("s{i}")).collect(),
-            terminals: (0..terminals).map(|i| format!("t{i}")).collect(),
-        }),
+        details: Some(json!({
+            "sessions": (0..sessions).map(|i| format!("s{i}")).collect::<Vec<_>>(),
+            "terminals": (0..terminals).map(|i| format!("t{i}")).collect::<Vec<_>>(),
+        })),
     }
 }
 

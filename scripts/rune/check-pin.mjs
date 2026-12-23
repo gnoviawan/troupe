@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 export const PIN_FILE = 'apps/rune/rune.pin'
 export const WORKSPACE_TOML = 'apps/rune/Cargo.toml'
 export const MEMBERS_DIR = 'apps/rune/crates'
-export const EXPECTED_PATCHES = ['winit', 'sctk-adwaita', 'parley_engine', 'wgpu-hal', 'naga']
+export const EXPECTED_PATCHES = ['wgpu', 'winit', 'parley_engine', 'wgpu-hal', 'naga']
 
 const REV = /rev\s*=\s*"([0-9a-f]{40})"/
 const GIT = /git\s*=\s*"([^"]+)"/
