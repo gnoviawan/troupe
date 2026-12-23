@@ -64,13 +64,7 @@ pub fn view(
         // The host posts text alone, so a message with a file in it is the user's.
         if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
             let time = clock(message.timestamp);
-            if let Some((name, body)) = model::crew_routines::chat_marker(&words) {
-                let kind = Post { slug: "routine", word: "Routine", glyph: &i::CALENDAR_CLOCK };
-                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
-                continue;
-            }
-            if let Some((name, body)) = model::crew_rooms::chat_marker(&words) {
-                let kind = Post { slug: "group", word: "Group", glyph: &i::USERS };
+            if let Some((kind, name, body)) = posted(s, &words) {
                 content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
                 continue;
             }
@@ -260,11 +254,25 @@ fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool
 /// What the host posts in a member's chat for a turn that began elsewhere.
 struct Post {
     slug: &'static str,
-    word: &'static str,
+    /// The kind of turn, for Detailed. None when the line says it itself.
+    word: Option<&'static str>,
     glyph: &'static rune::Icon,
 }
 
-/// The start of a routine's run or of a turn in a group: a work row in place of the message the
+/// What a message the host posted is, its name and what is under it. None for a person's.
+fn posted<'a>(s: &State, words: &'a str) -> Option<(Post, &'a str, &'a str)> {
+    if let Some((name, body)) = model::crew_routines::chat_marker(words) {
+        return Some((Post { slug: "routine", word: Some("Routine"), glyph: &i::CALENDAR_CLOCK }, name, body));
+    }
+    if let Some((name, body)) = model::crew_rooms::chat_marker(words) {
+        return Some((Post { slug: "group", word: Some("Group"), glyph: &i::USERS }, name, body));
+    }
+    let member = |name: &str| s.crew.members.iter().any(|m| m.name == name);
+    let (line, body) = model::crew_rooms::hand_off_marker(words, member)?;
+    Some((Post { slug: "hand-off", word: None, glyph: &i::USERS }, line, body))
+}
+
+/// The start of a routine's run, of a turn in a group or of a hand-off: a work row in place of the message the
 /// host posted. Detailed shows what it asked under it.
 #[allow(clippy::too_many_arguments)]
 fn post_marker(
@@ -278,7 +286,7 @@ fn post_marker(
     phone: bool,
 ) -> El {
     // The detailed view names the kind of turn too (mockup 13).
-    let lead = if s.crew.detailed { format!("{} · ", kind.word) } else { String::new() };
+    let lead = kind.word.filter(|_| s.crew.detailed).map(|word| format!("{word} · ")).unwrap_or_default();
     let mut out = col()
         .key(format!("crew-{}-marker-{id}", kind.slug))
         .w_full()

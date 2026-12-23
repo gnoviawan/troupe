@@ -49,7 +49,7 @@ fn plan_row(p: &Page, asked: &Turn) -> El {
         .items_center()
         .radius(9.0)
         .focus_ring(2.0, -2.0, c.focus_ring)
-        .child(p.face(&asked.member_id, &asked.member_name, 20.0))
+        .child(p.face(&asked.member_id, &asked.member_name, 20.0).key("face"))
         .child(text(title).font(p.body(400.0)).color(c.foreground).single_line().truncate_fade_width(FADE).shrink().min_w(0.0))
         .child(row().pl(12.0).child(word(p, asked)));
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))

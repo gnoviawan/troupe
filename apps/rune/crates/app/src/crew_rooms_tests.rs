@@ -640,3 +640,39 @@ fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     update(&mut rt, |s| s.crew.detailed = true);
     assert!(present(&rt, "crew-group-marker-body-post") && says(&rt, "Count the beans."));
 }
+
+#[test]
+fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
+    let mut s = scene(crew::simple_scene);
+    let post = |id: &str, words: &str| {
+        let post = json!({
+            "id": id, "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": words}],
+        });
+        serde_json::from_value(post).expect("a message")
+    };
+    let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
+    messages.insert(0, post("mine", "From Budi\n\nHe says thanks."));
+    messages.insert(0, post("replies", "Replies · Shop team\n\n- Bima: Check the stock"));
+    messages.insert(0, post("asked", "From Nina · Shop team\n\nStock\n\nCount the beans."));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-hand-off-marker-asked") && says(&rt, "From Nina · Shop team · "));
+    assert!(present(&rt, "crew-hand-off-marker-replies") && says(&rt, "Replies · Shop team · "));
+    assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
+    assert!(present(&rt, "crew-message-mine"), "a person's own words stay theirs");
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(says(&rt, "Count the beans.") && says(&rt, "- Bima: Check the stock"));
+}
+
+#[test]
+fn a_long_job_does_not_shrink_the_face_before_it() {
+    let mut s = scene(crew::group_chat_scene);
+    let title = "Write the Instagram post for Saturday with the roast date, the price and the cap";
+    let asked = json!({"cause": "handoff", "fromTurnId": "t-nina", "fromMemberId": "nina", "fromMemberName": "Nina", "title": title});
+    s.apply(room_delta(&json!([turn("t-raka", 30, &asked)])));
+    let rt = runtime_with(s, PHONE);
+    let row = rect(&rt, "crew-group-row-t-raka");
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let face = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("face") && !e.exiting && inside(e.rect));
+    let face = face.expect("Raka's face").rect;
+    assert!((face[2] - 20.0).abs() < 0.5 && (face[3] - 20.0).abs() < 0.5, "{face:?}");
+}

@@ -34,6 +34,19 @@ pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
     crate::crew_routines::posted(MARKER, text)
 }
 
+/// The host's post for a hand-off in the chat of who was asked ("From Nina · Shop team"), or for
+/// the answers in the chat of who asked ("Replies · Raka, Bima"): that line, and what is under
+/// it. A person can write "From Budi" too, so outside a group the name must be a member's.
+#[must_use]
+pub fn hand_off_marker<'a>(text: &'a str, is_member: impl Fn(&str) -> bool) -> Option<(&'a str, &'a str)> {
+    let (line, body) = text.split_once("\n\n")?;
+    let posted = match line.strip_prefix("From ") {
+        Some(who) => who == "A teammate" || who.contains(" · ") || is_member(who),
+        None => line.strip_prefix("Replies · ").is_some_and(|who| !who.is_empty()),
+    };
+    (posted && !line.contains('\n')).then_some((line, body.trim()))
+}
+
 /// What a person wrote.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

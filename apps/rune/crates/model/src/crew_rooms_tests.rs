@@ -342,3 +342,15 @@ fn a_group_turns_post_is_told_from_a_persons_message() {
     assert_eq!(chat_marker("Routine · Shop team\n\nCount the beans."), None);
     assert_eq!(chat_marker("Which Group · is it?"), None);
 }
+
+#[test]
+fn hand_off_posts_are_told_from_a_persons_message() {
+    let told = |text: &'static str| hand_off_marker(text, |name| name == "Nina");
+    assert_eq!(told("From Nina · Shop team\n\nStock\n\nHow many?"), Some(("From Nina · Shop team", "Stock\n\nHow many?")));
+    assert_eq!(told("From Nina\n\nStock\n\nHow many?"), Some(("From Nina", "Stock\n\nHow many?")));
+    assert_eq!(told("From A teammate\n\nStock"), Some(("From A teammate", "Stock")));
+    assert_eq!(told("Replies · Raka, Bima\n\n- Bima: Stock"), Some(("Replies · Raka, Bima", "- Bima: Stock")));
+    for theirs in ["From Budi\n\nHello", "From Nina: hello", "From what I see\nit works · fine\n\nThanks", "Replies · ", "Any Replies · yet?\n\nNo"] {
+        assert_eq!(told(theirs), None, "{theirs}");
+    }
+}
