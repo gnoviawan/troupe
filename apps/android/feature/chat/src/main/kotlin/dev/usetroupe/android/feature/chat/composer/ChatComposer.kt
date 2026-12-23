@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
@@ -163,15 +164,16 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onAssist = onAssist,
     )
     ModelSheet(state.picker, onEvent = { onEvent(ComposerEvent.Picker(it)) })
-    val confirm = state.sheet as? ComposerSheet.ConfirmAlways
-    TroupePhoneModal(
-        visible = confirm != null,
-        onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
-        title = confirm?.label ?: "",
-        message = confirm?.let { alwaysAllowMessage(state.agentName, it.scope) },
-        confirmLabel = confirm?.label ?: "",
-        onConfirm = { confirm?.let { onEvent(ComposerEvent.RespondPermission(it.requestId, it.optionId)) } },
-    )
+    SheetHost(state.sheet as? ComposerSheet.ConfirmAlways) { confirm ->
+        TroupePhoneModal(
+            visible = true,
+            onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
+            title = confirm.label,
+            message = alwaysAllowMessage(state.agentName, confirm.scope),
+            confirmLabel = confirm.label,
+            onConfirm = { onEvent(ComposerEvent.RespondPermission(confirm.requestId, confirm.optionId)) },
+        )
+    }
 }
 
 /** The confirm's sentence: what the agent stops asking about. */

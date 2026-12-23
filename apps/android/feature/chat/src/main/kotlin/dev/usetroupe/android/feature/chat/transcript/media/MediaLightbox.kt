@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,9 +71,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.MenuMotion
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -109,7 +112,8 @@ internal fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
 /**
  * v2 E5: the reply's images and videos full screen on `overlay`. Swipe between items, pinch or
  * double-tap to zoom (the pager holds still while zoomed), swipe down at 1x to close. Save and
- * share act on the current item. Back closes.
+ * share act on the current item. Back closes. Opens and closes like a menu ([motion]); a swipe down
+ * fades out from where it was let go.
  */
 @Composable
 fun MediaLightbox(
@@ -118,6 +122,7 @@ fun MediaLightbox(
     onDismiss: () -> Unit,
     onSave: (ReplyMediaItem) -> Unit,
     onShare: (ReplyMediaItem) -> Unit,
+    motion: MenuMotion = rememberMenuMotion(visible = true),
 ) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
@@ -142,7 +147,7 @@ fun MediaLightbox(
 
     BackHandler(onBack = onDismiss)
 
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(overlay.copy(alpha = 1f - (drag / fadePx).coerceIn(0f, 1f) * 0.8f)) }) {
+    Box(Modifier.fillMaxSize().then(with(motion) { Modifier.menuFade() }).drawBehind { drawRect(overlay.copy(alpha = 1f - (drag / fadePx).coerceIn(0f, 1f) * 0.8f)) }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp).graphicsLayer { alpha = chromeAlpha() }) {
                 BarButton(TroupeIcons.X, "Close", onDismiss, Modifier.align(Alignment.CenterStart))
@@ -180,7 +185,7 @@ fun MediaLightbox(
             ) {
                 HorizontalPager(
                     state = pager,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { translationY = drag },
+                    modifier = Modifier.fillMaxSize().then(with(motion) { Modifier.menuScale(TransformOrigin.Center) }).graphicsLayer { translationY = drag },
                     pageSpacing = 16.dp,
                     userScrollEnabled = !zoomed,
                 ) { page ->

@@ -1,6 +1,10 @@
 package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.TroupeDurations
+import dev.usetroupe.android.core.design.TroupeEasing
+import dev.usetroupe.android.core.design.TroupeTheme
 
 /** Keeps the Work sheet open on its tab across rotation and process death. */
 private val WorkSheetSaver = Saver<WorkSheet, String>(
@@ -31,6 +38,12 @@ private val WorkSheetSaver = Saver<WorkSheet, String>(
         WorkSheet(open = open.toBoolean(), tab = WorkTab.entries.firstOrNull { it.name == tab } ?: WorkTab.Changes)
     },
 )
+
+/** The dock's rows open and close on the collapse timing of `docs/design/motion.md`. */
+private const val DOCK_IN = 200
+private const val DOCK_OUT = TroupeDurations.QUICK
+
+private fun <T> dockTween(durationMs: Int): FiniteAnimationSpec<T> = tween(durationMs, easing = TroupeEasing.Out)
 
 /**
  * The chat's work surface around the chat column: [content] is the transcript and the dock, and it
@@ -71,19 +84,24 @@ fun ChatWorkScreen(
     // Captures no clock: strong skipping keeps this lambda while the strip and the sheet hold still,
     // so the content around it skips on each tick.
     val shown = strip.visible && !state.stripHidden
+    val lastPlan = remember { mutableStateOf(plan) }
+    if (plan != null) lastPlan.value = plan
+    val reduced = TroupeTheme.reducedMotion
+    val enter = if (reduced) EnterTransition.None else fadeIn(dockTween(DOCK_IN)) + expandVertically(dockTween(DOCK_IN))
+    val exit = if (reduced) ExitTransition.None else fadeOut(dockTween(DOCK_OUT)) + shrinkVertically(dockTween(DOCK_OUT))
     val dockSlot: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
             AnimatedVisibility(
                 visible = plan != null && !state.stripHidden,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+                enter = enter,
+                exit = exit,
             ) {
-                plan?.let { PlanDock(it, Modifier.padding(bottom = 8.dp)) }
+                lastPlan.value?.let { PlanDock(it, Modifier.padding(bottom = 8.dp)) }
             }
             AnimatedVisibility(
                 visible = shown,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+                enter = enter,
+                exit = exit,
             ) {
                 LiveStripBar(
                     strip = strip,

@@ -349,7 +349,7 @@ internal fun IosSwitch(checked: Boolean, modifier: Modifier = Modifier, enabled:
     }
     val x by animateDpAsState(
         if (checked) 26.dp else 4.dp,
-        tween(if (reduced) 0 else TroupeDurations.FAST, easing = TroupeEasing.Out),
+        tween(if (reduced) 0 else TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "switch-thumb",
     )
     Box(modifier.size(51.dp, 31.dp).background(track, TroupeRadii.Full)) {

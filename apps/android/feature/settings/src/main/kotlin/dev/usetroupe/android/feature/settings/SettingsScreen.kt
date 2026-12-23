@@ -72,6 +72,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 
@@ -167,7 +168,7 @@ fun SettingsScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
             }
         }
 
-        ReportBugSheet(state.bugReport, onEvent)
+        SheetHost(state.bugReport) { ReportBugSheet(it, onEvent) }
         TroupePhoneModal(
             visible = confirmingSignOut,
             onDismissRequest = { confirmingSignOut = false },
@@ -474,7 +475,7 @@ private fun SettingsSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val x by animateDpAsState(
         if (checked) 21.dp else 3.dp,
-        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.FAST, easing = TroupeEasing.Out),
+        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "switch-thumb",
     )
     Box(modifier.size(44.dp, 26.dp).background(if (checked) colors.switchTrackOn else colors.switchTrackOff, TroupeRadii.Full)) {
@@ -533,15 +534,14 @@ private fun SettingsField(
 }
 
 @Composable
-private fun ReportBugSheet(report: BugReportUi?, onEvent: (SettingsEvent) -> Unit) {
+private fun ReportBugSheet(report: BugReportUi, onEvent: (SettingsEvent) -> Unit) {
     TroupeMobileSheet(
-        visible = report != null,
+        visible = true,
         onDismissRequest = { onEvent(SettingsEvent.CloseBugReport) },
         title = SettingsCopy.BUG_TITLE,
     ) {
-        val r = report ?: return@TroupeMobileSheet
         val colors = TroupeTheme.colors
-        when (val stage = r.stage) {
+        when (val stage = report.stage) {
             is BugReportStage.Filed -> {
                 Outcome(SettingsCopy.BUG_FILED, SettingsCopy.BUG_FILED_DETAIL)
                 TroupeButton(
@@ -570,7 +570,7 @@ private fun ReportBugSheet(report: BugReportUi?, onEvent: (SettingsEvent) -> Uni
                 val sending = stage == BugReportStage.Sending
                 Text(SettingsCopy.BUG_TITLE_FIELD, style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium), color = colors.foreground)
                 SettingsField(
-                    value = r.title,
+                    value = report.title,
                     onValueChange = { onEvent(SettingsEvent.BugTitleChange(it)) },
                     label = SettingsCopy.BUG_TITLE_FIELD,
                     placeholder = SettingsCopy.BUG_TITLE_HINT,
@@ -578,14 +578,14 @@ private fun ReportBugSheet(report: BugReportUi?, onEvent: (SettingsEvent) -> Uni
                 )
                 Text(SettingsCopy.BUG_DESCRIPTION_FIELD, style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium), color = colors.foreground)
                 SettingsField(
-                    value = r.description,
+                    value = report.description,
                     onValueChange = { onEvent(SettingsEvent.BugDescriptionChange(it)) },
                     label = SettingsCopy.BUG_DESCRIPTION_FIELD,
                     placeholder = SettingsCopy.BUG_DESCRIPTION_HINT,
                     enabled = !sending,
                     singleLine = false,
                 )
-                r.error?.let { Text(it, style = TroupeTheme.typography.caption, color = colors.destructive) }
+                report.error?.let { Text(it, style = TroupeTheme.typography.caption, color = colors.destructive) }
                 Text(SettingsCopy.BUG_NOTE, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
                 TroupeButton(
                     text = if (sending) SettingsCopy.BUG_SENDING else SettingsCopy.BUG_SEND,

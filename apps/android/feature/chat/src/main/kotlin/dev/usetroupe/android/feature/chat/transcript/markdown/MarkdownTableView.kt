@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -43,6 +44,7 @@ import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.troupeShadow
 
 /**
@@ -168,6 +170,7 @@ private fun TableMenuPopup(below: Dp, items: List<MenuItem>, onDismiss: () -> Un
     val shadows = TroupeTheme.shadows
     // `top-full mt-1`: 4dp under the trigger.
     val offsetY = with(LocalDensity.current) { (below + 4.dp).roundToPx() }
+    val motion = rememberMenuMotion(visible = true)
     Popup(
         alignment = Alignment.TopEnd,
         offset = IntOffset(0, offsetY),
@@ -176,6 +179,7 @@ private fun TableMenuPopup(below: Dp, items: List<MenuItem>, onDismiss: () -> Un
     ) {
         Column(
             Modifier
+                .then(with(motion) { Modifier.menuFade().menuScale(TransformOrigin(1f, 0f)) })
                 .widthIn(min = 120.dp)
                 .troupeShadow(shadows.lg, TroupeRadii.MdShape, colors.background)
                 .clip(TroupeRadii.MdShape)

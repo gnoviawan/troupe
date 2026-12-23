@@ -76,6 +76,7 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.hairlineTop
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.files.GitSectionLabel
 import dev.usetroupe.android.feature.chat.files.GitText
@@ -147,12 +148,12 @@ fun GithubItemScreen(state: GithubItemUiState, onEvent: (GithubItemEvent) -> Uni
             state.toast?.let { ResultToast(toast = it, onEvent = onEvent) }
             if (body is GithubItemBody.Issue) IssueDock(issue = body.issue, readOnly = readOnly, onEvent = onEvent)
         }
-        if (menuOpen) {
+        SheetHost(menuOpen.takeIf { it }) {
             ItemMenuSheet(state = state, readOnly = readOnly, onDismiss = { menuOpen = false }, onEvent = onEvent)
         }
-        state.handOffs?.let { HandOffSheet(handOffs = it, onEvent = onEvent) }
-        state.mergeSheet?.let { MergeSheet(sheet = it, readOnly = readOnly, onEvent = onEvent) }
-        state.composer?.let { ComposerSheet(composer = it, readOnly = readOnly, onEvent = onEvent) }
+        SheetHost(state.handOffs) { HandOffSheet(handOffs = it, onEvent = onEvent) }
+        SheetHost(state.mergeSheet) { MergeSheet(sheet = it, readOnly = readOnly, onEvent = onEvent) }
+        SheetHost(state.composer) { ComposerSheet(composer = it, readOnly = readOnly, onEvent = onEvent) }
     }
 }
 
@@ -389,7 +390,7 @@ private fun GithubSwitch(checked: Boolean, enabled: Boolean) {
     val colors = TroupeTheme.colors
     val x by animateDpAsState(
         if (checked) 26.dp else 4.dp,
-        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.FAST, easing = TroupeEasing.Out),
+        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "switch-thumb",
     )
     val track = when {

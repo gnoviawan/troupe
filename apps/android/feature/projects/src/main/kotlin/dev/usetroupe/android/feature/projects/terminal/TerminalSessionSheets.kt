@@ -8,15 +8,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,6 +31,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetGroup
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ShellText
 import dev.usetroupe.android.feature.projects.shell.SheetNote
@@ -45,55 +41,54 @@ import dev.usetroupe.android.feature.projects.shell.shellCard
 @Composable
 internal fun SessionSheets(state: TerminalSessionUiState, onEvent: (TerminalSessionEvent) -> Unit) {
     val close = { onEvent(TerminalSessionEvent.CloseSheet) }
-    when (val sheet = state.sheet) {
-        null -> Unit
-        SessionSheet.Actions -> ActionsSheet(state, onEvent)
-        is SessionSheet.Rename -> TroupeMobileSheet(
-            visible = true,
-            onDismissRequest = close,
-            title = "Rename terminal",
-            // The field brings the keyboard up: the sheet sits on it (the sheet pads the nav bar itself).
-            modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
-            bodySpacing = 10.dp,
-        ) {
-            val save: () -> Unit = { if (sheet.draft.isNotBlank()) onEvent(TerminalSessionEvent.RenameSave) }
-            TerminalTextField(
-                value = sheet.draft,
-                onValueChange = { onEvent(TerminalSessionEvent.RenameDraft(it)) },
-                label = "Terminal name",
-                onDone = save,
-                autoFocus = true,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TroupeButton(text = "Cancel", onClick = close, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
-                TroupeButton(text = "Save", onClick = save, enabled = sheet.draft.isNotBlank(), modifier = Modifier.weight(1f))
+    SheetHost(state.sheet) { sheet ->
+        when (sheet) {
+            SessionSheet.Actions -> ActionsSheet(state, onEvent)
+            is SessionSheet.Rename -> TroupeMobileSheet(
+                visible = true,
+                onDismissRequest = close,
+                title = "Rename terminal",
+                bodySpacing = 10.dp,
+            ) {
+                val save: () -> Unit = { if (sheet.draft.isNotBlank()) onEvent(TerminalSessionEvent.RenameSave) }
+                TerminalTextField(
+                    value = sheet.draft,
+                    onValueChange = { onEvent(TerminalSessionEvent.RenameDraft(it)) },
+                    label = "Terminal name",
+                    onDone = save,
+                    autoFocus = true,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TroupeButton(text = "Cancel", onClick = close, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
+                    TroupeButton(text = "Save", onClick = save, enabled = sheet.draft.isNotBlank(), modifier = Modifier.weight(1f))
+                }
             }
-        }
-        is SessionSheet.History -> TroupeMobileSheet(
-            visible = true,
-            onDismissRequest = close,
-            title = "Command history",
-            bodySpacing = 10.dp,
-        ) {
-            if (sheet.commands.isEmpty()) {
-                SheetNote("No commands typed on this phone yet")
-            } else {
-                SheetGroup {
-                    sheet.commands.forEach { entry ->
-                        HistoryRow(entry, onClick = { onEvent(TerminalSessionEvent.InsertHistory(entry.command)) })
+            is SessionSheet.History -> TroupeMobileSheet(
+                visible = true,
+                onDismissRequest = close,
+                title = "Command history",
+                bodySpacing = 10.dp,
+            ) {
+                if (sheet.commands.isEmpty()) {
+                    SheetNote("No commands typed on this phone yet")
+                } else {
+                    SheetGroup {
+                        sheet.commands.forEach { entry ->
+                            HistoryRow(entry, onClick = { onEvent(TerminalSessionEvent.InsertHistory(entry.command)) })
+                        }
                     }
                 }
             }
+            SessionSheet.ConfirmClose -> TroupePhoneModal(
+                visible = true,
+                onDismissRequest = close,
+                title = "Close ${state.name}?",
+                message = "The shell and anything running in it stop.",
+                confirmLabel = TerminalLabels.CLOSE,
+                onConfirm = { onEvent(TerminalSessionEvent.ConfirmClose) },
+                destructive = true,
+            )
         }
-        SessionSheet.ConfirmClose -> TroupePhoneModal(
-            visible = true,
-            onDismissRequest = close,
-            title = "Close ${state.name}?",
-            message = "The shell and anything running in it stop.",
-            confirmLabel = TerminalLabels.CLOSE,
-            onConfirm = { onEvent(TerminalSessionEvent.ConfirmClose) },
-            destructive = true,
-        )
     }
 }
 

@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -389,9 +388,15 @@ fun TroupeApp(
         tabs = tabs.copy(current = Tab.Chats)
     }
     Box(Modifier.fillMaxSize()) {
+        val motion = rememberNavMotion()
         NavDisplay(
             backStack = visible,
+            entryDecorators = rememberScreenDecorators(),
+            transitionSpec = motion.change,
+            popTransitionSpec = motion.change,
+            predictivePopTransitionSpec = motion.swipeBack,
             onBack = {
+                motion.onBack()
                 if (gate == Gate.Shell) {
                     tabs.back()?.let { tabs = it } ?: onExit()
                 } else if (outer.size > 1) {
@@ -401,7 +406,7 @@ fun TroupeApp(
                 }
             },
             entryProvider = { route ->
-                NavEntry(route) {
+                routeEntry(route) {
                     when (route) {
                         Route.Loading -> BootLoadingScreen()
                         Route.SignIn -> {

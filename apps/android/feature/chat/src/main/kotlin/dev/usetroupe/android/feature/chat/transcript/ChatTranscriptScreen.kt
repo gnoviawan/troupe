@@ -38,9 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
@@ -99,12 +102,13 @@ fun ChatTranscriptScreen(
         )
     }
 
+    val phase = readyOnceLanded(state.phase)
     CompositionLocalProvider(LocalMarkdownActions provides actions) {
         Box(modifier.fillMaxSize().background(colors.terminalBg)) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.phase != ChatPhase.Ready) {
-                        ChatPhaseScreen(state.phase, onEvent, hostName = state.hostName, newChatDraft = state.newChatDraft)
+                    if (phase != ChatPhase.Ready) {
+                        ChatPhaseScreen(phase, onEvent, hostName = state.hostName, newChatDraft = state.newChatDraft)
                     } else {
                         // The row lambda captures only what rows draw with, not the whole state: a new
                         // state (every transcript update) keeps the same lambda, so rows that did not
@@ -135,7 +139,7 @@ fun ChatTranscriptScreen(
                         )
                     }
                 }
-                if (state.phase.showsComposer) composer()
+                if (phase.showsComposer) composer()
             }
 
             MessageActionsSheet(
@@ -151,7 +155,8 @@ fun ChatTranscriptScreen(
                 FullscreenTable(table, onExit = { fullscreenTable = null })
             }
 
-            lightbox?.let { target ->
+            SheetHost(lightbox) { target ->
+                val motion = rememberMenuMotion(visible = true)
                 AboveHeader {
                     MediaLightbox(
                         items = target.items,
@@ -159,37 +164,49 @@ fun ChatTranscriptScreen(
                         onDismiss = { lightbox = null },
                         onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
                         onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
+                        motion = motion,
                     )
                 }
             }
 
-            val link = pendingLink
-            TroupePhoneModal(
-                visible = link != null,
-                onDismissRequest = { pendingLink = null },
-                title = "Open external link?",
-                confirmLabel = "Open",
-                onConfirm = {
-                    link?.let { onEvent(TranscriptEvent.OpenExternalLink(it)) }
-                    pendingLink = null
-                },
-                body = {
-                    Text(
-                        link.orEmpty(),
-                        style = TroupeTheme.typography.code,
-                        color = TroupeTheme.colors.mutedForeground,
-                        modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
-                    )
-                },
-            )
+            SheetHost(pendingLink) { link ->
+                TroupePhoneModal(
+                    visible = true,
+                    onDismissRequest = { pendingLink = null },
+                    title = "Open external link?",
+                    confirmLabel = "Open",
+                    onConfirm = {
+                        onEvent(TranscriptEvent.OpenExternalLink(link))
+                        pendingLink = null
+                    },
+                    body = {
+                        Text(
+                            link,
+                            style = TroupeTheme.typography.code,
+                            color = TroupeTheme.colors.mutedForeground,
+                            modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                        )
+                    },
+                )
+            }
         }
     }
 }
 
 /**
- * Hero and transcript swap (`chat-start-morph.tsx:143-190`): the transcript enters with opacity
- * 0 -> 1 and an 8dp rise over 320ms after 80ms on the strong ease-out.
+ * Holds back a transcript that loads while the page is still sliding in: composing its first rows
+ * takes several frames, and the slide would drop them. One that was ready before the slide shows at
+ * once, and so does every other phase.
  */
+@Composable
+private fun readyOnceLanded(phase: ChatPhase): ChatPhase {
+    val sliding by LocalScreenSliding.current
+    var shown by remember { mutableStateOf(phase) }
+    if (phase != ChatPhase.Ready || !sliding) shown = phase
+    return shown
+}
+
+/** The first message takes the hero's place: the hero clears first, then the transcript rises 8dp. */
 @Composable
 private fun TimelineStage(empty: Boolean, hero: @Composable () -> Unit, transcript: @Composable () -> Unit) {
     val reduced = TroupeTheme.reducedMotion
@@ -200,8 +217,8 @@ private fun TimelineStage(empty: Boolean, hero: @Composable () -> Unit, transcri
             if (reduced) {
                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             } else {
-                (fadeIn(tween(320, delayMillis = 80, easing = TroupeEasing.Out)) + slideInVertically(tween(320, delayMillis = 80, easing = TroupeEasing.Out)) { rise }) togetherWith
-                    fadeOut(tween(200, easing = TroupeEasing.Out))
+                (fadeIn(tween(STAGE_IN_MS, easing = TroupeEasing.Out)) + slideInVertically(tween(STAGE_IN_MS, easing = TroupeEasing.Out)) { rise }) togetherWith
+                    fadeOut(tween(STAGE_OUT_MS, easing = TroupeEasing.Out))
             }
         },
         label = "timeline-stage",
@@ -264,6 +281,9 @@ private fun FullscreenTable(table: MdTable, onExit: () -> Unit) {
         }
     }
 }
+
+private const val STAGE_IN_MS = 200
+private const val STAGE_OUT_MS = 80
 
 /** The lightbox's items (`lightboxItems` of one media run) and the one it opened on. */
 private data class LightboxTarget(val items: List<ReplyMediaItem>, val index: Int)
